@@ -162,7 +162,15 @@ struct SyntheticAllToolAgent;
 impl Agent for SyntheticAllToolAgent {
     fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
         let (tool, args) = synthetic_call_for_instruction(instruction);
-        Ok(RunArtifacts::new().with_tool_calls(vec![ToolCall::new(tool, args)]))
+        if tool == "edit" {
+            let path = args.get("path").and_then(|p| p.as_str()).unwrap_or(".");
+            Ok(RunArtifacts::new().with_tool_calls(vec![
+                ToolCall::new("read", json!({"paths": [path]})),
+                ToolCall::new(tool, args),
+            ]))
+        } else {
+            Ok(RunArtifacts::new().with_tool_calls(vec![ToolCall::new(tool, args)]))
+        }
     }
 }
 

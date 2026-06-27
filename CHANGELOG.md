@@ -6,10 +6,21 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.43.3] - 2026-06-26
+
 ### Added
 
 - Added compaction summary display in Mission Control transcript completion card, showing redacted/sanitized summary text after successful compaction.
 - Added `ActivityKind::Compaction` variant and Activity Tree lifecycle items (started/finished/canceled) for compaction runs in Mission Control.
+- Added `CalledToolsInOrder` eval expectation type for verifying ordered tool-call sequences, with `edit` eval cases now asserting `read` before `edit` tool ordering.
+
+### Changed
+
+- Wrapped provider-visible available-tools list in explicit `<AVAILABLE_TOOLS>` XML section for clearer prompt structure.
+- Clarified browser tool command examples as argument-prefixed labels for stronger prompt-guidance accuracy.
+- Added `read` tool precondition guidance to `edit` tool description so agents read file context before editing.
+- Relaxed `ast_grep` eval case expectations to match tool-call arguments without over-specifying exact pattern values.
+
 ### Documentation
 
 - Updated `grep`, `ast_grep`, and `find` tool prompt descriptions with bidirectional cross-references to steer agents toward the correct search tool (text vs structural vs path).

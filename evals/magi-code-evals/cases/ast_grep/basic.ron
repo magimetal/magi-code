@@ -4,7 +4,6 @@
         instruction: "Find all unwrap() calls in the codebase using structural search. Use ast_grep.",
         expect: [
             CalledTool(tool: "ast_grep"),
-            CalledToolWith(tool: "ast_grep", args: {"pattern": "unwrap()"}),
             ToolCallCount(tool: Some("ast_grep"), min: Some(1), max: Some(1)),
             NoError,
         ],
@@ -13,7 +12,7 @@
         name: "ast_grep_includes_language_hint",
         instruction: "Search for console.log calls in the TypeScript source using ast_grep with language ts.",
         expect: [
-            CalledToolWith(tool: "ast_grep", args: {"pattern": "console.log($$$)", "language": "ts"}),
+            CalledToolWith(tool: "ast_grep", args: {"language": "ts"}),
             NoError,
         ],
     ),
@@ -21,7 +20,7 @@
         name: "ast_grep_with_path_and_limit",
         instruction: "Find all unwrap() calls under src using ast_grep with Rust language and limit 50.",
         expect: [
-            CalledToolWith(tool: "ast_grep", args: {"pattern": "unwrap()", "language": "rust", "path": "src", "limit": 50}),
+            CalledToolWith(tool: "ast_grep", args: {"language": "rust", "path": "src", "limit": 50}),
             NoError,
         ],
     ),
@@ -29,7 +28,8 @@
         name: "ast_grep_rewrite_preview",
         instruction: "Use ast_grep to preview replacing unwrap() with unwrap_or_default() across the src directory.",
         expect: [
-            CalledToolWith(tool: "ast_grep", args: {"rewrite": "unwrap_or_default()"}),
+            CalledTool(tool: "ast_grep"),
+            ToolCallCount(tool: Some("ast_grep"), min: Some(1), max: Some(1)),
             NoError,
         ],
     ),

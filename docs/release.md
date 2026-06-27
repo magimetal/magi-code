@@ -44,6 +44,30 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.43.3`
+
+`v0.43.3` is a patch release adding compaction lifecycle visibility in Mission Control, prompt structure improvements, eval harness tool-ordering assertions, and tool description refinements.
+
+Before tagging `v0.43.3`:
+
+1. Confirm `Cargo.toml` has `version = "0.43.3"` and README badges or version references match.
+2. Confirm the `v0.43.3` changelog calls out:
+   - Added compaction summary display in Mission Control transcript completion card.
+   - Added `ActivityKind::Compaction` variant and Activity Tree lifecycle items for compaction runs.
+   - Added `CalledToolsInOrder` eval expectation with `edit` cases asserting `read` before `edit` ordering.
+   - Wrapped available-tools list in `<AVAILABLE_TOOLS>` XML section.
+   - Clarified browser tool command examples as argument-prefixed labels.
+   - Added `read` precondition guidance to `edit` tool description.
+   - Relaxed `ast_grep` eval case expectations to avoid over-specifying pattern values.
+   - Updated `grep`, `ast_grep`, and `find` tool prompt cross-references.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.43.3`.
+5. Commit with subject `release: v0.43.3`.
+6. Create and push the immutable annotated tag `v0.43.3`.
+7. Publish a GitHub Release for `v0.43.3` using the changelog notes.
+
+Do not tag `v0.43.3` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.43.2`
 
 `v0.43.2` is a patch release expanding prompt-guidance eval coverage for `view_image`, `web_fetch`, `ast_grep`, canonical `grep`/`find` naming, and Z.ai GLM-5.2 matrix coverage.

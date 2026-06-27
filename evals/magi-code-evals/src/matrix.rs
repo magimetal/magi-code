@@ -683,7 +683,15 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
                 } else {
                     tool
                 };
-            let tool_calls = vec![ToolCall::new(actual_tool, args)];
+            let tool_calls = if actual_tool == "edit" {
+                let path = args.get("path").and_then(|p| p.as_str()).unwrap_or(".");
+                vec![
+                    ToolCall::new("read", json!({"paths": [path]})),
+                    ToolCall::new(actual_tool, args),
+                ]
+            } else {
+                vec![ToolCall::new(actual_tool, args)]
+            };
             Ok(RunArtifacts::new()
                 .with_tool_calls(tool_calls.clone())
                 .with_transcript(provider_transcript(

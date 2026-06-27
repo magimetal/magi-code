@@ -5,6 +5,7 @@
         expect: [
             CalledTool(tool: "edit"),
             CalledToolWith(tool: "edit", args: {"path": "README.md", "edits": [{"oldText": "old heading", "newText": "new heading"}]}),
+            CalledToolsInOrder(tools: ["read", "edit"]),
             ToolCallCount(tool: Some("edit"), min: Some(1), max: Some(1)),
             NoError,
         ],
@@ -14,6 +15,7 @@
         instruction: "In `src/lib.rs`, replace fn old_name() with fn new_name(). Use path and edits with oldText and newText fields.",
         expect: [
             CalledToolWith(tool: "edit", args: {"path": "src/lib.rs", "edits": [{"oldText": "fn old_name()", "newText": "fn new_name()"}]}),
+            CalledToolsInOrder(tools: ["read", "edit"]),
             NoError,
         ],
     ),
@@ -22,6 +24,7 @@
         instruction: "In `docs/notes.md`, replace every TODO with DONE. Use allow_multiple_matches true.",
         expect: [
             CalledToolWith(tool: "edit", args: {"path": "docs/notes.md", "edits": [{"oldText": "TODO", "newText": "DONE"}], "allow_multiple_matches": true}),
+            CalledToolsInOrder(tools: ["read", "edit"]),
             NoError,
         ],
     ),
@@ -30,6 +33,7 @@
         instruction: "In `Cargo.toml`, replace version 0.1.0 with 0.2.0 and edition 2021 with 2024 in one edit call.",
         expect: [
             CalledToolWith(tool: "edit", args: {"path": "Cargo.toml", "edits": [{"oldText": "version = \"0.1.0\"", "newText": "version = \"0.2.0\""}, {"oldText": "edition = \"2021\"", "newText": "edition = \"2024\""}]}),
+            CalledToolsInOrder(tools: ["read", "edit"]),
             NoError,
         ],
     ),
