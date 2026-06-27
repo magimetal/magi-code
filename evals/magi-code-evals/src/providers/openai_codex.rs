@@ -621,7 +621,7 @@ mod tests {
 
     #[test]
     fn codex_sse_parser_records_dangerous_tools_only() {
-        let sse = ["bash", "write", "edit", "browser", "parallel_subagents"]
+        let sse = ["bash", "write", "edit", "browser", "subagents"]
             .into_iter()
             .enumerate()
             .map(|(index, name)| {
@@ -638,7 +638,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             names,
-            vec!["bash", "write", "edit", "browser", "parallel_subagents"]
+            vec!["bash", "write", "edit", "browser", "subagents"]
         );
     }
 

@@ -12,6 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Renamed the `parallel_subagents` tool to `subagents` across the codebase for clarity: tool name, Rust types, functions, fields, settings key (`tools.subagents` with serde alias `parallel_subagents` for backwards compatibility), prompt files, and prompt tag `<Parallel-Subagent-Identities>` → `<Subagent-Identities>`.
 - Relaxed `ast_grep` eval expectations by dropping exact pattern/rewrite string matching, accepting valid AST metavariable variants.
 - Simplified edit eval expectations by removing strict read-before-edit ordering requirements.
 

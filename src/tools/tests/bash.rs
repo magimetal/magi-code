@@ -90,7 +90,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
             "grep",
             "find",
             "skill",
-            "parallel_subagents",
+            "subagents",
             "web_fetch",
             "web_search",
             "code_search",

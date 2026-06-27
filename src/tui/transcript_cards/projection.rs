@@ -274,8 +274,8 @@ fn tool_card(
         .and_then(|link| state.nodes.get(&link.activity_id).map(|node| (link, node)));
     let role = if link
         .as_ref()
-        .is_some_and(|link| link.tool_name == "parallel_subagents")
-        || body.contains("parallel_subagents")
+        .is_some_and(|link| link.tool_name == "subagents")
+        || body.contains("subagents")
     {
         TranscriptCardRole::SubagentBatch
     } else {
@@ -361,7 +361,7 @@ fn tool_title(
         .map(str::to_string)
         .unwrap_or_else(|| {
             if role == TranscriptCardRole::SubagentBatch {
-                "parallel_subagents".to_string()
+                "subagents".to_string()
             } else {
                 "Tool".to_string()
             }

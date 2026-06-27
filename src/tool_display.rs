@@ -1,7 +1,7 @@
 use crate::{
     output::{ToolStatus, is_credential_like_key, redact_sensitive_text},
     providers::ToolCall,
-    subagents::ParallelSubagentsOutput,
+    subagents::SubagentsOutput,
     tools::{
         ToolCapability, ToolResult,
         contract::{
@@ -30,9 +30,9 @@ fn format_tool_block_with_options(
     } else {
         result.tool_name.as_str()
     };
-    let use_parallel_subagents_safe_output = is_tool(tool_name, ToolCapability::ParallelSubagents);
+    let use_subagents_safe_output = is_tool(tool_name, ToolCapability::Subagents);
     if activity_detail {
-        return format_tool_activity_block(call, result, use_parallel_subagents_safe_output);
+        return format_tool_activity_block(call, result, use_subagents_safe_output);
     }
     let mut lines = Vec::new();
     lines.push(format!(
@@ -47,8 +47,8 @@ fn format_tool_block_with_options(
     let mut block = lines.join("\n");
     block.push('\n');
     if should_display_output(&call.name, result) {
-        let display_content = if use_parallel_subagents_safe_output {
-            parallel_subagents_safe_output(result)
+        let display_content = if use_subagents_safe_output {
+            subagents_safe_output(result)
         } else {
             redact_sensitive_text(&result.content)
         };
@@ -63,7 +63,7 @@ fn format_tool_block_with_options(
 fn format_tool_activity_block(
     call: &ToolCall,
     result: &ToolResult,
-    use_parallel_subagents_safe_output: bool,
+    use_subagents_safe_output: bool,
 ) -> String {
     let mut metadata = Vec::new();
     append_metadata_lines(&mut metadata, call, result);
@@ -86,8 +86,8 @@ fn format_tool_activity_block(
 
     if should_display_output(&call.name, result) {
         block.push_str("\nOutput preview\n");
-        let display_content = if use_parallel_subagents_safe_output {
-            parallel_subagents_safe_output(result)
+        let display_content = if use_subagents_safe_output {
+            subagents_safe_output(result)
         } else {
             redact_sensitive_text(&result.content)
         };
@@ -154,9 +154,9 @@ fn append_write_activity_detail_lines(lines: &mut Vec<String>, args: &Value) {
     }
 }
 
-fn parallel_subagents_safe_output(result: &ToolResult) -> String {
-    if let Ok(output) = serde_json::from_str::<ParallelSubagentsOutput>(&result.content) {
-        let mut lines = vec![parallel_subagents_summary_line(
+fn subagents_safe_output(result: &ToolResult) -> String {
+    if let Ok(output) = serde_json::from_str::<SubagentsOutput>(&result.content) {
+        let mut lines = vec![subagents_summary_line(
             output.summary.total as u64,
             output.summary.completed as u64,
             output.summary.failed as u64,
@@ -204,10 +204,10 @@ fn parallel_subagents_safe_output(result: &ToolResult) -> String {
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let total_tokens = summary.get(meta::TOTAL_TOKENS).and_then(Value::as_u64);
-    parallel_subagents_summary_line(total, completed, failed, total_tokens)
+    subagents_summary_line(total, completed, failed, total_tokens)
 }
 
-fn parallel_subagents_summary_line(
+fn subagents_summary_line(
     total: u64,
     completed: u64,
     failed: u64,
@@ -393,7 +393,7 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             push_arg_string(lines, label::SKILL, &call.arguments, arg_key::NAME);
             push_arg_string(lines, label::REFERENCE, &call.arguments, arg_key::REFERENCE);
         }
-        Some(ToolCapability::ParallelSubagents) => {
+        Some(ToolCapability::Subagents) => {
             if let Some(tasks) = call.arguments.get(arg_key::TASKS).and_then(Value::as_array) {
                 lines.push(format!("{}: {}", label::TASK_COUNT, tasks.len()));
                 let ids = (1..=tasks.len())
@@ -666,11 +666,11 @@ fn tool_label(call: &ToolCall) -> String {
         Some(ToolCapability::Skill) => string_arg(&call.arguments, arg_key::NAME)
             .map(|name| format!("{} {name}", call.name))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::ParallelSubagents) => call
+        Some(ToolCapability::Subagents) => call
             .arguments
             .get(arg_key::TASKS)
             .and_then(Value::as_array)
-            .map(|tasks| format!("parallel_subagents · {}", task_count_label(tasks.len())))
+            .map(|tasks| format!("subagents · {}", task_count_label(tasks.len())))
             .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::WebFetch) => string_arg(&call.arguments, arg_key::URL)
             .map(|url| format!("{} {url}", call.name))
@@ -956,7 +956,7 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 line_count(&result.content).to_string(),
             ));
         }
-        Some(ToolCapability::ParallelSubagents) => {
+        Some(ToolCapability::Subagents) => {
             if let Some(tasks) = call.arguments.get(arg_key::TASKS).and_then(Value::as_array) {
                 metadata.push((summary_label::TASKS.to_string(), tasks.len().to_string()));
                 if let Some(identities) = subagent_identity_metadata(tasks) {
@@ -1198,28 +1198,22 @@ mod tests {
     }
 
     #[test]
-    fn parallel_subagents_tool_block_omits_wrapper_and_keeps_safe_summary() {
+    fn subagents_tool_block_omits_wrapper_and_keeps_safe_summary() {
         let block = format_tool_block(
             &call(
-                "parallel_subagents",
+                "subagents",
                 json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
             ),
             &result(
-                "parallel_subagents",
+                "subagents",
                 true,
                 "child output",
                 json!({"summary":{"total":1,"completed":1,"failed":0,"total_tokens":12345}}),
             ),
         );
 
-        assert!(
-            !block.contains("--- TOOL START: parallel_subagents ---"),
-            "{block}"
-        );
-        assert!(
-            !block.contains("--- TOOL END: parallel_subagents ---"),
-            "{block}"
-        );
+        assert!(!block.contains("--- TOOL START: subagents ---"), "{block}");
+        assert!(!block.contains("--- TOOL END: subagents ---"), "{block}");
         assert!(block.contains("STATUS: success"), "{block}");
         assert!(block.contains("TASK_COUNT: 1"), "{block}");
         assert!(block.contains("TASK_IDS: g1"), "{block}");
@@ -1232,14 +1226,14 @@ mod tests {
     }
 
     #[test]
-    fn parallel_subagents_tool_block_omits_aggregate_tokens_when_summary_usage_unknown() {
+    fn subagents_tool_block_omits_aggregate_tokens_when_summary_usage_unknown() {
         let block = format_tool_block(
             &call(
-                "parallel_subagents",
+                "subagents",
                 json!({"tasks":[{"intent":"known"},{"intent":"unknown"}],"concurrency":2}),
             ),
             &result(
-                "parallel_subagents",
+                "subagents",
                 true,
                 "child output",
                 json!({"summary":{"total":2,"completed":2,"failed":0}}),
@@ -1256,7 +1250,7 @@ mod tests {
     }
 
     #[test]
-    fn parallel_subagents_safe_output_parses_json_without_raw_child_newlines() {
+    fn subagents_safe_output_parses_json_without_raw_child_newlines() {
         let content = json!({
             "summary": {"total": 1, "completed": 1, "failed": 0, "total_tokens": 42},
             "results": [{
@@ -1278,10 +1272,10 @@ mod tests {
         .to_string();
         let block = format_tool_activity_detail_block(
             &call(
-                "parallel_subagents",
+                "subagents",
                 json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
             ),
-            &result("parallel_subagents", true, &content, json!({})),
+            &result("subagents", true, &content, json!({})),
         );
 
         assert!(
@@ -1527,7 +1521,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_grep_skill_and_parallel_subagents_metadata() {
+    fn formats_grep_skill_and_subagents_metadata() {
         let grep = format_tool_block(
             &call(
                 "grep",
@@ -1577,10 +1571,10 @@ mod tests {
         );
         let sub = format_tool_block(
             &call(
-                "parallel_subagents",
+                "subagents",
                 json!({"tasks":[{"intent":"a","identity":"frontend-dev"},{"intent":"b"}],"concurrency":2}),
             ),
-            &result("parallel_subagents", true, "done", json!({})),
+            &result("subagents", true, "done", json!({})),
         );
         assert!(sub.contains("TASK_COUNT: 2"));
         assert!(sub.contains("TASK_IDS: g1, g2"));
@@ -1589,13 +1583,13 @@ mod tests {
     }
 
     #[test]
-    fn parallel_subagents_tool_block_omits_identity_line_when_no_identity_selected() {
+    fn subagents_tool_block_omits_identity_line_when_no_identity_selected() {
         let block = format_tool_block(
             &call(
-                "parallel_subagents",
+                "subagents",
                 json!({"tasks":[{"intent":"a"},{"intent":"b"}],"concurrency":2}),
             ),
-            &result("parallel_subagents", true, "done", json!({})),
+            &result("subagents", true, "done", json!({})),
         );
 
         assert!(block.contains("TASK_COUNT: 2"));
@@ -1603,15 +1597,15 @@ mod tests {
     }
 
     #[test]
-    fn parallel_subagents_tool_block_does_not_leak_child_secret_payloads() {
+    fn subagents_tool_block_does_not_leak_child_secret_payloads() {
         let secret = "sk-childSecret123456";
         let block = format_tool_block(
             &call(
-                "parallel_subagents",
+                "subagents",
                 json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
             ),
             &result(
-                "parallel_subagents",
+                "subagents",
                 false,
                 &format!(
                     r#"{{"results":[{{"id":"g1","output":"{secret}","error":"token={secret}"}}]}}"#

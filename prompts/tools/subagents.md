@@ -1,5 +1,5 @@
-### Parallel Subagents Tool
-**Tool Name**: `parallel_subagents`
+### Subagents Tool
+**Tool Name**: `subagents`
 **Tool Description**: Run isolated, first-class subagent tasks in parallel. Task cwd values may be absolute by default.
 **Tool Arguments**:
 - `tasks`: required, array, items: object with `intent` string required, `identity` string-id of subagent, `context` string of exact instructions and relevant context for subagent, and `cwd` string

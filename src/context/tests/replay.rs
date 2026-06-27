@@ -1004,13 +1004,13 @@ fn conversation_replay_recovers_failed_provider_body_turn_as_summary() {
         &session,
         temp.path(),
         "tool_call",
-        json!({"id":"call_subagents","name":"parallel_subagents","arguments":{"tasks":[{"intent":"CODE_WRITING_EXECUTION"}]}}),
+        json!({"id":"call_subagents","name":"subagents","arguments":{"tasks":[{"intent":"CODE_WRITING_EXECUTION"}]}}),
     );
     append_test_event(
         &session,
         temp.path(),
         "tool_result",
-        json!({"call_id":"call_subagents","result":{"tool_name":"parallel_subagents","success":true,"content":"g1 PASS\nVerification: cargo test context::tests::conversation_replay passed\nNext action: run cargo clippy -- -D warnings"}}),
+        json!({"call_id":"call_subagents","result":{"tool_name":"subagents","success":true,"content":"g1 PASS\nVerification: cargo test context::tests::conversation_replay passed\nNext action: run cargo clippy -- -D warnings"}}),
     );
     append_test_event(
         &session,
@@ -1038,7 +1038,7 @@ fn conversation_replay_recovers_failed_provider_body_turn_as_summary() {
     assert!(summary.contains("latest objective: fix resume recovery"));
     assert!(summary.contains("CWD:"));
     assert!(summary.contains(&temp.path().display().to_string()));
-    assert!(summary.contains("tool=parallel_subagents success=true"));
+    assert!(summary.contains("tool=subagents success=true"));
     assert!(summary.contains("g1 PASS"));
     assert!(
         summary.contains("Verification: cargo test context::tests::conversation_replay passed")
@@ -1078,13 +1078,13 @@ fn conversation_replay_recovers_semantic_progress_timeout_turn_as_summary() {
         &session,
         temp.path(),
         "tool_call",
-        json!({"id":"timeout_call","name":"parallel_subagents","arguments":{"tasks":[{"intent":"IMPLEMENT"}]}}),
+        json!({"id":"timeout_call","name":"subagents","arguments":{"tasks":[{"intent":"IMPLEMENT"}]}}),
     );
     append_test_event(
         &session,
         temp.path(),
         "tool_result",
-        json!({"call_id":"timeout_call","result":{"tool_name":"parallel_subagents","success":true,"content":"subagent finished narrow fix\nverification ready"}}),
+        json!({"call_id":"timeout_call","result":{"tool_name":"subagents","success":true,"content":"subagent finished narrow fix\nverification ready"}}),
     );
     append_test_event(
         &session,
@@ -1109,7 +1109,7 @@ fn conversation_replay_recovers_semantic_progress_timeout_turn_as_summary() {
     assert_eq!(replay.items.len(), 2);
     assert!(summary.contains("Session recovery summary for failed historical turn"));
     assert!(summary.contains("original objective: fix timeout replay recovery"));
-    assert!(summary.contains("tool=parallel_subagents success=true"));
+    assert!(summary.contains("tool=subagents success=true"));
     assert!(summary.contains("subagent finished narrow fix"));
     assert!(summary.contains("Last diagnostic/error category: provider_stream_timeout"));
     assert!(summary.contains("Diagnostic categories: provider_stream_timeout"));
@@ -1142,13 +1142,13 @@ fn conversation_replay_recovers_stream_idle_timeout_turn_as_summary() {
         &session,
         temp.path(),
         "tool_call",
-        json!({"id":"idle_timeout_call","name":"parallel_subagents","arguments":{"tasks":[{"intent":"IMPLEMENT"}]}}),
+        json!({"id":"idle_timeout_call","name":"subagents","arguments":{"tasks":[{"intent":"IMPLEMENT"}]}}),
     );
     append_test_event(
         &session,
         temp.path(),
         "tool_result",
-        json!({"call_id":"idle_timeout_call","result":{"tool_name":"parallel_subagents","success":true,"content":"subagent completed before idle timeout\nverification pending"}}),
+        json!({"call_id":"idle_timeout_call","result":{"tool_name":"subagents","success":true,"content":"subagent completed before idle timeout\nverification pending"}}),
     );
     append_test_event(
         &session,
@@ -1173,7 +1173,7 @@ fn conversation_replay_recovers_stream_idle_timeout_turn_as_summary() {
     assert_eq!(replay.items.len(), 2);
     assert!(summary.contains("Session recovery summary for failed historical turn"));
     assert!(summary.contains("original objective: recover stream idle timeout turn"));
-    assert!(summary.contains("tool=parallel_subagents success=true"));
+    assert!(summary.contains("tool=subagents success=true"));
     assert!(summary.contains("subagent completed before idle timeout"));
     assert!(summary.contains("Last diagnostic/error category: provider_stream_timeout"));
     assert!(summary.contains("Diagnostic categories: provider_stream_timeout"));
@@ -1207,13 +1207,13 @@ fn conversation_replay_recovery_summary_redacts_secrets() {
             "tool_call",
             session.id().to_string(),
             temp.path().to_path_buf(),
-            json!({"id":"secret_call","name":"parallel_subagents","arguments":{}}),
+            json!({"id":"secret_call","name":"subagents","arguments":{}}),
         ),
         SessionEvent::new(
             "tool_result",
             session.id().to_string(),
             temp.path().to_path_buf(),
-            json!({"call_id":"secret_call","result":{"tool_name":"parallel_subagents","success":true,"content":"PASS bearer rawBearerToken999 api_key=sk-toolSecret456 code=SECRETCODE"}}),
+            json!({"call_id":"secret_call","result":{"tool_name":"subagents","success":true,"content":"PASS bearer rawBearerToken999 api_key=sk-toolSecret456 code=SECRETCODE"}}),
         ),
         SessionEvent::new(
             "diagnostic",
@@ -1270,7 +1270,7 @@ fn conversation_replay_recovery_summary_tolerates_malformed_jsonl() {
             "tool_result",
             session.id().to_string(),
             temp.path().to_path_buf(),
-            json!({"call_id":"malformed_safe","result":{"tool_name":"parallel_subagents","success":true,"content":"PASS after malformed line"}}),
+            json!({"call_id":"malformed_safe","result":{"tool_name":"subagents","success":true,"content":"PASS after malformed line"}}),
         ),
         SessionEvent::new(
             "diagnostic",

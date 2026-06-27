@@ -222,7 +222,7 @@ impl MissionControlState {
                 }
             })
             .unwrap_or_else(|| "starting".to_string());
-        let subagents = (call.name == "parallel_subagents")
+        let subagents = (call.name == "subagents")
             .then(|| ActiveSubagentTranscript::from_tool_call(&id, &call.arguments));
         let active = ActiveToolTranscript {
             index: self.transcript.len(),
