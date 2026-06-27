@@ -116,16 +116,15 @@ impl MissionControlApp {
                             .map(|tool| tool.canonical_name().to_string())
                             .collect()
                     });
-                let subagents_section = if disabled_tools
-                    .contains(crate::tools::contract::tool_name::PARALLEL_SUBAGENTS)
-                {
-                    Ok(None)
-                } else {
-                    crate::subagents::profiles::render_subagent_profiles_prompt(
-                        Some(&run_config.paths.prompts),
-                        &discovery,
-                    )
-                };
+                let subagents_section =
+                    if disabled_tools.contains(crate::tools::contract::tool_name::SUBAGENTS) {
+                        Ok(None)
+                    } else {
+                        crate::subagents::profiles::render_subagent_profiles_prompt(
+                            Some(&run_config.paths.prompts),
+                            &discovery,
+                        )
+                    };
                 let agent = subagents_section.and_then(|subagents_section| {
                     crate::agent::AgentSession::new_with_prompt_dir_and_subagents_and_disabled(
                         run_config

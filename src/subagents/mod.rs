@@ -14,8 +14,8 @@ pub use config::SubagentRunConfig;
 #[allow(unused_imports)]
 pub(crate) use dto::{
     DEFAULT_SUBAGENT_CONCURRENCY, DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_CONCURRENCY,
-    MAX_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_TASKS, ParallelSubagentsArgs, ParallelSubagentsOutput,
-    ParallelSubagentsSummary, SubagentStatus, SubagentTask, SubagentTaskResult,
+    MAX_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_TASKS, SubagentStatus, SubagentTask, SubagentTaskResult,
+    SubagentsArgs, SubagentsOutput, SubagentsSummary,
 };
 
 use crate::{
@@ -30,33 +30,33 @@ use scheduler::{SchedulerWaitConfig, SubagentScheduler};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) -> ToolResult {
-    match serde_json::from_value::<ParallelSubagentsArgs>(arguments)
+pub fn dispatch_subagents(arguments: Value, config: SubagentRunConfig) -> ToolResult {
+    match serde_json::from_value::<SubagentsArgs>(arguments)
         .map_err(anyhow::Error::from)
-        .and_then(|args| run_parallel_subagents(args, config))
+        .and_then(|args| run_subagents(args, config))
     {
         Ok(mut output) => {
-            worker::truncate_parallel_subagents_output(&mut output);
-            let serializable_output = SerializableParallelSubagentsOutput::from(&output);
+            worker::truncate_subagents_output(&mut output);
+            let serializable_output = SerializableSubagentsOutput::from(&output);
             match serde_json::to_string_pretty(&serializable_output) {
                 Ok(content) => ToolResult {
-                    tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
+                    tool_name: tool_name::SUBAGENTS.to_string(),
                     success: output.summary.failed == 0,
                     content,
                     metadata: json!({(meta::SUMMARY): output.summary}),
                     display: ToolResultDisplay::default(),
                 },
                 Err(error) => ToolResult {
-                    tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
+                    tool_name: tool_name::SUBAGENTS.to_string(),
                     success: false,
-                    content: format!("parallel_subagents output serialization failed: {error}"),
+                    content: format!("subagents output serialization failed: {error}"),
                     metadata: json!({}),
                     display: ToolResultDisplay::default(),
                 },
             }
         }
         Err(error) => ToolResult {
-            tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
+            tool_name: tool_name::SUBAGENTS.to_string(),
             success: false,
             content: error.to_string(),
             metadata: json!({}),
@@ -66,8 +66,8 @@ pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) 
 }
 
 #[derive(Serialize)]
-struct SerializableParallelSubagentsOutput<'a> {
-    summary: &'a ParallelSubagentsSummary,
+struct SerializableSubagentsOutput<'a> {
+    summary: &'a SubagentsSummary,
     results: Vec<SerializableSubagentTaskResult<'a>>,
 }
 
@@ -89,8 +89,8 @@ struct SerializableSubagentTaskResult<'a> {
     error: &'a Option<String>,
 }
 
-impl<'a> From<&'a ParallelSubagentsOutput> for SerializableParallelSubagentsOutput<'a> {
-    fn from(output: &'a ParallelSubagentsOutput) -> Self {
+impl<'a> From<&'a SubagentsOutput> for SerializableSubagentsOutput<'a> {
+    fn from(output: &'a SubagentsOutput) -> Self {
         Self {
             summary: &output.summary,
             results: output
@@ -129,23 +129,23 @@ impl<'a> From<&'a SubagentTaskResult> for SerializableSubagentTaskResult<'a> {
     }
 }
 
-pub fn run_parallel_subagents(
-    args: ParallelSubagentsArgs,
+pub fn run_subagents(
+    args: SubagentsArgs,
     config: SubagentRunConfig,
-) -> anyhow::Result<ParallelSubagentsOutput> {
-    run_parallel_subagents_with_wait(args, config, SchedulerWaitConfig::default())
+) -> anyhow::Result<SubagentsOutput> {
+    run_subagents_with_wait(args, config, SchedulerWaitConfig::default())
 }
 
-fn run_parallel_subagents_with_wait(
-    args: ParallelSubagentsArgs,
+fn run_subagents_with_wait(
+    args: SubagentsArgs,
     config: SubagentRunConfig,
     wait: SchedulerWaitConfig,
-) -> anyhow::Result<ParallelSubagentsOutput> {
-    if config.depth >= config.parent_tools.parallel_subagents_max_depth() {
+) -> anyhow::Result<SubagentsOutput> {
+    if config.depth >= config.parent_tools.subagents_max_depth() {
         anyhow::bail!(
-            "parallel_subagents nesting limit reached (depth {}, max_depth {})",
+            "subagents nesting limit reached (depth {}, max_depth {})",
             config.depth,
-            config.parent_tools.parallel_subagents_max_depth()
+            config.parent_tools.subagents_max_depth()
         );
     }
     config.cancellation.check()?;
@@ -164,10 +164,7 @@ fn run_parallel_subagents_with_wait(
                 parent_id: None,
                 kind: ActivityKind::SubagentBatch,
                 status: ActivityStatus::Running,
-                metadata: ActivityMetadata::new(format!(
-                    "parallel_subagents · {} tasks",
-                    args.tasks.len()
-                )),
+                metadata: ActivityMetadata::new(format!("subagents · {} tasks", args.tasks.len())),
             },
         );
     }

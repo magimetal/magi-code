@@ -21,12 +21,12 @@ pub struct SubagentTask {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct ParallelSubagentsArgs {
+pub struct SubagentsArgs {
     pub tasks: Vec<SubagentTask>,
     pub concurrency: Option<usize>,
 }
 
-impl ParallelSubagentsArgs {
+impl SubagentsArgs {
     pub(crate) fn from_validated_parts(
         tasks: Vec<SubagentTask>,
         concurrency: Option<usize>,
@@ -38,12 +38,10 @@ impl ParallelSubagentsArgs {
 
     pub(crate) fn validated_concurrency(&self) -> anyhow::Result<usize> {
         if self.tasks.is_empty() {
-            anyhow::bail!("parallel_subagents requires at least one task");
+            anyhow::bail!("subagents requires at least one task");
         }
         if self.tasks.len() > MAX_SUBAGENT_TASKS {
-            anyhow::bail!(
-                "parallel_subagents supports at most {MAX_SUBAGENT_TASKS} tasks per batch"
-            );
+            anyhow::bail!("subagents supports at most {MAX_SUBAGENT_TASKS} tasks per batch");
         }
         for (index, task) in self.tasks.iter().enumerate() {
             if task.intent.trim().is_empty() {
@@ -89,7 +87,7 @@ pub enum SubagentStatus {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-pub struct ParallelSubagentsSummary {
+pub struct SubagentsSummary {
     pub total: usize,
     pub completed: usize,
     pub failed: usize,
@@ -98,7 +96,7 @@ pub struct ParallelSubagentsSummary {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-pub struct ParallelSubagentsOutput {
-    pub summary: ParallelSubagentsSummary,
+pub struct SubagentsOutput {
+    pub summary: SubagentsSummary,
     pub results: Vec<SubagentTaskResult>,
 }

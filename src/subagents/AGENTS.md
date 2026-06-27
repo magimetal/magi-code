@@ -18,7 +18,7 @@ Bounded child-agent runtime: parallel task tool, identity profile binding, child
 | Coverage | `tests.rs` | Safety limits, cwd, identity, scheduler, output truncation regressions. |
 
 ## CONVENTIONS
-- Keep `parallel_subagents` bounded: tasks ≤ 10, concurrency ≤ 4, default max depth 2.
+- Keep `subagents` bounded: tasks ≤ 10, concurrency ≤ 4, default max depth 2.
 - Check depth before child scheduling; nested tool enablement must respect parent `ToolRuntime` limits.
 - Resolve child cwd through `resolve_child_cwd`; canonical path first, policy second.
 - Preserve `g1`, `g2`, ... stable result ids from scheduler order.

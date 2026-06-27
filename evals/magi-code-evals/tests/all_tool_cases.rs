@@ -17,7 +17,7 @@ const ALL_TOOL_DIRS: [&str; 14] = [
     "grep",
     "find",
     "skill",
-    "parallel_subagents",
+    "subagents",
     "code_search",
     "view_image",
     "web_fetch",
@@ -31,7 +31,7 @@ const NEW_TOOL_DIRS: [&str; 11] = [
     "grep",
     "find",
     "skill",
-    "parallel_subagents",
+    "subagents",
     "code_search",
     "view_image",
     "web_fetch",
@@ -53,7 +53,7 @@ fn remaining_tool_case_dirs_parse() {
         ("grep", 4),
         ("find", 4),
         ("skill", 3),
-        ("parallel_subagents", 4),
+        ("subagents", 4),
         ("code_search", 4),
         ("view_image", 3),
         ("web_fetch", 3),
@@ -326,22 +326,22 @@ fn synthetic_call_for_instruction(instruction: &str) -> (&'static str, Value) {
         )
     } else if instruction.contains("parser behavior") {
         (
-            "parallel_subagents",
+            "subagents",
             json!({"tasks": [{"intent": "Investigate parser behavior"}]}),
         )
     } else if instruction.contains("inspect tests") {
         (
-            "parallel_subagents",
+            "subagents",
             json!({"tasks": [{"intent": "Inspect tests"}, {"intent": "Inspect docs"}]}),
         )
     } else if instruction.contains("concurrency 2") {
         (
-            "parallel_subagents",
+            "subagents",
             json!({"concurrency": 2, "tasks": [{"intent": "Research option A"}, {"intent": "Research option B"}]}),
         )
     } else if instruction.contains("identity tars-execution-review") {
         (
-            "parallel_subagents",
+            "subagents",
             json!({"tasks": [{"intent": "Review Rust eval tests", "agent": "reviewer", "identity": "tars-execution-review", "context": "Focus on eval tests only", "cwd": "evals"}]}),
         )
     } else if instruction.contains("serde_json Value") {

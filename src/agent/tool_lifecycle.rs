@@ -1226,7 +1226,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn parent_parallel_subagents_tool_can_record_lifecycle_without_provider_output_change() {
+    fn parent_subagents_tool_can_record_lifecycle_without_provider_output_change() {
         let temp = tempfile::TempDir::new().unwrap();
         let session = SessionManager::new(temp.path().join("sessions"))
             .create()
@@ -1238,7 +1238,7 @@ mod tests {
                 before_tool: vec![HookDefinition {
                     label: Some("parent-only".into()),
                     command: "true".into(),
-                    include_tools: vec!["parallel_subagents".into()],
+                    include_tools: vec!["subagents".into()],
                     ..HookDefinition::default()
                 }],
                 ..HookSettings::default()
@@ -1250,7 +1250,7 @@ mod tests {
         let mut output_sink = None;
         let call = ToolCall {
             id: "subagents_1".to_string(),
-            name: "parallel_subagents".to_string(),
+            name: "subagents".to_string(),
             arguments: json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
         };
 
@@ -1270,7 +1270,7 @@ mod tests {
         else {
             panic!("expected dispatched outcome");
         };
-        assert_eq!(provider_result.tool_name, "parallel_subagents");
+        assert_eq!(provider_result.tool_name, "subagents");
         assert!(!provider_result.output.contains("hook_lifecycle"));
         assert!(
             session
@@ -1278,7 +1278,7 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|event| event.event_type == "hook_lifecycle"
-                    && event.payload["target_tool"] == "parallel_subagents")
+                    && event.payload["target_tool"] == "subagents")
         );
     }
 

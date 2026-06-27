@@ -14,7 +14,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
-- Refined tool prompt descriptions for `ast_grep`, `bash`, `browser`, `edit`, `find`, `parallel_subagents`, and system/tool prompt wrappers.
+- Renamed the `parallel_subagents` tool to `subagents` across the codebase for clarity: tool name, Rust types, functions, fields, settings key (`tools.subagents` with serde alias `parallel_subagents` for backwards compatibility), prompt files, and prompt tag `<Parallel-Subagent-Identities>` → `<Subagent-Identities>`.
+- Refined tool prompt descriptions for `ast_grep`, `bash`, `browser`, `edit`, `find`, `subagents`, and system/tool prompt wrappers.
 - Relaxed eval expectations across `ast_grep`, `bash`, `browser`, `edit`, `find`, `view_image`, and `web_search` to accept valid model behavior variants.
 - Clarified the `web_search` eval instruction to avoid `code_search` ambiguity.
 - Added precision wording to the edit eval instruction for exact text matching.

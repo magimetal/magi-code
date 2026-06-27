@@ -2,10 +2,7 @@ use super::{
     activity::emit_activity,
     config::SubagentRunConfig,
     cwd::resolve_child_cwd,
-    dto::{
-        ParallelSubagentsOutput, ParallelSubagentsSummary, SubagentStatus, SubagentTask,
-        SubagentTaskResult,
-    },
+    dto::{SubagentStatus, SubagentTask, SubagentTaskResult, SubagentsOutput, SubagentsSummary},
     worker::{SubagentRunInput, failed_result_with_session, format_duration, run_one_subagent},
 };
 use crate::{
@@ -162,7 +159,7 @@ impl SubagentScheduler {
                 let cwd = resolve_child_cwd(
                     &config.parent_cwd,
                     task.cwd.as_deref(),
-                    config.parent_tools.parallel_subagents_absolute_paths(),
+                    config.parent_tools.subagents_absolute_paths(),
                 )?;
                 let (cancellation, cancel_handle) = config.cancellation.child_token();
                 Ok(PreparedSubagentTask {
@@ -203,7 +200,7 @@ impl SubagentScheduler {
         })
     }
 
-    pub(super) fn run(mut self) -> anyhow::Result<ParallelSubagentsOutput> {
+    pub(super) fn run(mut self) -> anyhow::Result<SubagentsOutput> {
         let (sender, receiver) = mpsc::channel();
         let mut workers = Vec::new();
         for _ in 0..self.concurrency {
@@ -596,7 +593,7 @@ pub(super) fn join_finished_workers(workers: &mut Vec<thread::JoinHandle<()>>) {
     }
 }
 
-pub(super) fn output_from_results(results: Vec<SubagentTaskResult>) -> ParallelSubagentsOutput {
+pub(super) fn output_from_results(results: Vec<SubagentTaskResult>) -> SubagentsOutput {
     let completed = results
         .iter()
         .filter(|result| result.status == SubagentStatus::Completed)
@@ -611,8 +608,8 @@ pub(super) fn output_from_results(results: Vec<SubagentTaskResult>) -> ParallelS
         .try_fold(0_u64, |total, tokens| {
             tokens.map(|tokens| total.saturating_add(tokens))
         });
-    ParallelSubagentsOutput {
-        summary: ParallelSubagentsSummary {
+    SubagentsOutput {
+        summary: SubagentsSummary {
             total: results.len(),
             completed,
             failed,

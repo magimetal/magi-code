@@ -165,7 +165,7 @@ pub struct ProviderRequest {
     send_default_reasoning_summary: bool,
     semantic_progress_timeout: Option<Duration>,
     prompt_cache_key: Option<String>,
-    parallel_subagents_tool_enabled: bool,
+    subagents_tool_enabled: bool,
     dynamic_tool_definitions: Arc<[Value]>,
     disabled_tool_names: Arc<[String]>,
 }
@@ -234,7 +234,7 @@ impl ProviderRequest {
         )
         .with_thinking_level(self.thinking_level)
         .with_default_reasoning_summary(self.send_default_reasoning_summary)
-        .with_parallel_subagents_tool_enabled(self.parallel_subagents_tool_enabled)
+        .with_subagents_tool_enabled(self.subagents_tool_enabled)
         .with_disabled_tool_names(self.disabled_tool_names.to_vec())
         .with_dynamic_tool_definitions(self.dynamic_tool_definitions.to_vec());
         request.stream = self.stream;
@@ -361,14 +361,14 @@ impl ProviderRequest {
         self.prompt_cache_key.as_deref()
     }
 
-    pub(crate) fn with_parallel_subagents_tool_enabled(mut self, enabled: bool) -> Self {
-        self.parallel_subagents_tool_enabled = enabled;
+    pub(crate) fn with_subagents_tool_enabled(mut self, enabled: bool) -> Self {
+        self.subagents_tool_enabled = enabled;
         self
     }
 
     #[cfg(test)]
-    pub(crate) fn parallel_subagents_tool_enabled(&self) -> bool {
-        self.parallel_subagents_tool_enabled
+    pub(crate) fn subagents_tool_enabled(&self) -> bool {
+        self.subagents_tool_enabled
     }
 
     pub(crate) fn with_dynamic_tool_definitions(mut self, definitions: Vec<Value>) -> Self {
@@ -396,7 +396,7 @@ impl ProviderRequest {
             .cloned()
             .collect::<HashSet<_>>();
         tool_definitions_json_with_dynamic(
-            self.parallel_subagents_tool_enabled,
+            self.subagents_tool_enabled,
             &self.dynamic_tool_definitions,
             &disabled,
         )
@@ -440,7 +440,7 @@ impl ProviderRequest {
             send_default_reasoning_summary: false,
             semantic_progress_timeout: None,
             prompt_cache_key: None,
-            parallel_subagents_tool_enabled: true,
+            subagents_tool_enabled: true,
             dynamic_tool_definitions: Arc::from(Vec::<Value>::new().into_boxed_slice()),
             disabled_tool_names: Arc::from(Vec::<String>::new().into_boxed_slice()),
         }

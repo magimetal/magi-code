@@ -2,7 +2,7 @@ use crate::providers::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderToolResult,
 };
 #[cfg(test)]
-use crate::tools::mvp_tool_definitions_json_with_parallel_subagents;
+use crate::tools::mvp_tool_definitions_json_with_subagents;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 #[cfg(test)]
@@ -175,8 +175,8 @@ fn chat_completion_message_json(message: &ChatMessage) -> Value {
 static CHAT_COMPLETION_TOOLS_JSON: OnceLock<Value> = OnceLock::new();
 
 #[cfg(test)]
-pub(crate) fn chat_completion_tools_json(include_parallel_subagents: bool) -> Value {
-    if include_parallel_subagents {
+pub(crate) fn chat_completion_tools_json(include_subagents: bool) -> Value {
+    if include_subagents {
         CHAT_COMPLETION_TOOLS_JSON
             .get_or_init(|| build_chat_completion_tools_json(true))
             .clone()
@@ -186,9 +186,9 @@ pub(crate) fn chat_completion_tools_json(include_parallel_subagents: bool) -> Va
 }
 
 #[cfg(test)]
-pub(crate) fn build_chat_completion_tools_json(include_parallel_subagents: bool) -> Value {
-    chat_completion_tools_from_definitions(mvp_tool_definitions_json_with_parallel_subagents(
-        include_parallel_subagents,
+pub(crate) fn build_chat_completion_tools_json(include_subagents: bool) -> Value {
+    chat_completion_tools_from_definitions(mvp_tool_definitions_json_with_subagents(
+        include_subagents,
     ))
 }
 
