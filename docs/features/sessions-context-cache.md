@@ -8,7 +8,7 @@ Understand persisted JSONL sessions, full structured history replay, context bud
 
 ## Details
 
-Sessions are JSONL files under `~/.mc/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, and subagent summaries where applicable. Slash-command errors are recorded as diagnostics when a session is active. `/prune-sessions [days]` is opt-in destructive cleanup for this directory: no argument means older than 30 days, one positive integer sets a custom threshold, and invalid forms delete nothing.
+Sessions are JSONL files under `~/.magi-code/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, and subagent summaries where applicable. Slash-command errors are recorded as diagnostics when a session is active. `/prune-sessions [days]` is opt-in destructive cleanup for this directory: no argument means older than 30 days, one positive integer sets a custom threshold, and invalid forms delete nothing.
 
 Default context budget:
 
@@ -25,7 +25,7 @@ Local-only event types include `hook_diagnostic`, `hook_lifecycle`, `context_cac
 
 `/compact [custom instructions]` creates an explicit replay checkpoint for an active persisted session. The command sends the current provider-visible replay state to the selected compaction model with `prompts/compact.md`, no tool execution, and no tool definitions. On success, one append-only `compaction` event stores the sanitized summary plus non-secret provider/model metadata; raw earlier JSONL events remain on disk. Future provider requests include exactly the latest valid summary boundary plus provider-visible events after that checkpoint. Repeated compaction uses current replay state, so older raw turns are not resurrected. Sessions disabled with `--no-session` or missing an active session fail locally before provider dispatch.
 
-`/prune-sessions [days]` deletes only regular top-level `*.jsonl` session files under the configured session root. Activity age comes from the latest valid event timestamp when available, with file modified time as fallback for empty or malformed legacy files. Files newer than or equal to the cutoff stay; files strictly older than the cutoff are removed unless they are the active session. Directories, nested files, symlinks, wrong extensions, invalid session ids, cache files, auth/settings files, and non-session `~/.mc` data are ignored. Results report deleted count, skipped active-session count when applicable, and failed deletion count/session ids. Deleted session files are removed from local history and cannot be resumed through `magi-code`.
+`/prune-sessions [days]` deletes only regular top-level `*.jsonl` session files under the configured session root. Activity age comes from the latest valid event timestamp when available, with file modified time as fallback for empty or malformed legacy files. Files newer than or equal to the cutoff stay; files strictly older than the cutoff are removed unless they are the active session. Directories, nested files, symlinks, wrong extensions, invalid session ids, cache files, auth/settings files, and non-session `~/.magi-code` data are ignored. Results report deleted count, skipped active-session count when applicable, and failed deletion count/session ids. Deleted session files are removed from local history and cannot be resumed through `magi-code`.
 
 Compaction uses the active provider/model by default. To override, set both non-blank `compaction.provider` and `compaction.model` in `settings.json`; partial or blank override fails without writing a checkpoint. Use `/new` when you want a clean session instead of a summarized continuation boundary.
 
@@ -35,9 +35,9 @@ If full assembled request exceeds `context.max_tokens - context.reserve_tokens` 
 
 `context.keep_recent_tokens` remains accepted for settings compatibility and bounded non-provider helper reads, but it no longer selects active provider-visible session history.
 
-Reusable context diagnostics may be cached under `~/.mc/cache`. Cache keys are SHA-256 hex digests over provider, model, stable system prompt, ordered structured conversation input, and file fingerprints when present. These are local diagnostics only; provider-side cache hits are opportunistic and not promised.
+Reusable context diagnostics may be cached under `~/.magi-code/cache`. Cache keys are SHA-256 hex digests over provider, model, stable system prompt, ordered structured conversation input, and file fingerprints when present. These are local diagnostics only; provider-side cache hits are opportunistic and not promised.
 
-OpenAI Codex and custom-provider model catalogs are cached under `~/.mc/cache/model-catalog/<provider>.json`. Catalog cache entries contain sanitized model identifiers and display metadata only, never API keys, OAuth tokens, bearer headers, account ids, or raw provider responses. Context budgets use only explicit context/input metadata; output-token limits remain separate output metadata and are never used as context-window fallback.
+OpenAI Codex and custom-provider model catalogs are cached under `~/.magi-code/cache/model-catalog/<provider>.json`. Catalog cache entries contain sanitized model identifiers and display metadata only, never API keys, OAuth tokens, bearer headers, account ids, or raw provider responses. Context budgets use only explicit context/input metadata; output-token limits remain separate output metadata and are never used as context-window fallback.
 
 ---
 

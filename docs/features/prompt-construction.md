@@ -46,7 +46,7 @@ Progressive shape:
 
 <Additional-Context-Files>
   These files are automatically injected and MUST ALWAYS be remembered and considered in every action, do NOT read these files again:
-  <Context File=/Users/example/.mc/AGENTS.md>
+  <Context File=/Users/example/.magi-code/AGENTS.md>
 raw user instruction file
   </Context>
   <Context File=/repo/AGENTS.md>
@@ -57,7 +57,7 @@ raw repo instruction file
 
 ## Template fragments
 
-Bundled defaults live in `prompts/`. User overrides live in `$MC_HOME/prompts/` or `~/.mc/prompts/` and are selected per fragment; missing overrides fall back independently to bundled defaults.
+Bundled defaults live in `prompts/`. User overrides live in `$MC_HOME/prompts/` or `~/.magi-code/prompts/` and are selected per fragment; missing overrides fall back independently to bundled defaults.
 
 | Fragment | Role | Variables |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ Runtime facts are local and bounded:
 
 Instruction discovery is intentionally narrow and ordered:
 
-1. user file: `$MC_HOME/AGENTS.md` / `~/.mc/AGENTS.md`
+1. user file: `$MC_HOME/AGENTS.md` / `~/.magi-code/AGENTS.md`
 2. repository file: active project root `AGENTS.md`
 
 Discovered files are appended after tool, subagent, and skill sections inside `<Additional-Context-Files>`. Each file uses:

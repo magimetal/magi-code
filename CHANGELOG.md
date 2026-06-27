@@ -8,12 +8,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added automatic one-time migration of default config directory from `~/.mc` to `~/.magi-code` on first launch. Migration runs only when `MC_HOME` is unset and `~/.magi-code` does not exist.
 - Added multi-turn eval continuation: read-only first responses now trigger a second API call with synthetic tool results, enabling models that read before editing to proceed.
 - Added realistic synthetic tool results in eval continuation, using per-file mock content so read-before-edit models can proceed to mutation calls.
 - Added failure analysis documentation for eval matrix results.
 
 ### Changed
 
+- Changed default config directory from `~/.mc` to `~/.magi-code`. Set `MC_HOME` to override.
+- Relaxed `ast_grep` eval expectations by dropping exact pattern/rewrite string matching, accepting valid AST metavariable variants.
+- Simplified edit eval expectations by removing strict read-before-edit ordering requirements.
 - Renamed the `parallel_subagents` tool to `subagents` across the codebase for clarity: tool name, Rust types, functions, fields, settings key (`tools.subagents` with serde alias `parallel_subagents` for backwards compatibility), prompt files, and prompt tag `<Parallel-Subagent-Identities>` → `<Subagent-Identities>`.
 - Refined tool prompt descriptions for `ast_grep`, `bash`, `browser`, `edit`, `find`, `subagents`, and system/tool prompt wrappers.
 - Relaxed eval expectations across `ast_grep`, `bash`, `browser`, `edit`, `find`, `view_image`, and `web_search` to accept valid model behavior variants.

@@ -14,7 +14,7 @@ Never commit real credentials, copied tokens, account ids, terminal auth output,
 
 `anthropic` is a first-class Anthropic Messages API provider. It uses Anthropic API billing credits, not Claude Code subscription, Claude Code OAuth, `claude auth login`, or Claude credential files.
 
-Runtime auth uses `ANTHROPIC_API_KEY` first, then provider-keyed API-key auth in `~/.mc/auth.json`. `OPENAI_API_KEY`, `MC_API_KEY`, and `--api-key` are ignored for Anthropic to avoid sending wrong-provider secrets.
+Runtime auth uses `ANTHROPIC_API_KEY` first, then provider-keyed API-key auth in `~/.magi-code/auth.json`. `OPENAI_API_KEY`, `MC_API_KEY`, and `--api-key` are ignored for Anthropic to avoid sending wrong-provider secrets.
 
 ```sh
 export ANTHROPIC_API_KEY="<ANTHROPIC_API_KEY>"
@@ -47,7 +47,7 @@ Credential priority:
 
 1. macOS Keychain service `Claude Code-credentials`.
 2. `~/.claude/.credentials.json` with Claude Code `claudeAiOauth` access/refresh tokens.
-3. Explicit provider-keyed API-key fallback in `~/.mc/auth.json` or `$MC_HOME/auth.json`:
+3. Explicit provider-keyed API-key fallback in `~/.magi-code/auth.json` or `$MC_HOME/auth.json`:
 
 ```json
 {
@@ -63,7 +63,7 @@ Static model aliases are available through `/model`: `claude-code/sonnet`, `clau
 
 ### Custom OpenAI-compatible providers
 
-Use `/login custom-provider` to add a provider. Setup stores only non-secret metadata in `~/.mc/settings.json`: provider id, display label, normalized API-root base URL, optional API-key environment variable name, optional `models_dev_provider` namespace for catalog metadata enrichment, optional provider-local `use_responses_endpoint` endpoint mode, and optional `extra_models` catalog override ids.
+Use `/login custom-provider` to add a provider. Setup stores only non-secret metadata in `~/.magi-code/settings.json`: provider id, display label, normalized API-root base URL, optional API-key environment variable name, optional `models_dev_provider` namespace for catalog metadata enrichment, optional provider-local `use_responses_endpoint` endpoint mode, and optional `extra_models` catalog override ids.
 
 Base URLs must be API roots, for example `https://provider.example/v1`, `https://provider.example/v4`, `https://provider.example/api`, a bare HTTPS host such as `https://provider.example`, or loopback development URLs such as `http://localhost:11434/v1`. Endpoint URLs such as `/responses`, `/models`, `/completions`, and `/chat/completions` are rejected. Non-loopback `http://` URLs are rejected.
 
@@ -111,7 +111,7 @@ Recommended setup:
 /login openai-codex
 ```
 
-The login flow starts a ChatGPT account browser OAuth flow, displays the authorization URL in the active interface, binds a loopback listener to `127.0.0.1:1455` for the registered redirect URI `http://localhost:1455/auth/callback`, and stores credentials in `~/.mc/auth.json` or `$MC_HOME/auth.json`. Mission Control supports `Ctrl-Y` to copy the URL and `Ctrl-O` to open it in a browser. If loopback callback fails, both classic shell and Mission Control provide a transient manual paste fallback for the final redirect URL or authorization code.
+The login flow starts a ChatGPT account browser OAuth flow, displays the authorization URL in the active interface, binds a loopback listener to `127.0.0.1:1455` for the registered redirect URI `http://localhost:1455/auth/callback`, and stores credentials in `~/.magi-code/auth.json` or `$MC_HOME/auth.json`. Mission Control supports `Ctrl-Y` to copy the URL and `Ctrl-O` to open it in a browser. If loopback callback fails, both classic shell and Mission Control provide a transient manual paste fallback for the final redirect URL or authorization code.
 
 Do not pass Codex OAuth tokens through `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY`. The runtime refuses API-key/runtime-token auth for `openai-codex` to avoid sending the wrong secret to the wrong transport.
 

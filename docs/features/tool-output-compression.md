@@ -8,7 +8,7 @@ Reduce provider-visible tokens for high-volume tool results with deterministic s
 
 ## Enable
 
-Disabled by default. Opt in through `~/.mc/settings.json`:
+Disabled by default. Opt in through `~/.magi-code/settings.json`:
 
 ```json
 {

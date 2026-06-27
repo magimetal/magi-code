@@ -27,7 +27,7 @@ Hook facts:
 
 ## Quick start
 
-Add this to `~/.mc/settings.json`:
+Add this to `~/.magi-code/settings.json`:
 
 ```json
 {
@@ -252,7 +252,7 @@ Before payload shape:
   "context": {
     "cwd": "/Users/example/project",
     "session_id": "session-id-if-enabled",
-    "session_path": "/Users/example/.mc/sessions/session-id-if-enabled.jsonl",
+    "session_path": "/Users/example/.magi-code/sessions/session-id-if-enabled.jsonl",
     "provider_id": "openai-codex",
     "model_id": "gpt-5",
     "agent_id": "tars",

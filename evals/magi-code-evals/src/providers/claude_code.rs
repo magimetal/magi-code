@@ -313,11 +313,11 @@ fn auth_file_path() -> Result<PathBuf> {
     }
     let home = env::var_os("HOME").ok_or_else(|| {
         EvalHarnessError::ProviderAuth(
-            "HOME is required to locate ~/.mc/auth.json; set MC_HOME or Claude Code env credentials"
+            "HOME is required to locate ~/.magi-code/auth.json; set MC_HOME or Claude Code env credentials"
                 .to_owned(),
         )
     })?;
-    Ok(PathBuf::from(home).join(".mc/auth.json"))
+    Ok(PathBuf::from(home).join(".magi-code/auth.json"))
 }
 
 fn bounded_text(text: &str, limit: usize) -> String {

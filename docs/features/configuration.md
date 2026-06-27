@@ -8,7 +8,7 @@ Configure local runtime state, settings precedence, non-secret options, selected
 
 ## Details
 
-Runtime state lives under `~/.mc` by default. Set `MC_HOME` to isolate runs for tests or separate profiles:
+Runtime state lives under `~/.magi-code` by default. Set `MC_HOME` to isolate runs for tests or separate profiles. Existing `~/.mc` auto-migrates on first launch only when `MC_HOME` is unset and `~/.magi-code` does not exist; if both directories exist, no migration occurs and `~/.magi-code` is used.
 
 ```sh
 MC_HOME=.mc-local cargo run --bin magi-code -- --no-session
@@ -18,29 +18,29 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, MCP stdio/HTTP server, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
-| `~/.mc/state/settings.schema.json` | Generated JSON Schema for `settings.json`, produced from Rust settings structs during startup. Non-secret and safe to regenerate. |
-| `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
-| `~/.mc/AGENTS.md` | User-level instructions. |
-| `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments, including `compact.md` for `/compact` summaries. |
-| `~/.mc/skills/<skill-name>/SKILL.md` | User-level skills. |
-| `~/.mc/skills/<folder>/<skill-name>/SKILL.md` | User-level skills grouped one folder deep; skill name remains `<skill-name>`. |
-| `~/.mc/subagents/<identity-id>.md` | Optional discoverable subagent identity profiles. |
-| `~/.mc/primary-agents/<agent-id>.md` | Optional discoverable primary-agent profiles for Mission Control main-assistant selection. |
-| `~/.mc/cache` | Local context/cache data, including sanitized model catalogs. |
-| `~/.mc/sessions` | JSONL session artifacts. |
-| `~/.mc/state` | Runtime state, including generated `settings.schema.json`. |
+| `~/.magi-code/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, MCP stdio/HTTP server, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
+| `~/.magi-code/state/settings.schema.json` | Generated JSON Schema for `settings.json`, produced from Rust settings structs during startup. Non-secret and safe to regenerate. |
+| `~/.magi-code/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
+| `~/.magi-code/AGENTS.md` | User-level instructions. |
+| `~/.magi-code/prompts/*.md` | Optional user overrides for bundled prompt fragments, including `compact.md` for `/compact` summaries. |
+| `~/.magi-code/skills/<skill-name>/SKILL.md` | User-level skills. |
+| `~/.magi-code/skills/<folder>/<skill-name>/SKILL.md` | User-level skills grouped one folder deep; skill name remains `<skill-name>`. |
+| `~/.magi-code/subagents/<identity-id>.md` | Optional discoverable subagent identity profiles. |
+| `~/.magi-code/primary-agents/<agent-id>.md` | Optional discoverable primary-agent profiles for Mission Control main-assistant selection. |
+| `~/.magi-code/cache` | Local context/cache data, including sanitized model catalogs. |
+| `~/.magi-code/sessions` | JSONL session artifacts. |
+| `~/.magi-code/state` | Runtime state, including generated `settings.schema.json`. |
 
 Configuration precedence:
 
 1. CLI flags: `--provider`, `--model`, `--api-key`.
 2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `NO_COLOR`, `MC_API_KEY`.
-3. `~/.mc/settings.json` for non-secret settings and provider-keyed `~/.mc/auth.json` for credentials.
+3. `~/.magi-code/settings.json` for non-secret settings and provider-keyed `~/.magi-code/auth.json` for credentials.
 4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, `no_color: false`, and `file_autocomplete_respects_gitignore: true`.
 
 Provider-specific auth exceptions: `openai-codex` ignores API keys and requires provider-keyed OAuth; `anthropic` uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth; `claude-code` reads Claude Code OAuth from Keychain/`~/.claude/.credentials.json` first and uses only explicit provider-keyed `claude-code` API-key fallback, not `--api-key`, `MC_API_KEY`, or ambient `ANTHROPIC_API_KEY`.
 
-### Example `~/.mc/settings.json`
+### Example `~/.magi-code/settings.json`
 
 ```json
 {
@@ -122,7 +122,7 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
   },
   "instructions": {
     "additional_markdown_paths": [
-      "/Users/example/.mc/prompt-packs/team-rules.md",
+      "/Users/example/.magi-code/prompt-packs/team-rules.md",
       "/Users/example/Dev/shared-instructions/review-checklist.md"
     ]
   },
@@ -177,11 +177,11 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
 
 Notes:
 
-- Startup generates `~/.mc/state/settings.schema.json` from Rust settings structs and adds `$schema: "./state/settings.schema.json"` to `settings.json` when the file is missing or already valid. Existing custom `$schema` values and unknown top-level fields are preserved. Malformed JSON, non-object JSON, serde-invalid settings, or custom-provider-invalid settings are not rewritten; runtime validation remains authoritative.
+- Startup generates `~/.magi-code/state/settings.schema.json` from Rust settings structs and adds `$schema: "./state/settings.schema.json"` to `settings.json` when the file is missing or already valid. Existing custom `$schema` values and unknown top-level fields are preserved. Malformed JSON, non-object JSON, serde-invalid settings, or custom-provider-invalid settings are not rewritten; runtime validation remains authoritative.
 - `$schema` is editor metadata ignored by the settings parser. It does not validate `auth.json`, replace runtime validation, or allow credential fields in settings.
 - Legacy flat settings keys `provider`, `model`, `thinking_level`, `herdr`, and `disabled_skills` are still read for existing files. Canonical writes use `selected_model`, `integrations.herdr`, and `skills.disabled` and do not re-emit those legacy flat keys.
-- `instructions.additional_markdown_paths` is optional and non-secret. Each entry must be an absolute path to a readable UTF-8 `.md` file. Files append after `~/.mc/AGENTS.md` and active-working-directory `AGENTS.md` in configured order, and inherited subagents receive the same content. Invalid relative, non-markdown, missing, directory, unreadable, or non-UTF-8 entries fail locally before any provider request. Do not put API keys, OAuth tokens, bearer headers, account ids, or private auth output in configured instruction files.
-- `skills.additional_paths` is optional and non-secret. Each entry must be an absolute directory path containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children. Relative entries are skipped and reported as skill-discovery diagnostics. Configured roots are discovered after legacy `~/.agents/skills` and `~/.mc/skills`, before active-repository `.agents/skills`; later configured roots override earlier configured roots for same-name skills. Skill discovery does not recurse beyond one grouping folder.
+- `instructions.additional_markdown_paths` is optional and non-secret. Each entry must be an absolute path to a readable UTF-8 `.md` file. Files append after `~/.magi-code/AGENTS.md` and active-working-directory `AGENTS.md` in configured order, and inherited subagents receive the same content. Invalid relative, non-markdown, missing, directory, unreadable, or non-UTF-8 entries fail locally before any provider request. Do not put API keys, OAuth tokens, bearer headers, account ids, or private auth output in configured instruction files.
+- `skills.additional_paths` is optional and non-secret. Each entry must be an absolute directory path containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children. Relative entries are skipped and reported as skill-discovery diagnostics. Configured roots are discovered after legacy `~/.agents/skills` and `~/.magi-code/skills`, before active-repository `.agents/skills`; later configured roots override earlier configured roots for same-name skills. Skill discovery does not recurse beyond one grouping folder.
 - `selected_model.thinking_level` is optional and non-secret. Parseable values are `default`, `low`, `medium`, `high`, `xhigh`, and `max`; the active provider/model determines which values are selectable/effective. `openai-codex/gpt-5.5` supports `default|low|medium|high|xhigh`; `zai/glm-5.2` supports `default|high|max`; existing `openai-codex` `gpt-5*` and `o*` models except `gpt-5.5` keep `default|low|medium|high`. Unsupported selected values clamp to `default`, which sends no explicit provider reasoning-effort parameter. Catalog `reasoning.efforts` metadata can provide exact custom-provider lists; legacy boolean reasoning metadata maps only to `default|low|medium|high`. This controls effort only; it does not expose chain-of-thought, hidden reasoning, encrypted reasoning, or raw provider payloads.
 - `mcp_servers` is optional and non-secret. It supports stdio tool servers (`type`, `command`, optional `args`, non-secret `env`, `enabled`, `timeout`) and Streamable HTTP tool servers (`type: "http"`, `url`, optional `headers`, optional `oauth`, `enabled`, `timeout`). HTTP URLs must use HTTPS except `localhost`/loopback HTTP. Sensitive static HTTP headers (`Authorization`, `Proxy-Authorization`, names containing `token`, `secret`, or `api-key`) must use `{env:VAR_NAME}`; non-sensitive headers may use literals. OAuth config supports placeholder/public `client_id`, `scopes`, and optional `authorization_server`; tokens are stored under `$MC_HOME/mcp-tokens/<server>.json` after `magi-code mcp login <server>`, never in settings. OAuth is mutually exclusive with static `Authorization` / `Proxy-Authorization` headers. Header values and OAuth tokens are redacted in output. Server ids and tool names are exposed as `mcp__server__tool`; ids must be provider-safe and cannot contain `__`. Diagnose with `magi-code mcp list` and `magi-code mcp test <server>`. Client Credentials, Device Code, legacy SSE, WebSocket, resources, and prompts are not supported. See [MCP stdio and HTTP tools](mcp-stdio-tools.md).
 - `custom_providers.<id>.models_dev_provider` is optional, non-secret `models.dev` provider namespace metadata. Explicit values override provider-id fallback. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace; a custom provider id `openai` therefore uses namespace `openai`. Enrichment still requires an exact namespace and exact model id match in `models.dev`; magi-code does not infer namespaces from labels, hosts, model prefixes, or base URLs. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata. `limit.context`/`limit.input` can update context budget metadata; `limit.output` is stored as output-token metadata and never used as context budget.
@@ -247,7 +247,7 @@ EXA_API_KEY=<EXA_API_KEY> magi-code --print "Use web_search for current Rust rel
 
 `EXA_API_KEY` is never a `settings.json` or `auth.json` field. Search tools never reuse `OPENAI_API_KEY`, `MC_API_KEY`, provider OAuth tokens, bearer headers, or custom-provider keys.
 
-For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example:
+For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.magi-code/auth.json`, for example:
 
 ```json
 {

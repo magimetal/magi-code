@@ -20,18 +20,18 @@ Diagnose common launch, update, authentication, provider, session, context, and 
 
 ### Auth and provider problems
 
-- `missing auth for provider 'openai-codex'`: run `/login openai-codex` or add provider-keyed OAuth credentials under `~/.mc/auth.json`.
+- `missing auth for provider 'openai-codex'`: run `/login openai-codex` or add provider-keyed OAuth credentials under `~/.magi-code/auth.json`.
 - `missing ChatGPT account id`: add `accountId` to the `openai-codex` auth record or use an access token that carries the account id claim.
 - `provider 'openai-codex' requires provider-keyed OAuth auth`: do not use `--api-key` or `MC_API_KEY` for Codex OAuth.
 - `missing auth for provider 'openai'`: configure `openai` as a custom provider first, or select `openai-codex` after `/login openai-codex`.
 - `401`/`403` from Codex backend: token may be expired, scoped incorrectly, or from a mismatched account. Re-run `/login openai-codex`; do not paste tokens into logs.
-- Wrong provider selected: check `--provider`, `MC_PROVIDER`, and `~/.mc/settings.json` in precedence order.
+- Wrong provider selected: check `--provider`, `MC_PROVIDER`, and `~/.magi-code/settings.json` in precedence order.
 
 ### Session, context, and skill problems
 
-- Resume fails: verify the session id exists under `~/.mc/sessions`.
+- Resume fails: verify the session id exists under `~/.magi-code/sessions`.
 - Broken skills: validate each `SKILL.md` is readable and located under a supported skill root.
-- Unexpected instructions: check both `~/.mc/AGENTS.md` and `AGENTS.md` in the directory where you launched `magi-code`.
+- Unexpected instructions: check both `~/.magi-code/AGENTS.md` and `AGENTS.md` in the directory where you launched `magi-code`.
 
 ---
 

@@ -49,7 +49,7 @@ EVALFORGE_API_KEY=sk-eval-... cargo run --manifest-path evals/magi-code-evals/Ca
   --upload-project-id 00000000-0000-0000-0000-000000000000
 ```
 
-If key lives in local `.env`, source it before running without printing values: `set -a; source ~/.mc/.env; set +a`.
+If key lives in local `.env`, source it before running without printing values: `set -a; source ~/.magi-code/.env; set +a`.
 
 **Exit codes:** `0` = all cases passed, `1` = at least one failed, `2` = setup/config error.
 
@@ -104,8 +104,8 @@ Models with missing credentials are skipped and noted in the report.
 | Provider | Endpoint | Credentials |
 | --- | --- | --- |
 | `anthropic` | Anthropic Messages SSE | `ANTHROPIC_API_KEY` |
-| `claude-code` | Anthropic Messages SSE + Claude Code OAuth headers | `CLAUDE_CODE_ACCESS_TOKEN` / `MC_CLAUDE_CODE_ACCESS_TOKEN`, or `~/.mc/auth.json` |
-| `openai-codex` | ChatGPT Codex Responses SSE | `OPENAI_CODEX_ACCESS_TOKEN` / `MC_OPENAI_CODEX_ACCESS_TOKEN` + account id, or `~/.mc/auth.json` |
+| `claude-code` | Anthropic Messages SSE + Claude Code OAuth headers | `CLAUDE_CODE_ACCESS_TOKEN` / `MC_CLAUDE_CODE_ACCESS_TOKEN`, or `~/.magi-code/auth.json` |
+| `openai-codex` | ChatGPT Codex Responses SSE | `OPENAI_CODEX_ACCESS_TOKEN` / `MC_OPENAI_CODEX_ACCESS_TOKEN` + account id, or `~/.magi-code/auth.json` |
 | `openai-compatible` | Chat Completions SSE | `OPENAI_API_KEY` / `MC_API_KEY`; optional `OPENAI_BASE_URL` / `MC_OPENAI_BASE_URL` |
 
 Set credentials via environment variables. Never commit them. EvalForge upload uses `EVALFORGE_API_KEY` plus `--upload-project-id`; upload failures warn on stderr and do not replace local report output.

@@ -82,7 +82,7 @@ pub fn discover_skills(roots: &SkillRoots) -> SkillDiscovery {
     // Deterministic collision policy: higher-priority roots overwrite lower-priority
     // roots for the same skill directory name. Priority is:
     // repo `.agents/skills` > configured additional paths in listed order >
-    // `~/.mc/skills` > legacy `~/.agents/skills`.
+    // `~/.magi-code/skills` > legacy `~/.agents/skills`.
     discover_root(&roots.legacy_agents_skills, &mut discovery);
     discover_root(&roots.mc_skills, &mut discovery);
     for root in &roots.additional_paths {
