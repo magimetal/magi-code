@@ -30,15 +30,15 @@ pub use settings::{
     BashToolSettings, CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS, EditToolSettings,
     FindToolSettings, GrepToolSettings, HerdrSettings, InstructionsSettings, IntegrationsSettings,
     McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
-    ParallelSubagentsToolSettings, ReadToolSettings, SelectedModelSettings, SessionTitleSettings,
-    Settings, SkillsSettings, ToolOutputCompressionSettings, ToolSettings, TuiSettings,
+    ReadToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings,
+    SubagentsToolSettings, ToolOutputCompressionSettings, ToolSettings, TuiSettings,
     ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings, disabled_skill_names,
     read_settings, remove_custom_provider, selected_primary_agent, set_mcp_server_enabled,
     set_selected_primary_agent, set_skill_disabled, set_thinking_level,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{
-    CompactionConfig, SessionTitleConfig, clamp_parallel_subagent_max_depth,
+    CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth,
     default_view_image_max_image_bytes, ensure_settings_schema_files, validate_mcp_server_name,
     validate_settings, validate_view_image_identifier, validate_view_image_max_image_bytes,
 };

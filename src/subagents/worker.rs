@@ -1,8 +1,8 @@
 use super::{
     activity::{SubagentActivitySink, emit_activity, subagent_task_activity_metadata},
     config::SubagentRunConfig,
-    dispatch_parallel_subagents,
-    dto::{ParallelSubagentsOutput, SubagentStatus, SubagentTask, SubagentTaskResult},
+    dispatch_subagents,
+    dto::{SubagentStatus, SubagentTask, SubagentTaskResult, SubagentsOutput},
     profiles,
     scheduler::{SchedulerTaskReporter, TaskActivityFinisher},
 };
@@ -122,7 +122,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             });
         }
     };
-    let request_agent = if tools.parallel_subagents_schema_enabled()
+    let request_agent = if tools.subagents_schema_enabled()
         && let Some(subagent_profiles_prompt) = &config.subagent_profiles_prompt
     {
         child_run
@@ -139,7 +139,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         parent_cwd: cwd.clone(),
         cancellation: cancellation.clone(),
         profiles: config.profiles.clone(),
-        subagent_profiles_prompt: if tools.parallel_subagents_schema_enabled() {
+        subagent_profiles_prompt: if tools.subagents_schema_enabled() {
             config.subagent_profiles_prompt.clone()
         } else {
             None
@@ -150,11 +150,11 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         activity_sender: config.activity_sender.clone(),
         inherited_hooks: config.inherited_hooks.clone(),
     };
-    tools = tools.with_parallel_subagents(move |arguments, context| {
+    tools = tools.with_subagents(move |arguments, context| {
         let mut config = child_config.clone();
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
-        dispatch_parallel_subagents(arguments, config)
+        dispatch_subagents(arguments, config)
     });
     let child_hooks = match config.inherited_hooks.as_ref() {
         Some(hooks) => match hooks.clone_for_cwd(&cwd) {
@@ -406,7 +406,7 @@ pub(super) fn changed_files_from_tool_results(tool_results: &[ToolResult]) -> Ve
         .collect()
 }
 
-pub(super) fn truncate_parallel_subagents_output(output: &mut ParallelSubagentsOutput) {
+pub(super) fn truncate_subagents_output(output: &mut SubagentsOutput) {
     for result in &mut output.results {
         let output_was_truncated =
             truncate_string_field(&mut result.output, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);

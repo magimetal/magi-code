@@ -178,7 +178,7 @@ pub(crate) mod tool_name {
     pub(crate) const GREP: &str = "grep";
     pub(crate) const FIND: &str = "find";
     pub(crate) const SKILL: &str = "skill";
-    pub(crate) const PARALLEL_SUBAGENTS: &str = "parallel_subagents";
+    pub(crate) const SUBAGENTS: &str = "subagents";
     pub(crate) const WEB_FETCH: &str = "web_fetch";
     pub(crate) const WEB_SEARCH: &str = "web_search";
     pub(crate) const CODE_SEARCH: &str = "code_search";

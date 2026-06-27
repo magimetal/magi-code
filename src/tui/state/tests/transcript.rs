@@ -436,16 +436,16 @@ fn descendant_activity_event_reprojects_only_parent_linked_transcript_card() {
     state.apply_output_event(&OutputEvent::AssistantComplete {
         text: "historical answer".to_string(),
     });
-    let call = parallel_subagents_call();
+    let call = subagents_call();
     let parent = ActivityId::new(call.id.clone());
     let child = ActivityId::new("call_subagents/g1");
-    apply_tool_started(&mut state, call, "parallel_subagents • 2 tasks");
+    apply_tool_started(&mut state, call, "subagents • 2 tasks");
     state.apply_activity_event(ActivityEvent::Started {
         id: parent.clone(),
         parent_id: None,
         kind: ActivityKind::SubagentBatch,
         status: ActivityStatus::Running,
-        metadata: ActivityMetadata::new("parallel_subagents • 2 tasks"),
+        metadata: ActivityMetadata::new("subagents • 2 tasks"),
     });
     state.apply_activity_event(ActivityEvent::Started {
         id: child.clone(),
@@ -753,30 +753,22 @@ fn skill_tool_transcript_card_omits_duplicate_metadata_prefix_and_truncation_mar
 }
 
 #[test]
-fn parallel_subagents_transcript_start_creates_live_task_rows() {
+fn subagents_transcript_start_creates_live_task_rows() {
     let mut state = MissionControlState::default();
 
-    apply_tool_started(
-        &mut state,
-        parallel_subagents_call(),
-        "parallel_subagents • 2 tasks",
-    );
+    apply_tool_started(&mut state, subagents_call(), "subagents • 2 tasks");
 
     assert_eq!(state.transcript.len(), 1);
     let entry = &state.transcript[0];
-    assert!(entry.contains("tool: ⟳ parallel_subagents • 2 tasks • starting"));
+    assert!(entry.contains("tool: ⟳ subagents • 2 tasks • starting"));
     assert!(entry.contains("├─ g1 • identity frontend-dev • queued"));
     assert!(entry.contains("└─ g2 • agent reviewer • queued"));
 }
 
 #[test]
-fn parallel_subagents_transcript_usage_update_renders_live_task_context() {
+fn subagents_transcript_usage_update_renders_live_task_context() {
     let mut state = MissionControlState::default();
-    apply_tool_started(
-        &mut state,
-        parallel_subagents_call(),
-        "parallel_subagents • 2 tasks",
-    );
+    apply_tool_started(&mut state, subagents_call(), "subagents • 2 tasks");
     let task = ActivityId::new("call_subagents/g1");
     state.apply_activity_event(ActivityEvent::Started {
         id: task.clone(),
@@ -809,15 +801,15 @@ fn parallel_subagents_transcript_usage_update_renders_live_task_context() {
 }
 
 #[test]
-fn parallel_subagents_result_transcript_includes_total_tokens() {
+fn subagents_result_transcript_includes_total_tokens() {
     let mut state = MissionControlState::default();
-    let call = parallel_subagents_call();
-    apply_tool_started(&mut state, call.clone(), "parallel_subagents • 2 tasks");
+    let call = subagents_call();
+    apply_tool_started(&mut state, call.clone(), "subagents • 2 tasks");
     apply_tool_result(
         &mut state,
         call,
         test_tool_result(
-            "parallel_subagents",
+            "subagents",
             true,
             "child output sk-childSecret123456",
             serde_json::json!({"summary":{"total":2,"completed":2,"failed":0,"total_tokens":12345}}),
@@ -830,7 +822,7 @@ fn parallel_subagents_result_transcript_includes_total_tokens() {
 }
 
 #[test]
-fn parallel_subagents_transcript_read_start_stays_single_line() {
+fn subagents_transcript_read_start_stays_single_line() {
     let mut state = MissionControlState::default();
 
     apply_tool_started(
@@ -847,13 +839,9 @@ fn parallel_subagents_transcript_read_start_stays_single_line() {
 }
 
 #[test]
-fn parallel_subagents_transcript_tracks_recent_activity_and_bounds_to_three() {
+fn subagents_transcript_tracks_recent_activity_and_bounds_to_three() {
     let mut state = MissionControlState::default();
-    apply_tool_started(
-        &mut state,
-        parallel_subagents_call(),
-        "parallel_subagents • 2 tasks",
-    );
+    apply_tool_started(&mut state, subagents_call(), "subagents • 2 tasks");
     let parent = ActivityId::new("call_subagents");
     let task = ActivityId::new("call_subagents/g1");
     state.apply_activity_event(ActivityEvent::Started {
@@ -892,13 +880,9 @@ fn parallel_subagents_transcript_tracks_recent_activity_and_bounds_to_three() {
 }
 
 #[test]
-fn parallel_subagents_transcript_maps_parent_id_child_activity_to_owner_task() {
+fn subagents_transcript_maps_parent_id_child_activity_to_owner_task() {
     let mut state = MissionControlState::default();
-    apply_tool_started(
-        &mut state,
-        parallel_subagents_call(),
-        "parallel_subagents • 2 tasks",
-    );
+    apply_tool_started(&mut state, subagents_call(), "subagents • 2 tasks");
     let parent = ActivityId::new("call_subagents");
     let task = ActivityId::new("call_subagents/g1");
     state.apply_activity_event(ActivityEvent::Started {
@@ -924,13 +908,9 @@ fn parallel_subagents_transcript_maps_parent_id_child_activity_to_owner_task() {
 }
 
 #[test]
-fn parallel_subagents_transcript_failed_task_updates_row_and_keeps_recent_bounded() {
+fn subagents_transcript_failed_task_updates_row_and_keeps_recent_bounded() {
     let mut state = MissionControlState::default();
-    apply_tool_started(
-        &mut state,
-        parallel_subagents_call(),
-        "parallel_subagents • 2 tasks",
-    );
+    apply_tool_started(&mut state, subagents_call(), "subagents • 2 tasks");
     let task = ActivityId::new("call_subagents/g1");
     state.apply_activity_event(ActivityEvent::Started {
         id: task.clone(),
@@ -965,13 +945,9 @@ fn parallel_subagents_transcript_failed_task_updates_row_and_keeps_recent_bounde
 }
 
 #[test]
-fn parallel_subagents_transcript_tool_result_replaces_live_rows() {
+fn subagents_transcript_tool_result_replaces_live_rows() {
     let mut state = MissionControlState::default();
-    apply_tool_started(
-        &mut state,
-        parallel_subagents_call(),
-        "parallel_subagents • 2 tasks",
-    );
+    apply_tool_started(&mut state, subagents_call(), "subagents • 2 tasks");
     state.apply_activity_event(ActivityEvent::Started {
         id: ActivityId::new("call_subagents/g1"),
         parent_id: Some(ActivityId::new("call_subagents")),
@@ -982,9 +958,9 @@ fn parallel_subagents_transcript_tool_result_replaces_live_rows() {
 
     apply_tool_result(
         &mut state,
-        parallel_subagents_call(),
+        subagents_call(),
         test_tool_result(
-            "parallel_subagents",
+            "subagents",
             true,
             "safe aggregate",
             serde_json::json!({"completed":2}),
@@ -993,7 +969,7 @@ fn parallel_subagents_transcript_tool_result_replaces_live_rows() {
 
     assert_eq!(state.transcript.len(), 1);
     let entry = &state.transcript[0];
-    assert!(entry.starts_with("tool: ✓ parallel_subagents"));
+    assert!(entry.starts_with("tool: ✓ subagents"));
     assert!(!entry.contains("queued"));
     assert!(!entry.contains("running"));
     assert!(!entry.contains("g1 inspect"));
@@ -1507,27 +1483,27 @@ fn transcript_tool_metadata_uses_singular_and_plural_count_labels() {
 }
 
 #[test]
-fn parallel_subagents_transcript_omits_duplicate_task_metadata() {
+fn subagents_transcript_omits_duplicate_task_metadata() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::ToolResult {
         call: Box::new(crate::providers::ToolCall {
             id: "call_subagents".to_string(),
-            name: "parallel_subagents".to_string(),
+            name: "subagents".to_string(),
             arguments: serde_json::json!({}),
         }),
         result: Box::new(crate::tools::ToolResult {
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: "subagents".to_string(),
             success: true,
             content: "done".to_string(),
             metadata: serde_json::json!({}),
             display: crate::tools::ToolResultDisplay::default(),
         }),
         summary: Box::new(crate::output::ToolDisplaySummary {
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: "subagents".to_string(),
             status: crate::output::ToolStatus::Success,
             unicode_mark: "✓",
             ascii_mark: "OK",
-            label: "parallel_subagents • 2 tasks".to_string(),
+            label: "subagents • 2 tasks".to_string(),
             metadata: vec![
                 ("tasks".to_string(), "2".to_string()),
                 ("completed".to_string(), "2".to_string()),
@@ -1537,32 +1513,32 @@ fn parallel_subagents_transcript_omits_duplicate_task_metadata() {
 
     assert_eq!(
         state.transcript,
-        vec!["tool: ✓ parallel_subagents • 2 tasks • 2 completed".to_string()]
+        vec!["tool: ✓ subagents • 2 tasks • 2 completed".to_string()]
     );
 }
 
 #[test]
-fn parallel_subagents_transcript_includes_selected_task_identities() {
+fn subagents_transcript_includes_selected_task_identities() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::ToolResult {
         call: Box::new(crate::providers::ToolCall {
             id: "call_subagents_identity".to_string(),
-            name: "parallel_subagents".to_string(),
+            name: "subagents".to_string(),
             arguments: serde_json::json!({}),
         }),
         result: Box::new(crate::tools::ToolResult {
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: "subagents".to_string(),
             success: true,
             content: "done".to_string(),
             metadata: serde_json::json!({}),
             display: crate::tools::ToolResultDisplay::default(),
         }),
         summary: Box::new(crate::output::ToolDisplaySummary {
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: "subagents".to_string(),
             status: crate::output::ToolStatus::Success,
             unicode_mark: "✓",
             ascii_mark: "OK",
-            label: "parallel_subagents • 2 tasks".to_string(),
+            label: "subagents • 2 tasks".to_string(),
             metadata: vec![
                 ("tasks".to_string(), "2".to_string()),
                 ("identities".to_string(), "g1=frontend-dev".to_string()),
@@ -1573,35 +1549,32 @@ fn parallel_subagents_transcript_includes_selected_task_identities() {
 
     assert_eq!(
         state.transcript,
-        vec![
-            "tool: ✓ parallel_subagents • 2 tasks • identities g1=frontend-dev • 2 completed"
-                .to_string()
-        ]
+        vec!["tool: ✓ subagents • 2 tasks • identities g1=frontend-dev • 2 completed".to_string()]
     );
 }
 
 #[test]
-fn parallel_subagents_transcript_uses_singular_task_label_without_duplicate_metadata() {
+fn subagents_transcript_uses_singular_task_label_without_duplicate_metadata() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::ToolResult {
         call: Box::new(crate::providers::ToolCall {
             id: "call_subagents_one".to_string(),
-            name: "parallel_subagents".to_string(),
+            name: "subagents".to_string(),
             arguments: serde_json::json!({}),
         }),
         result: Box::new(crate::tools::ToolResult {
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: "subagents".to_string(),
             success: true,
             content: "done".to_string(),
             metadata: serde_json::json!({}),
             display: crate::tools::ToolResultDisplay::default(),
         }),
         summary: Box::new(crate::output::ToolDisplaySummary {
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: "subagents".to_string(),
             status: crate::output::ToolStatus::Success,
             unicode_mark: "✓",
             ascii_mark: "OK",
-            label: "parallel_subagents • 1 task".to_string(),
+            label: "subagents • 1 task".to_string(),
             metadata: vec![
                 ("tasks".to_string(), "1".to_string()),
                 ("completed".to_string(), "1".to_string()),
@@ -1611,7 +1584,7 @@ fn parallel_subagents_transcript_uses_singular_task_label_without_duplicate_meta
 
     assert_eq!(
         state.transcript,
-        vec!["tool: ✓ parallel_subagents • 1 task • 1 completed".to_string()]
+        vec!["tool: ✓ subagents • 1 task • 1 completed".to_string()]
     );
 }
 

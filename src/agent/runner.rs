@@ -439,7 +439,7 @@ fn run_provider_once_streaming_inner(
     let subagent_profile_discovery =
         crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
     let subagent_profiles_prompt =
-        if disabled_tool_names.contains(crate::tools::contract::tool_name::PARALLEL_SUBAGENTS) {
+        if disabled_tool_names.contains(crate::tools::contract::tool_name::SUBAGENTS) {
             None
         } else {
             crate::subagents::profiles::render_subagent_profiles_prompt(
@@ -576,11 +576,11 @@ fn run_provider_once_streaming_inner(
         activity_sender: None,
         inherited_hooks,
     };
-    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+    let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
-        crate::subagents::dispatch_parallel_subagents(arguments, config)
+        crate::subagents::dispatch_subagents(arguments, config)
     });
     let request = crate::agent::AgentRunRequest {
         prompt: options.prompt,

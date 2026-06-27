@@ -354,14 +354,14 @@ impl SkillArgs {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ParallelSubagentsArgs {
-    pub(crate) tasks: Vec<ParallelSubagentTaskArgs>,
+pub(crate) struct SubagentsArgs {
+    pub(crate) tasks: Vec<SubagentTaskArgs>,
     pub(crate) concurrency: Option<usize>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ParallelSubagentTaskArgs {
+pub(crate) struct SubagentTaskArgs {
     pub(crate) intent: String,
     pub(crate) agent: Option<String>,
     pub(crate) identity: Option<String>,
@@ -369,10 +369,10 @@ pub(crate) struct ParallelSubagentTaskArgs {
     pub(crate) cwd: Option<String>,
 }
 
-impl TryFrom<ParallelSubagentsArgs> for crate::subagents::ParallelSubagentsArgs {
+impl TryFrom<SubagentsArgs> for crate::subagents::SubagentsArgs {
     type Error = anyhow::Error;
 
-    fn try_from(args: ParallelSubagentsArgs) -> anyhow::Result<Self> {
+    fn try_from(args: SubagentsArgs) -> anyhow::Result<Self> {
         let tasks = args
             .tasks
             .into_iter()

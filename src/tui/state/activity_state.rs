@@ -263,6 +263,13 @@ pub(super) fn activity_status_text(status: ActivityStatus) -> &'static str {
     }
 }
 
+fn is_active_status(status: ActivityStatus) -> bool {
+    matches!(
+        status,
+        ActivityStatus::Queued | ActivityStatus::Running | ActivityStatus::Writing
+    )
+}
+
 fn root_activity_text(status: ActivityStatus, metadata: &ActivityMetadata) -> String {
     let mut parts = vec![activity_status_text(status).to_string()];
     parts.extend(transcript_metadata_fields(&metadata.fields));
@@ -587,7 +594,10 @@ impl MissionControlState {
                     ) && node.status == ActivityStatus::Failed
                 })
             });
-            if failed && let Some(node) = self.nodes.get_mut(&parent_id) {
+            if failed
+                && let Some(node) = self.nodes.get_mut(&parent_id)
+                && !is_active_status(node.status)
+            {
                 node.status = ActivityStatus::Failed;
             }
             parent = self

@@ -32,7 +32,7 @@ fn linked_tool_state(
     state.apply_activity_event(ActivityEvent::Started {
         id: id.clone(),
         parent_id: None,
-        kind: if tool_name == "parallel_subagents" {
+        kind: if tool_name == "subagents" {
             ActivityKind::SubagentBatch
         } else {
             ActivityKind::Tool
@@ -227,17 +227,17 @@ fn maps_hook_diagnostic_without_raw_prefix_in_body() {
 }
 
 #[test]
-fn detects_parallel_subagents_and_child_rows_from_activity() {
+fn detects_subagents_and_child_rows_from_activity() {
     let mut state = MissionControlState::default();
     let parent = ActivityId::new("call_parallel");
     state
         .transcript
-        .push("tool: ⟳ parallel_subagents • running".to_string());
+        .push("tool: ⟳ subagents • running".to_string());
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
             activity_id: parent.clone(),
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: "subagents".to_string(),
         },
     );
     state.apply_activity_event(ActivityEvent::Started {
@@ -245,7 +245,7 @@ fn detects_parallel_subagents_and_child_rows_from_activity() {
         parent_id: None,
         kind: ActivityKind::SubagentBatch,
         status: ActivityStatus::Running,
-        metadata: ActivityMetadata::new("parallel_subagents • 2 tasks"),
+        metadata: ActivityMetadata::new("subagents • 2 tasks"),
     });
     state.apply_activity_event(ActivityEvent::Started {
         id: ActivityId::new("call_parallel/g1"),
@@ -382,11 +382,11 @@ fn bash_and_skill_tool_card_headers_omit_metadata_kept_in_body() {
 }
 
 #[test]
-fn parallel_subagents_card_header_uses_dispatch_name_without_task_metadata() {
+fn subagents_card_header_uses_dispatch_name_without_task_metadata() {
     let state = linked_tool_state(
         "call_parallel",
-        "parallel_subagents",
-        "parallel_subagents • 2 tasks",
+        "subagents",
+        "subagents • 2 tasks",
         ActivityStatus::Running,
         vec![("tasks".to_string(), "2".to_string())],
         "STATUS: running\nTASK_COUNT: 2\nTASK_IDS: g1, g2\nsummary: total=2 completed=0 failed=0",
@@ -394,7 +394,7 @@ fn parallel_subagents_card_header_uses_dispatch_name_without_task_metadata() {
 
     let cards = project_cards(&state);
     assert_eq!(cards[0].role, TranscriptCardRole::SubagentBatch);
-    assert_eq!(cards[0].title, "parallel_subagents");
+    assert_eq!(cards[0].title, "subagents");
     assert!(
         cards[0]
             .metadata
@@ -405,7 +405,7 @@ fn parallel_subagents_card_header_uses_dispatch_name_without_task_metadata() {
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
     let wide_header = line_text(&wide_lines[0].line);
     assert!(
-        wide_header.starts_with("┌─ 🔧Tool: parallel_subagents"),
+        wide_header.starts_with("┌─ 🔧Tool: subagents"),
         "{wide_header}"
     );
     assert!(!wide_header.contains("2 tasks"), "{wide_header}");
@@ -428,7 +428,7 @@ fn tool_and_subagent_cards_expose_activity_button_without_copy_text() {
     state.transcript.push("tool: ✓ read • done".to_string());
     state
         .transcript
-        .push("tool: ⟳ parallel_subagents • running".to_string());
+        .push("tool: ⟳ subagents • running".to_string());
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
@@ -440,7 +440,7 @@ fn tool_and_subagent_cards_expose_activity_button_without_copy_text() {
         1,
         TranscriptActivityLink {
             activity_id: batch_id.clone(),
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: "subagents".to_string(),
         },
     );
     state.invalidate_transcript_cache();

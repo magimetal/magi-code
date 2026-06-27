@@ -13,11 +13,8 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(defaults.find.absolute_paths);
     assert!(defaults.bash.absolute_paths);
     assert!(defaults.bash.shell_expansion);
-    assert!(defaults.parallel_subagents.absolute_paths);
-    assert_eq!(
-        defaults.parallel_subagents.max_depth,
-        DEFAULT_SUBAGENT_MAX_DEPTH
-    );
+    assert!(defaults.subagents.absolute_paths);
+    assert_eq!(defaults.subagents.max_depth, DEFAULT_SUBAGENT_MAX_DEPTH);
     assert!(!defaults.output_compression.enabled);
 
     let omitted: ToolSettings = serde_json::from_value(json!({
@@ -28,7 +25,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "grep": {},
         "find": {},
         "bash": {},
-        "parallel_subagents": {},
+        "subagents": {},
         "output_compression": {}
     }))
     .unwrap();
@@ -42,7 +39,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "grep": {"absolute_paths": false},
         "find": {"absolute_paths": false},
         "bash": {"absolute_paths": false, "shell_expansion": false},
-        "parallel_subagents": {"absolute_paths": false, "max_depth": 1},
+        "subagents": {"absolute_paths": false, "max_depth": 1},
         "output_compression": {"enabled": true}
     }))
     .unwrap();
@@ -64,8 +61,8 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!false_values.find.absolute_paths);
     assert!(!false_values.bash.absolute_paths);
     assert!(!false_values.bash.shell_expansion);
-    assert!(!false_values.parallel_subagents.absolute_paths);
-    assert_eq!(false_values.parallel_subagents.max_depth, 1);
+    assert!(!false_values.subagents.absolute_paths);
+    assert_eq!(false_values.subagents.max_depth, 1);
     assert!(false_values.output_compression.enabled);
 
     let temp = TempDir::new().unwrap();
@@ -86,10 +83,10 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!runtime.find_absolute_paths);
     assert!(!runtime.bash_absolute_paths);
     assert!(!runtime.bash_shell_expansion);
-    assert!(!runtime.parallel_subagents_absolute_paths);
-    assert_eq!(runtime.parallel_subagents_max_depth, 1);
+    assert!(!runtime.subagents_absolute_paths);
+    assert_eq!(runtime.subagents_max_depth, 1);
     assert!(runtime.output_compression_settings().enabled);
-    assert!(!runtime.parallel_subagents_schema_enabled());
+    assert!(!runtime.subagents_schema_enabled());
 }
 
 #[test]
@@ -311,7 +308,7 @@ fn bash_argument_validation_rejects_empty_command_and_invalid_timeout() {
 #[test]
 fn runtime_argument_validation_rejects_empty_tasks() {
     let (_temp, runtime) = runtime();
-    let result = runtime.dispatch("parallel_subagents", json!({"tasks":[]}));
+    let result = runtime.dispatch("subagents", json!({"tasks":[]}));
     assert!(!result.success);
     assert!(
         result.content.contains("at least one task"),
@@ -344,7 +341,7 @@ fn runtime_argument_validation_rejects_unknown_fields() {
     assert!(edit.content.contains("unknown field"), "{}", edit.content);
 
     let parallel = runtime.dispatch(
-        "parallel_subagents",
+        "subagents",
         json!({"tasks":[{"intent":"inspect","unexpected":true}],"concurrency":1}),
     );
     assert!(!parallel.success);

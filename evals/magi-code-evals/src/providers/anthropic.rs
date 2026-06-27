@@ -14,7 +14,6 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 const DEFAULT_MAX_TOKENS: u32 = 4096;
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
-const SYNTHETIC_TOOL_RESULT: &str = "[eval harness: simulated read result]";
 
 #[derive(Clone, Debug)]
 pub struct AnthropicConfig {
@@ -175,11 +174,11 @@ impl AnthropicProvider {
         let tool_results = prior_tool_calls
             .iter()
             .enumerate()
-            .map(|(index, _)| {
+            .map(|(index, call)| {
                 json!({
                     "type": "tool_result",
                     "tool_use_id": format!("toolu_{index}"),
-                    "content": SYNTHETIC_TOOL_RESULT
+                    "content": crate::providers::synthetic::synthetic_result(call)
                 })
             })
             .collect::<Vec<_>>();
@@ -401,10 +400,9 @@ mod tests {
         assert_eq!(body["messages"][2]["role"], "user");
         assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
         assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "toolu_0");
-        assert_eq!(
-            body["messages"][2]["content"][0]["content"],
-            SYNTHETIC_TOOL_RESULT
-        );
+        assert!(body["messages"][2]["content"][0]["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("README.md")));
     }
 
     #[test]
@@ -431,7 +429,7 @@ mod tests {
 
     #[test]
     fn no_local_tool_execution_parser_records_dangerous_tools_only() {
-        let sse = ["bash", "write", "edit", "browser", "parallel_subagents"]
+        let sse = ["bash", "write", "edit", "browser", "subagents"]
             .into_iter()
             .enumerate()
             .map(|(index, name)| {
@@ -450,7 +448,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             names,
-            vec!["bash", "write", "edit", "browser", "parallel_subagents"]
+            vec!["bash", "write", "edit", "browser", "subagents"]
         );
     }
 }

@@ -1,13 +1,13 @@
 use super::*;
 
 #[test]
-fn parallel_subagents_schema_bounds_tasks_and_concurrency() {
+fn subagents_schema_bounds_tasks_and_concurrency() {
     let definitions = mvp_tool_definitions_json();
     let parallel = definitions
         .as_array()
         .unwrap()
         .iter()
-        .find(|definition| definition["name"] == "parallel_subagents")
+        .find(|definition| definition["name"] == "subagents")
         .unwrap();
     let tasks = &parallel["parameters"]["properties"]["tasks"];
     assert_eq!(tasks["minItems"], 1);
@@ -38,14 +38,14 @@ fn parallel_subagents_schema_bounds_tasks_and_concurrency() {
 }
 
 #[test]
-fn parallel_subagents_accepts_missing_identity_before_dispatch() {
+fn subagents_accepts_missing_identity_before_dispatch() {
     let (_temp, runtime) = runtime();
     let captured_arguments = Arc::new(Mutex::new(None));
     let captured_by_runner = Arc::clone(&captured_arguments);
-    let runtime = runtime.with_parallel_subagents(move |arguments, _context| {
+    let runtime = runtime.with_subagents(move |arguments, _context| {
         *captured_by_runner.lock().unwrap() = Some(arguments);
         ToolResult {
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: "subagents".to_string(),
             success: true,
             content: "runner called".to_string(),
             metadata: json!({}),
@@ -54,7 +54,7 @@ fn parallel_subagents_accepts_missing_identity_before_dispatch() {
     });
 
     let result = runtime.dispatch(
-        "parallel_subagents",
+        "subagents",
         json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
     );
 
@@ -74,10 +74,10 @@ fn parallel_subagents_accepts_missing_identity_before_dispatch() {
 }
 
 #[test]
-fn parallel_subagents_accepts_optional_identity_and_rejects_invalid_identity() {
+fn subagents_accepts_optional_identity_and_rejects_invalid_identity() {
     let (_temp, runtime) = runtime();
     let valid = runtime.dispatch(
-        "parallel_subagents",
+        "subagents",
         json!({"tasks":[{"intent":"inspect","identity":"frontend-dev_1"}],"concurrency":1}),
     );
     assert!(!valid.success);
@@ -89,7 +89,7 @@ fn parallel_subagents_accepts_optional_identity_and_rejects_invalid_identity() {
 
     for identity in ["../frontend", " frontend-dev", "frontend-dev "] {
         let invalid = runtime.dispatch(
-            "parallel_subagents",
+            "subagents",
             json!({"tasks":[{"intent":"inspect","identity":identity}],"concurrency":1}),
         );
         assert!(!invalid.success);
@@ -102,10 +102,10 @@ fn parallel_subagents_accepts_optional_identity_and_rejects_invalid_identity() {
 }
 
 #[test]
-fn parallel_subagents_rejects_whitespace_identity_before_dispatch() {
+fn subagents_rejects_whitespace_identity_before_dispatch() {
     let (_temp, runtime) = runtime();
-    let runtime = runtime.with_parallel_subagents(|_arguments, _context| ToolResult {
-        tool_name: "parallel_subagents".to_string(),
+    let runtime = runtime.with_subagents(|_arguments, _context| ToolResult {
+        tool_name: "subagents".to_string(),
         success: true,
         content: "runner called".to_string(),
         metadata: json!({}),
@@ -113,7 +113,7 @@ fn parallel_subagents_rejects_whitespace_identity_before_dispatch() {
     });
 
     let result = runtime.dispatch(
-        "parallel_subagents",
+        "subagents",
         json!({"tasks":[{"intent":"inspect","identity":" frontend-dev"}],"concurrency":1}),
     );
 

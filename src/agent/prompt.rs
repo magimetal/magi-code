@@ -790,14 +790,11 @@ mod tests {
 
     #[test]
     fn tools_list_omits_disabled_builtin_tools() {
-        let disabled = HashSet::from(["bash".to_string(), "parallel_subagents".to_string()]);
+        let disabled = HashSet::from(["bash".to_string(), "subagents".to_string()]);
         let tools = render_tools_list(&disabled);
 
         assert!(!tools.contains("**Tool Name**: `bash`"), "{tools}");
-        assert!(
-            !tools.contains("**Tool Name**: `parallel_subagents`"),
-            "{tools}"
-        );
+        assert!(!tools.contains("**Tool Name**: `subagents`"), "{tools}");
         assert!(tools.contains("**Tool Name**: `read`"), "{tools}");
     }
 

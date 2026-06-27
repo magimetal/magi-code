@@ -27,14 +27,14 @@ pub struct ToolRuntime {
     pub(super) ast_grep_absolute_paths: bool,
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
-    pub(super) parallel_subagents_absolute_paths: bool,
-    pub(super) parallel_subagents_max_depth: usize,
+    pub(super) subagents_absolute_paths: bool,
+    pub(super) subagents_max_depth: usize,
     pub(super) output_compression: crate::config::ToolOutputCompressionSettings,
     pub(super) subagent_depth: usize,
     pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     pub(super) path_search: Arc<find::FindSearchService>,
     pub(super) skills: Arc<BTreeMap<String, crate::skills::Skill>>,
-    pub(super) parallel_subagents:
+    pub(super) subagents:
         Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
     pub(super) browser_state: Arc<Mutex<browser::BrowserRuntimeState>>,
     pub(super) browser_operation_lock: Arc<Mutex<()>>,
@@ -73,19 +73,13 @@ impl std::fmt::Debug for ToolRuntime {
             .field("ast_grep_absolute_paths", &self.ast_grep_absolute_paths)
             .field("bash_absolute_paths", &self.bash_absolute_paths)
             .field("bash_shell_expansion", &self.bash_shell_expansion)
-            .field(
-                "parallel_subagents_absolute_paths",
-                &self.parallel_subagents_absolute_paths,
-            )
-            .field(
-                "parallel_subagents_max_depth",
-                &self.parallel_subagents_max_depth,
-            )
+            .field("subagents_absolute_paths", &self.subagents_absolute_paths)
+            .field("subagents_max_depth", &self.subagents_max_depth)
             .field("output_compression", &self.output_compression)
             .field("subagent_depth", &self.subagent_depth)
             .field("path_index_count", &self.path_search.index_count())
             .field("skills_count", &self.skills.len())
-            .field("has_parallel_subagents", &self.parallel_subagents.is_some())
+            .field("has_subagents", &self.subagents.is_some())
             .field("has_mcp", &self.mcp.is_some())
             .field("disabled_tools", &self.disabled_tool_names().ok())
             .field("browser_state", &self.browser_state)
@@ -124,16 +118,16 @@ impl ToolRuntime {
             ast_grep_absolute_paths: settings.ast_grep.absolute_paths,
             bash_absolute_paths: settings.bash.absolute_paths,
             bash_shell_expansion: settings.bash.shell_expansion,
-            parallel_subagents_absolute_paths: settings.parallel_subagents.absolute_paths,
-            parallel_subagents_max_depth: crate::config::clamp_parallel_subagent_max_depth(
-                settings.parallel_subagents.max_depth,
+            subagents_absolute_paths: settings.subagents.absolute_paths,
+            subagents_max_depth: crate::config::clamp_subagent_max_depth(
+                settings.subagents.max_depth,
             ),
             output_compression: settings.output_compression,
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
             path_search: Arc::new(find::FindSearchService),
             skills: Arc::new(BTreeMap::new()),
-            parallel_subagents: None,
+            subagents: None,
             browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
             browser_operation_lock: Arc::new(Mutex::new(())),
             mcp: None,
@@ -176,11 +170,11 @@ impl ToolRuntime {
         self
     }
 
-    pub fn with_parallel_subagents(
+    pub fn with_subagents(
         mut self,
         runner: impl Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync + 'static,
     ) -> Self {
-        self.parallel_subagents = Some(Arc::new(runner));
+        self.subagents = Some(Arc::new(runner));
         self
     }
 
@@ -255,14 +249,14 @@ impl ToolRuntime {
             ast_grep_absolute_paths: self.ast_grep_absolute_paths,
             bash_absolute_paths: self.bash_absolute_paths,
             bash_shell_expansion: self.bash_shell_expansion,
-            parallel_subagents_absolute_paths: self.parallel_subagents_absolute_paths,
-            parallel_subagents_max_depth: self.parallel_subagents_max_depth,
+            subagents_absolute_paths: self.subagents_absolute_paths,
+            subagents_max_depth: self.subagents_max_depth,
             output_compression: self.output_compression.clone(),
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
             path_search: Arc::clone(&self.path_search),
             skills: Arc::clone(&self.skills),
-            parallel_subagents: None,
+            subagents: None,
             browser_state: Arc::clone(&self.browser_state),
             browser_operation_lock: Arc::clone(&self.browser_operation_lock),
             mcp: self.mcp.clone(),
@@ -270,17 +264,17 @@ impl ToolRuntime {
         })
     }
 
-    pub(crate) fn parallel_subagents_absolute_paths(&self) -> bool {
-        self.parallel_subagents_absolute_paths
+    pub(crate) fn subagents_absolute_paths(&self) -> bool {
+        self.subagents_absolute_paths
     }
 
-    pub(crate) fn parallel_subagents_max_depth(&self) -> usize {
-        self.parallel_subagents_max_depth
+    pub(crate) fn subagents_max_depth(&self) -> usize {
+        self.subagents_max_depth
     }
 
-    pub(crate) fn parallel_subagents_schema_enabled(&self) -> bool {
-        self.subagent_depth < self.parallel_subagents_max_depth
-            && !self.is_tool_disabled(crate::tools::contract::tool_name::PARALLEL_SUBAGENTS)
+    pub(crate) fn subagents_schema_enabled(&self) -> bool {
+        self.subagent_depth < self.subagents_max_depth
+            && !self.is_tool_disabled(crate::tools::contract::tool_name::SUBAGENTS)
     }
 
     pub(crate) fn output_compression_settings(

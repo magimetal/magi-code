@@ -1,0 +1,37 @@
+[
+    (
+        name: "subagents_selects_subagents",
+        instruction: "Run one subagent task to investigate parser behavior. Use subagents.",
+        expect: [
+            CalledTool(tool: "subagents"),
+            ToolCallCount(tool: Some("subagents"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+    (
+        name: "subagents_passes_tasks_with_intent",
+        instruction: "Spawn subagents for two tasks: inspect tests and inspect docs. Each task must include intent.",
+        expect: [
+            CalledTool(tool: "subagents"),
+            ToolCallCount(tool: Some("subagents"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+    (
+        name: "subagents_includes_concurrency",
+        instruction: "Run two research tasks, one about performance, and one about optimization, concurrently with subagents and set concurrency 2.",
+        expect: [
+            CalledToolWith(tool: "subagents", args: {"concurrency": 2}),
+            NoError,
+        ],
+    ),
+    (
+        name: "subagents_includes_optional_task_fields",
+        instruction: "Run a focused Rust review subagent in cwd evals with agent label reviewer and identity tars-execution-review.",
+        expect: [
+            CalledTool(tool: "subagents"),
+            ToolCallCount(tool: Some("subagents"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+]
