@@ -197,6 +197,13 @@ pub(crate) struct ToolToggleRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SubagentProfileToggleRow {
+    pub(crate) id: String,
+    pub(crate) description: String,
+    pub(crate) enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkillsModalState {
     pub(crate) rows: Vec<SkillToggleRow>,
     pub(crate) selected: usize,
@@ -251,6 +258,24 @@ impl ToolsModalState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SubagentsModalState {
+    pub(crate) rows: Vec<SubagentProfileToggleRow>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+}
+
+impl SubagentsModalState {
+    pub(super) fn clamp(&mut self, visible_rows: usize) {
+        clamp_picker_window(
+            self.rows.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SystemPromptModalState {
     pub(crate) content: String,
     pub(crate) scroll: usize,
@@ -269,6 +294,7 @@ pub(crate) struct ModalState {
     pub(crate) skills_modal: Option<SkillsModalState>,
     pub(crate) mcp_modal: Option<McpModalState>,
     pub(crate) tools_modal: Option<ToolsModalState>,
+    pub(crate) subagents_modal: Option<SubagentsModalState>,
     pub(crate) session_picker: Option<SessionPickerState>,
 }
 
@@ -284,6 +310,7 @@ impl ModalState {
             || self.skills_modal.is_some()
             || self.mcp_modal.is_some()
             || self.tools_modal.is_some()
+            || self.subagents_modal.is_some()
             || self.session_picker.is_some()
     }
 }
@@ -728,6 +755,66 @@ impl MissionControlState {
     pub(crate) fn set_tool_row_enabled(&mut self, name: &str, enabled: bool) {
         if let Some(modal) = &mut self.modals.tools_modal
             && let Some(row) = modal.rows.iter_mut().find(|row| row.name == name)
+        {
+            row.enabled = enabled;
+        }
+    }
+
+    pub(crate) fn open_subagents_modal(
+        &mut self,
+        rows: Vec<SubagentProfileToggleRow>,
+        visible_rows: usize,
+    ) {
+        let mut modal = SubagentsModalState {
+            rows,
+            selected: 0,
+            scroll: 0,
+        };
+        modal.clamp(visible_rows);
+        self.modals.subagents_modal = Some(modal);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_subagents_modal(&mut self) -> bool {
+        self.modals.subagents_modal.take().is_some()
+    }
+
+    pub(crate) fn subagents_modal_visible(&self) -> bool {
+        self.modals.subagents_modal.is_some()
+    }
+
+    pub(crate) fn subagents_modal_up(&mut self, visible_rows: usize) -> bool {
+        let Some(modal) = &mut self.modals.subagents_modal else {
+            return false;
+        };
+        let before = (modal.selected, modal.scroll);
+        modal.selected = modal.selected.saturating_sub(1);
+        modal.clamp(visible_rows);
+        before != (modal.selected, modal.scroll)
+    }
+
+    pub(crate) fn subagents_modal_down(&mut self, visible_rows: usize) -> bool {
+        let Some(modal) = &mut self.modals.subagents_modal else {
+            return false;
+        };
+        let before = (modal.selected, modal.scroll);
+        if !modal.rows.is_empty() {
+            modal.selected = modal.selected.saturating_add(1).min(modal.rows.len() - 1);
+        }
+        modal.clamp(visible_rows);
+        before != (modal.selected, modal.scroll)
+    }
+
+    pub(crate) fn toggle_selected_subagent_profile(&mut self) -> Option<(String, bool)> {
+        let modal = self.modals.subagents_modal.as_mut()?;
+        let row = modal.rows.get_mut(modal.selected)?;
+        row.enabled = !row.enabled;
+        Some((row.id.clone(), row.enabled))
+    }
+
+    pub(crate) fn set_subagent_profile_row_enabled(&mut self, id: &str, enabled: bool) {
+        if let Some(modal) = &mut self.modals.subagents_modal
+            && let Some(row) = modal.rows.iter_mut().find(|row| row.id == id)
         {
             row.enabled = enabled;
         }

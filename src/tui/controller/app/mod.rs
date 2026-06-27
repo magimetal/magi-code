@@ -25,6 +25,7 @@ pub(crate) struct MissionControlApp {
     pub(crate) config: EffectiveConfig,
     pub(crate) instructions: Vec<InstructionFile>,
     pub(crate) discovered_skills: SkillDiscovery,
+    pub(crate) subagent_profile_discovery: crate::subagents::profiles::SubagentProfileDiscovery,
     pub(crate) skills: SkillDiscovery,
     pub(crate) commands: CommandRegistry,
     pub(crate) state: ShellState,
@@ -37,6 +38,8 @@ pub(crate) struct MissionControlApp {
     pub(crate) git_refresh: GitRefreshCoordinator,
     pub(crate) steering: crate::agent::steering::AgentSteering,
     pub(crate) disabled_tools: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    pub(crate) disabled_subagent_profiles:
+        std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) mcp: Option<std::sync::Arc<std::sync::Mutex<crate::mcp::manager::McpManager>>>,
 }
 
@@ -75,10 +78,13 @@ impl MissionControlApp {
                     ))
                 })
             });
+        let subagent_profile_discovery =
+            crate::subagents::profiles::discover_subagent_profiles(&config.config.paths.subagents);
         Self {
             config: config.config,
             instructions: config.instructions,
             discovered_skills: config.discovered_skills,
+            subagent_profile_discovery,
             skills: config.skills,
             commands: config.commands,
             state,
@@ -91,6 +97,9 @@ impl MissionControlApp {
             git_refresh: GitRefreshCoordinator::default(),
             steering: crate::agent::steering::AgentSteering::new(),
             disabled_tools: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashSet::new(),
+            )),
+            disabled_subagent_profiles: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashSet::new(),
             )),
             mcp,
@@ -348,6 +357,9 @@ impl MissionControlApp {
                         }
                         input::InputAction::SetToolEnabled { name, enabled } => {
                             self.set_tool_enabled(&name, enabled, &mut state);
+                        }
+                        input::InputAction::SetSubagentProfileEnabled { id, enabled } => {
+                            self.set_subagent_profile_enabled(&id, enabled, &mut state);
                         }
                         input::InputAction::PrimaryAgentSelectionChanged(selected_id) => {
                             self.persist_primary_agent_selection(

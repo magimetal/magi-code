@@ -105,7 +105,7 @@ Update installed binary:
 magi-code --update
 ```
 
-Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
+Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
 
 Maintainer/debug prompt fixture dump:
 

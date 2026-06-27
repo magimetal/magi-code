@@ -115,6 +115,32 @@ impl MissionControlApp {
         }
     }
 
+    pub(crate) fn open_subagents_modal(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
+        let disabled = match self.disabled_subagent_profiles.lock() {
+            Ok(disabled) => disabled.clone(),
+            Err(_) => {
+                ui_state.status = "failed to read disabled subagent profiles: disabled subagent profiles lock poisoned".to_string();
+                return;
+            }
+        };
+        let rows = self
+            .subagent_profile_discovery
+            .profiles
+            .values()
+            .map(|profile| state::SubagentProfileToggleRow {
+                id: profile.id.clone(),
+                description: profile.description.clone(),
+                enabled: !disabled.contains(&profile.id),
+            })
+            .collect();
+        ui_state.open_subagents_modal(rows, subagents_modal_visible_rows(terminal_area));
+        ui_state.status = "showing subagents".to_string();
+    }
+
     pub(crate) fn open_sessions_modal(
         &mut self,
         ui_state: &mut state::MissionControlState,
@@ -229,6 +255,39 @@ impl MissionControlApp {
             Err(error) => {
                 ui_state.set_tool_row_enabled(name, !enabled);
                 ui_state.status = format!("failed to update tool setting: {error}");
+            }
+        }
+    }
+
+    pub(crate) fn set_subagent_profile_enabled(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        ui_state: &mut state::MissionControlState,
+    ) {
+        if !self.subagent_profile_discovery.profiles.contains_key(id) {
+            ui_state.set_subagent_profile_row_enabled(id, !enabled);
+            ui_state.status = format!("failed to update subagent profile: unknown profile {id}");
+            return;
+        }
+        match self.disabled_subagent_profiles.lock() {
+            Ok(mut disabled) => {
+                if enabled {
+                    disabled.remove(id);
+                } else {
+                    disabled.insert(id.to_string());
+                }
+                ui_state.status = if enabled {
+                    format!("subagent enabled: {id}")
+                } else {
+                    format!("subagent disabled: {id}")
+                };
+            }
+            Err(_) => {
+                ui_state.set_subagent_profile_row_enabled(id, !enabled);
+                ui_state.status =
+                    "failed to update subagent profile: disabled subagent profiles lock poisoned"
+                        .to_string();
             }
         }
     }

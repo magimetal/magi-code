@@ -12,6 +12,7 @@ pub enum BuiltInCommand {
     Model,
     Mcp,
     Tools,
+    Subagents,
     SystemPrompt,
     Skills,
     Sessions,
@@ -20,7 +21,7 @@ pub enum BuiltInCommand {
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Help,
         Self::Login,
         Self::Logout,
@@ -29,6 +30,7 @@ impl BuiltInCommand {
         Self::Model,
         Self::Mcp,
         Self::Tools,
+        Self::Subagents,
         Self::SystemPrompt,
         Self::Skills,
         Self::Sessions,
@@ -46,6 +48,7 @@ impl BuiltInCommand {
             Self::Model => "model",
             Self::Mcp => "mcp",
             Self::Tools => "tools",
+            Self::Subagents => "subagents",
             Self::SystemPrompt => "system-prompt",
             Self::Skills => "skills",
             Self::Sessions => "sessions",
@@ -64,6 +67,7 @@ impl BuiltInCommand {
             Self::Model => "select a provider-qualified model",
             Self::Mcp => "manage MCP server availability",
             Self::Tools => "manage session tool availability",
+            Self::Subagents => "manage subagent profile availability",
             Self::SystemPrompt => "show the current computed system prompt",
             Self::Skills => "manage assistant skill availability",
             Self::Sessions => "switch active Mission Control session",
@@ -239,6 +243,7 @@ mod tests {
                 "quit",
                 "sessions",
                 "skills",
+                "subagents",
                 "system-prompt",
                 "tools"
             ]
@@ -280,6 +285,10 @@ mod tests {
         assert_eq!(
             registry.get("/skills").map(|command| command.command),
             Some(BuiltInCommand::Skills)
+        );
+        assert_eq!(
+            registry.get("/subagents").map(|command| command.command),
+            Some(BuiltInCommand::Subagents)
         );
         assert_eq!(
             registry.get("/sessions").map(|command| command.command),

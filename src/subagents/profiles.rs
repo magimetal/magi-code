@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
     str::FromStr,
@@ -201,6 +201,21 @@ pub fn render_subagent_profiles_prompt(
     let template = load_subagents_prompt_template(prompt_dir)?;
     render_subagent_profiles_prompt_from_template(SUBAGENTS_FRAGMENT, &template, discovery)
         .map(Some)
+}
+
+pub fn filter_enabled_profiles(
+    discovery: &SubagentProfileDiscovery,
+    disabled: &HashSet<String>,
+) -> SubagentProfileDiscovery {
+    SubagentProfileDiscovery {
+        profiles: discovery
+            .profiles
+            .iter()
+            .filter(|(id, _)| !disabled.contains(*id))
+            .map(|(id, profile)| (id.clone(), profile.clone()))
+            .collect(),
+        diagnostics: discovery.diagnostics.clone(),
+    }
 }
 
 fn load_subagents_prompt_template(prompt_dir: Option<&Path>) -> anyhow::Result<String> {
@@ -650,6 +665,34 @@ mod tests {
             "{}",
             discovery.diagnostics[0].message
         );
+    }
+
+    #[test]
+    fn disabled_profiles_are_filtered_but_diagnostics_remain() {
+        let temp = TempDir::new().unwrap();
+        write_profile(
+            temp.path(),
+            "frontend.md",
+            "---\nname: Frontend\ndescription: UI work\n---\nPrompt body\n",
+        );
+        write_profile(
+            temp.path(),
+            "review.md",
+            "---\nname: Review\ndescription: Code review\n---\nPrompt body\n",
+        );
+        write_profile(temp.path(), "bad.md", "---\nname: Bad\n---\nPrompt body\n");
+        let discovery = discover_subagent_profiles(temp.path());
+        let disabled = HashSet::from(["frontend".to_string()]);
+
+        let filtered = filter_enabled_profiles(&discovery, &disabled);
+        let rendered = render_subagent_profiles_list(&filtered);
+
+        assert!(!filtered.profiles.contains_key("frontend"));
+        assert!(filtered.profiles.contains_key("review"));
+        assert_eq!(filtered.diagnostics, discovery.diagnostics);
+        assert!(!rendered.contains("frontend"), "{rendered}");
+        assert!(rendered.contains("review"), "{rendered}");
+        assert!(rendered.contains("Profile diagnostics"), "{rendered}");
     }
 
     #[test]

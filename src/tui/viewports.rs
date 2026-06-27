@@ -66,6 +66,7 @@ pub(crate) fn key_viewports(
         skills_modal: picker_viewport(render::skills_modal_list_area(terminal_area)),
         mcp_modal: picker_viewport(render::mcp_modal_list_area(terminal_area)),
         tools_modal: picker_viewport(render::tools_modal_list_area(terminal_area)),
+        subagents_modal: picker_viewport(render::subagents_modal_list_area(terminal_area)),
     }
 }
 

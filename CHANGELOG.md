@@ -10,6 +10,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added automatic one-time migration of default config directory from `~/.mc` to `~/.magi-code` on first launch. Migration runs only when `MC_HOME` is unset and `~/.magi-code` does not exist.
 - Added multi-turn eval continuation: read-only first responses now trigger a second API call with synthetic tool results, enabling models that read before editing to proceed.
+- Added `/subagents` slash command in Mission Control TUI that opens a modal for enabling/disabling discovered subagent profiles for the current session.
 - Added realistic synthetic tool results in eval continuation, using per-file mock content so read-before-edit models can proceed to mutation calls.
 - Added failure analysis documentation for eval matrix results.
 
