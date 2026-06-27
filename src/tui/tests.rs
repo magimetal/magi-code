@@ -234,9 +234,9 @@ fn active_git_tab_tool_result_requests_status_and_selected_diff() {
 }
 
 #[test]
-fn parallel_subagents_tool_result_requests_git_refresh_while_off_git_tab() {
+fn subagents_tool_result_requests_git_refresh_while_off_git_tab() {
     let (sender, receiver) = bounded::<TuiEvent>(1);
-    send_tool_result(&sender, "parallel_subagents", true);
+    send_tool_result(&sender, "subagents", true);
     let mut state = state::MissionControlState::default();
 
     let result = drain_tui_events(&receiver, &mut state);
@@ -245,9 +245,9 @@ fn parallel_subagents_tool_result_requests_git_refresh_while_off_git_tab() {
 }
 
 #[test]
-fn parallel_subagents_tool_result_requests_status_and_diff_while_git_tab_active() {
+fn subagents_tool_result_requests_status_and_diff_while_git_tab_active() {
     let (sender, receiver) = bounded::<TuiEvent>(1);
-    send_tool_result(&sender, "parallel_subagents", true);
+    send_tool_result(&sender, "subagents", true);
     let mut state = state::MissionControlState::default();
     state.set_right_column_tab(state::RightColumnTab::Git);
 
@@ -1942,13 +1942,10 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
     let modal = ui_state.modals.system_prompt_modal.as_ref().unwrap();
     assert!(!modal.content.trim().is_empty());
     assert!(modal.content.contains("## Available Tools"));
-    assert!(modal.content.contains("<Parallel-Subagent-Identities>"));
+    assert!(modal.content.contains("<Subagent-Identities>"));
     assert!(modal.content.contains("- `reviewer` — Code review"));
     let tools_index = modal.content.find("## Available Tools").unwrap();
-    let subagents_index = modal
-        .content
-        .find("<Parallel-Subagent-Identities>")
-        .unwrap();
+    let subagents_index = modal.content.find("<Subagent-Identities>").unwrap();
     let skills_index = modal.content.find("<Available-Skills>").unwrap();
     let instructions_index = modal
         .content

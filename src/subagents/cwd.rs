@@ -24,7 +24,7 @@ pub(super) fn resolve_child_cwd(
     }
     if (!child_is_absolute || !allow_absolute_paths) && !canonical.starts_with(&parent_canonical) {
         anyhow::bail!(
-            "subagent cwd '{}' escapes parent cwd '{}' (tools.parallel_subagents.absolute_paths is false)",
+            "subagent cwd '{}' escapes parent cwd '{}' (tools.subagents.absolute_paths is false)",
             canonical.display(),
             parent_canonical.display()
         );

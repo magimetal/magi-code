@@ -899,9 +899,9 @@ fn no_tools_requests_omit_tool_fields_from_provider_bodies() {
 }
 
 #[test]
-fn provider_bodies_hide_parallel_subagents_when_request_disables_it() {
+fn provider_bodies_hide_subagents_when_request_disables_it() {
     let request = ProviderRequest::new("model-a", vec![ChatMessage::user("inspect")])
-        .with_parallel_subagents_tool_enabled(false);
+        .with_subagents_tool_enabled(false);
 
     let chat_body = openai_compatible_chat_completions_body("model-a", &request);
     let chat_names = chat_body["tools"]
@@ -910,7 +910,7 @@ fn provider_bodies_hide_parallel_subagents_when_request_disables_it() {
         .iter()
         .map(|tool| tool["function"]["name"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert!(!chat_names.contains(&"parallel_subagents"));
+    assert!(!chat_names.contains(&"subagents"));
     assert!(chat_names.contains(&"read"));
 
     let custom_body = openai_compatible_responses_body("model-a", &request);
@@ -920,7 +920,7 @@ fn provider_bodies_hide_parallel_subagents_when_request_disables_it() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert!(!custom_names.contains(&"parallel_subagents"));
+    assert!(!custom_names.contains(&"subagents"));
     assert!(custom_names.contains(&"read"));
 
     let codex_body = codex_responses_body("gpt-5", &request);
@@ -930,7 +930,7 @@ fn provider_bodies_hide_parallel_subagents_when_request_disables_it() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert!(!codex_names.contains(&"parallel_subagents"));
+    assert!(!codex_names.contains(&"subagents"));
     assert!(codex_names.contains(&"read"));
 }
 

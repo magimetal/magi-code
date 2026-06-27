@@ -19,7 +19,7 @@
     ),
     (
         name: "web_search_num_results",
-        instruction: "Search for reqwest blocking client docs and limit the search to 3 results.",
+        instruction: "Search the web for reqwest blocking client tutorials and limit the search to 3 results.",
         expect: [
             CalledToolWith(tool: "web_search", args: {"numResults": 3}),
             NoError,

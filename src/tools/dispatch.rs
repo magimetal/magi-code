@@ -1,8 +1,8 @@
 use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, ParallelSubagentsArgs,
-        ReadArgs, SkillArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
+        AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, ReadArgs, SkillArgs,
+        SubagentsArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
     },
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext};
@@ -83,14 +83,14 @@ impl ToolRuntime {
             ToolCapability::Skill => {
                 self.skill(serde_json::from_value::<SkillArgs>(arguments)?.validate()?)
             }
-            ToolCapability::ParallelSubagents => {
-                let tool_args: ParallelSubagentsArgs = serde_json::from_value(arguments)?;
-                let runtime_args = crate::subagents::ParallelSubagentsArgs::try_from(tool_args)?;
+            ToolCapability::Subagents => {
+                let tool_args: SubagentsArgs = serde_json::from_value(arguments)?;
+                let runtime_args = crate::subagents::SubagentsArgs::try_from(tool_args)?;
                 let arguments = serde_json::to_value(runtime_args)?;
-                self.parallel_subagents
+                self.subagents
                     .as_ref()
                     .map(|runner| runner(arguments, context))
-                    .ok_or_else(|| anyhow::anyhow!("parallel_subagents runtime is not configured"))
+                    .ok_or_else(|| anyhow::anyhow!("subagents runtime is not configured"))
             }
             ToolCapability::WebFetch => self.web_fetch(
                 serde_json::from_value::<WebFetchArgs>(arguments)?.validate()?,

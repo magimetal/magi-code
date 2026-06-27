@@ -27,7 +27,7 @@ pub enum ToolCapability {
     Grep,
     Find,
     Skill,
-    ParallelSubagents,
+    Subagents,
     Browser,
     WebFetch,
     WebSearch,
@@ -45,7 +45,7 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 14] = [
     ToolCapability::Grep,
     ToolCapability::Find,
     ToolCapability::Skill,
-    ToolCapability::ParallelSubagents,
+    ToolCapability::Subagents,
     ToolCapability::WebFetch,
     ToolCapability::WebSearch,
     ToolCapability::CodeSearch,
@@ -64,7 +64,7 @@ impl ToolCapability {
             Self::Grep => tool_name::GREP,
             Self::Find => tool_name::FIND,
             Self::Skill => tool_name::SKILL,
-            Self::ParallelSubagents => tool_name::PARALLEL_SUBAGENTS,
+            Self::Subagents => tool_name::SUBAGENTS,
             Self::WebFetch => tool_name::WEB_FETCH,
             Self::WebSearch => tool_name::WEB_SEARCH,
             Self::CodeSearch => tool_name::CODE_SEARCH,
@@ -218,7 +218,7 @@ impl ToolCapability {
                 "additionalProperties": false,
                 "x-maxBytes": FILE_READ_MAX_BYTES
             }),
-            Self::ParallelSubagents => json!({
+            Self::Subagents => json!({
                 "type": "object",
                 "properties": {
                     (arg_key::TASKS): {
@@ -310,17 +310,14 @@ impl ToolCapability {
 }
 
 static MVP_TOOL_DEFINITIONS_JSON: OnceLock<Value> = OnceLock::new();
-static MVP_TOOL_DEFINITIONS_WITHOUT_PARALLEL_SUBAGENTS_JSON: OnceLock<Value> = OnceLock::new();
+static MVP_TOOL_DEFINITIONS_WITHOUT_SUBAGENTS_JSON: OnceLock<Value> = OnceLock::new();
 
-fn build_tool_definitions_json(
-    include_parallel_subagents: bool,
-    disabled_tools: &HashSet<String>,
-) -> Value {
+fn build_tool_definitions_json(include_subagents: bool, disabled_tools: &HashSet<String>) -> Value {
     Value::Array(
         MVP_TOOL_CAPABILITIES
             .iter()
             .filter(|tool| {
-                (include_parallel_subagents || **tool != ToolCapability::ParallelSubagents)
+                (include_subagents || **tool != ToolCapability::Subagents)
                     && !disabled_tools.contains(tool.canonical_name())
             })
             .map(|tool| tool.provider_definition_json())
@@ -332,7 +329,7 @@ fn build_mvp_tool_definitions_json() -> Value {
     build_tool_definitions_json(true, &HashSet::new())
 }
 
-fn build_mvp_tool_definitions_without_parallel_subagents_json() -> Value {
+fn build_mvp_tool_definitions_without_subagents_json() -> Value {
     build_tool_definitions_json(false, &HashSet::new())
 }
 
@@ -342,27 +339,25 @@ pub(crate) fn mvp_tool_definitions_json() -> Value {
         .clone()
 }
 
-pub(crate) fn mvp_tool_definitions_json_with_parallel_subagents(
-    include_parallel_subagents: bool,
-) -> Value {
-    if include_parallel_subagents {
+pub(crate) fn mvp_tool_definitions_json_with_subagents(include_subagents: bool) -> Value {
+    if include_subagents {
         mvp_tool_definitions_json()
     } else {
-        MVP_TOOL_DEFINITIONS_WITHOUT_PARALLEL_SUBAGENTS_JSON
-            .get_or_init(build_mvp_tool_definitions_without_parallel_subagents_json)
+        MVP_TOOL_DEFINITIONS_WITHOUT_SUBAGENTS_JSON
+            .get_or_init(build_mvp_tool_definitions_without_subagents_json)
             .clone()
     }
 }
 
 pub(crate) fn tool_definitions_json_with_dynamic(
-    include_parallel_subagents: bool,
+    include_subagents: bool,
     dynamic_definitions: &[Value],
     disabled_tools: &HashSet<String>,
 ) -> Value {
     if dynamic_definitions.is_empty() && disabled_tools.is_empty() {
-        return mvp_tool_definitions_json_with_parallel_subagents(include_parallel_subagents);
+        return mvp_tool_definitions_json_with_subagents(include_subagents);
     }
-    let mut definitions = build_tool_definitions_json(include_parallel_subagents, disabled_tools)
+    let mut definitions = build_tool_definitions_json(include_subagents, disabled_tools)
         .as_array()
         .cloned()
         .unwrap_or_default();
@@ -388,9 +383,7 @@ mod tests {
             ToolCapability::Grep => include_str!("../../prompts/tools/grep.md").trim(),
             ToolCapability::Find => include_str!("../../prompts/tools/find.md").trim(),
             ToolCapability::Skill => include_str!("../../prompts/tools/skill.md").trim(),
-            ToolCapability::ParallelSubagents => {
-                include_str!("../../prompts/tools/parallel_subagents.md").trim()
-            }
+            ToolCapability::Subagents => include_str!("../../prompts/tools/subagents.md").trim(),
             ToolCapability::WebFetch => include_str!("../../prompts/tools/web_fetch.md").trim(),
             ToolCapability::WebSearch => include_str!("../../prompts/tools/web_search.md").trim(),
             ToolCapability::CodeSearch => include_str!("../../prompts/tools/code_search.md").trim(),

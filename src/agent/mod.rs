@@ -1169,13 +1169,13 @@ impl AgentSession {
         tools: Option<&ToolRuntime>,
     ) -> ProviderRequest {
         let disabled_tool_names = disabled_tool_names_for_request(tools);
-        let parallel_subagents_tool_enabled = tools
-            .map(ToolRuntime::parallel_subagents_schema_enabled)
+        let subagents_tool_enabled = tools
+            .map(ToolRuntime::subagents_schema_enabled)
             .unwrap_or(true);
         let mut request = ProviderRequest::from_conversation(self.model.clone(), conversation)
             .with_thinking_level(self.thinking_level)
             .with_default_reasoning_summary(self.send_default_reasoning_summary)
-            .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled)
+            .with_subagents_tool_enabled(subagents_tool_enabled)
             .with_disabled_tool_names(disabled_tool_names.into_iter().collect())
             .with_dynamic_tool_definitions(
                 tools
@@ -1200,8 +1200,8 @@ impl AgentSession {
         tools: Option<&ToolRuntime>,
     ) -> ProviderRequest {
         let disabled_tool_names = disabled_tool_names_for_request(tools);
-        let parallel_subagents_tool_enabled = tools
-            .map(ToolRuntime::parallel_subagents_schema_enabled)
+        let subagents_tool_enabled = tools
+            .map(ToolRuntime::subagents_schema_enabled)
             .unwrap_or(true);
         let mut request = ProviderRequest::from_shared_conversation(
             self.model.clone(),
@@ -1210,7 +1210,7 @@ impl AgentSession {
         )
         .with_thinking_level(self.thinking_level)
         .with_default_reasoning_summary(self.send_default_reasoning_summary)
-        .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled)
+        .with_subagents_tool_enabled(subagents_tool_enabled)
         .with_disabled_tool_names(disabled_tool_names.into_iter().collect())
         .with_dynamic_tool_definitions(
             tools

@@ -2,7 +2,7 @@
 **Tool Name**: `browser`
 **Tool Description**: Control a real chrome browser using the dev-browser CLI in headless/headed/connect modes. Useful to do real browser use and validation.
 **Tool Arguments**:
-- `command`: required, string, enum: `open`, `snapshot`, `click`, `fill`, `type`, `select`, `press`, `scroll`, `get`, `wait`, `screenshot`, `close`
+- `command`: required, string, commands: `open`, `snapshot`, `click`, `fill`, `type`, `select`, `press`, `scroll`, `get`, `wait`, `screenshot`, `close`, example: `open https://google.com`, `scroll down 500`, `click @e12`
 - `mode`: optional, string, enum: `headless`, `headed`, `connect`
 - `connectUrl`: optional, string
 - `ignoreHttpsErrors`: optional, boolean
@@ -19,6 +19,6 @@
 - command: `wait @e12`: Wait for a referenced element to become visible; use `wait 1000` to wait milliseconds.
 - command: `screenshot --full`: Save a full-page screenshot for visual evidence; omit `--full` for viewport only.
 - command: `open https://localhost:3000`: Use `ignoreHttpsErrors` only with managed headless/headed browser modes, not connect mode.
-- command: `snapshot` with `mode: headed`: Use headed mode only when a visible managed browser is needed.
+- command: `snapshot` with `mode: headed`: Use headed mode only when a visible managed browser is needed, a "real browser".
 - command: `snapshot` with `mode: connect` and `connectUrl: http://localhost:9222`: Use connect mode only when explicitly attaching to an already-running CDP browser.
 - command: `close`: Close the managed browser page when validation is complete.

@@ -454,7 +454,7 @@ fn post_tool_continuation_no_progress_error_preserves_tool_result_output() {
 }
 
 #[test]
-fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
+fn subagents_final_result_is_sent_to_parent_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(ParentSubagentProvider {
         requests: Mutex::new(Vec::new()),
@@ -476,11 +476,11 @@ fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
         activity_sender: None,
         inherited_hooks: None,
     };
-    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+    let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
-        crate::subagents::dispatch_parallel_subagents(arguments, config)
+        crate::subagents::dispatch_subagents(arguments, config)
     });
 
     parent_agent
@@ -503,13 +503,13 @@ fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
                 .iter()
                 .any(|result| result.call_id == "parent_subagents")
         })
-        .expect("parent continuation with parallel_subagents result");
+        .expect("parent continuation with subagents result");
     let parent_tool_results = parent_continuation.tool_results();
     let result = parent_tool_results
         .iter()
         .find(|result| result.call_id == "parent_subagents")
         .unwrap();
-    assert_eq!(result.tool_name, "parallel_subagents");
+    assert_eq!(result.tool_name, "subagents");
     assert!(
         result.output.contains("child raw output"),
         "{}",
@@ -547,11 +547,11 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
         activity_sender: None,
         inherited_hooks: None,
     };
-    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+    let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
-        crate::subagents::dispatch_parallel_subagents(arguments, config)
+        crate::subagents::dispatch_subagents(arguments, config)
     });
     let mut sink = ProbeActivitySink::new(|_| {});
 
@@ -651,11 +651,11 @@ fn inherited_child_hook_context_stays_child_local() {
         activity_sender: None,
         inherited_hooks: Some(hooks),
     };
-    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+    let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
-        crate::subagents::dispatch_parallel_subagents(arguments, config)
+        crate::subagents::dispatch_subagents(arguments, config)
     });
 
     parent_agent
@@ -695,7 +695,7 @@ fn inherited_child_hook_context_stays_child_local() {
                 .iter()
                 .any(|result| result.call_id == "parent_subagents")
         })
-        .expect("parent continuation with parallel_subagents result");
+        .expect("parent continuation with subagents result");
     assert!(!format!("{parent_continuation:?}").contains("CHILD_HOOK_CONTEXT_SENTINEL"));
     let parent_result = parent_continuation
         .tool_results()
@@ -770,11 +770,11 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
         activity_sender: None,
         inherited_hooks: Some(hooks),
     };
-    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+    let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
-        crate::subagents::dispatch_parallel_subagents(arguments, config)
+        crate::subagents::dispatch_subagents(arguments, config)
     });
 
     parent_agent
@@ -797,7 +797,7 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
                 .iter()
                 .any(|result| result.call_id == "parent_subagents")
         })
-        .expect("parent continuation with parallel_subagents result");
+        .expect("parent continuation with subagents result");
     let result = parent_continuation
         .tool_results()
         .into_iter()
@@ -1711,13 +1711,13 @@ fn visible_tool_blocks_display_failures_and_preserve_raw_failure_content() {
 }
 
 #[test]
-fn agent_executes_parallel_subagents_tool_call_and_continues() {
+fn agent_executes_subagents_tool_call_and_continues() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = ScriptedProvider::new(vec![
         vec![
             ProviderEvent::ToolCall(ToolCall {
                 id: "call_subagents".to_string(),
-                name: "parallel_subagents".to_string(),
+                name: "subagents".to_string(),
                 arguments: json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
             }),
             ProviderEvent::Done,
@@ -1729,18 +1729,19 @@ fn agent_executes_parallel_subagents_tool_call_and_continues() {
     ]);
     let captured_args = Arc::new(Mutex::new(Vec::new()));
     let captured_args_for_runner = Arc::clone(&captured_args);
-    let tools = ToolRuntime::new(temp.path())
-        .unwrap()
-        .with_parallel_subagents(move |arguments, _context| {
-            captured_args_for_runner.lock().unwrap().push(arguments);
-            ToolResult {
-                tool_name: "parallel_subagents".to_string(),
-                success: true,
-                content: "{\"summary\":{\"total\":1,\"completed\":1}}".to_string(),
-                metadata: json!({}),
-                display: crate::tools::ToolResultDisplay::default(),
-            }
-        });
+    let tools =
+        ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_subagents(move |arguments, _context| {
+                captured_args_for_runner.lock().unwrap().push(arguments);
+                ToolResult {
+                    tool_name: "subagents".to_string(),
+                    success: true,
+                    content: "{\"summary\":{\"total\":1,\"completed\":1}}".to_string(),
+                    metadata: json!({}),
+                    display: crate::tools::ToolResultDisplay::default(),
+                }
+            });
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     let output = agent
@@ -1755,10 +1756,7 @@ fn agent_executes_parallel_subagents_tool_call_and_continues() {
     let requests = provider.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[1].tool_results()[0].call_id, "call_subagents");
-    assert_eq!(
-        requests[1].tool_results()[0].tool_name,
-        "parallel_subagents"
-    );
+    assert_eq!(requests[1].tool_results()[0].tool_name, "subagents");
 }
 
 #[test]

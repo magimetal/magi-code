@@ -85,7 +85,7 @@ fn git_refresh_for_output_event(
     let capability = ToolCapability::from_dispatch_name(&call.name)?;
     let refresh = match capability {
         ToolCapability::Write | ToolCapability::Edit if result.success => true,
-        ToolCapability::Bash | ToolCapability::ParallelSubagents => true,
+        ToolCapability::Bash | ToolCapability::Subagents => true,
         _ => false,
     };
     if !refresh {

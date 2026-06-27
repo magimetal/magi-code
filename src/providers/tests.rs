@@ -806,7 +806,7 @@ fn assert_tool_schema_contract(tools: &Value) {
             "grep",
             "find",
             "skill",
-            "parallel_subagents",
+            "subagents",
             "web_fetch",
             "web_search",
             "code_search",

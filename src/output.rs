@@ -1842,21 +1842,21 @@ mod tests {
     }
 
     #[test]
-    fn parallel_subagents_summary_uses_aggregate_safe_metadata() {
+    fn subagents_summary_uses_aggregate_safe_metadata() {
         let summary = tool_display_summary(
             &call(
-                "parallel_subagents",
+                "subagents",
                 json!({"tasks":[{"intent":"inspect"},{"intent":"test"}],"concurrency":4}),
             ),
             &result(
-                "parallel_subagents",
+                "subagents",
                 true,
                 "{\"summary\":{}}",
                 json!({"summary":{"total":2,"completed":2,"failed":0,"total_tokens":12345}}),
             ),
         );
 
-        assert_eq!(summary.label, "parallel_subagents · 2 tasks");
+        assert_eq!(summary.label, "subagents · 2 tasks");
         assert_eq!(
             summary.metadata,
             vec![
@@ -1870,21 +1870,21 @@ mod tests {
     }
 
     #[test]
-    fn parallel_subagents_summary_includes_selected_task_identities() {
+    fn subagents_summary_includes_selected_task_identities() {
         let summary = tool_display_summary(
             &call(
-                "parallel_subagents",
+                "subagents",
                 json!({"tasks":[{"intent":"inspect","identity":"frontend-dev"},{"intent":"test"}],"concurrency":2}),
             ),
             &result(
-                "parallel_subagents",
+                "subagents",
                 true,
                 "{}",
                 json!({"summary":{"total":2,"completed":2,"failed":0}}),
             ),
         );
 
-        assert_eq!(summary.label, "parallel_subagents · 2 tasks");
+        assert_eq!(summary.label, "subagents · 2 tasks");
         assert_eq!(
             summary.metadata,
             vec![
@@ -1898,14 +1898,14 @@ mod tests {
     }
 
     #[test]
-    fn parallel_subagents_summary_omits_identity_metadata_when_no_identity_selected() {
+    fn subagents_summary_omits_identity_metadata_when_no_identity_selected() {
         let summary = tool_display_summary(
             &call(
-                "parallel_subagents",
+                "subagents",
                 json!({"tasks":[{"intent":"inspect"},{"intent":"test"}],"concurrency":2}),
             ),
             &result(
-                "parallel_subagents",
+                "subagents",
                 true,
                 "{}",
                 json!({"summary":{"total":2,"completed":2,"failed":0}}),
@@ -1916,15 +1916,15 @@ mod tests {
     }
 
     #[test]
-    fn parallel_subagents_rendering_does_not_leak_child_secret_payloads() {
+    fn subagents_rendering_does_not_leak_child_secret_payloads() {
         let secret = "sk-childSecret123456";
         let summary = tool_display_summary(
             &call(
-                "parallel_subagents",
+                "subagents",
                 json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
             ),
             &result(
-                "parallel_subagents",
+                "subagents",
                 false,
                 &format!(
                     r#"{{"results":[{{"id":"g1","output":"{secret}","error":"token={secret}"}}]}}"#
@@ -1932,7 +1932,7 @@ mod tests {
                 json!({"summary":{"total":1,"completed":0,"failed":1}}),
             ),
         );
-        assert_eq!(summary.label, "parallel_subagents · 1 task");
+        assert_eq!(summary.label, "subagents · 1 task");
         assert_eq!(
             summary.metadata,
             vec![

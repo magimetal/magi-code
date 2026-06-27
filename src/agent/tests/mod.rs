@@ -335,7 +335,7 @@ impl Provider for ParentSubagentProvider {
         } else {
             on_event(ProviderEvent::ToolCall(ToolCall {
                 id: "parent_subagents".to_string(),
-                name: "parallel_subagents".to_string(),
+                name: "subagents".to_string(),
                 arguments: json!({"tasks":[{"intent":"child intent"}],"concurrency":1}),
             }))?;
         }
@@ -389,7 +389,7 @@ impl Provider for ParentSubagentMixedToolProvider {
         } else {
             on_event(ProviderEvent::ToolCall(ToolCall {
                 id: "parent_subagents".to_string(),
-                name: "parallel_subagents".to_string(),
+                name: "subagents".to_string(),
                 arguments: json!({"tasks":[{"intent":"child intent"}],"concurrency":1}),
             }))?;
         }
@@ -434,7 +434,7 @@ impl Provider for ParentSubagentHookFailureProvider {
         } else {
             on_event(ProviderEvent::ToolCall(ToolCall {
                 id: "parent_subagents".to_string(),
-                name: "parallel_subagents".to_string(),
+                name: "subagents".to_string(),
                 arguments: json!({"tasks":[{"intent":"child hook fail"}],"concurrency":1}),
             }))?;
         }

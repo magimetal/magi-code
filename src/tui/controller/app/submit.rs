@@ -131,9 +131,7 @@ impl MissionControlApp {
                             &self.subagent_profile_discovery,
                             &disabled_subagent_profiles,
                         );
-                        if disabled_tools
-                            .contains(crate::tools::contract::tool_name::PARALLEL_SUBAGENTS)
-                        {
+                        if disabled_tools.contains(crate::tools::contract::tool_name::SUBAGENTS) {
                             Ok(None)
                         } else {
                             crate::subagents::profiles::render_subagent_profiles_prompt(
