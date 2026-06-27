@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added `list_files` built-in tool: takes a path, returns sorted direct child regular files (max 1000, `truncated` metadata when capped). Reuses `find_absolute_paths` safety policy.
 - Added automatic one-time migration of default config directory from `~/.mc` to `~/.magi-code` on first launch. Migration runs only when `MC_HOME` is unset and `~/.magi-code` does not exist.
 - Added multi-turn eval continuation: read-only first responses now trigger a second API call with synthetic tool results, enabling models that read before editing to proceed.
 - Added `/subagents` slash command in Mission Control TUI that opens a modal for enabling/disabling discovered subagent profiles for the current session.

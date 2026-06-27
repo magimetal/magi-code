@@ -59,6 +59,7 @@ pub(crate) mod display_label {
     pub(crate) const KIND: &str = "KIND";
     pub(crate) const TOTAL_MATCHED: &str = "TOTAL_MATCHED";
     pub(crate) const INDEX_READY: &str = "INDEX_READY";
+    pub(crate) const FILES: &str = "FILES";
     pub(crate) const SKILL: &str = "SKILL";
     pub(crate) const REFERENCE: &str = "REFERENCE";
     pub(crate) const TASK_COUNT: &str = "TASK_COUNT";
@@ -177,6 +178,7 @@ pub(crate) mod tool_name {
     pub(crate) const WRITE: &str = "write";
     pub(crate) const GREP: &str = "grep";
     pub(crate) const FIND: &str = "find";
+    pub(crate) const LIST_FILES: &str = "list_files";
     pub(crate) const SKILL: &str = "skill";
     pub(crate) const SUBAGENTS: &str = "subagents";
     pub(crate) const WEB_FETCH: &str = "web_fetch";
