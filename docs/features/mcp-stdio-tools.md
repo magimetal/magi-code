@@ -13,7 +13,7 @@ Supported transports:
 
 ## Settings
 
-MCP servers live in non-secret `~/.mc/settings.json` under `mcp_servers`.
+MCP servers live in non-secret `~/.magi-code/settings.json` under `mcp_servers`.
 
 Stdio server:
 

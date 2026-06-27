@@ -37,7 +37,7 @@
   },
   "instructions": {
     "additional_markdown_paths": [
-      "/Users/example/.mc/prompt-packs/team-rules.md",
+      "/Users/example/.magi-code/prompt-packs/team-rules.md",
       "/Users/example/Dev/shared-instructions/review-checklist.md"
     ]
   },

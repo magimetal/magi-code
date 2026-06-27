@@ -88,7 +88,7 @@ Safety behavior:
 - Network is denied unless `--allow-network` is present.
 - Without `--allow-network`, send attempts exit `2` before reading secrets.
 - Secrets are read only from named environment variables such as `--bearer-env` and `--account-id-env`.
-- Script never reads `~/.mc/auth.json` or provider settings automatically.
+- Script never reads `~/.magi-code/auth.json` or provider settings automatically.
 - Secret-bearing `--header` names such as `authorization`, `api-key`, cookies, and `chatgpt-account-id` are rejected; use env flags instead.
 - Output redacts bearer tokens, API keys, cookies, tokens, and account ids.
 - Request body is read once after the network gate, kept as bytes, and reused for each repeat. Output reports `body_sha256` and `body_bytes`.

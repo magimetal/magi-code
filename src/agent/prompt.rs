@@ -537,7 +537,7 @@ mod tests {
         let instructions = vec![
             InstructionFile {
                 kind: InstructionSourceKind::User,
-                path: PathBuf::from("/home/user/.mc/AGENTS.md"),
+                path: PathBuf::from("/home/user/.magi-code/AGENTS.md"),
                 content: "user rules".to_string(),
             },
             InstructionFile {
@@ -600,7 +600,7 @@ mod tests {
         let instructions = vec![
             InstructionFile {
                 kind: InstructionSourceKind::User,
-                path: PathBuf::from("/home/user/.mc/AGENTS.md"),
+                path: PathBuf::from("/home/user/.magi-code/AGENTS.md"),
                 content: "user rules".to_string(),
             },
             InstructionFile {
@@ -621,7 +621,9 @@ mod tests {
             "{prompt}"
         );
         assert!(
-            prompt.contains("  <Context File=/home/user/.mc/AGENTS.md>\nuser rules\n  </Context>"),
+            prompt.contains(
+                "  <Context File=/home/user/.magi-code/AGENTS.md>\nuser rules\n  </Context>"
+            ),
             "{prompt}"
         );
         assert!(

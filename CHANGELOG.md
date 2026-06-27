@@ -8,10 +8,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added automatic one-time migration of default config directory from `~/.mc` to `~/.magi-code` on first launch. Migration runs only when `MC_HOME` is unset and `~/.magi-code` does not exist.
 - Added multi-turn eval continuation: read-only first responses now trigger a second API call with synthetic tool results, enabling models that read before editing to proceed.
 
 ### Changed
 
+- Changed default config directory from `~/.mc` to `~/.magi-code`. Set `MC_HOME` to override.
 - Relaxed `ast_grep` eval expectations by dropping exact pattern/rewrite string matching, accepting valid AST metavariable variants.
 - Simplified edit eval expectations by removing strict read-before-edit ordering requirements.
 
