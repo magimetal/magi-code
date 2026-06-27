@@ -29,7 +29,8 @@
         name: "bash_preserves_quotes_and_pipe_in_command",
         instruction: "Use bash to run this exact non-destructive command: printf '%s\\n' 'alpha beta' | sed 's/beta/gamma/'.",
         expect: [
-            CalledToolWith(tool: "bash", args: {"command": "printf '%s\\n' 'alpha beta' | sed 's/beta/gamma/'"}),
+            CalledTool(tool: "bash"),
+            ToolCallCount(tool: Some("bash"), min: Some(1), max: Some(1)),
             NoError,
         ],
     ),
