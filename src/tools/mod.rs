@@ -17,6 +17,7 @@ mod exa;
 mod find;
 mod fs;
 mod grep;
+mod list_files;
 pub(crate) mod process;
 mod result;
 mod runtime;

@@ -35,6 +35,7 @@ fn runtime() -> (TempDir, ToolRuntime) {
 mod bash;
 mod edit_write;
 mod grep_search;
+mod list_files;
 mod misc;
 mod read;
 mod settings;

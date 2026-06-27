@@ -26,6 +26,7 @@ pub enum ToolCapability {
     Write,
     Grep,
     Find,
+    ListFiles,
     Skill,
     ParallelSubagents,
     Browser,
@@ -35,7 +36,7 @@ pub enum ToolCapability {
     AstGrep,
 }
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 14] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 15] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -44,6 +45,7 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 14] = [
     ToolCapability::Write,
     ToolCapability::Grep,
     ToolCapability::Find,
+    ToolCapability::ListFiles,
     ToolCapability::Skill,
     ToolCapability::ParallelSubagents,
     ToolCapability::WebFetch,
@@ -63,6 +65,7 @@ impl ToolCapability {
             Self::Write => tool_name::WRITE,
             Self::Grep => tool_name::GREP,
             Self::Find => tool_name::FIND,
+            Self::ListFiles => tool_name::LIST_FILES,
             Self::Skill => tool_name::SKILL,
             Self::ParallelSubagents => tool_name::PARALLEL_SUBAGENTS,
             Self::WebFetch => tool_name::WEB_FETCH,
@@ -207,6 +210,14 @@ impl ToolCapability {
                 "required": [arg_key::QUERY],
                 "additionalProperties": false,
                 "x-defaultLimit": FIND_DEFAULT_LIMIT
+            }),
+            Self::ListFiles => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::PATH): {"type": "string", "minLength": 1}
+                },
+                "required": [arg_key::PATH],
+                "additionalProperties": false
             }),
             Self::Skill => json!({
                 "type": "object",
@@ -387,6 +398,7 @@ mod tests {
             ToolCapability::Write => include_str!("../../prompts/tools/write.md").trim(),
             ToolCapability::Grep => include_str!("../../prompts/tools/grep.md").trim(),
             ToolCapability::Find => include_str!("../../prompts/tools/find.md").trim(),
+            ToolCapability::ListFiles => include_str!("../../prompts/tools/list_files.md").trim(),
             ToolCapability::Skill => include_str!("../../prompts/tools/skill.md").trim(),
             ToolCapability::ParallelSubagents => {
                 include_str!("../../prompts/tools/parallel_subagents.md").trim()

@@ -1,8 +1,8 @@
 use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, ParallelSubagentsArgs,
-        ReadArgs, SkillArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
+        AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, ListFilesArgs,
+        ParallelSubagentsArgs, ReadArgs, SkillArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
     },
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext};
@@ -79,6 +79,9 @@ impl ToolRuntime {
             ),
             ToolCapability::Find => {
                 self.find(serde_json::from_value::<FindArgs>(arguments)?.validate()?)
+            }
+            ToolCapability::ListFiles => {
+                self.list_files(serde_json::from_value::<ListFilesArgs>(arguments)?.validate()?)
             }
             ToolCapability::Skill => {
                 self.skill(serde_json::from_value::<SkillArgs>(arguments)?.validate()?)

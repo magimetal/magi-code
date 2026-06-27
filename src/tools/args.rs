@@ -114,6 +114,22 @@ impl ReadArgs {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct ListFilesArgs {
+    pub(crate) path: String,
+}
+
+impl ListFilesArgs {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        self.path = self.path.trim().to_string();
+        if self.path.is_empty() {
+            anyhow::bail!("path must not be empty");
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct BashArgs {
     pub(crate) command: Option<String>,
     pub(crate) cmd: Option<String>,

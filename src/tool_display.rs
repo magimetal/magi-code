@@ -389,6 +389,11 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 meta::INDEX_READY,
             );
         }
+        Some(ToolCapability::ListFiles) => {
+            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
+            push_meta_value(lines, label::FILES, &result.metadata, meta::FILES);
+            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
+        }
         Some(ToolCapability::Skill) => {
             push_arg_string(lines, label::SKILL, &call.arguments, arg_key::NAME);
             push_arg_string(lines, label::REFERENCE, &call.arguments, arg_key::REFERENCE);
@@ -662,6 +667,9 @@ fn tool_label(call: &ToolCall) -> String {
         }
         Some(ToolCapability::Find) => string_arg(&call.arguments, arg_key::QUERY)
             .map(|query| format!("{} {query}", call.name))
+            .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::ListFiles) => string_arg(&call.arguments, arg_key::PATH)
+            .map(|path| format!("{} {path}", call.name))
             .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::Skill) => string_arg(&call.arguments, arg_key::NAME)
             .map(|name| format!("{} {name}", call.name))
@@ -955,6 +963,27 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 summary_label::OUTPUT_LINES.to_string(),
                 line_count(&result.content).to_string(),
             ));
+        }
+        Some(ToolCapability::ListFiles) => {
+            push_summary_arg_or_meta(
+                &mut metadata,
+                summary_label::PATH,
+                &call.arguments,
+                &result.metadata,
+                meta::PATH,
+            );
+            push_summary_meta(
+                &mut metadata,
+                summary_label::FILES,
+                &result.metadata,
+                meta::FILES,
+            );
+            push_summary_meta(
+                &mut metadata,
+                meta::TRUNCATED,
+                &result.metadata,
+                meta::TRUNCATED,
+            );
         }
         Some(ToolCapability::ParallelSubagents) => {
             if let Some(tasks) = call.arguments.get(arg_key::TASKS).and_then(Value::as_array) {
@@ -1524,6 +1553,23 @@ mod tests {
         assert!(block.contains("Destination File: secret.txt"));
         assert!(block.contains("Written Data:\n  <redacted>"));
         assert!(!block.contains(secret));
+    }
+
+    #[test]
+    fn formats_list_files_metadata_with_truncation() {
+        let block = format_tool_block(
+            &call("list_files", json!({"path":"dir"})),
+            &result(
+                "list_files",
+                true,
+                "a.txt\nb.txt",
+                json!({"path":"dir","files":2,"truncated":false}),
+            ),
+        );
+
+        assert!(block.contains("PATH: dir"), "{block}");
+        assert!(block.contains("FILES: 2"), "{block}");
+        assert!(block.contains("TRUNCATED: false"), "{block}");
     }
 
     #[test]
