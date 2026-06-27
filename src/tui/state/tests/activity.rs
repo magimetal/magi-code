@@ -869,9 +869,80 @@ fn activity_final_preview_updates_selected_child_detail() {
     assert!(!detail.contains("stale preview"));
     assert_eq!(
         state.nodes.get(&parent).unwrap().status,
-        ActivityStatus::Failed
+        ActivityStatus::Running
     );
     assert_eq!(state.nodes.get(&child).unwrap().kind, ActivityKind::Tool);
+}
+
+#[test]
+fn failed_child_aggregation_does_not_preempt_active_parent_finish() {
+    let mut state = MissionControlState::default();
+    let running_parent = ActivityId::new("running-parent");
+    let running_child = ActivityId::new("running-parent/child");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: running_parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: running_child.clone(),
+        parent_id: Some(running_parent.clone()),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("bash fail"),
+    });
+
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: running_child,
+        status: ActivityStatus::Failed,
+        metadata: None,
+    });
+
+    assert_eq!(
+        state.nodes.get(&running_parent).unwrap().status,
+        ActivityStatus::Running
+    );
+
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: running_parent.clone(),
+        status: ActivityStatus::Failed,
+        metadata: None,
+    });
+
+    assert_eq!(
+        state.nodes.get(&running_parent).unwrap().status,
+        ActivityStatus::Failed
+    );
+
+    let terminal_parent = ActivityId::new("terminal-parent");
+    let terminal_child = ActivityId::new("terminal-parent/child");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: terminal_parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::new("g2"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: terminal_child.clone(),
+        parent_id: Some(terminal_parent.clone()),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("bash fail"),
+    });
+
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: terminal_child,
+        status: ActivityStatus::Failed,
+        metadata: None,
+    });
+
+    assert_eq!(
+        state.nodes.get(&terminal_parent).unwrap().status,
+        ActivityStatus::Failed
+    );
 }
 
 #[test]

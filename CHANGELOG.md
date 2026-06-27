@@ -17,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Mission Control activity tree prematurely marking still-running subagent (or any active parent node) as `Failed` when a child tool call failed. Active parent nodes now retain their running status until they receive their own authoritative `Finished` event.
 - Fixed OpenAI-compatible continuation request bodies by adding the required assistant-message `content` field.
 - Fixed eval continuation predicate so accompanying final text no longer blocks continuation.
 - Fixed continuation failures to preserve first-turn artifacts instead of dropping them.
