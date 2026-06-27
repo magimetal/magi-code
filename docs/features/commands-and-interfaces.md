@@ -49,6 +49,7 @@ Interactive slash commands:
 | `/model` | Print provider-qualified usage in classic shell; open the TUI model picker in Mission Control. |
 | `/sessions` | Open a two-column Mission Control session switcher with selected-session preview; classic shell reports that it is TUI-only. |
 | `/skills` | Open the Mission Control skill enable/disable modal; classic shell reports that it is TUI-only. |
+| `/subagents` | Open the Mission Control subagent profile enable/disable modal; classic shell reports that it is TUI-only. Toggles are session-scoped and reset when Mission Control restarts. |
 | `/mcp` | Open the Mission Control MCP server enable/disable modal; classic shell reports that it is TUI-only. Changes persist to settings and take effect next run/session. |
 | `/system-prompt` | Open a read-only Mission Control modal showing the computed system prompt. |
 | `/quit` | Exit the shell or TUI. |
@@ -57,9 +58,11 @@ Interactive slash commands:
 
 `/prune-sessions [days]` is destructive local cleanup, not chat input. It scans only regular top-level `*.jsonl` session files under `~/.mc/sessions`, computes age from latest valid event timestamp with file mtime fallback, deletes files strictly older than the retention window, skips the active session, and reports deleted/skipped/failed counts. Deleted session files cannot be resumed through `magi-code`.
 
-`/help`, `/sessions`, `/skills`, `/mcp`, and `/system-prompt` are Mission Control-only modal commands. `/help` opens the same help overlay as `F1`.
+`/help`, `/sessions`, `/skills`, `/subagents`, `/mcp`, and `/system-prompt` are Mission Control-only modal commands. `/help` opens the same help overlay as `F1`.
 
 `/sessions` opens an expanded switcher. Large terminals show a session list on the left and selected-session preview on the right. Preview shows first and most recent conversational user/assistant messages when found within bounded reads; metadata, hook, diagnostic, and tool-only events are ignored and preview text is sanitized/redacted before display. While modal is open, `Tab`/terminal-delivered `Shift-Tab` moves focus between list and preview, `Up`/`Down` moves list or scrolls preview by focus, mouse wheel scrolls hovered column, `Enter` switches, and `Esc` closes without switching.
+
+`/subagents` opens a keyboard-only subagent profile toggle modal in Mission Control. Rows show session-discovered profile id, description, and enabled checkbox. `Up`/`Down` moves, `Enter` toggles availability for later parent runs in the same TUI session, and `Esc` closes. Disabled profiles are omitted from the computed subagent prompt and cannot be invoked by identity; toggles are not written to settings.
 
 `/mcp` opens a keyboard-only MCP server toggle modal in Mission Control. Rows show configured server name, stdio/http type, and enabled checkbox. `Up`/`Down` moves, `Enter` toggles and saves `mcp_servers.<name>.enabled` in `settings.json`, and `Esc` closes. Changes do not reconnect live MCP managers; they apply next run/session.
 

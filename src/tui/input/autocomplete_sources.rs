@@ -244,6 +244,7 @@ mod tests {
                 "quit",
                 "sessions",
                 "skills",
+                "subagents",
                 "system-prompt",
                 "tools",
                 "tree",

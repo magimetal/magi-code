@@ -201,6 +201,14 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
         return MouseHandlingResult::changed(false);
     }
 
+    if state.tools_modal_visible() {
+        return MouseHandlingResult::changed(false);
+    }
+
+    if state.subagents_modal_visible() {
+        return MouseHandlingResult::changed(false);
+    }
+
     if state.system_prompt_modal_visible()
         && matches!(
             mouse.kind,
