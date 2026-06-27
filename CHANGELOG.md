@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-06-27
+
 ### Added
 
 - Added `list_files` built-in tool: takes a path, returns sorted direct child regular files (max 1000, `truncated` metadata when capped). Reuses `find_absolute_paths` safety policy.

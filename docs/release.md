@@ -44,6 +44,33 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.44.0`
+
+`v0.44.0` is a minor release adding the `list_files` built-in tool, default config directory migration to `~/.magi-code`, multi-turn eval continuation, the `/subagents` TUI slash command, and cascading `AGENTS.md` subdirectory instruction discovery. It also renames `parallel_subagents` to `subagents`, refines tool prompt descriptions, and fixes several continuation, activity-tree, and token-merging bugs.
+
+Before tagging `v0.44.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.44.0"` and README badges or version references match.
+2. Confirm the `v0.44.0` changelog calls out:
+   - Added `list_files` built-in tool returning sorted direct child regular files.
+   - Added automatic one-time migration of default config directory from `~/.mc` to `~/.magi-code`.
+   - Added multi-turn eval continuation with realistic synthetic tool results.
+   - Added `/subagents` slash command and profile toggle modal in Mission Control TUI.
+   - Added cascading `AGENTS.md` subdirectory instruction discovery under `instructions.subdir_discovery`.
+   - Changed default config directory to `~/.magi-code` (override with `MC_HOME`).
+   - Renamed `parallel_subagents` tool to `subagents` across the codebase.
+   - Refined tool prompt descriptions for `ast_grep`, `bash`, `browser`, `edit`, `find`, `subagents`.
+   - Fixed activity tree prematurely marking still-running subagents as `Failed` on child tool errors.
+   - Fixed OpenAI-compatible continuation request bodies missing assistant-message `content`.
+   - Fixed token merging to preserve `None` semantics when neither turn reports tokens.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.44.0`.
+5. Commit with subject `release: v0.44.0`.
+6. Create and push the immutable annotated tag `v0.44.0`.
+7. Publish a GitHub Release for `v0.44.0` using the changelog notes.
+
+Do not tag `v0.44.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.43.3`
 
 `v0.43.3` is a patch release adding compaction lifecycle visibility in Mission Control, prompt structure improvements, eval harness tool-ordering assertions, and tool description refinements.

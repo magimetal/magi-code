@@ -89,6 +89,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
             "write",
             "grep",
             "find",
+            "list_files",
             "skill",
             "subagents",
             "web_fetch",
@@ -104,7 +105,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
     let definitions = mvp_tool_definitions_json();
     let definitions = definitions.as_array().unwrap();
-    assert_eq!(definitions.len(), 14);
+    assert_eq!(definitions.len(), 15);
     assert!(
         !definitions
             .iter()
