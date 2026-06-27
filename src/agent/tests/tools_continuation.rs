@@ -71,6 +71,7 @@ fn steering_update_injects_after_tool_result_and_persists_as_user_input() {
         .run_print_with_tools_streaming_output_cancellable_with_steering(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "read file",
                 tools: Some(&tools),
                 hooks: None,
@@ -177,6 +178,7 @@ fn empty_steering_queue_does_not_inject_or_persist_mid_turn_input() {
         .run_print_with_tools_streaming_output_cancellable_with_steering(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "read file",
                 tools: Some(&tools),
                 hooks: None,
@@ -268,6 +270,7 @@ fn final_assistant_boundary_discards_pending_steering_and_emits_diagnostic() {
         .run_print_with_tools_streaming_output_cancellable_with_steering(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "answer directly",
                 tools: None,
                 hooks: None,
@@ -321,6 +324,7 @@ fn final_assistant_boundary_without_pending_steering_emits_no_diagnostic() {
         .run_print_with_tools_streaming_output_cancellable_with_steering(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "answer directly",
                 tools: None,
                 hooks: None,
@@ -859,6 +863,7 @@ fn tool_output_compression_changes_provider_output_only() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "diff files",
                 tools: Some(&tools),
                 hooks: None,
@@ -920,6 +925,7 @@ fn cancellation_during_provider_callback_stops_before_tool_dispatch() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "read file",
                 tools: Some(&tools),
                 hooks: None,
@@ -975,6 +981,7 @@ fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "read file",
                 tools: Some(&tools),
                 hooks: Some(&hooks),
@@ -1034,6 +1041,7 @@ fn before_hook_block_prevents_target_tool_dispatch() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "write file",
                 tools: Some(&tools),
                 hooks: Some(&hooks),
@@ -1093,6 +1101,7 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "read file",
                 tools: Some(&tools),
                 hooks: Some(&hooks),
@@ -1148,6 +1157,7 @@ fn after_hook_block_action_stops_before_provider_continuation() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "read file",
                 tools: Some(&tools),
                 hooks: Some(&hooks),

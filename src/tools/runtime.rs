@@ -30,6 +30,7 @@ pub struct ToolRuntime {
     pub(super) subagents_absolute_paths: bool,
     pub(super) subagents_max_depth: usize,
     pub(super) output_compression: crate::config::ToolOutputCompressionSettings,
+    pub(super) subdir_discovery: bool,
     pub(super) subagent_depth: usize,
     pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     pub(super) path_search: Arc<find::FindSearchService>,
@@ -76,6 +77,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("subagents_absolute_paths", &self.subagents_absolute_paths)
             .field("subagents_max_depth", &self.subagents_max_depth)
             .field("output_compression", &self.output_compression)
+            .field("subdir_discovery", &self.subdir_discovery)
             .field("subagent_depth", &self.subagent_depth)
             .field("path_index_count", &self.path_search.index_count())
             .field("skills_count", &self.skills.len())
@@ -123,6 +125,7 @@ impl ToolRuntime {
                 settings.subagents.max_depth,
             ),
             output_compression: settings.output_compression,
+            subdir_discovery: false,
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
             path_search: Arc::new(find::FindSearchService),
@@ -156,6 +159,7 @@ impl ToolRuntime {
         }
         runtime.view_image_custom_providers = custom_providers;
         runtime.view_image_paths = Some(paths);
+        runtime.subdir_discovery = settings.instructions.subdir_discovery;
         Ok(runtime)
     }
 
@@ -252,6 +256,7 @@ impl ToolRuntime {
             subagents_absolute_paths: self.subagents_absolute_paths,
             subagents_max_depth: self.subagents_max_depth,
             output_compression: self.output_compression.clone(),
+            subdir_discovery: self.subdir_discovery,
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
             path_search: Arc::clone(&self.path_search),
@@ -281,6 +286,14 @@ impl ToolRuntime {
         &self,
     ) -> &crate::config::ToolOutputCompressionSettings {
         &self.output_compression
+    }
+
+    pub(crate) fn subdir_discovery_enabled(&self) -> bool {
+        self.subdir_discovery
+    }
+
+    pub(crate) fn cwd_canonical(&self) -> &Path {
+        &self.cwd_canonical
     }
 
     pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {

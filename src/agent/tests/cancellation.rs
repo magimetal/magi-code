@@ -10,6 +10,7 @@ fn cancellation_before_start_skips_provider_request() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "say hi",
                 tools: None,
                 hooks: None,

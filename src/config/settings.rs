@@ -83,6 +83,10 @@ fn is_true(value: &bool) -> bool {
     *value
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 pub type McpServersSettings = BTreeMap<String, McpServerConfig>;
 
 pub const DEFAULT_MCP_TIMEOUT_SECONDS: u64 = 30;
@@ -732,6 +736,8 @@ impl TuiSettings {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct InstructionsSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub subdir_discovery: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_markdown_paths: Vec<PathBuf>,
     #[serde(default, flatten)]
@@ -1509,6 +1515,7 @@ mod tests {
         )
         .unwrap();
 
+        assert!(!settings.instructions.subdir_discovery);
         assert_eq!(
             settings.instructions.additional_markdown_paths,
             vec![
@@ -1516,6 +1523,21 @@ mod tests {
                 PathBuf::from("/Users/test/review.md")
             ]
         );
+    }
+
+    #[test]
+    fn instructions_settings_deserialize_subdir_discovery() {
+        let default_settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!default_settings.instructions.subdir_discovery);
+
+        let enabled: Settings =
+            serde_json::from_str(r#"{"instructions":{"subdir_discovery":true}}"#).unwrap();
+        assert!(enabled.instructions.subdir_discovery);
+        let serialized = serde_json::to_value(&enabled).unwrap();
+        assert_eq!(serialized["instructions"]["subdir_discovery"], true);
+
+        let schema = serde_json::to_string(&schemars::schema_for!(Settings)).unwrap();
+        assert!(schema.contains("subdir_discovery"), "{schema}");
     }
 
     #[test]

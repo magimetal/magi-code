@@ -132,6 +132,7 @@ fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "stream forever",
                 tools: None,
                 hooks: None,
@@ -240,6 +241,7 @@ fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "read file",
                 tools: Some(&tools),
                 hooks: Some(&hooks),
@@ -336,6 +338,7 @@ fn after_hook_provider_context_reaches_next_request_and_session_replay() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "read file",
                 tools: Some(&tools),
                 hooks: Some(&hooks),
@@ -420,6 +423,7 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "write file",
                 tools: Some(&tools),
                 hooks: Some(&hooks),

@@ -70,6 +70,13 @@ impl MissionControlState {
                 self.finish_hard_stream_boundary();
                 self.push_transcript(provider_context_injection_transcript_row(metadata));
             }
+            OutputEvent::SubdirInstructionInjection { path, .. } => {
+                self.finish_hard_stream_boundary();
+                self.push_transcript(format!(
+                    "Loaded subdirectory instructions: {}",
+                    crate::output::redact_sensitive_text(&path.display().to_string())
+                ));
+            }
             OutputEvent::ToolStarted { call, label } => {
                 self.finish_hard_stream_boundary();
                 if !call.id.trim().is_empty() {

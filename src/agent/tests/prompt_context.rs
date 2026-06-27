@@ -74,6 +74,7 @@ fn top_level_prompt_context_injections_reach_provider_and_session() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "inspect #git-status",
                 tools: Some(&tools),
                 hooks: None,
@@ -119,6 +120,7 @@ fn subagent_invocation_does_not_expand_hash_context_tags() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "child sees #git-status",
                 tools: Some(&tools),
                 hooks: None,
@@ -162,6 +164,7 @@ fn context_budget_checks_effective_injected_prompt() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "#git-status",
                 tools: Some(&tools),
                 hooks: None,
@@ -193,6 +196,7 @@ fn cancellation_during_provider_callback_stops_active_stream_promptly() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "stream forever",
                 tools: None,
                 hooks: None,

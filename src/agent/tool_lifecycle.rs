@@ -13,16 +13,21 @@ use crate::{
         HookAction, HookContextInjectionRecord, HookContextInjectionStatus, HookDiagnostic,
         HookLifecycleRecord, HookPhase, HookPolicyError, HookRuntime,
     },
+    instructions::subdir::discover_subdir_instructions,
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         HookContextMetadata, OutputEvent, ProviderContextInjectionDisplay, ToolDispatchContext,
         pending_activity_status, tool_display_summary,
     },
-    providers::{ProviderConversationItem, ProviderToolResult, ToolCall},
+    providers::{ChatMessage, ProviderConversationItem, ProviderToolResult, ToolCall},
     sessions::SessionEventKind,
-    tools::{ToolResult, ToolResultDisplay, ToolRuntime},
+    tools::{
+        ToolResult, ToolResultDisplay, ToolRuntime, dispatch::ToolDispatchOutcome,
+        dispatch::TouchedPath,
+    },
 };
 use serde_json::json;
+use std::hash::{Hash, Hasher};
 
 pub(crate) struct StartedToolActivity {
     pub(crate) activity_id: ActivityId,
@@ -91,6 +96,7 @@ pub(crate) enum ToolExecutionOutcome {
         provider_result: ProviderToolResult,
         tool_result: Box<ToolResult>,
         after_hook_failure: Option<HookDiagnostic>,
+        subdir_context_items: Vec<ProviderConversationItem>,
         after_hook_context_items: Vec<ProviderConversationItem>,
     },
     BeforeHookFailed {
@@ -130,6 +136,7 @@ pub(crate) fn execute_tool_call(
     hooks: Option<&HookRuntime>,
     session_persistence: &mut SessionPersistence<'_>,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    subdir_instruction_state: Option<&mut super::subdir_instructions::SubdirInstructionState>,
     call: ToolCall,
     context: ToolDispatchContext,
 ) -> anyhow::Result<ToolExecutionOutcome> {
@@ -177,6 +184,7 @@ pub(crate) fn execute_tool_call(
                     provider_result,
                     tool_result: Box::new(result),
                     after_hook_failure: None,
+                    subdir_context_items: Vec::new(),
                     after_hook_context_items: Vec::new(),
                 });
             }
@@ -188,16 +196,23 @@ pub(crate) fn execute_tool_call(
         }
     }
 
-    let result = tools.map_or_else(
-        || ToolResult {
-            tool_name: call.name.clone(),
-            success: false,
-            content: "tool runtime is not configured".to_string(),
-            metadata: json!({"call_id": call.id.clone()}),
-            display: ToolResultDisplay::default(),
+    let dispatch_outcome = tools.map_or_else(
+        || ToolDispatchOutcome {
+            result: ToolResult {
+                tool_name: call.name.clone(),
+                success: false,
+                content: "tool runtime is not configured".to_string(),
+                metadata: json!({"call_id": call.id.clone()}),
+                display: ToolResultDisplay::default(),
+            },
+            touched_paths: Vec::new(),
         },
-        |tools| tools.dispatch_with_context(&call.name, call.arguments.clone(), context.clone()),
+        |tools| {
+            tools.dispatch_with_context_outcome(&call.name, call.arguments.clone(), context.clone())
+        },
     );
+    let result = dispatch_outcome.result;
+    let touched_paths = dispatch_outcome.touched_paths;
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::ToolResult {
             summary: Box::new(tool_display_summary(&call, &result)),
@@ -221,6 +236,17 @@ pub(crate) fn execute_tool_call(
         success: result.success,
         output: provider_output,
     };
+
+    let subdir_context_items = discover_and_record_subdir_context_items(
+        tools,
+        session_persistence,
+        output_sink,
+        subdir_instruction_state,
+        &touched_paths,
+        context.activity_sender.as_ref(),
+        context.parent_activity_id.as_ref().map(ActivityId::as_str),
+        &call.id,
+    )?;
 
     let mut after_hook_failure = None;
     let mut after_hook_context_items = Vec::new();
@@ -256,6 +282,7 @@ pub(crate) fn execute_tool_call(
         provider_result,
         tool_result: Box::new(result),
         after_hook_failure,
+        subdir_context_items,
         after_hook_context_items,
     })
 }
@@ -475,6 +502,70 @@ pub(super) fn emit_hook_diagnostics(
     Ok(())
 }
 
+fn record_subdir_instruction_load(
+    session_persistence: &mut SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    path: &std::path::Path,
+    bytes: usize,
+    activity_sender: Option<&ActivitySender>,
+    parent_activity_id: &str,
+    tool_call_id: &str,
+) -> anyhow::Result<()> {
+    session_persistence.try_record(
+        SessionEventKind::SubdirInstructionLoad,
+        json!({
+            "source": "subdir_agents",
+            "path": path,
+            "status": "success",
+            "bytes": bytes,
+            "tool_call_id": tool_call_id,
+        }),
+        output_sink,
+    )?;
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::SubdirInstructionInjection {
+            path: path.to_path_buf(),
+            bytes,
+            parent_activity_id: Some(parent_activity_id.to_string()),
+        })?;
+    }
+    if let Some(sender) = activity_sender {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        path.hash(&mut hasher);
+        let slug = format!("{:x}", hasher.finish());
+        let id = ActivityId::new(format!(
+            "{parent_activity_id}/subdir-instruction-injection-{slug}",
+        ));
+        let metadata = ActivityMetadata {
+            label: format!("Loaded subdirectory instructions: {}", path.display()),
+            detail: Some(format!(
+                "Loaded subdirectory instructions: {} ({} bytes)",
+                path.display(),
+                bytes
+            )),
+            fields: vec![
+                ("source".to_string(), "subdir_agents".to_string()),
+                ("path".to_string(), path.display().to_string()),
+                ("status".to_string(), "success".to_string()),
+                ("bytes".to_string(), bytes.to_string()),
+            ],
+        };
+        sender(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: Some(ActivityId::new(parent_activity_id.to_string())),
+            kind: ActivityKind::ProviderContextInjection,
+            status: ActivityStatus::Running,
+            metadata: metadata.clone(),
+        });
+        sender(ActivityEvent::Finished {
+            id,
+            status: ActivityStatus::Success,
+            metadata: Some(metadata),
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn record_provider_context_item(
     session_persistence: &mut SessionPersistence<'_>,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
@@ -488,6 +579,96 @@ pub(super) fn record_provider_context_item(
         json!({"role": message.role.as_api_str(), "content": message.content}),
         output_sink,
     )
+}
+
+fn record_subdir_provider_context_item(
+    session_persistence: &mut SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    item: &ProviderConversationItem,
+    path: &std::path::Path,
+) -> anyhow::Result<()> {
+    let ProviderConversationItem::Message(message) = item else {
+        return Ok(());
+    };
+    session_persistence.try_record(
+        SessionEventKind::ProviderContextItem,
+        json!({
+            "role": message.role.as_api_str(),
+            "content": message.content,
+            "source": "subdir_agents",
+            "path": path,
+        }),
+        output_sink,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn discover_and_record_subdir_context_items(
+    tools: Option<&ToolRuntime>,
+    session_persistence: &mut SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    subdir_instruction_state: Option<&mut super::subdir_instructions::SubdirInstructionState>,
+    touched_paths: &[TouchedPath],
+    activity_sender: Option<&ActivitySender>,
+    parent_activity_id: Option<&str>,
+    tool_call_id: &str,
+) -> anyhow::Result<Vec<ProviderConversationItem>> {
+    let Some(tools) = tools.filter(|tools| tools.subdir_discovery_enabled()) else {
+        return Ok(Vec::new());
+    };
+    let Some(state) = subdir_instruction_state else {
+        return Ok(Vec::new());
+    };
+    let Some(parent_activity_id) = parent_activity_id else {
+        return Ok(Vec::new());
+    };
+
+    let root = tools.cwd_canonical();
+    let claimed = state.claimed_mut();
+    let mut subdir_context_items = Vec::new();
+    for touched in touched_paths {
+        if !touched.inside_root || touched.self_authored_agents_md {
+            continue;
+        }
+        let (discovered, diagnostics) =
+            discover_subdir_instructions(&touched.canonical, root, claimed);
+        for message in &diagnostics {
+            if let Some(sink) = output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::Diagnostic {
+                    level: "warning".to_string(),
+                    message: format!("subdir instruction discovery: {message}"),
+                })?;
+            }
+        }
+        for instruction in discovered {
+            let path = instruction.path.clone();
+            let bytes = instruction.bytes;
+            let rendered = format!(
+                "<Additional-Context-Files>\n<Context File={}>\n{}\n</Context>\n</Additional-Context-Files>",
+                path.display(),
+                instruction.content
+            );
+            let provider_item = ProviderConversationItem::Message(ChatMessage::user(rendered));
+            record_subdir_provider_context_item(
+                session_persistence,
+                output_sink,
+                &provider_item,
+                &path,
+            )?;
+            record_subdir_instruction_load(
+                session_persistence,
+                output_sink,
+                &path,
+                bytes,
+                activity_sender,
+                parent_activity_id,
+                tool_call_id,
+            )?;
+            claimed.insert(path);
+            subdir_context_items.push(provider_item);
+        }
+    }
+    Ok(subdir_context_items)
 }
 
 /// Outcome of running `after_assistant` / `after_reasoning` hooks.
@@ -571,9 +752,11 @@ pub(super) struct ToolLifecycleRun<'a, 'sink, 'session, 'run> {
     pub(super) output: &'a mut AgentRunOutput,
     pub(super) session_persistence: &'a mut SessionPersistence<'session>,
     pub(super) hook_context: HookContextMetadata,
+    pub(super) subdir_instruction_state:
+        Option<&'a mut super::subdir_instructions::SubdirInstructionState>,
 }
 
-pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_, '_>) -> anyhow::Result<()> {
+pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> anyhow::Result<()> {
     for (tool_index, call) in run.tool_calls.into_iter().enumerate() {
         run.cancellation.check()?;
         run.turn_state.register_tool_call(&call)?;
@@ -605,6 +788,7 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_, '_>) -> anyho
             run.hooks,
             run.session_persistence,
             run.output_sink,
+            run.subdir_instruction_state.as_deref_mut(),
             call.clone(),
             dispatch_context,
         )?;
@@ -613,10 +797,20 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_, '_>) -> anyho
                 provider_result,
                 tool_result,
                 after_hook_failure,
+                subdir_context_items,
                 after_hook_context_items,
             } => {
-                emit_tool_finished(run.output_sink, activity.activity_id, &call, &tool_result)?;
+                emit_tool_finished(
+                    run.output_sink,
+                    activity.activity_id.clone(),
+                    &call,
+                    &tool_result,
+                )?;
                 run.turn_state.append_tool_result(provider_result);
+
+                run.turn_state
+                    .append_provider_context_items(subdir_context_items);
+
                 for item in &after_hook_context_items {
                     record_provider_context_item(run.session_persistence, run.output_sink, item)?;
                 }
@@ -872,6 +1066,7 @@ mod tests {
             Some(&hooks),
             &mut session_persistence,
             &mut output_sink,
+            None,
             call,
             ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
         )
@@ -901,6 +1096,105 @@ mod tests {
                 .iter()
                 .any(|event| event.event_type == "hook_diagnostic")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn subdir_discovery_records_before_after_hook_context() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join("sub")).unwrap();
+        fs::write(temp.path().join("sub/AGENTS.md"), "subdir rules").unwrap();
+        fs::write(temp.path().join("sub/file.txt"), "content").unwrap();
+        fs::write(
+            temp.path().join("hook.out"),
+            r#"{"context_items":[{"role":"user","content":"after memory"}]}"#,
+        )
+        .unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                provider_context_injection: true,
+                after_tool: vec![HookDefinition {
+                    label: Some("after-context".into()),
+                    command: "cat hook.out".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut settings = crate::config::Settings::default();
+        settings.instructions.subdir_discovery = true;
+        let tools = ToolRuntime::new_with_full_settings_and_mcp(
+            temp.path(),
+            crate::config::McPaths::from_root(temp.path().join("mc")),
+            settings,
+            None,
+        )
+        .unwrap();
+        let mut subdir_state = super::super::subdir_instructions::SubdirInstructionState::default();
+        let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
+        let mut output_sink = None;
+        let call = ToolCall {
+            id: "call_1".to_string(),
+            name: "read".to_string(),
+            arguments: json!({"paths":["sub/file.txt"]}),
+        };
+        session_persistence
+            .try_record(
+                SessionEventKind::ToolCall,
+                json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
+                &mut output_sink,
+            )
+            .unwrap();
+
+        let outcome = execute_tool_call(
+            Some(&tools),
+            Some(&hooks),
+            &mut session_persistence,
+            &mut output_sink,
+            Some(&mut subdir_state),
+            call,
+            ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
+        )
+        .unwrap();
+
+        let ToolExecutionOutcome::Dispatched {
+            subdir_context_items,
+            after_hook_context_items,
+            ..
+        } = outcome
+        else {
+            panic!("expected dispatched outcome");
+        };
+        assert_eq!(subdir_context_items.len(), 1);
+        assert_eq!(after_hook_context_items.len(), 1);
+        assert_eq!(
+            event_types(&session),
+            vec![
+                "tool_call",
+                "tool_result",
+                "provider_context_item",
+                "subdir_instruction_load",
+                "hook_lifecycle",
+                "hook_lifecycle",
+                "hook_context_injection",
+            ]
+        );
+        let events = session.read_events().unwrap();
+        assert_eq!(events[2].payload["source"], "subdir_agents");
+        assert!(
+            events[2].payload["content"]
+                .as_str()
+                .unwrap()
+                .contains("subdir rules")
+        );
+        assert_eq!(events[6].payload["status"], "success");
     }
 
     #[cfg(unix)]
@@ -946,6 +1240,7 @@ mod tests {
             Some(&hooks),
             &mut session_persistence,
             &mut output_sink,
+            None,
             call,
             ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
         )
@@ -1012,6 +1307,7 @@ mod tests {
             Some(&hooks),
             &mut session_persistence,
             &mut output_sink,
+            None,
             call,
             ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
         )
@@ -1076,6 +1372,7 @@ mod tests {
             Some(&hooks),
             &mut session_persistence,
             &mut output_sink,
+            None,
             call,
             ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
         )
@@ -1139,6 +1436,7 @@ mod tests {
             Some(&hooks),
             &mut session_persistence,
             &mut output_sink,
+            None,
             call,
             ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
         )
@@ -1197,6 +1495,7 @@ mod tests {
             Some(&hooks),
             &mut session_persistence,
             &mut output_sink,
+            None,
             call,
             ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
         )
@@ -1259,6 +1558,7 @@ mod tests {
             Some(&hooks),
             &mut session_persistence,
             &mut output_sink,
+            None,
             call,
             ToolDispatchContext::new(Some(ActivityId::new("subagents_1")), None),
         )
@@ -1310,6 +1610,7 @@ mod tests {
             Some(&hooks),
             &mut session_persistence,
             &mut output_sink,
+            None,
             call,
             ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
         )

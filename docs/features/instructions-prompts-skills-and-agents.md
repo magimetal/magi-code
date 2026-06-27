@@ -13,10 +13,13 @@ Instruction files are discovered from:
 - `~/.magi-code/AGENTS.md`
 - `AGENTS.md` in the active working directory
 - absolute UTF-8 `.md` files listed in `settings.json` at `instructions.additional_markdown_paths`
+- opt-in runtime subdirectory `AGENTS.md` discovery when `instructions.subdir_discovery: true`
 
-Configured additional markdown files append after both `AGENTS.md` files, preserve settings array order, and are inherited by subagents. Entries must be absolute paths to readable `.md` files; relative paths, directories, non-markdown files, missing files, unreadable files, and invalid UTF-8 fail locally before provider requests. Do not put API keys, OAuth tokens, bearer headers, account ids, or private auth output in configured instruction files.
+Configured additional markdown files append after both startup `AGENTS.md` files, preserve settings array order, and are inherited by subagents. Entries must be absolute paths to readable `.md` files; relative paths, directories, non-markdown files, missing files, unreadable files, and invalid UTF-8 fail locally before provider requests. Do not put API keys, OAuth tokens, bearer headers, account ids, or private auth output in configured instruction files.
 
-Instruction precedence:
+When `instructions.subdir_discovery` is true, path-aware built-in tools (`read`, `view_image`, `edit`, `write`, `list_files`, plus explicit-path `grep`, `find`, and `ast_grep`) load newly discovered subdirectory `AGENTS.md` files after tool touches. Discovery walks upward from touched path nearest-first, stays inside active project root, stops before root `AGENTS.md`, is symlink-safe, caps files at 256KB, and injects each canonical file once per session as provider-visible transcript/activity context. Excludes `bash`, browser, web/code search, MCP, skills, and subagents.
+
+Startup instruction precedence:
 
 ```text
 product/system defaults < ~/.magi-code/AGENTS.md < active-working-directory AGENTS.md < instructions.additional_markdown_paths[] < current user prompt

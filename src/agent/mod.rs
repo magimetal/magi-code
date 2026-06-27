@@ -5,6 +5,7 @@ mod provider_stream;
 pub(crate) mod runner;
 mod session_persistence;
 pub(crate) mod steering;
+mod subdir_instructions;
 #[cfg(test)]
 mod tests;
 mod tool_continuation;
@@ -20,6 +21,7 @@ use self::{
     provider_stream::{ProviderEventCollector, ProviderStreamResult, collect_provider_events},
     session_persistence::{SessionPersistence, emit_replay_diagnostics},
     steering::AgentSteering,
+    subdir_instructions::SubdirInstructionState,
     tool_lifecycle::{
         ToolLifecycleRun, record_provider_context_item, run_message_phase_hooks, run_tool_lifecycle,
     },
@@ -115,6 +117,10 @@ pub trait AgentOutputSink {
         match event {
             OutputEvent::AssistantDelta { text } => self.assistant_delta(&text),
             OutputEvent::ToolResult { call, result, .. } => self.tool_result(&call, &result),
+            OutputEvent::SubdirInstructionInjection { path, .. } => self.tool_block(&format!(
+                "Loaded subdirectory instructions: {}",
+                path.display()
+            )),
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::BashCommand { .. }
@@ -143,6 +149,7 @@ pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) semantic_progress_timeout: Option<Duration>,
     pub(crate) invocation_mode: InvocationMode,
     pub(crate) agent_id: Option<String>,
+    pub(crate) initial_instructions: &'a [InstructionFile],
     pub(crate) herdr_reporter: Option<HerdrReporter>,
 }
 
@@ -248,6 +255,7 @@ struct PrintTurnState<'run> {
     base_conversation: Arc<[ProviderConversationItem]>,
     prompt_cache_key: Option<String>,
     session_persistence: SessionPersistence<'run>,
+    subdir_instruction_state: SubdirInstructionState,
     assistant_chunk_batch: AssistantChunkBatch<'run>,
     turn_state: AgentTurnState,
     output: AgentRunOutput,
@@ -693,6 +701,7 @@ impl AgentSession {
                 semantic_progress_timeout: None,
                 invocation_mode: InvocationMode::Print,
                 agent_id: None,
+                initial_instructions: &[],
                 herdr_reporter: None,
             },
             None,
@@ -907,6 +916,10 @@ impl AgentSession {
             base_conversation: prepared.base_conversation,
             prompt_cache_key: prepared.prompt_cache_key,
             session_persistence: prepared.session_persistence,
+            subdir_instruction_state: SubdirInstructionState::new(
+                run.initial_instructions,
+                run.session,
+            ),
             assistant_chunk_batch: AssistantChunkBatch::new(run.session, run.cwd),
             turn_state: AgentTurnState::default(),
             output: AgentRunOutput::default(),
@@ -1134,6 +1147,7 @@ impl AgentSession {
             turn_state: &mut state.turn_state,
             output: &mut state.output,
             session_persistence: &mut state.session_persistence,
+            subdir_instruction_state: Some(&mut state.subdir_instruction_state),
             hook_context: state.hook_context.clone(),
         })?;
         state.turn_state.finish_tool_iteration();

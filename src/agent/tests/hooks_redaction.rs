@@ -43,6 +43,7 @@ fn agent_run_request_invocation_mode_reaches_hook_payload() {
             .run_print_with_tools_streaming_output_cancellable(
                 &provider,
                 AgentRunRequest {
+                    initial_instructions: &[],
                     prompt: "write file",
                     tools: Some(&tools),
                     hooks: Some(&hooks),
@@ -144,6 +145,7 @@ fn visible_hook_lifecycle_activity_orders_around_target_dispatch() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "run bash",
                 tools: Some(&tools),
                 hooks: Some(&hooks),

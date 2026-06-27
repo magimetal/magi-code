@@ -7,10 +7,48 @@ use super::{
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 pub(crate) const MAX_MCP_TOOL_TEXT_BYTES: usize = 65_536;
 pub(crate) const MAX_MCP_STRUCTURED_JSON_BYTES: usize = 16_384;
 const MCP_TOOL_PREFIX: &str = "mcp__";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TouchedPathKind {
+    Read,
+    ViewImage,
+    Edit,
+    Write,
+    Grep,
+    Find,
+    ListFiles,
+    AstGrep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TouchedPath {
+    pub(crate) canonical: PathBuf,
+    pub(crate) kind: TouchedPathKind,
+    pub(crate) success: bool,
+    pub(crate) inside_root: bool,
+    pub(crate) is_dir: bool,
+    pub(crate) self_authored_agents_md: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ToolDispatchOutcome {
+    pub(crate) result: ToolResult,
+    pub(crate) touched_paths: Vec<TouchedPath>,
+}
+
+impl ToolDispatchOutcome {
+    fn result_only(result: ToolResult) -> Self {
+        Self {
+            result,
+            touched_paths: Vec::new(),
+        }
+    }
+}
 
 impl ToolRuntime {
     // Convenience wrapper for callers that do not have session/activity output context.
@@ -26,15 +64,33 @@ impl ToolRuntime {
         arguments: Value,
         context: ToolDispatchContext,
     ) -> ToolResult {
+        self.dispatch_with_context_outcome(name, arguments, context)
+            .result
+    }
+
+    pub(crate) fn dispatch_with_context_outcome(
+        &self,
+        name: &str,
+        arguments: Value,
+        context: ToolDispatchContext,
+    ) -> ToolDispatchOutcome {
+        let original_arguments = arguments.clone();
         match self.dispatch_inner(name, arguments, context) {
-            Ok(result) => result,
-            Err(error) => ToolResult {
+            Ok(result) => {
+                let touched_paths =
+                    self.touched_paths_for_dispatch(name, &original_arguments, &result);
+                ToolDispatchOutcome {
+                    result,
+                    touched_paths,
+                }
+            }
+            Err(error) => ToolDispatchOutcome::result_only(ToolResult {
                 tool_name: name.to_string(),
                 success: false,
                 content: error.to_string(),
                 metadata: json!({}),
                 display: ToolResultDisplay::default(),
-            },
+            }),
         }
     }
 
@@ -114,6 +170,112 @@ impl ToolRuntime {
         }
     }
 
+    fn touched_paths_for_dispatch(
+        &self,
+        name: &str,
+        arguments: &Value,
+        result: &ToolResult,
+    ) -> Vec<TouchedPath> {
+        let Some(tool) = ToolCapability::from_dispatch_name(name) else {
+            return Vec::new();
+        };
+        match tool {
+            ToolCapability::Read => self.touched_read_paths(result),
+            ToolCapability::ViewImage if result.success => result
+                .metadata
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|path| {
+                    self.touched_existing_path(path, TouchedPathKind::ViewImage, false)
+                })
+                .into_iter()
+                .collect(),
+            ToolCapability::Edit if result.success => result
+                .metadata
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Edit, true))
+                .into_iter()
+                .collect(),
+            ToolCapability::Write if result.success => result
+                .metadata
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Write, true))
+                .into_iter()
+                .collect(),
+            ToolCapability::Grep if result.success => explicit_argument_path(arguments)
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Grep, false))
+                .into_iter()
+                .collect(),
+            ToolCapability::Find if result.success => explicit_argument_path(arguments)
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Find, false))
+                .into_iter()
+                .collect(),
+            ToolCapability::ListFiles if result.success => explicit_argument_path(arguments)
+                .and_then(|path| {
+                    self.touched_existing_path(path, TouchedPathKind::ListFiles, false)
+                })
+                .into_iter()
+                .collect(),
+            ToolCapability::AstGrep if result.success => explicit_argument_path(arguments)
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::AstGrep, false))
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn touched_read_paths(&self, result: &ToolResult) -> Vec<TouchedPath> {
+        if let Some(results) = result.metadata.get("results").and_then(Value::as_array) {
+            return results
+                .iter()
+                .filter(|item| item.get("success").and_then(Value::as_bool) == Some(true))
+                .filter_map(|item| item.get("path").and_then(Value::as_str))
+                .filter_map(|path| self.touched_existing_path(path, TouchedPathKind::Read, false))
+                .collect();
+        }
+        if result.success {
+            return result
+                .metadata
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Read, false))
+                .into_iter()
+                .collect();
+        }
+        Vec::new()
+    }
+
+    fn touched_existing_path(
+        &self,
+        path: &str,
+        kind: TouchedPathKind,
+        self_authored_on_agents: bool,
+    ) -> Option<TouchedPath> {
+        let path_buf = PathBuf::from(path);
+        let resolved = if path_buf.is_absolute() {
+            path_buf
+        } else {
+            self.cwd.join(path_buf)
+        };
+        let canonical = resolved.canonicalize().ok()?;
+        let inside_root = canonical.starts_with(&self.cwd_canonical);
+        let is_dir = canonical.is_dir();
+        let self_authored_agents_md = self_authored_on_agents
+            && canonical
+                .file_name()
+                .is_some_and(|name| name == "AGENTS.md");
+        Some(TouchedPath {
+            canonical,
+            kind,
+            success: true,
+            inside_root,
+            is_dir,
+            self_authored_agents_md,
+        })
+    }
+
     fn dispatch_mcp(
         &self,
         name: &str,
@@ -139,6 +301,14 @@ impl ToolRuntime {
             },
         })
     }
+}
+
+fn explicit_argument_path(arguments: &Value) -> Option<&str> {
+    arguments
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
 }
 
 fn mcp_call_result_to_tool_result(name: &str, result: crate::mcp::CallToolResult) -> ToolResult {
@@ -206,6 +376,178 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
+    #[test]
+    fn touched_path_outcome_tracks_successful_read_paths_from_partial_multi_read() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let file = root.join("src/lib.rs");
+        std::fs::write(&file, "fn main() {}\n").unwrap();
+        let runtime = ToolRuntime::new(root).unwrap();
+
+        let outcome = runtime.dispatch_with_context_outcome(
+            "read",
+            json!({"paths":["src/lib.rs", "src/missing.rs"]}),
+            ToolDispatchContext::new(None, None),
+        );
+
+        assert!(
+            !outcome.result.success,
+            "aggregate multi-read should fail with one missing file"
+        );
+        assert_eq!(outcome.touched_paths.len(), 1);
+        let touched = &outcome.touched_paths[0];
+        assert_eq!(touched.canonical, file.canonicalize().unwrap());
+        assert_eq!(touched.kind, TouchedPathKind::Read);
+        assert!(touched.success);
+        assert!(touched.inside_root);
+        assert!(!touched.is_dir);
+        assert!(!touched.self_authored_agents_md);
+    }
+
+    #[test]
+    fn touched_path_outcome_marks_allowed_absolute_outside_cwd_without_blocking_tool() {
+        let root = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        let file = outside.path().join("outside.txt");
+        std::fs::write(&file, "outside\n").unwrap();
+        let runtime = ToolRuntime::new(root.path()).unwrap();
+
+        let outcome = runtime.dispatch_with_context_outcome(
+            "read",
+            json!({"path": file}),
+            ToolDispatchContext::new(None, None),
+        );
+
+        assert!(outcome.result.success, "{}", outcome.result.content);
+        assert_eq!(outcome.touched_paths.len(), 1);
+        assert_eq!(
+            outcome.touched_paths[0].canonical,
+            file.canonicalize().unwrap()
+        );
+        assert!(!outcome.touched_paths[0].inside_root);
+    }
+
+    #[test]
+    fn touched_path_outcome_only_tracks_explicit_search_paths() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(temp.path().join("src")).unwrap();
+        std::fs::write(temp.path().join("src/needle.txt"), "needle\n").unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let implicit_grep = runtime.dispatch_with_context_outcome(
+            "grep",
+            json!({"pattern":"needle"}),
+            ToolDispatchContext::new(None, None),
+        );
+        assert!(
+            implicit_grep.result.success,
+            "{}",
+            implicit_grep.result.content
+        );
+        assert!(implicit_grep.touched_paths.is_empty());
+
+        let explicit_grep = runtime.dispatch_with_context_outcome(
+            "grep",
+            json!({"pattern":"needle", "path":"src"}),
+            ToolDispatchContext::new(None, None),
+        );
+        assert!(
+            explicit_grep.result.success,
+            "{}",
+            explicit_grep.result.content
+        );
+        assert_eq!(explicit_grep.touched_paths.len(), 1);
+        assert_eq!(
+            explicit_grep.touched_paths[0].canonical,
+            temp.path().join("src").canonicalize().unwrap()
+        );
+        assert!(explicit_grep.touched_paths[0].is_dir);
+
+        let implicit_find = runtime.dispatch_with_context_outcome(
+            "find",
+            json!({"query":"needle"}),
+            ToolDispatchContext::new(None, None),
+        );
+        assert!(
+            implicit_find.result.success,
+            "{}",
+            implicit_find.result.content
+        );
+        assert!(implicit_find.touched_paths.is_empty());
+    }
+
+    #[test]
+    fn touched_path_outcome_marks_self_authored_agents_md_for_write_and_edit() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let agents = temp.path().join("AGENTS.md");
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let write = runtime.dispatch_with_context_outcome(
+            "write",
+            json!({"path":"AGENTS.md", "content":"old\n"}),
+            ToolDispatchContext::new(None, None),
+        );
+        assert!(write.result.success, "{}", write.result.content);
+        assert_eq!(write.touched_paths.len(), 1);
+        assert_eq!(
+            write.touched_paths[0].canonical,
+            agents.canonicalize().unwrap()
+        );
+        assert_eq!(write.touched_paths[0].kind, TouchedPathKind::Write);
+        assert!(write.touched_paths[0].self_authored_agents_md);
+
+        let edit = runtime.dispatch_with_context_outcome(
+            "edit",
+            json!({"path":"AGENTS.md", "edits":[{"oldText":"old", "newText":"new"}]}),
+            ToolDispatchContext::new(None, None),
+        );
+        assert!(edit.result.success, "{}", edit.result.content);
+        assert_eq!(edit.touched_paths.len(), 1);
+        assert_eq!(
+            edit.touched_paths[0].canonical,
+            agents.canonicalize().unwrap()
+        );
+        assert_eq!(edit.touched_paths[0].kind, TouchedPathKind::Edit);
+        assert!(edit.touched_paths[0].self_authored_agents_md);
+    }
+
+    #[test]
+    fn excluded_tools_emit_no_touched_paths() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let outcome = runtime.dispatch_with_context_outcome(
+            "bash",
+            json!({"command":"printf ok"}),
+            ToolDispatchContext::new(None, None),
+        );
+
+        assert!(outcome.result.success, "{}", outcome.result.content);
+        assert!(outcome.touched_paths.is_empty());
+    }
+
+    #[test]
+    fn mcp_and_unknown_dispatch_errors_emit_no_touched_paths() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let mcp = runtime.dispatch_with_context_outcome(
+            "mcp__mock__echo",
+            json!({"path":"AGENTS.md"}),
+            ToolDispatchContext::new(None, None),
+        );
+        assert!(!mcp.result.success);
+        assert!(mcp.touched_paths.is_empty());
+
+        let unknown = runtime.dispatch_with_context_outcome(
+            "not_a_tool",
+            json!({"path":"AGENTS.md"}),
+            ToolDispatchContext::new(None, None),
+        );
+        assert!(!unknown.result.success);
+        assert!(unknown.touched_paths.is_empty());
+    }
     #[test]
     fn legacy_grep_and_find_dispatch_aliases_still_execute() {
         let temp = tempfile::TempDir::new().unwrap();
