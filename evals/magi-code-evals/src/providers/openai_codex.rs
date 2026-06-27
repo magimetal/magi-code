@@ -15,6 +15,7 @@ use crate::providers::transcript::provider_transcript;
 const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
+const SYNTHETIC_TOOL_RESULT: &str = "[eval harness: simulated read result]";
 
 #[derive(Clone, Debug)]
 pub struct OpenAiCodexConfig {
@@ -134,6 +135,26 @@ impl OpenAiCodexProvider {
 
     pub fn run(&self, fixture: &PromptFixture, instruction: &str) -> Result<RunArtifacts> {
         let body = self.request_body(fixture, instruction);
+        self.send_and_parse(&body, fixture, instruction, false)
+    }
+
+    pub fn run_continuation(
+        &self,
+        fixture: &PromptFixture,
+        instruction: &str,
+        prior_tool_calls: &[ToolCall],
+    ) -> Result<RunArtifacts> {
+        let body = self.request_body_with_history(fixture, instruction, prior_tool_calls);
+        self.send_and_parse(&body, fixture, instruction, true)
+    }
+
+    fn send_and_parse(
+        &self,
+        body: &Value,
+        fixture: &PromptFixture,
+        instruction: &str,
+        continuation: bool,
+    ) -> Result<RunArtifacts> {
         let response = self
             .client
             .post(&self.config.base_url)
@@ -146,7 +167,7 @@ impl OpenAiCodexProvider {
             .header("openai-beta", "responses=experimental")
             .header("content-type", "application/json")
             .header("accept", "text/event-stream")
-            .json(&body)
+            .json(body)
             .send()
             .map_err(|source| EvalHarnessError::ProviderHttp {
                 provider: "openai-codex".to_owned(),
@@ -181,7 +202,8 @@ impl OpenAiCodexProvider {
                     "stream": true,
                     "system_chars": fixture.system_prompt.len(),
                     "tool_count": fixture.tool_schemas.as_array().map_or(0, Vec::len),
-                    "instruction_chars": instruction.len()
+                    "instruction_chars": instruction.len(),
+                    "continuation": continuation
                 },
                 "response": {
                     "tool_call_count": parsed.tool_calls.len(),
@@ -212,6 +234,46 @@ impl OpenAiCodexProvider {
                 "role": "user",
                 "content": [{"type": "input_text", "text": instruction}]
             }],
+            "text": {},
+            "include": [],
+            "tools": fixture.tool_schemas,
+            "tool_choice": "auto",
+            "parallel_tool_calls": false
+        })
+    }
+
+    fn request_body_with_history(
+        &self,
+        fixture: &PromptFixture,
+        instruction: &str,
+        prior_tool_calls: &[ToolCall],
+    ) -> Value {
+        let mut input = vec![json!({
+            "role": "user",
+            "content": [{"type": "input_text", "text": instruction}]
+        })];
+        for (index, call) in prior_tool_calls.iter().enumerate() {
+            let call_id = format!("call_{index}");
+            input.push(json!({
+                "type": "function_call",
+                "id": format!("fc_{index}"),
+                "call_id": call_id,
+                "name": call.name,
+                "arguments": call.args.to_string()
+            }));
+            input.push(json!({
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": SYNTHETIC_TOOL_RESULT
+            }));
+        }
+
+        json!({
+            "model": self.config.model,
+            "store": false,
+            "stream": true,
+            "instructions": fixture.system_prompt,
+            "input": input,
             "text": {},
             "include": [],
             "tools": fixture.tool_schemas,
@@ -578,6 +640,29 @@ mod tests {
             names,
             vec!["bash", "write", "edit", "browser", "parallel_subagents"]
         );
+    }
+
+    #[test]
+    fn codex_continuation_body_includes_function_outputs() {
+        let provider =
+            OpenAiCodexProvider::new(OpenAiCodexConfig::new("gpt-test", "token", "account"));
+        let fixture = PromptFixture {
+            system_prompt: "system".to_owned(),
+            tool_schemas: json!([]),
+        };
+
+        let body = provider.request_body_with_history(
+            &fixture,
+            "continue",
+            &[ToolCall::new("read", json!({"paths": ["README.md"]}))],
+        );
+
+        assert_eq!(body["input"][1]["type"], "function_call");
+        assert_eq!(body["input"][1]["name"], "read");
+        assert_eq!(body["input"][1]["arguments"], "{\"paths\":[\"README.md\"]}");
+        assert_eq!(body["input"][2]["type"], "function_call_output");
+        assert_eq!(body["input"][2]["call_id"], "call_0");
+        assert_eq!(body["input"][2]["output"], SYNTHETIC_TOOL_RESULT);
     }
 
     #[test]

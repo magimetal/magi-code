@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use eval_core::RunArtifacts;
+use eval_core::{RunArtifacts, ToolCall};
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
 
@@ -19,6 +19,7 @@ pub(crate) const CLAUDE_CODE_SYSTEM_PREFIX: &str =
     "You are Claude Code, Anthropic's official CLI for Claude.";
 const DEFAULT_MAX_TOKENS: u32 = 4096;
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
+const SYNTHETIC_TOOL_RESULT: &str = "[eval harness: simulated read result]";
 
 #[derive(Clone, Debug)]
 pub struct ClaudeCodeConfig {
@@ -144,6 +145,26 @@ impl ClaudeCodeProvider {
 
     pub fn run(&self, fixture: &PromptFixture, instruction: &str) -> Result<RunArtifacts> {
         let body = self.request_body(fixture, instruction);
+        self.send_and_parse(&body, fixture, instruction, false)
+    }
+
+    pub fn run_continuation(
+        &self,
+        fixture: &PromptFixture,
+        instruction: &str,
+        prior_tool_calls: &[ToolCall],
+    ) -> Result<RunArtifacts> {
+        let body = self.request_body_with_history(fixture, instruction, prior_tool_calls);
+        self.send_and_parse(&body, fixture, instruction, true)
+    }
+
+    fn send_and_parse(
+        &self,
+        body: &Value,
+        fixture: &PromptFixture,
+        instruction: &str,
+        continuation: bool,
+    ) -> Result<RunArtifacts> {
         let response = self
             .client
             .post(&self.config.base_url)
@@ -160,7 +181,7 @@ impl ClaudeCodeProvider {
             )
             .header("content-type", "application/json")
             .header("accept", "text/event-stream")
-            .json(&body)
+            .json(body)
             .send()
             .map_err(|source| EvalHarnessError::ProviderHttp {
                 provider: "claude-code".to_owned(),
@@ -196,7 +217,8 @@ impl ClaudeCodeProvider {
                     "stream": true,
                     "system_chars": effective_system_prompt(fixture).len(),
                     "tool_count": fixture.tool_schemas.as_array().map_or(0, Vec::len),
-                    "instruction_chars": instruction.len()
+                    "instruction_chars": instruction.len(),
+                    "continuation": continuation
                 },
                 "response": {
                     "tool_call_count": artifacts.tool_calls.len(),
@@ -215,6 +237,50 @@ impl ClaudeCodeProvider {
             "stream": true,
             "system": effective_system_prompt(fixture),
             "messages": [{"role": "user", "content": instruction}],
+            "tools": fixture.tool_schemas,
+        })
+    }
+
+    fn request_body_with_history(
+        &self,
+        fixture: &PromptFixture,
+        instruction: &str,
+        prior_tool_calls: &[ToolCall],
+    ) -> Value {
+        let tool_uses = prior_tool_calls
+            .iter()
+            .enumerate()
+            .map(|(index, call)| {
+                json!({
+                    "type": "tool_use",
+                    "id": format!("toolu_{index}"),
+                    "name": &call.name,
+                    "input": call.args.clone()
+                })
+            })
+            .collect::<Vec<_>>();
+        let tool_results = prior_tool_calls
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                json!({
+                    "type": "tool_result",
+                    "tool_use_id": format!("toolu_{index}"),
+                    "content": SYNTHETIC_TOOL_RESULT
+                })
+            })
+            .collect::<Vec<_>>();
+
+        json!({
+            "model": self.config.model,
+            "max_tokens": self.config.max_tokens,
+            "stream": true,
+            "system": effective_system_prompt(fixture),
+            "messages": [
+                {"role": "user", "content": instruction},
+                {"role": "assistant", "content": tool_uses},
+                {"role": "user", "content": tool_results}
+            ],
             "tools": fixture.tool_schemas,
         })
     }
@@ -269,6 +335,30 @@ fn bounded_text(text: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_code_continuation_body_includes_tool_results() {
+        let provider = ClaudeCodeProvider::new(ClaudeCodeConfig::new("claude-test", "token"));
+        let fixture = PromptFixture {
+            system_prompt: "system".to_owned(),
+            tool_schemas: json!([]),
+        };
+
+        let body = provider.request_body_with_history(
+            &fixture,
+            "continue",
+            &[ToolCall::new("read", json!({"paths": ["README.md"]}))],
+        );
+
+        assert_eq!(body["messages"][1]["role"], "assistant");
+        assert_eq!(body["messages"][1]["content"][0]["type"], "tool_use");
+        assert_eq!(body["messages"][1]["content"][0]["name"], "read");
+        assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "toolu_0");
+        assert_eq!(
+            body["messages"][2]["content"][0]["content"],
+            SYNTHETIC_TOOL_RESULT
+        );
+    }
 
     #[test]
     fn claude_code_sse_parser_reuses_anthropic_tool_call_parser() {

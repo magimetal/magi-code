@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::env;
 
-use eval_core::{Agent, EvalError, RunArtifacts};
+use eval_core::{Agent, EvalError, RunArtifacts, ToolCall};
 
 use crate::fixture::{PromptFixture, PromptFixtureLoader};
 use crate::providers::{
@@ -21,6 +21,31 @@ enum MagiCodeProvider {
     ClaudeCode(ClaudeCodeProvider),
     OpenAiCodex(OpenAiCodexProvider),
     OpenAiCompatible(OpenAiCompatibleProvider),
+}
+
+impl MagiCodeProvider {
+    fn run_continuation(
+        &self,
+        fixture: &PromptFixture,
+        instruction: &str,
+        prior_tool_calls: &[ToolCall],
+    ) -> Result<RunArtifacts, EvalError> {
+        match self {
+            MagiCodeProvider::Anthropic(provider) => {
+                provider.run_continuation(fixture, instruction, prior_tool_calls)
+            }
+            MagiCodeProvider::ClaudeCode(provider) => {
+                provider.run_continuation(fixture, instruction, prior_tool_calls)
+            }
+            MagiCodeProvider::OpenAiCodex(provider) => {
+                provider.run_continuation(fixture, instruction, prior_tool_calls)
+            }
+            MagiCodeProvider::OpenAiCompatible(provider) => {
+                provider.run_continuation(fixture, instruction, prior_tool_calls)
+            }
+        }
+        .map_err(EvalError::agent)
+    }
 }
 
 impl MagiCodeAgent {
@@ -201,10 +226,7 @@ impl MagiCodeAgent {
             | MagiCodeProvider::OpenAiCompatible(_) => Cow::Borrowed(&self.fixture.system_prompt),
         }
     }
-}
-
-impl Agent for MagiCodeAgent {
-    fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
+    fn run_single(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
         match &self.provider {
             MagiCodeProvider::Anthropic(provider) => provider.run(&self.fixture, instruction),
             MagiCodeProvider::ClaudeCode(provider) => provider.run(&self.fixture, instruction),
@@ -215,6 +237,54 @@ impl Agent for MagiCodeAgent {
         }
         .map_err(EvalError::agent)
     }
+}
+
+impl Agent for MagiCodeAgent {
+    fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
+        let first = self.run_single(instruction)?;
+        if needs_continuation(&first) {
+            match self
+                .provider
+                .run_continuation(&self.fixture, instruction, &first.tool_calls)
+            {
+                Ok(second) => Ok(merge_artifacts(first, second)),
+                Err(error) => Ok(first.with_error(format!(
+                    "continuation failed: {error}"
+                ))),
+            }
+        } else {
+            Ok(first)
+        }
+    }
+}
+
+fn needs_continuation(artifacts: &RunArtifacts) -> bool {
+    !artifacts.tool_calls.is_empty()
+        && artifacts.tool_calls.iter().all(|call| call.name == "read")
+}
+
+fn merge_artifacts(first: RunArtifacts, second: RunArtifacts) -> RunArtifacts {
+    let mut all_tool_calls = first.tool_calls;
+    all_tool_calls.extend(second.tool_calls);
+    let tokens = match (first.tokens, second.tokens) {
+        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
+    let final_text = second.final_text.or(first.final_text);
+    let mut transcript = first.transcript;
+    transcript.extend(second.transcript);
+    let mut artifacts = RunArtifacts::new()
+        .with_tool_calls(all_tool_calls)
+        .with_transcript(transcript);
+    if let Some(tokens) = tokens {
+        artifacts = artifacts.with_tokens(tokens);
+    }
+    if let Some(final_text) = final_text {
+        artifacts = artifacts.with_final_text(final_text);
+    }
+    artifacts
 }
 
 #[cfg(test)]
@@ -251,5 +321,45 @@ mod tests {
         );
         assert!(claude.effective_system_prompt().ends_with("fixture prompt"));
         assert_eq!(anthropic.effective_system_prompt(), "fixture prompt");
+    }
+
+    #[test]
+    fn continuation_predicate_only_accepts_read_only_tool_turns() {
+        let read_only = RunArtifacts::new()
+            .with_tool_calls(vec![ToolCall::new("read", json!({"paths": ["README.md"]}))]);
+        let mixed = RunArtifacts::new().with_tool_calls(vec![
+            ToolCall::new("read", json!({"paths": ["README.md"]})),
+            ToolCall::new("edit", json!({"path": "README.md"})),
+        ]);
+
+        assert!(needs_continuation(&read_only));
+        assert!(needs_continuation(
+            &read_only.with_final_text("I will read it.")
+        ));
+        assert!(!needs_continuation(&mixed));
+        assert!(!needs_continuation(&RunArtifacts::new()));
+    }
+
+    #[test]
+    fn merge_artifacts_keeps_second_final_text_and_combines_tokens() {
+        let first = RunArtifacts::new()
+            .with_tool_calls(vec![ToolCall::new("read", json!({"paths": ["README.md"]}))])
+            .with_transcript(vec![json!({"turn": 1})])
+            .with_final_text("read first")
+            .with_tokens(5);
+        let second = RunArtifacts::new()
+            .with_tool_calls(vec![ToolCall::new("edit", json!({"path": "README.md"}))])
+            .with_transcript(vec![json!({"turn": 2})])
+            .with_final_text("edited")
+            .with_tokens(7);
+
+        let merged = merge_artifacts(first, second);
+
+        assert_eq!(merged.tool_calls.len(), 2);
+        assert_eq!(merged.tool_calls[0].name, "read");
+        assert_eq!(merged.tool_calls[1].name, "edit");
+        assert_eq!(merged.final_text.as_deref(), Some("edited"));
+        assert_eq!(merged.tokens, Some(12));
+        assert_eq!(merged.transcript.len(), 2);
     }
 }

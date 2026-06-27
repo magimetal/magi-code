@@ -6,6 +6,22 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added multi-turn eval continuation: read-only first responses now trigger a second API call with synthetic tool results, enabling models that read before editing to proceed.
+
+### Changed
+
+- Relaxed `ast_grep` eval expectations by dropping exact pattern/rewrite string matching, accepting valid AST metavariable variants.
+- Simplified edit eval expectations by removing strict read-before-edit ordering requirements.
+
+### Fixed
+
+- Fixed OpenAI-compatible continuation request bodies by adding the required assistant-message `content` field.
+- Fixed eval continuation predicate so accompanying final text no longer blocks continuation.
+- Fixed continuation failures to preserve first-turn artifacts instead of dropping them.
+- Fixed token merging to preserve `None` semantics when neither turn reports tokens.
+
 ## [0.43.3] - 2026-06-26
 
 ### Added

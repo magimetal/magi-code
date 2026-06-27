@@ -13,6 +13,7 @@ use crate::providers::transcript::provider_transcript;
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
+const SYNTHETIC_TOOL_RESULT: &str = "[eval harness: simulated read result]";
 
 #[derive(Clone, Debug)]
 pub struct OpenAiCompatibleConfig {
@@ -76,13 +77,35 @@ impl OpenAiCompatibleProvider {
     pub fn run(&self, fixture: &PromptFixture, instruction: &str) -> Result<RunArtifacts> {
         let body = self.request_body(fixture, instruction);
         let url = self.config.chat_completions_url();
+        self.send_and_parse(&body, fixture, instruction, &url, false)
+    }
+
+    pub fn run_continuation(
+        &self,
+        fixture: &PromptFixture,
+        instruction: &str,
+        prior_tool_calls: &[ToolCall],
+    ) -> Result<RunArtifacts> {
+        let body = self.request_body_with_history(fixture, instruction, prior_tool_calls);
+        let url = self.config.chat_completions_url();
+        self.send_and_parse(&body, fixture, instruction, &url, true)
+    }
+
+    fn send_and_parse(
+        &self,
+        body: &Value,
+        fixture: &PromptFixture,
+        instruction: &str,
+        url: &str,
+        continuation: bool,
+    ) -> Result<RunArtifacts> {
         let response = self
             .client
-            .post(&url)
+            .post(url)
             .header("authorization", format!("Bearer {}", self.config.api_key))
             .header("content-type", "application/json")
             .header("accept", "text/event-stream")
-            .json(&body)
+            .json(body)
             .send()
             .map_err(|source| EvalHarnessError::ProviderHttp {
                 provider: "openai-compatible".to_owned(),
@@ -117,7 +140,8 @@ impl OpenAiCompatibleProvider {
                     "stream": true,
                     "system_chars": fixture.system_prompt.len(),
                     "tool_count": fixture.tool_schemas.as_array().map_or(0, Vec::len),
-                    "instruction_chars": instruction.len()
+                    "instruction_chars": instruction.len(),
+                    "continuation": continuation
                 },
                 "response": {
                     "tool_call_count": parsed.tool_calls.len(),
@@ -146,6 +170,48 @@ impl OpenAiCompatibleProvider {
                 {"role": "system", "content": fixture.system_prompt},
                 {"role": "user", "content": instruction}
             ],
+            "tools": fixture.tool_schemas.clone(),
+            "tool_choice": "auto"
+        })
+    }
+
+    fn request_body_with_history(
+        &self,
+        fixture: &PromptFixture,
+        instruction: &str,
+        prior_tool_calls: &[ToolCall],
+    ) -> Value {
+        let tool_calls = prior_tool_calls
+            .iter()
+            .enumerate()
+            .map(|(index, call)| {
+                json!({
+                    "id": format!("call_{index}"),
+                    "type": "function",
+                    "function": {
+                        "name": &call.name,
+                        "arguments": call.args.to_string()
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut messages = vec![
+            json!({"role": "system", "content": fixture.system_prompt}),
+            json!({"role": "user", "content": instruction}),
+            json!({"role": "assistant", "content": ".", "tool_calls": tool_calls}),
+        ];
+        for index in 0..prior_tool_calls.len() {
+            messages.push(json!({
+                "role": "tool",
+                "tool_call_id": format!("call_{index}"),
+                "content": SYNTHETIC_TOOL_RESULT
+            }));
+        }
+
+        json!({
+            "model": self.config.model,
+            "stream": true,
+            "messages": messages,
             "tools": fixture.tool_schemas.clone(),
             "tool_choice": "auto"
         })
@@ -327,6 +393,32 @@ mod tests {
         let body = provider.request_body(&fixture, "use read");
 
         assert_eq!(body["tools"][0]["function"]["name"], "read");
+    }
+
+    #[test]
+    fn openai_compatible_continuation_body_includes_tool_messages() {
+        let provider =
+            OpenAiCompatibleProvider::new(OpenAiCompatibleConfig::new("qwen-test", "test-key"));
+        let fixture = PromptFixture {
+            system_prompt: "system".to_owned(),
+            tool_schemas: json!([]),
+        };
+
+        let body = provider.request_body_with_history(
+            &fixture,
+            "continue",
+            &[ToolCall::new("read", json!({"paths": ["README.md"]}))],
+        );
+
+        assert_eq!(body["messages"][2]["role"], "assistant");
+        assert_eq!(body["messages"][2]["tool_calls"][0]["id"], "call_0");
+        assert_eq!(
+            body["messages"][2]["tool_calls"][0]["function"]["name"],
+            "read"
+        );
+        assert_eq!(body["messages"][3]["role"], "tool");
+        assert_eq!(body["messages"][3]["tool_call_id"], "call_0");
+        assert_eq!(body["messages"][3]["content"], SYNTHETIC_TOOL_RESULT);
     }
 
     #[test]
