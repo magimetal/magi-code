@@ -30,15 +30,15 @@ pub use settings::{
     BashToolSettings, CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS, EditToolSettings,
     FindToolSettings, GrepToolSettings, HerdrSettings, InstructionsSettings, IntegrationsSettings,
     McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
-    ParallelSubagentsToolSettings, ReadToolSettings, SelectedModelSettings, SessionTitleSettings,
-    Settings, SkillsSettings, ToolOutputCompressionSettings, ToolSettings, TuiSettings,
+    ReadToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings,
+    SubagentsToolSettings, ToolOutputCompressionSettings, ToolSettings, TuiSettings,
     ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings, disabled_skill_names,
     read_settings, remove_custom_provider, selected_primary_agent, set_mcp_server_enabled,
     set_selected_primary_agent, set_skill_disabled, set_thinking_level,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{
-    CompactionConfig, SessionTitleConfig, clamp_parallel_subagent_max_depth,
+    CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth,
     default_view_image_max_image_bytes, ensure_settings_schema_files, validate_mcp_server_name,
     validate_settings, validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
@@ -222,14 +222,14 @@ fn missing_auth_error(provider: &str, custom: Option<&CustomProviderConfig>) -> 
             ),
         }
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
-        "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.mc/auth.json".to_string()
+        "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.magi-code/auth.json".to_string()
     } else if provider == crate::providers::CLAUDE_CODE_PROVIDER {
-        "missing auth: provider 'claude-code' requires Claude Code OAuth credentials from macOS Keychain service 'Claude Code-credentials' or ~/.claude/.credentials.json, or explicit provider-keyed API-key auth in ~/.mc/auth.json; --api-key, MC_API_KEY, OPENAI_API_KEY, and ambient ANTHROPIC_API_KEY are ignored for claude-code; API-key fallback bills Anthropic API credits".to_string()
+        "missing auth: provider 'claude-code' requires Claude Code OAuth credentials from macOS Keychain service 'Claude Code-credentials' or ~/.claude/.credentials.json, or explicit provider-keyed API-key auth in ~/.magi-code/auth.json; --api-key, MC_API_KEY, OPENAI_API_KEY, and ambient ANTHROPIC_API_KEY are ignored for claude-code; API-key fallback bills Anthropic API credits".to_string()
     } else if provider == crate::providers::ANTHROPIC_PROVIDER {
-        "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in ~/.mc/auth.json; OPENAI_API_KEY, MC_API_KEY, --api-key, and Claude Code subscription OAuth are not used for Anthropic".to_string()
+        "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in ~/.magi-code/auth.json; OPENAI_API_KEY, MC_API_KEY, --api-key, and Claude Code subscription OAuth are not used for Anthropic".to_string()
     } else {
         format!(
-            "missing auth for provider '{provider}'; configure provider-keyed auth in ~/.mc/auth.json"
+            "missing auth for provider '{provider}'; configure provider-keyed auth in ~/.magi-code/auth.json"
         )
     };
     ConfigError::MissingAuth {
@@ -245,10 +245,12 @@ fn resolve_no_color(settings: &Settings) -> bool {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ConfigError {
     #[error(
-        "missing provider; set --provider, MC_PROVIDER, or selected_model.provider in ~/.mc/settings.json"
+        "missing provider; set --provider, MC_PROVIDER, or selected_model.provider in ~/.magi-code/settings.json"
     )]
     MissingProvider,
-    #[error("missing model; set --model, MC_MODEL, or selected_model.model in ~/.mc/settings.json")]
+    #[error(
+        "missing model; set --model, MC_MODEL, or selected_model.model in ~/.magi-code/settings.json"
+    )]
     MissingModel,
     #[error("{message}")]
     MissingAuth { provider: String, message: String },

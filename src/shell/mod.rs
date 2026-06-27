@@ -366,6 +366,9 @@ pub fn handle_builtin(
         BuiltInCommand::Tools => {
             anyhow::bail!("/tools is only available in Mission Control TUI")
         }
+        BuiltInCommand::Subagents => {
+            anyhow::bail!("/subagents is only available in Mission Control TUI")
+        }
         BuiltInCommand::Mcp => {
             anyhow::bail!("/mcp is only available in Mission Control TUI")
         }
@@ -555,6 +558,13 @@ mod tests {
             handle_line("/mcp", &commands),
             ShellAction::BuiltIn {
                 command: BuiltInCommand::Mcp,
+                arg: None
+            }
+        );
+        assert_eq!(
+            handle_line("/subagents", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::Subagents,
                 arg: None
             }
         );
@@ -847,6 +857,16 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert_eq!(error, "/tools is only available in Mission Control TUI");
+    }
+
+    #[test]
+    fn shell_subagents_command_reports_tui_only() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let error = handle_builtin(BuiltInCommand::Subagents, None, &mut state)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "/subagents is only available in Mission Control TUI");
     }
 
     #[test]

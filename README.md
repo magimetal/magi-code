@@ -39,7 +39,7 @@
 | Repository-aware assistant | Runs from active working directory, discovers user/repo `AGENTS.md`, assembles prompt context, and streams provider responses. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md) |
 | Multiple interfaces | Classic interactive shell, one-shot `--print` mode, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
 | Provider support | `openai-codex`, first-class Anthropic Messages API-key provider, direct `claude-code` Anthropic Messages integration using Claude Code OAuth with API-key fallback, plus configured OpenAI-compatible custom providers, with provider-authored reasoning summaries where supported and hidden chain-of-thought kept hidden. | [Provider authentication](docs/features/provider-authentication.md) |
-| Local configuration | Defaults to `~/.mc`; supports `MC_HOME` for isolated profiles/tests and non-secret settings in `settings.json`. | [Configuration](docs/features/configuration.md) |
+| Local configuration | Defaults to `~/.magi-code`; supports `MC_HOME` for isolated profiles/tests and non-secret settings in `settings.json`. | [Configuration](docs/features/configuration.md) |
 | Bounded tools | File read/write/edit/search, guarded shell execution, local image inspection through configured vision models, browser control, public HTTP(S) `web_fetch`, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
 | Sessions and context | JSONL sessions, structured replay, context budget checks, `/compact` checkpoints, `/prune-sessions`, and local cache data. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Extensibility | User/repo skills, prompt fragment overrides, primary-agent profiles, subagent identity profiles, tool-call hooks, and optional tool output compression. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Tool output compression](docs/features/tool-output-compression.md), [Parallel subagents](docs/features/parallel-subagents.md) |
@@ -105,7 +105,7 @@ Update installed binary:
 magi-code --update
 ```
 
-Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
+Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
 
 Maintainer/debug prompt fixture dump:
 
@@ -115,7 +115,7 @@ magi-code --dump-prompt --provider anthropic
 
 `--dump-prompt` prints machine-readable JSON with provider-ready eval system prompt and tool schemas, then exits without authentication. Dump mode strips installed skills, subagent identities, and AGENTS/instruction context so prompt-guidance evals stay focused on built-in tool guidance. Eval harness docs live in [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
 
-User customization files live under `~/.mc` (`AGENTS.md`, `settings.json`, configured absolute markdown instruction files, `prompts/`, `skills/`, `primary-agents/`, `subagents/`). Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
+User customization files live under `~/.magi-code` (`AGENTS.md`, `settings.json`, configured absolute markdown instruction files, `prompts/`, `skills/`, `primary-agents/`, `subagents/`). Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
 
 See [Installation and updates](docs/features/installation-and-updates.md) for release-tag installs, stable `magi-code --update`, built binaries, and aliases.
 
@@ -143,10 +143,11 @@ Feature docs index: [docs/features/](docs/features/)
 
 ## Configuration essentials
 
-- Runtime state defaults to `~/.mc`.
+- Runtime state defaults to `~/.magi-code`.
+- Existing `~/.mc` auto-migrates on first launch only when `MC_HOME` is unset and `~/.magi-code` does not exist. If both directories exist, no migration occurs and `~/.magi-code` is used.
 - Set `MC_HOME` to isolate runs, profiles, or tests.
-- `~/.mc/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.mc/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths`, `mcp_servers` stdio/HTTP tool servers, per-model `context.model_overrides`, plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
-- `~/.mc/auth.json` stores provider-keyed credentials; keep it private.
+- `~/.magi-code/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.magi-code/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths`, `mcp_servers` stdio/HTTP tool servers, per-model `context.model_overrides`, plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
+- `~/.magi-code/auth.json` stores provider-keyed credentials; keep it private.
 - Precedence: CLI flags > environment variables > `settings.json`/`auth.json` > defaults.
 - Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md). Hook provider context injection display uses `hooks.injected_content.*` for Mission Control transcript/activity visibility; these settings do not enable injection itself.
 
@@ -234,7 +235,7 @@ MC_HOME=.mc-local cargo run --bin magi-code -- --no-session
 
 ## Security essentials
 
-- Never commit `~/.mc/auth.json`, access tokens, refresh tokens, API keys, account ids, transcripts containing secrets, or live auth output.
+- Never commit `~/.magi-code/auth.json`, access tokens, refresh tokens, API keys, account ids, transcripts containing secrets, or live auth output.
 - Do not use `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY` for `openai-codex` OAuth, `anthropic`, or `claude-code`; Anthropic uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth only, and `claude-code` isolates API-key env vars from its Claude Code OAuth direct HTTP path to avoid API billing.
 - Provider credentials are assistant transport credentials only; `magi-code --update` uses Git/GitHub SSH authentication.
 - `bash` / `shell` has guardrails but no OS-level isolation; sandbox hostile repositories separately.

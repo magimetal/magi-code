@@ -37,7 +37,7 @@
   },
   "instructions": {
     "additional_markdown_paths": [
-      "/Users/example/.mc/prompt-packs/team-rules.md",
+      "/Users/example/.magi-code/prompt-packs/team-rules.md",
       "/Users/example/Dev/shared-instructions/review-checklist.md"
     ]
   },
@@ -70,7 +70,7 @@
     "write": { "absolute_paths": true },
     "ffgrep": { "absolute_paths": true },
     "bash": { "absolute_paths": true },
-    "parallel_subagents": { "absolute_paths": true },
+    "subagents": { "absolute_paths": true },
     "output_compression": { "enabled": false }
   },
   "hooks": {

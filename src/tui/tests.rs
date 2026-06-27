@@ -234,9 +234,9 @@ fn active_git_tab_tool_result_requests_status_and_selected_diff() {
 }
 
 #[test]
-fn parallel_subagents_tool_result_requests_git_refresh_while_off_git_tab() {
+fn subagents_tool_result_requests_git_refresh_while_off_git_tab() {
     let (sender, receiver) = bounded::<TuiEvent>(1);
-    send_tool_result(&sender, "parallel_subagents", true);
+    send_tool_result(&sender, "subagents", true);
     let mut state = state::MissionControlState::default();
 
     let result = drain_tui_events(&receiver, &mut state);
@@ -245,9 +245,9 @@ fn parallel_subagents_tool_result_requests_git_refresh_while_off_git_tab() {
 }
 
 #[test]
-fn parallel_subagents_tool_result_requests_status_and_diff_while_git_tab_active() {
+fn subagents_tool_result_requests_status_and_diff_while_git_tab_active() {
     let (sender, receiver) = bounded::<TuiEvent>(1);
-    send_tool_result(&sender, "parallel_subagents", true);
+    send_tool_result(&sender, "subagents", true);
     let mut state = state::MissionControlState::default();
     state.set_right_column_tab(state::RightColumnTab::Git);
 
@@ -1339,6 +1339,7 @@ fn unsupported_slash_command_recognizer_keeps_new_model_skills_system_prompt_and
     assert_eq!(unsupported_slash_command("/compact keep file paths"), None);
     assert_eq!(unsupported_slash_command("/model gpt-next"), None);
     assert_eq!(unsupported_slash_command("/skills"), None);
+    assert_eq!(unsupported_slash_command("/subagents"), None);
     assert_eq!(unsupported_slash_command("/system-prompt"), None);
     assert_eq!(unsupported_slash_command("/system-prompt ignored"), None);
     assert_eq!(
@@ -1426,6 +1427,10 @@ fn submit_idle_only_commands_reject_while_provider_run_active() {
             "cannot manage MCP servers while a prompt is running",
         ),
         ("/skills", "cannot manage skills while a prompt is running"),
+        (
+            "/subagents",
+            "cannot manage subagents while a prompt is running",
+        ),
         (
             "/sessions",
             "cannot switch sessions while a prompt is running",
@@ -1909,13 +1914,14 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
     let session = SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
-    let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
-    fs::create_dir_all(&app.config.paths.subagents).unwrap();
+    let paths = test_paths(temp.path());
+    fs::create_dir_all(&paths.subagents).unwrap();
     fs::write(
-        app.config.paths.subagents.join("reviewer.md"),
+        paths.subagents.join("reviewer.md"),
         "---\nname: Reviewer\ndescription: Code review\n---\nSECRET REVIEW PROMPT\n",
     )
     .unwrap();
+    let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
     let mut ui_state = state::MissionControlState {
         input: "preserved draft".to_string(),
         prompt_cursor: "preserved draft".len(),
@@ -1936,13 +1942,10 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
     let modal = ui_state.modals.system_prompt_modal.as_ref().unwrap();
     assert!(!modal.content.trim().is_empty());
     assert!(modal.content.contains("## Available Tools"));
-    assert!(modal.content.contains("<Parallel-Subagent-Identities>"));
+    assert!(modal.content.contains("<Subagent-Identities>"));
     assert!(modal.content.contains("- `reviewer` — Code review"));
     let tools_index = modal.content.find("## Available Tools").unwrap();
-    let subagents_index = modal
-        .content
-        .find("<Parallel-Subagent-Identities>")
-        .unwrap();
+    let subagents_index = modal.content.find("<Subagent-Identities>").unwrap();
     let skills_index = modal.content.find("<Available-Skills>").unwrap();
     let instructions_index = modal
         .content
@@ -3508,6 +3511,47 @@ fn submit_skills_opens_modal_and_toggle_persists_for_fresh_load() {
     let mut fresh_state = state::MissionControlState::default();
     app.open_skills_modal(&mut fresh_state, test_area());
     assert!(!fresh_state.modals.skills_modal.as_ref().unwrap().rows[0].enabled);
+}
+
+#[test]
+fn submit_subagents_opens_modal_and_toggle_is_session_scoped() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(8);
+    let mut app = test_app(&temp, sender);
+    app.subagent_profile_discovery.profiles.insert(
+        "review".to_string(),
+        crate::subagents::profiles::SubagentProfile {
+            id: "review".to_string(),
+            name: "review".to_string(),
+            description: "Code review".to_string(),
+            model: None,
+            reasoning: None,
+            path: temp.path().join("review.md"),
+            prompt: "Review code".to_string(),
+        },
+    );
+    let mut ui_state = state::MissionControlState::default();
+
+    app.submit(
+        "/subagents".to_string(),
+        &mut ui_state,
+        &receiver,
+        test_area(),
+    );
+    assert!(ui_state.subagents_modal_visible());
+    assert!(ui_state.modals.subagents_modal.as_ref().unwrap().rows[0].enabled);
+
+    app.set_subagent_profile_enabled("review", false, &mut ui_state);
+    assert!(
+        app.disabled_subagent_profiles
+            .lock()
+            .unwrap()
+            .contains("review")
+    );
+
+    let mut fresh_state = state::MissionControlState::default();
+    app.open_subagents_modal(&mut fresh_state, test_area());
+    assert!(!fresh_state.modals.subagents_modal.as_ref().unwrap().rows[0].enabled);
 }
 
 #[test]

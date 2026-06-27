@@ -10,7 +10,7 @@ const GREP: &str = include_str!("../../prompts/tools/grep.md");
 const FIND: &str = include_str!("../../prompts/tools/find.md");
 const LIST_FILES: &str = include_str!("../../prompts/tools/list_files.md");
 const SKILL: &str = include_str!("../../prompts/tools/skill.md");
-const PARALLEL_SUBAGENTS: &str = include_str!("../../prompts/tools/parallel_subagents.md");
+const SUBAGENTS: &str = include_str!("../../prompts/tools/subagents.md");
 const WEB_FETCH: &str = include_str!("../../prompts/tools/web_fetch.md");
 const WEB_SEARCH: &str = include_str!("../../prompts/tools/web_search.md");
 const CODE_SEARCH: &str = include_str!("../../prompts/tools/code_search.md");
@@ -28,7 +28,7 @@ pub(super) fn get(tool: ToolCapability) -> &'static str {
         ToolCapability::Find => FIND.trim(),
         ToolCapability::ListFiles => LIST_FILES.trim(),
         ToolCapability::Skill => SKILL.trim(),
-        ToolCapability::ParallelSubagents => PARALLEL_SUBAGENTS.trim(),
+        ToolCapability::Subagents => SUBAGENTS.trim(),
         ToolCapability::WebFetch => WEB_FETCH.trim(),
         ToolCapability::WebSearch => WEB_SEARCH.trim(),
         ToolCapability::CodeSearch => CODE_SEARCH.trim(),

@@ -1,4 +1,9 @@
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+use anyhow::Context;
 
 const MC_HOME_ENV: &str = "MC_HOME";
 
@@ -39,9 +44,12 @@ impl McPaths {
                 }
                 root
             }
-            None => dirs::home_dir()
-                .ok_or_else(|| anyhow::anyhow!("could not resolve home directory for ~/.mc"))?
-                .join(".mc"),
+            None => {
+                let home = dirs::home_dir().ok_or_else(|| {
+                    anyhow::anyhow!("could not resolve home directory for ~/.magi-code")
+                })?;
+                default_root_with_migration(&home)?
+            }
         };
         Ok(Self::from_root(root))
     }
@@ -67,5 +75,282 @@ impl McPaths {
         fs::create_dir_all(&self.state)?;
         fs::create_dir_all(&self.sessions)?;
         Ok(())
+    }
+}
+
+fn default_root_with_migration(home: &Path) -> anyhow::Result<PathBuf> {
+    let new_root = home.join(".magi-code");
+    let legacy_root = home.join(".mc");
+    if new_root.exists() || !legacy_root.is_dir() {
+        return Ok(new_root);
+    }
+    migrate_legacy_default_root(&legacy_root, &new_root)?;
+    Ok(new_root)
+}
+
+fn migrate_legacy_default_root(legacy_root: &Path, new_root: &Path) -> anyhow::Result<()> {
+    match fs::rename(legacy_root, new_root) {
+        Ok(()) => Ok(()),
+        Err(_) if migration_already_completed(legacy_root, new_root) => Ok(()),
+        Err(rename_error) => copy_legacy_root_via_temp(legacy_root, new_root).with_context(|| {
+            format!(
+                "failed to rename legacy config root {} to {}; fallback copy also failed after rename error: {rename_error}",
+                legacy_root.display(),
+                new_root.display()
+            )
+        }),
+    }
+}
+
+fn migration_already_completed(legacy_root: &Path, new_root: &Path) -> bool {
+    new_root.is_dir() && !legacy_root.exists()
+}
+
+fn copy_legacy_root_via_temp(legacy_root: &Path, new_root: &Path) -> anyhow::Result<()> {
+    let parent = new_root.parent().ok_or_else(|| {
+        anyhow::anyhow!(
+            "new config root has no parent directory: {}",
+            new_root.display()
+        )
+    })?;
+    let temp_root = parent.join(format!(".magi-code.tmp-{}", std::process::id()));
+
+    if temp_root.exists() {
+        fs::remove_dir_all(&temp_root).with_context(|| {
+            format!(
+                "failed to remove stale temp config dir: {}",
+                temp_root.display()
+            )
+        })?;
+    }
+
+    if let Err(error) = copy_dir_all(legacy_root, &temp_root) {
+        let _ = fs::remove_dir_all(&temp_root);
+        return Err(error).with_context(|| {
+            format!(
+                "failed to copy legacy config root {} to temp dir {}",
+                legacy_root.display(),
+                temp_root.display()
+            )
+        });
+    }
+
+    if new_root.exists() {
+        let _ = fs::remove_dir_all(&temp_root);
+        if migration_already_completed(legacy_root, new_root) {
+            return Ok(());
+        }
+        anyhow::bail!(
+            "new config root appeared during migration; refusing to overwrite: {}",
+            new_root.display()
+        );
+    }
+
+    if let Err(error) = fs::rename(&temp_root, new_root) {
+        let _ = fs::remove_dir_all(&temp_root);
+        return Err(error).with_context(|| {
+            format!(
+                "failed to finalize migrated config root from {} to {}",
+                temp_root.display(),
+                new_root.display()
+            )
+        });
+    }
+
+    fs::remove_dir_all(legacy_root).with_context(|| {
+        format!(
+            "migrated config root to {} but failed to remove legacy config root {}; credentials may be duplicated",
+            new_root.display(),
+            legacy_root.display()
+        )
+    })?;
+    Ok(())
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    struct EnvVarSnapshot {
+        key: &'static str,
+        value: Option<std::ffi::OsString>,
+    }
+
+    impl EnvVarSnapshot {
+        fn capture(key: &'static str) -> Self {
+            Self {
+                key,
+                value: env::var_os(key),
+            }
+        }
+    }
+
+    impl Drop for EnvVarSnapshot {
+        fn drop(&mut self) {
+            match &self.value {
+                Some(value) => crate::test_support::env::set_env_var(self.key, value),
+                None => crate::test_support::env::remove_env_var(self.key),
+            }
+        }
+    }
+
+    #[test]
+    fn default_root_with_migration_returns_new_default_without_legacy() {
+        let temp = TempDir::new().unwrap();
+
+        let root = default_root_with_migration(temp.path()).unwrap();
+
+        assert_eq!(root, temp.path().join(".magi-code"));
+        assert!(!root.exists());
+        assert!(!temp.path().join(".mc").exists());
+    }
+
+    #[test]
+    fn default_root_with_migration_migrates_legacy_when_new_root_missing() {
+        let temp = TempDir::new().unwrap();
+        let legacy = temp.path().join(".mc");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("settings.json"), "settings").unwrap();
+        fs::write(legacy.join("auth.json"), "auth").unwrap();
+
+        let root = default_root_with_migration(temp.path()).unwrap();
+
+        assert_eq!(root, temp.path().join(".magi-code"));
+        assert_eq!(
+            fs::read_to_string(root.join("settings.json")).unwrap(),
+            "settings"
+        );
+        assert_eq!(fs::read_to_string(root.join("auth.json")).unwrap(), "auth");
+        assert!(!legacy.exists());
+    }
+
+    #[test]
+    fn default_root_with_migration_skips_migration_when_new_root_exists() {
+        let temp = TempDir::new().unwrap();
+        let legacy = temp.path().join(".mc");
+        let new = temp.path().join(".magi-code");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(legacy.join("settings.json"), "legacy").unwrap();
+        fs::write(new.join("settings.json"), "new").unwrap();
+
+        let root = default_root_with_migration(temp.path()).unwrap();
+
+        assert_eq!(root, new);
+        assert_eq!(
+            fs::read_to_string(root.join("settings.json")).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            fs::read_to_string(legacy.join("settings.json")).unwrap(),
+            "legacy"
+        );
+    }
+
+    #[test]
+    fn migrate_treats_existing_new_root_without_legacy_as_already_done() {
+        let temp = TempDir::new().unwrap();
+        let legacy = temp.path().join(".mc");
+        let new = temp.path().join(".magi-code");
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("settings.json"), "new").unwrap();
+
+        migrate_legacy_default_root(&legacy, &new).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(new.join("settings.json")).unwrap(),
+            "new"
+        );
+        assert!(!legacy.exists());
+    }
+
+    #[test]
+    fn resolve_respects_mc_home_without_migration() {
+        let _lock = crate::test_support::env::env_lock();
+        let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let temp = TempDir::new().unwrap();
+        let legacy = temp.path().join(".mc");
+        let override_root = temp.path().join("override");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("settings.json"), "legacy").unwrap();
+        crate::test_support::env::set_env_var("MC_HOME", &override_root);
+
+        let paths = McPaths::resolve().unwrap();
+
+        assert_eq!(paths.root, override_root);
+        assert!(legacy.exists());
+        assert!(!temp.path().join(".magi-code").exists());
+    }
+
+    #[test]
+    fn copy_fallback_uses_temp_and_cleans_up_on_success() {
+        let temp = TempDir::new().unwrap();
+        let legacy = temp.path().join(".mc");
+        let new = temp.path().join(".magi-code");
+        let nested_dir = legacy.join("subdir").join("nested");
+        fs::create_dir_all(&nested_dir).unwrap();
+        fs::write(legacy.join("settings.json"), "settings").unwrap();
+        fs::write(nested_dir.join("sentinel.txt"), "sentinel").unwrap();
+
+        copy_legacy_root_via_temp(&legacy, &new).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(new.join("settings.json")).unwrap(),
+            "settings"
+        );
+        assert_eq!(
+            fs::read_to_string(new.join("subdir/nested/sentinel.txt")).unwrap(),
+            "sentinel"
+        );
+        assert!(
+            !temp
+                .path()
+                .join(format!(".magi-code.tmp-{}", std::process::id()))
+                .exists()
+        );
+        assert!(!legacy.exists());
+    }
+
+    #[test]
+    fn copy_fallback_failure_leaves_legacy_and_no_partial_new_root() {
+        let temp = TempDir::new().unwrap();
+        let legacy = temp.path().join(".mc");
+        let blocked_parent = temp.path().join("blocked-parent");
+        let new = blocked_parent.join(".magi-code");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("settings.json"), "legacy").unwrap();
+        fs::write(&blocked_parent, "not a directory").unwrap();
+
+        let error = copy_legacy_root_via_temp(&legacy, &new).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("failed to copy legacy config root")
+        );
+        assert!(legacy.exists());
+        assert!(!new.exists());
+        assert!(
+            !blocked_parent
+                .join(format!(".magi-code.tmp-{}", std::process::id()))
+                .exists()
+        );
     }
 }

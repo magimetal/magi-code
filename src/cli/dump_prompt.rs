@@ -46,7 +46,7 @@ pub(super) fn run_dump_prompt<W: Write>(
 fn strip_eval_context_sections(prompt: &str) -> String {
     let mut result = prompt.to_string();
     for tag in [
-        "Parallel-Subagent-Identities",
+        "Subagent-Identities",
         "Available-Skills",
         "Additional-Context-Files",
     ] {
@@ -107,7 +107,7 @@ mod tests {
                 .contains("You are")
         );
         let system_prompt = object.get("system_prompt").unwrap().as_str().unwrap();
-        assert!(!system_prompt.contains("<Parallel-Subagent-Identities>"));
+        assert!(!system_prompt.contains("<Subagent-Identities>"));
         assert!(!system_prompt.contains("<Available-Skills>"));
         assert!(!system_prompt.contains("<Additional-Context-Files>"));
         assert!(object.get("tools").unwrap().as_array().unwrap().len() > 1);
@@ -115,9 +115,9 @@ mod tests {
 
     #[test]
     fn strip_eval_context_sections_removes_all_three_blocks() {
-        let input = "header\n\n<Parallel-Subagent-Identities>\nstuff\n</Parallel-Subagent-Identities>\n\n<Available-Skills>\nmore stuff\n</Available-Skills>\n\nmiddle\n\n<Additional-Context-Files>\nfile stuff\n</Additional-Context-Files>\n\nfooter";
+        let input = "header\n\n<Subagent-Identities>\nstuff\n</Subagent-Identities>\n\n<Available-Skills>\nmore stuff\n</Available-Skills>\n\nmiddle\n\n<Additional-Context-Files>\nfile stuff\n</Additional-Context-Files>\n\nfooter";
         let result = strip_eval_context_sections(input);
-        assert!(!result.contains("Parallel-Subagent-Identities"));
+        assert!(!result.contains("Subagent-Identities"));
         assert!(!result.contains("Available-Skills"));
         assert!(!result.contains("Additional-Context-Files"));
         assert!(result.contains("header"));

@@ -141,10 +141,10 @@ fn apply_tool_started(
     });
 }
 
-fn parallel_subagents_call() -> crate::providers::ToolCall {
+fn subagents_call() -> crate::providers::ToolCall {
     test_tool_call(
         "call_subagents",
-        "parallel_subagents",
+        "subagents",
         serde_json::json!({
             "tasks": [
                 {"identity":"frontend-dev"},

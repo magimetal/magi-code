@@ -9,15 +9,26 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added `list_files` built-in tool: takes a path, returns sorted direct child regular files (max 1000, `truncated` metadata when capped). Reuses `find_absolute_paths` safety policy.
+- Added automatic one-time migration of default config directory from `~/.mc` to `~/.magi-code` on first launch. Migration runs only when `MC_HOME` is unset and `~/.magi-code` does not exist.
 - Added multi-turn eval continuation: read-only first responses now trigger a second API call with synthetic tool results, enabling models that read before editing to proceed.
+- Added `/subagents` slash command in Mission Control TUI that opens a modal for enabling/disabling discovered subagent profiles for the current session.
+- Added realistic synthetic tool results in eval continuation, using per-file mock content so read-before-edit models can proceed to mutation calls.
+- Added failure analysis documentation for eval matrix results.
 
 ### Changed
 
+- Changed default config directory from `~/.mc` to `~/.magi-code`. Set `MC_HOME` to override.
 - Relaxed `ast_grep` eval expectations by dropping exact pattern/rewrite string matching, accepting valid AST metavariable variants.
 - Simplified edit eval expectations by removing strict read-before-edit ordering requirements.
+- Renamed the `parallel_subagents` tool to `subagents` across the codebase for clarity: tool name, Rust types, functions, fields, settings key (`tools.subagents` with serde alias `parallel_subagents` for backwards compatibility), prompt files, and prompt tag `<Parallel-Subagent-Identities>` → `<Subagent-Identities>`.
+- Refined tool prompt descriptions for `ast_grep`, `bash`, `browser`, `edit`, `find`, `subagents`, and system/tool prompt wrappers.
+- Relaxed eval expectations across `ast_grep`, `bash`, `browser`, `edit`, `find`, `view_image`, and `web_search` to accept valid model behavior variants.
+- Clarified the `web_search` eval instruction to avoid `code_search` ambiguity.
+- Added precision wording to the edit eval instruction for exact text matching.
 
 ### Fixed
 
+- Fixed Mission Control activity tree prematurely marking still-running subagent (or any active parent node) as `Failed` when a child tool call failed. Active parent nodes now retain their running status until they receive their own authoritative `Finished` event.
 - Fixed OpenAI-compatible continuation request bodies by adding the required assistant-message `content` field.
 - Fixed eval continuation predicate so accompanying final text no longer blocks continuation.
 - Fixed continuation failures to preserve first-turn artifacts instead of dropping them.

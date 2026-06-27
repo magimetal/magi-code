@@ -1149,6 +1149,21 @@ fn active_modals_ignore_layout_shortcuts() {
         super::super::state::TuiLayoutMode::TranscriptFocused
     );
 
+    let mut subagents = MissionControlState::default();
+    subagents.open_subagents_modal(
+        vec![crate::tui::state::SubagentProfileToggleRow {
+            id: "agent-a".into(),
+            description: "Agent A".into(),
+            enabled: true,
+        }],
+        1,
+    );
+    handle_key(modal_key, &mut subagents);
+    assert_eq!(
+        subagents.layout_mode,
+        super::super::state::TuiLayoutMode::TranscriptFocused
+    );
+
     let mut mcp = MissionControlState::default();
     mcp.open_mcp_modal(
         vec![crate::tui::state::McpServerToggleRow {
@@ -3040,6 +3055,49 @@ fn tools_modal_keys_toggle_and_do_not_edit_prompt() {
         InputAction::None
     ));
     assert!(!state.tools_modal_visible());
+}
+
+#[test]
+fn subagents_modal_keys_toggle_and_do_not_edit_prompt() {
+    let mut state = MissionControlState {
+        input: "keep".to_string(),
+        transcript_scroll: 3,
+        ..Default::default()
+    };
+    state.open_subagents_modal(
+        vec![
+            crate::tui::state::SubagentProfileToggleRow {
+                id: "a".to_string(),
+                description: "A".to_string(),
+                enabled: true,
+            },
+            crate::tui::state::SubagentProfileToggleRow {
+                id: "b".to_string(),
+                description: "B".to_string(),
+                enabled: true,
+            },
+        ],
+        DEFAULT_PICKER_VISIBLE_ROWS as usize,
+    );
+    assert!(matches!(
+        handle_key(key(KeyCode::Down), &mut state),
+        InputAction::None
+    ));
+    match handle_key(key(KeyCode::Enter), &mut state) {
+        InputAction::SetSubagentProfileEnabled { id, enabled } => {
+            assert_eq!(id, "b");
+            assert!(!enabled);
+        }
+        other => panic!("unexpected action: {other:?}"),
+    }
+    assert_eq!(state.input, "keep");
+    assert_eq!(state.transcript_scroll, 3);
+    assert!(state.subagents_modal_visible());
+    assert!(matches!(
+        handle_key(key(KeyCode::Esc), &mut state),
+        InputAction::None
+    ));
+    assert!(!state.subagents_modal_visible());
 }
 
 #[test]

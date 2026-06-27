@@ -84,6 +84,14 @@ impl MissionControlApp {
                 self.open_tools_modal(ui_state, terminal_area);
                 return false;
             }
+            TuiSubmitCommand::Subagents(Some(_)) => {
+                ui_state.status = "usage: /subagents".to_string();
+                return false;
+            }
+            TuiSubmitCommand::Subagents(None) => {
+                self.open_subagents_modal(ui_state, terminal_area);
+                return false;
+            }
             TuiSubmitCommand::Skills => {
                 self.open_skills_modal(ui_state, terminal_area);
                 return false;
@@ -103,9 +111,6 @@ impl MissionControlApp {
                     .clone()
                     .unwrap_or_else(|| self.config.clone());
                 run_config.model = Some(self.state.model.clone());
-                let discovery = crate::subagents::profiles::discover_subagent_profiles(
-                    &run_config.paths.subagents,
-                );
                 let disabled_tools = self
                     .disabled_tools
                     .lock()
@@ -116,15 +121,26 @@ impl MissionControlApp {
                             .map(|tool| tool.canonical_name().to_string())
                             .collect()
                     });
-                let subagents_section = if disabled_tools
-                    .contains(crate::tools::contract::tool_name::PARALLEL_SUBAGENTS)
-                {
-                    Ok(None)
-                } else {
-                    crate::subagents::profiles::render_subagent_profiles_prompt(
-                        Some(&run_config.paths.prompts),
-                        &discovery,
-                    )
+                let disabled_subagent_profiles = self
+                    .disabled_subagent_profiles
+                    .lock()
+                    .map(|disabled| disabled.clone());
+                let subagents_section = match disabled_subagent_profiles {
+                    Ok(disabled_subagent_profiles) => {
+                        let discovery = crate::subagents::profiles::filter_enabled_profiles(
+                            &self.subagent_profile_discovery,
+                            &disabled_subagent_profiles,
+                        );
+                        if disabled_tools.contains(crate::tools::contract::tool_name::SUBAGENTS) {
+                            Ok(None)
+                        } else {
+                            crate::subagents::profiles::render_subagent_profiles_prompt(
+                                Some(&run_config.paths.prompts),
+                                &discovery,
+                            )
+                        }
+                    }
+                    Err(_) => Err(anyhow::anyhow!("disabled subagent profiles lock poisoned")),
                 };
                 let agent = subagents_section.and_then(|subagents_section| {
                     crate::agent::AgentSession::new_with_prompt_dir_and_subagents_and_disabled(
@@ -292,6 +308,8 @@ impl MissionControlApp {
         let skills = self.skills.clone();
         let selected_primary_agent = ui_state.selected_primary_agent_profile();
         let disabled_tools = Arc::clone(&self.disabled_tools);
+        let disabled_subagent_profiles = Arc::clone(&self.disabled_subagent_profiles);
+        let subagent_profile_discovery = self.subagent_profile_discovery.clone();
         let mcp = self.mcp.clone();
         if !is_bash_mode && !auth_state.is_ready() {
             let message = format!("provider not configured for '{}'", auth_state.provider());
@@ -359,6 +377,8 @@ impl MissionControlApp {
                         session_title_notifier: None,
                         invocation_mode: crate::output::InvocationMode::MissionControl,
                         disabled_tools: Some(Arc::clone(&disabled_tools)),
+                        disabled_subagent_profiles: Some(Arc::clone(&disabled_subagent_profiles)),
+                        subagent_profile_discovery: Some(subagent_profile_discovery.clone()),
                         mcp: mcp.clone(),
                     },
                 )
@@ -378,6 +398,8 @@ impl MissionControlApp {
                         session_title_notifier: Some(title_notifier),
                         invocation_mode: crate::output::InvocationMode::MissionControl,
                         disabled_tools: Some(Arc::clone(&disabled_tools)),
+                        disabled_subagent_profiles: Some(Arc::clone(&disabled_subagent_profiles)),
+                        subagent_profile_discovery: Some(subagent_profile_discovery.clone()),
                         mcp: mcp.clone(),
                     },
                     thread_steering,

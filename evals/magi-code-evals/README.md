@@ -8,7 +8,7 @@ Sends magi-code's **eval prompt fixture + provider-specific tool schemas + an in
 
 The fixture comes from `magi-code --dump-prompt --provider <target>`. Dump mode intentionally strips eval-irrelevant runtime context before the fixture is sent to providers:
 
-- `<Parallel-Subagent-Identities>`
+- `<Subagent-Identities>`
 - `<Available-Skills>`
 - `<Additional-Context-Files>` (`AGENTS.md` / configured instruction files)
 
@@ -49,7 +49,7 @@ EVALFORGE_API_KEY=sk-eval-... cargo run --manifest-path evals/magi-code-evals/Ca
   --upload-project-id 00000000-0000-0000-0000-000000000000
 ```
 
-If key lives in local `.env`, source it before running without printing values: `set -a; source ~/.mc/.env; set +a`.
+If key lives in local `.env`, source it before running without printing values: `set -a; source ~/.magi-code/.env; set +a`.
 
 **Exit codes:** `0` = all cases passed, `1` = at least one failed, `2` = setup/config error.
 
@@ -104,8 +104,8 @@ Models with missing credentials are skipped and noted in the report.
 | Provider | Endpoint | Credentials |
 | --- | --- | --- |
 | `anthropic` | Anthropic Messages SSE | `ANTHROPIC_API_KEY` |
-| `claude-code` | Anthropic Messages SSE + Claude Code OAuth headers | `CLAUDE_CODE_ACCESS_TOKEN` / `MC_CLAUDE_CODE_ACCESS_TOKEN`, or `~/.mc/auth.json` |
-| `openai-codex` | ChatGPT Codex Responses SSE | `OPENAI_CODEX_ACCESS_TOKEN` / `MC_OPENAI_CODEX_ACCESS_TOKEN` + account id, or `~/.mc/auth.json` |
+| `claude-code` | Anthropic Messages SSE + Claude Code OAuth headers | `CLAUDE_CODE_ACCESS_TOKEN` / `MC_CLAUDE_CODE_ACCESS_TOKEN`, or `~/.magi-code/auth.json` |
+| `openai-codex` | ChatGPT Codex Responses SSE | `OPENAI_CODEX_ACCESS_TOKEN` / `MC_OPENAI_CODEX_ACCESS_TOKEN` + account id, or `~/.magi-code/auth.json` |
 | `openai-compatible` | Chat Completions SSE | `OPENAI_API_KEY` / `MC_API_KEY`; optional `OPENAI_BASE_URL` / `MC_OPENAI_BASE_URL` |
 
 Set credentials via environment variables. Never commit them. EvalForge upload uses `EVALFORGE_API_KEY` plus `--upload-project-id`; upload failures warn on stderr and do not replace local report output.
@@ -159,7 +159,7 @@ cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
 - **Use realistic phrasing** models will encounter in production.
 - **2-6 cases per tool** covering: basic tool selection, required args, optional args, edge cases.
 - **Do not assert exact strings when reasonable models rephrase.** Search `query` values and Markdown `content` often vary harmlessly; prefer checking tool selection plus stable scalar args such as `maxTokens`, `numResults`, `recencyFilter`, `domainFilter`, `path`, or `timeout`.
-- **Avoid exact array expectations unless order/content must be exact.** eval-core treats arrays as exact values. This is useful for strict paths arrays, but too brittle for `parallel_subagents.tasks` because models often add optional `agent`, `context`, `cwd`, or `identity` fields.
+- **Avoid exact array expectations unless order/content must be exact.** eval-core treats arrays as exact values. This is useful for strict paths arrays, but too brittle for `subagents.tasks` because models often add optional `agent`, `context`, `cwd`, or `identity` fields.
 
 ## Modify an existing eval
 
@@ -197,7 +197,7 @@ Cases live in `evals/magi-code-evals/cases/<tool>/basic.ron`. Each entry in the 
 **Loosen a strict case** (model fails for reasonable behavior):
 - Use `CalledTool` instead of `CalledToolWith` (name match only, no arg checking)
 - Remove volatile string fields (`query`, generated Markdown `content`) from `CalledToolWith`
-- Avoid arrays whose elements can contain valid extra fields (`parallel_subagents.tasks`)
+- Avoid arrays whose elements can contain valid extra fields (`subagents.tasks`)
 - Remove `ToolCallCount` constraint when common safe behavior may require a prep call
 
 **Test prompt ambiguity** (deliberately don't name the tool):
@@ -247,7 +247,7 @@ Practical implications:
 
 - Use `CalledToolWith(..., args: {"maxTokens": 10000})` to test an optional scalar while allowing query wording variance.
 - Use `CalledToolWith(..., args: {"path": "docs/checklist.md"})` for `write` when a trailing newline in `content` is acceptable.
-- Avoid `CalledToolWith(..., args: {"tasks": [...]})` for `parallel_subagents` unless the exact array and every task object must match. Prefer `CalledTool` + `ToolCallCount`, and scalar checks such as `{"concurrency": 2}`.
+- Avoid `CalledToolWith(..., args: {"tasks": [...]})` for `subagents` unless the exact array and every task object must match. Prefer `CalledTool` + `ToolCallCount`, and scalar checks such as `{"concurrency": 2}`.
 
 ### Text expectations
 
@@ -371,7 +371,7 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
 | `skill` | 3 | Tool selection, `name`, `reference` |
 | `web_search` | 6 | Tool selection, `queries[]`, `numResults`, `recencyFilter`, `domainFilter`; exact `query` strings are intentionally not scored |
 | `code_search` | 4 | Tool selection and `maxTokens`; exact `query` strings are intentionally not scored |
-| `parallel_subagents` | 4 | Tool selection, call count, `concurrency`; exact `tasks[]` arrays are intentionally not scored because valid task objects often include extra fields |
+| `subagents` | 4 | Tool selection, call count, `concurrency`; exact `tasks[]` arrays are intentionally not scored because valid task objects often include extra fields |
 | `view_image` | 3 | Tool selection, `path` (absolute), `prompt` |
 | `web_fetch` | 3 | Tool selection and `maxTokens`; exact `url` strings are intentionally not scored |
 | `ast_grep` | 4 | Tool selection, `pattern`, `language`, `path`/`limit`, `rewrite` preview |

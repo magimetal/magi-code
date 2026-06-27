@@ -101,6 +101,8 @@ impl InteractivePromptContext<'_> {
                     session_title_notifier: None,
                     invocation_mode: crate::output::InvocationMode::Shell,
                     disabled_tools: None,
+                    disabled_subagent_profiles: None,
+                    subagent_profile_discovery: None,
                     mcp: None,
                 },
             )
@@ -132,6 +134,8 @@ impl InteractivePromptContext<'_> {
                     session_title_notifier: None,
                     invocation_mode: crate::output::InvocationMode::Shell,
                     disabled_tools: None,
+                    disabled_subagent_profiles: None,
+                    subagent_profile_discovery: None,
                     mcp: None,
                 },
             )

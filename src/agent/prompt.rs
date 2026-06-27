@@ -537,7 +537,7 @@ mod tests {
         let instructions = vec![
             InstructionFile {
                 kind: InstructionSourceKind::User,
-                path: PathBuf::from("/home/user/.mc/AGENTS.md"),
+                path: PathBuf::from("/home/user/.magi-code/AGENTS.md"),
                 content: "user rules".to_string(),
             },
             InstructionFile {
@@ -600,7 +600,7 @@ mod tests {
         let instructions = vec![
             InstructionFile {
                 kind: InstructionSourceKind::User,
-                path: PathBuf::from("/home/user/.mc/AGENTS.md"),
+                path: PathBuf::from("/home/user/.magi-code/AGENTS.md"),
                 content: "user rules".to_string(),
             },
             InstructionFile {
@@ -621,7 +621,9 @@ mod tests {
             "{prompt}"
         );
         assert!(
-            prompt.contains("  <Context File=/home/user/.mc/AGENTS.md>\nuser rules\n  </Context>"),
+            prompt.contains(
+                "  <Context File=/home/user/.magi-code/AGENTS.md>\nuser rules\n  </Context>"
+            ),
             "{prompt}"
         );
         assert!(
@@ -788,14 +790,11 @@ mod tests {
 
     #[test]
     fn tools_list_omits_disabled_builtin_tools() {
-        let disabled = HashSet::from(["bash".to_string(), "parallel_subagents".to_string()]);
+        let disabled = HashSet::from(["bash".to_string(), "subagents".to_string()]);
         let tools = render_tools_list(&disabled);
 
         assert!(!tools.contains("**Tool Name**: `bash`"), "{tools}");
-        assert!(
-            !tools.contains("**Tool Name**: `parallel_subagents`"),
-            "{tools}"
-        );
+        assert!(!tools.contains("**Tool Name**: `subagents`"), "{tools}");
         assert!(tools.contains("**Tool Name**: `read`"), "{tools}");
     }
 

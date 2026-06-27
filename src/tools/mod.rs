@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub(crate) use crate::config::{
-    BashToolSettings, EditToolSettings, FindToolSettings, GrepToolSettings,
-    ParallelSubagentsToolSettings, ReadToolSettings, WriteToolSettings,
+    BashToolSettings, EditToolSettings, FindToolSettings, GrepToolSettings, ReadToolSettings,
+    SubagentsToolSettings, WriteToolSettings,
 };
 pub(crate) use crate::config::{ToolOutputCompressionSettings, ToolSettings};
 
@@ -30,7 +30,7 @@ pub use capability::ToolCapability;
 #[cfg(test)]
 pub(crate) use capability::mvp_tool_definitions_json;
 #[cfg(test)]
-pub(crate) use capability::mvp_tool_definitions_json_with_parallel_subagents;
+pub(crate) use capability::mvp_tool_definitions_json_with_subagents;
 pub(crate) use capability::tool_definitions_json_with_dynamic;
 pub use result::{ToolResult, ToolResultDisplay};
 pub use runtime::ToolRuntime;

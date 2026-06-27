@@ -438,8 +438,8 @@ pub struct ToolSettings {
     pub ast_grep: AstGrepToolSettings,
     #[serde(default)]
     pub bash: BashToolSettings,
-    #[serde(default)]
-    pub parallel_subagents: ParallelSubagentsToolSettings,
+    #[serde(default, alias = "parallel_subagents")]
+    pub subagents: SubagentsToolSettings,
     #[serde(default)]
     pub output_compression: ToolOutputCompressionSettings,
 }
@@ -480,14 +480,14 @@ absolute_path_tool_settings!(
 );
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct ParallelSubagentsToolSettings {
+pub struct SubagentsToolSettings {
     #[serde(default = "default_true")]
     pub absolute_paths: bool,
     #[serde(default = "default_subagent_max_depth")]
     pub max_depth: usize,
 }
 
-impl Default for ParallelSubagentsToolSettings {
+impl Default for SubagentsToolSettings {
     fn default() -> Self {
         Self {
             absolute_paths: true,
@@ -582,7 +582,7 @@ pub fn validate_view_image_max_image_bytes(value: u64) -> anyhow::Result<u64> {
     Ok(value)
 }
 
-pub(crate) fn clamp_parallel_subagent_max_depth(max_depth: usize) -> usize {
+pub(crate) fn clamp_subagent_max_depth(max_depth: usize) -> usize {
     max_depth.clamp(1, MAX_SUBAGENT_MAX_DEPTH)
 }
 
@@ -1611,20 +1611,24 @@ mod tests {
     }
 
     #[test]
-    fn tool_settings_accept_canonical_and_legacy_search_tool_keys() {
+    fn tool_settings_accept_canonical_and_legacy_tool_keys() {
         let canonical: Settings = serde_json::from_str(
-            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false}}}"#,
+            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
         )
         .unwrap();
         assert!(!canonical.tools.grep.absolute_paths);
         assert!(!canonical.tools.find.absolute_paths);
+        assert!(!canonical.tools.subagents.absolute_paths);
+        assert_eq!(canonical.tools.subagents.max_depth, 2);
 
         let legacy: Settings = serde_json::from_str(
-            r#"{"tools":{"ffgrep":{"absolute_paths":false},"fffind":{"absolute_paths":false}}}"#,
+            r#"{"tools":{"ffgrep":{"absolute_paths":false},"fffind":{"absolute_paths":false},"parallel_subagents":{"absolute_paths":false,"max_depth":3}}}"#,
         )
         .unwrap();
         assert!(!legacy.tools.grep.absolute_paths);
         assert!(!legacy.tools.find.absolute_paths);
+        assert!(!legacy.tools.subagents.absolute_paths);
+        assert_eq!(legacy.tools.subagents.max_depth, 3);
     }
 
     #[test]

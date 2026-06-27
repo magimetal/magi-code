@@ -10,7 +10,7 @@ use super::{
         SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, SUBAGENT_RESULT_ERROR_CHAR_LIMIT,
         SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT, SUBAGENT_TRUNCATION_MARKER,
         changed_files_from_tool_results, child_agent_for_task, failed_result, subagent_prompt,
-        truncate_parallel_subagents_output, truncate_string_field,
+        truncate_string_field, truncate_subagents_output,
     },
 };
 use crate::{
@@ -536,10 +536,10 @@ fn profile(id: &str, prompt: &str) -> profiles::SubagentProfile {
 }
 
 #[test]
-fn run_parallel_subagents_caps_large_child_output_in_result() {
+fn run_subagents_caps_large_child_output_in_result() {
     let temp = tempfile::TempDir::new().unwrap();
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "large child output".into(),
@@ -808,14 +808,14 @@ impl Provider for NestedSubagentsProvider {
     ) -> anyhow::Result<()> {
         let has_tool_result = !request.tool_results().is_empty();
         self.requests.lock().unwrap().push(request.clone());
-        if self.respect_schema_hiding && !request.parallel_subagents_tool_enabled() {
+        if self.respect_schema_hiding && !request.subagents_tool_enabled() {
             on_event(ProviderEvent::TextDelta("schema hidden".to_string()))?;
         } else if has_tool_result {
             on_event(ProviderEvent::TextDelta("nested complete".to_string()))?;
         } else {
             on_event(ProviderEvent::ToolCall(ToolCall {
                 id: "nested_1".to_string(),
-                name: "parallel_subagents".to_string(),
+                name: "subagents".to_string(),
                 arguments: json!({"tasks":[{"intent":"nested"}],"concurrency":1}),
             }))?;
         }
@@ -825,7 +825,7 @@ impl Provider for NestedSubagentsProvider {
 }
 
 #[test]
-fn parallel_subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result() {
+fn subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(StallingAfterToolResultProvider::new());
     let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -834,8 +834,8 @@ fn parallel_subagents_stalled_child_returns_failed_result_and_preserves_child_to
     cfg.sessions_root = Some(temp.path().join("sessions"));
     cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
 
-    let output = run_parallel_subagents_with_wait(
-        ParallelSubagentsArgs {
+    let output = run_subagents_with_wait(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![
                 SubagentTask {
@@ -962,8 +962,8 @@ fn inherited_subagent_hook_payload_uses_child_metadata() {
         .unwrap(),
     );
 
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "write from child".into(),
@@ -1009,8 +1009,8 @@ fn inherited_subagent_hook_payload_uses_child_metadata() {
 fn scheduler_preserves_order_and_isolates_failures() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("fail"));
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(2),
             tasks: vec![
                 SubagentTask {
@@ -1051,7 +1051,7 @@ fn scheduler_preserves_order_and_isolates_failures() {
 }
 
 #[test]
-fn parallel_subagents_summary_omits_total_tokens_when_any_result_usage_unknown() {
+fn subagents_summary_omits_total_tokens_when_any_result_usage_unknown() {
     let output = output_from_results(vec![
         completed_result("g1", Some(100)),
         completed_result("g2", None),
@@ -1065,7 +1065,7 @@ fn parallel_subagents_summary_omits_total_tokens_when_any_result_usage_unknown()
 }
 
 #[test]
-fn parallel_subagents_summary_sums_total_tokens_when_all_results_known() {
+fn subagents_summary_sums_total_tokens_when_all_results_known() {
     let output = output_from_results(vec![
         completed_result("g1", Some(100)),
         completed_result("g2", Some(23)),
@@ -1077,11 +1077,11 @@ fn parallel_subagents_summary_sums_total_tokens_when_all_results_known() {
 }
 
 #[test]
-fn parallel_subagents_output_includes_total_tokens_when_provider_reports_usage() {
+fn subagents_output_includes_total_tokens_when_provider_reports_usage() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(TokenUsageProvider);
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(2),
             tasks: vec![
                 SubagentTask {
@@ -1118,8 +1118,8 @@ fn parent_cancellation_reaches_child_agent_run() {
     let mut cfg = config(provider.clone(), temp.path());
     cfg.cancellation = AgentCancellation::new(cancel);
 
-    let error = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let error = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "cancel child".into(),
@@ -1150,8 +1150,8 @@ fn parent_cancellation_drains_worker_before_returning() {
     let returned_in_thread = Arc::clone(&returned);
 
     let handle = thread::spawn(move || {
-        let error = run_parallel_subagents(
-            ParallelSubagentsArgs {
+        let error = run_subagents(
+            SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
                     intent: "wait for cancellation".into(),
@@ -1289,8 +1289,8 @@ fn scheduler_missing_result_guard_returns_error() {
 fn validates_min_one_and_max_ten_tasks() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("never"));
-    let empty_err = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let empty_err = run_subagents(
+        SubagentsArgs {
             concurrency: None,
             tasks: vec![],
         },
@@ -1300,8 +1300,8 @@ fn validates_min_one_and_max_ten_tasks() {
     .to_string();
     assert!(empty_err.contains("at least one task"));
 
-    let err = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let err = run_subagents(
+        SubagentsArgs {
             concurrency: None,
             tasks: (0..11)
                 .map(|i| SubagentTask {
@@ -1366,8 +1366,8 @@ fn child_prompt_reuses_parent_agents_filtered_skills_and_tools() {
         activity_sender: None,
         inherited_hooks: None,
     };
-    run_parallel_subagents(
-        ParallelSubagentsArgs {
+    run_subagents(
+        SubagentsArgs {
             concurrency: None,
             tasks: vec![SubagentTask {
                 intent: "inspect".into(),
@@ -1388,11 +1388,7 @@ fn child_prompt_reuses_parent_agents_filtered_skills_and_tools() {
     );
     assert!(requests[0].messages()[0].content.contains("test-skill"));
     assert!(!requests[0].messages()[0].content.contains("disabled-skill"));
-    assert!(
-        requests[0].messages()[0]
-            .content
-            .contains("parallel_subagents")
-    );
+    assert!(requests[0].messages()[0].content.contains("subagents"));
     assert!(
         requests[0].messages()[1]
             .content
@@ -1401,7 +1397,7 @@ fn child_prompt_reuses_parent_agents_filtered_skills_and_tools() {
 }
 
 #[test]
-fn subagent_with_parallel_tool_receives_available_identity_list() {
+fn subagent_with_subagents_tool_receives_available_identity_list() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("never"));
     let mut cfg = config(provider.clone(), temp.path());
@@ -1413,8 +1409,8 @@ fn subagent_with_parallel_tool_receives_available_identity_list() {
         "<Subagent-Identities>\n- `frontend-dev` — UI work\n</Subagent-Identities>".to_string(),
     );
 
-    run_parallel_subagents(
-        ParallelSubagentsArgs {
+    run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "inspect available identities".into(),
@@ -1439,16 +1435,16 @@ fn subagent_with_parallel_tool_receives_available_identity_list() {
 }
 
 #[test]
-fn subagent_at_parallel_tool_depth_limit_does_not_receive_identity_list() {
+fn subagent_at_subagents_tool_depth_limit_does_not_receive_identity_list() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("never"));
     let mut cfg = config(provider.clone(), temp.path());
     cfg.parent_tools = ToolRuntime::new_with_settings(
         temp.path(),
         crate::tools::ToolSettings {
-            parallel_subagents: crate::tools::ParallelSubagentsToolSettings {
+            subagents: crate::tools::SubagentsToolSettings {
                 max_depth: 2,
-                ..crate::tools::ParallelSubagentsToolSettings::default()
+                ..crate::tools::SubagentsToolSettings::default()
             },
             ..crate::tools::ToolSettings::default()
         },
@@ -1463,8 +1459,8 @@ fn subagent_at_parallel_tool_depth_limit_does_not_receive_identity_list() {
         "<Subagent-Identities>\n- `frontend-dev` — UI work\n</Subagent-Identities>".to_string(),
     );
 
-    run_parallel_subagents(
-        ParallelSubagentsArgs {
+    run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "at max depth".into(),
@@ -1481,7 +1477,7 @@ fn subagent_at_parallel_tool_depth_limit_does_not_receive_identity_list() {
     let requests = provider.requests.lock().unwrap();
     let system = &requests[0].messages()[0].content;
     assert!(!system.contains("<Subagent-Identities>"), "{system}");
-    assert!(!requests[0].parallel_subagents_tool_enabled());
+    assert!(!requests[0].subagents_tool_enabled());
 }
 
 #[test]
@@ -1497,8 +1493,8 @@ fn selected_identity_receives_profile_prompt_and_available_identity_list() {
         "<Subagent-Identities>\n- `frontend-dev` — UI work\n</Subagent-Identities>".to_string(),
     );
 
-    run_parallel_subagents(
-        ParallelSubagentsArgs {
+    run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "inspect ui".into(),
@@ -1532,8 +1528,8 @@ fn selected_identity_appends_profile_prompt_to_child_system_only() {
         profile("frontend-dev", "PROFILE BODY ONLY FOR FRONTEND"),
     );
 
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "inspect ui".into(),
@@ -1607,8 +1603,8 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
     frontend.reasoning = Some(crate::thinking::ThinkingLevel::High);
     cfg.profiles.insert("frontend-dev".to_string(), frontend);
 
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "inspect ui".into(),
@@ -1668,8 +1664,8 @@ fn selected_primary_agent_is_excluded_from_subagent_identity_child_prompt() {
         profile("frontend-dev", "SUBAGENT IDENTITY BODY"),
     );
 
-    run_parallel_subagents(
-        ParallelSubagentsArgs {
+    run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "inspect ui".into(),
@@ -1705,8 +1701,8 @@ fn no_identity_preserves_base_child_prompt_without_profiles_or_discovery_metadat
         profile("frontend-dev", "PROFILE BODY MUST NOT LEAK"),
     );
 
-    run_parallel_subagents(
-        ParallelSubagentsArgs {
+    run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "generic".into(),
@@ -1731,8 +1727,8 @@ fn no_identity_preserves_base_child_prompt_without_profiles_or_discovery_metadat
 fn unknown_identity_fails_without_provider_call() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("never"));
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "generic".into(),
@@ -1767,8 +1763,8 @@ fn failed_subagent_emits_one_failed_task_finish() {
     let mut cfg = config(provider.clone(), temp.path());
     cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
 
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "generic".into(),
@@ -1866,7 +1862,7 @@ fn parent_identity_metadata_can_be_appended_without_exposing_bodies_or_mutating_
 fn dispatch_returns_structured_json() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("never"));
-    let result = dispatch_parallel_subagents(
+    let result = dispatch_subagents(
         json!({"tasks":[{"intent":"one","identity":"frontend-dev"}],"concurrency":1}),
         {
             let mut cfg = config(provider, temp.path());
@@ -1884,8 +1880,8 @@ fn dispatch_returns_structured_json() {
 
 #[test]
 fn dispatch_truncates_large_result_fields_without_changing_json_schema() {
-    let mut output = ParallelSubagentsOutput {
-        summary: ParallelSubagentsSummary {
+    let mut output = SubagentsOutput {
+        summary: SubagentsSummary {
             total: 2,
             completed: 1,
             failed: 1,
@@ -1925,7 +1921,7 @@ fn dispatch_truncates_large_result_fields_without_changing_json_schema() {
         ],
     };
 
-    truncate_parallel_subagents_output(&mut output);
+    truncate_subagents_output(&mut output);
     let json = serde_json::to_string_pretty(&output).unwrap();
     let value: Value = serde_json::from_str(&json).unwrap();
 
@@ -1964,13 +1960,13 @@ fn dispatch_truncates_large_result_fields_without_changing_json_schema() {
 
 #[cfg(unix)]
 #[test]
-fn parallel_subagents_output_serializes_non_utf8_paths_lossily() {
+fn subagents_output_serializes_non_utf8_paths_lossily() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
     let non_utf8 = PathBuf::from(OsString::from_vec(b"bad-\xFF-path".to_vec()));
-    let output = ParallelSubagentsOutput {
-        summary: ParallelSubagentsSummary {
+    let output = SubagentsOutput {
+        summary: SubagentsSummary {
             total: 1,
             completed: 1,
             failed: 0,
@@ -1993,8 +1989,7 @@ fn parallel_subagents_output_serializes_non_utf8_paths_lossily() {
         }],
     };
 
-    let json =
-        serde_json::to_string_pretty(&SerializableParallelSubagentsOutput::from(&output)).unwrap();
+    let json = serde_json::to_string_pretty(&SerializableSubagentsOutput::from(&output)).unwrap();
     let value: Value = serde_json::from_str(&json).unwrap();
 
     assert_ne!(json, "{}");
@@ -2025,7 +2020,7 @@ fn resolve_child_cwd_allows_absolute_by_default_and_false_rejects_outside() {
     let absolute_err = resolve_child_cwd(parent.path(), Some(outside.path()), false)
         .unwrap_err()
         .to_string();
-    assert!(absolute_err.contains("tools.parallel_subagents.absolute_paths"));
+    assert!(absolute_err.contains("tools.subagents.absolute_paths"));
 
     let relative_err = resolve_child_cwd(parent.path(), Some(Path::new("..")), true)
         .unwrap_err()
@@ -2040,8 +2035,8 @@ fn subagent_result_references_child_session_artifact() {
     let mut cfg = config(provider, temp.path());
     cfg.sessions_root = Some(temp.path().join("sessions"));
 
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: None,
             tasks: vec![SubagentTask {
                 intent: "artifact".into(),
@@ -2071,8 +2066,8 @@ fn subagent_result_references_child_session_artifact() {
 fn subagent_result_includes_changed_files_from_child_write() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(WritingProvider::new());
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: None,
             tasks: vec![SubagentTask {
                 intent: "write child file".into(),
@@ -2128,8 +2123,8 @@ fn inherited_hooks_run_child_write_with_child_cwd_and_session_only() {
     cfg.sessions_root = Some(temp.path().join("sessions"));
     cfg.inherited_hooks = Some(runtime);
 
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "write child file".into(),
@@ -2183,8 +2178,8 @@ fn absent_inherited_hooks_leave_child_session_without_hook_records() {
     cfg.sessions_root = Some(temp.path().join("sessions"));
     cfg.inherited_hooks = None;
 
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "write child file".into(),
@@ -2239,8 +2234,8 @@ fn inherited_hook_failure_policies_preserve_local_records_and_parent_safety() {
         cfg.sessions_root = Some(temp.path().join("sessions"));
         cfg.inherited_hooks = Some(runtime);
 
-        let output = run_parallel_subagents(
-            ParallelSubagentsArgs {
+        let output = run_subagents(
+            SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
                     intent: format!("policy {}", policy.as_str()),
@@ -2336,8 +2331,8 @@ fn inherited_hook_activity_is_local_only_and_respects_visibility_setting() {
         cfg.inherited_hooks = Some(runtime);
         cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
 
-        let output = run_parallel_subagents(
-            ParallelSubagentsArgs {
+        let output = run_subagents(
+            SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
                     intent: "visible hook activity".into(),
@@ -2414,8 +2409,8 @@ fn subagent_task_activity_metadata_includes_identity_and_agent_when_present() {
     );
     cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
 
-    run_parallel_subagents(
-        ParallelSubagentsArgs {
+    run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "one".into(),
@@ -2462,8 +2457,8 @@ fn child_tasks_attach_directly_to_parent_activity_without_synthetic_batch() {
     cfg.parent_activity_id = Some(ActivityId::new("tool-parent"));
     cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
 
-    run_parallel_subagents(
-        ParallelSubagentsArgs {
+    run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "one".into(),
@@ -2494,8 +2489,8 @@ fn child_tasks_attach_directly_to_parent_activity_without_synthetic_batch() {
 fn rejects_empty_task_intent() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("never"));
-    let err = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let err = run_subagents(
+        SubagentsArgs {
             concurrency: None,
             tasks: vec![SubagentTask {
                 intent: "   ".into(),
@@ -2517,8 +2512,8 @@ fn rejects_out_of_range_concurrency() {
     for concurrency in [0, 5] {
         let temp = tempfile::TempDir::new().unwrap();
         let provider = Arc::new(CountingProvider::new("never"));
-        let err = run_parallel_subagents(
-            ParallelSubagentsArgs {
+        let err = run_subagents(
+            SubagentsArgs {
                 concurrency: Some(concurrency),
                 tasks: vec![SubagentTask {
                     intent: "one".into(),
@@ -2545,8 +2540,8 @@ fn child_session_creation_failure_is_reported() {
     std::fs::write(&file_root, "file").unwrap();
     cfg.sessions_root = Some(file_root);
 
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "artifact".into(),
@@ -2612,23 +2607,23 @@ fn changed_files_reports_successful_write_and_edit_only_sorted_unique() {
 }
 
 #[test]
-fn nested_parallel_subagents_tool_call_is_rejected() {
+fn nested_subagents_tool_call_is_rejected() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(NestedSubagentsProvider::ignoring_schema_hiding());
     let mut cfg = config(provider.clone(), temp.path());
     cfg.parent_tools = ToolRuntime::new_with_settings(
         temp.path(),
         crate::tools::ToolSettings {
-            parallel_subagents: crate::tools::ParallelSubagentsToolSettings {
+            subagents: crate::tools::SubagentsToolSettings {
                 max_depth: 1,
-                ..crate::tools::ParallelSubagentsToolSettings::default()
+                ..crate::tools::SubagentsToolSettings::default()
             },
             ..crate::tools::ToolSettings::default()
         },
     )
     .unwrap();
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "launch nested".into(),
@@ -2659,8 +2654,8 @@ fn nested_parallel_subagents_tool_call_is_rejected() {
 fn default_max_depth_allows_one_nested_batch_and_hides_schema_at_limit() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(NestedSubagentsProvider::new());
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "launch nested".into(),
@@ -2677,16 +2672,14 @@ fn default_max_depth_allows_one_nested_batch_and_hides_schema_at_limit() {
     assert_eq!(output.summary.completed, 1);
     let requests = provider.requests.lock().unwrap();
     assert!(
-        requests
-            .iter()
-            .any(ProviderRequest::parallel_subagents_tool_enabled),
-        "child request before max depth should expose parallel_subagents"
+        requests.iter().any(ProviderRequest::subagents_tool_enabled),
+        "child request before max depth should expose subagents"
     );
     assert!(
         requests
             .iter()
-            .any(|request| !request.parallel_subagents_tool_enabled()),
-        "grandchild request at max depth should hide parallel_subagents"
+            .any(|request| !request.subagents_tool_enabled()),
+        "grandchild request at max depth should hide subagents"
     );
     let all_tool_results = requests
         .iter()
@@ -2698,7 +2691,7 @@ fn default_max_depth_allows_one_nested_batch_and_hides_schema_at_limit() {
 }
 
 #[test]
-fn nested_child_at_parallel_tool_depth_limit_does_not_inherit_identity_list() {
+fn nested_child_at_subagents_tool_depth_limit_does_not_inherit_identity_list() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(NestedSubagentsProvider::new());
     let mut cfg = config(provider.clone(), temp.path());
@@ -2706,8 +2699,8 @@ fn nested_child_at_parallel_tool_depth_limit_does_not_inherit_identity_list() {
         "<Subagent-Identities>\n- `frontend-dev` — UI work\n</Subagent-Identities>".to_string(),
     );
 
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "launch nested".into(),
@@ -2725,7 +2718,7 @@ fn nested_child_at_parallel_tool_depth_limit_does_not_inherit_identity_list() {
     let requests = provider.requests.lock().unwrap();
     let enabled_systems = requests
         .iter()
-        .filter(|request| request.parallel_subagents_tool_enabled())
+        .filter(|request| request.subagents_tool_enabled())
         .map(|request| request.messages()[0].content.clone())
         .collect::<Vec<_>>();
     assert!(!enabled_systems.is_empty());
@@ -2737,7 +2730,7 @@ fn nested_child_at_parallel_tool_depth_limit_does_not_inherit_identity_list() {
     );
     let disabled_systems = requests
         .iter()
-        .filter(|request| !request.parallel_subagents_tool_enabled())
+        .filter(|request| !request.subagents_tool_enabled())
         .map(|request| request.messages()[0].content.clone())
         .collect::<Vec<_>>();
     assert!(!disabled_systems.is_empty());
@@ -2754,8 +2747,8 @@ fn child_cwd_write_stays_inside_requested_child_directory() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::create_dir(temp.path().join("child-dir")).unwrap();
     let provider = Arc::new(WritingProvider::new());
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(1),
             tasks: vec![SubagentTask {
                 intent: "write child file".into(),
@@ -2819,8 +2812,8 @@ fn multiple_child_sessions_are_unique() {
     let provider = Arc::new(CountingProvider::new("never"));
     let mut cfg = config(provider, temp.path());
     cfg.sessions_root = Some(temp.path().join("sessions"));
-    let output = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    let output = run_subagents(
+        SubagentsArgs {
             concurrency: Some(2),
             tasks: vec![
                 SubagentTask {
@@ -2861,9 +2854,9 @@ fn nesting_cap_rejects_recursive_batches() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(CountingProvider::new("never"));
     let mut cfg = config(provider, temp.path());
-    cfg.depth = cfg.parent_tools.parallel_subagents_max_depth();
-    let err = run_parallel_subagents(
-        ParallelSubagentsArgs {
+    cfg.depth = cfg.parent_tools.subagents_max_depth();
+    let err = run_subagents(
+        SubagentsArgs {
             concurrency: None,
             tasks: vec![SubagentTask {
                 intent: "one".into(),

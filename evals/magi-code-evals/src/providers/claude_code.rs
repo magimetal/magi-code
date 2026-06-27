@@ -19,7 +19,6 @@ pub(crate) const CLAUDE_CODE_SYSTEM_PREFIX: &str =
     "You are Claude Code, Anthropic's official CLI for Claude.";
 const DEFAULT_MAX_TOKENS: u32 = 4096;
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
-const SYNTHETIC_TOOL_RESULT: &str = "[eval harness: simulated read result]";
 
 #[derive(Clone, Debug)]
 pub struct ClaudeCodeConfig {
@@ -262,11 +261,11 @@ impl ClaudeCodeProvider {
         let tool_results = prior_tool_calls
             .iter()
             .enumerate()
-            .map(|(index, _)| {
+            .map(|(index, call)| {
                 json!({
                     "type": "tool_result",
                     "tool_use_id": format!("toolu_{index}"),
-                    "content": SYNTHETIC_TOOL_RESULT
+                    "content": crate::providers::synthetic::synthetic_result(call)
                 })
             })
             .collect::<Vec<_>>();
@@ -314,11 +313,11 @@ fn auth_file_path() -> Result<PathBuf> {
     }
     let home = env::var_os("HOME").ok_or_else(|| {
         EvalHarnessError::ProviderAuth(
-            "HOME is required to locate ~/.mc/auth.json; set MC_HOME or Claude Code env credentials"
+            "HOME is required to locate ~/.magi-code/auth.json; set MC_HOME or Claude Code env credentials"
                 .to_owned(),
         )
     })?;
-    Ok(PathBuf::from(home).join(".mc/auth.json"))
+    Ok(PathBuf::from(home).join(".magi-code/auth.json"))
 }
 
 fn bounded_text(text: &str, limit: usize) -> String {
@@ -354,10 +353,9 @@ mod tests {
         assert_eq!(body["messages"][1]["content"][0]["type"], "tool_use");
         assert_eq!(body["messages"][1]["content"][0]["name"], "read");
         assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "toolu_0");
-        assert_eq!(
-            body["messages"][2]["content"][0]["content"],
-            SYNTHETIC_TOOL_RESULT
-        );
+        assert!(body["messages"][2]["content"][0]["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("README.md")));
     }
 
     #[test]

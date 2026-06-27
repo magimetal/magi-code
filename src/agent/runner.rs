@@ -32,6 +32,9 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) session_title_notifier: Option<crate::sessions::titles::SessionTitleNotifier>,
     pub(crate) invocation_mode: InvocationMode,
     pub(crate) disabled_tools: Option<Arc<Mutex<HashSet<String>>>>,
+    pub(crate) disabled_subagent_profiles: Option<Arc<Mutex<HashSet<String>>>>,
+    pub(crate) subagent_profile_discovery:
+        Option<crate::subagents::profiles::SubagentProfileDiscovery>,
     pub(crate) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
 }
 
@@ -437,14 +440,34 @@ fn run_provider_once_streaming_inner(
         crate::thinking::resolve_thinking_level(&thinking_levels, config.thinking_level);
     let send_default_reasoning_summary = thinking_levels.len() > 1;
     let subagent_profile_discovery =
-        crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
+        options
+            .subagent_profile_discovery
+            .clone()
+            .unwrap_or_else(|| {
+                crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents)
+            });
+    let disabled_subagent_profiles = options
+        .disabled_subagent_profiles
+        .as_ref()
+        .map(|disabled| {
+            disabled
+                .lock()
+                .map(|disabled| disabled.clone())
+                .map_err(|_| anyhow::anyhow!("disabled subagent profiles lock poisoned"))
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let enabled_subagent_profile_discovery = crate::subagents::profiles::filter_enabled_profiles(
+        &subagent_profile_discovery,
+        &disabled_subagent_profiles,
+    );
     let subagent_profiles_prompt =
-        if disabled_tool_names.contains(crate::tools::contract::tool_name::PARALLEL_SUBAGENTS) {
+        if disabled_tool_names.contains(crate::tools::contract::tool_name::SUBAGENTS) {
             None
         } else {
             crate::subagents::profiles::render_subagent_profiles_prompt(
                 Some(&config.paths.prompts),
-                &subagent_profile_discovery,
+                &enabled_subagent_profile_discovery,
             )?
         };
     let agent_config = AgentSessionConfig::new(selection.provider.clone(), model.clone())
@@ -566,7 +589,7 @@ fn run_provider_once_streaming_inner(
         parent_tools: base_tools.clone(),
         parent_cwd: options.cwd.to_path_buf(),
         cancellation: cancellation.clone(),
-        profiles: subagent_profile_discovery.profiles,
+        profiles: enabled_subagent_profile_discovery.profiles,
         subagent_profiles_prompt: subagent_profiles_prompt.clone(),
         sessions_root: options
             .session
@@ -576,11 +599,11 @@ fn run_provider_once_streaming_inner(
         activity_sender: None,
         inherited_hooks,
     };
-    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+    let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
         config.parent_activity_id = context.parent_activity_id;
         config.activity_sender = context.activity_sender;
-        crate::subagents::dispatch_parallel_subagents(arguments, config)
+        crate::subagents::dispatch_subagents(arguments, config)
     });
     let request = crate::agent::AgentRunRequest {
         prompt: options.prompt,
