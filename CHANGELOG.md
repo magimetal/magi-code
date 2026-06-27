@@ -9,11 +9,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added multi-turn eval continuation: read-only first responses now trigger a second API call with synthetic tool results, enabling models that read before editing to proceed.
+- Added realistic synthetic tool results in eval continuation, using per-file mock content so read-before-edit models can proceed to mutation calls.
+- Added failure analysis documentation for eval matrix results.
 
 ### Changed
 
-- Relaxed `ast_grep` eval expectations by dropping exact pattern/rewrite string matching, accepting valid AST metavariable variants.
-- Simplified edit eval expectations by removing strict read-before-edit ordering requirements.
+- Refined tool prompt descriptions for `ast_grep`, `bash`, `browser`, `edit`, `find`, `parallel_subagents`, and system/tool prompt wrappers.
+- Relaxed eval expectations across `ast_grep`, `bash`, `browser`, `edit`, `find`, `view_image`, and `web_search` to accept valid model behavior variants.
+- Clarified the `web_search` eval instruction to avoid `code_search` ambiguity.
+- Added precision wording to the edit eval instruction for exact text matching.
 
 ### Fixed
 

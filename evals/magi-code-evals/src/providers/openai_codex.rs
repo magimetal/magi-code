@@ -15,7 +15,6 @@ use crate::providers::transcript::provider_transcript;
 const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
-const SYNTHETIC_TOOL_RESULT: &str = "[eval harness: simulated read result]";
 
 #[derive(Clone, Debug)]
 pub struct OpenAiCodexConfig {
@@ -264,7 +263,7 @@ impl OpenAiCodexProvider {
             input.push(json!({
                 "type": "function_call_output",
                 "call_id": call_id,
-                "output": SYNTHETIC_TOOL_RESULT
+                "output": crate::providers::synthetic::synthetic_result(call)
             }));
         }
 
@@ -662,7 +661,9 @@ mod tests {
         assert_eq!(body["input"][1]["arguments"], "{\"paths\":[\"README.md\"]}");
         assert_eq!(body["input"][2]["type"], "function_call_output");
         assert_eq!(body["input"][2]["call_id"], "call_0");
-        assert_eq!(body["input"][2]["output"], SYNTHETIC_TOOL_RESULT);
+        assert!(body["input"][2]["output"]
+            .as_str()
+            .is_some_and(|c| c.contains("README.md")));
     }
 
     #[test]

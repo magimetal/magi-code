@@ -13,7 +13,6 @@ use crate::providers::transcript::provider_transcript;
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
-const SYNTHETIC_TOOL_RESULT: &str = "[eval harness: simulated read result]";
 
 #[derive(Clone, Debug)]
 pub struct OpenAiCompatibleConfig {
@@ -200,11 +199,11 @@ impl OpenAiCompatibleProvider {
             json!({"role": "user", "content": instruction}),
             json!({"role": "assistant", "content": ".", "tool_calls": tool_calls}),
         ];
-        for index in 0..prior_tool_calls.len() {
+        for (index, call) in prior_tool_calls.iter().enumerate() {
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": format!("call_{index}"),
-                "content": SYNTHETIC_TOOL_RESULT
+                "content": crate::providers::synthetic::synthetic_result(call)
             }));
         }
 
@@ -418,7 +417,9 @@ mod tests {
         );
         assert_eq!(body["messages"][3]["role"], "tool");
         assert_eq!(body["messages"][3]["tool_call_id"], "call_0");
-        assert_eq!(body["messages"][3]["content"], SYNTHETIC_TOOL_RESULT);
+        assert!(body["messages"][3]["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("README.md")));
     }
 
     #[test]
