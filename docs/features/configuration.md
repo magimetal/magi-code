@@ -19,6 +19,7 @@ Important paths:
 | Path | Purpose |
 | --- | --- |
 | `~/.magi-code/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, MCP stdio/HTTP server, session-title, custom-provider, instruction discovery, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
+| `.magi-code/settings.json` | Cwd-local project settings. Same schema as global `settings.json`; overrides global settings for current cwd only. Hand-edit or commit per project. |
 | `~/.magi-code/state/settings.schema.json` | Generated JSON Schema for `settings.json`, produced from Rust settings structs during startup. Non-secret and safe to regenerate. |
 | `~/.magi-code/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.magi-code/AGENTS.md` | User-level instructions. |
@@ -35,8 +36,48 @@ Configuration precedence:
 
 1. CLI flags: `--provider`, `--model`, `--api-key`.
 2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `NO_COLOR`, `MC_API_KEY`.
-3. `~/.magi-code/settings.json` for non-secret settings and provider-keyed `~/.magi-code/auth.json` for credentials.
-4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, `no_color: false`, and `file_autocomplete_respects_gitignore: true`.
+3. Local `.magi-code/settings.json` in cwd for project-scoped non-secret overrides.
+4. Global `~/.magi-code/settings.json` for non-secret settings and provider-keyed `~/.magi-code/auth.json` for credentials.
+5. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, `no_color: false`, and `file_autocomplete_respects_gitignore: true`.
+
+Project-scoped settings:
+
+- Path: `<cwd>/.magi-code/settings.json`.
+- Schema: same as global `~/.magi-code/settings.json`.
+- Lookup: cwd only; no parent-directory traversal.
+- Creation: never auto-created. Missing local file preserves global-only behavior.
+- Writes: CLI/settings writes remain global-only; local file is hand-edited or committed per project.
+- Invalid JSON: startup fails and names the local file path.
+- Merge: defaults load first, then global, then local, then env/CLI. Objects deep-merge recursively; arrays replace entirely; scalars replace.
+- Maps: `mcp_servers` and `custom_providers` union by key; same key uses local value.
+
+Global plus local merge example:
+
+Global `~/.magi-code/settings.json`:
+
+```json
+{
+  "selected_model": { "provider": "openai-codex", "model": "gpt-5.5" },
+  "tools": { "bash": { "absolute_paths": true, "shell_expansion": true } },
+  "mcp_servers": { "global_docs": { "type": "stdio", "command": "docs-mcp" } },
+  "custom_providers": { "local-ai": { "label": "Local AI", "base_url": "http://localhost:11434/v1" } },
+  "skills": { "disabled": ["slow-skill"] }
+}
+```
+
+Local `<cwd>/.magi-code/settings.json`:
+
+```json
+{
+  "selected_model": { "model": "repo-model" },
+  "tools": { "bash": { "shell_expansion": false } },
+  "mcp_servers": { "repo_docs": { "type": "stdio", "command": "repo-mcp" } },
+  "custom_providers": { "local-ai": { "label": "Repo Local AI", "base_url": "http://127.0.0.1:11434/v1" } },
+  "skills": { "disabled": [] }
+}
+```
+
+Effective settings: `selected_model.provider` stays `openai-codex`; `selected_model.model` becomes `repo-model`; `tools.bash.absolute_paths` stays `true`; `tools.bash.shell_expansion` becomes `false`; `mcp_servers` contains `global_docs` and `repo_docs`; `custom_providers.local-ai` uses local value; `skills.disabled` becomes empty array.
 
 Provider-specific auth exceptions: `openai-codex` ignores API keys and requires provider-keyed OAuth; `anthropic` uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth; `claude-code` reads Claude Code OAuth from Keychain/`~/.claude/.credentials.json` first and uses only explicit provider-keyed `claude-code` API-key fallback, not `--api-key`, `MC_API_KEY`, or ambient `ANTHROPIC_API_KEY`.
 

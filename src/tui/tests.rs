@@ -586,6 +586,7 @@ fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
         primary_agents: root.join("mc/primary-agents"),
         user_agents: root.join("mc/agents"),
         settings_file: root.join("mc/settings.json"),
+        local_settings_file: None,
         auth_file: root.join("mc/auth.json"),
     }
 }
@@ -2983,6 +2984,7 @@ fn worker_handle_is_joined_after_run_finished() {
         primary_agents: temp.path().join("mc/primary-agents"),
         user_agents: temp.path().join("mc/agents"),
         settings_file: temp.path().join("mc/settings.json"),
+        local_settings_file: None,
         auth_file: temp.path().join("mc/auth.json"),
     };
     let (sender, _receiver) = bounded::<TuiEvent>(2);
