@@ -245,20 +245,8 @@ pub fn normalize_custom_provider_base_url(input: &str) -> anyhow::Result<String>
         anyhow::bail!("custom provider base URL must be an API root, not an endpoint URL");
     }
     match parsed.scheme() {
-        "https" => Ok(value.to_string()),
-        "http" => {
-            let host = parsed.host_str().unwrap_or_default();
-            if matches!(host, "localhost" | "127.0.0.1" | "::1") {
-                Ok(value.to_string())
-            } else {
-                anyhow::bail!(
-                    "custom provider http:// base URLs are allowed only for localhost/loopback"
-                )
-            }
-        }
-        _ => anyhow::bail!(
-            "custom provider base URL must use https://, or http:// for localhost/loopback"
-        ),
+        "https" | "http" => Ok(value.to_string()),
+        _ => anyhow::bail!("custom provider base URL must use http:// or https://"),
     }
 }
 

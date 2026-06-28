@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Removed `http://` base URL restriction for custom providers and MCP HTTP servers: non-localhost `http://` URLs are now accepted (previously only `localhost`/`127.0.0.1`/`::1` were allowed). Non-http/https schemes, credentials, and provider endpoint URLs are still rejected.
 - Changed Mission Control help overlay centering to use Ratatui `Flex::Center` layout.
 
 ## [0.44.0] - 2026-06-27

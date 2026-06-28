@@ -846,7 +846,10 @@ mod tests {
         assert!(
             normalize_custom_provider_base_url("https://example.test/v2/chat/completions").is_err()
         );
-        assert!(normalize_custom_provider_base_url("http://example.test/v1").is_err());
+        assert_eq!(
+            normalize_custom_provider_base_url("http://example.test/v1").unwrap(),
+            "http://example.test/v1"
+        );
         let userinfo_error =
             normalize_custom_provider_base_url("https://user:password@example.test/v1")
                 .unwrap_err()
