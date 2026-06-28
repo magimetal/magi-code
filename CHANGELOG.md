@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Slimmed MCP configuration detail in README to a concise entry-point reference; full transport, OAuth, security, and diagnostics detail remains in `docs/features/mcp-stdio-tools.md`.
+- Added EvalForge badge and tool-eval report share card to README.
+
 ## [0.44.0] - 2026-06-27
 
 ### Added
