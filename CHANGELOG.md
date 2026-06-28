@@ -9,6 +9,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added project-scoped settings: `.magi-code/settings.json` in the current working directory now supersedes global `~/.magi-code/settings.json`. Objects deep-merge recursively; arrays and scalars replace. Maps (`mcp_servers`, `custom_providers`) union by key with local values winning. Writes remain global-only; local file is hand-edited or committed per project. Lookup is cwd-only with no parent-directory traversal.
+### Changed
+
+- Removed `http://` base URL restriction for custom providers and MCP HTTP servers: non-localhost `http://` URLs are now accepted (previously only `localhost`/`127.0.0.1`/`::1` were allowed). Non-http/https schemes, credentials, and provider endpoint URLs are still rejected.
+- Changed Mission Control help overlay centering to use Ratatui `Flex::Center` layout.
 
 ## [0.44.0] - 2026-06-27
 
