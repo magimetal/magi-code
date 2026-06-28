@@ -1141,7 +1141,12 @@ pub fn update_settings_preserving_unknown_top_level_fields(
 }
 
 pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
-    let settings: Settings = read_json_if_exists(&paths.settings_file)?.unwrap_or_default();
+    let mut raw = read_settings_json_or_empty(&paths.settings_file)?;
+    if let Some(local_path) = &paths.local_settings_file {
+        let local = read_settings_json_or_empty(local_path)?;
+        deep_merge_json(&mut raw, &local);
+    }
+    let settings: Settings = serde_json::from_value(raw)?;
     validate_settings(&settings)?;
     Ok(settings)
 }
@@ -1206,12 +1211,26 @@ fn hooks_has_unknown_fields(raw: &serde_json::Value) -> bool {
         })
 }
 
-fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Result<Option<T>> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+fn deep_merge_json(base: &mut serde_json::Value, override_val: &serde_json::Value) {
+    match (base, override_val) {
+        (serde_json::Value::Object(base_object), serde_json::Value::Object(override_object)) => {
+            for (key, value) in override_object {
+                match base_object.get_mut(key) {
+                    Some(base_value) => deep_merge_json(base_value, value),
+                    None => {
+                        base_object.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        (base_value, override_value) => *base_value = override_value.clone(),
     }
+}
+
+fn read_settings_json_or_empty(path: &Path) -> anyhow::Result<serde_json::Value> {
+    let text = read_settings_text_or_empty(path)?;
+    serde_json::from_str(&text)
+        .with_context(|| format!("failed to parse settings JSON from {}", path.display()))
 }
 
 fn read_settings_text_or_empty(path: &Path) -> anyhow::Result<String> {
@@ -1771,6 +1790,167 @@ mod tests {
         let error = read_settings(&paths).unwrap_err().to_string();
 
         assert!(error.contains("failed to read"), "{error}");
+    }
+
+    fn paths_with_local_settings(temp: &tempfile::TempDir) -> (McPaths, PathBuf) {
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        let local_settings = temp.path().join("project/.magi-code/settings.json");
+        paths.local_settings_file = Some(local_settings.clone());
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(local_settings.parent().unwrap()).unwrap();
+        (paths, local_settings)
+    }
+
+    #[test]
+    fn deep_merge_json_recurses_objects_and_replaces_non_objects() {
+        let mut base = json!({
+            "object": {"keep": true, "replace": {"old": true}},
+            "array": ["a"],
+            "scalar": true
+        });
+        let override_val = json!({
+            "object": {"replace": {"new": true}},
+            "array": ["b"],
+            "scalar": null
+        });
+
+        deep_merge_json(&mut base, &override_val);
+
+        assert_eq!(base["object"]["keep"], true);
+        assert_eq!(base["object"]["replace"], json!({"old": true, "new": true}));
+        assert_eq!(base["array"], json!(["b"]));
+        assert_eq!(base["scalar"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn read_settings_local_scalar_overrides_global() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+        fs::write(&local_settings, r#"{"no_color":false}"#).unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+
+        assert_eq!(settings.no_color, Some(false));
+    }
+
+    #[test]
+    fn read_settings_local_omission_keeps_global_nested_values() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(
+            &paths.settings_file,
+            r#"{"tools":{"read":{"absolute_paths":false}}}"#,
+        )
+        .unwrap();
+        fs::write(&local_settings, r#"{"no_color":true}"#).unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+
+        assert!(!settings.tools.read.absolute_paths);
+        assert_eq!(settings.no_color, Some(true));
+    }
+
+    #[test]
+    fn read_settings_local_map_union_and_key_override() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(
+            &paths.settings_file,
+            r#"{"mcp_servers":{"server1":{"type":"stdio","command":"global"}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            &local_settings,
+            r#"{"mcp_servers":{"server1":{"type":"stdio","command":"local"},"server2":{"type":"stdio","command":"second"}}}"#,
+        )
+        .unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+
+        assert_eq!(settings.mcp_servers.len(), 2);
+        let McpServerConfig::Stdio(server1) = settings.mcp_servers.get("server1").unwrap() else {
+            panic!("expected stdio server1");
+        };
+        let McpServerConfig::Stdio(server2) = settings.mcp_servers.get("server2").unwrap() else {
+            panic!("expected stdio server2");
+        };
+        assert_eq!(server1.command, "local");
+        assert_eq!(server2.command, "second");
+    }
+
+    #[test]
+    fn read_settings_local_vec_replaces_global_vec() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(
+            &paths.settings_file,
+            r#"{"skills":{"additional_paths":["a"]}}"#,
+        )
+        .unwrap();
+        fs::write(&local_settings, r#"{"skills":{"additional_paths":["b"]}}"#).unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+
+        assert_eq!(settings.skills.additional_paths, vec![PathBuf::from("b")]);
+    }
+
+    #[test]
+    fn read_settings_accepts_local_only_settings() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&local_settings, r#"{"no_color":true}"#).unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+
+        assert_eq!(settings.no_color, Some(true));
+    }
+
+    #[test]
+    fn read_settings_keeps_global_when_local_is_empty_or_missing() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+        fs::write(&local_settings, r#"{}"#).unwrap();
+
+        assert_eq!(read_settings(&paths).unwrap().no_color, Some(true));
+        fs::remove_file(&local_settings).unwrap();
+        assert_eq!(read_settings(&paths).unwrap().no_color, Some(true));
+    }
+
+    #[test]
+    fn read_settings_invalid_local_json_error_names_local_path() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+        fs::write(&local_settings, "not json").unwrap();
+
+        let error = read_settings(&paths).unwrap_err().to_string();
+
+        assert!(
+            error.contains(&local_settings.display().to_string()),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn write_settings_writes_global_only_when_local_settings_exists() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&local_settings, r#"{"no_color":false}"#).unwrap();
+        let local_before = fs::read_to_string(&local_settings).unwrap();
+
+        write_settings(
+            &paths,
+            &Settings {
+                no_color: Some(true),
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(fs::read_to_string(&local_settings).unwrap(), local_before);
+        assert_eq!(read_settings_value(&paths)["no_color"], true);
     }
 
     #[test]

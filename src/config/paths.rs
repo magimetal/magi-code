@@ -19,6 +19,7 @@ pub struct McPaths {
     pub primary_agents: PathBuf,
     pub user_agents: PathBuf,
     pub settings_file: PathBuf,
+    pub local_settings_file: Option<PathBuf>,
     pub auth_file: PathBuf,
 }
 
@@ -51,7 +52,12 @@ impl McPaths {
                 default_root_with_migration(&home)?
             }
         };
-        Ok(Self::from_root(root))
+        let mut paths = Self::from_root(root);
+        paths.local_settings_file = env::current_dir()
+            .ok()
+            .map(|cwd| cwd.join(".magi-code").join("settings.json"))
+            .filter(|path| path.exists());
+        Ok(paths)
     }
 
     pub fn from_root(root: PathBuf) -> Self {
@@ -65,6 +71,7 @@ impl McPaths {
             primary_agents: root.join("primary-agents"),
             user_agents: root.join("AGENTS.md"),
             settings_file: root.join("settings.json"),
+            local_settings_file: None,
             auth_file: root.join("auth.json"),
             root,
         }
@@ -209,6 +216,78 @@ mod tests {
                 None => crate::test_support::env::remove_env_var(self.key),
             }
         }
+    }
+
+    struct CurrentDirSnapshot {
+        original: PathBuf,
+    }
+
+    impl CurrentDirSnapshot {
+        fn capture() -> Self {
+            Self {
+                original: env::current_dir().unwrap(),
+            }
+        }
+    }
+
+    impl Drop for CurrentDirSnapshot {
+        fn drop(&mut self) {
+            env::set_current_dir(&self.original).unwrap();
+        }
+    }
+
+    #[test]
+    fn from_root_defaults_local_settings_file_to_none() {
+        let temp = TempDir::new().unwrap();
+
+        let paths = McPaths::from_root(temp.path().join("mc"));
+
+        assert_eq!(paths.local_settings_file, None);
+    }
+
+    #[test]
+    fn resolve_uses_cwd_local_settings_file_when_present() {
+        let _lock = crate::test_support::env::env_lock();
+        let _cwd = CurrentDirSnapshot::capture();
+        let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let temp = TempDir::new().unwrap();
+        let mc_home = temp.path().join("global");
+        let cwd = temp.path().join("project");
+        let local_dir = cwd.join(".magi-code");
+        let local_settings = local_dir.join("settings.json");
+        fs::create_dir_all(&local_dir).unwrap();
+        fs::write(&local_settings, "{}").unwrap();
+        crate::test_support::env::set_env_var("MC_HOME", &mc_home);
+        env::set_current_dir(&cwd).unwrap();
+
+        let expected_local_settings = env::current_dir()
+            .unwrap()
+            .join(".magi-code")
+            .join("settings.json");
+
+        let paths = McPaths::resolve().unwrap();
+
+        assert_eq!(paths.local_settings_file, Some(expected_local_settings));
+    }
+
+    #[test]
+    fn resolve_does_not_search_parent_for_local_settings_file() {
+        let _lock = crate::test_support::env::env_lock();
+        let _cwd = CurrentDirSnapshot::capture();
+        let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let temp = TempDir::new().unwrap();
+        let mc_home = temp.path().join("global");
+        let parent = temp.path().join("parent");
+        let child = parent.join("child");
+        fs::create_dir_all(parent.join(".magi-code")).unwrap();
+        fs::create_dir_all(&child).unwrap();
+        fs::write(parent.join(".magi-code").join("settings.json"), "{}").unwrap();
+        crate::test_support::env::set_env_var("MC_HOME", &mc_home);
+        env::set_current_dir(&child).unwrap();
+
+        let paths = McPaths::resolve().unwrap();
+
+        assert_eq!(paths.local_settings_file, None);
     }
 
     #[test]
