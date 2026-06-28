@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Changed Mission Control help overlay centering to use Ratatui `Flex::Center` layout.
+
 ## [0.44.0] - 2026-06-27
 
 ### Added
