@@ -18,7 +18,7 @@
     ),
     (
         name: "ast_grep_with_path_and_limit",
-        instruction: "Find all unwrap() calls under src using ast_grep with Rust language and limit 50.",
+        instruction: "Find all unwrap() calls under the src directory using ast_grep with Rust language and limit 50.",
         expect: [
             CalledToolWith(tool: "ast_grep", args: {"language": "rust", "path": "src", "limit": 50}),
             NoError,

@@ -9,10 +9,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added project-scoped settings: `.magi-code/settings.json` in the current working directory now supersedes global `~/.magi-code/settings.json`. Objects deep-merge recursively; arrays and scalars replace. Maps (`mcp_servers`, `custom_providers`) union by key with local values winning. Writes remain global-only; local file is hand-edited or committed per project. Lookup is cwd-only with no parent-directory traversal.
+- Added Gemma inline tool-call parsing to the eval harness OpenAI-compatible provider: detects `<|tool_call>call:NAME{ARGS}<tool_call|>` payloads emitted inline in content deltas by Gemma 4 / diffusiongemma on vLLM, with tokenizer-escape (`<|"|>`) normalization, unquoted JSON key fixing, and extra-quoted argument unwrapping.
+- Added tool-call source tracking (`structured`, `gemma_inline`, `none`) and raw SSE data-line capture to eval transcript metadata for diagnostics.
+- Added `nvidia/diffusiongemma-26B-A4B-it-NVFP4` model to the eval matrix.
+
 ### Changed
 
 - Removed `http://` base URL restriction for custom providers and MCP HTTP servers: non-localhost `http://` URLs are now accepted (previously only `localhost`/`127.0.0.1`/`::1` were allowed). Non-http/https schemes, credentials, and provider endpoint URLs are still rejected.
 - Changed Mission Control help overlay centering to use Ratatui `Flex::Center` layout.
+- Refined `edit` tool prompt to document the `allow_multiple_matches` parameter behavior.
+- Refined `find` tool prompt description wording, fixed `contest` → `contents` typo, and emphasized content-search exclusion.
+- Tweaked `ast_grep` and `edit` eval case instruction wording for clarity.
 
 ## [0.44.0] - 2026-06-27
 
