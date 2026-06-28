@@ -44,6 +44,30 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.45.0`
+
+`v0.45.0` is a minor release adding project-scoped `.magi-code/settings.json` overrides, non-localhost `http://` base URL support for custom providers and MCP HTTP servers, Gemma inline tool-call parsing in the eval harness, and Mission Control help overlay centering. It also refines `edit` and `find` tool prompt descriptions and eval case wording.
+
+Before tagging `v0.45.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.45.0"` and README badges or version references match.
+2. Confirm the `v0.45.0` changelog calls out:
+   - Added project-scoped settings: `.magi-code/settings.json` in the current working directory supersedes global settings with deep-merge semantics.
+   - Added Gemma inline tool-call parsing to the eval harness OpenAI-compatible provider.
+   - Added tool-call source tracking and raw SSE data-line capture to eval transcript metadata.
+   - Added `nvidia/diffusiongemma-26B-A4B-it-NVFP4` model to the eval matrix.
+   - Removed `http://` base URL restriction for custom providers and MCP HTTP servers (non-localhost now accepted).
+   - Changed Mission Control help overlay centering to use Ratatui `Flex::Center`.
+   - Refined `edit` tool prompt for `allow_multiple_matches`, fixed `find` tool description typo (`contest` → `contents`), and emphasized content-search exclusion.
+   - Tweaked `ast_grep` and `edit` eval case instruction wording for clarity.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.45.0`.
+5. Commit with subject `release: v0.45.0`.
+6. Create and push the immutable annotated tag `v0.45.0`.
+7. Publish a GitHub Release for `v0.45.0` using the changelog notes.
+
+Do not tag `v0.45.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.44.0`
 
 `v0.44.0` is a minor release adding the `list_files` built-in tool, default config directory migration to `~/.magi-code`, multi-turn eval continuation, the `/subagents` TUI slash command, and cascading `AGENTS.md` subdirectory instruction discovery. It also renames `parallel_subagents` to `subagents`, refines tool prompt descriptions, and fixes several continuation, activity-tree, and token-merging bugs.

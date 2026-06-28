@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-06-28
+
 ### Added
 
 - Added project-scoped settings: `.magi-code/settings.json` in the current working directory now supersedes global `~/.magi-code/settings.json`. Objects deep-merge recursively; arrays and scalars replace. Maps (`mcp_servers`, `custom_providers`) union by key with local values winning. Writes remain global-only; local file is hand-edited or committed per project. Lookup is cwd-only with no parent-directory traversal.
