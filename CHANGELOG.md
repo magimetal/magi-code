@@ -6,10 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
-### Documentation
+## [0.45.1] - 2026-06-29
 
-- Slimmed MCP configuration detail in README to a concise entry-point reference; full transport, OAuth, security, and diagnostics detail remains in `docs/features/mcp-stdio-tools.md`.
-- Added EvalForge badge and tool-eval report share card to README.
 ### Changed
 
 - Eliminated O(n²) duplicate tool-result scan in OpenAI/Codex body builder: replaced per-item linear scan of accumulated input with a `HashSet<String>` seen-call-id set, matching the existing chat/Anthropic builder pattern.
@@ -19,16 +17,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Reduced hook payload serialization overhead: inline envelope path now serializes from borrowed references instead of cloning `Value` bodies; early skip avoids embedding body text when it alone guarantees overflow past the size limit; `cwd.canonicalize()` runs once per affected-path build instead of per path.
 - Cached Git diff rendering in Mission Control: `Vec<Line<'static>>` is built once in `replace_diff_text()` and reused across frames instead of cloning and converting the full diff every draw. Visual row count is cached per wrap width and invalidated on diff text change.
 - Optimized session append path: metadata sidecar rebuild from full JSONL scan is now deferred to listing/prune operations. Append writes an incomplete O(1) sidecar marker; complete metadata is rebuilt lazily when needed for listing or pruning.
+- Decoupled `list_files` from `find` absolute-path policy: added dedicated `tools.list_files.absolute_paths` setting (default `true`) for per-tool consistency with read/grep/edit/write. Previously `list_files` piggybacked on `find_absolute_paths`.
+- Wired `list_files` into hook affected-path tracking as `read_target`, matching `find`/`grep` behavior.
 
 ### Fixed
 
 - Added guarded one-time auto-Continue recovery for provider semantic-progress stream timeouts after visible partial assistant text, preserving transcript/replay continuity while blocking recovery when any tool-call progress was observed.
 - Fixed `find` tool ignoring `tools.find.absolute_paths` setting: two unconditional cwd jails always rejected outside-cwd absolute paths regardless of the setting. Absolute outside-cwd paths now work when `tools.find.absolute_paths=true` (default), and are rejected with a setting-referencing error when `false`. Outside-cwd search output uses full canonical absolute paths.
 
-### Changed
+### Documentation
 
-- Decoupled `list_files` from `find` absolute-path policy: added dedicated `tools.list_files.absolute_paths` setting (default `true`) for per-tool consistency with read/grep/edit/write. Previously `list_files` piggybacked on `find_absolute_paths`.
-- Wired `list_files` into hook affected-path tracking as `read_target`, matching `find`/`grep` behavior.
+- Slimmed MCP configuration detail in README to a concise entry-point reference; full transport, OAuth, security, and diagnostics detail remains in `docs/features/mcp-stdio-tools.md`.
+- Added EvalForge badge and tool-eval report share card to README.
 
 ## [0.45.0] - 2026-06-28
 

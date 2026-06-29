@@ -44,6 +44,29 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.45.1`
+
+`v0.45.1` is a patch release with provider timeout recovery, `find` absolute-path policy correction, `list_files` policy separation, and performance reductions across provider body building, `view_image`, settings startup, hooks, Mission Control diff rendering, and session append metadata.
+
+Before tagging `v0.45.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.45.1"` and README badges or version references match.
+2. Confirm the `v0.45.1` changelog calls out:
+   - Guarded one-time auto-Continue recovery for semantic-progress stream timeouts after visible partial assistant text.
+   - `find` honoring `tools.find.absolute_paths` for outside-cwd absolute paths.
+   - Dedicated `tools.list_files.absolute_paths` setting plus hook affected-path tracking for `list_files`.
+   - O(n²) duplicate tool-result scan removal in OpenAI/Codex body building.
+   - `view_image` peak-memory reduction.
+   - Conditional settings schema writes, consolidated settings validation, reduced hook serialization overhead, cached Mission Control diff rendering, and lazy session sidecar rebuilds.
+   - README MCP detail slimming plus EvalForge badge/report card additions.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.45.1`.
+5. Commit with subject `release: v0.45.1`.
+6. Create and push the immutable annotated tag `v0.45.1`.
+7. Publish a GitHub Release for `v0.45.1` using the changelog notes.
+
+Do not tag `v0.45.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.45.0`
 
 `v0.45.0` is a minor release adding project-scoped `.magi-code/settings.json` overrides, non-localhost `http://` base URL support for custom providers and MCP HTTP servers, Gemma inline tool-call parsing in the eval harness, and Mission Control help overlay centering. It also refines `edit` and `find` tool prompt descriptions and eval case wording.
