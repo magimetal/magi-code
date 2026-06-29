@@ -351,20 +351,9 @@ fn validate_mcp_http_url_field(name: &str, field: &str, url: &str) -> anyhow::Re
         anyhow::bail!("mcp_servers.{name}.{field} must not contain credentials");
     }
     match parsed.scheme() {
-        "https" => Ok(()),
-        "http" if is_loopback_http_host(parsed.host_str()) => Ok(()),
-        "http" => anyhow::bail!(
-            "mcp_servers.{name}.{field} must use https unless host is localhost or loopback"
-        ),
+        "https" | "http" => Ok(()),
         _ => anyhow::bail!("mcp_servers.{name}.{field} must use http or https"),
     }
-}
-
-fn is_loopback_http_host(host: Option<&str>) -> bool {
-    matches!(
-        host,
-        Some("localhost") | Some("127.0.0.1") | Some("::1") | Some("[::1]")
-    )
 }
 
 fn validate_mcp_http_header_name(server_name: &str, header_name: &str) -> anyhow::Result<()> {
@@ -439,6 +428,8 @@ pub struct ToolSettings {
     #[serde(default, alias = "fffind")]
     pub find: FindToolSettings,
     #[serde(default)]
+    pub list_files: ListFilesToolSettings,
+    #[serde(default)]
     pub ast_grep: AstGrepToolSettings,
     #[serde(default)]
     pub bash: BashToolSettings,
@@ -480,6 +471,7 @@ absolute_path_tool_settings!(
     WriteToolSettings,
     GrepToolSettings,
     FindToolSettings,
+    ListFilesToolSettings,
     AstGrepToolSettings,
 );
 
@@ -690,7 +682,6 @@ impl<'de> Deserialize<'de> for Settings {
             tui: wire.tui,
             selected_primary_agent: wire.selected_primary_agent,
         };
-        validate_settings(&settings).map_err(de::Error::custom)?;
         Ok(settings)
     }
 }
@@ -889,7 +880,7 @@ const SETTINGS_SCHEMA_FILE_NAME: &str = "settings.schema.json";
 pub(crate) fn ensure_settings_schema_files(paths: &McPaths) -> anyhow::Result<()> {
     let schema_path = paths.state.join(SETTINGS_SCHEMA_FILE_NAME);
     let schema = schemars::schema_for!(Settings);
-    atomic_write(
+    write_file_if_changed(
         &schema_path,
         serde_json::to_string_pretty(&schema)?.as_bytes(),
     )?;
@@ -937,6 +928,21 @@ pub(crate) fn ensure_settings_schema_files(paths: &McPaths) -> anyhow::Result<()
         )?;
     }
     Ok(())
+}
+
+fn write_file_if_changed(path: &Path, bytes: &[u8]) -> anyhow::Result<bool> {
+    match fs::read(path) {
+        Ok(existing) if existing == bytes => Ok(false),
+        Ok(_) => {
+            atomic_write(path, bytes)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            atomic_write(path, bytes)?;
+            Ok(true)
+        }
+        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+    }
 }
 
 fn insert_default_schema_ref_if_absent(raw: &mut serde_json::Value) -> bool {
@@ -1152,7 +1158,12 @@ pub fn update_settings_preserving_unknown_top_level_fields(
 }
 
 pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
-    let settings: Settings = read_json_if_exists(&paths.settings_file)?.unwrap_or_default();
+    let mut raw = read_settings_json_or_empty(&paths.settings_file)?;
+    if let Some(local_path) = &paths.local_settings_file {
+        let local = read_settings_json_or_empty(local_path)?;
+        deep_merge_json(&mut raw, &local);
+    }
+    let settings: Settings = serde_json::from_value(raw)?;
     validate_settings(&settings)?;
     Ok(settings)
 }
@@ -1217,12 +1228,26 @@ fn hooks_has_unknown_fields(raw: &serde_json::Value) -> bool {
         })
 }
 
-fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Result<Option<T>> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+fn deep_merge_json(base: &mut serde_json::Value, override_val: &serde_json::Value) {
+    match (base, override_val) {
+        (serde_json::Value::Object(base_object), serde_json::Value::Object(override_object)) => {
+            for (key, value) in override_object {
+                match base_object.get_mut(key) {
+                    Some(base_value) => deep_merge_json(base_value, value),
+                    None => {
+                        base_object.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        (base_value, override_value) => *base_value = override_value.clone(),
     }
+}
+
+fn read_settings_json_or_empty(path: &Path) -> anyhow::Result<serde_json::Value> {
+    let text = read_settings_text_or_empty(path)?;
+    serde_json::from_str(&text)
+        .with_context(|| format!("failed to parse settings JSON from {}", path.display()))
 }
 
 fn read_settings_text_or_empty(path: &Path) -> anyhow::Result<String> {
@@ -1245,6 +1270,23 @@ mod tests {
 
     fn read_settings_value(paths: &McPaths) -> serde_json::Value {
         serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap()
+    }
+
+    fn parse_validated_settings(raw: &str) -> anyhow::Result<Settings> {
+        let settings = serde_json::from_str(raw)?;
+        validate_settings(&settings)?;
+        Ok(settings)
+    }
+
+    #[test]
+    fn write_file_if_changed_skips_identical_content() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("schema.json");
+
+        assert!(write_file_if_changed(&path, b"one").unwrap());
+        assert!(!write_file_if_changed(&path, b"one").unwrap());
+        assert!(write_file_if_changed(&path, b"two").unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"two");
     }
 
     #[test]
@@ -1488,10 +1530,7 @@ mod tests {
             r#"{"context":{"model_overrides":{"provider /model":{"max_tokens":1}}}}"#,
             r#"{"context":{"model_overrides":{"provider/model":{}}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_err(),
-                "accepted {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
     }
 
@@ -1635,20 +1674,22 @@ mod tests {
     #[test]
     fn tool_settings_accept_canonical_and_legacy_tool_keys() {
         let canonical: Settings = serde_json::from_str(
-            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
+            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"list_files":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
         )
         .unwrap();
         assert!(!canonical.tools.grep.absolute_paths);
         assert!(!canonical.tools.find.absolute_paths);
+        assert!(!canonical.tools.list_files.absolute_paths);
         assert!(!canonical.tools.subagents.absolute_paths);
         assert_eq!(canonical.tools.subagents.max_depth, 2);
 
         let legacy: Settings = serde_json::from_str(
-            r#"{"tools":{"ffgrep":{"absolute_paths":false},"fffind":{"absolute_paths":false},"parallel_subagents":{"absolute_paths":false,"max_depth":3}}}"#,
+            r#"{"tools":{"ffgrep":{"absolute_paths":false},"fffind":{"absolute_paths":false},"list_files":{"absolute_paths":false},"parallel_subagents":{"absolute_paths":false,"max_depth":3}}}"#,
         )
         .unwrap();
         assert!(!legacy.tools.grep.absolute_paths);
         assert!(!legacy.tools.find.absolute_paths);
+        assert!(!legacy.tools.list_files.absolute_paths);
         assert!(!legacy.tools.subagents.absolute_paths);
         assert_eq!(legacy.tools.subagents.max_depth, 3);
     }
@@ -1784,6 +1825,167 @@ mod tests {
         assert!(error.contains("failed to read"), "{error}");
     }
 
+    fn paths_with_local_settings(temp: &tempfile::TempDir) -> (McPaths, PathBuf) {
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        let local_settings = temp.path().join("project/.magi-code/settings.json");
+        paths.local_settings_file = Some(local_settings.clone());
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(local_settings.parent().unwrap()).unwrap();
+        (paths, local_settings)
+    }
+
+    #[test]
+    fn deep_merge_json_recurses_objects_and_replaces_non_objects() {
+        let mut base = json!({
+            "object": {"keep": true, "replace": {"old": true}},
+            "array": ["a"],
+            "scalar": true
+        });
+        let override_val = json!({
+            "object": {"replace": {"new": true}},
+            "array": ["b"],
+            "scalar": null
+        });
+
+        deep_merge_json(&mut base, &override_val);
+
+        assert_eq!(base["object"]["keep"], true);
+        assert_eq!(base["object"]["replace"], json!({"old": true, "new": true}));
+        assert_eq!(base["array"], json!(["b"]));
+        assert_eq!(base["scalar"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn read_settings_local_scalar_overrides_global() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+        fs::write(&local_settings, r#"{"no_color":false}"#).unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+
+        assert_eq!(settings.no_color, Some(false));
+    }
+
+    #[test]
+    fn read_settings_local_omission_keeps_global_nested_values() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(
+            &paths.settings_file,
+            r#"{"tools":{"read":{"absolute_paths":false}}}"#,
+        )
+        .unwrap();
+        fs::write(&local_settings, r#"{"no_color":true}"#).unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+
+        assert!(!settings.tools.read.absolute_paths);
+        assert_eq!(settings.no_color, Some(true));
+    }
+
+    #[test]
+    fn read_settings_local_map_union_and_key_override() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(
+            &paths.settings_file,
+            r#"{"mcp_servers":{"server1":{"type":"stdio","command":"global"}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            &local_settings,
+            r#"{"mcp_servers":{"server1":{"type":"stdio","command":"local"},"server2":{"type":"stdio","command":"second"}}}"#,
+        )
+        .unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+
+        assert_eq!(settings.mcp_servers.len(), 2);
+        let McpServerConfig::Stdio(server1) = settings.mcp_servers.get("server1").unwrap() else {
+            panic!("expected stdio server1");
+        };
+        let McpServerConfig::Stdio(server2) = settings.mcp_servers.get("server2").unwrap() else {
+            panic!("expected stdio server2");
+        };
+        assert_eq!(server1.command, "local");
+        assert_eq!(server2.command, "second");
+    }
+
+    #[test]
+    fn read_settings_local_vec_replaces_global_vec() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(
+            &paths.settings_file,
+            r#"{"skills":{"additional_paths":["a"]}}"#,
+        )
+        .unwrap();
+        fs::write(&local_settings, r#"{"skills":{"additional_paths":["b"]}}"#).unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+
+        assert_eq!(settings.skills.additional_paths, vec![PathBuf::from("b")]);
+    }
+
+    #[test]
+    fn read_settings_accepts_local_only_settings() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&local_settings, r#"{"no_color":true}"#).unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+
+        assert_eq!(settings.no_color, Some(true));
+    }
+
+    #[test]
+    fn read_settings_keeps_global_when_local_is_empty_or_missing() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+        fs::write(&local_settings, r#"{}"#).unwrap();
+
+        assert_eq!(read_settings(&paths).unwrap().no_color, Some(true));
+        fs::remove_file(&local_settings).unwrap();
+        assert_eq!(read_settings(&paths).unwrap().no_color, Some(true));
+    }
+
+    #[test]
+    fn read_settings_invalid_local_json_error_names_local_path() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+        fs::write(&local_settings, "not json").unwrap();
+
+        let error = read_settings(&paths).unwrap_err().to_string();
+
+        assert!(
+            error.contains(&local_settings.display().to_string()),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn write_settings_writes_global_only_when_local_settings_exists() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&local_settings, r#"{"no_color":false}"#).unwrap();
+        let local_before = fs::read_to_string(&local_settings).unwrap();
+
+        write_settings(
+            &paths,
+            &Settings {
+                no_color: Some(true),
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(fs::read_to_string(&local_settings).unwrap(), local_before);
+        assert_eq!(read_settings_value(&paths)["no_color"], true);
+    }
+
     #[test]
     fn concurrent_settings_updates_preserve_independent_fields() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -1883,28 +2085,22 @@ mod tests {
     fn mcp_http_servers_reject_invalid_url_headers_and_timeout() {
         for raw in [
             r#"{"mcp_servers":{"remote":{"type":"http","url":"ftp://mcp.example.test/mcp"}}}"#,
-            r#"{"mcp_servers":{"remote":{"type":"http","url":"http://mcp.example.test/mcp"}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://user:pass@mcp.example.test/mcp"}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Bad:Name":"x"}}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Authorization":"literal"}}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Authorization":"{env:1BAD}"}}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","timeout":301}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_err(),
-                "accepted {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
 
         for raw in [
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://localhost:8787/mcp"}}}"#,
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp"}}}"#,
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://[::1]:8787/mcp"}}}"#,
+            r#"{"mcp_servers":{"remote":{"type":"http","url":"http://mcp.example.test/mcp"}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_ok(),
-                "rejected {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_ok(), "rejected {raw}");
         }
     }
 
@@ -1944,22 +2140,16 @@ mod tests {
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"client_id":" "}}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"scopes":[""]}}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"scopes":["bad\u0007scope"]}}}}"#,
-            r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"authorization_server":"http://auth.example.test"}}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_err(),
-                "accepted {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
 
         for raw in [
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://localhost:8787/mcp","oauth":{"authorization_server":"http://localhost:8788"}}}}"#,
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp","oauth":{"authorization_server":"http://127.0.0.1:8788"}}}}"#,
+            r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"authorization_server":"http://auth.example.test"}}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_ok(),
-                "rejected {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_ok(), "rejected {raw}");
         }
     }
 
@@ -1988,10 +2178,7 @@ mod tests {
             r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","timeout":0}}}"#,
             r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","timeout":301}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_err(),
-                "accepted {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
     }
 

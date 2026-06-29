@@ -1,7 +1,9 @@
 use crate::{
     rendering::{DisplayLine, RenderInputKind, render},
-    tui::transcript,
+    tui::{theme::MATRIX_GREEN, transcript},
 };
+use ratatui::text::{Line, Span};
+use std::cell::Cell;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -45,8 +47,10 @@ pub(crate) struct GitPaneState {
     pub(crate) selected: usize,
     pub(crate) list_scroll: usize,
     pub(crate) diff_text: String,
-    pub(crate) diff_display_lines: Vec<DisplayLine>,
+    pub(crate) diff_display_lines: Vec<Line<'static>>,
     pub(crate) diff_scroll: usize,
+    diff_line_widths: Vec<usize>,
+    diff_visual_row_cache: Cell<Option<(u16, usize)>>,
 }
 
 impl GitPaneState {
@@ -82,7 +86,17 @@ impl GitPaneState {
             RenderInputKind::Plain
         };
         self.diff_text = text;
-        self.diff_display_lines = render(&self.diff_text, kind);
+        let display_lines = render(&self.diff_text, kind);
+        self.diff_display_lines = display_lines
+            .into_iter()
+            .map(display_line_to_tui_line)
+            .collect();
+        self.diff_line_widths = self
+            .diff_text
+            .split('\n')
+            .map(|line| UnicodeWidthStr::width(line).max(1))
+            .collect();
+        self.diff_visual_row_cache.set(None);
         self.diff_scroll = 0;
     }
 
@@ -210,17 +224,21 @@ impl GitPaneState {
     }
 
     fn diff_visual_rows(&self, wrap_width: u16) -> usize {
-        let wrap_width = wrap_width.max(1) as usize;
-        self.diff_text
-            .split('\n')
-            .map(|line| {
-                (UnicodeWidthStr::width(line)
-                    .max(1)
-                    .saturating_add(wrap_width - 1))
-                    / wrap_width
-            })
+        let wrap_width = wrap_width.max(1);
+        if let Some((cached_width, cached_rows)) = self.diff_visual_row_cache.get()
+            && cached_width == wrap_width
+        {
+            return cached_rows;
+        }
+        let wrap_width_usize = usize::from(wrap_width);
+        let rows = self
+            .diff_line_widths
+            .iter()
+            .map(|width| width.saturating_add(wrap_width_usize - 1) / wrap_width_usize)
             .sum::<usize>()
-            .max(1)
+            .max(1);
+        self.diff_visual_row_cache.set(Some((wrap_width, rows)));
+        rows
     }
 
     fn clamp_selection(&mut self) {
@@ -236,6 +254,15 @@ impl GitPaneState {
             .list_scroll
             .min(self.list_scroll_overflow(visible_rows));
     }
+}
+
+fn display_line_to_tui_line(line: DisplayLine) -> Line<'static> {
+    Line::from(
+        line.spans
+            .into_iter()
+            .map(|span| Span::styled(span.text, MATRIX_GREEN.display_role(span.role)))
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn looks_like_diff(text: &str) -> bool {
@@ -288,6 +315,24 @@ mod tests {
         assert_eq!(state.diff_render_scroll(3, 80), 7);
         assert!(state.scroll_diff_up_by(2, 3, 80));
         assert_eq!(state.diff_render_scroll(3, 80), 5);
+    }
+
+    #[test]
+    fn git_diff_rebuilds_cached_lines_and_visual_rows_on_replace() {
+        let mut state = GitPaneState::default();
+        state.replace_diff_text("short".to_string());
+        assert_eq!(state.diff_display_lines.len(), 1);
+        assert_eq!(state.diff_render_scroll(1, 80), 0);
+        assert_eq!(state.diff_visual_row_cache.get(), Some((80, 1)));
+
+        state.replace_diff_text("long line wraps".to_string());
+        assert_eq!(state.diff_display_lines.len(), 1);
+        assert_eq!(state.diff_visual_row_cache.get(), None);
+        assert!(state.scroll_diff_down_by(10, 1, 4));
+        assert_eq!(
+            state.diff_visual_row_cache.get().map(|(width, _)| width),
+            Some(4)
+        );
     }
 
     #[test]

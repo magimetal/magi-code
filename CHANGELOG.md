@@ -10,6 +10,41 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Slimmed MCP configuration detail in README to a concise entry-point reference; full transport, OAuth, security, and diagnostics detail remains in `docs/features/mcp-stdio-tools.md`.
 - Added EvalForge badge and tool-eval report share card to README.
+### Changed
+
+- Eliminated O(n²) duplicate tool-result scan in OpenAI/Codex body builder: replaced per-item linear scan of accumulated input with a `HashSet<String>` seen-call-id set, matching the existing chat/Anthropic builder pattern.
+- Reduced `view_image` memory amplification: base64 buffer preallocated to exact encoded capacity, raw image bytes moved (not cloned) into encoder, HTTP body built as `String` instead of `serde_json::Value`, response reader `Vec` preallocated to configured max size. Peak memory reduced from ~4× to ~1.5× max image size.
+- Made settings JSON schema write conditional: `settings.schema.json` is now only written when missing or content differs from the generated schema, eliminating a per-startup disk write on warm starts.
+- Consolidated settings validation from 3 passes to 1: `Deserialize` now performs structural normalization only, `read_settings` is the single validation source of truth, and redundant re-validation in `EffectiveConfig::from_loaded_settings` was removed.
+- Reduced hook payload serialization overhead: inline envelope path now serializes from borrowed references instead of cloning `Value` bodies; early skip avoids embedding body text when it alone guarantees overflow past the size limit; `cwd.canonicalize()` runs once per affected-path build instead of per path.
+- Cached Git diff rendering in Mission Control: `Vec<Line<'static>>` is built once in `replace_diff_text()` and reused across frames instead of cloning and converting the full diff every draw. Visual row count is cached per wrap width and invalidated on diff text change.
+- Optimized session append path: metadata sidecar rebuild from full JSONL scan is now deferred to listing/prune operations. Append writes an incomplete O(1) sidecar marker; complete metadata is rebuilt lazily when needed for listing or pruning.
+
+### Fixed
+
+- Fixed `find` tool ignoring `tools.find.absolute_paths` setting: two unconditional cwd jails always rejected outside-cwd absolute paths regardless of the setting. Absolute outside-cwd paths now work when `tools.find.absolute_paths=true` (default), and are rejected with a setting-referencing error when `false`. Outside-cwd search output uses full canonical absolute paths.
+
+### Changed
+
+- Decoupled `list_files` from `find` absolute-path policy: added dedicated `tools.list_files.absolute_paths` setting (default `true`) for per-tool consistency with read/grep/edit/write. Previously `list_files` piggybacked on `find_absolute_paths`.
+- Wired `list_files` into hook affected-path tracking as `read_target`, matching `find`/`grep` behavior.
+
+## [0.45.0] - 2026-06-28
+
+### Added
+
+- Added project-scoped settings: `.magi-code/settings.json` in the current working directory now supersedes global `~/.magi-code/settings.json`. Objects deep-merge recursively; arrays and scalars replace. Maps (`mcp_servers`, `custom_providers`) union by key with local values winning. Writes remain global-only; local file is hand-edited or committed per project. Lookup is cwd-only with no parent-directory traversal.
+- Added Gemma inline tool-call parsing to the eval harness OpenAI-compatible provider: detects `<|tool_call>call:NAME{ARGS}<tool_call|>` payloads emitted inline in content deltas by Gemma 4 / diffusiongemma on vLLM, with tokenizer-escape (`<|"|>`) normalization, unquoted JSON key fixing, and extra-quoted argument unwrapping.
+- Added tool-call source tracking (`structured`, `gemma_inline`, `none`) and raw SSE data-line capture to eval transcript metadata for diagnostics.
+- Added `nvidia/diffusiongemma-26B-A4B-it-NVFP4` model to the eval matrix.
+
+### Changed
+
+- Removed `http://` base URL restriction for custom providers and MCP HTTP servers: non-localhost `http://` URLs are now accepted (previously only `localhost`/`127.0.0.1`/`::1` were allowed). Non-http/https schemes, credentials, and provider endpoint URLs are still rejected.
+- Changed Mission Control help overlay centering to use Ratatui `Flex::Center` layout.
+- Refined `edit` tool prompt to document the `allow_multiple_matches` parameter behavior.
+- Refined `find` tool prompt description wording, fixed `contest` → `contents` typo, and emphasized content-search exclusion.
+- Tweaked `ast_grep` and `edit` eval case instruction wording for clarity.
 
 ## [0.44.0] - 2026-06-27
 

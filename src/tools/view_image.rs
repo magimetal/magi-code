@@ -44,7 +44,7 @@ const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
 struct VisionHttpRequest {
     url: String,
     headers: BTreeMap<String, String>,
-    body: Value,
+    body: String,
 }
 
 #[derive(Debug, Clone)]
@@ -108,14 +108,15 @@ impl ToolRuntime {
         let image_format = image_format_for_path(&path)?;
         let media_type = image_format.media_type();
         let bytes = read_bounded_image_bytes(&path, max_image_bytes)?;
+        let image_bytes = bytes.len();
         validate_image_magic_bytes_for_path(&path, &bytes, image_format)?;
-        let base64 = STANDARD.encode(&bytes);
+        let base64 = encode_image_base64(bytes);
         let request = build_vision_request(
             &config,
             SYSTEM_PROMPT.trim(),
             &args.prompt,
             media_type,
-            &base64,
+            base64,
         );
         let text = http.post_json(request, cancellation)?;
         let response = match &config.provider_kind {
@@ -151,7 +152,7 @@ impl ToolRuntime {
                 (meta::PROVIDER): config.provider,
                 (meta::MODEL): config.model,
                 (meta::MEDIA_TYPE): media_type,
-                (meta::IMAGE_BYTES): bytes.len(),
+                (meta::IMAGE_BYTES): image_bytes,
                 (meta::PROMPT_CHARS): args.prompt.chars().count(),
                 (meta::TRUNCATED): truncated,
             }),
@@ -357,7 +358,7 @@ fn build_vision_request(
     system_prompt: &str,
     prompt: &str,
     media_type: &str,
-    base64: &str,
+    base64: String,
 ) -> VisionHttpRequest {
     match &config.provider_kind {
         VisionProvider::OpenAiCompatible {
@@ -385,17 +386,13 @@ fn build_vision_request(
             VisionHttpRequest {
                 url: format!("{base_url}/chat/completions"),
                 headers,
-                body: json!({
-                    "model": config.model,
-                    "stream": false,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": [
-                            {"type": "text", "text": prompt},
-                            {"type": "image_url", "image_url": {"url": format!("data:{media_type};base64,{base64}")}}
-                        ]}
-                    ]
-                }),
+                body: chat_completions_view_image_body(
+                    &config.model,
+                    system_prompt,
+                    prompt,
+                    media_type,
+                    base64,
+                ),
             }
         }
         VisionProvider::OpenAiCodex {
@@ -432,16 +429,13 @@ fn build_vision_request(
             VisionHttpRequest {
                 url: ANTHROPIC_MESSAGES_URL.to_string(),
                 headers,
-                body: json!({
-                    "model": crate::model_catalog::resolve_claude_code_model_alias(&config.model),
-                    "max_tokens": 4096,
-                    "stream": false,
-                    "system": system,
-                    "messages": [{"role": "user", "content": [
-                        {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": base64}},
-                        {"type": "text", "text": prompt}
-                    ]}]
-                }),
+                body: anthropic_view_image_body(
+                    &crate::model_catalog::resolve_claude_code_model_alias(&config.model),
+                    Some(&system),
+                    prompt,
+                    media_type,
+                    base64,
+                ),
             }
         }
         VisionProvider::Anthropic { api_key } => {
@@ -454,19 +448,47 @@ fn build_vision_request(
             VisionHttpRequest {
                 url: ANTHROPIC_MESSAGES_URL.to_string(),
                 headers,
-                body: json!({
-                    "model": config.model,
-                    "max_tokens": 4096,
-                    "stream": false,
-                    "system": system_prompt,
-                    "messages": [{"role": "user", "content": [
-                        {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": base64}},
-                        {"type": "text", "text": prompt}
-                    ]}]
-                }),
+                body: anthropic_view_image_body(
+                    &config.model,
+                    Some(system_prompt),
+                    prompt,
+                    media_type,
+                    base64,
+                ),
             }
         }
     }
+}
+
+fn encode_image_base64(bytes: Vec<u8>) -> String {
+    let mut base64 = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    STANDARD.encode_string(bytes, &mut base64);
+    base64
+}
+
+fn chat_completions_view_image_body(
+    model: &str,
+    system_prompt: &str,
+    prompt: &str,
+    media_type: &str,
+    base64: String,
+) -> String {
+    let model = json_string(model);
+    let system_prompt = json_string(system_prompt);
+    let prompt = json_string(prompt);
+    let mut body = String::with_capacity(
+        180 + model.len() + system_prompt.len() + prompt.len() + media_type.len() + base64.len(),
+    );
+    body.push_str("{\"model\":");
+    body.push_str(&model);
+    body.push_str(",\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":");
+    body.push_str(&system_prompt);
+    body.push_str("},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":");
+    body.push_str(&prompt);
+    body.push_str("},{\"type\":\"image_url\",\"image_url\":{\"url\":");
+    push_data_url_json_string(&mut body, media_type, &base64);
+    body.push_str("}}]}]}");
+    body
 }
 
 fn codex_view_image_body(
@@ -474,20 +496,26 @@ fn codex_view_image_body(
     system_prompt: &str,
     prompt: &str,
     media_type: &str,
-    base64: &str,
-) -> Value {
-    json!({
-        "model": model,
-        "store": false,
-        "stream": true,
-        "instructions": system_prompt,
-        "input": [{"role": "user", "content": [
-            {"type": "input_text", "text": prompt},
-            {"type": "input_image", "image_url": format!("data:{media_type};base64,{base64}")}
-        ]}],
-        "text": {"verbosity": "low"},
-        "include": ["reasoning.encrypted_content"],
-    })
+    base64: String,
+) -> String {
+    let model = json_string(model);
+    let system_prompt = json_string(system_prompt);
+    let prompt = json_string(prompt);
+    let mut body = String::with_capacity(
+        240 + model.len() + system_prompt.len() + prompt.len() + media_type.len() + base64.len(),
+    );
+    body.push_str("{\"model\":");
+    body.push_str(&model);
+    body.push_str(",\"store\":false,\"stream\":true,\"instructions\":");
+    body.push_str(&system_prompt);
+    body.push_str(",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":");
+    body.push_str(&prompt);
+    body.push_str("},{\"type\":\"input_image\",\"image_url\":");
+    push_data_url_json_string(&mut body, media_type, &base64);
+    body.push_str(
+        "}]}],\"text\":{\"verbosity\":\"low\"},\"include\":[\"reasoning.encrypted_content\"]}",
+    );
+    body
 }
 
 fn responses_view_image_body(
@@ -495,17 +523,77 @@ fn responses_view_image_body(
     system_prompt: &str,
     prompt: &str,
     media_type: &str,
-    base64: &str,
-) -> Value {
-    json!({
-        "model": model,
-        "stream": false,
-        "instructions": system_prompt,
-        "input": [{"role": "user", "content": [
-            {"type": "input_text", "text": prompt},
-            {"type": "input_image", "image_url": format!("data:{media_type};base64,{base64}")}
-        ]}]
-    })
+    base64: String,
+) -> String {
+    let model = json_string(model);
+    let system_prompt = json_string(system_prompt);
+    let prompt = json_string(prompt);
+    let mut body = String::with_capacity(
+        180 + model.len() + system_prompt.len() + prompt.len() + media_type.len() + base64.len(),
+    );
+    body.push_str("{\"model\":");
+    body.push_str(&model);
+    body.push_str(",\"stream\":false,\"instructions\":");
+    body.push_str(&system_prompt);
+    body.push_str(",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":");
+    body.push_str(&prompt);
+    body.push_str("},{\"type\":\"input_image\",\"image_url\":");
+    push_data_url_json_string(&mut body, media_type, &base64);
+    body.push_str("}]}]}");
+    body
+}
+
+fn anthropic_view_image_body(
+    model: &str,
+    system_prompt: Option<&str>,
+    prompt: &str,
+    media_type: &str,
+    base64: String,
+) -> String {
+    let model = json_string(model);
+    let prompt = json_string(prompt);
+    let system_prompt = system_prompt.map(json_string);
+    let mut body = String::with_capacity(
+        220 + model.len()
+            + system_prompt.as_ref().map_or(0, String::len)
+            + prompt.len()
+            + media_type.len()
+            + base64.len(),
+    );
+    body.push_str("{\"model\":");
+    body.push_str(&model);
+    body.push_str(",\"max_tokens\":4096,\"stream\":false");
+    if let Some(system_prompt) = system_prompt {
+        body.push_str(",\"system\":");
+        body.push_str(&system_prompt);
+    }
+    body.push_str(",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":");
+    push_json_string_unescaped(&mut body, media_type);
+    body.push_str(",\"data\":");
+    push_json_string_unescaped(&mut body, &base64);
+    body.push_str("}},{\"type\":\"text\",\"text\":");
+    body.push_str(&prompt);
+    body.push_str("}]}]}");
+    body
+}
+
+fn json_string(value: &str) -> String {
+    serde_json::to_string(value).expect("serializing string to JSON cannot fail")
+}
+
+fn push_data_url_json_string(body: &mut String, media_type: &str, base64: &str) {
+    body.push('"');
+    body.push_str("data:");
+    body.push_str(media_type);
+    body.push_str(";base64,");
+    body.push_str(base64);
+    body.push('"');
+}
+
+fn push_json_string_unescaped(body: &mut String, value: &str) {
+    body.push('"');
+    body.push_str(value);
+    body.push('"');
 }
 
 fn json_headers() -> BTreeMap<String, String> {
@@ -554,7 +642,7 @@ fn post_json(
         cancellation,
         move || {
             builder
-                .json(&request.body)
+                .body(request.body)
                 .send()
                 .map_err(anyhow::Error::from)
         },
@@ -665,7 +753,7 @@ where
             }
         })?;
 
-    let mut body = Vec::with_capacity(max_bytes.min(8192));
+    let mut body = Vec::with_capacity(max_bytes);
     loop {
         match recv_cancellable(
             &receiver,
@@ -941,6 +1029,10 @@ mod tests {
             self.requests.borrow_mut().push(request);
             Ok(self.response.borrow().clone())
         }
+    }
+
+    fn request_body_json(request: &VisionHttpRequest) -> Value {
+        serde_json::from_str(&request.body).unwrap()
     }
 
     fn runtime(temp: &tempfile::TempDir, provider: &str, max_image_bytes: u64) -> ToolRuntime {
@@ -1233,8 +1325,8 @@ mod tests {
             .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
             .unwrap();
         let requests = fake.requests.borrow();
-        let body = &requests[0].body;
-        let body_text = body.to_string();
+        let body = request_body_json(&requests[0]);
+        let body_text = &requests[0].body;
 
         assert_eq!(body["messages"][0]["content"], SYSTEM_PROMPT.trim());
         assert!(body_text.contains("describe image"));
@@ -1266,10 +1358,8 @@ mod tests {
 
         assert_eq!(result.content, "responses ok");
         assert_eq!(requests[0].url, "http://localhost:11434/v1/responses");
-        assert_eq!(
-            requests[0].body["input"][0]["content"][1]["type"],
-            "input_image"
-        );
+        let body = request_body_json(&requests[0]);
+        assert_eq!(body["input"][0]["content"][1]["type"], "input_image");
     }
 
     #[test]
@@ -1286,10 +1376,10 @@ mod tests {
             "system prompt",
             "user prompt",
             "image/jpeg",
-            "QUJD",
+            "QUJD".to_string(),
         );
-        let body = request.body;
-        let body_text = body.to_string();
+        let body = request_body_json(&request);
+        let body_text = &request.body;
 
         assert!(body_text.contains("system prompt"));
         assert!(body_text.contains("user prompt"));
@@ -1310,9 +1400,14 @@ mod tests {
                 api_key: "secret-key".to_string(),
             },
         };
-        let request =
-            build_vision_request(&config, "system prompt", "user prompt", "image/png", "QUJD");
-        let body = request.body;
+        let request = build_vision_request(
+            &config,
+            "system prompt",
+            "user prompt",
+            "image/png",
+            "QUJD".to_string(),
+        );
+        let body = request_body_json(&request);
 
         assert_eq!(request.url, OPENAI_RESPONSES_URL);
         assert_eq!(request.headers["authorization"], "Bearer secret-key");
@@ -1354,10 +1449,8 @@ mod tests {
         assert_eq!(result.content, "ok");
         let requests = fake.requests.borrow();
         assert_eq!(requests[0].url, OPENAI_RESPONSES_URL);
-        assert_eq!(
-            requests[0].body["input"][0]["content"][1]["type"],
-            "input_image"
-        );
+        let body = request_body_json(&requests[0]);
+        assert_eq!(body["input"][0]["content"][1]["type"], "input_image");
         assert!(requests[0].headers["authorization"].contains("openai-secret"));
         crate::test_support::env::remove_env_var("MC_API_KEY");
         crate::test_support::env::remove_env_var("OPENAI_API_KEY");
@@ -1382,8 +1475,14 @@ mod tests {
                 }),
             },
         };
-        let request =
-            build_vision_request(&config, "system prompt", "user prompt", "image/png", "QUJD");
+        let request = build_vision_request(
+            &config,
+            "system prompt",
+            "user prompt",
+            "image/png",
+            "QUJD".to_string(),
+        );
+        let body = request_body_json(&request);
 
         assert_eq!(request.url, ANTHROPIC_MESSAGES_URL);
         assert_eq!(request.headers["accept"], "application/json");
@@ -1392,30 +1491,19 @@ mod tests {
         assert!(request.headers["anthropic-beta"].contains("claude-code-20250219"));
         assert!(request.headers["anthropic-beta"].contains("oauth-2025-04-20"));
         assert!(!request.headers.contains_key("x-api-key"));
-        assert_eq!(request.body["model"], "claude-sonnet-4-5-20250929");
+        assert_eq!(body["model"], "claude-sonnet-4-5-20250929");
         assert!(
-            request.body["system"]
+            body["system"]
                 .as_str()
                 .unwrap()
                 .starts_with(CLAUDE_CODE_SYSTEM_PREFIX)
         );
-        assert!(
-            request.body["system"]
-                .as_str()
-                .unwrap()
-                .contains("system prompt")
-        );
-        assert_eq!(request.body["stream"], false);
-        assert_eq!(request.body["max_tokens"], 4096);
-        assert_eq!(request.body["messages"][0]["content"][0]["type"], "image");
-        assert_eq!(
-            request.body["messages"][0]["content"][0]["source"]["data"],
-            "QUJD"
-        );
-        assert_eq!(
-            request.body["messages"][0]["content"][1]["text"],
-            "user prompt"
-        );
+        assert!(body["system"].as_str().unwrap().contains("system prompt"));
+        assert_eq!(body["stream"], false);
+        assert_eq!(body["max_tokens"], 4096);
+        assert_eq!(body["messages"][0]["content"][0]["type"], "image");
+        assert_eq!(body["messages"][0]["content"][0]["source"]["data"], "QUJD");
+        assert_eq!(body["messages"][0]["content"][1]["text"], "user prompt");
     }
 
     #[test]
@@ -1429,7 +1517,13 @@ mod tests {
                 },
             },
         };
-        let request = build_vision_request(&config, "system", "prompt", "image/jpeg", "QUJD");
+        let request = build_vision_request(
+            &config,
+            "system",
+            "prompt",
+            "image/jpeg",
+            "QUJD".to_string(),
+        );
 
         assert_eq!(request.headers["x-api-key"], "sk-ant-api-key");
         assert!(!request.headers.contains_key("authorization"));
@@ -1476,10 +1570,8 @@ mod tests {
         assert_eq!(result.content, "cc ok");
         assert_eq!(requests[0].url, ANTHROPIC_MESSAGES_URL);
         assert_eq!(requests[0].headers["x-api-key"], "claude-code-api-key");
-        assert_eq!(
-            requests[0].body["messages"][0]["content"][0]["type"],
-            "image"
-        );
+        let body = request_body_json(&requests[0]);
+        assert_eq!(body["messages"][0]["content"][0]["type"], "image");
         crate::test_support::env::remove_env_var("MC_CLAUDE_CODE_CREDENTIALS_PATH");
     }
 
@@ -1518,7 +1610,8 @@ mod tests {
             model: "sonnet".to_string(),
             provider_kind: VisionProvider::ClaudeCode { auth },
         };
-        let request = build_vision_request(&config, "system", "prompt", "image/png", "QUJD");
+        let request =
+            build_vision_request(&config, "system", "prompt", "image/png", "QUJD".to_string());
 
         assert_eq!(*calls.lock().unwrap(), 1);
         assert_eq!(request.headers["authorization"], "Bearer cc-new");
@@ -1710,7 +1803,7 @@ mod tests {
             .unwrap();
         let requests = fake.requests.borrow();
         let request = &requests[0];
-        let body = &request.body;
+        let body = request_body_json(request);
 
         assert_eq!(result.content, "codex ok");
         assert_eq!(request.url, CODEX_RESPONSES_URL);
@@ -1876,7 +1969,7 @@ mod tests {
             VisionHttpRequest {
                 url,
                 headers: json_headers(),
-                body: json!({"x":"y"}),
+                body: json!({"x":"y"}).to_string(),
             },
             &AgentCancellation::default(),
         )
@@ -1915,7 +2008,7 @@ mod tests {
             VisionHttpRequest {
                 url,
                 headers: json_headers(),
-                body: json!({"x":"y"}),
+                body: json!({"x":"y"}).to_string(),
             },
             &cancellation,
         )

@@ -58,6 +58,13 @@ impl ExistingPathPolicy {
         }
     }
 
+    pub(super) fn list_files(allow_absolute_paths: bool) -> Self {
+        Self {
+            allow_absolute_paths,
+            setting_name: "tools.list_files.absolute_paths",
+        }
+    }
+
     pub(super) fn ast_grep(allow_absolute_paths: bool) -> Self {
         Self {
             allow_absolute_paths,

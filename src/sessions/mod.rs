@@ -259,7 +259,7 @@ fn report_session_diagnostic(operation: &str, path: &Path, error: impl std::fmt:
     }
 }
 
-const SESSION_METADATA_SCHEMA_VERSION: u64 = 1;
+const SESSION_METADATA_SCHEMA_VERSION: u64 = 2;
 const SESSION_METADATA_EXTENSION: &str = "metadata.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -271,6 +271,7 @@ struct SessionMetadataRecord {
     user_input_count: usize,
     jsonl_len: u64,
     jsonl_modified_ns: Option<u128>,
+    complete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,7 +282,7 @@ pub(crate) struct SessionMetadataSummary {
 }
 
 impl SessionMetadataRecord {
-    fn empty(session: &Session, marker: JsonlMarker) -> Self {
+    fn empty(session: &Session, marker: JsonlMarker, complete: bool) -> Self {
         Self {
             schema_version: SESSION_METADATA_SCHEMA_VERSION,
             session_id: session.id.clone(),
@@ -290,6 +291,7 @@ impl SessionMetadataRecord {
             user_input_count: 0,
             jsonl_len: marker.len,
             jsonl_modified_ns: marker.modified_ns,
+            complete,
         }
     }
 
@@ -629,7 +631,10 @@ fn system_time_ns(time: SystemTime) -> u128 {
         .as_nanos()
 }
 
-fn read_session_metadata(session: &Session) -> anyhow::Result<Option<SessionMetadataRecord>> {
+fn read_session_metadata_with_policy(
+    session: &Session,
+    require_complete: bool,
+) -> anyhow::Result<Option<SessionMetadataRecord>> {
     let path = metadata_path_for_session(session);
     if !path.exists() || !session.path.exists() {
         return Ok(None);
@@ -640,7 +645,10 @@ fn read_session_metadata(session: &Session) -> anyhow::Result<Option<SessionMeta
     let Ok(record) = serde_json::from_slice::<SessionMetadataRecord>(&bytes) else {
         return Ok(None);
     };
-    if record.schema_version != SESSION_METADATA_SCHEMA_VERSION || record.session_id != session.id {
+    if record.schema_version != SESSION_METADATA_SCHEMA_VERSION
+        || record.session_id != session.id
+        || (require_complete && !record.complete)
+    {
         return Ok(None);
     }
     let marker = jsonl_marker(session)?;
@@ -648,6 +656,16 @@ fn read_session_metadata(session: &Session) -> anyhow::Result<Option<SessionMeta
         return Ok(None);
     }
     Ok(Some(record))
+}
+
+fn read_session_metadata(session: &Session) -> anyhow::Result<Option<SessionMetadataRecord>> {
+    read_session_metadata_with_policy(session, true)
+}
+
+fn read_session_metadata_for_append(
+    session: &Session,
+) -> anyhow::Result<Option<SessionMetadataRecord>> {
+    read_session_metadata_with_policy(session, false)
 }
 
 fn write_session_metadata(session: &Session, record: &SessionMetadataRecord) -> anyhow::Result<()> {
@@ -658,7 +676,7 @@ fn write_session_metadata(session: &Session, record: &SessionMetadataRecord) -> 
 fn rebuild_session_metadata_from_jsonl(session: &Session) -> anyhow::Result<SessionMetadataRecord> {
     validate_session_id(session.id.clone())?;
     let marker = jsonl_marker(session)?;
-    let mut record = SessionMetadataRecord::empty(session, marker);
+    let mut record = SessionMetadataRecord::empty(session, marker, true);
     session.visit_events_tolerant_bounded(usize::MAX, usize::MAX, |event| {
         if event.session_id == session.id {
             record.apply_event(&event);
@@ -696,7 +714,13 @@ fn update_session_metadata_after_append(
         record.jsonl_modified_ns = marker.modified_ns;
         write_session_metadata(session, &record)
     } else {
-        rebuild_session_metadata_from_jsonl(session).map(|_| ())
+        let marker = jsonl_marker(session)?;
+        let mut record = SessionMetadataRecord::empty(session, marker, false);
+        record.apply_event(event);
+        let marker = jsonl_marker(session)?;
+        record.jsonl_len = marker.len;
+        record.jsonl_modified_ns = marker.modified_ns;
+        write_session_metadata(session, &record)
     }
 }
 
@@ -1219,7 +1243,7 @@ impl Session {
             .lock()
             .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
         let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
-        let previous_metadata = read_session_metadata(self).ok().flatten();
+        let previous_metadata = read_session_metadata_for_append(self).ok().flatten();
         let is_new_session_file = !self.path.exists();
         let mut file = fs::OpenOptions::new()
             .create(true)
@@ -2248,6 +2272,47 @@ mod tests {
         assert_eq!(report.summaries[0].session.id(), "valid-session");
         assert_eq!(report.diagnostics.len(), 1);
         assert!(report.diagnostics[0].message.contains("invalid session"));
+    }
+
+    #[test]
+    fn append_without_metadata_writes_incomplete_sidecar_without_jsonl_rebuild() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("missing-sidecar").unwrap();
+        let old_title = SessionEvent::new_kind(
+            SessionEventKind::SessionTitle,
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"title":"Old Title", "provider":"p", "model":"m"}),
+        );
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!("{}\n", serde_json::to_string(&old_title).unwrap()),
+        )
+        .unwrap();
+
+        session
+            .append(&SessionEvent::new(
+                "diagnostic",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"message":"new append"}),
+            ))
+            .unwrap();
+
+        let append_record: SessionMetadataRecord =
+            serde_json::from_slice(&fs::read(metadata_path_for_session(&session)).unwrap())
+                .unwrap();
+        assert!(!append_record.complete);
+        assert_eq!(append_record.latest_title, None);
+
+        let summaries = manager.list_metadata_summaries().unwrap();
+        let rebuilt: SessionMetadataRecord =
+            serde_json::from_slice(&fs::read(metadata_path_for_session(&session)).unwrap())
+                .unwrap();
+        assert_eq!(summaries[0].latest_title.as_deref(), Some("Old Title"));
+        assert!(rebuilt.complete);
     }
 
     #[test]

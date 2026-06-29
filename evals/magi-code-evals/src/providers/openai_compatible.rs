@@ -127,6 +127,17 @@ impl OpenAiCompatibleProvider {
         }
 
         let parsed = parse_stream(&response_text)?;
+        self.artifacts_from_parsed(instruction, fixture, url, continuation, parsed)
+    }
+
+    fn artifacts_from_parsed(
+        &self,
+        instruction: &str,
+        fixture: &PromptFixture,
+        url: &str,
+        continuation: bool,
+        parsed: ParsedChatStream,
+    ) -> Result<RunArtifacts> {
         let transcript = provider_transcript(
             instruction,
             parsed.final_text.as_deref(),
@@ -144,8 +155,10 @@ impl OpenAiCompatibleProvider {
                 },
                 "response": {
                     "tool_call_count": parsed.tool_calls.len(),
+                    "tool_call_source": &parsed.tool_call_source,
                     "final_text_chars": parsed.final_text.as_ref().map_or(0, String::len),
-                    "tokens": parsed.tokens
+                    "tokens": parsed.tokens,
+                    "raw_sse": &parsed.raw_sse
                 }
             }),
         );
@@ -222,6 +235,8 @@ struct ParsedChatStream {
     tool_calls: Vec<ToolCall>,
     final_text: Option<String>,
     tokens: Option<u32>,
+    raw_sse: String,
+    tool_call_source: String,
 }
 
 #[derive(Debug, Default)]
@@ -246,6 +261,7 @@ fn parse_stream(text: &str) -> Result<ParsedChatStream> {
     let mut pending_tools: BTreeMap<u64, PendingToolCall> = BTreeMap::new();
     let mut final_text = String::new();
     let mut tokens = None;
+    let raw_sse = raw_sse_data_lines(text);
 
     for data in sse_data_events(text) {
         if data == "[DONE]" {
@@ -287,18 +303,41 @@ fn parse_stream(text: &str) -> Result<ParsedChatStream> {
         }
     }
 
-    let tool_calls = pending_tools
+    let structured_tool_calls = pending_tools
         .into_values()
         .filter(|pending| !pending.name.is_empty())
         .map(|pending| {
             parse_arguments(&pending.arguments_text).map(|args| ToolCall::new(pending.name, args))
         })
         .collect::<Result<Vec<_>>>()?;
+    let had_structured_tool_calls = !structured_tool_calls.is_empty();
+    let mut tool_calls = structured_tool_calls;
+    let mut tool_call_source = if had_structured_tool_calls {
+        "structured"
+    } else {
+        "none"
+    };
+
+    let final_text = if final_text.contains("<|tool_call>") {
+        if let Some(inline_tool_calls) = parse_gemma_inline_tool_calls(&final_text) {
+            if tool_calls.is_empty() {
+                tool_call_source = "gemma_inline";
+            }
+            tool_calls.extend(inline_tool_calls);
+            None
+        } else {
+            Some(final_text).filter(|text| !text.is_empty())
+        }
+    } else {
+        Some(final_text).filter(|text| !text.is_empty())
+    };
 
     Ok(ParsedChatStream {
         tool_calls,
-        final_text: Some(final_text).filter(|text| !text.is_empty()),
+        final_text,
         tokens,
+        raw_sse,
+        tool_call_source: tool_call_source.to_owned(),
     })
 }
 
@@ -333,11 +372,133 @@ fn parse_arguments(text: &str) -> Result<Value> {
     if text.trim().is_empty() {
         return Ok(json!({}));
     }
-    serde_json::from_str(text).map_err(|source| {
-        EvalHarnessError::ProviderSse(format!(
-            "malformed OpenAI-compatible tool arguments: {source}"
-        ))
-    })
+    serde_json::from_str(text)
+        .map(normalize_extra_quoted_tool_arguments)
+        .map_err(|source| {
+            EvalHarnessError::ProviderSse(format!(
+                "malformed OpenAI-compatible tool arguments: {source}"
+            ))
+        })
+}
+
+// Gemma 4 / diffusiongemma on vLLM emits tool calls inline in content:
+//   <|tool_call>call:NAME{key:<|"|>value<|"|>}<tool_call|>
+// The <|"|> is an escaped double quote from the tokenizer. Returns None if
+// content does not contain a whole Gemma inline tool-call payload.
+fn parse_gemma_inline_tool_calls(text: &str) -> Option<Vec<ToolCall>> {
+    if !text.contains("<|tool_call>") {
+        return None;
+    }
+    let mut calls = Vec::new();
+    let mut remaining = text.trim_start();
+    while !remaining.is_empty() {
+        let after_start = remaining.strip_prefix("<|tool_call>")?;
+        let end = after_start.find("<tool_call|>")?;
+        let body = &after_start[..end];
+        let call = parse_gemma_single_tool_call(body)?;
+        calls.push(call);
+        remaining = after_start[end + "<tool_call|>".len()..].trim_start();
+    }
+    if calls.is_empty() { None } else { Some(calls) }
+}
+
+fn parse_gemma_single_tool_call(body: &str) -> Option<ToolCall> {
+    // Body format: call:NAME{ARGS} where ARGS uses unquoted keys: {query:"value"}
+    // and quotes are escaped as <|"|> by the tokenizer.
+    let body = body.strip_prefix("call:")?;
+    let brace_start = body.find('{')?;
+    let name = body[..brace_start].trim();
+    if name.is_empty() {
+        return None;
+    }
+    let args_raw = &body[brace_start..];
+    let args_end = args_raw.rfind('}')?;
+    let args_with_braces = &args_raw[..=args_end];
+    // Unescape Gemma's <|"|> token sequences and normalize duplicated quote
+    // delimiters from patterns like <|"|>"value"<|"|>.
+    let unescaped = normalize_gemma_inline_argument_text(args_with_braces);
+    // Gemma format uses unquoted JSON keys ({query:"value"}); fix up for serde_json.
+    let args = serde_json::from_str::<Value>(&unescaped)
+        .or_else(|_| {
+            let fixed = fix_unquoted_json_keys(&unescaped);
+            serde_json::from_str::<Value>(&fixed)
+        })
+        .map(normalize_extra_quoted_tool_arguments)
+        .ok()?;
+    Some(ToolCall::new(name.to_owned(), args))
+}
+
+fn normalize_extra_quoted_tool_arguments(value: Value) -> Value {
+    match value {
+        Value::String(text) => serde_json::from_str::<String>(&text)
+            .map(Value::String)
+            .unwrap_or(Value::String(text)),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(normalize_extra_quoted_tool_arguments)
+                .collect(),
+        ),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| (key, normalize_extra_quoted_tool_arguments(value)))
+                .collect(),
+        ),
+        value => value,
+    }
+}
+
+fn normalize_gemma_inline_argument_text(text: &str) -> String {
+    text.replace("<|\"|>", "\"")
+        .replace(":\"\"", ":\"")
+        .replace("[\"\"", "[\"")
+        .replace("\"\"]", "\"]")
+        .replace("\"\"}", "\"}")
+        .replace("\"\",", "\",")
+}
+
+// ponytail: Gemma 4 emits unquoted JSON keys ({query:"value"}). This regex-free fix
+// quotes bare keys so serde_json can parse them. Ceiling: string values containing
+// bare-word patterns could misparse; upgrade to a real tokenizer if that occurs.
+fn fix_unquoted_json_keys(json: &str) -> String {
+    // Insert quotes around bare keys: {query: → {"query": and ,key: → ,"key":
+    let mut result = String::with_capacity(json.len() + 32);
+    let chars: Vec<char> = json.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        // Detect key position: after { or , (allowing whitespace)
+        if (c == '{' || c == ',') && i + 1 < chars.len() {
+            result.push(c);
+            i += 1;
+            // Skip whitespace
+            while i < chars.len() && chars[i].is_whitespace() {
+                result.push(chars[i]);
+                i += 1;
+            }
+            // If next char starts a bare key (letter or underscore) and isn't already a quote
+            if i < chars.len() && chars[i] != '"' && (chars[i].is_alphabetic() || chars[i] == '_') {
+                result.push('"');
+                while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                    result.push(chars[i]);
+                    i += 1;
+                }
+                result.push('"');
+            }
+        } else {
+            result.push(c);
+            i += 1;
+        }
+    }
+    result
+}
+
+fn raw_sse_data_lines(text: &str) -> String {
+    text.lines()
+        .filter(|line| line.trim_start().starts_with("data:"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn sse_data_events(text: &str) -> Vec<String> {
@@ -417,9 +578,162 @@ mod tests {
         );
         assert_eq!(body["messages"][3]["role"], "tool");
         assert_eq!(body["messages"][3]["tool_call_id"], "call_0");
-        assert!(body["messages"][3]["content"]
-            .as_str()
-            .is_some_and(|c| c.contains("README.md")));
+        assert!(
+            body["messages"][3]["content"]
+                .as_str()
+                .is_some_and(|c| c.contains("README.md"))
+        );
+    }
+
+    #[test]
+    fn parser_marks_structured_tool_call_source() {
+        let parsed = parse_stream(concat!(
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}\n\n",
+            "data: [DONE]\n\n"
+        ))
+        .expect("parse sse");
+
+        assert_eq!(parsed.tool_call_source, "structured");
+        assert_eq!(parsed.tool_calls.len(), 1);
+    }
+
+    #[test]
+    fn parser_marks_gemma_inline_tool_call_source() {
+        let parsed = parse_stream(concat!(
+            r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:find{query:<|\"|>smoke_test<|\"|>}<tool_call|>"}}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n"
+        ))
+        .expect("parse sse");
+
+        assert_eq!(parsed.tool_call_source, "gemma_inline");
+        assert_eq!(parsed.tool_calls.len(), 1);
+    }
+
+    #[test]
+    fn parser_marks_no_tool_call_source() {
+        let parsed = parse_stream(concat!(
+            r#"data: {"choices":[{"delta":{"content":"Here is my answer: 42"}}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n"
+        ))
+        .expect("parse sse");
+
+        assert_eq!(parsed.tool_call_source, "none");
+        assert!(parsed.tool_calls.is_empty());
+    }
+
+    #[test]
+    fn parser_normalizes_extra_quoted_structured_tool_arguments() {
+        let arguments = json!({
+            "query": "\"some_value\"",
+            "paths": ["\"README.md\""]
+        })
+        .to_string();
+        let sse = format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            json!({
+                "choices": [{
+                    "delta": {
+                        "tool_calls": [{
+                            "index": 0,
+                            "type": "function",
+                            "function": {
+                                "name": "find",
+                                "arguments": arguments
+                            }
+                        }]
+                    }
+                }]
+            })
+        );
+
+        let parsed = parse_stream(&sse).expect("parse sse");
+
+        assert_eq!(parsed.tool_call_source, "structured");
+        assert_eq!(parsed.tool_calls.len(), 1);
+        assert_eq!(parsed.tool_calls[0].args["query"], "some_value");
+        assert_eq!(parsed.tool_calls[0].args["paths"][0], "README.md");
+    }
+
+    #[test]
+    fn provider_transcript_metadata_serializes_structured_and_gemma_raw_sse() {
+        let provider =
+            OpenAiCompatibleProvider::new(OpenAiCompatibleConfig::new("qwen-test", "test-key"));
+        let fixture = PromptFixture {
+            system_prompt: "system".to_owned(),
+            tool_schemas: json!([]),
+        };
+        let structured_sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let gemma_sse = concat!(
+            r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:find{query:<|\"|>smoke_test<|\"|>}<tool_call|>"}}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let structured = provider
+            .artifacts_from_parsed(
+                "use read",
+                &fixture,
+                "https://example.test/v1/chat/completions",
+                false,
+                parse_stream(structured_sse).expect("parse structured sse"),
+            )
+            .expect("structured artifacts");
+        let gemma = provider
+            .artifacts_from_parsed(
+                "use find",
+                &fixture,
+                "https://example.test/v1/chat/completions",
+                false,
+                parse_stream(gemma_sse).expect("parse gemma sse"),
+            )
+            .expect("gemma artifacts");
+
+        let structured_json =
+            serde_json::to_value(&structured.transcript).expect("serialize structured transcript");
+        assert_eq!(
+            structured_json[1]["metadata"]["response"]["raw_sse"],
+            raw_sse_data_lines(structured_sse)
+        );
+        assert_eq!(
+            structured_json[1]["metadata"]["response"]["tool_call_source"],
+            "structured"
+        );
+
+        let gemma_json =
+            serde_json::to_value(&gemma.transcript).expect("serialize gemma transcript");
+        assert_eq!(
+            gemma_json[1]["metadata"]["response"]["raw_sse"],
+            raw_sse_data_lines(gemma_sse)
+        );
+        assert_eq!(
+            gemma_json[1]["metadata"]["response"]["tool_call_source"],
+            "gemma_inline"
+        );
+    }
+
+    #[test]
+    fn parser_captures_raw_sse_data_lines() {
+        let parsed = parse_stream(concat!(
+            ": keepalive\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n",
+            "event: done\n",
+            "data: [DONE]\n\n"
+        ))
+        .expect("parse sse");
+
+        assert_eq!(
+            parsed.raw_sse,
+            concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}",
+                "\n",
+                "data: [DONE]"
+            )
+        );
     }
 
     #[test]
@@ -458,9 +772,105 @@ mod tests {
             .iter()
             .map(|call| call.name.as_str())
             .collect::<Vec<_>>();
+        assert_eq!(names, vec!["bash", "write", "edit", "browser", "subagents"]);
+    }
+
+    #[test]
+    fn gemma_inline_tool_call_parsed_from_content_delta() {
+        let artifacts = parse_openai_compatible_sse(concat!(
+            r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:find{query:<|\"|>smoke_test<|\"|>}<tool_call|>"}}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n"
+        ))
+        .expect("parse sse");
+
+        assert_eq!(artifacts.final_text, None);
+        assert_eq!(artifacts.tool_calls.len(), 1);
+        assert_eq!(artifacts.tool_calls[0].name, "find");
+        assert_eq!(artifacts.tool_calls[0].args, json!({"query": "smoke_test"}));
+    }
+
+    #[test]
+    fn gemma_inline_tool_call_multi_param_parsed() {
+        let artifacts = parse_openai_compatible_sse(concat!(
+            r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:bash{command:<|\"|>ls -la<|\"|>,cwd:<|\"|>/tmp<|\"|>}<tool_call|>"}}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n"
+        ))
+        .expect("parse sse");
+
+        assert_eq!(artifacts.final_text, None);
+        assert_eq!(artifacts.tool_calls.len(), 1);
+        assert_eq!(artifacts.tool_calls[0].name, "bash");
         assert_eq!(
-            names,
-            vec!["bash", "write", "edit", "browser", "subagents"]
+            artifacts.tool_calls[0].args,
+            json!({"command": "ls -la", "cwd": "/tmp"})
         );
+    }
+
+    #[test]
+    fn gemma_inline_tool_call_split_across_sse_chunks() {
+        let artifacts = parse_openai_compatible_sse(concat!(
+            r#"data: {"choices":[{"delta":{"content":"<|tool_call>"}}]}"#,
+            "\n\n",
+            r#"data: {"choices":[{"delta":{"content":"call:find{query:<|\"|>test<|\"|>"}}]}"#,
+            "\n\n",
+            r#"data: {"choices":[{"delta":{"content":"}<tool_call|>"}}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n"
+        ))
+        .expect("parse sse");
+
+        assert_eq!(artifacts.final_text, None);
+        assert_eq!(artifacts.tool_calls.len(), 1);
+        assert_eq!(artifacts.tool_calls[0].name, "find");
+        assert_eq!(artifacts.tool_calls[0].args, json!({"query": "test"}));
+    }
+
+    #[test]
+    fn gemma_inline_tool_call_with_double_quoted_array_value_parsed() {
+        let artifacts = parse_openai_compatible_sse(concat!(
+            r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:read{paths:[<|\"|>\"smoke_test.log\"<|\"|>]}<tool_call|>"}}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n"
+        ))
+        .expect("parse sse");
+
+        assert_eq!(artifacts.final_text, None);
+        assert_eq!(artifacts.tool_calls.len(), 1);
+        assert_eq!(artifacts.tool_calls[0].name, "read");
+        assert_eq!(
+            artifacts.tool_calls[0].args,
+            json!({"paths": ["smoke_test.log"]})
+        );
+    }
+
+    #[test]
+    fn normal_text_without_gemma_markers_passes_through() {
+        let artifacts = parse_openai_compatible_sse(concat!(
+            r#"data: {"choices":[{"delta":{"content":"Here is my answer: 42"}}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n"
+        ))
+        .expect("parse sse");
+
+        assert_eq!(
+            artifacts.final_text.as_deref(),
+            Some("Here is my answer: 42")
+        );
+        assert!(artifacts.tool_calls.is_empty());
+    }
+
+    #[test]
+    fn explanatory_text_containing_gemma_marker_passes_through() {
+        let text = "Example only: <|tool_call>call:find{query:<|\\\"|>test<|\\\"|>}<tool_call|>";
+        let sse = format!(
+            "data: {{\"choices\":[{{\"delta\":{{\"content\":{}}}}}]}}\n\ndata: [DONE]\n\n",
+            serde_json::to_string(text).expect("serialize content")
+        );
+        let artifacts = parse_openai_compatible_sse(&sse).expect("parse sse");
+
+        assert_eq!(artifacts.final_text.as_deref(), Some(text));
+        assert!(artifacts.tool_calls.is_empty());
     }
 }

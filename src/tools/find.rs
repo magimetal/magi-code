@@ -19,14 +19,13 @@ impl FindSearchService {
         let (search_root, output_prefix) = match request.path_filter.as_ref() {
             Some(path_filter) => {
                 let resolved = cwd.join(path_filter).canonicalize()?;
-                if !resolved.starts_with(&cwd) {
-                    anyhow::bail!("find path search path must be under cwd");
-                }
                 if !resolved.is_dir() {
                     anyhow::bail!("find path search path must be a directory");
                 }
-                let prefix =
-                    normalize_filter_prefix(resolved.strip_prefix(&cwd).unwrap_or(&resolved));
+                let prefix = match resolved.strip_prefix(&cwd) {
+                    Ok(relative) => normalize_filter_prefix(relative),
+                    Err(_) => resolved.to_string_lossy().replace('\\', "/"),
+                };
                 (resolved, prefix)
             }
             None => (cwd.clone(), String::new()),
@@ -188,12 +187,12 @@ impl ToolRuntime {
         if !resolved.is_dir() {
             anyhow::bail!("find path must be a directory");
         }
-        if !resolved.starts_with(&self.cwd_canonical) {
-            anyhow::bail!("find path must be under cwd");
+        if !resolved.starts_with(&self.cwd_canonical) && !self.find_absolute_paths {
+            self.ensure_inside_with_setting(&resolved, "tools.find.absolute_paths")?;
         }
         Ok(resolved
             .strip_prefix(&self.cwd_canonical)
-            .unwrap_or(Path::new(""))
+            .unwrap_or(&resolved)
             .to_path_buf())
     }
 }
@@ -235,8 +234,16 @@ fn collect_path_matches(
         if !kind_includes(kind, item_kind) {
             continue;
         }
-        let relative = normalize_relative_path(path.strip_prefix(cwd).unwrap_or(path));
-        if relative.is_empty() || relative.starts_with('/') || relative.contains(":/") {
+        let search_root_relative = search_root.starts_with(cwd);
+        let relative = if search_root_relative {
+            normalize_relative_path(path.strip_prefix(cwd).unwrap_or(path))
+        } else {
+            path.to_string_lossy().replace('\\', "/")
+        };
+        if relative.is_empty()
+            || (search_root_relative && relative.starts_with('/'))
+            || (search_root_relative && relative.contains(":/"))
+        {
             continue;
         }
         if !output_prefix.is_empty() && !path_matches_filter(&relative, output_prefix) {
@@ -355,6 +362,97 @@ fn query_without_filter_prefix(query: &str, prefix: &str) -> Option<String> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn find_path_filter_allows_absolute_outside_cwd_when_setting_true() {
+        let cwd = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        let mut runtime = ToolRuntime::new(cwd.path()).unwrap();
+        runtime.find_absolute_paths = true;
+
+        let filter = runtime
+            .find_path_filter(outside.path().to_str().unwrap())
+            .unwrap();
+
+        assert_eq!(filter, outside.path().canonicalize().unwrap());
+    }
+
+    #[test]
+    fn find_path_filter_rejects_absolute_outside_cwd_when_setting_false() {
+        let cwd = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        let mut runtime = ToolRuntime::new(cwd.path()).unwrap();
+        runtime.find_absolute_paths = false;
+
+        let error = runtime
+            .find_path_filter(outside.path().to_str().unwrap())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("tools.find.absolute_paths"), "{error}");
+    }
+
+    #[test]
+    fn path_search_outside_cwd_returns_absolute_matches() {
+        let root = tempfile::TempDir::new().unwrap();
+        let cwd = root.path().join("cwd");
+        let outside = root.path().join("outside");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("outside_target.txt"), "").unwrap();
+        let service = FindSearchService;
+
+        let result = service
+            .path_search(FindPathSearchRequest {
+                cwd,
+                query: "outside".to_string(),
+                path_filter: Some(outside.canonicalize().unwrap()),
+                kind: FindKind::Files,
+                offset: 0,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(
+            result.items[0].relative_path,
+            outside
+                .join("outside_target.txt")
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        );
+    }
+
+    #[test]
+    fn path_search_outside_cwd_keeps_absolute_paths_containing_drive_separator() {
+        let root = tempfile::TempDir::new().unwrap();
+        let cwd = root.path().join("cwd");
+        let outside = root.path().join("C:/outside");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("target.txt"), "").unwrap();
+        let service = FindSearchService;
+
+        let result = service
+            .path_search(FindPathSearchRequest {
+                cwd,
+                query: "target".to_string(),
+                path_filter: Some(outside.canonicalize().unwrap()),
+                kind: FindKind::Files,
+                offset: 0,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(result.items.len(), 1);
+        assert!(
+            result.items[0]
+                .relative_path
+                .contains("C:/outside/target.txt")
+        );
+    }
 
     #[test]
     fn find_path_filter_uses_scoped_search_before_broad_root() {

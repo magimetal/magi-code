@@ -14,7 +14,7 @@ impl ToolRuntime {
     pub(super) fn list_files(&self, args: ListFilesArgs) -> anyhow::Result<ToolResult> {
         let path = self.resolve_existing_path(
             &args.path,
-            super::fs::ExistingPathPolicy::find(self.find_absolute_paths),
+            super::fs::ExistingPathPolicy::list_files(self.list_files_absolute_paths),
         )?;
         if !path.is_dir() {
             anyhow::bail!("list_files path must be a directory");
@@ -48,5 +48,47 @@ impl ToolRuntime {
             metadata: json!({(meta::PATH): args.path, (meta::FILES): files.len(), (meta::TRUNCATED): truncated}),
             display: ToolResultDisplay::default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::ToolRuntime;
+    use std::fs;
+
+    #[test]
+    fn list_files_allows_absolute_outside_cwd_when_setting_true() {
+        let cwd = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        fs::write(outside.path().join("visible.txt"), "content").unwrap();
+        fs::create_dir(outside.path().join("hidden_dir")).unwrap();
+        let mut runtime = ToolRuntime::new(cwd.path()).unwrap();
+        runtime.list_files_absolute_paths = true;
+
+        let result = runtime
+            .list_files(ListFilesArgs {
+                path: outside.path().to_string_lossy().into_owned(),
+            })
+            .unwrap();
+
+        assert_eq!(result.content, "visible.txt");
+    }
+
+    #[test]
+    fn list_files_rejects_absolute_outside_cwd_when_setting_false() {
+        let cwd = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        let mut runtime = ToolRuntime::new(cwd.path()).unwrap();
+        runtime.list_files_absolute_paths = false;
+
+        let error = runtime
+            .list_files(ListFilesArgs {
+                path: outside.path().to_string_lossy().into_owned(),
+            })
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("tools.list_files.absolute_paths"), "{error}");
     }
 }

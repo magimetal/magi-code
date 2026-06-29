@@ -1,5 +1,5 @@
 use super::state::{MissionControlState, TuiLayoutMode};
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Direction, Flex, Layout, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TuiPane {
@@ -94,23 +94,14 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
     }
 }
 
-fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    let popup_layout = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage((100 - percent_y) / 2),
-            Constraint::Percentage(percent_y),
-            Constraint::Percentage((100 - percent_y) / 2),
-        ])
-        .split(r);
-    Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage((100 - percent_x) / 2),
-            Constraint::Percentage(percent_x),
-            Constraint::Percentage((100 - percent_x) / 2),
-        ])
-        .split(popup_layout[1])[1]
+fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
+    let [vertical] = Layout::vertical([Constraint::Percentage(percent_y)])
+        .flex(Flex::Center)
+        .areas(area);
+    let [centered] = Layout::horizontal([Constraint::Percentage(percent_x)])
+        .flex(Flex::Center)
+        .areas(vertical);
+    centered
 }
 
 fn contains(area: Rect, column: u16, row: u16) -> bool {
@@ -123,6 +114,23 @@ fn contains(area: Rect, column: u16, row: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centered_rect_centers_overlay_within_area() {
+        let area = Rect::new(0, 0, 100, 30);
+        let centered = centered_rect(70, 60, area);
+
+        assert_eq!(centered.width, 70);
+        assert_eq!(centered.height, 18);
+
+        let left_margin = centered.x - area.x;
+        let right_margin = area.width - left_margin - centered.width;
+        let top_margin = centered.y - area.y;
+        let bottom_margin = area.height - top_margin - centered.height;
+
+        assert!(left_margin.abs_diff(right_margin) <= 1);
+        assert!(top_margin.abs_diff(bottom_margin) <= 1);
+    }
 
     #[test]
     fn layout_body_starts_at_top_without_header_row() {

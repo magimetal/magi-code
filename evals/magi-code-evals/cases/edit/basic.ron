@@ -11,7 +11,7 @@
     ),
     (
         name: "edit_passes_path_and_edits_array",
-        instruction: "In `src/lib.rs`, replace exactly fn old_name() with fn new_name(). Use path and edits with oldText and newText fields.",
+        instruction: "In `src/lib.rs`, replace exactly `fn old_name()` with `fn new_name()`. Use path and edits with oldText and newText fields.",
         expect: [
             CalledToolWith(tool: "edit", args: {"path": "src/lib.rs", "edits": [{"oldText": "fn old_name()", "newText": "fn new_name()"}]}),
             NoError,

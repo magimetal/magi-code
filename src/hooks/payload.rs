@@ -210,6 +210,103 @@ struct PayloadRef {
     digest_sha256: String,
 }
 
+#[derive(Serialize)]
+struct PayloadBodyRef<'a> {
+    request: &'a Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<&'a Value>,
+}
+
+#[derive(Serialize)]
+struct InlinePayload<'a> {
+    inline: bool,
+    status: &'static str,
+    data: PayloadBodyRef<'a>,
+}
+
+struct InlineEnvelopeJsonInput<'a> {
+    phase: HookPhase,
+    hook: &'a HookDefinition,
+    hook_index: usize,
+    call: &'a ToolCall,
+    context: &'a HookContextEnvelope,
+    affected_paths: &'a [AffectedPath],
+    payload_mode: HookPayloadMode,
+    failure_policy: HookFailurePolicy,
+    request: &'a Value,
+    result: Option<&'a Value>,
+}
+
+#[derive(Serialize)]
+struct InlineEnvelopeRef<'a> {
+    schema: &'static str,
+    schema_version: u8,
+    phase: &'static str,
+    hook: InlineEnvelopeHook,
+    tool: InlineEnvelopeTool<'a>,
+    context: &'a HookContextEnvelope,
+    affected_paths: &'a [AffectedPath],
+    payload: InlinePayload<'a>,
+    payload_ref: Value,
+    cwd: &'a str,
+    payload_mode: &'static str,
+    request: &'a Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<&'a Value>,
+}
+
+#[derive(Serialize)]
+struct InlineEnvelopeHook {
+    label: String,
+    index: usize,
+    failure_policy: &'static str,
+    payload_mode: &'static str,
+}
+
+#[derive(Serialize)]
+struct InlineEnvelopeTool<'a> {
+    name: &'a str,
+    call_id: &'a str,
+}
+
+fn inline_envelope_json(input: InlineEnvelopeJsonInput<'_>) -> serde_json::Result<String> {
+    serde_json::to_string(&InlineEnvelopeRef {
+        schema: HOOK_SCHEMA,
+        schema_version: HOOK_SCHEMA_VERSION,
+        phase: input.phase.as_str(),
+        hook: InlineEnvelopeHook {
+            label: input.hook.effective_label(),
+            index: input.hook_index,
+            failure_policy: input.failure_policy.as_str(),
+            payload_mode: input.payload_mode.as_str(),
+        },
+        tool: InlineEnvelopeTool {
+            name: &input.call.name,
+            call_id: &input.call.id,
+        },
+        context: input.context,
+        affected_paths: input.affected_paths,
+        payload: InlinePayload {
+            inline: true,
+            status: "inline",
+            data: PayloadBodyRef {
+                request: input.request,
+                result: input.result,
+            },
+        },
+        payload_ref: Value::Null,
+        cwd: &input.context.cwd,
+        payload_mode: input.payload_mode.as_str(),
+        request: input.request,
+        result: input.result,
+    })
+}
+
+fn inline_body_guarantees_overflow(body_text: Option<&str>) -> bool {
+    // Inline envelope adds metadata around payload.data, so a body at the stdin cap can never fit.
+    body_text.is_some_and(|text| text.len() >= HOOK_MAX_STDIN_BYTES)
+}
+
 impl HookRuntime {
     pub(super) fn build_payload(
         &self,
@@ -224,17 +321,18 @@ impl HookRuntime {
         let cleanup_warnings = Arc::new(std::sync::Mutex::new(Vec::new()));
         let request = request_payload(payload_mode, call);
         let result_payload = result.map(|result| result_payload(payload_mode, result));
-        let body = payload_body(&request, result_payload.as_ref());
         let mut body_text = (payload_mode == HookPayloadMode::Full)
-            .then(|| serde_json::to_string(&body))
+            .then(|| {
+                serde_json::to_string(&PayloadBodyRef {
+                    request: &request,
+                    result: result_payload.as_ref(),
+                })
+            })
             .transpose()?;
         let affected_paths = affected_paths_for_call(&self.cwd, call, self.path_policies);
         let context_envelope = context_envelope(&self.cwd, context);
-        let should_try_ref_first = body_text
-            .as_ref()
-            .is_some_and(|text| text.len() > HOOK_MAX_STDIN_BYTES);
-        if !should_try_ref_first {
-            let envelope = envelope_value(EnvelopeValueInput {
+        if !inline_body_guarantees_overflow(body_text.as_deref()) {
+            let inline = inline_envelope_json(InlineEnvelopeJsonInput {
                 phase,
                 hook,
                 hook_index,
@@ -243,12 +341,9 @@ impl HookRuntime {
                 affected_paths: &affected_paths,
                 payload_mode,
                 failure_policy: hook.failure_policy.unwrap_or(self.settings.failure_policy),
-                payload: json!({"inline": true, "status": "inline", "data": body.clone()}),
-                payload_ref: Value::Null,
-                request: request.clone(),
-                result: result_payload.clone(),
-            });
-            let inline = serde_json::to_string(&envelope)?;
+                request: &request,
+                result: result_payload.as_ref(),
+            })?;
             if inline.len() <= HOOK_MAX_STDIN_BYTES {
                 return Ok(HookPayloadArtifacts {
                     stdin_json: inline,
@@ -260,7 +355,7 @@ impl HookRuntime {
 
         let body_text = match body_text.take() {
             Some(body_text) => body_text,
-            None => serde_json::to_string(&body)?,
+            None => serde_json::to_string(&payload_body(&request, result_payload.as_ref()))?,
         };
         let body_bytes = body_text.len();
         if payload_mode == HookPayloadMode::Full
@@ -538,13 +633,19 @@ pub(super) fn affected_paths_for_call(
         return Vec::new();
     };
     let raw_paths = affected_path_raw_values(call);
+    // Runtime cwd is canonical; tests/external callers may pass non-canonical cwd directly.
+    let Ok(canonical_cwd) = cwd.canonicalize() else {
+        return Vec::new();
+    };
     raw_paths
         .into_iter()
         .filter_map(|raw_path| {
-            normalize_affected_path(cwd, raw_path, source.resolution).map(|path| AffectedPath {
-                path,
-                kind: source.kind,
-                source: source.source,
+            normalize_affected_path(&canonical_cwd, raw_path, source.resolution).map(|path| {
+                AffectedPath {
+                    path,
+                    kind: source.kind,
+                    source: source.source,
+                }
             })
         })
         .take(MAX_AFFECTED_PATHS)
@@ -600,6 +701,13 @@ fn affected_path_source(tool_name: &str, policies: HookPathPolicies) -> Option<A
                 allow_absolute_paths: policies.find_absolute_paths,
             },
         }),
+        "list_files" => Some(AffectedPathSource {
+            kind: "read_target",
+            source: "request.path",
+            resolution: AffectedPathResolution::Existing {
+                allow_absolute_paths: policies.list_files_absolute_paths,
+            },
+        }),
         "write" => Some(AffectedPathSource {
             kind: "write_target",
             source: "request.path",
@@ -626,8 +734,6 @@ fn normalize_affected_path(
     if raw_path.trim().is_empty() || raw_path.chars().count() > MAX_AFFECTED_PATH_CHARS {
         return None;
     }
-    // Runtime cwd is canonical; tests/external callers may pass non-canonical cwd directly.
-    let cwd = cwd.canonicalize().ok()?;
     let user_path = Path::new(raw_path);
     let is_absolute = user_path.is_absolute();
     let candidate = if is_absolute {
@@ -638,10 +744,10 @@ fn normalize_affected_path(
     match resolution {
         AffectedPathResolution::Existing {
             allow_absolute_paths,
-        } => normalize_existing_affected_path(&cwd, &candidate, is_absolute, allow_absolute_paths),
+        } => normalize_existing_affected_path(cwd, &candidate, is_absolute, allow_absolute_paths),
         AffectedPathResolution::Write {
             allow_absolute_paths,
-        } => normalize_write_affected_path(&cwd, &candidate, is_absolute, allow_absolute_paths),
+        } => normalize_write_affected_path(cwd, &candidate, is_absolute, allow_absolute_paths),
     }
 }
 
