@@ -44,6 +44,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.45.2`
+
+`v0.45.2` is a patch release with eval harness provider-matrix expansion, OpenAI-compatible transcript diagnostics, and slash-command alias cleanup. It adds Framework and Z.ai eval coverage, captures tool-call source/raw SSE metadata for diagnostics, and keeps `/model` as the single model selector command by removing the `/models` alias.
+
+Before tagging `v0.45.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.45.2"` and README badges or version references match.
+2. Confirm the `v0.45.2` changelog calls out:
+   - Framework eval provider support reading `custom_providers.framework.base_url` with optional keyless requests.
+   - Z.ai eval provider support using its coding API endpoint.
+   - OpenAI-compatible eval transcript metadata for tool-call source and raw SSE data lines.
+   - `/models` alias removal while `/model` remains canonical.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.45.2`.
+5. Commit with subject `release: v0.45.2`.
+6. Create and push the immutable annotated tag `v0.45.2`.
+7. Publish a GitHub Release for `v0.45.2` using the changelog notes.
+
+Do not tag `v0.45.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.45.1`
 
 `v0.45.1` is a patch release with provider timeout recovery, `find` absolute-path policy correction, `list_files` policy separation, and performance reductions across provider body building, `view_image`, settings startup, hooks, Mission Control diff rendering, and session append metadata.

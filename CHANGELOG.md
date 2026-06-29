@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.45.2] - 2026-06-29
+
 ### Added
 
 - Added Framework and Z.ai providers to the eval harness matrix: Framework can read `custom_providers.framework.base_url` from settings with optional keyless requests, and Z.ai uses its coding API endpoint.
