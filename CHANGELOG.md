@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Slimmed MCP configuration detail in README to a concise entry-point reference; full transport, OAuth, security, and diagnostics detail remains in `docs/features/mcp-stdio-tools.md`.
+- Added EvalForge badge and tool-eval report share card to README.
 ### Changed
 
 - Eliminated O(n²) duplicate tool-result scan in OpenAI/Codex body builder: replaced per-item linear scan of accumulated input with a `HashSet<String>` seen-call-id set, matching the existing chat/Anthropic builder pattern.

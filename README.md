@@ -15,6 +15,11 @@
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20Anthropic%20%7C%20custom-412991"></a>
   <a href="docs/features/mission-control-tui.md"><img alt="TUI" src="https://img.shields.io/badge/TUI-Mission%20Control-8A2BE2"></a>
+  <a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2/badge.svg"></a>
+</p>
+
+<p align="center">
+  <a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge Report" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2.svg"></a>
 </p>
 
 > **TL;DR:** install latest stable release tag, run `magi-code`, use `/login` to connect provider, then launch from repository you want agent to work in.
@@ -159,45 +164,7 @@ Opt-in subdirectory `AGENTS.md` discovery:
 
 Default false. When enabled, path-aware built-in tools (`read`, `view_image`, `edit`, `write`, `list_files`, plus explicit-path `grep`, `find`, and `ast_grep`) load newly discovered subdirectory `AGENTS.md` files as provider-visible context, nearest ancestor first. Walk stays inside active project root, stops before root `AGENTS.md`, is symlink-safe, caps files at 256KB, and dedupes per session. Excludes `bash`, browser, web/code search, MCP, skills, and subagents.
 
-Example MCP server settings:
-
-```json
-{
-  "mcp_servers": {
-    "filesystem": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["/path/to/server.js"],
-      "env": { "MCP_ROOT": "/tmp/mcp-root" },
-      "enabled": true,
-      "timeout": 30
-    },
-    "remote_search": {
-      "type": "http",
-      "url": "https://mcp.example.com/mcp",
-      "headers": {
-        "Authorization": "{env:MCP_REMOTE_SEARCH_TOKEN}",
-        "X-Team": "platform"
-      },
-      "enabled": true,
-      "timeout": 30
-    },
-    "oauth_search": {
-      "type": "http",
-      "url": "https://mcp.example.com/mcp",
-      "oauth": {
-        "client_id": "your-client-id",
-        "scopes": ["read", "tools"],
-        "authorization_server": "https://auth.example.com"
-      },
-      "enabled": true,
-      "timeout": 30
-    }
-  }
-}
-```
-
-MCP tools are exposed as `mcp__server__tool`. Diagnose setup with `magi-code mcp list` or `magi-code mcp test <server>`. Authenticate OAuth HTTP servers with `magi-code mcp login <server>` and remove local tokens with `magi-code mcp logout <server>`. HTTP MCP requires HTTPS except localhost loopback HTTP, redacts all header values, requires `{env:VAR}` for sensitive static headers, and stores MCP OAuth tokens under `$MC_HOME/mcp-tokens/<server>.json`, never in `settings.json`. Legacy SSE, WebSocket, resources, and prompts are not supported. Full details: [MCP stdio and HTTP tools](docs/features/mcp-stdio-tools.md).
+MCP stdio and HTTP tool servers are configured under `mcp_servers` in `settings.json` and exposed to the agent as `mcp__<server>__<tool>`. Diagnose setup with `magi-code mcp list` or `magi-code mcp test <server>`; authenticate OAuth HTTP servers with `magi-code mcp login <server>`. Full transport, OAuth, security, header-redaction, and diagnostics details live in [MCP stdio and HTTP tools](docs/features/mcp-stdio-tools.md).
 
 Example `view_image` vision tool settings:
 
