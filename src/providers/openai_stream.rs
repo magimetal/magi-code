@@ -204,11 +204,13 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> Result<(), StreamAttemptError> {
     let mut made_semantic_progress = false;
+    let mut unsafe_recovery_progress = false;
     let mut last_semantic_progress = Instant::now();
     let stream_result =
         transport.stream_json_cancellable(http_request, cancellation, &mut |chunk| {
             cancellation.check()?;
             let outcome = parser.push_chunk_outcome(chunk)?;
+            unsafe_recovery_progress |= outcome.unsafe_recovery_progress;
             if outcome.semantic_progress {
                 made_semantic_progress = true;
                 last_semantic_progress = Instant::now();
@@ -228,7 +230,7 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         });
     if let Err(error) = stream_result {
         return Err(StreamAttemptError {
-            error: incomplete_stream_error(error, made_semantic_progress),
+            error: incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress),
             made_semantic_progress,
         });
     }
@@ -236,7 +238,11 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         Ok(events) => events,
         Err(error) => {
             return Err(StreamAttemptError {
-                error: incomplete_stream_error(error, made_semantic_progress),
+                error: incomplete_stream_error(
+                    error,
+                    made_semantic_progress,
+                    unsafe_recovery_progress,
+                ),
                 made_semantic_progress,
             });
         }
@@ -261,15 +267,24 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     Ok(())
 }
 
-fn incomplete_stream_error(error: anyhow::Error, made_semantic_progress: bool) -> anyhow::Error {
+fn incomplete_stream_error(
+    error: anyhow::Error,
+    made_semantic_progress: bool,
+    unsafe_recovery_progress: bool,
+) -> anyhow::Error {
     if !made_semantic_progress
         || is_run_canceled(&error)
         || contains_actionable_provider_error(&error)
     {
         return error;
     }
+    let unsafe_suffix = if unsafe_recovery_progress {
+        "; unsafe tool-call progress observed"
+    } else {
+        ""
+    };
     ProviderError::stream_failed_incomplete(format!(
-        "provider stream ended prematurely after partial response; response is incomplete: {error}"
+        "provider stream ended prematurely after partial response; response is incomplete: {error}{unsafe_suffix}"
     ))
     .into()
 }
@@ -351,6 +366,7 @@ mod tests {
             Ok(StreamParseOutcome {
                 events: vec![ProviderEvent::TextDelta("partial".to_string())],
                 semantic_progress: true,
+                unsafe_recovery_progress: false,
             })
         }
 
@@ -527,6 +543,7 @@ mod tests {
             Ok(StreamParseOutcome {
                 events: vec![ProviderEvent::Done],
                 semantic_progress: true,
+                unsafe_recovery_progress: false,
             })
         }
 

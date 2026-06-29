@@ -387,12 +387,14 @@ impl AnthropicStreamParser {
         let mut buffer = std::mem::take(&mut self.event_buffer);
         let mut events = Vec::new();
         let mut semantic_progress = false;
+        let mut unsafe_recovery_progress = false;
         while let Some((boundary, boundary_len)) = next_sse_event_boundary(&buffer) {
             let parsed = sse_data(&buffer[..boundary]).map(|data| self.parse_data_event(&data));
             buffer.drain(..boundary + boundary_len);
             if let Some(parsed) = parsed {
                 let parsed = parsed?;
                 semantic_progress |= parsed.semantic_progress || !parsed.events.is_empty();
+                unsafe_recovery_progress |= parsed.unsafe_recovery_progress;
                 events.extend(parsed.events);
             }
         }
@@ -405,6 +407,7 @@ impl AnthropicStreamParser {
         Ok(crate::providers::stream::StreamParseOutcome {
             events,
             semantic_progress,
+            unsafe_recovery_progress,
         })
     }
 
@@ -451,6 +454,7 @@ impl AnthropicStreamParser {
         }
         let mut events = Vec::new();
         let mut semantic_progress = false;
+        let mut unsafe_recovery_progress = false;
         match event_type {
             "message_start" | "message_delta" => {
                 if let Some(event) = self.parse_usage_event(&value) {
@@ -486,6 +490,7 @@ impl AnthropicStreamParser {
                     },
                 );
                 semantic_progress = true;
+                unsafe_recovery_progress = true;
             }
             "content_block_delta" => match value.pointer("/delta/type").and_then(Value::as_str) {
                 Some("text_delta") => {
@@ -496,6 +501,13 @@ impl AnthropicStreamParser {
                 }
                 Some("input_json_delta") => {
                     let index = event_index(&value, "content_block_delta input_json_delta")?;
+                    if value
+                        .pointer("/delta/partial_json")
+                        .and_then(Value::as_str)
+                        .is_some()
+                    {
+                        unsafe_recovery_progress = true;
+                    }
                     if let Some(delta) =
                         value.pointer("/delta/partial_json").and_then(Value::as_str)
                         && let Some(pending) = self.pending_tools.get_mut(&index)
@@ -547,6 +559,7 @@ impl AnthropicStreamParser {
         Ok(crate::providers::stream::StreamParseOutcome {
             events,
             semantic_progress,
+            unsafe_recovery_progress,
         })
     }
 
@@ -968,6 +981,28 @@ mod tests {
 
         assert_eq!(*attempts.lock().unwrap(), 2);
         assert_eq!(events, vec![ProviderEvent::Done]);
+    }
+
+    #[test]
+    fn anthropic_stream_parser_marks_tool_progress_unsafe_for_recovery() {
+        let mut parser = AnthropicStreamParser::default();
+
+        let start = parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n").unwrap();
+        assert!(start.semantic_progress);
+        assert!(start.unsafe_recovery_progress);
+
+        let delta = parser.push_chunk_outcome("data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\"}}\n\n").unwrap();
+        assert!(delta.semantic_progress);
+        assert!(delta.unsafe_recovery_progress);
+    }
+
+    #[test]
+    fn anthropic_stream_parser_marks_text_progress_safe_for_recovery() {
+        let mut parser = AnthropicStreamParser::default();
+
+        let outcome = parser.push_chunk_outcome("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n").unwrap();
+        assert!(outcome.semantic_progress);
+        assert!(!outcome.unsafe_recovery_progress);
     }
 
     #[test]

@@ -157,12 +157,185 @@ fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
             .iter()
             .all(|event| event.event_type != "assistant_output")
     );
-    let turn_status = events
+    let turn_statuses = events
         .iter()
-        .find(|event| event.event_type == "turn_status")
-        .unwrap();
+        .filter(|event| event.event_type == "turn_status")
+        .collect::<Vec<_>>();
+    assert_eq!(turn_statuses.len(), 1);
+    let turn_status = turn_statuses[0];
     assert_eq!(turn_status.payload["status"], "cancelled");
     assert_eq!(turn_status.payload["assistant_text"], "chunk-0");
+}
+
+#[test]
+fn provider_stream_auto_continue_recovers_once_without_failed_status() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = AutoContinueProvider::new(vec![
+        AutoContinueStep::TextThenEligibleTimeout("partial "),
+        AutoContinueStep::TextThenDone("done"),
+    ]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "will recover",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "partial done");
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let continuation_items = requests[1].conversation_items();
+    assert!(continuation_items.windows(2).any(|pair| matches!(
+        (&pair[0], &pair[1]),
+        (
+            ProviderConversationItem::Message(assistant),
+            ProviderConversationItem::Message(user),
+        ) if assistant.role == crate::providers::MessageRole::Assistant
+            && assistant.content == "partial "
+            && user.role == crate::providers::MessageRole::User
+            && user.content == "Continue"
+    )));
+    let events = session.read_events().unwrap();
+    assert_eq!(assistant_chunk_text(&events), "partial done");
+    assert!(!events.iter().any(|event| event.event_type == "turn_status"));
+    assert!(events.iter().any(|event| {
+        event.event_type == "user_input"
+            && event.payload["text"] == "Continue"
+            && event.payload["auto_recovery"] == true
+            && event.payload["reason"] == "incomplete_semantic_progress_timeout"
+    }));
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::Diagnostic { level, message }
+            if level == "info" && message.contains("auto-continuing once")
+    )));
+}
+
+#[test]
+fn provider_stream_auto_continue_tool_progress_blocks_recovery() {
+    for step in [
+        AutoContinueStep::TextThenToolThenEligibleTimeout,
+        AutoContinueStep::TextThenFunctionItemThenEligibleTimeout,
+        AutoContinueStep::TextThenHiddenToolProgressTimeout,
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let provider = AutoContinueProvider::new(vec![step]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        let error = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "will not recover",
+                None,
+                Some(&session),
+                temp.path(),
+                None,
+            )
+            .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("provider stream no semantic progress before timeout")
+        );
+        assert_eq!(provider.requests().len(), 1);
+        let events = session.read_events().unwrap();
+        let failed = events
+            .iter()
+            .filter(|event| {
+                event.event_type == "turn_status" && event.payload["status"] == "failed"
+            })
+            .count();
+        assert_eq!(failed, 1);
+    }
+}
+
+#[test]
+fn provider_stream_auto_continue_anthropic_hidden_tool_progress_blocks_recovery() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let transport = AnthropicHiddenToolProgressTransport::new();
+    let requests = transport.requests_handle();
+    let provider = AnthropicProvider::new("claude-test", "secret", transport);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "will not recover",
+            None,
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("provider stream no semantic progress before timeout")
+    );
+    assert!(error.to_string().contains("unsafe tool-call progress"));
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    let events = session.read_events().unwrap();
+    let failed = events
+        .iter()
+        .filter(|event| event.event_type == "turn_status" && event.payload["status"] == "failed")
+        .collect::<Vec<_>>();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].payload["assistant_text"], "partial");
+}
+
+#[test]
+fn provider_stream_auto_continue_retry_cap_records_one_final_failure() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = AutoContinueProvider::new(vec![
+        AutoContinueStep::TextThenEligibleTimeout("partial one "),
+        AutoContinueStep::TextThenEligibleTimeout("partial two"),
+    ]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "will fail once after recovery",
+            None,
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("provider stream no semantic progress before timeout")
+    );
+    assert_eq!(provider.requests().len(), 2);
+    let events = session.read_events().unwrap();
+    let failed = events
+        .iter()
+        .filter(|event| event.event_type == "turn_status" && event.payload["status"] == "failed")
+        .collect::<Vec<_>>();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(
+        failed[0].payload["assistant_text"],
+        "partial one partial two"
+    );
 }
 
 #[test]

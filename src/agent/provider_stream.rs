@@ -6,7 +6,10 @@ use crate::{
     agent::cancellation::{AgentCancellation, AgentRunCanceled, is_run_canceled},
     context::{project_text_tokens, usage_input_tokens},
     output::{ContextUsageSource, OutputEvent},
-    providers::{Provider, ProviderEvent, ProviderRequest, ToolCall},
+    providers::{
+        Provider, ProviderEvent, ProviderRequest, ToolCall,
+        error::incomplete_semantic_progress_timeout_error,
+    },
     sessions::SessionEventKind,
 };
 use serde_json::json;
@@ -30,13 +33,45 @@ pub(super) struct ProviderStreamResult {
     pub(super) reasoning_summaries: Vec<String>,
 }
 
+pub(super) struct ProviderStreamFailure {
+    pub(super) error: anyhow::Error,
+    pub(super) partial_assistant_text: bool,
+    pub(super) observed_tool_call: bool,
+    pub(super) observed_function_response_item: bool,
+    pub(super) cancelled: bool,
+}
+
+impl ProviderStreamFailure {
+    pub(super) fn eligible_for_auto_continue(&self) -> bool {
+        incomplete_semantic_progress_timeout_error(&self.error)
+            && self.partial_assistant_text
+            && !self.observed_tool_call
+            && !self.observed_function_response_item
+            && !self.cancelled
+    }
+}
+
+impl From<anyhow::Error> for ProviderStreamFailure {
+    fn from(error: anyhow::Error) -> Self {
+        let cancelled = is_run_canceled(&error);
+        Self {
+            error,
+            partial_assistant_text: false,
+            observed_tool_call: false,
+            observed_function_response_item: false,
+            cancelled,
+        }
+    }
+}
+
 pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     provider: &P,
     request: ProviderRequest,
     collector: ProviderEventCollector<'_, '_, '_>,
-) -> anyhow::Result<ProviderStreamResult> {
+) -> Result<ProviderStreamResult, ProviderStreamFailure> {
     let mut tool_calls = Vec::new();
     let mut reasoning_summaries = Vec::new();
+    let mut observed_function_response_item = false;
     let mut projection_tracker = ContextProjectionTracker::new(
         collector.provider_id,
         collector.model,
@@ -183,6 +218,10 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                     tool_calls.push(call);
                 }
                 ProviderEvent::ResponseItem(item) => {
+                    if item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
+                    {
+                        observed_function_response_item = true;
+                    }
                     collector.turn_state.push_response_item(item.clone());
                     if let Err(error) = collector.assistant_chunk_batch.flush() {
                         collector
@@ -212,31 +251,29 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                 .session_persistence
                 .warn_once(collector.output_sink, &persistence_error)?;
         }
-        let status = if is_run_canceled(&error) {
-            "cancelled"
-        } else {
-            "failed"
-        };
-        collector.session_persistence.record_terminal_status(
-            status,
-            &collector.output.text,
-            collector.output_sink,
-        )?;
-        return Err(error);
+        let cancelled = is_run_canceled(&error);
+        return Err(ProviderStreamFailure {
+            error,
+            partial_assistant_text: !collector.output.text.trim().is_empty(),
+            observed_tool_call: !tool_calls.is_empty(),
+            observed_function_response_item,
+            cancelled,
+        });
     }
-    if collector.cancellation.is_canceled() {
+    if let Err(error) = collector.cancellation.check() {
         if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
             collector
                 .session_persistence
                 .warn_once(collector.output_sink, &persistence_error)?;
         }
-        collector.session_persistence.record_terminal_status(
-            "cancelled",
-            &collector.output.text,
-            collector.output_sink,
-        )?;
+        return Err(ProviderStreamFailure {
+            error,
+            partial_assistant_text: !collector.output.text.trim().is_empty(),
+            observed_tool_call: !tool_calls.is_empty(),
+            observed_function_response_item,
+            cancelled: true,
+        });
     }
-    collector.cancellation.check()?;
     Ok(ProviderStreamResult {
         tool_calls,
         reasoning_summaries,

@@ -289,7 +289,7 @@ impl ConversationReplayBuilder {
         let Some(text) = event.payload.get("text").and_then(Value::as_str) else {
             return false;
         };
-        if !text.starts_with(STEERING_HEADER) {
+        if !(text.starts_with(STEERING_HEADER) || auto_recovery_continue(event)) {
             return false;
         }
         self.active_turn.as_ref().is_some_and(|turn| {
@@ -559,6 +559,13 @@ impl ConversationReplayBuilder {
             content,
         });
     }
+}
+
+fn auto_recovery_continue(event: &SessionEvent) -> bool {
+    event.payload.get("auto_recovery").and_then(Value::as_bool) == Some(true)
+        && event.payload.get("reason").and_then(Value::as_str)
+            == Some("incomplete_semantic_progress_timeout")
+        && event.payload.get("text").and_then(Value::as_str) == Some("Continue")
 }
 
 fn pending_user_and_assistant_items(

@@ -48,6 +48,14 @@ impl ProviderError {
         }
     }
 
+    pub(crate) fn is_incomplete_semantic_progress_timeout(&self) -> bool {
+        self.kind == ProviderErrorKind::StreamFailedIncomplete
+            && self
+                .message
+                .contains("provider stream no semantic progress before timeout")
+            && !self.message.contains("unsafe tool-call progress")
+    }
+
     pub(crate) fn http_status_code(&self) -> Option<u16> {
         match self.kind {
             ProviderErrorKind::HttpStatus { status } => Some(status),
@@ -95,9 +103,35 @@ pub(crate) fn codex_session_expired_provider_error(error: &anyhow::Error) -> boo
         .is_some_and(ProviderError::is_codex_session_expired_401)
 }
 
+pub(crate) fn incomplete_semantic_progress_timeout_error(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<ProviderError>()
+        .is_some_and(ProviderError::is_incomplete_semantic_progress_timeout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CODEX_SESSION_EXPIRED_MESSAGE, ProviderError};
+
+    #[test]
+    fn incomplete_semantic_progress_timeout_recovery_is_narrow() {
+        assert!(ProviderError::stream_failed_incomplete(
+            "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout"
+        )
+        .is_incomplete_semantic_progress_timeout());
+        assert!(!ProviderError::stream_failed_incomplete(
+            "provider stream ended prematurely after partial response; response is incomplete: connection reset"
+        )
+        .is_incomplete_semantic_progress_timeout());
+        assert!(!ProviderError::stream_failed_incomplete(
+            "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout; unsafe tool-call progress observed"
+        )
+        .is_incomplete_semantic_progress_timeout());
+        assert!(
+            !ProviderError::stream_terminal("provider stream no semantic progress before timeout")
+                .is_incomplete_semantic_progress_timeout()
+        );
+    }
 
     #[test]
     fn provider_http_status_retryability_is_scoped() {

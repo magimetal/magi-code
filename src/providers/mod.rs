@@ -1,6 +1,8 @@
 mod anthropic;
 pub(crate) mod claude_code;
-mod error;
+pub(crate) mod error;
+#[cfg(test)]
+pub(crate) use error::ProviderError;
 mod openai;
 mod openai_stream;
 mod prompt_dump;
