@@ -682,7 +682,6 @@ impl<'de> Deserialize<'de> for Settings {
             tui: wire.tui,
             selected_primary_agent: wire.selected_primary_agent,
         };
-        validate_settings(&settings).map_err(de::Error::custom)?;
         Ok(settings)
     }
 }
@@ -881,7 +880,7 @@ const SETTINGS_SCHEMA_FILE_NAME: &str = "settings.schema.json";
 pub(crate) fn ensure_settings_schema_files(paths: &McPaths) -> anyhow::Result<()> {
     let schema_path = paths.state.join(SETTINGS_SCHEMA_FILE_NAME);
     let schema = schemars::schema_for!(Settings);
-    atomic_write(
+    write_file_if_changed(
         &schema_path,
         serde_json::to_string_pretty(&schema)?.as_bytes(),
     )?;
@@ -929,6 +928,21 @@ pub(crate) fn ensure_settings_schema_files(paths: &McPaths) -> anyhow::Result<()
         )?;
     }
     Ok(())
+}
+
+fn write_file_if_changed(path: &Path, bytes: &[u8]) -> anyhow::Result<bool> {
+    match fs::read(path) {
+        Ok(existing) if existing == bytes => Ok(false),
+        Ok(_) => {
+            atomic_write(path, bytes)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            atomic_write(path, bytes)?;
+            Ok(true)
+        }
+        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+    }
 }
 
 fn insert_default_schema_ref_if_absent(raw: &mut serde_json::Value) -> bool {
@@ -1258,6 +1272,23 @@ mod tests {
         serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap()
     }
 
+    fn parse_validated_settings(raw: &str) -> anyhow::Result<Settings> {
+        let settings = serde_json::from_str(raw)?;
+        validate_settings(&settings)?;
+        Ok(settings)
+    }
+
+    #[test]
+    fn write_file_if_changed_skips_identical_content() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("schema.json");
+
+        assert!(write_file_if_changed(&path, b"one").unwrap());
+        assert!(!write_file_if_changed(&path, b"one").unwrap());
+        assert!(write_file_if_changed(&path, b"two").unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"two");
+    }
+
     #[test]
     fn settings_schema_generation_writes_state_schema_with_core_properties() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -1499,10 +1530,7 @@ mod tests {
             r#"{"context":{"model_overrides":{"provider /model":{"max_tokens":1}}}}"#,
             r#"{"context":{"model_overrides":{"provider/model":{}}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_err(),
-                "accepted {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
     }
 
@@ -2063,10 +2091,7 @@ mod tests {
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Authorization":"{env:1BAD}"}}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","timeout":301}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_err(),
-                "accepted {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
 
         for raw in [
@@ -2075,10 +2100,7 @@ mod tests {
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://[::1]:8787/mcp"}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"http://mcp.example.test/mcp"}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_ok(),
-                "rejected {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_ok(), "rejected {raw}");
         }
     }
 
@@ -2119,10 +2141,7 @@ mod tests {
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"scopes":[""]}}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"scopes":["bad\u0007scope"]}}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_err(),
-                "accepted {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
 
         for raw in [
@@ -2130,10 +2149,7 @@ mod tests {
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp","oauth":{"authorization_server":"http://127.0.0.1:8788"}}}}"#,
             r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"authorization_server":"http://auth.example.test"}}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_ok(),
-                "rejected {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_ok(), "rejected {raw}");
         }
     }
 
@@ -2162,10 +2178,7 @@ mod tests {
             r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","timeout":0}}}"#,
             r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","timeout":301}}}"#,
         ] {
-            assert!(
-                serde_json::from_str::<Settings>(raw).is_err(),
-                "accepted {raw}"
-            );
+            assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
     }
 

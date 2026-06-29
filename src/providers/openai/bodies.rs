@@ -38,16 +38,16 @@ pub(crate) fn openai_compatible_chat_completions_body(
 
 pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRequest) -> Value {
     let instructions = response_instructions(request);
-    let mut input = Vec::new();
+    let mut state = ResponseInputBuildState::default();
     for item in request.conversation_items_iter() {
-        append_conversation_item_as_custom_response_input(&mut input, item);
+        state.append_custom_conversation_item(item);
     }
     let mut body = json!({
         "model": model,
         "store": false,
         "stream": request.stream,
         "instructions": instructions,
-        "input": input,
+        "input": state.input,
         "include": ["reasoning.encrypted_content"],
     });
     if let Some(prompt_cache_key) = request.prompt_cache_key() {
@@ -273,16 +273,16 @@ fn chat_content_value(content: Option<&Value>) -> Value {
 
 pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Value {
     let instructions = response_instructions(request);
-    let mut input = Vec::new();
+    let mut state = ResponseInputBuildState::default();
     for item in request.conversation_items_iter() {
-        append_conversation_item_as_response_input(&mut input, item);
+        state.append_codex_conversation_item(item);
     }
     let mut body = json!({
         "model": model,
         "store": false,
         "stream": true,
         "instructions": instructions,
-        "input": input,
+        "input": state.input,
         "text": {"verbosity": "low"},
         "include": ["reasoning.encrypted_content"],
     });
@@ -315,76 +315,79 @@ pub(crate) fn response_instructions(request: &ProviderRequest) -> String {
         .join("\n\n")
 }
 
-fn append_conversation_item_as_response_input(
-    input: &mut Vec<Value>,
-    item: &ProviderConversationItem,
-) {
-    match item {
-        ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
-            input.push(message_json(message));
-        }
-        ProviderConversationItem::Message(_) => {}
-        ProviderConversationItem::ResponseItem(item) => {
-            if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
-                let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
-                    return;
-                };
-                if has_function_call_output(input, call_id) {
-                    return;
-                }
-            }
-            input.push(sanitize_codex_replayed_response_item(item));
-        }
-        ProviderConversationItem::ToolResult(result) => {
-            if !has_function_call_output(input, &result.call_id) {
-                input.push(provider_tool_result_item(result));
-            }
-        }
-        ProviderConversationItem::LegacyReplayNote {
-            event_type,
-            content,
-        } => {
-            input.push(json!({
-                "role": "user",
-                "content": ProviderConversationItem::legacy_note_text(event_type, content),
-            }));
-        }
-    }
+#[derive(Debug, Default)]
+struct ResponseInputBuildState {
+    input: Vec<Value>,
+    seen_tool_results: HashSet<String>,
 }
 
-fn append_conversation_item_as_custom_response_input(
-    input: &mut Vec<Value>,
-    item: &ProviderConversationItem,
-) {
-    match item {
-        ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
-            input.push(message_json(message));
-        }
-        ProviderConversationItem::Message(_) => {}
-        ProviderConversationItem::ResponseItem(item) => {
-            if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
-                let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
-                    return;
-                };
-                if has_function_call_output(input, call_id) {
-                    return;
+impl ResponseInputBuildState {
+    fn append_codex_conversation_item(&mut self, item: &ProviderConversationItem) {
+        match item {
+            ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
+                self.input.push(message_json(message));
+            }
+            ProviderConversationItem::Message(_) => {}
+            ProviderConversationItem::ResponseItem(item) => {
+                if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
+                    let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                        return;
+                    };
+                    if !self.seen_tool_results.insert(call_id.to_string()) {
+                        return;
+                    }
+                }
+                self.input.push(sanitize_codex_replayed_response_item(item));
+            }
+            ProviderConversationItem::ToolResult(result) => {
+                if self.seen_tool_results.insert(result.call_id.clone()) {
+                    self.input.push(provider_tool_result_item(result));
                 }
             }
-            input.push(sanitize_custom_stateless_response_item(item));
-        }
-        ProviderConversationItem::ToolResult(result) => {
-            if !has_function_call_output(input, &result.call_id) {
-                input.push(provider_tool_result_item(result));
+            ProviderConversationItem::LegacyReplayNote {
+                event_type,
+                content,
+            } => {
+                self.input.push(json!({
+                    "role": "user",
+                    "content": ProviderConversationItem::legacy_note_text(event_type, content),
+                }));
             }
         }
-        ProviderConversationItem::LegacyReplayNote {
-            event_type,
-            content,
-        } => {
-            input.push(json!({
-                "role": "user",
-                "content": ProviderConversationItem::legacy_note_text(event_type, content),
-            }));
+    }
+
+    fn append_custom_conversation_item(&mut self, item: &ProviderConversationItem) {
+        match item {
+            ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
+                self.input.push(message_json(message));
+            }
+            ProviderConversationItem::Message(_) => {}
+            ProviderConversationItem::ResponseItem(item) => {
+                if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
+                    let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                        return;
+                    };
+                    if !self.seen_tool_results.insert(call_id.to_string()) {
+                        return;
+                    }
+                }
+                self.input
+                    .push(sanitize_custom_stateless_response_item(item));
+            }
+            ProviderConversationItem::ToolResult(result) => {
+                if self.seen_tool_results.insert(result.call_id.clone()) {
+                    self.input.push(provider_tool_result_item(result));
+                }
+            }
+            ProviderConversationItem::LegacyReplayNote {
+                event_type,
+                content,
+            } => {
+                self.input.push(json!({
+                    "role": "user",
+                    "content": ProviderConversationItem::legacy_note_text(event_type, content),
+                }));
+            }
         }
     }
 }
@@ -428,13 +431,6 @@ fn provider_tool_result_item(result: &ProviderToolResult) -> Value {
         "type": "function_call_output",
         "call_id": result.call_id,
         "output": result.output,
-    })
-}
-
-fn has_function_call_output(input: &[Value], call_id: &str) -> bool {
-    input.iter().any(|item| {
-        item.get("type").and_then(Value::as_str) == Some("function_call_output")
-            && item.get("call_id").and_then(Value::as_str) == Some(call_id)
     })
 }
 

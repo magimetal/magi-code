@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Eliminated O(n²) duplicate tool-result scan in OpenAI/Codex body builder: replaced per-item linear scan of accumulated input with a `HashSet<String>` seen-call-id set, matching the existing chat/Anthropic builder pattern.
+- Reduced `view_image` memory amplification: base64 buffer preallocated to exact encoded capacity, raw image bytes moved (not cloned) into encoder, HTTP body built as `String` instead of `serde_json::Value`, response reader `Vec` preallocated to configured max size. Peak memory reduced from ~4× to ~1.5× max image size.
+- Made settings JSON schema write conditional: `settings.schema.json` is now only written when missing or content differs from the generated schema, eliminating a per-startup disk write on warm starts.
+- Consolidated settings validation from 3 passes to 1: `Deserialize` now performs structural normalization only, `read_settings` is the single validation source of truth, and redundant re-validation in `EffectiveConfig::from_loaded_settings` was removed.
+- Reduced hook payload serialization overhead: inline envelope path now serializes from borrowed references instead of cloning `Value` bodies; early skip avoids embedding body text when it alone guarantees overflow past the size limit; `cwd.canonicalize()` runs once per affected-path build instead of per path.
+- Cached Git diff rendering in Mission Control: `Vec<Line<'static>>` is built once in `replace_diff_text()` and reused across frames instead of cloning and converting the full diff every draw. Visual row count is cached per wrap width and invalidated on diff text change.
+- Optimized session append path: metadata sidecar rebuild from full JSONL scan is now deferred to listing/prune operations. Append writes an incomplete O(1) sidecar marker; complete metadata is rebuilt lazily when needed for listing or pruning.
+
 ### Fixed
 
 - Fixed `find` tool ignoring `tools.find.absolute_paths` setting: two unconditional cwd jails always rejected outside-cwd absolute paths regardless of the setting. Absolute outside-cwd paths now work when `tools.find.absolute_paths=true` (default), and are rejected with a setting-referencing error when `false`. Outside-cwd search output uses full canonical absolute paths.

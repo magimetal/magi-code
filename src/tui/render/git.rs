@@ -1,4 +1,4 @@
-use super::{activity::display_line_to_tui_line, hotkey_line, pane_text_area, themed_block};
+use super::{hotkey_line, pane_text_area, themed_block};
 use crate::tui::{
     state::{GitPaneStatus, MissionControlState},
     theme::MATRIX_GREEN,
@@ -72,15 +72,8 @@ pub(super) fn draw_diff_detail(frame: &mut Frame<'_>, area: Rect, state: &Missio
     if text_area.height == 0 || text_area.width == 0 {
         return;
     }
-    let lines = state
-        .git_pane
-        .diff_display_lines
-        .clone()
-        .into_iter()
-        .map(display_line_to_tui_line)
-        .collect::<Vec<_>>();
     frame.render_widget(
-        Paragraph::new(lines)
+        Paragraph::new(state.git_pane.diff_display_lines.clone())
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false })
             .scroll((
