@@ -582,6 +582,23 @@ fn affected_paths_are_allowlisted_and_do_not_parse_bash() {
         "request.path"
     );
 
+    let list_files_payload = build_payload(
+        temp.path(),
+        HookPhase::Before,
+        &hook,
+        &call("list_files", json!({"path":"."})),
+        None,
+        &settings,
+    );
+    assert_eq!(
+        list_files_payload["affected_paths"][0]["kind"],
+        "read_target"
+    );
+    assert_eq!(
+        list_files_payload["affected_paths"][0]["source"],
+        "request.path"
+    );
+
     let bash_payload = build_payload(
         temp.path(),
         HookPhase::Before,
@@ -629,6 +646,7 @@ fn affected_paths_include_allowed_absolute_tool_paths() {
     let read_paths = affected_path_values(&cwd, "read", &read_target, policies);
     let ffgrep_paths = affected_path_values(&cwd, "ffgrep", &outside, policies);
     let fffind_paths = affected_path_values(&cwd, "fffind", &outside, policies);
+    let list_files_paths = affected_path_values(&cwd, "list_files", &outside, policies);
     let write_paths = affected_path_values(&cwd, "write", &outside.join("new.txt"), policies);
     let edit_paths = affected_path_values(&cwd, "edit", &edit_target, policies);
 
@@ -644,6 +662,12 @@ fn affected_paths_include_allowed_absolute_tool_paths() {
         fffind_paths[0]["path"],
         outside.canonicalize().unwrap().display().to_string()
     );
+    assert_eq!(
+        list_files_paths[0]["path"],
+        outside.canonicalize().unwrap().display().to_string()
+    );
+    assert_eq!(list_files_paths[0]["kind"], "read_target");
+    assert_eq!(list_files_paths[0]["source"], "request.path");
     assert_eq!(
         write_paths[0]["path"],
         outside.join("new.txt").display().to_string()
@@ -673,11 +697,13 @@ fn affected_paths_omit_disallowed_absolute_tool_paths() {
         write_absolute_paths: false,
         grep_absolute_paths: false,
         find_absolute_paths: false,
+        list_files_absolute_paths: false,
     };
 
     assert!(affected_path_values(&cwd, "read", &read_target, policies)[0].is_null());
     assert!(affected_path_values(&cwd, "ffgrep", &outside, policies)[0].is_null());
     assert!(affected_path_values(&cwd, "fffind", &outside, policies)[0].is_null());
+    assert!(affected_path_values(&cwd, "list_files", &outside, policies)[0].is_null());
     assert!(affected_path_values(&cwd, "write", &outside.join("new.txt"), policies)[0].is_null());
     assert!(affected_path_values(&cwd, "edit", &edit_target, policies)[0].is_null());
 }

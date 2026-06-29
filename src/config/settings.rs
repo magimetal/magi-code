@@ -428,6 +428,8 @@ pub struct ToolSettings {
     #[serde(default, alias = "fffind")]
     pub find: FindToolSettings,
     #[serde(default)]
+    pub list_files: ListFilesToolSettings,
+    #[serde(default)]
     pub ast_grep: AstGrepToolSettings,
     #[serde(default)]
     pub bash: BashToolSettings,
@@ -469,6 +471,7 @@ absolute_path_tool_settings!(
     WriteToolSettings,
     GrepToolSettings,
     FindToolSettings,
+    ListFilesToolSettings,
     AstGrepToolSettings,
 );
 
@@ -1643,20 +1646,22 @@ mod tests {
     #[test]
     fn tool_settings_accept_canonical_and_legacy_tool_keys() {
         let canonical: Settings = serde_json::from_str(
-            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
+            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"list_files":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
         )
         .unwrap();
         assert!(!canonical.tools.grep.absolute_paths);
         assert!(!canonical.tools.find.absolute_paths);
+        assert!(!canonical.tools.list_files.absolute_paths);
         assert!(!canonical.tools.subagents.absolute_paths);
         assert_eq!(canonical.tools.subagents.max_depth, 2);
 
         let legacy: Settings = serde_json::from_str(
-            r#"{"tools":{"ffgrep":{"absolute_paths":false},"fffind":{"absolute_paths":false},"parallel_subagents":{"absolute_paths":false,"max_depth":3}}}"#,
+            r#"{"tools":{"ffgrep":{"absolute_paths":false},"fffind":{"absolute_paths":false},"list_files":{"absolute_paths":false},"parallel_subagents":{"absolute_paths":false,"max_depth":3}}}"#,
         )
         .unwrap();
         assert!(!legacy.tools.grep.absolute_paths);
         assert!(!legacy.tools.find.absolute_paths);
+        assert!(!legacy.tools.list_files.absolute_paths);
         assert!(!legacy.tools.subagents.absolute_paths);
         assert_eq!(legacy.tools.subagents.max_depth, 3);
     }

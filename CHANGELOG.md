@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `find` tool ignoring `tools.find.absolute_paths` setting: two unconditional cwd jails always rejected outside-cwd absolute paths regardless of the setting. Absolute outside-cwd paths now work when `tools.find.absolute_paths=true` (default), and are rejected with a setting-referencing error when `false`. Outside-cwd search output uses full canonical absolute paths.
+
+### Changed
+
+- Decoupled `list_files` from `find` absolute-path policy: added dedicated `tools.list_files.absolute_paths` setting (default `true`) for per-tool consistency with read/grep/edit/write. Previously `list_files` piggybacked on `find_absolute_paths`.
+- Wired `list_files` into hook affected-path tracking as `read_target`, matching `find`/`grep` behavior.
+
 ## [0.45.0] - 2026-06-28
 
 ### Added

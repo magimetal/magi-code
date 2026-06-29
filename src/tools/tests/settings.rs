@@ -11,6 +11,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(defaults.write.absolute_paths);
     assert!(defaults.grep.absolute_paths);
     assert!(defaults.find.absolute_paths);
+    assert!(defaults.list_files.absolute_paths);
     assert!(defaults.bash.absolute_paths);
     assert!(defaults.bash.shell_expansion);
     assert!(defaults.subagents.absolute_paths);
@@ -24,6 +25,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "write": {},
         "grep": {},
         "find": {},
+        "list_files": {},
         "bash": {},
         "subagents": {},
         "output_compression": {}
@@ -38,6 +40,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "write": {"absolute_paths": false},
         "grep": {"absolute_paths": false},
         "find": {"absolute_paths": false},
+        "list_files": {"absolute_paths": false},
         "bash": {"absolute_paths": false, "shell_expansion": false},
         "subagents": {"absolute_paths": false, "max_depth": 1},
         "output_compression": {"enabled": true}
@@ -59,6 +62,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!false_values.write.absolute_paths);
     assert!(!false_values.grep.absolute_paths);
     assert!(!false_values.find.absolute_paths);
+    assert!(!false_values.list_files.absolute_paths);
     assert!(!false_values.bash.absolute_paths);
     assert!(!false_values.bash.shell_expansion);
     assert!(!false_values.subagents.absolute_paths);
@@ -81,6 +85,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!runtime.write_absolute_paths);
     assert!(!runtime.grep_absolute_paths);
     assert!(!runtime.find_absolute_paths);
+    assert!(!runtime.list_files_absolute_paths);
     assert!(!runtime.bash_absolute_paths);
     assert!(!runtime.bash_shell_expansion);
     assert!(!runtime.subagents_absolute_paths);
@@ -229,12 +234,8 @@ fn search_tools_preserve_find_cwd_policy_and_grep_absolute_policy() {
     assert!(find_relative.success, "{}", find_relative.content);
 
     let find_outside = runtime.dispatch("find", json!({"query":"outside", "path": outside.path()}));
-    assert!(!find_outside.success);
-    assert!(
-        find_outside.content.contains("find path must be under cwd"),
-        "{}",
-        find_outside.content
-    );
+    assert!(find_outside.success, "{}", find_outside.content);
+    assert!(find_outside.content.contains("outside.txt"));
 
     let grep_outside = runtime.dispatch(
         "grep",
@@ -248,6 +249,9 @@ fn search_tools_preserve_find_cwd_policy_and_grep_absolute_policy() {
             grep: GrepToolSettings {
                 absolute_paths: false,
             },
+            find: FindToolSettings {
+                absolute_paths: false,
+            },
             ..ToolSettings::default()
         },
     )
@@ -258,6 +262,11 @@ fn search_tools_preserve_find_cwd_policy_and_grep_absolute_policy() {
     );
     assert!(!blocked.success);
     assert!(blocked.content.contains("tools.grep.absolute_paths"));
+
+    let blocked_find =
+        restricted.dispatch("find", json!({"query":"outside", "path": outside.path()}));
+    assert!(!blocked_find.success);
+    assert!(blocked_find.content.contains("tools.find.absolute_paths"));
 }
 
 #[test]

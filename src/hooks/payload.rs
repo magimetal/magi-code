@@ -600,6 +600,13 @@ fn affected_path_source(tool_name: &str, policies: HookPathPolicies) -> Option<A
                 allow_absolute_paths: policies.find_absolute_paths,
             },
         }),
+        "list_files" => Some(AffectedPathSource {
+            kind: "read_target",
+            source: "request.path",
+            resolution: AffectedPathResolution::Existing {
+                allow_absolute_paths: policies.list_files_absolute_paths,
+            },
+        }),
         "write" => Some(AffectedPathSource {
             kind: "write_target",
             source: "request.path",
