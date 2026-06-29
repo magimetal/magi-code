@@ -42,6 +42,7 @@ pub enum ProviderEvent {
 pub(crate) struct StreamParseOutcome {
     pub(crate) events: Vec<ProviderEvent>,
     pub(crate) semantic_progress: bool,
+    pub(crate) unsafe_recovery_progress: bool,
 }
 
 #[derive(Debug, Default)]
@@ -91,6 +92,7 @@ impl StreamParser {
         let mut buffer = std::mem::take(&mut self.event_buffer);
         let mut events = Vec::new();
         let mut semantic_progress = false;
+        let mut unsafe_recovery_progress = false;
         while let Some((boundary, boundary_len)) = next_sse_event_boundary(&buffer) {
             let parsed = sse_data(&buffer[..boundary]).map(|data| self.parse_data_event(&data));
             buffer.drain(..boundary + boundary_len);
@@ -103,6 +105,7 @@ impl StreamParser {
                     }
                 };
                 semantic_progress |= parsed.semantic_progress || !parsed.events.is_empty();
+                unsafe_recovery_progress |= parsed.unsafe_recovery_progress;
                 events.extend(parsed.events);
             }
         }
@@ -111,6 +114,7 @@ impl StreamParser {
         Ok(StreamParseOutcome {
             events,
             semantic_progress,
+            unsafe_recovery_progress,
         })
     }
 
@@ -157,6 +161,7 @@ impl StreamParser {
             return Ok(StreamParseOutcome {
                 events,
                 semantic_progress,
+                unsafe_recovery_progress: false,
             });
         }
         let value = serde_json::from_str::<Value>(data).map_err(|error| {
@@ -252,6 +257,7 @@ impl StreamParser {
         Ok(StreamParseOutcome {
             events,
             semantic_progress,
+            unsafe_recovery_progress: tool_call_progress,
         })
     }
 
@@ -1748,6 +1754,21 @@ mod tests {
             .unwrap();
         let error = parser.finish().unwrap_err().to_string();
         assert!(error.contains("incomplete tool call arguments"));
+    }
+
+    #[test]
+    fn stream_parser_marks_chat_tool_argument_delta_unsafe_for_recovery() {
+        let mut parser = StreamParser::default();
+        let outcome = parser
+            .push_chunk_outcome(concat!(
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_hidden","function":{"name":"read","arguments":"{\"path\":"}}]}}]}"#,
+                "\n\n"
+            ))
+            .unwrap();
+
+        assert!(outcome.semantic_progress);
+        assert!(outcome.unsafe_recovery_progress);
+        assert!(outcome.events.is_empty());
     }
 
     #[test]

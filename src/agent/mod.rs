@@ -18,7 +18,10 @@ mod util;
 use self::util::AssistantOnlySink;
 use self::{
     prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents_and_disabled},
-    provider_stream::{ProviderEventCollector, ProviderStreamResult, collect_provider_events},
+    provider_stream::{
+        ProviderEventCollector, ProviderStreamFailure, ProviderStreamResult,
+        collect_provider_events,
+    },
     session_persistence::{SessionPersistence, emit_replay_diagnostics},
     steering::AgentSteering,
     subdir_instructions::SubdirInstructionState,
@@ -723,12 +726,13 @@ impl AgentSession {
         self.emit_initial_user_prompt_and_replay_diagnostics(&mut run, &prepared)?;
 
         let mut state = self.start_print_turn_state(prepared, &run, title_guard);
+        let mut auto_continue_used = false;
         loop {
             cancellation.check()?;
             let (request, request_sequence, request_input_tokens) =
                 self.build_turn_request_and_emit_context_usage(&mut state, &mut run)?;
 
-            let stream_result = self.collect_provider_turn(
+            let stream_result = match self.collect_provider_turn(
                 provider,
                 request,
                 &mut state,
@@ -736,7 +740,27 @@ impl AgentSession {
                 &cancellation,
                 request_sequence,
                 request_input_tokens,
-            )?;
+            ) {
+                Ok(stream_result) => stream_result,
+                Err(failure) if !auto_continue_used && failure.eligible_for_auto_continue() => {
+                    self.auto_continue_after_incomplete_stream(&mut state, &mut run)?;
+                    auto_continue_used = true;
+                    continue;
+                }
+                Err(failure) => {
+                    let status = if failure.cancelled {
+                        "cancelled"
+                    } else {
+                        "failed"
+                    };
+                    state.session_persistence.record_terminal_status(
+                        status,
+                        &state.output.text,
+                        &mut run.output_sink,
+                    )?;
+                    return Err(failure.error);
+                }
+            };
             self.run_reasoning_message_hooks(
                 &stream_result.reasoning_summaries,
                 &mut state,
@@ -976,7 +1000,7 @@ impl AgentSession {
         cancellation: &AgentCancellation,
         request_sequence: u64,
         request_input_tokens: usize,
-    ) -> anyhow::Result<ProviderStreamResult> {
+    ) -> Result<ProviderStreamResult, ProviderStreamFailure> {
         collect_provider_events(
             provider,
             request,
@@ -994,6 +1018,38 @@ impl AgentSession {
                 request_input_tokens,
             },
         )
+    }
+
+    fn auto_continue_after_incomplete_stream(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<()> {
+        if let Err(error) = state.assistant_chunk_batch.flush() {
+            state
+                .session_persistence
+                .warn_once(&mut run.output_sink, &error)?;
+        }
+        state.turn_state.append_auto_continue();
+        state.session_persistence.record_required(
+            SessionEventKind::UserInput,
+            json!({
+                "text": "Continue",
+                "auto_recovery": true,
+                "reason": "incomplete_semantic_progress_timeout"
+            }),
+        )?;
+        if let Some(sink) = run.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::UserPrompt {
+                text: "Continue".to_string(),
+            })?;
+            sink.output_event(OutputEvent::Diagnostic {
+                level: "info".to_string(),
+                message: "Provider stream timed out after partial response; auto-continuing once."
+                    .to_string(),
+            })?;
+        }
+        Ok(())
     }
 
     fn run_reasoning_message_hooks(

@@ -81,6 +81,14 @@ impl AgentTurnState {
             .push(ProviderConversationItem::ToolResult(provider_result));
     }
 
+    pub(super) fn append_auto_continue(&mut self) {
+        self.flush_pending_assistant_replay();
+        self.current_turn_items
+            .push(ProviderConversationItem::Message(ChatMessage::user(
+                "Continue",
+            )));
+    }
+
     pub(super) fn append_provider_context_items(
         &mut self,
         items: impl IntoIterator<Item = ProviderConversationItem>,
@@ -129,6 +137,29 @@ mod tests {
             name: "read".to_string(),
             arguments: json!({"path":"file.txt"}),
         }
+    }
+
+    #[test]
+    fn auto_continue_flushes_partial_assistant_before_user_continue() {
+        let mut state = AgentTurnState::default();
+
+        state.push_assistant_delta("partial answer");
+        state.append_auto_continue();
+
+        assert_eq!(state.current_assistant_segment, "partial answer");
+        assert_eq!(state.current_turn_items.len(), 2);
+        assert!(matches!(
+            &state.current_turn_items[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::Assistant
+                    && message.content == "partial answer"
+        ));
+        assert!(matches!(
+            &state.current_turn_items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User
+                    && message.content == "Continue"
+        ));
     }
 
     #[test]
