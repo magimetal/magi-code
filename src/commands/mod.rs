@@ -204,6 +204,21 @@ mod tests {
             }
         );
         assert_eq!(
+            parse_slash_command("/model zai/glm-5.2", &registry),
+            ParsedSlashCommand::BuiltIn {
+                command: BuiltInCommand::Model,
+                arg: Some("zai/glm-5.2")
+            }
+        );
+        assert_eq!(
+            parse_slash_command("/models", &registry),
+            ParsedSlashCommand::Unknown { token: "/models" }
+        );
+        assert_eq!(
+            parse_slash_command("/models zai/glm-5.2", &registry),
+            ParsedSlashCommand::Unknown { token: "/models" }
+        );
+        assert_eq!(
             parse_slash_command("/missing arg", &registry),
             ParsedSlashCommand::Unknown { token: "/missing" }
         );
@@ -308,7 +323,7 @@ mod tests {
             registry.get("/quit").map(|command| command.command),
             Some(BuiltInCommand::Quit)
         );
-        for removed in ["/session", "/resume", "/skill:review"] {
+        for removed in ["/models", "/session", "/resume", "/skill:review"] {
             assert!(
                 registry.get(removed).is_none(),
                 "{removed} should be absent"

@@ -17,7 +17,7 @@ const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct OpenAiCompatibleConfig {
     model: String,
-    api_key: String,
+    api_key: Option<String>,
     base_url: String,
 }
 
@@ -25,7 +25,19 @@ impl OpenAiCompatibleConfig {
     pub fn new(model: impl Into<String>, api_key: impl Into<String>) -> Self {
         Self {
             model: model.into(),
-            api_key: api_key.into(),
+            api_key: Some(api_key.into()),
+            base_url: env::var("OPENAI_BASE_URL")
+                .or_else(|_| env::var("MC_OPENAI_BASE_URL"))
+                .ok()
+                .filter(|url| !url.is_empty())
+                .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned()),
+        }
+    }
+
+    pub fn without_api_key(model: impl Into<String>) -> Self {
+        Self {
+            model: model.into(),
+            api_key: None,
             base_url: env::var("OPENAI_BASE_URL")
                 .or_else(|_| env::var("MC_OPENAI_BASE_URL"))
                 .ok()
@@ -98,12 +110,15 @@ impl OpenAiCompatibleProvider {
         url: &str,
         continuation: bool,
     ) -> Result<RunArtifacts> {
-        let response = self
+        let mut request = self
             .client
             .post(url)
-            .header("authorization", format!("Bearer {}", self.config.api_key))
             .header("content-type", "application/json")
-            .header("accept", "text/event-stream")
+            .header("accept", "text/event-stream");
+        if let Some(api_key) = &self.config.api_key {
+            request = request.header("authorization", format!("Bearer {api_key}"));
+        }
+        let response = request
             .json(body)
             .send()
             .map_err(|source| EvalHarnessError::ProviderHttp {

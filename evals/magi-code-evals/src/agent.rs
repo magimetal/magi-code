@@ -1,7 +1,10 @@
 use std::borrow::Cow;
 use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use eval_core::{Agent, EvalError, RunArtifacts, ToolCall};
+use serde_json::Value;
 
 use crate::fixture::{PromptFixture, PromptFixtureLoader};
 use crate::providers::{
@@ -67,9 +70,10 @@ impl MagiCodeAgent {
             "claude-code" => Self::claude_code(model),
             "openai-codex" => Self::openai_codex(model),
             "openai-compatible" => Self::openai_compatible_with_optional_base_url(model, base_url),
+            "framework" => Self::framework(model),
             "zai" => Self::zai(model),
             provider => Err(EvalError::agent(format!(
-                "unsupported provider `{provider}`; supported providers: `anthropic`, `claude-code`, `openai-codex`, `openai-compatible`, `zai`"
+                "unsupported provider `{provider}`; supported providers: `anthropic`, `claude-code`, `openai-codex`, `openai-compatible`, `framework`, `zai`"
             ))),
         }
     }
@@ -201,6 +205,26 @@ impl MagiCodeAgent {
         }
     }
 
+    pub fn framework(model: impl Into<String>) -> Result<Self, EvalError> {
+        let mut loader = PromptFixtureLoader::new().map_err(EvalError::agent)?;
+        let fixture = loader
+            .load_provider("openai-compatible")
+            .map_err(EvalError::agent)?;
+        let base_url = match env::var("FRAMEWORK_BASE_URL") {
+            Ok(base_url) if !base_url.is_empty() => base_url,
+            _ => framework_base_url_from_default_settings()?,
+        };
+        let config = match env::var("FRAMEWORK_API_KEY") {
+            Ok(api_key) if !api_key.is_empty() => OpenAiCompatibleConfig::new(model, api_key),
+            _ => OpenAiCompatibleConfig::without_api_key(model),
+        }
+        .with_base_url(base_url);
+        Ok(Self::openai_compatible_with_provider(
+            fixture,
+            OpenAiCompatibleProvider::new(config),
+        ))
+    }
+
     pub fn zai(model: impl Into<String>) -> Result<Self, EvalError> {
         let mut loader = PromptFixtureLoader::new().map_err(EvalError::agent)?;
         let fixture = loader
@@ -258,6 +282,41 @@ impl Agent for MagiCodeAgent {
     }
 }
 
+fn framework_base_url_from_default_settings() -> Result<String, EvalError> {
+    let settings_path = env::var_os("MC_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".magi-code")))
+        .ok_or_else(|| EvalError::agent("MC_HOME or HOME is required to locate Framework settings"))?
+        .join("settings.json");
+    framework_base_url_from_settings_path(&settings_path)
+}
+
+fn framework_base_url_from_settings_path(path: &Path) -> Result<String, EvalError> {
+    let text = fs::read_to_string(path).map_err(|source| {
+        EvalError::agent(format!(
+            "failed to read Framework settings from {}: {source}",
+            path.display()
+        ))
+    })?;
+    let settings: Value = serde_json::from_str(&text).map_err(|source| {
+        EvalError::agent(format!(
+            "failed to parse Framework settings from {}: {source}",
+            path.display()
+        ))
+    })?;
+    settings
+        .pointer("/custom_providers/framework/base_url")
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            EvalError::agent(format!(
+                "Framework settings at {} must define custom_providers.framework.base_url",
+                path.display()
+            ))
+        })
+}
+
 fn needs_continuation(artifacts: &RunArtifacts) -> bool {
     !artifacts.tool_calls.is_empty()
         && artifacts.tool_calls.iter().all(|call| call.name == "read")
@@ -297,6 +356,38 @@ mod tests {
             system_prompt: "fixture prompt".to_owned(),
             tool_schemas: json!([]),
         }
+    }
+
+    #[test]
+    fn framework_base_url_reads_custom_provider_settings() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("settings.json");
+        fs::write(
+            &path,
+            r#"{"custom_providers":{"framework":{"base_url":"http://framework.local/v1"}}}"#,
+        )
+        .expect("write settings");
+
+        let base_url = framework_base_url_from_settings_path(&path).expect("framework base url");
+
+        assert_eq!(base_url, "http://framework.local/v1");
+    }
+
+    #[test]
+    fn framework_base_url_requires_settings_value() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("settings.json");
+        fs::write(&path, r#"{"custom_providers":{"framework":{}}}"#)
+            .expect("write settings");
+
+        let error = framework_base_url_from_settings_path(&path)
+            .expect_err("missing framework base url should fail");
+
+        assert!(
+            error
+                .to_string()
+                .contains("custom_providers.framework.base_url")
+        );
     }
 
     #[test]

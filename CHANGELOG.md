@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Framework and Z.ai providers to the eval harness matrix: Framework can read `custom_providers.framework.base_url` from settings with optional keyless requests, and Z.ai uses its coding API endpoint.
+- Added OpenAI-compatible eval transcript metadata for tool-call source and raw SSE data lines to diagnose structured versus Gemma inline tool calls.
+
+### Changed
+
+- Removed `/models` as a recognized slash-command alias; `/model` remains the canonical model selector.
+
 ## [0.45.1] - 2026-06-29
 
 ### Changed
