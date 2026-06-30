@@ -304,12 +304,13 @@ impl ConversationReplayBuilder {
         let Some(text) = event.payload.get("text").and_then(Value::as_str) else {
             return false;
         };
-        if !(text.starts_with(STEERING_HEADER) || auto_recovery_continue(event)) {
+        let is_steering = text.starts_with(STEERING_HEADER);
+        if !(is_steering || auto_recovery_continue(event)) {
             return false;
         }
         self.active_turn.as_ref().is_some_and(|turn| {
             turn.provider_activity_after_user
-                && !turn.saw_completed_assistant
+                && (is_steering || !turn.saw_completed_assistant)
                 && !turn.saw_provider_success_completion
                 && !turn.saw_provider_failure_diagnostic
                 && !turn.saw_turn_incomplete_marker

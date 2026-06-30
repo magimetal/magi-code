@@ -202,6 +202,40 @@ fn mid_run_steering_user_input_preserves_preceding_tool_lifecycle_on_replay() {
 }
 
 #[test]
+fn text_only_steering_after_completed_assistant_continues_active_turn() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"initial request"})),
+        ("assistant_chunk", json!({"text":"first text-only answer"})),
+        ("assistant_output", json!({"text":"first text-only answer"})),
+        (
+            "user_input",
+            json!({"text":"Steering update from user while current run was active:\n\nrevise with detail"}),
+        ),
+        ("assistant_chunk", json!({"text":"continuation answer"})),
+        ("assistant_output", json!({"text":"continuation answer"})),
+    ] {
+        append_test_event(&session, temp.path(), event_type, payload);
+    }
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+
+    assert_eq!(
+        replay.items,
+        vec![
+            user_message("initial request"),
+            assistant_message("first text-only answer"),
+            user_message(
+                "Steering update from user while current run was active:\n\nrevise with detail"
+            ),
+            assistant_message("continuation answer"),
+        ]
+    );
+}
+
+#[test]
 fn normal_user_input_after_completed_tool_turn_still_starts_new_replay_turn() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));

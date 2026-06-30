@@ -200,7 +200,7 @@ impl MissionControlApp {
         let input_events = TerminalInputBridge::spawn();
         loop {
             let drain_result = drain_tui_events(&receiver, &mut state);
-            if self.sync_steering_feedback(&mut state, &drain_result) {
+            if self.sync_steering_feedback(&mut state) {
                 redraw_intent.request_immediate();
             }
             if self.handle_git_refresh_drain(&mut state, &drain_result) {
@@ -265,7 +265,7 @@ impl MissionControlApp {
                                 let mut drain_result = DrainResult::default();
                                 apply_tui_event_to_state(&mut state, event, &mut drain_result);
                                 drain_result.merge(drain_tui_events(&receiver, &mut state));
-                                if self.sync_steering_feedback(&mut state, &drain_result) {
+                                if self.sync_steering_feedback(&mut state) {
                                     redraw_intent.request_immediate();
                                 }
                                 if self.handle_git_refresh_drain(&mut state, &drain_result) {

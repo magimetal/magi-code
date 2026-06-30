@@ -539,15 +539,6 @@ impl MissionControlState {
         ));
     }
 
-    pub(crate) fn show_steering_not_injected_feedback(&mut self, now: Instant) {
-        self.status = "Steering not injected; no continuation boundary".to_string();
-        self.toast = Some(ToastState::new(
-            "Steering not injected; no continuation boundary",
-            ToastSeverity::Error,
-            now,
-        ));
-    }
-
     pub(crate) fn apply_update_check_result(&mut self, result: UpdateCheckResult, now: Instant) {
         if let UpdateCheckResult::Available(notice) = result {
             let message = format!("Update available: {}", notice.tag);

@@ -61,7 +61,7 @@ use std::{
     time::Duration,
 };
 
-fn inject_steering_update_at_tool_boundary(
+fn inject_steering_update_at_continuation_boundary(
     steering: Option<&AgentSteering>,
     turn_state: &mut AgentTurnState,
     session_persistence: &SessionPersistence<'_>,
@@ -763,12 +763,23 @@ impl AgentSession {
             }
 
             if stream_result.tool_calls.is_empty() {
-                self.complete_assistant_turn_without_tools(
-                    &mut state,
-                    &mut run,
-                    steering.as_ref(),
-                    &cancellation,
-                )?;
+                self.complete_assistant_turn_without_tools(&mut state, &mut run, &cancellation)?;
+                cancellation.check()?;
+                if steering
+                    .as_ref()
+                    .is_some_and(|steering| steering.pending_count() > 0)
+                {
+                    state.turn_state.finish_text_action_for_continuation();
+                    if inject_steering_update_at_continuation_boundary(
+                        steering.as_ref(),
+                        &mut state.turn_state,
+                        &state.session_persistence,
+                        &mut run.output_sink,
+                    )? {
+                        continue;
+                    }
+                }
+                state.herdr_turn.done();
                 break;
             }
 
@@ -782,7 +793,7 @@ impl AgentSession {
                 self.record_cancelled_terminal_status(&mut state, &mut run)?;
                 return Err(error);
             }
-            inject_steering_update_at_tool_boundary(
+            inject_steering_update_at_continuation_boundary(
                 steering.as_ref(),
                 &mut state.turn_state,
                 &state.session_persistence,
@@ -1129,7 +1140,6 @@ impl AgentSession {
         &self,
         state: &mut PrintTurnState<'_>,
         run: &mut AgentRunRequest<'_, '_>,
-        steering: Option<&AgentSteering>,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<()> {
         if let Err(error) = state.assistant_chunk_batch.flush() {
@@ -1137,31 +1147,32 @@ impl AgentSession {
                 .session_persistence
                 .warn_once(&mut run.output_sink, &error)?;
         }
+        let assistant_text = state.turn_state.assistant_segment().to_string();
         if let Err(error) = cancellation.check() {
             self.record_cancelled_terminal_status(state, run)?;
             return Err(error);
         }
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::AssistantComplete {
-                text: state.turn_state.assistant_segment().to_string(),
+                text: assistant_text.clone(),
             })?;
         }
-        if !state.output.text.is_empty() && state.output.text.trim().is_empty() {
+        if !assistant_text.is_empty() && assistant_text.trim().is_empty() {
             state.output.text.clear();
         } else {
             state.session_persistence.try_record(
                 SessionEventKind::AssistantOutput,
-                json!({"text": state.output.text, "usage": state.output.usage}),
+                json!({"text": assistant_text, "usage": state.output.usage}),
                 &mut run.output_sink,
             )?;
         }
-        if !state.output.text.is_empty() {
+        if !assistant_text.is_empty() {
             let assistant_message_id = format!("assistant-turn-{}", state.turn_state.iteration());
             let hook_outcome = run_message_phase_hooks(
                 run.hooks,
                 HookPhase::AfterAssistant,
                 &assistant_message_id,
-                &state.output.text,
+                &assistant_text,
                 &state.hook_context.for_tool_call(
                     format!("turn-{}", state.turn_state.iteration()),
                     &assistant_message_id,
@@ -1188,17 +1199,6 @@ impl AgentSession {
                 return Err(error);
             }
         }
-        if let Some(steering) = steering
-            && steering.pending_count() > 0
-            && steering.clear() > 0
-            && let Some(sink) = run.output_sink.as_deref_mut()
-        {
-            sink.output_event(OutputEvent::Diagnostic {
-                level: "info".to_string(),
-                message: "Steering not injected; no continuation boundary".to_string(),
-            })?;
-        }
-        state.herdr_turn.done();
         Ok(())
     }
 

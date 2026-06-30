@@ -93,7 +93,16 @@ impl AgentTurnState {
         &mut self,
         items: impl IntoIterator<Item = ProviderConversationItem>,
     ) {
+        self.flush_pending_assistant_replay();
         self.current_turn_items.extend(items);
+    }
+
+    pub(super) fn finish_text_action_for_continuation(&mut self) {
+        self.flush_pending_assistant_replay();
+        self.current_assistant_segment.clear();
+        self.current_assistant_replay_pending.clear();
+        self.pending_segment_separator = true;
+        self.iteration += 1;
     }
 
     pub(super) fn finish_tool_iteration(&mut self) {
@@ -217,6 +226,60 @@ mod tests {
             ProviderConversationItem::Message(message)
                 if message.role == crate::providers::MessageRole::User
                     && message.content == "injected"
+        ));
+    }
+
+    #[test]
+    fn provider_context_items_flush_pending_assistant_replay_first() {
+        let mut state = AgentTurnState::default();
+
+        state.push_assistant_delta("first");
+        state.append_provider_context_items([ProviderConversationItem::Message(
+            ChatMessage::user("injected"),
+        )]);
+
+        assert!(matches!(
+            &state.current_turn_items[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::Assistant
+                    && message.content == "first"
+        ));
+        assert!(matches!(
+            &state.current_turn_items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User
+                    && message.content == "injected"
+        ));
+    }
+
+    #[test]
+    fn finish_text_action_for_continuation_flushes_replay_and_resets_segment() {
+        let mut state = AgentTurnState::default();
+
+        state.push_assistant_delta("first");
+        state.finish_text_action_for_continuation();
+        state.append_provider_context_items([ProviderConversationItem::Message(
+            ChatMessage::user(
+                "Steering update from user while current run was active:\n\nstay concise"
+                    .to_string(),
+            ),
+        )]);
+
+        assert_eq!(state.current_assistant_segment, "");
+        assert_eq!(state.current_assistant_replay_pending, "");
+        assert!(state.pending_segment_separator);
+        assert_eq!(state.iteration, 1);
+        assert!(matches!(
+            &state.current_turn_items[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::Assistant
+                    && message.content == "first"
+        ));
+        assert!(matches!(
+            &state.current_turn_items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User
+                    && message.content.starts_with("Steering update from user")
         ));
     }
 

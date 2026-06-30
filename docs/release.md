@@ -657,7 +657,7 @@ Before tagging `v0.37.0`:
 1. Confirm `Cargo.toml` has `version = "0.37.0"` and README badges or version references match.
 2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.37.0] - YYYY-MM-DD` section.
 3. Confirm the `v0.37.0` changelog calls out:
-   - Mission Control users can queue real-time steering during active provider/tool runs, with injection only at the next safe post-tool continuation boundary.
+   - Mission Control users can queue real-time steering during active provider/tool runs, with injection at the next safe post-tool or text-action continuation boundary.
    - Classic shell and `--print` behavior remain unchanged.
    - `after_assistant` and `after_reasoning` hooks support opt-in provider context injection through the bounded `context_items` JSON stdout contract.
    - Mission Control live transcript reconciliation no longer duplicates or overwrites assistant/reasoning cards across interleaved reasoning/content streams.

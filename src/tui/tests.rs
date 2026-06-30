@@ -1758,7 +1758,7 @@ fn steering_pending_drop_shows_injected_feedback_and_clears_count() {
     };
 
     assert!(steering.drain_collapsed().is_some());
-    let changed = app.sync_steering_feedback(&mut ui_state, &DrainResult::default());
+    let changed = app.sync_steering_feedback(&mut ui_state);
 
     assert!(changed);
     assert_eq!(ui_state.pending_steering_count, 0);
@@ -1767,61 +1767,6 @@ fn steering_pending_drop_shows_injected_feedback_and_clears_count() {
         ui_state.toast.as_ref().map(|toast| toast.message.as_str()),
         Some("Steering injected")
     ));
-}
-
-#[test]
-fn steering_not_injected_diagnostic_sets_feedback_without_injected_status() {
-    let (sender, receiver) = bounded::<TuiEvent>(1);
-    sender
-        .send(TuiEvent::Output(OutputEvent::Diagnostic {
-            level: "info".to_string(),
-            message: "Steering not injected; no continuation boundary".to_string(),
-        }))
-        .unwrap();
-    let mut ui_state = state::MissionControlState {
-        pending_steering_count: 1,
-        ..Default::default()
-    };
-
-    let result = drain_tui_events(&receiver, &mut ui_state);
-
-    assert!(result.changed);
-    assert!(result.steering_not_injected);
-    assert_eq!(
-        ui_state.status,
-        "Steering not injected; no continuation boundary"
-    );
-    assert_eq!(ui_state.pending_steering_count, 1);
-    assert!(
-        ui_state
-            .transcript
-            .iter()
-            .any(|line| line.contains("Steering not injected; no continuation boundary"))
-    );
-}
-
-#[test]
-fn steering_not_injected_diagnostic_suppresses_injected_drop_feedback() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
-    let mut app = test_app(&temp, sender);
-    app.last_steering_pending_count = 1;
-    let mut ui_state = state::MissionControlState {
-        pending_steering_count: 1,
-        ..Default::default()
-    };
-
-    let changed = app.sync_steering_feedback(
-        &mut ui_state,
-        &DrainResult {
-            steering_not_injected: true,
-            ..Default::default()
-        },
-    );
-
-    assert!(changed);
-    assert_eq!(ui_state.pending_steering_count, 0);
-    assert_ne!(ui_state.status, "Steering injected");
 }
 
 #[test]
