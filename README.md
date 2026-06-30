@@ -110,7 +110,7 @@ Update installed binary:
 magi-code --update
 ```
 
-Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
+Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Mission Control `/skills`, `/tools`, and `/subagents` modals use `[Tab]` to switch write scope between global `~/.magi-code/settings.json` (or `MC_HOME/settings.json`) and exact cwd `<cwd>/.magi-code/settings.json`; `[Enter]` toggles selected row in active scope. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
 
 Maintainer/debug prompt fixture dump:
 
@@ -151,9 +151,9 @@ Feature docs index: [docs/features/](docs/features/)
 - Runtime state defaults to `~/.magi-code`.
 - Existing `~/.mc` auto-migrates on first launch only when `MC_HOME` is unset and `~/.magi-code` does not exist. If both directories exist, no migration occurs and `~/.magi-code` is used.
 - Set `MC_HOME` to isolate runs, profiles, or tests.
-- `~/.magi-code/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.magi-code/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths`, opt-in `instructions.subdir_discovery`, `mcp_servers` stdio/HTTP tool servers, per-model `context.model_overrides`, plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
+- `~/.magi-code/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.magi-code/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths`, opt-in `instructions.subdir_discovery`, `mcp_servers` stdio/HTTP tool servers, per-model `context.model_overrides`, disabled lists such as `tools.disabled`, `skills.disabled`, and `subagents.disabled`, plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
 - `~/.magi-code/auth.json` stores provider-keyed credentials; keep it private.
-- Precedence: CLI flags > environment variables > `<cwd>/.magi-code/settings.json` > `~/.magi-code/settings.json`/`auth.json` > defaults.
+- Precedence: CLI flags > environment variables > exact cwd `<cwd>/.magi-code/settings.json` > `~/.magi-code/settings.json`/`auth.json` > defaults. No parent-directory project settings search.
 - Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md). Hook provider context injection display uses `hooks.injected_content.*` for Mission Control transcript/activity visibility; these settings do not enable injection itself.
 
 Opt-in subdirectory `AGENTS.md` discovery:

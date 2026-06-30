@@ -202,6 +202,7 @@ fn handle_skills_modal_key(
     viewport: PickerViewport,
 ) -> InputAction {
     match (key.code, key.modifiers) {
+        (KeyCode::Tab, KeyModifiers::NONE) => InputAction::ToggleSkillsSettingsScope,
         (KeyCode::Up, KeyModifiers::NONE) => {
             state.skills_modal_up(viewport.visible_rows as usize);
             InputAction::None
@@ -260,6 +261,7 @@ fn handle_tools_modal_key(
     viewport: PickerViewport,
 ) -> InputAction {
     match (key.code, key.modifiers) {
+        (KeyCode::Tab, KeyModifiers::NONE) => InputAction::ToggleToolsSettingsScope,
         (KeyCode::Up, KeyModifiers::NONE) => {
             state.tools_modal_up(viewport.visible_rows as usize);
             InputAction::None
@@ -289,6 +291,7 @@ fn handle_subagents_modal_key(
     viewport: PickerViewport,
 ) -> InputAction {
     match (key.code, key.modifiers) {
+        (KeyCode::Tab, KeyModifiers::NONE) => InputAction::ToggleSubagentsSettingsScope,
         (KeyCode::Up, KeyModifiers::NONE) => {
             state.subagents_modal_up(viewport.visible_rows as usize);
             InputAction::None

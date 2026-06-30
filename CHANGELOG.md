@@ -6,6 +6,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added project-level settings scope management for `/tools`, `/skills`, and `/subagents` Mission Control modals: pressing `[Tab]` toggles between Global (`configDir/settings.json`) and Project (`<cwd>/.magi-code/settings.json`) scopes. All modal mutations (enable/disable tools, skills, subagents) write to the active scope only.
+- Added persisted `tools.disabled` and `subagents.disabled` settings fields with scoped read/write APIs.
+- Added symlink escape rejection for project `.magi-code` paths.
+- Added scope label and `[Tab] switch scope` help text in all three modals.
+
+### Changed
+
+- Runtime now seeds disabled tools/subagents from effective merged settings on startup (TUI and non-TUI).
+- Mission Control modals refresh effective disabled state after each scoped write.
+- Project disabled lists inherit effective/global state until first project mutation; explicit empty project lists persist to override global disables.
+
 ## [0.45.2] - 2026-06-29
 
 ### Added

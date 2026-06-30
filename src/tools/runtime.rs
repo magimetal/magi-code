@@ -203,6 +203,7 @@ impl ToolRuntime {
         anyhow::bail!("unknown tool '{name}'")
     }
 
+    #[cfg(test)]
     pub(crate) fn set_tool_enabled(&self, name: &str, enabled: bool) -> anyhow::Result<()> {
         let key = Self::canonical_disabled_key(name)?;
         let mut disabled = self
