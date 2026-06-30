@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- `cd` in bash commands now respects `tools.bash.absolute_paths`: allowed when `true` (default), rejected when `false` with a setting-referencing error. Previously `cd` was unconditionally rejected regardless of the setting.
+
 ## [0.47.0] - 2026-06-29
 
 ### Added
