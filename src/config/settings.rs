@@ -430,6 +430,8 @@ pub struct ToolSettings {
     #[serde(default)]
     pub list_files: ListFilesToolSettings,
     #[serde(default)]
+    pub repo_map: RepoMapToolSettings,
+    #[serde(default)]
     pub ast_grep: AstGrepToolSettings,
     #[serde(default)]
     pub bash: BashToolSettings,
@@ -472,6 +474,7 @@ absolute_path_tool_settings!(
     GrepToolSettings,
     FindToolSettings,
     ListFilesToolSettings,
+    RepoMapToolSettings,
     AstGrepToolSettings,
 );
 

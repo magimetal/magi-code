@@ -7,35 +7,37 @@ use std::sync::Mutex;
 
 static RUN_CASES_LOCK: Mutex<()> = Mutex::new(());
 
-const ALL_TOOL_DIRS: [&str; 14] = [
-    "read",
+const ALL_TOOL_DIRS: [&str; 15] = [
+    "ast_grep",
     "bash",
-    "web_search",
     "browser",
+    "code_search",
     "edit",
-    "write",
-    "grep",
     "find",
+    "grep",
+    "read",
+    "repo_map",
     "skill",
     "subagents",
-    "code_search",
     "view_image",
     "web_fetch",
-    "ast_grep",
+    "web_search",
+    "write",
 ];
 
-const NEW_TOOL_DIRS: [&str; 11] = [
+const NEW_TOOL_DIRS: [&str; 12] = [
+    "ast_grep",
     "browser",
+    "code_search",
     "edit",
-    "write",
-    "grep",
     "find",
+    "grep",
+    "repo_map",
     "skill",
     "subagents",
-    "code_search",
     "view_image",
     "web_fetch",
-    "ast_grep",
+    "write",
 ];
 
 fn cases_dir(tool: &str) -> PathBuf {
@@ -47,17 +49,18 @@ fn cases_dir(tool: &str) -> PathBuf {
 #[test]
 fn remaining_tool_case_dirs_parse() {
     let expected_counts = [
+        ("ast_grep", 6),
         ("browser", 4),
+        ("code_search", 4),
         ("edit", 4),
-        ("write", 3),
-        ("grep", 6),
         ("find", 4),
+        ("grep", 6),
+        ("repo_map", 4),
         ("skill", 3),
         ("subagents", 4),
-        ("code_search", 4),
         ("view_image", 3),
         ("web_fetch", 3),
-        ("ast_grep", 6),
+        ("write", 3),
     ];
 
     for (tool, expected_count) in expected_counts {
@@ -93,7 +96,7 @@ fn synthetic_artifacts_pass_all_remaining_tool_cases() {
         total += summary.total;
     }
 
-    assert_eq!(total, 44);
+    assert_eq!(total, 48);
 }
 
 #[test]
@@ -129,7 +132,7 @@ fn wrong_tool_artifacts_fail_remaining_tool_scoring() {
 }
 
 #[test]
-fn all_fourteen_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
+fn all_fifteen_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
     let _guard = RUN_CASES_LOCK.lock().expect("run cases lock");
     let temp = tempfile::tempdir().expect("tempdir");
     let agent = SyntheticAllToolAgent;
@@ -154,7 +157,7 @@ fn all_fourteen_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
         total += summary.total;
     }
 
-    assert_eq!(total, 58);
+    assert_eq!(total, 62);
 }
 
 struct SyntheticAllToolAgent;
@@ -294,6 +297,17 @@ fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Valu
         ]
     } else if instruction.contains("TODO/FIXME") {
         vec![("grep", json!({"pattern": "TODO|FIXME"}))]
+    } else if instruction.contains("src directory structure") {
+        vec![("repo_map", json!({"path": "src"}))]
+    } else if instruction.contains("related to AgentSession") {
+        vec![("repo_map", json!({"query": "AgentSession"}))]
+    } else if instruction.contains("maxTokens 2048") {
+        vec![(
+            "repo_map",
+            json!({"path": "src", "query": "provider", "maxTokens": 2048}),
+        )]
+    } else if instruction.contains("repository structure") && instruction.contains("repo_map") {
+        vec![("repo_map", json!({}))]
     } else if instruction.contains("AgentSession") {
         vec![("grep", json!({"pattern": "AgentSession"}))]
     } else if instruction.contains("ToolRuntime") {

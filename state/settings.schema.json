@@ -69,6 +69,15 @@
     }
   },
   "$defs": {
+    "AstGrepToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
     "BashToolSettings": {
       "type": "object",
       "properties": {
@@ -118,10 +127,45 @@
           "default": 128000,
           "minimum": 0
         },
+        "model_overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ContextBudgetOverride"
+          }
+        },
         "reserve_tokens": {
           "type": "integer",
           "format": "uint",
           "default": 16384,
+          "minimum": 0
+        }
+      }
+    },
+    "ContextBudgetOverride": {
+      "type": "object",
+      "properties": {
+        "keep_recent_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "max_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "reserve_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
           "minimum": 0
         }
       }
@@ -419,6 +463,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "subdir_discovery": {
+          "type": "boolean"
         }
       },
       "additionalProperties": true
@@ -431,6 +478,15 @@
         }
       },
       "additionalProperties": true
+    },
+    "ListFilesToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        }
+      }
     },
     "McpHttpServerConfig": {
       "type": "object",
@@ -559,22 +615,16 @@
         "command"
       ]
     },
-    "SubagentsToolSettings": {
+    "ReadToolSettings": {
       "type": "object",
       "properties": {
         "absolute_paths": {
           "type": "boolean",
           "default": true
-        },
-        "max_depth": {
-          "type": "integer",
-          "format": "uint",
-          "default": 2,
-          "minimum": 0
         }
       }
     },
-    "ReadToolSettings": {
+    "RepoMapToolSettings": {
       "type": "object",
       "properties": {
         "absolute_paths": {
@@ -650,6 +700,21 @@
       },
       "additionalProperties": true
     },
+    "SubagentsToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        },
+        "max_depth": {
+          "type": "integer",
+          "format": "uint",
+          "default": 2,
+          "minimum": 0
+        }
+      }
+    },
     "ThinkingLevel": {
       "type": "string",
       "enum": [
@@ -673,6 +738,12 @@
     "ToolSettings": {
       "type": "object",
       "properties": {
+        "ast_grep": {
+          "$ref": "#/$defs/AstGrepToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
         "bash": {
           "$ref": "#/$defs/BashToolSettings",
           "default": {
@@ -698,10 +769,28 @@
             "absolute_paths": true
           }
         },
+        "list_files": {
+          "$ref": "#/$defs/ListFilesToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
         "output_compression": {
           "$ref": "#/$defs/ToolOutputCompressionSettings",
           "default": {
             "enabled": false
+          }
+        },
+        "read": {
+          "$ref": "#/$defs/ReadToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "repo_map": {
+          "$ref": "#/$defs/RepoMapToolSettings",
+          "default": {
+            "absolute_paths": true
           }
         },
         "subagents": {
@@ -709,12 +798,6 @@
           "default": {
             "absolute_paths": true,
             "max_depth": 2
-          }
-        },
-        "read": {
-          "$ref": "#/$defs/ReadToolSettings",
-          "default": {
-            "absolute_paths": true
           }
         },
         "view_image": {

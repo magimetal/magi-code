@@ -8,11 +8,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added `magi-code dna` subcommand: generates a deterministic DNA fingerprint and ASCII-art double-helix visualization of a codebase's language distribution, file counts, line counts, and structural depth. Walks the directory respecting `.gitignore`, classifies 17 language types, computes an FNV-1a content-addressable hash, and renders a language distribution table with bar chart.
 - Added 4 eval cases for grep/ast_grep tool selection disambiguation: `grep_for_todo_comments` and `search_split_mixed_query` (grep), `ast_grep_for_function_definitions` and `ast_grep_for_method_calls` (ast_grep). Cases test inferred tool selection without explicit tool names, negative assertions (`DidNotCallTool`), and mixed-search split behavior requiring both tools. Updated synthetic eval agent to support multiple tool calls per instruction.
 
 ### Documentation
 
 - Clarified `grep` and `ast_grep` tool prompt descriptions with concrete examples of what belongs to each tool: function definitions, struct/enum definitions, method calls, type-qualified paths, attributes, and control-flow shapes belong to `ast_grep`; literal text, comment markers, and version strings belong to `grep`. Added explicit rule to split mixed literal+structural searches across both tools instead of folding into one `grep` alternation.
+
+## [0.46.0] - 2026-06-29
+
+### Added
+
+- Added `repo_map` built-in tool: returns a compact, ranked structural codebase map using in-process tree-sitter symbol extraction. Supports Rust, Python, TypeScript/TSX, and Go. Walks source files respecting `.gitignore`, extracts definitions (functions, structs, classes, traits, interfaces, types, enums, modules, constants) and references (calls, instantiations), ranks symbols by reference-graph centrality with query/path boosting and common/private-name penalties, and renders a token-budgeted tree grouped by file. Includes per-file symbol caps (200), file scan cap (1000), 512KB file size cap, cancellation checks throughout, and dedicated `tools.repo_map.absolute_paths` safety setting.
 
 ## [0.45.2] - 2026-06-29
 
@@ -41,6 +48,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Allowed the built-in `bash` tool to execute shell command chains containing `&&` while continuing to reject unsafe shell metacharacters.
 - Added guarded one-time auto-Continue recovery for provider semantic-progress stream timeouts after visible partial assistant text, preserving transcript/replay continuity while blocking recovery when any tool-call progress was observed.
 - Fixed `find` tool ignoring `tools.find.absolute_paths` setting: two unconditional cwd jails always rejected outside-cwd absolute paths regardless of the setting. Absolute outside-cwd paths now work when `tools.find.absolute_paths=true` (default), and are rejected with a setting-referencing error when `false`. Outside-cwd search output uses full canonical absolute paths.
 
