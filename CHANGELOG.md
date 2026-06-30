@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-06-29
+
 ### Added
 
 - Added native eval-harness skill benches for `rust-code-quality` and `rust-dev`, including TOML case fixtures, deterministic scoring, JSON/text reports, candidate skill gates, and SkillOpt artifact bridge staging.

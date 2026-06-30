@@ -44,6 +44,33 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.47.0`
+
+`v0.47.0` is a minor release adding project-level settings scope management for Mission Control modals, the `magi-code dna` codebase fingerprint subcommand, native eval-harness skill benches, grep/ast_grep tool selection disambiguation eval cases, persisted `tools.disabled`/`subagents.disabled` settings fields, and clarified `grep`/`ast_grep` tool prompt descriptions.
+
+Before tagging `v0.47.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.47.0"` and README badges or version references match.
+2. Confirm the `v0.47.0` changelog calls out:
+   - Added native eval-harness skill benches for `rust-code-quality` and `rust-dev` with TOML fixtures, deterministic scoring, JSON/text reports, candidate skill gates, and SkillOpt artifact bridge staging.
+   - Added project-level settings scope management for `/tools`, `/skills`, and `/subagents` Mission Control modals: `[Tab]` toggles Global/Project scopes; mutations write active scope only.
+   - Added persisted `tools.disabled` and `subagents.disabled` settings fields with scoped read/write APIs.
+   - Added symlink escape rejection for project `.magi-code` paths.
+   - Added scope label and `[Tab] switch scope` help text in all three modals.
+   - Added `magi-code dna` subcommand: deterministic DNA fingerprint and ASCII-art double-helix visualization of codebase language distribution, file counts, line counts, and structural depth.
+   - Added grep/ast_grep tool selection disambiguation eval cases with mixed-search split behavior and negative assertions.
+   - Clarified `grep` and `ast_grep` tool prompt descriptions with concrete examples and the rule to split mixed literal+structural searches.
+   - Runtime now seeds disabled tools/subagents from effective merged settings on startup.
+   - Mission Control modals refresh effective disabled state after each scoped write.
+   - Project disabled lists inherit effective/global state until first project mutation.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.47.0`.
+5. Commit with subject `release: v0.47.0`.
+6. Create and push the immutable annotated tag `v0.47.0`.
+7. Publish a GitHub Release for `v0.47.0` using the changelog notes.
+
+Do not tag `v0.47.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.46.0`
 
 `v0.46.0` is a minor release adding the `repo_map` built-in tool for compact, ranked structural codebase understanding using in-process tree-sitter symbol extraction. It supports Rust, Python, TypeScript/TSX, and Go, walks source files respecting `.gitignore`, extracts definitions and references, ranks symbols by reference-graph centrality, and renders a token-budgeted tree grouped by file.
