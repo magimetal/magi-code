@@ -372,7 +372,7 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
 | `browser` | 4 | Tool selection, `command` arg, `mode` |
 | `edit` | 4 | Direct `edit` selection, `path` + `edits` with `oldText`/`newText`, `allow_multiple_matches` |
 | `write` | 3 | Tool selection and `path`; `content` is intentionally not exact-matched because models often add conventional trailing newlines |
-| `grep` | 4 | Tool selection, `pattern`, `path`/`limit`/`context` |
+| `grep` | 6 | Tool selection, `pattern`, `path`/`limit`/`context`, TODO/FIXME markers, mixed-search split with `ast_grep` |
 | `find` | 4 | Tool selection, `query`, `kind`/`limit` |
 | `skill` | 3 | Tool selection, `name`, `reference` |
 | `web_search` | 6 | Tool selection, `queries[]`, `numResults`, `recencyFilter`, `domainFilter`; exact `query` strings are intentionally not scored |
@@ -380,9 +380,9 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
 | `subagents` | 4 | Tool selection, call count, `concurrency`; exact `tasks[]` arrays are intentionally not scored because valid task objects often include extra fields |
 | `view_image` | 3 | Tool selection, `path` (absolute), `prompt` |
 | `web_fetch` | 3 | Tool selection and `maxTokens`; exact `url` strings are intentionally not scored |
-| `ast_grep` | 4 | Tool selection, `pattern`, `language`, `path`/`limit`, `rewrite` preview |
+| `ast_grep` | 6 | Tool selection, `pattern`, `language`, `path`/`limit`, `rewrite` preview, function definitions, method calls |
 
-**Total: 54 cases across 14 tools.**
+**Total: 58 cases across 14 tools.**
 
 ## Security
 

@@ -33,4 +33,24 @@
             NoError,
         ],
     ),
+    (
+        name: "grep_for_todo_comments",
+        instruction: "Find TODO/FIXME comment markers across the source tree. Use the text search tool.",
+        expect: [
+            CalledTool(tool: "grep"),
+            DidNotCallTool(tool: "ast_grep"),
+            NoError,
+        ],
+    ),
+    (
+        name: "search_split_mixed_query",
+        instruction: "Find TODO comments and unwrap() calls. Use the appropriate text and structural search tools.",
+        expect: [
+            CalledTool(tool: "grep"),
+            CalledTool(tool: "ast_grep"),
+            ToolCallCount(tool: Some("grep"), min: Some(1), max: Some(1)),
+            ToolCallCount(tool: Some("ast_grep"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
 ]

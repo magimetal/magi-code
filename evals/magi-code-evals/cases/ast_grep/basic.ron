@@ -33,4 +33,24 @@
             NoError,
         ],
     ),
+    (
+        name: "ast_grep_for_function_definitions",
+        instruction: "Find fn run_eval definitions structurally. Do not use plain text grep.",
+        expect: [
+            CalledTool(tool: "ast_grep"),
+            ToolCallCount(tool: Some("ast_grep"), min: Some(1), max: Some(1)),
+            DidNotCallTool(tool: "grep"),
+            NoError,
+        ],
+    ),
+    (
+        name: "ast_grep_for_method_calls",
+        instruction: "Find .unwrap() method calls structurally so comments and strings do not match. Do not use plain text grep.",
+        expect: [
+            CalledTool(tool: "ast_grep"),
+            ToolCallCount(tool: Some("ast_grep"), min: Some(1), max: Some(1)),
+            DidNotCallTool(tool: "grep"),
+            NoError,
+        ],
+    ),
 ]
