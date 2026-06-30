@@ -106,6 +106,62 @@ fn full_conversation_replay_reads_all_provider_visible_events_in_order() {
 }
 
 #[test]
+fn auto_recovery_continue_replays_inside_active_turn() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"initial request"})),
+        ("assistant_chunk", json!({"text":"partial answer"})),
+        (
+            "user_input",
+            json!({"text":"Continue", "auto_recovery": true, "reason":"incomplete_semantic_progress_timeout"}),
+        ),
+        ("assistant_chunk", json!({"text":" final answer"})),
+        (
+            "assistant_output",
+            json!({"text":"partial answer final answer"}),
+        ),
+    ] {
+        append_test_event(&session, temp.path(), event_type, payload);
+    }
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+
+    assert_eq!(
+        replay.items,
+        vec![
+            user_message("initial request"),
+            assistant_message("partial answer"),
+            user_message("Continue"),
+            assistant_message(" final answer"),
+        ]
+    );
+}
+
+#[test]
+fn normal_continue_does_not_replay_inside_active_turn() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"initial request"})),
+        ("assistant_chunk", json!({"text":"partial answer"})),
+        ("user_input", json!({"text":"Continue"})),
+        ("assistant_output", json!({"text":"later answer"})),
+    ] {
+        append_test_event(&session, temp.path(), event_type, payload);
+    }
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+
+    assert_eq!(
+        replay.items,
+        vec![user_message("Continue"), assistant_message("later answer")]
+    );
+}
+
+#[test]
 fn mid_run_steering_user_input_preserves_preceding_tool_lifecycle_on_replay() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));

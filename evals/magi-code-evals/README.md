@@ -134,7 +134,7 @@ OPENAI_API_KEY="$FOUNDRY_API_KEY" EVALFORGE_API_KEY=sk-eval-... cargo run --mani
   --upload-project-id 00000000-0000-0000-0000-000000000000
 ```
 
-`OPENAI_API_KEY="$FOUNDRY_API_KEY"` is needed when the default matrix uses the Foundry OpenAI-compatible entry. Use whichever env var holds your Foundry key; never print or commit the key.
+Framework defaults to `custom_providers.framework.base_url` in `~/.magi-code/settings.json` and does not require an API key when that provider has no `api_key_env_var`. `FRAMEWORK_BASE_URL` can override the settings endpoint; `FRAMEWORK_API_KEY` is optional and only adds a bearer header when set. `OPENAI_API_KEY="$FOUNDRY_API_KEY"` is needed when the default matrix uses the Foundry OpenAI-compatible entries. Use whichever env var holds your provider key; never print or commit the key.
 
 Produces a side-by-side comparison table plus persisted JSON/HTML results:
 
@@ -170,7 +170,7 @@ Models with missing credentials are skipped and noted in the report.
 --matrix-cases <DIR>   Root containing tool case directories (default: cases)
 --matrix-report <PATH> Text comparison report output path (default: reports/model-comparison.txt)
 --matrix-results <DIR> HTML/JSON matrix results directory
---provider <PROVIDER>  anthropic, claude-code, openai-codex, openai-compatible
+--provider <PROVIDER>  anthropic, claude-code, openai-codex, openai-compatible, framework, zai
 --model <MODEL>        Model id
 --cases <DIR>          Directory containing *.ron eval cases
 --report <PATH>        Text report output path (default: reports/read.txt)
@@ -187,8 +187,10 @@ Models with missing credentials are skipped and noted in the report.
 | `claude-code` | Anthropic Messages SSE + Claude Code OAuth headers | `CLAUDE_CODE_ACCESS_TOKEN` / `MC_CLAUDE_CODE_ACCESS_TOKEN`, or `~/.magi-code/auth.json` |
 | `openai-codex` | ChatGPT Codex Responses SSE | `OPENAI_CODEX_ACCESS_TOKEN` / `MC_OPENAI_CODEX_ACCESS_TOKEN` + account id, or `~/.magi-code/auth.json` |
 | `openai-compatible` | Chat Completions SSE | `OPENAI_API_KEY` / `MC_API_KEY`; optional `OPENAI_BASE_URL` / `MC_OPENAI_BASE_URL` |
+| `framework` | OpenAI-compatible Chat Completions SSE | No key by default; reads `custom_providers.framework.base_url` from `~/.magi-code/settings.json`. Optional `FRAMEWORK_BASE_URL` override and optional `FRAMEWORK_API_KEY` bearer header |
+| `zai` | OpenAI-compatible Chat Completions SSE | `ZAI_API_KEY` |
 
-Set credentials via environment variables. Never commit them. EvalForge upload uses `EVALFORGE_API_KEY` plus `--upload-project-id`; upload failures warn on stderr and do not replace local report output.
+Set credentials via environment variables when provider needs credentials. Framework can run from local settings without credentials when its custom provider has no key configured. Never commit them. EvalForge upload uses `EVALFORGE_API_KEY` plus `--upload-project-id`; upload failures warn on stderr and do not replace local report output.
 
 ## Add a new tool eval
 
@@ -379,6 +381,10 @@ provider = "openai-compatible"
 model = "Qwen/Qwen3.6-35B-A3B-FP8"
 base_url = "https://foundry.teragontechnologies.com/api/v1"
 
+[[models]]
+provider = "framework"
+model = "ornith"
+
 # Add more:
 [[models]]
 provider = "anthropic"
@@ -424,7 +430,7 @@ magi-code --dump-prompt --provider X   →  PromptFixture (JSON: system_prompt +
                                             ↓
 magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
                         ↓
-              Provider adapter (4: anthropic, claude-code, openai-codex, openai-compatible)
+              Provider adapter (6: anthropic, claude-code, openai-codex, openai-compatible, framework, zai)
                         ↓
               Single HTTP call (reqwest::blocking) + SSE parse
                         ↓

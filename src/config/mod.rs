@@ -30,19 +30,26 @@ pub use settings::{
     BashToolSettings, CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS, EditToolSettings,
     FindToolSettings, GrepToolSettings, HerdrSettings, InstructionsSettings, IntegrationsSettings,
     McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
-    ReadToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings,
-    SubagentsToolSettings, ToolOutputCompressionSettings, ToolSettings, TuiSettings,
-    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings, disabled_skill_names,
-    read_settings, remove_custom_provider, selected_primary_agent, set_mcp_server_enabled,
-    set_selected_primary_agent, set_skill_disabled, set_thinking_level,
+    ReadToolSettings, RepoMapToolSettings, SelectedModelSettings, SessionTitleSettings, Settings,
+    SettingsListKind, SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
+    ToolOutputCompressionSettings, ToolSettings, TuiSettings, ViewImageToolSettings,
+    ViewImageVisionModelSettings, WriteToolSettings, disabled_names_for_modal_scope,
+    disabled_skill_names, read_settings, read_settings_for_scope, remove_custom_provider,
+    scope_has_disabled_list, selected_primary_agent, set_mcp_server_enabled,
+    set_selected_primary_agent, set_skill_disabled, set_skill_disabled_for_scope,
+    set_subagent_profile_disabled, set_thinking_level, set_tool_disabled,
+    update_settings_for_scope_preserving_unknown_top_level_fields,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth,
     default_view_image_max_image_bytes, ensure_settings_schema_files, validate_mcp_server_name,
-    validate_settings, validate_view_image_identifier, validate_view_image_max_image_bytes,
+    validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
-pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
+pub(crate) use settings::{
+    disabled_skill_names_from_settings, disabled_subagent_profile_names_from_settings,
+    disabled_tool_names_from_settings, load_config_with_settings,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliConfigOverrides {
@@ -95,7 +102,6 @@ impl EffectiveConfig {
         cli: CliConfigOverrides,
         settings: Settings,
     ) -> anyhow::Result<Self> {
-        validate_settings(&settings)?;
         let auth_file = read_auth(&paths)?;
 
         let no_color = resolve_no_color(&settings);
@@ -177,7 +183,6 @@ pub fn load_effective_provider_selection(
     model: &str,
 ) -> anyhow::Result<EffectiveConfig> {
     let settings = read_settings(paths)?;
-    validate_settings(&settings)?;
     let auth_file = read_auth(paths)?;
     let auth = resolve_provider_credential(provider, &auth_file, None, &settings.custom_providers)?;
     let api_key = match &auth {
@@ -265,7 +270,6 @@ pub fn custom_provider(
     provider: &str,
 ) -> anyhow::Result<Option<CustomProviderConfig>> {
     let settings = read_settings(paths)?;
-    validate_settings(&settings)?;
     Ok(settings.custom_providers.get(provider).cloned())
 }
 
@@ -301,6 +305,12 @@ mod tests {
         path::{Path, PathBuf},
     };
     use tempfile::TempDir;
+
+    fn parse_validated_settings(raw: &str) -> anyhow::Result<Settings> {
+        let settings = serde_json::from_str(raw)?;
+        settings::validate_settings(&settings)?;
+        Ok(settings)
+    }
 
     struct EnvSnapshot(Vec<(&'static str, Option<std::ffi::OsString>)>);
 
@@ -1164,9 +1174,7 @@ mod tests {
             r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":[" "]}}}"#,
             r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":["bad model"]}}}"#,
         ] {
-            let error = serde_json::from_str::<Settings>(raw)
-                .unwrap_err()
-                .to_string();
+            let error = parse_validated_settings(raw).unwrap_err().to_string();
             assert!(error.contains("extra_models"), "{error}");
             assert!(!error.contains("bad model"), "{error}");
         }

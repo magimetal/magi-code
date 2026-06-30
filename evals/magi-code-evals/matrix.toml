@@ -13,6 +13,10 @@ model = "nvidia/diffusiongemma-26B-A4B-it-NVFP4"
 base_url = "https://foundry.teragontechnologies.com/api/v1"
 
 [[models]]
+provider = "framework"
+model = "ornith"
+
+[[models]]
 provider = "zai"
 model = "glm-5.2"
 

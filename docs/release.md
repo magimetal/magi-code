@@ -44,6 +44,71 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.46.0`
+
+`v0.46.0` is a minor release adding the `repo_map` built-in tool for compact, ranked structural codebase understanding using in-process tree-sitter symbol extraction. It supports Rust, Python, TypeScript/TSX, and Go, walks source files respecting `.gitignore`, extracts definitions and references, ranks symbols by reference-graph centrality, and renders a token-budgeted tree grouped by file.
+
+Before tagging `v0.46.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.46.0"` and README badges or version references match.
+2. Confirm the `v0.46.0` changelog calls out:
+   - Added `repo_map` built-in tool: returns a compact, ranked structural codebase map using in-process tree-sitter symbol extraction.
+   - Supports Rust, Python, TypeScript/TSX, and Go.
+   - Walks source files respecting `.gitignore`, extracts definitions (functions, structs, classes, traits, interfaces, types, enums, modules, constants) and references (calls, instantiations).
+   - Ranks symbols by reference-graph centrality with query/path boosting and common/private-name penalties.
+   - Renders a token-budgeted tree grouped by file.
+   - Includes per-file symbol caps (200), file scan cap (1000), 512KB file size cap, cancellation checks throughout, and dedicated `tools.repo_map.absolute_paths` safety setting.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.46.0`.
+5. Commit with subject `release: v0.46.0`.
+6. Create and push the immutable annotated tag `v0.46.0`.
+7. Publish a GitHub Release for `v0.46.0` using the changelog notes.
+
+Do not tag `v0.46.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
+## Release `v0.45.2`
+
+`v0.45.2` is a patch release with eval harness provider-matrix expansion, OpenAI-compatible transcript diagnostics, and slash-command alias cleanup. It adds Framework and Z.ai eval coverage, captures tool-call source/raw SSE metadata for diagnostics, and keeps `/model` as the single model selector command by removing the `/models` alias.
+
+Before tagging `v0.45.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.45.2"` and README badges or version references match.
+2. Confirm the `v0.45.2` changelog calls out:
+   - Framework eval provider support reading `custom_providers.framework.base_url` with optional keyless requests.
+   - Z.ai eval provider support using its coding API endpoint.
+   - OpenAI-compatible eval transcript metadata for tool-call source and raw SSE data lines.
+   - `/models` alias removal while `/model` remains canonical.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.45.2`.
+5. Commit with subject `release: v0.45.2`.
+6. Create and push the immutable annotated tag `v0.45.2`.
+7. Publish a GitHub Release for `v0.45.2` using the changelog notes.
+
+Do not tag `v0.45.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
+## Release `v0.45.1`
+
+`v0.45.1` is a patch release with provider timeout recovery, `find` absolute-path policy correction, `list_files` policy separation, and performance reductions across provider body building, `view_image`, settings startup, hooks, Mission Control diff rendering, and session append metadata.
+
+Before tagging `v0.45.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.45.1"` and README badges or version references match.
+2. Confirm the `v0.45.1` changelog calls out:
+   - Guarded one-time auto-Continue recovery for semantic-progress stream timeouts after visible partial assistant text.
+   - `find` honoring `tools.find.absolute_paths` for outside-cwd absolute paths.
+   - Dedicated `tools.list_files.absolute_paths` setting plus hook affected-path tracking for `list_files`.
+   - O(n²) duplicate tool-result scan removal in OpenAI/Codex body building.
+   - `view_image` peak-memory reduction.
+   - Conditional settings schema writes, consolidated settings validation, reduced hook serialization overhead, cached Mission Control diff rendering, and lazy session sidecar rebuilds.
+   - README MCP detail slimming plus EvalForge badge/report card additions.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.45.1`.
+5. Commit with subject `release: v0.45.1`.
+6. Create and push the immutable annotated tag `v0.45.1`.
+7. Publish a GitHub Release for `v0.45.1` using the changelog notes.
+
+Do not tag `v0.45.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.45.0`
 
 `v0.45.0` is a minor release adding project-scoped `.magi-code/settings.json` overrides, non-localhost `http://` base URL support for custom providers and MCP HTTP servers, Gemma inline tool-call parsing in the eval harness, and Mission Control help overlay centering. It also refines `edit` and `find` tool prompt descriptions and eval case wording.

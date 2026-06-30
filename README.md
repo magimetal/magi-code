@@ -10,11 +10,16 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.45.0" src="https://img.shields.io/badge/version-0.45.0-blue">
+  <img alt="Version 0.46.0" src="https://img.shields.io/badge/version-0.46.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20Anthropic%20%7C%20custom-412991"></a>
   <a href="docs/features/mission-control-tui.md"><img alt="TUI" src="https://img.shields.io/badge/TUI-Mission%20Control-8A2BE2"></a>
+  <a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2/badge.svg"></a>
+</p>
+
+<p align="center">
+  <a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge Report" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2.svg"></a>
 </p>
 
 > **TL;DR:** install latest stable release tag, run `magi-code`, use `/login` to connect provider, then launch from repository you want agent to work in.
@@ -37,10 +42,10 @@
 | Capability | Included behavior | More detail |
 | --- | --- | --- |
 | Repository-aware assistant | Runs from active working directory, discovers user/repo `AGENTS.md`, assembles prompt context, and streams provider responses. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md) |
-| Multiple interfaces | Classic interactive shell, one-shot `--print` mode, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
+| Multiple interfaces | Classic interactive shell, one-shot `--print` mode, opt-in Mission Control TUI, and `dna` codebase fingerprint subcommand. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md), [Codebase DNA fingerprint](docs/features/codebase-dna.md) |
 | Provider support | `openai-codex`, first-class Anthropic Messages API-key provider, direct `claude-code` Anthropic Messages integration using Claude Code OAuth with API-key fallback, plus configured OpenAI-compatible custom providers, with provider-authored reasoning summaries where supported and hidden chain-of-thought kept hidden. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Defaults to `~/.magi-code`; supports `MC_HOME` for isolated profiles/tests, global non-secret `settings.json`, and cwd-local `.magi-code/settings.json` project overrides. | [Configuration](docs/features/configuration.md) |
-| Bounded tools | File read/write/edit/search, guarded shell execution, local image inspection through configured vision models, browser control, public HTTP(S) `web_fetch`, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
+| Bounded tools | File read/write/edit/search, structural `repo_map`, guarded shell execution, local image inspection through configured vision models, browser control, public HTTP(S) `web_fetch`, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
 | Sessions and context | JSONL sessions, structured replay, context budget checks, `/compact` checkpoints, `/prune-sessions`, and local cache data. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Extensibility | User/repo skills, prompt fragment overrides, primary-agent profiles, subagent identity profiles, tool-call hooks, and optional tool output compression. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Tool output compression](docs/features/tool-output-compression.md), [Parallel subagents](docs/features/parallel-subagents.md) |
 | Maintainer evals | Prompt-fixture dump, tool-choice evals, native skill benches, candidate skill gates, and SkillOpt artifact bridge live in isolated eval harness crate. | [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md), [Eval crate README](evals/magi-code-evals/README.md) |
@@ -54,7 +59,7 @@ Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials 
 Install latest stable release tag:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.45.0 --locked magi-code
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.46.0 --locked magi-code
 ```
 
 Run from target repository:
@@ -106,13 +111,22 @@ Update installed binary:
 magi-code --update
 ```
 
-Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
+Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Mission Control `/skills`, `/tools`, and `/subagents` modals use `[Tab]` to switch write scope between global `~/.magi-code/settings.json` (or `MC_HOME/settings.json`) and exact cwd `<cwd>/.magi-code/settings.json`; `[Enter]` toggles selected row in active scope. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
 
 Maintainer/debug prompt fixture dump:
 
 ```sh
 magi-code --dump-prompt --provider anthropic
 ```
+
+Generate a codebase DNA fingerprint:
+
+```sh
+magi-code dna
+magi-code dna --path ../other-repo
+```
+
+`magi-code dna` walks the current directory (respecting `.gitignore`), classifies files by language, and renders a deterministic ASCII-art DNA double-helix encoding language distribution. Same codebase snapshot always produces the same fingerprint. See [Codebase DNA fingerprint](docs/features/codebase-dna.md).
 
 `--dump-prompt` prints machine-readable JSON with provider-ready eval system prompt and tool schemas, then exits without authentication. Dump mode strips installed skills, subagent identities, and AGENTS/instruction context so prompt-guidance evals stay focused on built-in tool guidance. Eval harness and skill bench docs live in [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md); full command reference lives in [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
 
@@ -126,6 +140,7 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 | --- | --- |
 | Install/update flow | [Installation and updates](docs/features/installation-and-updates.md) |
 | Commands and interfaces | [Commands and interfaces](docs/features/commands-and-interfaces.md) |
+| Codebase DNA fingerprint | [Codebase DNA fingerprint](docs/features/codebase-dna.md) |
 | Configuration | [Configuration](docs/features/configuration.md) |
 | Provider login/logout | [Provider authentication](docs/features/provider-authentication.md) |
 | Mission Control interface | [Mission Control TUI](docs/features/mission-control-tui.md) |
@@ -142,14 +157,20 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 
 Feature docs index: [docs/features/](docs/features/)
 
+### Built-in tool notes
+
+| Tool | Purpose | Supported languages | Key args |
+| --- | --- | --- | --- |
+| `repo_map` | Compact ranked structural codebase map using tree-sitter symbol extraction. | Rust, Python, TypeScript/TSX, Go | `path`, `query`, `maxTokens` |
+
 ## Configuration essentials
 
 - Runtime state defaults to `~/.magi-code`.
 - Existing `~/.mc` auto-migrates on first launch only when `MC_HOME` is unset and `~/.magi-code` does not exist. If both directories exist, no migration occurs and `~/.magi-code` is used.
 - Set `MC_HOME` to isolate runs, profiles, or tests.
-- `~/.magi-code/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.magi-code/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths`, opt-in `instructions.subdir_discovery`, `mcp_servers` stdio/HTTP tool servers, per-model `context.model_overrides`, plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
+- `~/.magi-code/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.magi-code/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths`, opt-in `instructions.subdir_discovery`, `mcp_servers` stdio/HTTP tool servers, per-model `context.model_overrides`, disabled lists such as `tools.disabled`, `skills.disabled`, and `subagents.disabled`, plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
 - `~/.magi-code/auth.json` stores provider-keyed credentials; keep it private.
-- Precedence: CLI flags > environment variables > `<cwd>/.magi-code/settings.json` > `~/.magi-code/settings.json`/`auth.json` > defaults.
+- Precedence: CLI flags > environment variables > exact cwd `<cwd>/.magi-code/settings.json` > `~/.magi-code/settings.json`/`auth.json` > defaults. No parent-directory project settings search.
 - Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md). Hook provider context injection display uses `hooks.injected_content.*` for Mission Control transcript/activity visibility; these settings do not enable injection itself.
 
 Opt-in subdirectory `AGENTS.md` discovery:
@@ -160,45 +181,7 @@ Opt-in subdirectory `AGENTS.md` discovery:
 
 Default false. When enabled, path-aware built-in tools (`read`, `view_image`, `edit`, `write`, `list_files`, plus explicit-path `grep`, `find`, and `ast_grep`) load newly discovered subdirectory `AGENTS.md` files as provider-visible context, nearest ancestor first. Walk stays inside active project root, stops before root `AGENTS.md`, is symlink-safe, caps files at 256KB, and dedupes per session. Excludes `bash`, browser, web/code search, MCP, skills, and subagents.
 
-Example MCP server settings:
-
-```json
-{
-  "mcp_servers": {
-    "filesystem": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["/path/to/server.js"],
-      "env": { "MCP_ROOT": "/tmp/mcp-root" },
-      "enabled": true,
-      "timeout": 30
-    },
-    "remote_search": {
-      "type": "http",
-      "url": "https://mcp.example.com/mcp",
-      "headers": {
-        "Authorization": "{env:MCP_REMOTE_SEARCH_TOKEN}",
-        "X-Team": "platform"
-      },
-      "enabled": true,
-      "timeout": 30
-    },
-    "oauth_search": {
-      "type": "http",
-      "url": "https://mcp.example.com/mcp",
-      "oauth": {
-        "client_id": "your-client-id",
-        "scopes": ["read", "tools"],
-        "authorization_server": "https://auth.example.com"
-      },
-      "enabled": true,
-      "timeout": 30
-    }
-  }
-}
-```
-
-MCP tools are exposed as `mcp__server__tool`. Diagnose setup with `magi-code mcp list` or `magi-code mcp test <server>`. Authenticate OAuth HTTP servers with `magi-code mcp login <server>` and remove local tokens with `magi-code mcp logout <server>`. HTTP MCP requires HTTPS except localhost loopback HTTP, redacts all header values, requires `{env:VAR}` for sensitive static headers, and stores MCP OAuth tokens under `$MC_HOME/mcp-tokens/<server>.json`, never in `settings.json`. Legacy SSE, WebSocket, resources, and prompts are not supported. Full details: [MCP stdio and HTTP tools](docs/features/mcp-stdio-tools.md).
+MCP stdio and HTTP tool servers are configured under `mcp_servers` in `settings.json` and exposed to the agent as `mcp__<server>__<tool>`. Diagnose setup with `magi-code mcp list` or `magi-code mcp test <server>`; authenticate OAuth HTTP servers with `magi-code mcp login <server>`. Full transport, OAuth, security, header-redaction, and diagnostics details live in [MCP stdio and HTTP tools](docs/features/mcp-stdio-tools.md).
 
 Example `view_image` vision tool settings:
 

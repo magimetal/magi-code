@@ -18,6 +18,7 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | [fffind and content-search benchmarks](fff-benchmarks.md) | Maintainer credential-free FFF path/content benchmark harnesses, latest results, shipped `ffgrep` backend status, and interpretation rules. |
 | [Eval harness and skill benches](eval-harness-and-skill-benches.md) | Maintainer prompt-fixture dump, tool-choice evals, native skill benches, candidate gate, SkillOpt bridge, and skill-specific scoring contracts. |
 | [Commands and interfaces](commands-and-interfaces.md) | Startup flags, print mode, classic shell commands, Mission Control command surfaces. |
+| [Codebase DNA fingerprint](codebase-dna.md) | `magi-code dna` subcommand: deterministic codebase fingerprint, language distribution, and ASCII DNA helix visualization. |
 | [Mission Control TUI](mission-control-tui.md) | TUI launch constraints, transcript/activity behavior, modals, autocomplete, controls. |
 | [Sessions, context, and cache](sessions-context-cache.md) | JSONL sessions, structured replay, context budget failure, local cache keys/catalogs. |
 | [Instructions, prompts, skills, and primary agents](instructions-prompts-skills-and-agents.md) | AGENTS.md precedence, prompt overrides, skill roots, primary-agent profiles. |

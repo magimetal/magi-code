@@ -85,6 +85,8 @@ fn assert_all_picker_clamps(
         rows: vec![skill_row("a"), skill_row("b"), skill_row("c")],
         selected,
         scroll,
+        settings_scope: crate::config::SettingsScope::Global,
+        scope_label: "Global".to_string(),
     };
     skills.clamp(visible_rows);
     assert_eq!((skills.selected, skills.scroll), expected);

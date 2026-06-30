@@ -66,18 +66,17 @@ impl MissionControlApp {
             config.config.auth_state(),
         )
         .with_config(config.config.clone());
-        let mcp = crate::config::read_settings(&config.config.paths)
-            .ok()
-            .and_then(|settings| {
-                (!settings.mcp_servers.is_empty()).then(|| {
-                    std::sync::Arc::new(std::sync::Mutex::new(
-                        crate::mcp::manager::McpManager::from_settings_with_paths(
-                            &settings.mcp_servers,
-                            Some(&config.config.paths.root),
-                        ),
-                    ))
-                })
-            });
+        let effective_settings = crate::config::read_settings(&config.config.paths).ok();
+        let mcp = effective_settings.as_ref().and_then(|settings| {
+            (!settings.mcp_servers.is_empty()).then(|| {
+                std::sync::Arc::new(std::sync::Mutex::new(
+                    crate::mcp::manager::McpManager::from_settings_with_paths(
+                        &settings.mcp_servers,
+                        Some(&config.config.paths.root),
+                    ),
+                ))
+            })
+        });
         let subagent_profile_discovery =
             crate::subagents::profiles::discover_subagent_profiles(&config.config.paths.subagents);
         Self {
@@ -97,10 +96,20 @@ impl MissionControlApp {
             git_refresh: GitRefreshCoordinator::default(),
             steering: crate::agent::steering::AgentSteering::new(),
             disabled_tools: std::sync::Arc::new(std::sync::Mutex::new(
-                std::collections::HashSet::new(),
+                effective_settings
+                    .as_ref()
+                    .map(crate::config::disabled_tool_names_from_settings)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
             )),
             disabled_subagent_profiles: std::sync::Arc::new(std::sync::Mutex::new(
-                std::collections::HashSet::new(),
+                effective_settings
+                    .as_ref()
+                    .map(crate::config::disabled_subagent_profile_names_from_settings)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
             )),
             mcp,
         }
@@ -352,14 +361,23 @@ impl MissionControlApp {
                                 &self.skills,
                             );
                         }
+                        input::InputAction::ToggleSkillsSettingsScope => {
+                            self.toggle_skills_settings_scope(&mut state, last_area);
+                        }
                         input::InputAction::SetMcpServerEnabled { name, enabled } => {
                             self.set_mcp_server_enabled(&name, enabled, &mut state);
                         }
                         input::InputAction::SetToolEnabled { name, enabled } => {
                             self.set_tool_enabled(&name, enabled, &mut state);
                         }
+                        input::InputAction::ToggleToolsSettingsScope => {
+                            self.toggle_tools_settings_scope(&mut state, last_area);
+                        }
                         input::InputAction::SetSubagentProfileEnabled { id, enabled } => {
                             self.set_subagent_profile_enabled(&id, enabled, &mut state);
+                        }
+                        input::InputAction::ToggleSubagentsSettingsScope => {
+                            self.toggle_subagents_settings_scope(&mut state, last_area);
                         }
                         input::InputAction::PrimaryAgentSelectionChanged(selected_id) => {
                             self.persist_primary_agent_selection(

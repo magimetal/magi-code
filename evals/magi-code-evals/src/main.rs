@@ -219,10 +219,10 @@ Options:
   --skill-results <DIR>  JSON skill bench results directory
   --baseline-skill-path <PATH> Baseline SKILL.md path for candidate gate
   --candidate-skill-path <PATH> Candidate SKILL.md path for candidate gate
-  --skillopt-bridge    Stage SkillOpt bridge artifacts and run candidate gate
-  --skillopt-repo <DIR> SkillOpt checkout path for bridge subprocess/probe
+  --skillopt-bridge      Stage SkillOpt bridge artifacts and run candidate gate
+  --skillopt-repo <DIR>  SkillOpt checkout path for bridge subprocess/probe
   --skillopt-candidate-path <PATH> Candidate SKILL.md artifact to stage for SkillOpt bridge
-  --provider <PROVIDER>  Provider adapter to use: anthropic, claude-code, openai-codex, openai-compatible, zai (default: anthropic)
+  --provider <PROVIDER>  Provider adapter to use: anthropic, claude-code, openai-codex, openai-compatible, framework, zai (default: anthropic)
   --model <MODEL>        Model id (default: claude-sonnet-4-20250514)
   --cases <DIR>          Directory containing *.ron eval cases (default: cases/read)
   --report <PATH>        Text report output path (default: reports/read.txt)

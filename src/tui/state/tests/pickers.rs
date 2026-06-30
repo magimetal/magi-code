@@ -36,6 +36,8 @@ fn picker_clamp_resets_empty_lists() {
         rows: Vec::new(),
         selected: 4,
         scroll: 3,
+        settings_scope: crate::config::SettingsScope::Global,
+        scope_label: "Global".to_string(),
     };
     skills.clamp(5);
     assert_eq!((skills.selected, skills.scroll), (0, 0));

@@ -2,7 +2,10 @@ use super::*;
 use crate::{
     context::project_provider_request_input_tokens,
     output::{ActivityKind, ActivityStatus},
-    providers::{ProviderConversationItem, ProviderEvent, ProviderToolResult},
+    providers::{
+        AnthropicProvider, HttpRequest, HttpTransport, ProviderConversationItem, ProviderEvent,
+        ProviderToolResult,
+    },
     sessions::SessionEvent,
 };
 use serde_json::json;
@@ -274,6 +277,130 @@ struct FailingProvider {
     events: Vec<ProviderEvent>,
 }
 
+struct AutoContinueProvider {
+    steps: Mutex<Vec<AutoContinueStep>>,
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+struct AnthropicHiddenToolProgressTransport {
+    requests: Arc<Mutex<Vec<HttpRequest>>>,
+}
+
+impl AnthropicHiddenToolProgressTransport {
+    fn new() -> Self {
+        Self {
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn requests_handle(&self) -> Arc<Mutex<Vec<HttpRequest>>> {
+        Arc::clone(&self.requests)
+    }
+}
+
+impl HttpTransport for AnthropicHiddenToolProgressTransport {
+    fn stream_json(
+        &self,
+        request: HttpRequest,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+    }
+
+    fn stream_json_cancellable(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.requests.lock().unwrap().push(request);
+        cancellation.check()?;
+        on_chunk(
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n",
+        )?;
+        on_chunk(
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n",
+        )?;
+        Err(crate::providers::ProviderError::stream_terminal(
+            "provider stream no semantic progress before timeout",
+        )
+        .into())
+    }
+}
+
+enum AutoContinueStep {
+    TextThenEligibleTimeout(&'static str),
+    TextThenToolThenEligibleTimeout,
+    TextThenFunctionItemThenEligibleTimeout,
+    TextThenHiddenToolProgressTimeout,
+    TextThenDone(&'static str),
+}
+
+impl AutoContinueProvider {
+    fn new(steps: Vec<AutoContinueStep>) -> Self {
+        Self {
+            steps: Mutex::new(steps.into_iter().rev().collect()),
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn requests(&self) -> Vec<ProviderRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Provider for AutoContinueProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
+        match self.steps.lock().unwrap().pop().unwrap() {
+            AutoContinueStep::TextThenEligibleTimeout(text) => {
+                on_event(ProviderEvent::TextDelta(text.to_string()))?;
+                Err(crate::providers::ProviderError::stream_failed_incomplete(
+                    "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout",
+                )
+                .into())
+            }
+            AutoContinueStep::TextThenToolThenEligibleTimeout => {
+                on_event(ProviderEvent::TextDelta("partial".to_string()))?;
+                on_event(read_call("auto_continue_blocked_tool"))?;
+                Err(crate::providers::ProviderError::stream_failed_incomplete(
+                    "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout",
+                )
+                .into())
+            }
+            AutoContinueStep::TextThenFunctionItemThenEligibleTimeout => {
+                on_event(ProviderEvent::TextDelta("partial".to_string()))?;
+                on_event(ProviderEvent::ResponseItem(response_function_call_item(
+                    "auto_continue_blocked_item",
+                    "read",
+                )))?;
+                Err(crate::providers::ProviderError::stream_failed_incomplete(
+                    "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout",
+                )
+                .into())
+            }
+            AutoContinueStep::TextThenHiddenToolProgressTimeout => {
+                on_event(ProviderEvent::TextDelta("partial".to_string()))?;
+                Err(crate::providers::ProviderError::stream_failed_incomplete(
+                    "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout; unsafe tool-call progress observed",
+                )
+                .into())
+            }
+            AutoContinueStep::TextThenDone(text) => {
+                on_event(ProviderEvent::TextDelta(text.to_string()))?;
+                on_event(ProviderEvent::Done)
+            }
+        }
+    }
+}
+
 struct PostToolContinuationFailingProvider {
     requests: Mutex<Vec<ProviderRequest>>,
 }
@@ -484,6 +611,16 @@ fn assistant_chunk_text(events: &[SessionEvent]) -> String {
         .filter(|event| event.event_type == "assistant_chunk")
         .filter_map(|event| event.payload["text"].as_str())
         .collect::<String>()
+}
+
+fn response_function_call_item(call_id: &str, name: &str) -> serde_json::Value {
+    json!({
+        "type": "function_call",
+        "call_id": call_id,
+        "name": name,
+        "arguments": "{}",
+        "status": "completed"
+    })
 }
 
 fn read_call(id: &str) -> ProviderEvent {

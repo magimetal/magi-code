@@ -9,15 +9,59 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added native eval-harness skill benches for `rust-code-quality` and `rust-dev`, including TOML case fixtures, deterministic scoring, JSON/text reports, candidate skill gates, and SkillOpt artifact bridge staging.
-
-### Fixed
-
-- Fixed `find` tool ignoring `tools.find.absolute_paths` setting: two unconditional cwd jails always rejected outside-cwd absolute paths regardless of the setting. Absolute outside-cwd paths now work when `tools.find.absolute_paths=true` (default), and are rejected with a setting-referencing error when `false`. Outside-cwd search output uses full canonical absolute paths.
+- Added project-level settings scope management for `/tools`, `/skills`, and `/subagents` Mission Control modals: pressing `[Tab]` toggles between Global (`configDir/settings.json`) and Project (`<cwd>/.magi-code/settings.json`) scopes. All modal mutations (enable/disable tools, skills, subagents) write to the active scope only.
+- Added persisted `tools.disabled` and `subagents.disabled` settings fields with scoped read/write APIs.
+- Added symlink escape rejection for project `.magi-code` paths.
+- Added scope label and `[Tab] switch scope` help text in all three modals.
+- Added `magi-code dna` subcommand: generates a deterministic DNA fingerprint and ASCII-art double-helix visualization of a codebase's language distribution, file counts, line counts, and structural depth. Walks the directory respecting `.gitignore`, classifies 17 language types, computes an FNV-1a content-addressable hash, and renders a language distribution table with bar chart.
 
 ### Changed
 
+- Runtime now seeds disabled tools/subagents from effective merged settings on startup (TUI and non-TUI).
+- Mission Control modals refresh effective disabled state after each scoped write.
+- Project disabled lists inherit effective/global state until first project mutation; explicit empty project lists persist to override global disables.
+
+## [0.46.0] - 2026-06-29
+
+### Added
+
+- Added `repo_map` built-in tool: returns a compact, ranked structural codebase map using in-process tree-sitter symbol extraction. Supports Rust, Python, TypeScript/TSX, and Go. Walks source files respecting `.gitignore`, extracts definitions (functions, structs, classes, traits, interfaces, types, enums, modules, constants) and references (calls, instantiations), ranks symbols by reference-graph centrality with query/path boosting and common/private-name penalties, and renders a token-budgeted tree grouped by file. Includes per-file symbol caps (200), file scan cap (1000), 512KB file size cap, cancellation checks throughout, and dedicated `tools.repo_map.absolute_paths` safety setting.
+
+## [0.45.2] - 2026-06-29
+
+### Added
+
+- Added Framework and Z.ai providers to the eval harness matrix: Framework can read `custom_providers.framework.base_url` from settings with optional keyless requests, and Z.ai uses its coding API endpoint.
+- Added OpenAI-compatible eval transcript metadata for tool-call source and raw SSE data lines to diagnose structured versus Gemma inline tool calls.
+
+### Changed
+
+- Removed `/models` as a recognized slash-command alias; `/model` remains the canonical model selector.
+
+## [0.45.1] - 2026-06-29
+
+### Changed
+
+- Eliminated O(n²) duplicate tool-result scan in OpenAI/Codex body builder: replaced per-item linear scan of accumulated input with a `HashSet<String>` seen-call-id set, matching the existing chat/Anthropic builder pattern.
+- Reduced `view_image` memory amplification: base64 buffer preallocated to exact encoded capacity, raw image bytes moved (not cloned) into encoder, HTTP body built as `String` instead of `serde_json::Value`, response reader `Vec` preallocated to configured max size. Peak memory reduced from ~4× to ~1.5× max image size.
+- Made settings JSON schema write conditional: `settings.schema.json` is now only written when missing or content differs from the generated schema, eliminating a per-startup disk write on warm starts.
+- Consolidated settings validation from 3 passes to 1: `Deserialize` now performs structural normalization only, `read_settings` is the single validation source of truth, and redundant re-validation in `EffectiveConfig::from_loaded_settings` was removed.
+- Reduced hook payload serialization overhead: inline envelope path now serializes from borrowed references instead of cloning `Value` bodies; early skip avoids embedding body text when it alone guarantees overflow past the size limit; `cwd.canonicalize()` runs once per affected-path build instead of per path.
+- Cached Git diff rendering in Mission Control: `Vec<Line<'static>>` is built once in `replace_diff_text()` and reused across frames instead of cloning and converting the full diff every draw. Visual row count is cached per wrap width and invalidated on diff text change.
+- Optimized session append path: metadata sidecar rebuild from full JSONL scan is now deferred to listing/prune operations. Append writes an incomplete O(1) sidecar marker; complete metadata is rebuilt lazily when needed for listing or pruning.
 - Decoupled `list_files` from `find` absolute-path policy: added dedicated `tools.list_files.absolute_paths` setting (default `true`) for per-tool consistency with read/grep/edit/write. Previously `list_files` piggybacked on `find_absolute_paths`.
 - Wired `list_files` into hook affected-path tracking as `read_target`, matching `find`/`grep` behavior.
+
+### Fixed
+
+- Allowed the built-in `bash` tool to execute shell command chains containing `&&` while continuing to reject unsafe shell metacharacters.
+- Added guarded one-time auto-Continue recovery for provider semantic-progress stream timeouts after visible partial assistant text, preserving transcript/replay continuity while blocking recovery when any tool-call progress was observed.
+- Fixed `find` tool ignoring `tools.find.absolute_paths` setting: two unconditional cwd jails always rejected outside-cwd absolute paths regardless of the setting. Absolute outside-cwd paths now work when `tools.find.absolute_paths=true` (default), and are rejected with a setting-referencing error when `false`. Outside-cwd search output uses full canonical absolute paths.
+
+### Documentation
+
+- Slimmed MCP configuration detail in README to a concise entry-point reference; full transport, OAuth, security, and diagnostics detail remains in `docs/features/mcp-stdio-tools.md`.
+- Added EvalForge badge and tool-eval report share card to README.
 
 ## [0.45.0] - 2026-06-28
 
