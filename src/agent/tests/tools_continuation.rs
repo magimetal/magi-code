@@ -249,15 +249,21 @@ fn absent_steering_handle_does_not_inject_and_continuation_still_runs() {
 }
 
 #[test]
-fn final_assistant_boundary_discards_pending_steering_and_emits_diagnostic() {
+fn text_only_steering_continues_after_assistant_action() {
     let temp = tempfile::TempDir::new().unwrap();
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("done".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::TextDelta("first".to_string()),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::TextDelta("second".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let steering = AgentSteering::new();
     steering
@@ -280,7 +286,7 @@ fn final_assistant_boundary_discards_pending_steering_and_emits_diagnostic() {
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
                 semantic_progress_timeout: None,
-                invocation_mode: InvocationMode::Print,
+                invocation_mode: InvocationMode::MissionControl,
                 agent_id: None,
                 herdr_reporter: None,
             },
@@ -288,14 +294,31 @@ fn final_assistant_boundary_discards_pending_steering_and_emits_diagnostic() {
         )
         .unwrap();
 
-    assert_eq!(output.text, "done");
-    assert_eq!(provider.requests().len(), 1);
+    assert_eq!(output.text, "first\n\nsecond");
     assert_eq!(steering_probe.pending_count(), 0);
-    assert!(sink.outputs.iter().any(|event| matches!(
-        event,
-        OutputEvent::Diagnostic { level, message }
-            if level == "info" && message == "Steering not injected; no continuation boundary"
-    )));
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let second_messages = requests[1].messages();
+    assert_eq!(second_messages.len(), 4);
+    assert_eq!(second_messages[1].content, "answer directly");
+    assert_eq!(second_messages[2].content, "first");
+    assert_eq!(
+        second_messages[3].content,
+        "Steering update from user while current run was active:\n\nprefer concise answer"
+    );
+    let first_complete = sink
+        .outputs
+        .iter()
+        .position(
+            |event| matches!(event, OutputEvent::AssistantComplete { text } if text == "first"),
+        )
+        .expect("first assistant complete");
+    let steering_prompt = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::UserPrompt { text } if text.starts_with("Steering update from user")))
+        .expect("steering prompt");
+    assert!(first_complete < steering_prompt);
 
     let user_inputs = session
         .read_events()
@@ -304,7 +327,91 @@ fn final_assistant_boundary_discards_pending_steering_and_emits_diagnostic() {
         .filter(|event| event.event_type == "user_input")
         .map(|event| event.payload["text"].as_str().unwrap().to_string())
         .collect::<Vec<_>>();
-    assert_eq!(user_inputs, vec!["answer directly".to_string()]);
+    assert_eq!(
+        user_inputs,
+        vec![
+            "answer directly".to_string(),
+            "Steering update from user while current run was active:\n\nprefer concise answer"
+                .to_string()
+        ]
+    );
+    let assistant_outputs = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.event_type == "assistant_output")
+        .map(|event| event.payload["text"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(assistant_outputs, vec!["first", "second"]);
+}
+
+#[test]
+fn after_assistant_hook_context_follows_text_before_steering_continuation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::TextDelta("first".to_string()),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::TextDelta("second".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            after_assistant: vec![crate::config::HookDefinition {
+                label: Some("memory".into()),
+                command: "printf '%s' '{\"context_items\":[{\"role\":\"user\",\"content\":\"HOOK_CONTEXT\"}]}'".into(),
+                provider_context_injection: Some(true),
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let steering = AgentSteering::new();
+    steering
+        .try_enqueue("prefer concise answer".to_string())
+        .unwrap();
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable_with_steering(
+            &provider,
+            AgentRunRequest {
+                initial_instructions: &[],
+                prompt: "answer directly",
+                tools: None,
+                hooks: Some(&hooks),
+                session: None,
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: InvocationMode::MissionControl,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+            steering,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let second_messages = requests[1].messages();
+    assert_eq!(second_messages.len(), 5);
+    assert_eq!(second_messages[1].content, "answer directly");
+    assert_eq!(second_messages[2].content, "first");
+    assert_eq!(second_messages[3].content, "HOOK_CONTEXT");
+    assert_eq!(
+        second_messages[4].content,
+        "Steering update from user while current run was active:\n\nprefer concise answer"
+    );
 }
 
 #[test]
@@ -344,11 +451,6 @@ fn final_assistant_boundary_without_pending_steering_emits_no_diagnostic() {
 
     assert_eq!(output.text, "done");
     assert_eq!(provider.requests().len(), 1);
-    assert!(!sink.outputs.iter().any(|event| matches!(
-        event,
-        OutputEvent::Diagnostic { message, .. }
-            if message == "Steering not injected; no continuation boundary"
-    )));
 
     let user_input_count = session
         .read_events()

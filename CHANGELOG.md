@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Mission Control steering now injects pending messages after any completed agent action (tool lifecycle or text-only assistant response), not only after tool boundaries. Text-only responses with pending steering continue the turn instead of discarding queued messages.
+
 ## [0.47.0] - 2026-06-29
 
 ### Added
@@ -436,7 +440,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-- Added Mission Control real-time message steering: submitting normal prompt text during an active provider/tool run now queues TUI-only steering, collapses pending steering into one labeled user message at the next post-tool continuation boundary, persists only injected steering, and reports when queued steering cannot be injected before final completion. Classic shell and `--print` remain unchanged.
+- Added Mission Control real-time message steering: submitting normal prompt text during an active provider/tool run now queues TUI-only steering, collapses pending steering into one labeled user message after the next completed tool lifecycle or text-only assistant action, persists injected steering, and continues the provider turn when needed. Classic shell and `--print` remain unchanged.
 
 - Added `after_assistant` and `after_reasoning` hook phases that fire after complete assistant messages and reasoning summaries, respectively. Both phases support `provider_context_injection: true` with the same `context_items` JSON stdout contract as `after_tool`. Reuses the existing hook payload pipeline via synthetic `ToolCall` entries. `failure_policy: "block"` is rejected for both new phases, matching `after_tool` semantics.
 

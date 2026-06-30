@@ -5,14 +5,10 @@ impl MissionControlApp {
     pub(crate) fn sync_steering_feedback(
         &mut self,
         ui_state: &mut state::MissionControlState,
-        drain_result: &DrainResult,
     ) -> bool {
         let pending = self.steering.pending_count();
         let mut changed = ui_state.set_pending_steering_count(pending);
-        if pending == 0
-            && self.last_steering_pending_count > 0
-            && !drain_result.steering_not_injected
-        {
+        if pending == 0 && self.last_steering_pending_count > 0 {
             ui_state.show_steering_injected_feedback(Instant::now());
             changed = true;
         }
