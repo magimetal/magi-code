@@ -1,3 +1,5 @@
+use crate::config::SettingsScope;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoginProviderEntry {
     pub(crate) id: String,
@@ -208,6 +210,8 @@ pub(crate) struct SkillsModalState {
     pub(crate) rows: Vec<SkillToggleRow>,
     pub(crate) selected: usize,
     pub(crate) scroll: usize,
+    pub(crate) settings_scope: SettingsScope,
+    pub(crate) scope_label: String,
 }
 
 impl SkillsModalState {
@@ -244,6 +248,8 @@ pub(crate) struct ToolsModalState {
     pub(crate) rows: Vec<ToolToggleRow>,
     pub(crate) selected: usize,
     pub(crate) scroll: usize,
+    pub(crate) settings_scope: SettingsScope,
+    pub(crate) scope_label: String,
 }
 
 impl ToolsModalState {
@@ -262,6 +268,8 @@ pub(crate) struct SubagentsModalState {
     pub(crate) rows: Vec<SubagentProfileToggleRow>,
     pub(crate) selected: usize,
     pub(crate) scroll: usize,
+    pub(crate) settings_scope: SettingsScope,
+    pub(crate) scope_label: String,
 }
 
 impl SubagentsModalState {
@@ -592,15 +600,55 @@ impl MissionControlState {
             .map(|row| row.id.clone())
     }
 
+    #[cfg(test)]
     pub(crate) fn open_skills_modal(&mut self, rows: Vec<SkillToggleRow>, visible_rows: usize) {
+        self.open_skills_modal_scoped(
+            rows,
+            visible_rows,
+            SettingsScope::Global,
+            "Global".to_string(),
+        );
+    }
+
+    pub(crate) fn open_skills_modal_scoped(
+        &mut self,
+        rows: Vec<SkillToggleRow>,
+        visible_rows: usize,
+        settings_scope: SettingsScope,
+        scope_label: String,
+    ) {
         let mut modal = SkillsModalState {
             rows,
             selected: 0,
             scroll: 0,
+            settings_scope,
+            scope_label,
         };
         modal.clamp(visible_rows);
         self.modals.skills_modal = Some(modal);
         self.hide_autocomplete();
+    }
+
+    pub(crate) fn skills_modal_scope(&self) -> Option<SettingsScope> {
+        self.modals
+            .skills_modal
+            .as_ref()
+            .map(|modal| modal.settings_scope)
+    }
+
+    pub(crate) fn set_skills_modal_scope_rows(
+        &mut self,
+        settings_scope: SettingsScope,
+        scope_label: String,
+        rows: Vec<SkillToggleRow>,
+        visible_rows: usize,
+    ) {
+        if let Some(modal) = &mut self.modals.skills_modal {
+            modal.settings_scope = settings_scope;
+            modal.scope_label = scope_label;
+            modal.rows = rows;
+            modal.clamp(visible_rows);
+        }
     }
 
     pub(crate) fn close_skills_modal(&mut self) -> bool {
@@ -704,15 +752,55 @@ impl MissionControlState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn open_tools_modal(&mut self, rows: Vec<ToolToggleRow>, visible_rows: usize) {
+        self.open_tools_modal_scoped(
+            rows,
+            visible_rows,
+            SettingsScope::Global,
+            "Global".to_string(),
+        );
+    }
+
+    pub(crate) fn open_tools_modal_scoped(
+        &mut self,
+        rows: Vec<ToolToggleRow>,
+        visible_rows: usize,
+        settings_scope: SettingsScope,
+        scope_label: String,
+    ) {
         let mut modal = ToolsModalState {
             rows,
             selected: 0,
             scroll: 0,
+            settings_scope,
+            scope_label,
         };
         modal.clamp(visible_rows);
         self.modals.tools_modal = Some(modal);
         self.hide_autocomplete();
+    }
+
+    pub(crate) fn tools_modal_scope(&self) -> Option<SettingsScope> {
+        self.modals
+            .tools_modal
+            .as_ref()
+            .map(|modal| modal.settings_scope)
+    }
+
+    pub(crate) fn set_tools_modal_scope_rows(
+        &mut self,
+        settings_scope: SettingsScope,
+        scope_label: String,
+        rows: Vec<ToolToggleRow>,
+        visible_rows: usize,
+    ) {
+        if let Some(modal) = &mut self.modals.tools_modal {
+            modal.settings_scope = settings_scope;
+            modal.scope_label = scope_label;
+            modal.rows = rows;
+            modal.clamp(visible_rows);
+        }
     }
 
     pub(crate) fn close_tools_modal(&mut self) -> bool {
@@ -760,19 +848,59 @@ impl MissionControlState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn open_subagents_modal(
         &mut self,
         rows: Vec<SubagentProfileToggleRow>,
         visible_rows: usize,
     ) {
+        self.open_subagents_modal_scoped(
+            rows,
+            visible_rows,
+            SettingsScope::Global,
+            "Global".to_string(),
+        );
+    }
+
+    pub(crate) fn open_subagents_modal_scoped(
+        &mut self,
+        rows: Vec<SubagentProfileToggleRow>,
+        visible_rows: usize,
+        settings_scope: SettingsScope,
+        scope_label: String,
+    ) {
         let mut modal = SubagentsModalState {
             rows,
             selected: 0,
             scroll: 0,
+            settings_scope,
+            scope_label,
         };
         modal.clamp(visible_rows);
         self.modals.subagents_modal = Some(modal);
         self.hide_autocomplete();
+    }
+
+    pub(crate) fn subagents_modal_scope(&self) -> Option<SettingsScope> {
+        self.modals
+            .subagents_modal
+            .as_ref()
+            .map(|modal| modal.settings_scope)
+    }
+
+    pub(crate) fn set_subagents_modal_scope_rows(
+        &mut self,
+        settings_scope: SettingsScope,
+        scope_label: String,
+        rows: Vec<SubagentProfileToggleRow>,
+        visible_rows: usize,
+    ) {
+        if let Some(modal) = &mut self.modals.subagents_modal {
+            modal.settings_scope = settings_scope;
+            modal.scope_label = scope_label;
+            modal.rows = rows;
+            modal.clamp(visible_rows);
+        }
     }
 
     pub(crate) fn close_subagents_modal(&mut self) -> bool {

@@ -282,12 +282,13 @@ pub(crate) fn run_bash_mode_once(
         settings.clone(),
         options.mcp.clone(),
     )?
-    .with_disabled_tools(
-        options
-            .disabled_tools
-            .clone()
-            .unwrap_or_else(|| Arc::new(Mutex::new(HashSet::new()))),
-    )
+    .with_disabled_tools(options.disabled_tools.clone().unwrap_or_else(|| {
+        Arc::new(Mutex::new(
+            crate::config::disabled_tool_names_from_settings(&settings)
+                .into_iter()
+                .collect(),
+        ))
+    }))
     .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
         options.cwd,
@@ -410,10 +411,13 @@ fn run_provider_once_streaming_inner(
         .take()
         .map(Ok)
         .unwrap_or_else(|| crate::config::read_settings(&config.paths))?;
-    let disabled_tools = options
-        .disabled_tools
-        .clone()
-        .unwrap_or_else(|| Arc::new(Mutex::new(HashSet::new())));
+    let disabled_tools = options.disabled_tools.clone().unwrap_or_else(|| {
+        Arc::new(Mutex::new(
+            crate::config::disabled_tool_names_from_settings(&settings)
+                .into_iter()
+                .collect(),
+        ))
+    });
     let disabled_tool_names = disabled_tools
         .lock()
         .map(|disabled| disabled.clone())
@@ -457,7 +461,11 @@ fn run_provider_once_streaming_inner(
                 .map_err(|_| anyhow::anyhow!("disabled subagent profiles lock poisoned"))
         })
         .transpose()?
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            crate::config::disabled_subagent_profile_names_from_settings(&settings)
+                .into_iter()
+                .collect()
+        });
     let enabled_subagent_profile_discovery = crate::subagents::profiles::filter_enabled_profiles(
         &subagent_profile_discovery,
         &disabled_subagent_profiles,

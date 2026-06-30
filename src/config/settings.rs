@@ -18,6 +18,35 @@ use super::{
     custom_provider_config::validate_custom_provider_id,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsScope {
+    Global,
+    Project,
+}
+
+impl SettingsScope {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Global => "Global",
+            Self::Project => "Project",
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Global => Self::Project,
+            Self::Project => Self::Global,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsListKind {
+    Skills,
+    Tools,
+    Subagents,
+}
+
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
@@ -35,6 +64,8 @@ pub struct Settings {
     pub compaction: CompactionSettings,
     #[serde(default, skip_serializing_if = "ToolSettings::is_default")]
     pub tools: ToolSettings,
+    #[serde(default, skip_serializing_if = "SubagentsSettings::is_default")]
+    pub subagents: SubagentsSettings,
     #[serde(default, skip_serializing_if = "HookSettings::is_default")]
     pub hooks: HookSettings,
     #[serde(default, skip_serializing_if = "InstructionsSettings::is_default")]
@@ -63,6 +94,7 @@ impl Default for Settings {
             session_titles: SessionTitleSettings::default(),
             compaction: CompactionSettings::default(),
             tools: ToolSettings::default(),
+            subagents: SubagentsSettings::default(),
             hooks: HookSettings::default(),
             instructions: InstructionsSettings::default(),
             skills: SkillsSettings::default(),
@@ -413,35 +445,72 @@ pub struct ToolOutputCompressionSettings {
     pub enabled: bool,
 }
 
+impl ToolOutputCompressionSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ToolSettings {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "ReadToolSettings::is_default")]
     pub read: ReadToolSettings,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "ViewImageToolSettings::is_default")]
     pub view_image: ViewImageToolSettings,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "EditToolSettings::is_default")]
     pub edit: EditToolSettings,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "WriteToolSettings::is_default")]
     pub write: WriteToolSettings,
-    #[serde(default, alias = "ffgrep")]
+    #[serde(
+        default,
+        alias = "ffgrep",
+        skip_serializing_if = "GrepToolSettings::is_default"
+    )]
     pub grep: GrepToolSettings,
-    #[serde(default, alias = "fffind")]
+    #[serde(
+        default,
+        alias = "fffind",
+        skip_serializing_if = "FindToolSettings::is_default"
+    )]
     pub find: FindToolSettings,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "ListFilesToolSettings::is_default")]
     pub list_files: ListFilesToolSettings,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "RepoMapToolSettings::is_default")]
     pub repo_map: RepoMapToolSettings,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
     pub ast_grep: AstGrepToolSettings,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
     pub bash: BashToolSettings,
-    #[serde(default, alias = "parallel_subagents")]
+    #[serde(
+        default,
+        alias = "parallel_subagents",
+        skip_serializing_if = "SubagentsToolSettings::is_default"
+    )]
     pub subagents: SubagentsToolSettings,
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "ToolOutputCompressionSettings::is_default"
+    )]
     pub output_compression: ToolOutputCompressionSettings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
 }
 
 impl ToolSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct SubagentsSettings {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
+    #[serde(default, flatten)]
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl SubagentsSettings {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
@@ -461,6 +530,11 @@ macro_rules! absolute_path_tool_settings {
                     Self {
                         absolute_paths: true,
                     }
+                }
+            }
+            impl $name {
+                pub fn is_default(&self) -> bool {
+                    self == &Self::default()
                 }
             }
         )+
@@ -495,6 +569,12 @@ impl Default for SubagentsToolSettings {
     }
 }
 
+impl SubagentsToolSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 fn default_subagent_max_depth() -> usize {
     DEFAULT_SUBAGENT_MAX_DEPTH
 }
@@ -513,6 +593,12 @@ impl Default for BashToolSettings {
             absolute_paths: true,
             shell_expansion: true,
         }
+    }
+}
+
+impl BashToolSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
     }
 }
 
@@ -537,6 +623,12 @@ pub struct ViewImageToolSettings {
 pub struct ViewImageVisionModelSettings {
     pub provider: String,
     pub model: String,
+}
+
+impl ViewImageToolSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 impl Default for ViewImageToolSettings {
@@ -620,6 +712,8 @@ struct SettingsWire {
     #[serde(default)]
     tools: ToolSettings,
     #[serde(default)]
+    subagents: SubagentsSettings,
+    #[serde(default)]
     hooks: HookSettings,
     #[serde(default)]
     instructions: InstructionsSettings,
@@ -676,6 +770,7 @@ impl<'de> Deserialize<'de> for Settings {
             session_titles: wire.session_titles,
             compaction: wire.compaction,
             tools: wire.tools,
+            subagents: wire.subagents,
             hooks: wire.hooks,
             instructions: wire.instructions,
             skills: wire.skills,
@@ -963,14 +1058,34 @@ fn insert_default_schema_ref_if_absent(raw: &mut serde_json::Value) -> bool {
 }
 
 pub(crate) fn disabled_skill_names_from_settings(settings: &Settings) -> BTreeSet<String> {
-    settings
-        .skills
-        .disabled
+    normalized_name_set(&settings.skills.disabled)
+}
+
+pub(crate) fn disabled_tool_names_from_settings(settings: &Settings) -> BTreeSet<String> {
+    normalized_name_set(&settings.tools.disabled)
+}
+
+pub(crate) fn disabled_subagent_profile_names_from_settings(
+    settings: &Settings,
+) -> BTreeSet<String> {
+    normalized_name_set(&settings.subagents.disabled)
+}
+
+fn normalized_name_set(names: &[String]) -> BTreeSet<String> {
+    names
         .iter()
         .map(|name| name.trim())
         .filter(|name| !name.is_empty())
         .map(ToString::to_string)
         .collect()
+}
+
+fn disabled_names_from_settings(settings: &Settings, kind: SettingsListKind) -> BTreeSet<String> {
+    match kind {
+        SettingsListKind::Skills => disabled_skill_names_from_settings(settings),
+        SettingsListKind::Tools => disabled_tool_names_from_settings(settings),
+        SettingsListKind::Subagents => disabled_subagent_profile_names_from_settings(settings),
+    }
 }
 
 pub fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<String>> {
@@ -1015,21 +1130,104 @@ pub fn set_skill_disabled(
     skill_name: &str,
     disabled: bool,
 ) -> anyhow::Result<BTreeSet<String>> {
-    let skill_name = skill_name.trim();
-    if skill_name.is_empty() {
-        anyhow::bail!("skill name must be non-empty");
+    set_skill_disabled_for_scope(paths, SettingsScope::Global, skill_name, disabled)
+}
+
+pub fn set_skill_disabled_for_scope(
+    paths: &McPaths,
+    scope: SettingsScope,
+    skill_name: &str,
+    disabled: bool,
+) -> anyhow::Result<BTreeSet<String>> {
+    update_disabled_name_for_scope(paths, scope, SettingsListKind::Skills, skill_name, disabled)
+}
+
+pub fn set_tool_disabled(
+    paths: &McPaths,
+    scope: SettingsScope,
+    tool_name: &str,
+    disabled: bool,
+) -> anyhow::Result<BTreeSet<String>> {
+    update_disabled_name_for_scope(paths, scope, SettingsListKind::Tools, tool_name, disabled)
+}
+
+pub fn set_subagent_profile_disabled(
+    paths: &McPaths,
+    scope: SettingsScope,
+    profile_id: &str,
+    disabled: bool,
+) -> anyhow::Result<BTreeSet<String>> {
+    update_disabled_name_for_scope(
+        paths,
+        scope,
+        SettingsListKind::Subagents,
+        profile_id,
+        disabled,
+    )
+}
+
+fn update_disabled_name_for_scope(
+    paths: &McPaths,
+    scope: SettingsScope,
+    kind: SettingsListKind,
+    name: &str,
+    disabled: bool,
+) -> anyhow::Result<BTreeSet<String>> {
+    let name = name.trim();
+    if name.is_empty() {
+        anyhow::bail!("setting name must be non-empty");
     }
-    let mut effective = BTreeSet::new();
-    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
-        effective = disabled_skill_names_from_settings(settings);
-        if disabled {
-            effective.insert(skill_name.to_string());
-        } else {
-            effective.remove(skill_name);
+    let seed_from_effective =
+        scope == SettingsScope::Project && !scope_has_disabled_list(paths, scope, kind)?;
+    let mut effective = if seed_from_effective {
+        disabled_names_from_settings(&read_settings(paths)?, kind)
+    } else {
+        disabled_names_from_settings(&read_settings_for_scope(paths, scope)?, kind)
+    };
+    if disabled {
+        effective.insert(name.to_string());
+    } else {
+        effective.remove(name);
+    }
+    let list = effective.iter().cloned().collect::<Vec<_>>();
+    update_settings_for_scope_preserving_unknown_top_level_fields(paths, scope, |settings| {
+        match kind {
+            SettingsListKind::Skills => settings.skills.disabled = list.clone(),
+            SettingsListKind::Tools => settings.tools.disabled = list.clone(),
+            SettingsListKind::Subagents => settings.subagents.disabled = list.clone(),
         }
-        settings.skills.disabled = effective.iter().cloned().collect();
     })?;
+    if scope == SettingsScope::Project && list.is_empty() {
+        preserve_explicit_empty_disabled_list(paths, scope, kind)?;
+    }
     Ok(effective)
+}
+
+pub fn disabled_names_for_modal_scope(
+    paths: &McPaths,
+    scope: SettingsScope,
+    kind: SettingsListKind,
+) -> anyhow::Result<BTreeSet<String>> {
+    if scope == SettingsScope::Project && !scope_has_disabled_list(paths, scope, kind)? {
+        return Ok(disabled_names_from_settings(&read_settings(paths)?, kind));
+    }
+    Ok(disabled_names_from_settings(
+        &read_settings_for_scope(paths, scope)?,
+        kind,
+    ))
+}
+
+pub fn scope_has_disabled_list(
+    paths: &McPaths,
+    scope: SettingsScope,
+    kind: SettingsListKind,
+) -> anyhow::Result<bool> {
+    let raw = read_settings_json_or_empty(&settings_path_for_scope(paths, scope))?;
+    Ok(match kind {
+        SettingsListKind::Skills => has_path(raw.as_object(), &["skills", "disabled"]),
+        SettingsListKind::Tools => has_path(raw.as_object(), &["tools", "disabled"]),
+        SettingsListKind::Subagents => has_path(raw.as_object(), &["subagents", "disabled"]),
+    })
 }
 
 pub fn set_mcp_server_enabled(paths: &McPaths, name: &str, enabled: bool) -> anyhow::Result<()> {
@@ -1063,13 +1261,33 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     paths: &McPaths,
     mutate: impl FnOnce(&mut Settings),
 ) -> anyhow::Result<()> {
-    fs::create_dir_all(&paths.root)?;
-    let settings_lock = settings_file_lock(&paths.settings_file)?;
+    update_settings_for_scope_preserving_unknown_top_level_fields(
+        paths,
+        SettingsScope::Global,
+        mutate,
+    )
+}
+
+pub fn read_settings_for_scope(paths: &McPaths, scope: SettingsScope) -> anyhow::Result<Settings> {
+    let raw = read_settings_json_or_empty(&settings_path_for_scope(paths, scope))?;
+    let settings: Settings = serde_json::from_value(raw)?;
+    validate_settings(&settings)?;
+    Ok(settings)
+}
+
+pub fn update_settings_for_scope_preserving_unknown_top_level_fields(
+    paths: &McPaths,
+    scope: SettingsScope,
+    mutate: impl FnOnce(&mut Settings),
+) -> anyhow::Result<()> {
+    prepare_settings_scope_dir(paths, scope)?;
+    let target = settings_path_for_scope(paths, scope);
+    let settings_lock = settings_file_lock(&target)?;
     let _settings_guard = settings_lock
         .lock()
         .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
-    let _file_guard = CrossProcessFileLock::acquire(&paths.settings_file)?;
-    let original = read_settings_text_or_empty(&paths.settings_file)?;
+    let _file_guard = CrossProcessFileLock::acquire(&target)?;
+    let original = read_settings_text_or_empty(&target)?;
     let mut raw: serde_json::Value = serde_json::from_str(&original)?;
     if !raw.is_object() {
         raw = serde_json::json!({});
@@ -1077,18 +1295,92 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let mut settings: Settings = serde_json::from_value(raw.clone())?;
     mutate(&mut settings);
     validate_settings(&settings)?;
+    update_raw_from_settings(&mut raw, &settings, scope)?;
+    atomic_write(&target, serde_json::to_string_pretty(&raw)?.as_bytes())?;
+    Ok(())
+}
+
+fn settings_path_for_scope(paths: &McPaths, scope: SettingsScope) -> PathBuf {
+    match scope {
+        SettingsScope::Global => paths.settings_file.clone(),
+        SettingsScope::Project => paths.project_settings_file.clone(),
+    }
+}
+
+fn prepare_settings_scope_dir(paths: &McPaths, scope: SettingsScope) -> anyhow::Result<()> {
+    match scope {
+        SettingsScope::Global => fs::create_dir_all(&paths.root)?,
+        SettingsScope::Project => {
+            validate_project_settings_target(paths)?;
+            if let Some(parent) = paths.project_settings_file.parent() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_project_settings_target(paths: &McPaths) -> anyhow::Result<()> {
+    let settings = &paths.project_settings_file;
+    let Some(project_dir) = settings.parent().and_then(Path::parent) else {
+        anyhow::bail!(
+            "project settings path has no project directory: {}",
+            settings.display()
+        );
+    };
+    let marker_dir = project_dir.join(".magi-code");
+    let canonical_project = project_dir.canonicalize().with_context(|| {
+        format!(
+            "failed to canonicalize project dir {}",
+            project_dir.display()
+        )
+    })?;
+    if marker_dir.exists() {
+        let canonical_marker = marker_dir.canonicalize().with_context(|| {
+            format!(
+                "failed to canonicalize project config dir {}",
+                marker_dir.display()
+            )
+        })?;
+        if !canonical_marker.starts_with(&canonical_project) {
+            anyhow::bail!("project config dir escapes cwd: {}", marker_dir.display());
+        }
+    }
+    if settings.exists() {
+        let canonical_settings = settings.canonicalize().with_context(|| {
+            format!(
+                "failed to canonicalize project settings file {}",
+                settings.display()
+            )
+        })?;
+        if !canonical_settings.starts_with(&canonical_project) {
+            anyhow::bail!("project settings file escapes cwd: {}", settings.display());
+        }
+    }
+    Ok(())
+}
+
+fn update_raw_from_settings(
+    raw: &mut serde_json::Value,
+    settings: &Settings,
+    scope: SettingsScope,
+) -> anyhow::Result<()> {
     let selected_model = serde_json::to_value(&settings.selected_model)?;
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let mcp_servers = serde_json::to_value(&settings.mcp_servers)?;
     let session_titles = serde_json::to_value(&settings.session_titles)?;
     let compaction = serde_json::to_value(&settings.compaction)?;
-    let hooks = hooks_value_preserving_unknowns(&raw, &settings.hooks)?;
-    let preserve_default_hooks = settings.hooks.is_default() && hooks_has_unknown_fields(&raw);
+    let tools = tools_value_preserving_unknowns(raw, &settings.tools)?;
+    let hooks = hooks_value_preserving_unknowns(raw, &settings.hooks)?;
+    let preserve_default_hooks = settings.hooks.is_default() && hooks_has_unknown_fields(raw);
     let instructions = serde_json::to_value(&settings.instructions)?;
     let skills = serde_json::to_value(&settings.skills)?;
+    let subagents = serde_json::to_value(&settings.subagents)?;
     let integrations = serde_json::to_value(&settings.integrations)?;
     let tui = serde_json::to_value(&settings.tui)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
+    let preserve_tools = raw_group_has_unknown_fields(raw, "tools", KNOWN_TOOL_KEYS);
+    let preserve_subagents = raw_group_has_unknown_fields(raw, "subagents", KNOWN_SUBAGENTS_KEYS);
     let object = raw.as_object_mut().expect("settings raw object");
     for legacy_key in [
         "provider",
@@ -1124,6 +1416,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     } else {
         object.insert("compaction".to_string(), compaction);
     }
+    if settings.tools.is_default() && !preserve_tools {
+        object.remove("tools");
+    } else {
+        object.insert("tools".to_string(), tools);
+    }
     if settings.hooks.is_default() && !preserve_default_hooks {
         object.remove("hooks");
     } else {
@@ -1139,6 +1436,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     } else {
         object.insert("skills".to_string(), skills);
     }
+    if settings.subagents.is_default() && !preserve_subagents {
+        object.remove("subagents");
+    } else {
+        object.insert("subagents".to_string(), subagents);
+    }
     if settings.integrations.is_default() {
         object.remove("integrations");
     } else {
@@ -1152,17 +1454,20 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     if settings.selected_primary_agent.is_some() || object.contains_key("selected_primary_agent") {
         object.insert("selected_primary_agent".to_string(), selected_primary_agent);
     }
-    insert_default_schema_ref_if_absent(&mut raw);
-    atomic_write(
-        &paths.settings_file,
-        serde_json::to_string_pretty(&raw)?.as_bytes(),
-    )?;
+    if scope == SettingsScope::Global {
+        insert_default_schema_ref_if_absent(raw);
+    }
     Ok(())
 }
 
 pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
     let mut raw = read_settings_json_or_empty(&paths.settings_file)?;
-    if let Some(local_path) = &paths.local_settings_file {
+    let local_path = paths
+        .local_settings_file
+        .as_ref()
+        .filter(|path| path.exists())
+        .unwrap_or(&paths.project_settings_file);
+    if local_path.exists() {
         let local = read_settings_json_or_empty(local_path)?;
         deep_merge_json(&mut raw, &local);
     }
@@ -1186,6 +1491,91 @@ pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()
         serde_json::to_string_pretty(&raw)?.as_bytes(),
     )?;
     Ok(())
+}
+
+fn preserve_explicit_empty_disabled_list(
+    paths: &McPaths,
+    scope: SettingsScope,
+    kind: SettingsListKind,
+) -> anyhow::Result<()> {
+    let target = settings_path_for_scope(paths, scope);
+    let settings_lock = settings_file_lock(&target)?;
+    let _settings_guard = settings_lock
+        .lock()
+        .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
+    let _file_guard = CrossProcessFileLock::acquire(&target)?;
+    let mut raw = read_settings_json_or_empty(&target)?;
+    if !raw.is_object() {
+        raw = serde_json::json!({});
+    }
+    let (group, key) = match kind {
+        SettingsListKind::Skills => ("skills", "disabled"),
+        SettingsListKind::Tools => ("tools", "disabled"),
+        SettingsListKind::Subagents => ("subagents", "disabled"),
+    };
+    let object = raw.as_object_mut().expect("settings raw object");
+    let group_value = object
+        .entry(group.to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if !group_value.is_object() {
+        *group_value = serde_json::json!({});
+    }
+    group_value
+        .as_object_mut()
+        .expect("settings group object")
+        .insert(key.to_string(), serde_json::Value::Array(Vec::new()));
+    atomic_write(&target, serde_json::to_string_pretty(&raw)?.as_bytes())?;
+    Ok(())
+}
+
+const KNOWN_TOOL_KEYS: &[&str] = &[
+    "read",
+    "view_image",
+    "edit",
+    "write",
+    "grep",
+    "ffgrep",
+    "find",
+    "fffind",
+    "list_files",
+    "ast_grep",
+    "bash",
+    "subagents",
+    "parallel_subagents",
+    "output_compression",
+    "disabled",
+];
+const KNOWN_SUBAGENTS_KEYS: &[&str] = &["disabled"];
+
+fn tools_value_preserving_unknowns(
+    raw: &serde_json::Value,
+    tools: &ToolSettings,
+) -> anyhow::Result<serde_json::Value> {
+    group_value_preserving_unknowns(raw, "tools", tools)
+}
+
+fn group_value_preserving_unknowns<T: Serialize>(
+    raw: &serde_json::Value,
+    group: &str,
+    value: &T,
+) -> anyhow::Result<serde_json::Value> {
+    let mut next_value = serde_json::to_value(value)?;
+    let Some(original) = raw.get(group).and_then(serde_json::Value::as_object) else {
+        return Ok(next_value);
+    };
+    let Some(next) = next_value.as_object_mut() else {
+        return Ok(next_value);
+    };
+    for (key, value) in original {
+        next.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+    Ok(next_value)
+}
+
+fn raw_group_has_unknown_fields(raw: &serde_json::Value, group: &str, known_keys: &[&str]) -> bool {
+    raw.get(group)
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|object| object.keys().any(|key| !known_keys.contains(&key.as_str())))
 }
 
 fn hooks_value_preserving_unknowns(
@@ -1312,6 +1702,7 @@ mod tests {
             "context",
             "tui",
             "skills",
+            "subagents",
             "instructions",
         ] {
             assert!(schema_text.contains(key), "schema missing {key}");
@@ -1831,6 +2222,7 @@ mod tests {
     fn paths_with_local_settings(temp: &tempfile::TempDir) -> (McPaths, PathBuf) {
         let mut paths = McPaths::from_root(temp.path().join("mc"));
         let local_settings = temp.path().join("project/.magi-code/settings.json");
+        paths.project_settings_file = local_settings.clone();
         paths.local_settings_file = Some(local_settings.clone());
         fs::create_dir_all(&paths.root).unwrap();
         fs::create_dir_all(local_settings.parent().unwrap()).unwrap();
@@ -1929,6 +2321,128 @@ mod tests {
         let settings = read_settings(&paths).unwrap();
 
         assert_eq!(settings.skills.additional_paths, vec![PathBuf::from("b")]);
+    }
+
+    #[test]
+    fn scoped_project_update_creates_exact_cwd_settings_and_preserves_unknowns() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+        fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+        fs::write(
+            &paths.project_settings_file,
+            r#"{"future":true,"tools":{"future_tool":true},"subagents":{"future_subagent":true}}"#,
+        )
+        .unwrap();
+
+        set_tool_disabled(&paths, SettingsScope::Project, "bash", true).unwrap();
+        set_subagent_profile_disabled(&paths, SettingsScope::Project, "reviewer", true).unwrap();
+
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.project_settings_file).unwrap())
+                .unwrap();
+        assert_eq!(value["future"], true);
+        assert_eq!(value["tools"]["future_tool"], true);
+        assert_eq!(value["tools"]["disabled"], json!(["bash"]));
+        assert_eq!(value["subagents"]["future_subagent"], true);
+        assert_eq!(value["subagents"]["disabled"], json!(["reviewer"]));
+        assert!(value.get("$schema").is_none());
+    }
+
+    #[test]
+    fn project_disabled_empty_list_overrides_global_disabled() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+        fs::write(&paths.settings_file, r#"{"tools":{"disabled":["bash"]}}"#).unwrap();
+
+        set_tool_disabled(&paths, SettingsScope::Project, "bash", false).unwrap();
+
+        let local: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.project_settings_file).unwrap())
+                .unwrap();
+        assert_eq!(local["tools"]["disabled"], json!([]));
+        assert!(disabled_tool_names_from_settings(&read_settings(&paths).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn scoped_project_update_rejects_magi_code_symlink_escape() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        let project = temp.path().join("project");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, project.join(".magi-code")).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&outside, project.join(".magi-code")).unwrap();
+        paths.project_settings_file = project.join(".magi-code/settings.json");
+
+        let error = set_skill_disabled_for_scope(&paths, SettingsScope::Project, "review", true)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("escapes cwd"), "{error}");
+    }
+
+    #[test]
+    fn project_modal_scope_inherits_effective_until_local_list_exists() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.settings_file, r#"{"skills":{"disabled":["audit"]}}"#).unwrap();
+
+        let inherited = disabled_names_for_modal_scope(
+            &paths,
+            SettingsScope::Project,
+            SettingsListKind::Skills,
+        )
+        .unwrap();
+
+        assert!(inherited.contains("audit"));
+        assert!(!paths.project_settings_file.exists());
+    }
+
+    #[test]
+    fn project_update_does_not_serialize_full_default_tools_block() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+        fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+
+        set_tool_disabled(&paths, SettingsScope::Project, "bash", true).unwrap();
+
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.project_settings_file).unwrap())
+                .unwrap();
+        assert_eq!(value["tools"]["disabled"], json!(["bash"]));
+        assert!(value["tools"].get("read").is_none());
+        assert!(value["tools"].get("subagents").is_none());
+    }
+
+    #[test]
+    fn read_settings_for_scope_reads_only_target_file() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+        fs::write(&local_settings, r#"{"no_color":false}"#).unwrap();
+
+        assert_eq!(
+            read_settings_for_scope(&paths, SettingsScope::Global)
+                .unwrap()
+                .no_color,
+            Some(true)
+        );
+        assert_eq!(
+            read_settings_for_scope(&paths, SettingsScope::Project)
+                .unwrap()
+                .no_color,
+            Some(false)
+        );
     }
 
     #[test]

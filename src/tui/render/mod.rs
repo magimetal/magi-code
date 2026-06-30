@@ -322,7 +322,7 @@ pub(crate) fn sessions_modal_preview_area(area: Rect) -> Option<Rect> {
 }
 
 pub(crate) fn skills_modal_list_area(area: Rect) -> Option<Rect> {
-    picker_modal_list_area(area, "Skills", 1)
+    picker_modal_list_area(area, "Skills", 2)
 }
 
 pub(crate) fn mcp_modal_list_area(area: Rect) -> Option<Rect> {
@@ -330,11 +330,11 @@ pub(crate) fn mcp_modal_list_area(area: Rect) -> Option<Rect> {
 }
 
 pub(crate) fn tools_modal_list_area(area: Rect) -> Option<Rect> {
-    picker_modal_list_area(area, "Tools", 1)
+    picker_modal_list_area(area, "Tools", 2)
 }
 
 pub(crate) fn subagents_modal_list_area(area: Rect) -> Option<Rect> {
-    picker_modal_list_area(area, "Subagents", 1)
+    picker_modal_list_area(area, "Subagents", 2)
 }
 
 pub(crate) fn model_picker_list_area(area: Rect, has_notice: bool) -> Option<Rect> {
@@ -502,13 +502,22 @@ fn draw_skills_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
     }
     frame.render_widget(
         Paragraph::new(hotkey_line(
-            "[Up]/[Down] move • [Enter] toggle • [Esc] close",
+            "[Tab] switch scope • [Up]/[Down] move • [Enter] toggle • [Esc] close",
             MATRIX_GREEN.muted(false),
         ))
         .style(MATRIX_GREEN.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
-    let list_y = text_area.y.saturating_add(1);
+    frame.render_widget(
+        Paragraph::new(format!("Scope: {}", modal_state.scope_label)).style(MATRIX_GREEN.pane()),
+        Rect::new(
+            text_area.x,
+            text_area.y.saturating_add(1),
+            text_area.width,
+            1,
+        ),
+    );
+    let list_y = text_area.y.saturating_add(2);
     let list_height = text_area
         .y
         .saturating_add(text_area.height)
@@ -617,13 +626,22 @@ fn draw_tools_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSta
     }
     frame.render_widget(
         Paragraph::new(hotkey_line(
-            "[Up]/[Down] move • [Enter] toggle • [Esc] close",
+            "[Tab] switch scope • [Up]/[Down] move • [Enter] toggle • [Esc] close",
             MATRIX_GREEN.muted(false),
         ))
         .style(MATRIX_GREEN.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
-    let list_y = text_area.y.saturating_add(1);
+    frame.render_widget(
+        Paragraph::new(format!("Scope: {}", modal_state.scope_label)).style(MATRIX_GREEN.pane()),
+        Rect::new(
+            text_area.x,
+            text_area.y.saturating_add(1),
+            text_area.width,
+            1,
+        ),
+    );
+    let list_y = text_area.y.saturating_add(2);
     let list_height = text_area
         .y
         .saturating_add(text_area.height)
@@ -676,13 +694,22 @@ fn draw_subagents_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
     }
     frame.render_widget(
         Paragraph::new(hotkey_line(
-            "[Up]/[Down] move • [Enter] toggle • [Esc] close",
+            "[Tab] switch scope • [Up]/[Down] move • [Enter] toggle • [Esc] close",
             MATRIX_GREEN.muted(false),
         ))
         .style(MATRIX_GREEN.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
-    let list_y = text_area.y.saturating_add(1);
+    frame.render_widget(
+        Paragraph::new(format!("Scope: {}", modal_state.scope_label)).style(MATRIX_GREEN.pane()),
+        Rect::new(
+            text_area.x,
+            text_area.y.saturating_add(1),
+            text_area.width,
+            1,
+        ),
+    );
+    let list_y = text_area.y.saturating_add(2);
     let list_height = text_area
         .y
         .saturating_add(text_area.height)

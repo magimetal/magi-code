@@ -31,10 +31,14 @@ pub use settings::{
     FindToolSettings, GrepToolSettings, HerdrSettings, InstructionsSettings, IntegrationsSettings,
     McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
     ReadToolSettings, RepoMapToolSettings, SelectedModelSettings, SessionTitleSettings, Settings,
-    SkillsSettings, SubagentsToolSettings, ToolOutputCompressionSettings, ToolSettings,
-    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
-    disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
-    set_mcp_server_enabled, set_selected_primary_agent, set_skill_disabled, set_thinking_level,
+    SettingsListKind, SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
+    ToolOutputCompressionSettings, ToolSettings, TuiSettings, ViewImageToolSettings,
+    ViewImageVisionModelSettings, WriteToolSettings, disabled_names_for_modal_scope,
+    disabled_skill_names, read_settings, read_settings_for_scope, remove_custom_provider,
+    scope_has_disabled_list, selected_primary_agent, set_mcp_server_enabled,
+    set_selected_primary_agent, set_skill_disabled, set_skill_disabled_for_scope,
+    set_subagent_profile_disabled, set_thinking_level, set_tool_disabled,
+    update_settings_for_scope_preserving_unknown_top_level_fields,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{
@@ -42,7 +46,10 @@ pub(crate) use settings::{
     default_view_image_max_image_bytes, ensure_settings_schema_files, validate_mcp_server_name,
     validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
-pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
+pub(crate) use settings::{
+    disabled_skill_names_from_settings, disabled_subagent_profile_names_from_settings,
+    disabled_tool_names_from_settings, load_config_with_settings,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliConfigOverrides {

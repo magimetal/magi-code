@@ -3101,6 +3101,50 @@ fn subagents_modal_keys_toggle_and_do_not_edit_prompt() {
 }
 
 #[test]
+fn tab_in_settings_modals_returns_scope_toggle_actions() {
+    let mut skills = MissionControlState::default();
+    skills.open_skills_modal(
+        vec![crate::tui::state::SkillToggleRow {
+            name: "a".to_string(),
+            enabled: true,
+        }],
+        DEFAULT_PICKER_VISIBLE_ROWS as usize,
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Tab), &mut skills),
+        InputAction::ToggleSkillsSettingsScope
+    );
+
+    let mut tools = MissionControlState::default();
+    tools.open_tools_modal(
+        vec![crate::tui::state::ToolToggleRow {
+            name: "bash".to_string(),
+            kind: "built-in".to_string(),
+            enabled: true,
+        }],
+        DEFAULT_PICKER_VISIBLE_ROWS as usize,
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Tab), &mut tools),
+        InputAction::ToggleToolsSettingsScope
+    );
+
+    let mut subagents = MissionControlState::default();
+    subagents.open_subagents_modal(
+        vec![crate::tui::state::SubagentProfileToggleRow {
+            id: "reviewer".to_string(),
+            description: String::new(),
+            enabled: true,
+        }],
+        DEFAULT_PICKER_VISIBLE_ROWS as usize,
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Tab), &mut subagents),
+        InputAction::ToggleSubagentsSettingsScope
+    );
+}
+
+#[test]
 fn skills_modal_uses_actual_viewport_to_keep_selection_visible() {
     let mut state = MissionControlState::default();
     state.open_skills_modal(

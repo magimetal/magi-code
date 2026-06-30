@@ -8,7 +8,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+### Added
+
+- Added project-level settings scope management for `/tools`, `/skills`, and `/subagents` Mission Control modals: pressing `[Tab]` toggles between Global (`configDir/settings.json`) and Project (`<cwd>/.magi-code/settings.json`) scopes. All modal mutations (enable/disable tools, skills, subagents) write to the active scope only.
+- Added persisted `tools.disabled` and `subagents.disabled` settings fields with scoped read/write APIs.
+- Added symlink escape rejection for project `.magi-code` paths.
+- Added scope label and `[Tab] switch scope` help text in all three modals.
 - Added `magi-code dna` subcommand: generates a deterministic DNA fingerprint and ASCII-art double-helix visualization of a codebase's language distribution, file counts, line counts, and structural depth. Walks the directory respecting `.gitignore`, classifies 17 language types, computes an FNV-1a content-addressable hash, and renders a language distribution table with bar chart.
+
+### Changed
+
+- Runtime now seeds disabled tools/subagents from effective merged settings on startup (TUI and non-TUI).
+- Mission Control modals refresh effective disabled state after each scoped write.
+- Project disabled lists inherit effective/global state until first project mutation; explicit empty project lists persist to override global disables.
 
 ## [0.46.0] - 2026-06-29
 

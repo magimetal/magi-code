@@ -45,8 +45,8 @@ Project-scoped settings:
 - Path: `<cwd>/.magi-code/settings.json`.
 - Schema: same as global `~/.magi-code/settings.json`.
 - Lookup: cwd only; no parent-directory traversal.
-- Creation: never auto-created. Missing local file preserves global-only behavior.
-- Writes: CLI/settings writes remain global-only; local file is hand-edited or committed per project.
+- Creation: not auto-created at startup. Mission Control `/skills`, `/tools`, and `/subagents` create it on first Project-scope mutation.
+- Writes: most CLI/settings writes remain global-only. Mission Control `/skills`, `/tools`, and `/subagents` use `[Tab]` to choose Global or Project scope and write only selected scope.
 - Invalid JSON: startup fails and names the local file path.
 - Merge: defaults load first, then global, then local, then env/CLI. Objects deep-merge recursively; arrays replace entirely; scalars replace.
 - Maps: `mcp_servers` and `custom_providers` union by key; same key uses local value.
@@ -58,10 +58,11 @@ Global `~/.magi-code/settings.json`:
 ```json
 {
   "selected_model": { "provider": "openai-codex", "model": "gpt-5.5" },
-  "tools": { "bash": { "absolute_paths": true, "shell_expansion": true } },
+  "tools": { "bash": { "absolute_paths": true, "shell_expansion": true }, "disabled": ["write"] },
   "mcp_servers": { "global_docs": { "type": "stdio", "command": "docs-mcp" } },
   "custom_providers": { "local-ai": { "label": "Local AI", "base_url": "http://localhost:11434/v1" } },
-  "skills": { "disabled": ["slow-skill"] }
+  "skills": { "disabled": ["slow-skill"] },
+  "subagents": { "disabled": ["reviewer"] }
 }
 ```
 
@@ -70,14 +71,15 @@ Local `<cwd>/.magi-code/settings.json`:
 ```json
 {
   "selected_model": { "model": "repo-model" },
-  "tools": { "bash": { "shell_expansion": false } },
+  "tools": { "bash": { "shell_expansion": false }, "disabled": [] },
   "mcp_servers": { "repo_docs": { "type": "stdio", "command": "repo-mcp" } },
   "custom_providers": { "local-ai": { "label": "Repo Local AI", "base_url": "http://127.0.0.1:11434/v1" } },
-  "skills": { "disabled": [] }
+  "skills": { "disabled": [] },
+  "subagents": { "disabled": [] }
 }
 ```
 
-Effective settings: `selected_model.provider` stays `openai-codex`; `selected_model.model` becomes `repo-model`; `tools.bash.absolute_paths` stays `true`; `tools.bash.shell_expansion` becomes `false`; `mcp_servers` contains `global_docs` and `repo_docs`; `custom_providers.local-ai` uses local value; `skills.disabled` becomes empty array.
+Effective settings: `selected_model.provider` stays `openai-codex`; `selected_model.model` becomes `repo-model`; `tools.bash.absolute_paths` stays `true`; `tools.bash.shell_expansion` becomes `false`; `tools.disabled`, `skills.disabled`, and `subagents.disabled` become empty arrays for this cwd; `mcp_servers` contains `global_docs` and `repo_docs`; `custom_providers.local-ai` uses local value.
 
 Provider-specific auth exceptions: `openai-codex` ignores API keys and requires provider-keyed OAuth; `anthropic` uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth; `claude-code` reads Claude Code OAuth from Keychain/`~/.claude/.credentials.json` first and uses only explicit provider-keyed `claude-code` API-key fallback, not `--api-key`, `MC_API_KEY`, or ambient `ANTHROPIC_API_KEY`.
 

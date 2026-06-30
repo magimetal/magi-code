@@ -1,6 +1,9 @@
 use super::super::*;
 use super::MissionControlApp;
-use crate::tools::{MVP_TOOL_CAPABILITIES, ToolRuntime};
+use crate::{
+    config::{SettingsListKind, SettingsScope},
+    tools::MVP_TOOL_CAPABILITIES,
+};
 
 fn mcp_server_kind(config: &crate::config::McpServerConfig) -> &'static str {
     match config {
@@ -10,19 +13,35 @@ fn mcp_server_kind(config: &crate::config::McpServerConfig) -> &'static str {
 }
 
 impl MissionControlApp {
-    pub(crate) fn open_skills_modal(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        terminal_area: ratatui::layout::Rect,
-    ) {
-        let disabled = match crate::config::disabled_skill_names(&self.config.paths) {
-            Ok(disabled) => disabled,
-            Err(error) => {
-                ui_state.status = format!("failed to read skill settings: {error}");
-                return;
+    fn scope_label(&self, scope: SettingsScope) -> String {
+        match scope {
+            SettingsScope::Global => {
+                format!("Global ({})", self.config.paths.settings_file.display())
             }
-        };
-        let rows = self
+            SettingsScope::Project => format!(
+                "Project ({})",
+                self.config.paths.project_settings_file.display()
+            ),
+        }
+    }
+
+    fn showing_scope_status(&self, modal: &str, scope: SettingsScope) -> String {
+        format!(
+            "showing {modal}: {} settings",
+            scope.label().to_ascii_lowercase()
+        )
+    }
+
+    fn skill_rows_for_scope(
+        &self,
+        scope: SettingsScope,
+    ) -> anyhow::Result<Vec<state::SkillToggleRow>> {
+        let disabled = crate::config::disabled_names_for_modal_scope(
+            &self.config.paths,
+            scope,
+            SettingsListKind::Skills,
+        )?;
+        Ok(self
             .discovered_skills
             .skills
             .keys()
@@ -30,9 +49,186 @@ impl MissionControlApp {
                 name: name.clone(),
                 enabled: !disabled.contains(name),
             })
+            .collect())
+    }
+
+    fn tool_rows_for_scope(
+        &self,
+        scope: SettingsScope,
+    ) -> anyhow::Result<Vec<state::ToolToggleRow>> {
+        let disabled = crate::config::disabled_names_for_modal_scope(
+            &self.config.paths,
+            scope,
+            SettingsListKind::Tools,
+        )?;
+        let mut rows = MVP_TOOL_CAPABILITIES
+            .iter()
+            .map(|tool| state::ToolToggleRow {
+                name: tool.canonical_name().to_string(),
+                kind: "built-in".to_string(),
+                enabled: !disabled.contains(tool.canonical_name()),
+            })
+            .collect::<Vec<_>>();
+        if let Some(manager) = &self.mcp
+            && let Ok(manager) = manager.lock()
+        {
+            rows.extend(
+                manager
+                    .list_tool_definitions()
+                    .into_iter()
+                    .map(|(name, _)| {
+                        let server = name
+                            .strip_prefix("mcp__")
+                            .and_then(|rest| rest.split("__").next())
+                            .unwrap_or("unknown")
+                            .to_string();
+                        state::ToolToggleRow {
+                            enabled: !disabled.contains(&name),
+                            name,
+                            kind: format!("mcp:{server}"),
+                        }
+                    }),
+            );
+        }
+        rows.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(rows)
+    }
+
+    fn subagent_rows_for_scope(
+        &self,
+        scope: SettingsScope,
+    ) -> anyhow::Result<Vec<state::SubagentProfileToggleRow>> {
+        let disabled = crate::config::disabled_names_for_modal_scope(
+            &self.config.paths,
+            scope,
+            SettingsListKind::Subagents,
+        )?;
+        Ok(self
+            .subagent_profile_discovery
+            .profiles
+            .values()
+            .map(|profile| state::SubagentProfileToggleRow {
+                id: profile.id.clone(),
+                description: profile.description.clone(),
+                enabled: !disabled.contains(&profile.id),
+            })
+            .collect())
+    }
+
+    fn refresh_effective_disabled_settings(&mut self) -> anyhow::Result<()> {
+        let settings = crate::config::read_settings(&self.config.paths)?;
+        let disabled_tools = crate::config::disabled_tool_names_from_settings(&settings)
+            .into_iter()
             .collect();
-        ui_state.open_skills_modal(rows, skills_modal_visible_rows(terminal_area));
-        ui_state.status = "showing skills".to_string();
+        let disabled_subagents =
+            crate::config::disabled_subagent_profile_names_from_settings(&settings)
+                .into_iter()
+                .collect();
+        *self
+            .disabled_tools
+            .lock()
+            .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))? = disabled_tools;
+        *self
+            .disabled_subagent_profiles
+            .lock()
+            .map_err(|_| anyhow::anyhow!("disabled subagent profiles lock poisoned"))? =
+            disabled_subagents;
+        self.skills = filter_enabled_skills(
+            &self.discovered_skills,
+            &crate::config::disabled_skill_names_from_settings(&settings),
+        );
+        Ok(())
+    }
+
+    pub(crate) fn toggle_skills_settings_scope(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
+        let scope = ui_state
+            .skills_modal_scope()
+            .unwrap_or(SettingsScope::Global)
+            .toggle();
+        match self.skill_rows_for_scope(scope) {
+            Ok(rows) => {
+                ui_state.set_skills_modal_scope_rows(
+                    scope,
+                    self.scope_label(scope),
+                    rows,
+                    skills_modal_visible_rows(terminal_area),
+                );
+                ui_state.status = self.showing_scope_status("skills", scope);
+            }
+            Err(error) => ui_state.status = format!("failed to switch skill scope: {error}"),
+        }
+    }
+
+    pub(crate) fn toggle_tools_settings_scope(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
+        let scope = ui_state
+            .tools_modal_scope()
+            .unwrap_or(SettingsScope::Global)
+            .toggle();
+        match self.tool_rows_for_scope(scope) {
+            Ok(rows) => {
+                ui_state.set_tools_modal_scope_rows(
+                    scope,
+                    self.scope_label(scope),
+                    rows,
+                    tools_modal_visible_rows(terminal_area),
+                );
+                ui_state.status = self.showing_scope_status("tools", scope);
+            }
+            Err(error) => ui_state.status = format!("failed to switch tool scope: {error}"),
+        }
+    }
+
+    pub(crate) fn toggle_subagents_settings_scope(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
+        let scope = ui_state
+            .subagents_modal_scope()
+            .unwrap_or(SettingsScope::Global)
+            .toggle();
+        match self.subagent_rows_for_scope(scope) {
+            Ok(rows) => {
+                ui_state.set_subagents_modal_scope_rows(
+                    scope,
+                    self.scope_label(scope),
+                    rows,
+                    subagents_modal_visible_rows(terminal_area),
+                );
+                ui_state.status = self.showing_scope_status("subagents", scope);
+            }
+            Err(error) => ui_state.status = format!("failed to switch subagent scope: {error}"),
+        }
+    }
+
+    pub(crate) fn open_skills_modal(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
+        let scope = SettingsScope::Global;
+        let rows = match self.skill_rows_for_scope(scope) {
+            Ok(rows) => rows,
+            Err(error) => {
+                ui_state.status = format!("failed to read skill settings: {error}");
+                return;
+            }
+        };
+        ui_state.open_skills_modal_scoped(
+            rows,
+            skills_modal_visible_rows(terminal_area),
+            scope,
+            self.scope_label(scope),
+        );
+        ui_state.status = self.showing_scope_status("skills", scope);
     }
 
     pub(crate) fn open_mcp_modal(
@@ -65,54 +261,21 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
-        let disabled = match self.disabled_tools.lock() {
-            Ok(disabled) => disabled.clone(),
-            Err(_) => {
-                ui_state.status =
-                    "failed to read disabled tools: disabled tools lock poisoned".to_string();
+        let scope = SettingsScope::Global;
+        let rows = match self.tool_rows_for_scope(scope) {
+            Ok(rows) => rows,
+            Err(error) => {
+                ui_state.status = format!("failed to read tool settings: {error}");
                 return;
             }
         };
-        let mut rows = MVP_TOOL_CAPABILITIES
-            .iter()
-            .map(|tool| state::ToolToggleRow {
-                name: tool.canonical_name().to_string(),
-                kind: "built-in".to_string(),
-                enabled: !disabled.contains(tool.canonical_name()),
-            })
-            .collect::<Vec<_>>();
-        if let Some(manager) = &self.mcp {
-            match manager.lock() {
-                Ok(manager) => {
-                    rows.extend(
-                        manager
-                            .list_tool_definitions()
-                            .into_iter()
-                            .map(|(name, _)| {
-                                let server = name
-                                    .strip_prefix("mcp__")
-                                    .and_then(|rest| rest.split("__").next())
-                                    .unwrap_or("unknown");
-                                let kind = format!("mcp:{server}");
-                                state::ToolToggleRow {
-                                    enabled: !disabled.contains(&name),
-                                    name,
-                                    kind,
-                                }
-                            }),
-                    );
-                }
-                Err(_) => {
-                    ui_state.status =
-                        "showing built-in tools; MCP tool runtime lock poisoned".to_string()
-                }
-            }
-        }
-        rows.sort_by(|left, right| left.name.cmp(&right.name));
-        ui_state.open_tools_modal(rows, tools_modal_visible_rows(terminal_area));
-        if ui_state.status.is_empty() || ui_state.status.starts_with("showing") {
-            ui_state.status = "showing tools".to_string();
-        }
+        ui_state.open_tools_modal_scoped(
+            rows,
+            tools_modal_visible_rows(terminal_area),
+            scope,
+            self.scope_label(scope),
+        );
+        ui_state.status = self.showing_scope_status("tools", scope);
     }
 
     pub(crate) fn open_subagents_modal(
@@ -120,25 +283,21 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
-        let disabled = match self.disabled_subagent_profiles.lock() {
-            Ok(disabled) => disabled.clone(),
-            Err(_) => {
-                ui_state.status = "failed to read disabled subagent profiles: disabled subagent profiles lock poisoned".to_string();
+        let scope = SettingsScope::Global;
+        let rows = match self.subagent_rows_for_scope(scope) {
+            Ok(rows) => rows,
+            Err(error) => {
+                ui_state.status = format!("failed to read subagent settings: {error}");
                 return;
             }
         };
-        let rows = self
-            .subagent_profile_discovery
-            .profiles
-            .values()
-            .map(|profile| state::SubagentProfileToggleRow {
-                id: profile.id.clone(),
-                description: profile.description.clone(),
-                enabled: !disabled.contains(&profile.id),
-            })
-            .collect();
-        ui_state.open_subagents_modal(rows, subagents_modal_visible_rows(terminal_area));
-        ui_state.status = "showing subagents".to_string();
+        ui_state.open_subagents_modal_scoped(
+            rows,
+            subagents_modal_visible_rows(terminal_area),
+            scope,
+            self.scope_label(scope),
+        );
+        ui_state.status = self.showing_scope_status("subagents", scope);
     }
 
     pub(crate) fn open_sessions_modal(
@@ -178,13 +337,27 @@ impl MissionControlApp {
         enabled: bool,
         ui_state: &mut state::MissionControlState,
     ) {
-        match crate::config::set_skill_disabled(&self.config.paths, name, !enabled) {
-            Ok(disabled) => {
-                self.skills = filter_enabled_skills(&self.discovered_skills, &disabled);
+        let scope = ui_state
+            .skills_modal_scope()
+            .unwrap_or(SettingsScope::Global);
+        match crate::config::set_skill_disabled_for_scope(&self.config.paths, scope, name, !enabled)
+        {
+            Ok(_) => {
+                if let Err(error) = self.refresh_effective_disabled_settings() {
+                    ui_state.set_skill_row_enabled(name, !enabled);
+                    ui_state.status = format!("failed to refresh skill settings: {error}");
+                    return;
+                }
                 ui_state.status = if enabled {
-                    format!("skill enabled: {name}")
+                    format!(
+                        "skill enabled in {} settings: {name}",
+                        scope.label().to_ascii_lowercase()
+                    )
                 } else {
-                    format!("skill disabled: {name}")
+                    format!(
+                        "skill disabled in {} settings: {name}",
+                        scope.label().to_ascii_lowercase()
+                    )
                 };
             }
             Err(error) => {
@@ -233,23 +406,26 @@ impl MissionControlApp {
         enabled: bool,
         ui_state: &mut state::MissionControlState,
     ) {
-        let runtime = match ToolRuntime::new_with_settings(
-            &self.state.cwd,
-            crate::config::ToolSettings::default(),
-        ) {
-            Ok(runtime) => runtime.with_disabled_tools(std::sync::Arc::clone(&self.disabled_tools)),
-            Err(error) => {
-                ui_state.set_tool_row_enabled(name, !enabled);
-                ui_state.status = format!("failed to update tool setting: {error}");
-                return;
-            }
-        };
-        match runtime.set_tool_enabled(name, enabled) {
-            Ok(()) => {
+        let scope = ui_state
+            .tools_modal_scope()
+            .unwrap_or(SettingsScope::Global);
+        match crate::config::set_tool_disabled(&self.config.paths, scope, name, !enabled) {
+            Ok(_) => {
+                if let Err(error) = self.refresh_effective_disabled_settings() {
+                    ui_state.set_tool_row_enabled(name, !enabled);
+                    ui_state.status = format!("failed to refresh tool settings: {error}");
+                    return;
+                }
                 ui_state.status = if enabled {
-                    format!("tool enabled: {name}")
+                    format!(
+                        "tool enabled in {} settings: {name}",
+                        scope.label().to_ascii_lowercase()
+                    )
                 } else {
-                    format!("tool disabled: {name}")
+                    format!(
+                        "tool disabled in {} settings: {name}",
+                        scope.label().to_ascii_lowercase()
+                    )
                 };
             }
             Err(error) => {
@@ -270,24 +446,32 @@ impl MissionControlApp {
             ui_state.status = format!("failed to update subagent profile: unknown profile {id}");
             return;
         }
-        match self.disabled_subagent_profiles.lock() {
-            Ok(mut disabled) => {
-                if enabled {
-                    disabled.remove(id);
-                } else {
-                    disabled.insert(id.to_string());
+        let scope = ui_state
+            .subagents_modal_scope()
+            .unwrap_or(SettingsScope::Global);
+        match crate::config::set_subagent_profile_disabled(&self.config.paths, scope, id, !enabled)
+        {
+            Ok(_) => {
+                if let Err(error) = self.refresh_effective_disabled_settings() {
+                    ui_state.set_subagent_profile_row_enabled(id, !enabled);
+                    ui_state.status = format!("failed to refresh subagent settings: {error}");
+                    return;
                 }
                 ui_state.status = if enabled {
-                    format!("subagent enabled: {id}")
+                    format!(
+                        "subagent enabled in {} settings: {id}",
+                        scope.label().to_ascii_lowercase()
+                    )
                 } else {
-                    format!("subagent disabled: {id}")
+                    format!(
+                        "subagent disabled in {} settings: {id}",
+                        scope.label().to_ascii_lowercase()
+                    )
                 };
             }
-            Err(_) => {
+            Err(error) => {
                 ui_state.set_subagent_profile_row_enabled(id, !enabled);
-                ui_state.status =
-                    "failed to update subagent profile: disabled subagent profiles lock poisoned"
-                        .to_string();
+                ui_state.status = format!("failed to update subagent profile: {error}");
             }
         }
     }

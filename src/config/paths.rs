@@ -19,6 +19,7 @@ pub struct McPaths {
     pub primary_agents: PathBuf,
     pub user_agents: PathBuf,
     pub settings_file: PathBuf,
+    pub project_settings_file: PathBuf,
     pub local_settings_file: Option<PathBuf>,
     pub auth_file: PathBuf,
 }
@@ -53,10 +54,14 @@ impl McPaths {
             }
         };
         let mut paths = Self::from_root(root);
-        paths.local_settings_file = env::current_dir()
-            .ok()
-            .map(|cwd| cwd.join(".magi-code").join("settings.json"))
-            .filter(|path| path.exists());
+        let cwd = env::current_dir().ok();
+        if let Some(cwd) = cwd {
+            paths.project_settings_file = cwd.join(".magi-code").join("settings.json");
+            paths.local_settings_file = paths
+                .project_settings_file
+                .exists()
+                .then_some(paths.project_settings_file.clone());
+        }
         Ok(paths)
     }
 
@@ -71,6 +76,10 @@ impl McPaths {
             primary_agents: root.join("primary-agents"),
             user_agents: root.join("AGENTS.md"),
             settings_file: root.join("settings.json"),
+            project_settings_file: env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join(".magi-code")
+                .join("settings.json"),
             local_settings_file: None,
             auth_file: root.join("auth.json"),
             root,
@@ -267,7 +276,48 @@ mod tests {
 
         let paths = McPaths::resolve().unwrap();
 
-        assert_eq!(paths.local_settings_file, Some(expected_local_settings));
+        assert_eq!(
+            paths.local_settings_file,
+            Some(expected_local_settings.clone())
+        );
+        assert_eq!(paths.project_settings_file, expected_local_settings);
+    }
+
+    #[test]
+    fn resolve_stores_project_settings_target_when_file_missing() {
+        let _lock = crate::test_support::env::env_lock();
+        let _cwd = CurrentDirSnapshot::capture();
+        let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let temp = TempDir::new().unwrap();
+        let cwd = temp.path().join("project");
+        fs::create_dir_all(&cwd).unwrap();
+        crate::test_support::env::set_env_var("MC_HOME", temp.path().join("global"));
+        env::set_current_dir(&cwd).unwrap();
+
+        let expected = env::current_dir().unwrap().join(".magi-code/settings.json");
+        let paths = McPaths::resolve().unwrap();
+
+        assert_eq!(paths.local_settings_file, None);
+        assert_eq!(paths.project_settings_file, expected);
+    }
+
+    #[test]
+    fn resolved_project_settings_target_is_stable_after_cwd_changes() {
+        let _lock = crate::test_support::env::env_lock();
+        let _cwd = CurrentDirSnapshot::capture();
+        let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let temp = TempDir::new().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        crate::test_support::env::set_env_var("MC_HOME", temp.path().join("global"));
+        env::set_current_dir(&first).unwrap();
+        let expected = env::current_dir().unwrap().join(".magi-code/settings.json");
+        let paths = McPaths::resolve().unwrap();
+        env::set_current_dir(&second).unwrap();
+
+        assert_eq!(paths.project_settings_file, expected);
     }
 
     #[test]
