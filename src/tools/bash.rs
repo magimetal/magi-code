@@ -144,6 +144,24 @@ mod tests {
     };
 
     #[test]
+    fn bash_executes_commands_chained_with_logical_and() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new_with_settings(temp.path(), ToolSettings::default()).unwrap();
+
+        let result = runtime.dispatch(
+            "bash",
+            serde_json::json!({"command":"printf left && printf right"}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert!(
+            result.content.contains("stdout:\nleftright"),
+            "{}",
+            result.content
+        );
+    }
+
+    #[test]
     fn bash_allows_shell_expansion_by_default() {
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new_with_settings(temp.path(), ToolSettings::default()).unwrap();

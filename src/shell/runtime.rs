@@ -193,9 +193,16 @@ fn has_windows_drive_prefix(word: &str) -> bool {
 
 fn shell_like_tokens(command: &str) -> impl Iterator<Item = &str> {
     command
-        .split([';', '|', '&', '<', '>', '(', ')', '`', '\n', '\r'])
+        .split(is_shell_token_separator)
         .map(|token| token.trim_matches(['\'', '"', ',', ' ', '\t']))
         .filter(|token| !token.is_empty())
+}
+
+fn is_shell_token_separator(character: char) -> bool {
+    matches!(
+        character,
+        ';' | '|' | '&' | '<' | '>' | '(' | ')' | '`' | '\n' | '\r'
+    )
 }
 
 #[cfg(test)]
@@ -306,6 +313,28 @@ mod tests {
     fn cwd_scope_preflight_allows_plain_windows_relative_path() {
         assert!(!has_parent_directory_component("foo\\bar\\baz.txt"));
         assert!(!is_absolute_or_drive_qualified_path("foo\\bar\\baz.txt"));
+    }
+
+    #[test]
+    fn bash_cwd_scope_preflight_allows_logical_and_separator() {
+        preflight_bash_cwd_scope("echo left && echo right", true, true)
+            .expect("logical AND command separator should be allowed");
+    }
+
+    #[test]
+    fn bash_cwd_scope_preflight_still_checks_paths_after_logical_and_separator() {
+        let parent = preflight_bash_cwd_scope("echo ok && cat ../secret", true, true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            parent.contains("parent-directory path component"),
+            "{parent}"
+        );
+
+        let absolute = preflight_bash_cwd_scope("echo ok && cat /tmp/secret", false, true)
+            .unwrap_err()
+            .to_string();
+        assert!(absolute.contains("tools.bash.absolute_paths"), "{absolute}");
     }
 
     #[test]

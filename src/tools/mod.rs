@@ -19,6 +19,7 @@ mod fs;
 mod grep;
 mod list_files;
 pub(crate) mod process;
+mod repo_map;
 mod result;
 mod runtime;
 mod skill;

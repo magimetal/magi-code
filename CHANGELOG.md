@@ -8,16 +8,25 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+### Added
+
 - Added project-level settings scope management for `/tools`, `/skills`, and `/subagents` Mission Control modals: pressing `[Tab]` toggles between Global (`configDir/settings.json`) and Project (`<cwd>/.magi-code/settings.json`) scopes. All modal mutations (enable/disable tools, skills, subagents) write to the active scope only.
 - Added persisted `tools.disabled` and `subagents.disabled` settings fields with scoped read/write APIs.
 - Added symlink escape rejection for project `.magi-code` paths.
 - Added scope label and `[Tab] switch scope` help text in all three modals.
+- Added `magi-code dna` subcommand: generates a deterministic DNA fingerprint and ASCII-art double-helix visualization of a codebase's language distribution, file counts, line counts, and structural depth. Walks the directory respecting `.gitignore`, classifies 17 language types, computes an FNV-1a content-addressable hash, and renders a language distribution table with bar chart.
 
 ### Changed
 
 - Runtime now seeds disabled tools/subagents from effective merged settings on startup (TUI and non-TUI).
 - Mission Control modals refresh effective disabled state after each scoped write.
 - Project disabled lists inherit effective/global state until first project mutation; explicit empty project lists persist to override global disables.
+
+## [0.46.0] - 2026-06-29
+
+### Added
+
+- Added `repo_map` built-in tool: returns a compact, ranked structural codebase map using in-process tree-sitter symbol extraction. Supports Rust, Python, TypeScript/TSX, and Go. Walks source files respecting `.gitignore`, extracts definitions (functions, structs, classes, traits, interfaces, types, enums, modules, constants) and references (calls, instantiations), ranks symbols by reference-graph centrality with query/path boosting and common/private-name penalties, and renders a token-budgeted tree grouped by file. Includes per-file symbol caps (200), file scan cap (1000), 512KB file size cap, cancellation checks throughout, and dedicated `tools.repo_map.absolute_paths` safety setting.
 
 ## [0.45.2] - 2026-06-29
 
@@ -46,6 +55,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Allowed the built-in `bash` tool to execute shell command chains containing `&&` while continuing to reject unsafe shell metacharacters.
 - Added guarded one-time auto-Continue recovery for provider semantic-progress stream timeouts after visible partial assistant text, preserving transcript/replay continuity while blocking recovery when any tool-call progress was observed.
 - Fixed `find` tool ignoring `tools.find.absolute_paths` setting: two unconditional cwd jails always rejected outside-cwd absolute paths regardless of the setting. Absolute outside-cwd paths now work when `tools.find.absolute_paths=true` (default), and are rejected with a setting-referencing error when `false`. Outside-cwd search output uses full canonical absolute paths.
 

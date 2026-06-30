@@ -13,10 +13,11 @@ use clap::{Parser, Subcommand};
 use std::{
     env,
     io::{self, IsTerminal, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 mod diagnostics;
+mod dna;
 mod dump_prompt;
 mod interactive;
 mod mcp;
@@ -132,6 +133,11 @@ pub struct CliArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum CliCommand {
+    #[command(about = "Generate a DNA fingerprint visualization of the codebase")]
+    Dna {
+        #[arg(long, help = "Path to analyze (default: current directory)")]
+        path: Option<String>,
+    },
     #[command(about = "Diagnose configured MCP servers")]
     Mcp {
         #[command(subcommand)]
@@ -275,6 +281,15 @@ pub fn run(args: CliArgs) -> Result<()> {
 
 fn run_subcommand(command: &CliCommand) -> Result<()> {
     match command {
+        CliCommand::Dna { path } => {
+            let stdout = io::stdout();
+            let mut stdout = stdout.lock();
+            let target = match path {
+                Some(p) => PathBuf::from(p),
+                None => env::current_dir()?,
+            };
+            dna::run_dna(&mut stdout, &target)
+        }
         CliCommand::Mcp { command } => {
             let stdout = io::stdout();
             let stderr = io::stderr();

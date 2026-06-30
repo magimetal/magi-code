@@ -44,6 +44,28 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.46.0`
+
+`v0.46.0` is a minor release adding the `repo_map` built-in tool for compact, ranked structural codebase understanding using in-process tree-sitter symbol extraction. It supports Rust, Python, TypeScript/TSX, and Go, walks source files respecting `.gitignore`, extracts definitions and references, ranks symbols by reference-graph centrality, and renders a token-budgeted tree grouped by file.
+
+Before tagging `v0.46.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.46.0"` and README badges or version references match.
+2. Confirm the `v0.46.0` changelog calls out:
+   - Added `repo_map` built-in tool: returns a compact, ranked structural codebase map using in-process tree-sitter symbol extraction.
+   - Supports Rust, Python, TypeScript/TSX, and Go.
+   - Walks source files respecting `.gitignore`, extracts definitions (functions, structs, classes, traits, interfaces, types, enums, modules, constants) and references (calls, instantiations).
+   - Ranks symbols by reference-graph centrality with query/path boosting and common/private-name penalties.
+   - Renders a token-budgeted tree grouped by file.
+   - Includes per-file symbol caps (200), file scan cap (1000), 512KB file size cap, cancellation checks throughout, and dedicated `tools.repo_map.absolute_paths` safety setting.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.46.0`.
+5. Commit with subject `release: v0.46.0`.
+6. Create and push the immutable annotated tag `v0.46.0`.
+7. Publish a GitHub Release for `v0.46.0` using the changelog notes.
+
+Do not tag `v0.46.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.45.2`
 
 `v0.45.2` is a patch release with eval harness provider-matrix expansion, OpenAI-compatible transcript diagnostics, and slash-command alias cleanup. It adds Framework and Z.ai eval coverage, captures tool-call source/raw SSE metadata for diagnostics, and keeps `/model` as the single model selector command by removing the `/models` alias.

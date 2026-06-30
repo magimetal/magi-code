@@ -475,6 +475,8 @@ pub struct ToolSettings {
     pub find: FindToolSettings,
     #[serde(default, skip_serializing_if = "ListFilesToolSettings::is_default")]
     pub list_files: ListFilesToolSettings,
+    #[serde(default, skip_serializing_if = "RepoMapToolSettings::is_default")]
+    pub repo_map: RepoMapToolSettings,
     #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
     pub ast_grep: AstGrepToolSettings,
     #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
@@ -546,6 +548,7 @@ absolute_path_tool_settings!(
     GrepToolSettings,
     FindToolSettings,
     ListFilesToolSettings,
+    RepoMapToolSettings,
     AstGrepToolSettings,
 );
 
