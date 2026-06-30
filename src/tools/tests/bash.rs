@@ -322,7 +322,6 @@ fn bash_rejects_obvious_cwd_escape_constructs_before_execution() {
         "cd .. && pwd",
         "type '..\\magi-code-outside-marker'",
         "type \"..\\magi-code-outside-marker\"",
-        "cd subdir && pwd",
     ] {
         let result = runtime.dispatch("bash", json!({"command": command}));
         assert!(!result.success, "accepted unsafe command: {command}");

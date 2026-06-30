@@ -5,16 +5,20 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
-### Fixed
-- Fixed session history loss after provider stream errors or user cancellation: aborted turns now always persist `turn_status` (even with empty assistant text), flush pending assistant chunks before cancellation, and record a local-only `abort_recovery` event with redacted reasoning/tool progress. Replay reconstructs these as provider-visible recovery summaries instead of silently dropping the entire turn.
+
+## [0.48.0] - 2026-06-30
+
+### Added
+
+- Mission Control steering now injects pending messages after any completed agent action (tool lifecycle or text-only assistant response), not only after tool boundaries. Text-only responses with pending steering continue the turn instead of discarding queued messages.
 
 ### Changed
 
 - `cd` in bash commands now respects `tools.bash.absolute_paths`: allowed when `true` (default), rejected when `false` with a setting-referencing error. Previously `cd` was unconditionally rejected regardless of the setting.
 
-### Changed
+### Fixed
 
-- Mission Control steering now injects pending messages after any completed agent action (tool lifecycle or text-only assistant response), not only after tool boundaries. Text-only responses with pending steering continue the turn instead of discarding queued messages.
+- Fixed session history loss after provider stream errors or user cancellation: aborted turns now always persist `turn_status` (even with empty assistant text), flush pending assistant chunks before cancellation, and record a local-only `abort_recovery` event with redacted reasoning/tool progress. Replay reconstructs these as provider-visible recovery summaries instead of silently dropping the entire turn.
 
 ## [0.47.0] - 2026-06-29
 

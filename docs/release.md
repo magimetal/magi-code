@@ -44,6 +44,25 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.48.0`
+
+`v0.48.0` is a minor release adding Mission Control steering injection after any completed agent action (not just tool boundaries), a `cd` command policy that respects `tools.bash.absolute_paths`, and session history loss fixes for aborted turns.
+
+Before tagging `v0.48.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.48.0"` and README badges or version references match.
+2. Confirm the `v0.48.0` changelog calls out:
+   - Mission Control steering now injects pending messages after any completed agent action (tool lifecycle or text-only assistant response), not only after tool boundaries.
+   - `cd` in bash commands now respects `tools.bash.absolute_paths`: allowed when `true` (default), rejected when `false`.
+   - Fixed session history loss after provider stream errors or user cancellation: aborted turns now persist `turn_status`, flush pending assistant chunks before cancellation, and record a local-only `abort_recovery` event.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.48.0`.
+5. Commit with subject `release: v0.48.0`.
+6. Create and push the immutable annotated tag `v0.48.0`.
+7. Publish a GitHub Release for `v0.48.0` using the changelog notes.
+
+Do not tag `v0.48.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.47.0`
 
 `v0.47.0` is a minor release adding project-level settings scope management for Mission Control modals, the `magi-code dna` codebase fingerprint subcommand, native eval-harness skill benches, grep/ast_grep tool selection disambiguation eval cases, persisted `tools.disabled`/`subagents.disabled` settings fields, and clarified `grep`/`ast_grep` tool prompt descriptions.
