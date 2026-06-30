@@ -6,8 +6,10 @@ use super::{
         BROWSER_TIMEOUT_SECS, CODE_SEARCH_DEFAULT_MAX_TOKENS, CODE_SEARCH_MAX_MAX_TOKENS,
         CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
         FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
-        FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, VIEW_IMAGE_RESPONSE_MAX_BYTES,
-        WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS,
+        FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, REPO_MAP_DEFAULT_MAX_TOKENS,
+        REPO_MAP_MAX_FILES, REPO_MAP_MAX_MAX_TOKENS, REPO_MAP_MAX_SYMBOLS_PER_FILE,
+        REPO_MAP_MIN_MAX_TOKENS, VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS,
+        WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS,
     },
     contract::{
         BASH_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
@@ -27,6 +29,7 @@ pub enum ToolCapability {
     Grep,
     Find,
     ListFiles,
+    RepoMap,
     Skill,
     Subagents,
     Browser,
@@ -36,7 +39,7 @@ pub enum ToolCapability {
     AstGrep,
 }
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 15] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 16] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -46,6 +49,7 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 15] = [
     ToolCapability::Grep,
     ToolCapability::Find,
     ToolCapability::ListFiles,
+    ToolCapability::RepoMap,
     ToolCapability::Skill,
     ToolCapability::Subagents,
     ToolCapability::WebFetch,
@@ -66,6 +70,7 @@ impl ToolCapability {
             Self::Grep => tool_name::GREP,
             Self::Find => tool_name::FIND,
             Self::ListFiles => tool_name::LIST_FILES,
+            Self::RepoMap => tool_name::REPO_MAP,
             Self::Skill => tool_name::SKILL,
             Self::Subagents => tool_name::SUBAGENTS,
             Self::WebFetch => tool_name::WEB_FETCH,
@@ -218,6 +223,18 @@ impl ToolCapability {
                 },
                 "required": [arg_key::PATH],
                 "additionalProperties": false
+            }),
+            Self::RepoMap => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::PATH): {"type": "string", "minLength": 1},
+                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512},
+                    (arg_key::MAX_TOKENS): {"type": "integer", "minimum": REPO_MAP_MIN_MAX_TOKENS, "maximum": REPO_MAP_MAX_MAX_TOKENS}
+                },
+                "additionalProperties": false,
+                "x-defaultMaxTokens": REPO_MAP_DEFAULT_MAX_TOKENS,
+                "x-maxFiles": REPO_MAP_MAX_FILES,
+                "x-maxSymbolsPerFile": REPO_MAP_MAX_SYMBOLS_PER_FILE
             }),
             Self::Skill => json!({
                 "type": "object",
@@ -394,6 +411,7 @@ mod tests {
             ToolCapability::Grep => include_str!("../../prompts/tools/grep.md").trim(),
             ToolCapability::Find => include_str!("../../prompts/tools/find.md").trim(),
             ToolCapability::ListFiles => include_str!("../../prompts/tools/list_files.md").trim(),
+            ToolCapability::RepoMap => include_str!("../../prompts/tools/repo_map.md").trim(),
             ToolCapability::Skill => include_str!("../../prompts/tools/skill.md").trim(),
             ToolCapability::Subagents => include_str!("../../prompts/tools/subagents.md").trim(),
             ToolCapability::WebFetch => include_str!("../../prompts/tools/web_fetch.md").trim(),

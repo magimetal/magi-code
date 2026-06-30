@@ -235,6 +235,11 @@ fn read_http_request(stream: &mut TcpStream) -> String {
         if body_start.is_none()
             && let Some(header_end) = find_header_end(&bytes)
         {
+            if request_expects_continue(&bytes[..header_end]) {
+                stream
+                    .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
+                    .expect("write continue response");
+            }
             body_start = Some(header_end + 4);
             content_length = parse_content_length(&bytes[..header_end]);
         }
@@ -250,6 +255,12 @@ fn read_http_request(stream: &mut TcpStream) -> String {
 
 fn find_header_end(bytes: &[u8]) -> Option<usize> {
     bytes.windows(4).position(|window| window == b"\r\n\r\n")
+}
+
+fn request_expects_continue(headers: &[u8]) -> bool {
+    String::from_utf8_lossy(headers)
+        .lines()
+        .any(|line| line.eq_ignore_ascii_case("expect: 100-continue"))
 }
 
 fn parse_content_length(headers: &[u8]) -> usize {

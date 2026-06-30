@@ -2,7 +2,7 @@ use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
         AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, ListFilesArgs, ReadArgs,
-        SkillArgs, SubagentsArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
+        RepoMapArgs, SkillArgs, SubagentsArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
     },
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext};
@@ -22,6 +22,7 @@ pub(crate) enum TouchedPathKind {
     Grep,
     Find,
     ListFiles,
+    RepoMap,
     AstGrep,
 }
 
@@ -139,6 +140,10 @@ impl ToolRuntime {
             ToolCapability::ListFiles => {
                 self.list_files(serde_json::from_value::<ListFilesArgs>(arguments)?.validate()?)
             }
+            ToolCapability::RepoMap => self.repo_map(
+                serde_json::from_value::<RepoMapArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            ),
             ToolCapability::Skill => {
                 self.skill(serde_json::from_value::<SkillArgs>(arguments)?.validate()?)
             }
@@ -216,6 +221,10 @@ impl ToolRuntime {
                 .and_then(|path| {
                     self.touched_existing_path(path, TouchedPathKind::ListFiles, false)
                 })
+                .into_iter()
+                .collect(),
+            ToolCapability::RepoMap if result.success => explicit_argument_path(arguments)
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::RepoMap, false))
                 .into_iter()
                 .collect(),
             ToolCapability::AstGrep if result.success => explicit_argument_path(arguments)
@@ -475,6 +484,39 @@ mod tests {
             implicit_find.result.content
         );
         assert!(implicit_find.touched_paths.is_empty());
+
+        let explicit_repo_map = runtime.dispatch_with_context_outcome(
+            "repo_map",
+            json!({"path":"src"}),
+            ToolDispatchContext::new(None, None),
+        );
+        assert!(
+            explicit_repo_map.result.success,
+            "{}",
+            explicit_repo_map.result.content
+        );
+        assert_eq!(explicit_repo_map.touched_paths.len(), 1);
+        assert_eq!(
+            explicit_repo_map.touched_paths[0].canonical,
+            temp.path().join("src").canonicalize().unwrap()
+        );
+        assert_eq!(
+            explicit_repo_map.touched_paths[0].kind,
+            TouchedPathKind::RepoMap
+        );
+        assert!(explicit_repo_map.touched_paths[0].is_dir);
+
+        let implicit_repo_map = runtime.dispatch_with_context_outcome(
+            "repo_map",
+            json!({}),
+            ToolDispatchContext::new(None, None),
+        );
+        assert!(
+            implicit_repo_map.result.success,
+            "{}",
+            implicit_repo_map.result.content
+        );
+        assert!(implicit_repo_map.touched_paths.is_empty());
     }
 
     #[test]
