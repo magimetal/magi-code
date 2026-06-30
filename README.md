@@ -42,7 +42,7 @@
 | Capability | Included behavior | More detail |
 | --- | --- | --- |
 | Repository-aware assistant | Runs from active working directory, discovers user/repo `AGENTS.md`, assembles prompt context, and streams provider responses. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md) |
-| Multiple interfaces | Classic interactive shell, one-shot `--print` mode, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
+| Multiple interfaces | Classic interactive shell, one-shot `--print` mode, opt-in Mission Control TUI, and `dna` codebase fingerprint subcommand. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md), [Codebase DNA fingerprint](docs/features/codebase-dna.md) |
 | Provider support | `openai-codex`, first-class Anthropic Messages API-key provider, direct `claude-code` Anthropic Messages integration using Claude Code OAuth with API-key fallback, plus configured OpenAI-compatible custom providers, with provider-authored reasoning summaries where supported and hidden chain-of-thought kept hidden. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Defaults to `~/.magi-code`; supports `MC_HOME` for isolated profiles/tests, global non-secret `settings.json`, and cwd-local `.magi-code/settings.json` project overrides. | [Configuration](docs/features/configuration.md) |
 | Bounded tools | File read/write/edit/search, structural `repo_map`, guarded shell execution, local image inspection through configured vision models, browser control, public HTTP(S) `web_fetch`, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
@@ -118,6 +118,15 @@ Maintainer/debug prompt fixture dump:
 magi-code --dump-prompt --provider anthropic
 ```
 
+Generate a codebase DNA fingerprint:
+
+```sh
+magi-code dna
+magi-code dna --path ../other-repo
+```
+
+`magi-code dna` walks the current directory (respecting `.gitignore`), classifies files by language, and renders a deterministic ASCII-art DNA double-helix encoding language distribution. Same codebase snapshot always produces the same fingerprint. See [Codebase DNA fingerprint](docs/features/codebase-dna.md).
+
 `--dump-prompt` prints machine-readable JSON with provider-ready eval system prompt and tool schemas, then exits without authentication. Dump mode strips installed skills, subagent identities, and AGENTS/instruction context so prompt-guidance evals stay focused on built-in tool guidance. Eval harness docs live in [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
 
 User customization files live under `~/.magi-code` (`AGENTS.md`, `settings.json`, configured absolute markdown instruction files, `prompts/`, `skills/`, `primary-agents/`, `subagents/`). Project-scoped settings can live at `<cwd>/.magi-code/settings.json` and override global settings for that cwd only. Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
@@ -130,6 +139,7 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 | --- | --- |
 | Install/update flow | [Installation and updates](docs/features/installation-and-updates.md) |
 | Commands and interfaces | [Commands and interfaces](docs/features/commands-and-interfaces.md) |
+| Codebase DNA fingerprint | [Codebase DNA fingerprint](docs/features/codebase-dna.md) |
 | Configuration | [Configuration](docs/features/configuration.md) |
 | Provider login/logout | [Provider authentication](docs/features/provider-authentication.md) |
 | Mission Control interface | [Mission Control TUI](docs/features/mission-control-tui.md) |

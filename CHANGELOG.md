@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `magi-code dna` subcommand: generates a deterministic DNA fingerprint and ASCII-art double-helix visualization of a codebase's language distribution, file counts, line counts, and structural depth. Walks the directory respecting `.gitignore`, classifies 17 language types, computes an FNV-1a content-addressable hash, and renders a language distribution table with bar chart.
+
 ## [0.46.0] - 2026-06-29
 
 ### Added
