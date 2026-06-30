@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Removed
+
+- Removed `magi-code dna` subcommand: extracted into standalone `codebase-dna` crate. The DNA fingerprint generator had zero coupling to the agent runtime (providers, tools, sessions, MCP, hooks, TUI) and added scope creep to the coding-agent binary. Users who want the codebase DNA visualization should install the standalone `codebase-dna` tool.
+
 ## [0.48.0] - 2026-06-30
 
 ### Added

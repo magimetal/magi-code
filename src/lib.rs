@@ -5,7 +5,6 @@ mod commands;
 mod compaction;
 pub mod config;
 pub mod context;
-mod dna;
 mod hash;
 mod herdr;
 mod hex;
