@@ -339,6 +339,82 @@ fn provider_stream_auto_continue_retry_cap_records_one_final_failure() {
 }
 
 #[test]
+fn provider_error_without_text_records_failed_terminal_status_for_replay() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = FailingProvider { events: vec![] };
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "reasoning-only failure objective",
+            None,
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap_err();
+
+    assert_eq!(error.to_string(), "provider broke");
+    let events = session.read_events().unwrap();
+    let turn_status = events
+        .iter()
+        .find(|event| event.event_type == "turn_status")
+        .unwrap();
+    assert_eq!(turn_status.payload["status"], "failed");
+    assert_eq!(turn_status.payload["assistant_text"], "");
+
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User
+                && message.content == "reasoning-only failure objective"
+    )));
+}
+
+#[test]
+fn provider_error_after_reasoning_delta_records_abort_recovery_without_raw_tool_args() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = FailingProvider {
+        events: vec![ProviderEvent::ReasoningSummaryDelta(
+            "consider sk-1234567890abcdef".to_string(),
+        )],
+    };
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "recover reasoning",
+            None,
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap_err();
+
+    assert_eq!(error.to_string(), "provider broke");
+    let events = session.read_events().unwrap();
+    let recovery = events
+        .iter()
+        .find(|event| event.event_type == "abort_recovery")
+        .unwrap();
+    assert_eq!(recovery.payload["observed_reasoning_delta"], true);
+    assert_eq!(recovery.payload["unsafe_tool_call_progress"], false);
+    assert!(!recovery.payload.to_string().contains("sk-1234567890abcdef"));
+
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    let replay_debug = format!("{replay:?}");
+    assert!(replay_debug.contains("Abort recovery facts"));
+    assert!(!replay_debug.contains("sk-1234567890abcdef"));
+}
+
+#[test]
 fn provider_error_after_text_records_failed_terminal_status_for_replay() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
@@ -814,13 +890,14 @@ fn assistant_delta_sink_failure_does_not_advance_output_or_session_state() {
         .unwrap_err();
 
     assert_eq!(error.to_string(), "sink rejected delta");
-    let event_types = session
-        .read_events()
-        .unwrap()
-        .into_iter()
-        .map(|event| event.event_type)
+    let events = session.read_events().unwrap();
+    let event_types = events
+        .iter()
+        .map(|event| event.event_type.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(event_types, vec!["user_input"]);
+    assert_eq!(event_types, vec!["user_input", "turn_status"]);
+    assert_eq!(events[1].payload["status"], "failed");
+    assert_eq!(events[1].payload["assistant_text"], "");
 }
 
 #[test]
