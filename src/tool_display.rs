@@ -394,6 +394,38 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             push_meta_value(lines, label::FILES, &result.metadata, meta::FILES);
             push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
         }
+        Some(ToolCapability::RepoMap) => {
+            push_arg_or_meta_string(
+                lines,
+                label::PATH,
+                &call.arguments,
+                &result.metadata,
+                meta::PATH,
+            );
+            push_arg_or_meta_string(
+                lines,
+                label::QUERY,
+                &call.arguments,
+                &result.metadata,
+                meta::QUERY,
+            );
+            push_meta_value(
+                lines,
+                label::FILES_SCANNED,
+                &result.metadata,
+                meta::FILES_SCANNED,
+            );
+            push_meta_value(
+                lines,
+                label::FILES_PARSED,
+                &result.metadata,
+                meta::FILES_PARSED,
+            );
+            push_meta_value(lines, label::SYMBOLS, &result.metadata, meta::SYMBOLS);
+            push_meta_value(lines, label::REFERENCES, &result.metadata, meta::REFERENCES);
+            push_meta_value(lines, label::LANGUAGE, &result.metadata, meta::LANGUAGES);
+            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
+        }
         Some(ToolCapability::Skill) => {
             push_arg_string(lines, label::SKILL, &call.arguments, arg_key::NAME);
             push_arg_string(lines, label::REFERENCE, &call.arguments, arg_key::REFERENCE);
@@ -668,6 +700,16 @@ fn tool_label(call: &ToolCall) -> String {
         Some(ToolCapability::Find) => string_arg(&call.arguments, arg_key::QUERY)
             .map(|query| format!("{} {query}", call.name))
             .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::RepoMap) => {
+            let path =
+                string_arg(&call.arguments, arg_key::PATH).unwrap_or_else(|| ".".to_string());
+            let mut label = format!("repo_map {path}");
+            if let Some(query) = string_arg(&call.arguments, arg_key::QUERY) {
+                label.push_str(" query=");
+                label.push_str(&query);
+            }
+            label
+        }
         Some(ToolCapability::ListFiles) => string_arg(&call.arguments, arg_key::PATH)
             .map(|path| format!("{} {path}", call.name))
             .unwrap_or_else(|| call.name.clone()),
@@ -705,6 +747,7 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
             | ToolCapability::Edit
             | ToolCapability::ViewImage
             | ToolCapability::Find
+            | ToolCapability::RepoMap
             | ToolCapability::WebFetch
             | ToolCapability::WebSearch
             | ToolCapability::CodeSearch
@@ -778,6 +821,14 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
             }
             if let Some(limit) = scalar_value(call.arguments.get(arg_key::LIMIT)) {
                 metadata.push((summary_label::LIMIT.to_string(), limit));
+            }
+        }
+        Some(ToolCapability::RepoMap) => {
+            if let Some(path) = string_arg(&call.arguments, arg_key::PATH) {
+                metadata.push((summary_label::PATH.to_string(), path));
+            }
+            if let Some(query) = string_arg(&call.arguments, arg_key::QUERY) {
+                metadata.push((summary_label::QUERY.to_string(), query));
             }
         }
         _ => {}
@@ -977,6 +1028,39 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 summary_label::FILES,
                 &result.metadata,
                 meta::FILES,
+            );
+            push_summary_meta(
+                &mut metadata,
+                meta::TRUNCATED,
+                &result.metadata,
+                meta::TRUNCATED,
+            );
+        }
+        Some(ToolCapability::RepoMap) => {
+            push_summary_arg_or_meta(
+                &mut metadata,
+                summary_label::PATH,
+                &call.arguments,
+                &result.metadata,
+                meta::PATH,
+            );
+            push_summary_meta(
+                &mut metadata,
+                meta::FILES_SCANNED,
+                &result.metadata,
+                meta::FILES_SCANNED,
+            );
+            push_summary_meta(
+                &mut metadata,
+                meta::FILES_PARSED,
+                &result.metadata,
+                meta::FILES_PARSED,
+            );
+            push_summary_meta(
+                &mut metadata,
+                meta::SYMBOLS,
+                &result.metadata,
+                meta::SYMBOLS,
             );
             push_summary_meta(
                 &mut metadata,
@@ -1200,6 +1284,54 @@ mod tests {
                 edit_diff: Some(diff.to_string()),
             },
         }
+    }
+
+    #[test]
+    fn repo_map_display_label_and_summary_metadata_are_bounded() {
+        let repo_call = call(
+            "repo_map",
+            json!({"path":"src","query":"agent","maxTokens":512}),
+        );
+        assert!(should_show_pending_tool(&repo_call));
+        assert_eq!(tool_display_label(&repo_call), "repo_map src query=agent");
+        assert_eq!(
+            pending_tool_summary_metadata(&repo_call),
+            vec![
+                ("path".to_string(), "src".to_string()),
+                ("query".to_string(), "agent".to_string())
+            ]
+        );
+        let summary = tool_summary_metadata(
+            &repo_call,
+            &result(
+                "repo_map",
+                true,
+                "src/lib.rs:\n  └─ fn run (line 1)",
+                json!({"path":"src","query":"agent","files_scanned":2,"files_parsed":1,"symbols":3,"truncated":false}),
+            ),
+        );
+        assert_eq!(
+            summary,
+            vec![
+                ("path".to_string(), "src".to_string()),
+                ("files_scanned".to_string(), "2".to_string()),
+                ("files_parsed".to_string(), "1".to_string()),
+                ("symbols".to_string(), "3".to_string()),
+                ("truncated".to_string(), "false".to_string()),
+            ]
+        );
+        let block = format_tool_block(
+            &repo_call,
+            &result(
+                "repo_map",
+                true,
+                "src/lib.rs:\n  └─ fn run (line 1)",
+                json!({"files_scanned":2,"files_parsed":1,"symbols":3,"references":4,"truncated":false}),
+            ),
+        );
+        assert!(block.contains("FILES_SCANNED: 2"), "{block}");
+        assert!(block.contains("SYMBOLS: 3"), "{block}");
+        assert!(block.contains("OUTPUT:\nsrc/lib.rs"), "{block}");
     }
 
     #[test]

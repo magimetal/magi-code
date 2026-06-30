@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `repo_map` built-in tool: returns a compact, ranked structural codebase map using in-process tree-sitter symbol extraction. Supports Rust, Python, TypeScript/TSX, and Go. Walks source files respecting `.gitignore`, extracts definitions (functions, structs, classes, traits, interfaces, types, enums, modules, constants) and references (calls, instantiations), ranks symbols by reference-graph centrality with query/path boosting and common/private-name penalties, and renders a token-budgeted tree grouped by file. Includes per-file symbol caps (200), file scan cap (1000), 512KB file size cap, cancellation checks throughout, and dedicated `tools.repo_map.absolute_paths` safety setting.
+
 ## [0.45.2] - 2026-06-29
 
 ### Added

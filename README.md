@@ -45,7 +45,7 @@
 | Multiple interfaces | Classic interactive shell, one-shot `--print` mode, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
 | Provider support | `openai-codex`, first-class Anthropic Messages API-key provider, direct `claude-code` Anthropic Messages integration using Claude Code OAuth with API-key fallback, plus configured OpenAI-compatible custom providers, with provider-authored reasoning summaries where supported and hidden chain-of-thought kept hidden. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Defaults to `~/.magi-code`; supports `MC_HOME` for isolated profiles/tests, global non-secret `settings.json`, and cwd-local `.magi-code/settings.json` project overrides. | [Configuration](docs/features/configuration.md) |
-| Bounded tools | File read/write/edit/search, guarded shell execution, local image inspection through configured vision models, browser control, public HTTP(S) `web_fetch`, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
+| Bounded tools | File read/write/edit/search, structural `repo_map`, guarded shell execution, local image inspection through configured vision models, browser control, public HTTP(S) `web_fetch`, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
 | Sessions and context | JSONL sessions, structured replay, context budget checks, `/compact` checkpoints, `/prune-sessions`, and local cache data. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Extensibility | User/repo skills, prompt fragment overrides, primary-agent profiles, subagent identity profiles, tool-call hooks, and optional tool output compression. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Tool output compression](docs/features/tool-output-compression.md), [Parallel subagents](docs/features/parallel-subagents.md) |
 
@@ -145,6 +145,12 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 | Prompt-guidance eval harness | [Eval harness](evals/magi-code-evals/README.md) |
 
 Feature docs index: [docs/features/](docs/features/)
+
+### Built-in tool notes
+
+| Tool | Purpose | Supported languages | Key args |
+| --- | --- | --- | --- |
+| `repo_map` | Compact ranked structural codebase map using tree-sitter symbol extraction. | Rust, Python, TypeScript/TSX, Go | `path`, `query`, `maxTokens` |
 
 ## Configuration essentials
 

@@ -9,6 +9,7 @@ const WRITE: &str = include_str!("../../prompts/tools/write.md");
 const GREP: &str = include_str!("../../prompts/tools/grep.md");
 const FIND: &str = include_str!("../../prompts/tools/find.md");
 const LIST_FILES: &str = include_str!("../../prompts/tools/list_files.md");
+const REPO_MAP: &str = include_str!("../../prompts/tools/repo_map.md");
 const SKILL: &str = include_str!("../../prompts/tools/skill.md");
 const SUBAGENTS: &str = include_str!("../../prompts/tools/subagents.md");
 const WEB_FETCH: &str = include_str!("../../prompts/tools/web_fetch.md");
@@ -27,6 +28,7 @@ pub(super) fn get(tool: ToolCapability) -> &'static str {
         ToolCapability::Grep => GREP.trim(),
         ToolCapability::Find => FIND.trim(),
         ToolCapability::ListFiles => LIST_FILES.trim(),
+        ToolCapability::RepoMap => REPO_MAP.trim(),
         ToolCapability::Skill => SKILL.trim(),
         ToolCapability::Subagents => SUBAGENTS.trim(),
         ToolCapability::WebFetch => WEB_FETCH.trim(),
