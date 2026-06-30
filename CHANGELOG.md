@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Clarified `grep` and `ast_grep` tool prompt descriptions with concrete examples of what belongs to each tool: function definitions, struct/enum definitions, method calls, type-qualified paths, attributes, and control-flow shapes belong to `ast_grep`; literal text, comment markers, and version strings belong to `grep`. Added explicit rule to split mixed literal+structural searches across both tools instead of folding into one `grep` alternation.
+
 ## [0.45.2] - 2026-06-29
 
 ### Added
