@@ -113,13 +113,19 @@ pub(crate) fn preflight_bash_cwd_scope(
     }
 
     for token in shell_like_tokens(command) {
-        if token == "cd" {
-            anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
-        }
-        if let Some(target) = token.strip_prefix("cd ")
-            && target != "."
-        {
-            anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
+        if !allow_absolute_paths {
+            if token == "cd" {
+                anyhow::bail!(
+                    "bash command rejected by cwd-scope preflight: unsafe cd target (tools.bash.absolute_paths is false)"
+                );
+            }
+            if let Some(target) = token.strip_prefix("cd ")
+                && target != "."
+            {
+                anyhow::bail!(
+                    "bash command rejected by cwd-scope preflight: unsafe cd target (tools.bash.absolute_paths is false)"
+                );
+            }
         }
 
         for word in token.split_whitespace() {
@@ -339,11 +345,20 @@ mod tests {
 
     #[test]
     fn bash_cwd_scope_preflight_rejects_newline_cd_separator() {
-        let error = preflight_bash_cwd_scope("echo ok\ncd subdir", true, true)
+        let error = preflight_bash_cwd_scope("echo ok\ncd subdir", false, true)
             .unwrap_err()
             .to_string();
 
         assert!(error.contains("unsafe cd target"), "{error}");
+        assert!(error.contains("tools.bash.absolute_paths"), "{error}");
+    }
+
+    #[test]
+    fn bash_cwd_scope_preflight_allows_cd_when_absolute_paths_enabled() {
+        preflight_bash_cwd_scope("cd subdir", true, true)
+            .expect("cd should be allowed when tools.bash.absolute_paths is true");
+        preflight_bash_cwd_scope("echo ok && cd subdir", true, true)
+            .expect("cd after separator should be allowed when tools.bash.absolute_paths is true");
     }
 
     #[test]
@@ -397,10 +412,11 @@ mod tests {
             "{expansion}"
         );
 
-        let cd = preflight_bash_cwd_scope("cd subdir", true, true)
+        let cd = preflight_bash_cwd_scope("cd subdir", false, true)
             .unwrap_err()
             .to_string();
         assert!(cd.contains("unsafe cd target"), "{cd}");
+        assert!(cd.contains("tools.bash.absolute_paths"), "{cd}");
     }
 
     #[cfg(unix)]

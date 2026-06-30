@@ -184,7 +184,10 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
                     on_event,
                 )
             }
-            Err(attempt_error) => Err(attempt_error.error),
+            Err(attempt_error) => {
+                let _ = attempt_error.unsafe_recovery_progress;
+                Err(attempt_error.error)
+            }
             Ok(()) => Ok(()),
         }
     }

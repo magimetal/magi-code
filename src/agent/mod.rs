@@ -32,7 +32,7 @@ use self::{
     util::{AssistantChunkBatch, normalize_agent_identifier, safe_error_message},
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
+    agent::cancellation::{AgentCancellation, is_run_canceled},
     context::{
         ContextBudget, ContextCache, ContextCacheEntry, ContextTokenCount,
         build_conversation_replay, conversation_cache_material,
@@ -92,8 +92,6 @@ fn inject_steering_update_at_continuation_boundary(
     Ok(true)
 }
 
-#[cfg(test)]
-pub(crate) use self::cancellation::is_run_canceled;
 pub(crate) use self::prompt::load_compact_prompt;
 
 // Retained for crate-internal compatibility tests around text-delta callbacks;
@@ -748,25 +746,21 @@ impl AgentSession {
                     continue;
                 }
                 Err(failure) => {
-                    let status = if failure.cancelled {
-                        "cancelled"
-                    } else {
-                        "failed"
-                    };
-                    state.session_persistence.record_terminal_status(
-                        status,
-                        &state.output.text,
-                        &mut run.output_sink,
-                    )?;
+                    self.record_provider_stream_failure(&failure, &mut state, &mut run)?;
                     return Err(failure.error);
                 }
             };
-            self.run_reasoning_message_hooks(
+            if let Err(error) = self.run_reasoning_message_hooks(
                 &stream_result.reasoning_summaries,
                 &mut state,
                 &mut run,
                 &cancellation,
-            )?;
+            ) {
+                if is_run_canceled(&error) {
+                    self.record_cancelled_terminal_status(&mut state, &mut run)?;
+                }
+                return Err(error);
+            }
 
             if stream_result.tool_calls.is_empty() {
                 self.complete_assistant_turn_without_tools(&mut state, &mut run, &cancellation)?;
@@ -795,7 +789,10 @@ impl AgentSession {
                 &mut run,
                 &cancellation,
             )?;
-            cancellation.check()?;
+            if let Err(error) = cancellation.check() {
+                self.record_cancelled_terminal_status(&mut state, &mut run)?;
+                return Err(error);
+            }
             inject_steering_update_at_continuation_boundary(
                 steering.as_ref(),
                 &mut state.turn_state,
@@ -1031,6 +1028,42 @@ impl AgentSession {
         )
     }
 
+    fn record_provider_stream_failure(
+        &self,
+        failure: &ProviderStreamFailure,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<()> {
+        let status = if failure.cancelled {
+            "cancelled"
+        } else {
+            "failed"
+        };
+        state.session_persistence.record_terminal_status(
+            status,
+            &state.output.text,
+            &mut run.output_sink,
+        )?;
+        if let Some(payload) = failure.recovery_payload() {
+            state
+                .session_persistence
+                .record_abort_recovery(payload, &mut run.output_sink)?;
+        }
+        Ok(())
+    }
+
+    fn record_cancelled_terminal_status(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<()> {
+        state.session_persistence.record_terminal_status(
+            "cancelled",
+            &state.output.text,
+            &mut run.output_sink,
+        )
+    }
+
     fn auto_continue_after_incomplete_stream(
         &self,
         state: &mut PrintTurnState<'_>,
@@ -1109,13 +1142,16 @@ impl AgentSession {
         run: &mut AgentRunRequest<'_, '_>,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<()> {
-        cancellation.check()?;
         if let Err(error) = state.assistant_chunk_batch.flush() {
             state
                 .session_persistence
                 .warn_once(&mut run.output_sink, &error)?;
         }
         let assistant_text = state.turn_state.assistant_segment().to_string();
+        if let Err(error) = cancellation.check() {
+            self.record_cancelled_terminal_status(state, run)?;
+            return Err(error);
+        }
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::AssistantComplete {
                 text: assistant_text.clone(),
@@ -1130,7 +1166,6 @@ impl AgentSession {
                 &mut run.output_sink,
             )?;
         }
-        let assistant_text = state.turn_state.assistant_segment().to_string();
         if !assistant_text.is_empty() {
             let assistant_message_id = format!("assistant-turn-{}", state.turn_state.iteration());
             let hook_outcome = run_message_phase_hooks(
@@ -1159,7 +1194,10 @@ impl AgentSession {
             if let Some(diagnostic) = hook_outcome.failure {
                 return Err(HookPolicyError::new(diagnostic).into());
             }
-            cancellation.check()?;
+            if let Err(error) = cancellation.check() {
+                self.record_cancelled_terminal_status(state, run)?;
+                return Err(error);
+            }
         }
         Ok(())
     }

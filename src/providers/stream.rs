@@ -1423,6 +1423,22 @@ mod tests {
     }
 
     #[test]
+    fn stream_parser_reports_unsafe_tool_call_progress_without_raw_arguments() {
+        let mut parser = StreamParser::default();
+        let outcome = parser
+            .push_chunk_outcome(
+                r#"data: {"type":"response.function_call_arguments.delta","item_id":"call_1","delta":"{\"token\":\"SECRET"}
+
+"#,
+            )
+            .unwrap();
+
+        assert!(outcome.events.is_empty());
+        assert!(outcome.semantic_progress);
+        assert!(outcome.unsafe_recovery_progress);
+    }
+
+    #[test]
     fn prompt_cache_usage_parser_reads_response_and_chat_cached_tokens() {
         let response_usage = parse_usage(&json!({
             "usage": {

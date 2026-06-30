@@ -32,6 +32,7 @@ pub(crate) enum SessionEventKind {
     HookLifecycle,
     HookContextInjection,
     TurnStatus,
+    AbortRecovery,
     ContextCache,
     SessionTitle,
     Compaction,
@@ -54,6 +55,7 @@ impl SessionEventKind {
             Self::HookLifecycle => "hook_lifecycle",
             Self::HookContextInjection => "hook_context_injection",
             Self::TurnStatus => "turn_status",
+            Self::AbortRecovery => "abort_recovery",
             Self::ContextCache => "context_cache",
             Self::SessionTitle => "session_title",
             Self::Compaction => "compaction",
@@ -76,6 +78,7 @@ impl SessionEventKind {
             "hook_lifecycle" => Some(Self::HookLifecycle),
             "hook_context_injection" => Some(Self::HookContextInjection),
             "turn_status" => Some(Self::TurnStatus),
+            "abort_recovery" => Some(Self::AbortRecovery),
             "context_cache" => Some(Self::ContextCache),
             "session_title" => Some(Self::SessionTitle),
             "compaction" => Some(Self::Compaction),
@@ -92,6 +95,7 @@ impl SessionEventKind {
                 | Self::HookLifecycle
                 | Self::HookContextInjection
                 | Self::TurnStatus
+                | Self::AbortRecovery
                 | Self::ContextCache
                 | Self::SessionTitle
                 | Self::Diagnostic
@@ -1921,6 +1925,12 @@ mod tests {
             SessionEventKind::ProviderContextItem.as_str(),
             "provider_context_item"
         );
+        assert_eq!(SessionEventKind::AbortRecovery.as_str(), "abort_recovery");
+        assert_eq!(
+            SessionEventKind::parse("abort_recovery"),
+            Some(SessionEventKind::AbortRecovery)
+        );
+        assert!(SessionEventKind::AbortRecovery.is_local_only());
         assert!(!SessionEventKind::ProviderContextItem.is_local_only());
         assert!(!SessionEventKind::ReasoningSummary.is_local_only());
         assert!(!SessionEventKind::ToolResult.is_local_only());

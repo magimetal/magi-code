@@ -74,14 +74,19 @@ impl<'a> SessionPersistence<'a> {
         assistant_text: &str,
         output_sink: &mut Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<()> {
-        if assistant_text.trim().is_empty() {
-            return Ok(());
-        }
         self.try_record(
             SessionEventKind::TurnStatus,
             serde_json::json!({"status": status, "assistant_text": assistant_text}),
             output_sink,
         )
+    }
+
+    pub(super) fn record_abort_recovery(
+        &mut self,
+        payload: Value,
+        output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    ) -> anyhow::Result<()> {
+        self.try_record(SessionEventKind::AbortRecovery, payload, output_sink)
     }
 
     pub(super) fn record_required(

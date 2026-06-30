@@ -27,6 +27,7 @@ pub(super) const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Durati
 pub(super) struct StreamAttemptError {
     pub(super) error: anyhow::Error,
     pub(super) made_semantic_progress: bool,
+    pub(super) unsafe_recovery_progress: bool,
 }
 
 pub(super) trait ProviderStreamParser {
@@ -147,6 +148,7 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
             return Err(StreamAttemptError {
                 error,
                 made_semantic_progress: false,
+                unsafe_recovery_progress: false,
             });
         }
         let mut parser = first_attempt_parser.take().unwrap_or_default();
@@ -171,6 +173,7 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
                             "provider request failed after {attempt} attempts: {error}"
                         ),
                         made_semantic_progress: false,
+                        unsafe_recovery_progress: false,
                     });
                 };
                 last_retryable_error = Some(attempt_error.error);
@@ -178,6 +181,7 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
                     return Err(StreamAttemptError {
                         error,
                         made_semantic_progress: false,
+                        unsafe_recovery_progress: false,
                     });
                 }
             }
@@ -192,6 +196,7 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
             "provider request failed after {RATE_LIMIT_MAX_ATTEMPTS} attempts: {error}"
         ),
         made_semantic_progress: false,
+        unsafe_recovery_progress: false,
     })
 }
 
@@ -232,6 +237,7 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         return Err(StreamAttemptError {
             error: incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress),
             made_semantic_progress,
+            unsafe_recovery_progress,
         });
     }
     let finish_events = match parser.finish() {
@@ -244,6 +250,7 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
                     unsafe_recovery_progress,
                 ),
                 made_semantic_progress,
+                unsafe_recovery_progress,
             });
         }
     };
@@ -255,12 +262,14 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
             return Err(StreamAttemptError {
                 error,
                 made_semantic_progress,
+                unsafe_recovery_progress,
             });
         }
         if let Err(error) = cancellation.check() {
             return Err(StreamAttemptError {
                 error,
                 made_semantic_progress,
+                unsafe_recovery_progress,
             });
         }
     }
@@ -428,6 +437,46 @@ mod tests {
                 ),
             )
             .into())
+        }
+    }
+
+    #[derive(Default)]
+    struct UnsafeProgressParser;
+
+    impl ProviderStreamParser for UnsafeProgressParser {
+        fn push_chunk_outcome(&mut self, _chunk: &str) -> anyhow::Result<StreamParseOutcome> {
+            Ok(StreamParseOutcome {
+                events: Vec::new(),
+                semantic_progress: true,
+                unsafe_recovery_progress: true,
+            })
+        }
+
+        fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct ErrorAfterUnsafeProgressTransport;
+
+    impl HttpTransport for ErrorAfterUnsafeProgressTransport {
+        fn stream_json(
+            &self,
+            request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+        }
+
+        fn stream_json_cancellable(
+            &self,
+            _request: HttpRequest,
+            cancellation: &AgentCancellation,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            cancellation.check()?;
+            on_chunk("data")?;
+            Err(ProviderError::transport("connection reset").into())
         }
     }
 
@@ -762,6 +811,30 @@ mod tests {
                 .error
                 .downcast_ref::<ProviderError>()
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn stream_error_propagates_unsafe_recovery_progress_flag() {
+        let attempt_error = stream_with_transport_attempt_result_with_parser::<
+            ErrorAfterUnsafeProgressTransport,
+            UnsafeProgressParser,
+        >(
+            &ErrorAfterUnsafeProgressTransport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            UnsafeProgressParser,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+
+        let error = attempt_error.error.to_string();
+        assert!(attempt_error.made_semantic_progress);
+        assert!(attempt_error.unsafe_recovery_progress);
+        assert!(
+            error.contains("unsafe tool-call progress observed"),
+            "{error}"
         );
     }
 
