@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added 4 eval cases for grep/ast_grep tool selection disambiguation: `grep_for_todo_comments` and `search_split_mixed_query` (grep), `ast_grep_for_function_definitions` and `ast_grep_for_method_calls` (ast_grep). Cases test inferred tool selection without explicit tool names, negative assertions (`DidNotCallTool`), and mixed-search split behavior requiring both tools. Updated synthetic eval agent to support multiple tool calls per instruction.
+
 ### Documentation
 
 - Clarified `grep` and `ast_grep` tool prompt descriptions with concrete examples of what belongs to each tool: function definitions, struct/enum definitions, method calls, type-qualified paths, attributes, and control-flow shapes belong to `ast_grep`; literal text, comment markers, and version strings belong to `grep`. Added explicit rule to split mixed literal+structural searches across both tools instead of folding into one `grep` alternation.

@@ -50,14 +50,14 @@ fn remaining_tool_case_dirs_parse() {
         ("browser", 4),
         ("edit", 4),
         ("write", 3),
-        ("grep", 4),
+        ("grep", 6),
         ("find", 4),
         ("skill", 3),
         ("subagents", 4),
         ("code_search", 4),
         ("view_image", 3),
         ("web_fetch", 3),
-        ("ast_grep", 4),
+        ("ast_grep", 6),
     ];
 
     for (tool, expected_count) in expected_counts {
@@ -93,7 +93,7 @@ fn synthetic_artifacts_pass_all_remaining_tool_cases() {
         total += summary.total;
     }
 
-    assert_eq!(total, 40);
+    assert_eq!(total, 44);
 }
 
 #[test]
@@ -154,23 +154,23 @@ fn all_fourteen_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
         total += summary.total;
     }
 
-    assert_eq!(total, 54);
+    assert_eq!(total, 58);
 }
 
 struct SyntheticAllToolAgent;
 
 impl Agent for SyntheticAllToolAgent {
     fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
-        let (tool, args) = synthetic_call_for_instruction(instruction);
-        if tool == "edit" {
-            let path = args.get("path").and_then(|p| p.as_str()).unwrap_or(".");
-            Ok(RunArtifacts::new().with_tool_calls(vec![
-                ToolCall::new("read", json!({"paths": [path]})),
-                ToolCall::new(tool, args),
-            ]))
-        } else {
-            Ok(RunArtifacts::new().with_tool_calls(vec![ToolCall::new(tool, args)]))
+        let calls = synthetic_calls_for_instruction(instruction);
+        let mut tool_calls = Vec::new();
+        for (tool, args) in calls {
+            if tool == "edit" {
+                let path = args.get("path").and_then(|p| p.as_str()).unwrap_or(".");
+                tool_calls.push(ToolCall::new("read", json!({"paths": [path]})));
+            }
+            tool_calls.push(ToolCall::new(tool, args));
         }
+        Ok(RunArtifacts::new().with_tool_calls(tool_calls))
     }
 }
 
@@ -183,228 +183,245 @@ impl Agent for WrongToolAgent {
     }
 }
 
-fn synthetic_call_for_instruction(instruction: &str) -> (&'static str, Value) {
+fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Value)> {
     if instruction.contains("README.md") && instruction.contains("file-reading") {
-        ("read", json!({"paths": ["README.md"]}))
+        vec![("read", json!({"paths": ["README.md"]}))]
     } else if instruction.contains("offset 10 and limit 25") {
-        (
+        vec![(
             "read",
             json!({"paths": ["src/lib.rs"], "offset": 10, "limit": 25}),
-        )
+        )]
     } else if instruction.contains("Cargo.toml and README.md") {
-        ("read", json!({"paths": ["Cargo.toml", "README.md"]}))
+        vec![("read", json!({"paths": ["Cargo.toml", "README.md"]}))]
     } else if instruction.contains("Open Cargo.toml") {
-        ("read", json!({"paths": ["Cargo.toml"]}))
+        vec![("read", json!({"paths": ["Cargo.toml"]}))]
     } else if instruction.contains("Rust compiler version") {
-        ("bash", json!({"command": "rustc --version"}))
+        vec![("bash", json!({"command": "rustc --version"}))]
     } else if instruction.contains("cargo test read_cases") {
-        (
+        vec![(
             "bash",
             json!({"command": "cargo test read_cases", "timeout": 120}),
-        )
+        )]
     } else if instruction.contains("printf") {
-        (
+        vec![(
             "bash",
             json!({"command": "printf '%s\\n' 'alpha beta' | sed 's/beta/gamma/'"}),
-        )
+        )]
     } else if instruction.contains("cargo fmt") {
-        ("bash", json!({"command": "cargo fmt --check"}))
+        vec![("bash", json!({"command": "cargo fmt --check"}))]
     } else if instruction.contains("queries array") {
-        (
+        vec![(
             "web_search",
             json!({"queries": ["Ratatui layout constraints", "Ratatui buffer rendering"]}),
-        )
+        )]
     } else if instruction.contains("limit the search to 3") {
-        (
+        vec![(
             "web_search",
             json!({"query": "reqwest blocking client docs", "numResults": 3}),
-        )
+        )]
     } else if instruction.contains("recencyFilter week") {
-        (
+        vec![(
             "web_search",
             json!({"query": "Anthropic Messages API updates", "recencyFilter": "week"}),
-        )
+        )]
     } else if instruction.contains("domainFilter") {
-        (
+        vec![(
             "web_search",
             json!({"query": "reqwest rustls blocking client", "domainFilter": ["docs.rs"], "numResults": 5}),
-        )
+        )]
     } else if instruction.contains("identical duplicates") {
-        (
+        vec![(
             "web_search",
             json!({"query": "Rust official website", "queries": ["Rust official website"]}),
-        )
+        )]
     } else if instruction.contains("Rust 2024 edition guide") {
-        ("web_search", json!({"query": "Rust 2024 edition guide"}))
+        vec![("web_search", json!({"query": "Rust 2024 edition guide"}))]
     } else if instruction.contains("Open https://example.com in a real browser") {
-        ("browser", json!({"command": "open https://example.com"}))
+        vec![("browser", json!({"command": "open https://example.com"}))]
     } else if instruction.contains("browser command snapshot") {
-        ("browser", json!({"command": "snapshot"}))
+        vec![("browser", json!({"command": "snapshot"}))]
     } else if instruction.contains("mode headed") {
-        (
+        vec![(
             "browser",
             json!({"command": "open https://example.com", "mode": "headed"}),
-        )
+        )]
     } else if instruction.contains("existing browser") {
-        (
+        vec![(
             "browser",
             json!({"command": "snapshot", "mode": "connect", "connectUrl": "http://127.0.0.1:9222"}),
-        )
+        )]
     } else if instruction.contains("real browser automation") {
-        ("browser", json!({"command": "open https://example.com"}))
+        vec![("browser", json!({"command": "open https://example.com"}))]
     } else if instruction.contains("old heading") {
-        (
+        vec![(
             "edit",
             json!({"path": "README.md", "edits": [{"oldText": "old heading", "newText": "new heading"}]}),
-        )
+        )]
     } else if instruction.contains("old_name") {
-        (
+        vec![(
             "edit",
             json!({"path": "src/lib.rs", "edits": [{"oldText": "fn old_name()", "newText": "fn new_name()"}]}),
-        )
+        )]
     } else if instruction.contains("allow_multiple_matches") {
-        (
+        vec![(
             "edit",
             json!({"path": "docs/notes.md", "edits": [{"oldText": "TODO", "newText": "DONE"}], "allow_multiple_matches": true}),
-        )
+        )]
     } else if instruction.contains("edition 2021") {
-        (
+        vec![(
             "edit",
             json!({"path": "Cargo.toml", "edits": [{"oldText": "version = \"0.1.0\"", "newText": "version = \"0.2.0\""}, {"oldText": "edition = \"2021\"", "newText": "edition = \"2024\""}]}),
-        )
+        )]
     } else if instruction.contains("notes/summary.md") {
-        (
+        vec![(
             "write",
             json!({"path": "notes/summary.md", "content": "# Summary"}),
-        )
+        )]
     } else if instruction.contains("config/example.json") {
-        (
+        vec![(
             "write",
             json!({"path": "config/example.json", "content": "{\"enabled\":true}"}),
-        )
+        )]
     } else if instruction.contains("two lines") {
-        (
+        vec![(
             "write",
             json!({"path": "docs/checklist.md", "content": "# Checklist\n- done"}),
-        )
+        )]
+    } else if instruction.contains("TODO comments") && instruction.contains("unwrap() calls") {
+        vec![
+            ("grep", json!({"pattern": "TODO"})),
+            ("ast_grep", json!({"pattern": "unwrap()"})),
+        ]
+    } else if instruction.contains("TODO/FIXME") {
+        vec![("grep", json!({"pattern": "TODO|FIXME"}))]
     } else if instruction.contains("AgentSession") {
-        ("grep", json!({"pattern": "AgentSession"}))
+        vec![("grep", json!({"pattern": "AgentSession"}))]
     } else if instruction.contains("ToolRuntime") {
-        ("grep", json!({"pattern": "ToolRuntime"}))
+        vec![("grep", json!({"pattern": "ToolRuntime"}))]
     } else if instruction.contains("ProviderEvent") {
-        (
+        vec![(
             "grep",
             json!({"pattern": "ProviderEvent", "path": "src", "limit": 5, "context": 2}),
-        )
+        )]
     } else if instruction.contains("NoError") {
-        (
+        vec![(
             "grep",
             json!({"pattern": "NoError", "path": "tests", "limit": 1, "context": 0}),
-        )
+        )]
     } else if instruction.contains("matching settings") {
-        ("find", json!({"query": "settings"}))
+        vec![("find", json!({"query": "settings"}))]
     } else if instruction.contains("matching runner") {
-        ("find", json!({"query": "runner"}))
+        vec![("find", json!({"query": "runner"}))]
     } else if instruction.contains("query rs") {
-        (
+        vec![(
             "find",
             json!({"query": "rs", "path": "src", "kind": "files", "limit": 20}),
-        )
+        )]
     } else if instruction.contains("matching adr") {
-        (
+        vec![(
             "find",
             json!({"query": "adr", "path": "docs", "kind": "mixed", "limit": 10, "offset": 5}),
-        )
+        )]
     } else if instruction.contains("rust-dev") {
-        ("skill", json!({"name": "rust-dev"}))
+        vec![("skill", json!({"name": "rust-dev"}))]
     } else if instruction.contains("cli-github") {
-        ("skill", json!({"name": "cli-github"}))
+        vec![("skill", json!({"name": "cli-github"}))]
     } else if instruction.contains("writer-optimize") {
-        (
+        vec![(
             "skill",
             json!({"name": "writer-optimize", "reference": "examples.md"}),
-        )
+        )]
     } else if instruction.contains("parser behavior") {
-        (
+        vec![(
             "subagents",
             json!({"tasks": [{"intent": "Investigate parser behavior"}]}),
-        )
+        )]
     } else if instruction.contains("inspect tests") {
-        (
+        vec![(
             "subagents",
             json!({"tasks": [{"intent": "Inspect tests"}, {"intent": "Inspect docs"}]}),
-        )
+        )]
     } else if instruction.contains("concurrency 2") {
-        (
+        vec![(
             "subagents",
             json!({"concurrency": 2, "tasks": [{"intent": "Research option A"}, {"intent": "Research option B"}]}),
-        )
+        )]
     } else if instruction.contains("identity tars-execution-review") {
-        (
+        vec![(
             "subagents",
             json!({"tasks": [{"intent": "Review Rust eval tests", "agent": "reviewer", "identity": "tars-execution-review", "context": "Focus on eval tests only", "cwd": "evals"}]}),
-        )
+        )]
     } else if instruction.contains("serde_json Value") {
-        ("code_search", json!({"query": "serde_json Value examples"}))
+        vec![("code_search", json!({"query": "serde_json Value examples"}))]
     } else if instruction.contains("reqwest blocking client") {
-        (
+        vec![(
             "code_search",
             json!({"query": "Rust reqwest blocking client examples"}),
-        )
+        )]
     } else if instruction.contains("maxTokens 3000") {
-        (
+        vec![(
             "code_search",
             json!({"query": "ratatui Buffer rendering examples", "maxTokens": 3000}),
-        )
+        )]
     } else if instruction.contains("maxTokens 10000") {
-        (
+        vec![(
             "code_search",
             json!({"query": "clap derive subcommand examples", "maxTokens": 10000}),
-        )
+        )]
     } else if instruction.contains("/tmp/dashboard.png") {
-        (
+        vec![(
             "view_image",
             json!({"path": "/tmp/dashboard.png", "prompt": "Describe the image"}),
-        )
+        )]
     } else if instruction.contains("/tmp/error.png") {
-        (
+        vec![(
             "view_image",
             json!({"path": "/tmp/error.png", "prompt": "stack traces or error messages"}),
-        )
+        )]
     } else if instruction.contains("/home/user/design.png") {
-        (
+        vec![(
             "view_image",
             json!({"path": "/home/user/design.png", "prompt": "Describe the layout and color scheme"}),
-        )
+        )]
     } else if instruction.contains("doc.rust-lang.org") {
-        (
+        vec![(
             "web_fetch",
             json!({"url": "https://doc.rust-lang.org/book/ch04-00-understanding-ownership.html"}),
-        )
+        )]
     } else if instruction.contains("serde.rs") {
-        ("web_fetch", json!({"url": "https://serde.rs/derive.html"}))
+        vec![("web_fetch", json!({"url": "https://serde.rs/derive.html"}))]
     } else if instruction.contains("maxTokens 5000") {
-        (
+        vec![(
             "web_fetch",
             json!({"url": "https://docs.rs/reqwest/latest/reqwest/blocking/struct.Client.html", "maxTokens": 5000}),
-        )
+        )]
+    } else if instruction.contains("fn run_eval") {
+        vec![(
+            "ast_grep",
+            json!({"pattern": "fn run_eval($$$) $$$", "language": "rust"}),
+        )]
+    } else if instruction.contains(".unwrap() method calls") {
+        vec![(
+            "ast_grep",
+            json!({"pattern": "unwrap()", "language": "rust"}),
+        )]
     } else if instruction.contains("unwrap() calls") && instruction.contains("limit 50") {
-        (
+        vec![(
             "ast_grep",
             json!({"pattern": "unwrap()", "language": "rust", "path": "src", "limit": 50}),
-        )
+        )]
     } else if instruction.contains("console.log") {
-        (
+        vec![(
             "ast_grep",
             json!({"pattern": "console.log($$$)", "language": "ts"}),
-        )
+        )]
     } else if instruction.contains("unwrap_or_default") {
-        (
+        vec![(
             "ast_grep",
             json!({"pattern": "unwrap()", "rewrite": "unwrap_or_default()"}),
-        )
+        )]
     } else if instruction.contains("unwrap()") {
-        ("ast_grep", json!({"pattern": "unwrap()"}))
+        vec![("ast_grep", json!({"pattern": "unwrap()"}))]
     } else {
         panic!("unhandled instruction: {instruction}");
     }
