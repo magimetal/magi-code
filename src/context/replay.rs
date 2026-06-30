@@ -117,11 +117,20 @@ struct ReplayTurn {
     saw_turn_failed_marker: bool,
     saw_turn_complete_marker: bool,
     provider_failure_categories: Vec<&'static str>,
+    abort_recoveries: Vec<AbortRecovery>,
     provider_visible_chars: usize,
     original_provider_visible_chars: usize,
     provider_activity_after_user: bool,
     cwd: Option<PathBuf>,
     tool_call_ids: std::collections::HashSet<String>,
+}
+
+#[derive(Default)]
+struct AbortRecovery {
+    observed_reasoning_delta: bool,
+    unsafe_tool_call_progress: bool,
+    reasoning_preview: Option<String>,
+    partial_tool_call_summary: Option<String>,
 }
 
 impl ConversationReplayBuilder {
@@ -230,6 +239,12 @@ impl ConversationReplayBuilder {
                 self.push_provider_context_item(event);
             }
             Some(SessionEventKind::Compaction | SessionEventKind::ReasoningSummary) => {}
+            Some(SessionEventKind::AbortRecovery) => {
+                if let Some(turn) = self.active_turn.as_mut() {
+                    turn.abort_recoveries
+                        .push(abort_recovery_from_payload(&event.payload));
+                }
+            }
             Some(SessionEventKind::TurnStatus) => {
                 if let Some(turn) = self.active_turn.as_mut() {
                     match event.payload.get("status").and_then(Value::as_str) {
@@ -325,6 +340,22 @@ impl ConversationReplayBuilder {
             if turn_partial_terminal && !oversized {
                 self.items
                     .extend(pending_user_and_assistant_items(&turn.items));
+                if turn_needs_recovery_summary(&turn)
+                    && let Some(summary) = failed_turn_recovery_summary(&turn, oversized)
+                {
+                    let summary_chars = summary.chars().count();
+                    self.items
+                        .push(ProviderConversationItem::Message(ChatMessage::user(
+                            summary,
+                        )));
+                    self.replay_diagnostics.push(format!(
+                        "recovered_partial_historical_turn cancelled={} failed={} chars={} summary_chars={}",
+                        turn.saw_turn_cancelled_marker,
+                        turn.saw_turn_failed_marker,
+                        turn.original_provider_visible_chars,
+                        summary_chars
+                    ));
+                }
                 self.replay_diagnostics.push(format!(
                     "replayed_partial_historical_turn cancelled={} failed={} chars={}",
                     turn.saw_turn_cancelled_marker,
@@ -387,6 +418,17 @@ impl ConversationReplayBuilder {
         } else if turn_incomplete {
             self.replay_diagnostics
                 .push("dropped_incomplete_historical_user_only_turn".to_string());
+        } else if turn_partial_terminal && !turn.abort_recoveries.is_empty() {
+            if let Some(summary) = failed_turn_recovery_summary(&turn, oversized) {
+                self.items
+                    .push(ProviderConversationItem::Message(ChatMessage::user(
+                        summary,
+                    )));
+                self.replay_diagnostics.push(format!(
+                    "recovered_partial_historical_user_only_turn cancelled={} failed={}",
+                    turn.saw_turn_cancelled_marker, turn.saw_turn_failed_marker
+                ));
+            }
         } else if turn.saw_provider_failure_diagnostic || oversized {
             self.replay_diagnostics.push(format!(
                 "skipped_failed_historical_user_only_turn provider_failure={} oversized={} chars={} limit={}",
@@ -654,6 +696,33 @@ fn diagnostic_provider_failure_category(event: &SessionEvent) -> Option<&'static
     None
 }
 
+fn abort_recovery_from_payload(payload: &Value) -> AbortRecovery {
+    AbortRecovery {
+        observed_reasoning_delta: payload
+            .get("observed_reasoning_delta")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        unsafe_tool_call_progress: payload
+            .get("unsafe_tool_call_progress")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        reasoning_preview: payload
+            .get("reasoning_preview")
+            .and_then(Value::as_str)
+            .map(|text| sanitize_recovery_text(text, FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT)),
+        partial_tool_call_summary: payload
+            .get("partial_tool_call_summary")
+            .and_then(Value::as_str)
+            .map(|text| sanitize_recovery_text(text, 512)),
+    }
+}
+
+fn turn_needs_recovery_summary(turn: &ReplayTurn) -> bool {
+    !turn.abort_recoveries.is_empty()
+        || !failed_turn_tool_calls_without_results(&turn.items).is_empty()
+        || !failed_turn_legacy_notes(&turn.items).is_empty()
+}
+
 fn failed_turn_recovery_summary(turn: &ReplayTurn, oversized: bool) -> Option<String> {
     if turn.items.is_empty() {
         return None;
@@ -665,6 +734,28 @@ fn failed_turn_recovery_summary(turn: &ReplayTurn, oversized: bool) -> Option<St
     summary.push_str(
         "Structured tool calls/results from this failed turn were not replayed; use this as best-effort context only.\n",
     );
+    if !turn.abort_recoveries.is_empty() {
+        summary.push_str("Abort recovery facts:\n");
+        for recovery in &turn.abort_recoveries {
+            summary.push_str("- reasoning_delta_seen=");
+            summary.push_str(&recovery.observed_reasoning_delta.to_string());
+            summary.push_str(" unsafe_tool_call_progress=");
+            summary.push_str(&recovery.unsafe_tool_call_progress.to_string());
+            summary.push('\n');
+            if let Some(preview) = &recovery.reasoning_preview {
+                summary.push_str("  reasoning preview:\n");
+                summary.push_str(&indent_recovery_block(&sanitize_recovery_text(
+                    preview,
+                    FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT,
+                )));
+            }
+            if let Some(tool_summary) = &recovery.partial_tool_call_summary {
+                summary.push_str("  tool progress: ");
+                summary.push_str(&sanitize_recovery_text(tool_summary, 512));
+                summary.push('\n');
+            }
+        }
+    }
     if let Some(last_category) = turn.provider_failure_categories.last() {
         summary.push_str("Last diagnostic/error category: ");
         summary.push_str(last_category);
@@ -890,4 +981,137 @@ pub(crate) fn compact_historical_tool_output(
     format!(
         "[historical replay compacted tool result: tool={tool_name} success={success} original_chars={original_chars} limit={REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT}]\n{prefix}\n[... historical replay output omitted ...]\n{suffix}"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use serde_json::json;
+
+    fn event(kind: SessionEventKind, payload: Value) -> SessionEvent {
+        SessionEvent {
+            event_type: kind.as_str().to_string(),
+            timestamp: Utc::now(),
+            session_id: "session".to_string(),
+            cwd: PathBuf::from("/tmp/replay-test"),
+            payload,
+        }
+    }
+
+    #[test]
+    fn failed_empty_terminal_status_retains_user_objective() {
+        let replay = build_conversation_replay_from_events(
+            "session",
+            &[
+                event(
+                    SessionEventKind::UserInput,
+                    json!({"text":"keep objective"}),
+                ),
+                event(
+                    SessionEventKind::TurnStatus,
+                    json!({"status":"failed","assistant_text":""}),
+                ),
+            ],
+        );
+
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User
+                    && message.content == "keep objective"
+        )));
+    }
+
+    #[test]
+    fn abort_recovery_without_assistant_items_replays_provider_visible_summary() {
+        let replay = build_conversation_replay_from_events(
+            "session",
+            &[
+                event(SessionEventKind::UserInput, json!({"text":"recover me"})),
+                event(
+                    SessionEventKind::TurnStatus,
+                    json!({"status":"cancelled","assistant_text":""}),
+                ),
+                event(
+                    SessionEventKind::AbortRecovery,
+                    json!({
+                        "observed_reasoning_delta": true,
+                        "unsafe_tool_call_progress": true,
+                        "reasoning_preview": "safe preview",
+                        "partial_tool_call_summary": "partial provider tool-call progress observed; raw arguments omitted"
+                    }),
+                ),
+            ],
+        );
+
+        let summary = replay
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ProviderConversationItem::Message(message)
+                    if message.content.contains("Abort recovery facts") =>
+                {
+                    Some(message.content.as_str())
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(summary.contains("reasoning_delta_seen=true"));
+        assert!(summary.contains("unsafe_tool_call_progress=true"));
+        assert!(summary.contains("raw arguments omitted"));
+    }
+
+    #[test]
+    fn partial_tool_call_progress_is_summarized_not_structured_replayed() {
+        let replay = build_conversation_replay_from_events(
+            "session",
+            &[
+                event(SessionEventKind::UserInput, json!({"text":"call tool"})),
+                event(
+                    SessionEventKind::ToolCall,
+                    json!({"id":"call_1","name":"read","arguments":{"path":"file.txt"}}),
+                ),
+                event(
+                    SessionEventKind::TurnStatus,
+                    json!({"status":"failed","assistant_text":""}),
+                ),
+            ],
+        );
+
+        assert!(!replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::ResponseItem(value)
+                if value.get("type").and_then(Value::as_str) == Some("function_call")
+        )));
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::Message(message)
+                if message.content.contains("Tool calls without recovered result")
+                    && message.content.contains("read")
+        )));
+    }
+
+    #[test]
+    fn successful_turn_replay_stays_exact() {
+        let replay = build_conversation_replay_from_events(
+            "session",
+            &[
+                event(SessionEventKind::UserInput, json!({"text":"hello"})),
+                event(SessionEventKind::AssistantOutput, json!({"text":"world"})),
+            ],
+        );
+
+        assert_eq!(replay.items.len(), 2);
+        assert!(matches!(
+            &replay.items[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "hello"
+        ));
+        assert!(matches!(
+            &replay.items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::Assistant && message.content == "world"
+        ));
+    }
 }

@@ -5,7 +5,7 @@ use super::{
 use crate::{
     agent::cancellation::{AgentCancellation, AgentRunCanceled, is_run_canceled},
     context::{project_text_tokens, usage_input_tokens},
-    output::{ContextUsageSource, OutputEvent},
+    output::{ContextUsageSource, OutputEvent, redact_sensitive_text},
     providers::{
         Provider, ProviderEvent, ProviderRequest, ToolCall,
         error::incomplete_semantic_progress_timeout_error,
@@ -38,10 +38,35 @@ pub(super) struct ProviderStreamFailure {
     pub(super) partial_assistant_text: bool,
     pub(super) observed_tool_call: bool,
     pub(super) observed_function_response_item: bool,
+    pub(super) observed_reasoning_delta: bool,
+    pub(super) unsafe_tool_call_progress: bool,
+    pub(super) reasoning_preview: Option<String>,
+    pub(super) partial_tool_call_summary: Option<String>,
     pub(super) cancelled: bool,
 }
 
 impl ProviderStreamFailure {
+    pub(super) fn recovery_payload(&self) -> Option<serde_json::Value> {
+        if !self.observed_reasoning_delta && !self.unsafe_tool_call_progress {
+            return None;
+        }
+        let mut payload = json!({
+            "observed_reasoning_delta": self.observed_reasoning_delta,
+            "unsafe_tool_call_progress": self.unsafe_tool_call_progress,
+        });
+        if let Some(preview) = &self.reasoning_preview
+            && !preview.trim().is_empty()
+        {
+            payload["reasoning_preview"] = json!(sanitize_recovery_preview(preview));
+        }
+        if let Some(summary) = &self.partial_tool_call_summary
+            && !summary.trim().is_empty()
+        {
+            payload["partial_tool_call_summary"] = json!(summary);
+        }
+        Some(payload)
+    }
+
     pub(super) fn eligible_for_auto_continue(&self) -> bool {
         incomplete_semantic_progress_timeout_error(&self.error)
             && self.partial_assistant_text
@@ -59,6 +84,10 @@ impl From<anyhow::Error> for ProviderStreamFailure {
             partial_assistant_text: false,
             observed_tool_call: false,
             observed_function_response_item: false,
+            observed_reasoning_delta: false,
+            unsafe_tool_call_progress: false,
+            reasoning_preview: None,
+            partial_tool_call_summary: None,
             cancelled,
         }
     }
@@ -72,6 +101,8 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     let mut tool_calls = Vec::new();
     let mut reasoning_summaries = Vec::new();
     let mut observed_function_response_item = false;
+    let mut observed_reasoning_delta = false;
+    let mut reasoning_preview = String::new();
     let mut projection_tracker = ContextProjectionTracker::new(
         collector.provider_id,
         collector.model,
@@ -169,6 +200,8 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                     collector.output.usage = Some(usage);
                 }
                 ProviderEvent::ReasoningSummaryDelta(text) => {
+                    observed_reasoning_delta = true;
+                    push_recovery_preview(&mut reasoning_preview, &text);
                     if let Err(error) = collector.assistant_chunk_batch.flush() {
                         collector
                             .session_persistence
@@ -201,6 +234,8 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         collector.output_sink,
                     )?;
                     reasoning_summaries.push(text.clone());
+                    observed_reasoning_delta = false;
+                    reasoning_preview.clear();
                 }
                 ProviderEvent::ToolCall(call) => {
                     // Intentional ordering: flush text before tool processing; do not simplify unless equally ordered and faster.
@@ -252,11 +287,18 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                 .warn_once(collector.output_sink, &persistence_error)?;
         }
         let cancelled = is_run_canceled(&error);
+        let unsafe_tool_call_progress = unsafe_tool_call_progress_from_error(&error);
         return Err(ProviderStreamFailure {
             error,
             partial_assistant_text: !collector.output.text.trim().is_empty(),
             observed_tool_call: !tool_calls.is_empty(),
             observed_function_response_item,
+            observed_reasoning_delta,
+            unsafe_tool_call_progress,
+            reasoning_preview: (!reasoning_preview.trim().is_empty()).then_some(reasoning_preview),
+            partial_tool_call_summary: unsafe_tool_call_progress.then(|| {
+                "partial provider tool-call progress observed; raw arguments omitted".to_string()
+            }),
             cancelled,
         });
     }
@@ -266,11 +308,16 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                 .session_persistence
                 .warn_once(collector.output_sink, &persistence_error)?;
         }
+        let unsafe_tool_call_progress = false;
         return Err(ProviderStreamFailure {
             error,
             partial_assistant_text: !collector.output.text.trim().is_empty(),
             observed_tool_call: !tool_calls.is_empty(),
             observed_function_response_item,
+            observed_reasoning_delta,
+            unsafe_tool_call_progress,
+            reasoning_preview: (!reasoning_preview.trim().is_empty()).then_some(reasoning_preview),
+            partial_tool_call_summary: None,
             cancelled: true,
         });
     }
@@ -397,4 +444,30 @@ fn accumulate_total_tokens(output: &mut AgentRunOutput, usage: &crate::providers
             .unwrap_or_default()
             .saturating_add(tokens),
     );
+}
+
+fn push_recovery_preview(preview: &mut String, delta: &str) {
+    const RECOVERY_REASONING_PREVIEW_LIMIT: usize = 4_000;
+    if preview.chars().count() >= RECOVERY_REASONING_PREVIEW_LIMIT {
+        return;
+    }
+    let remaining = RECOVERY_REASONING_PREVIEW_LIMIT.saturating_sub(preview.chars().count());
+    preview.extend(delta.chars().take(remaining));
+}
+
+fn sanitize_recovery_preview(text: &str) -> String {
+    const RECOVERY_REASONING_PREVIEW_LIMIT: usize = 4_000;
+    let redacted = redact_sensitive_text(text.trim());
+    redacted
+        .chars()
+        .take(RECOVERY_REASONING_PREVIEW_LIMIT)
+        .collect()
+}
+
+fn unsafe_tool_call_progress_from_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .to_string()
+            .contains("unsafe tool-call progress observed")
+    })
 }
