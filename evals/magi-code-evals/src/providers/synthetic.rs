@@ -32,12 +32,8 @@ fn synthetic_read_result(args: &Value) -> String {
 
 fn synthetic_file_content(path: &str) -> &'static str {
     match path {
-        "README.md" => {
-            "# magi-code\n\nold heading\n\nA Rust CLI coding agent.\n"
-        }
-        "src/lib.rs" => {
-            "pub fn old_name() {}\n\npub fn run_from_env() {}\n"
-        }
+        "README.md" => "# magi-code\n\nold heading\n\nA Rust CLI coding agent.\n",
+        "src/lib.rs" => "pub fn old_name() {}\n\npub fn run_from_env() {}\n",
         "docs/notes.md" => {
             "# Notes\n\n- TODO: fix parser\n- TODO: update docs\n- TODO: add tests\n"
         }

@@ -8,8 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
-### Added
-
+- Added native eval-harness skill benches for `rust-code-quality` and `rust-dev`, including TOML case fixtures, deterministic scoring, JSON/text reports, candidate skill gates, and SkillOpt artifact bridge staging.
 - Added project-level settings scope management for `/tools`, `/skills`, and `/subagents` Mission Control modals: pressing `[Tab]` toggles between Global (`configDir/settings.json`) and Project (`<cwd>/.magi-code/settings.json`) scopes. All modal mutations (enable/disable tools, skills, subagents) write to the active scope only.
 - Added persisted `tools.disabled` and `subagents.disabled` settings fields with scoped read/write APIs.
 - Added symlink escape rejection for project `.magi-code` paths.

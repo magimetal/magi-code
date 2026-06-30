@@ -118,13 +118,14 @@ impl OpenAiCompatibleProvider {
         if let Some(api_key) = &self.config.api_key {
             request = request.header("authorization", format!("Bearer {api_key}"));
         }
-        let response = request
-            .json(body)
-            .send()
-            .map_err(|source| EvalHarnessError::ProviderHttp {
-                provider: "openai-compatible".to_owned(),
-                source,
-            })?;
+        let response =
+            request
+                .json(body)
+                .send()
+                .map_err(|source| EvalHarnessError::ProviderHttp {
+                    provider: "openai-compatible".to_owned(),
+                    source,
+                })?;
 
         let status = response.status();
         let response_text = response

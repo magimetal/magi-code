@@ -272,9 +272,7 @@ impl Agent for MagiCodeAgent {
                 .run_continuation(&self.fixture, instruction, &first.tool_calls)
             {
                 Ok(second) => Ok(merge_artifacts(first, second)),
-                Err(error) => Ok(first.with_error(format!(
-                    "continuation failed: {error}"
-                ))),
+                Err(error) => Ok(first.with_error(format!("continuation failed: {error}"))),
             }
         } else {
             Ok(first)
@@ -286,7 +284,9 @@ fn framework_base_url_from_default_settings() -> Result<String, EvalError> {
     let settings_path = env::var_os("MC_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".magi-code")))
-        .ok_or_else(|| EvalError::agent("MC_HOME or HOME is required to locate Framework settings"))?
+        .ok_or_else(|| {
+            EvalError::agent("MC_HOME or HOME is required to locate Framework settings")
+        })?
         .join("settings.json");
     framework_base_url_from_settings_path(&settings_path)
 }
@@ -318,8 +318,7 @@ fn framework_base_url_from_settings_path(path: &Path) -> Result<String, EvalErro
 }
 
 fn needs_continuation(artifacts: &RunArtifacts) -> bool {
-    !artifacts.tool_calls.is_empty()
-        && artifacts.tool_calls.iter().all(|call| call.name == "read")
+    !artifacts.tool_calls.is_empty() && artifacts.tool_calls.iter().all(|call| call.name == "read")
 }
 
 fn merge_artifacts(first: RunArtifacts, second: RunArtifacts) -> RunArtifacts {
@@ -377,8 +376,7 @@ mod tests {
     fn framework_base_url_requires_settings_value() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("settings.json");
-        fs::write(&path, r#"{"custom_providers":{"framework":{}}}"#)
-            .expect("write settings");
+        fs::write(&path, r#"{"custom_providers":{"framework":{}}}"#).expect("write settings");
 
         let error = framework_base_url_from_settings_path(&path)
             .expect_err("missing framework base url should fail");
