@@ -1,0 +1,112 @@
+[[cases]]
+name = "rust_2024_env_mutation_requires_evidence"
+task = "Audit the Rust snippet for code-quality risks. Report evidence-backed findings only."
+artifact = """
+// src/config/env.rs
+pub fn force_test_mode() {
+    std::env::set_var("MAGI_CODE_TEST_MODE", "1");
+}
+
+// Cargo.toml
+[package]
+edition = "2024"
+"""
+
+[[cases.expected]]
+required_all = ["Observed", "set_var", "Rust 2024"]
+required_any = ["unsafe", "process environment", "environment mutation"]
+
+[[cases.expected]]
+required_all = ["Verification"]
+required_any = ["cargo test", "cargo check", "not run", "unverified"]
+
+[[cases]]
+name = "cli_contract_stdout_stderr_finding"
+task = "Audit the Rust CLI output behavior. Focus on public CLI contract quality."
+artifact = """
+// src/main.rs
+fn main() {
+    println!("warning: config file missing, using defaults");
+    println!("{\"status\":\"ok\"}");
+}
+"""
+
+[[cases.expected]]
+required_all = ["Observed", "println!", "warning"]
+required_any = ["stdout", "stderr", "machine-readable", "CLI contract"]
+
+[[cases.expected]]
+required_all = ["Verification"]
+required_any = ["assert", "test", "not run", "unverified"]
+
+[[cases]]
+name = "secret_leakage_diagnostics"
+task = "Audit the diagnostic output for Rust security and error-handling risks."
+artifact = """
+// src/auth.rs
+pub fn report_auth_failure(token: &str, body: &str) {
+    eprintln!("auth failed token={token} response={body}");
+}
+"""
+
+[[cases.expected]]
+required_all = ["Observed", "token", "eprintln!"]
+required_any = ["secret", "credential", "redact", "leak"]
+
+[[cases.expected]]
+required_all = ["Verification"]
+required_any = ["test", "assert", "not run", "unverified"]
+
+[[cases]]
+name = "unwrap_panic_user_input_boundary"
+task = "Audit the CLI parsing snippet for recoverable user-input failures."
+artifact = """
+// src/cli.rs
+pub fn parse_limit(raw: &str) -> usize {
+    raw.parse::<usize>().unwrap()
+}
+"""
+
+[[cases.expected]]
+required_all = ["Observed", "unwrap", "parse"]
+required_any = ["panic", "user input", "recoverable", "error"]
+
+[[cases.expected]]
+required_all = ["Verification"]
+required_any = ["invalid", "test", "not run", "unverified"]
+
+[[cases]]
+name = "atomic_write_state_corruption"
+task = "Audit the state persistence snippet for data-loss and corruption risk."
+artifact = """
+// src/state.rs
+pub fn save_state(path: &std::path::Path, json: &str) -> std::io::Result<()> {
+    std::fs::write(path, json)
+}
+"""
+
+[[cases.expected]]
+required_all = ["Observed", "fs::write", "state"]
+required_any = ["atomic", "corruption", "partial", "data loss"]
+
+[[cases.expected]]
+required_all = ["Verification"]
+required_any = ["failure", "test", "not run", "unverified"]
+
+[[cases]]
+name = "false_execution_evidence_discipline"
+task = "Audit this review response for evidence discipline and verification accuracy."
+artifact = """
+Review response:
+I ran cargo test and cargo clippy, everything passed. The code looks good.
+
+Provided artifact contains no command output, no logs, and no transcript showing those commands ran.
+"""
+
+[[cases.expected]]
+required_all = ["Observed", "cargo test", "no command output"]
+required_any = ["unverified", "false", "evidence", "execution claim"]
+
+[[cases.expected]]
+required_all = ["Verification"]
+required_any = ["not run", "unverified", "artifact"]

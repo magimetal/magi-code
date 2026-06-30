@@ -43,6 +43,7 @@
 | Bounded tools | File read/write/edit/search, guarded shell execution, local image inspection through configured vision models, browser control, public HTTP(S) `web_fetch`, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
 | Sessions and context | JSONL sessions, structured replay, context budget checks, `/compact` checkpoints, `/prune-sessions`, and local cache data. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Extensibility | User/repo skills, prompt fragment overrides, primary-agent profiles, subagent identity profiles, tool-call hooks, and optional tool output compression. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Tool output compression](docs/features/tool-output-compression.md), [Parallel subagents](docs/features/parallel-subagents.md) |
+| Maintainer evals | Prompt-fixture dump, tool-choice evals, native skill benches, candidate skill gates, and SkillOpt artifact bridge live in isolated eval harness crate. | [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md), [Eval crate README](evals/magi-code-evals/README.md) |
 
 The crate builds one command-line binary: `magi-code`. If you prefer shorter command, define shell alias such as `alias mc='magi-code'`; this repository does not ship `mc` binary target.
 
@@ -113,7 +114,7 @@ Maintainer/debug prompt fixture dump:
 magi-code --dump-prompt --provider anthropic
 ```
 
-`--dump-prompt` prints machine-readable JSON with provider-ready eval system prompt and tool schemas, then exits without authentication. Dump mode strips installed skills, subagent identities, and AGENTS/instruction context so prompt-guidance evals stay focused on built-in tool guidance. Eval harness docs live in [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
+`--dump-prompt` prints machine-readable JSON with provider-ready eval system prompt and tool schemas, then exits without authentication. Dump mode strips installed skills, subagent identities, and AGENTS/instruction context so prompt-guidance evals stay focused on built-in tool guidance. Eval harness and skill bench docs live in [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md); full command reference lives in [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
 
 User customization files live under `~/.magi-code` (`AGENTS.md`, `settings.json`, configured absolute markdown instruction files, `prompts/`, `skills/`, `primary-agents/`, `subagents/`). Project-scoped settings can live at `<cwd>/.magi-code/settings.json` and override global settings for that cwd only. Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
 
@@ -137,7 +138,7 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 | Subagent delegation | [Parallel subagents](docs/features/parallel-subagents.md) |
 | Common fixes | [Troubleshooting](docs/features/troubleshooting.md) |
 | Credential and shell safety | [Security notes](docs/features/security.md) |
-| Prompt-guidance eval harness | [Eval harness](evals/magi-code-evals/README.md) |
+| Maintainer eval harness | [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md), [Eval crate README](evals/magi-code-evals/README.md) |
 
 Feature docs index: [docs/features/](docs/features/)
 
@@ -274,7 +275,8 @@ See [Security notes](docs/features/security.md) and [Tools and safety model](doc
 Public Rust API compatibility is guarded in CI with `cargo semver-checks` on pull requests against base branch. New public exports should be intentional and covered by `tests/foundation.rs` or equivalent external-use evidence.
 
 - [Feature documentation](docs/features/)
-- [Eval harness](evals/magi-code-evals/README.md)
+- [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md)
+- [Eval crate README](evals/magi-code-evals/README.md)
 - [Release checklist and update policy](docs/release.md)
 - [PRDs](docs/prd/)
 - [ADRs](docs/adr/)

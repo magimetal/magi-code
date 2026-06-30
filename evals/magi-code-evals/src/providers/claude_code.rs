@@ -353,9 +353,11 @@ mod tests {
         assert_eq!(body["messages"][1]["content"][0]["type"], "tool_use");
         assert_eq!(body["messages"][1]["content"][0]["name"], "read");
         assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "toolu_0");
-        assert!(body["messages"][2]["content"][0]["content"]
-            .as_str()
-            .is_some_and(|c| c.contains("README.md")));
+        assert!(
+            body["messages"][2]["content"][0]["content"]
+                .as_str()
+                .is_some_and(|c| c.contains("README.md"))
+        );
     }
 
     #[test]

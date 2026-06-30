@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eval_core::{RunArtifacts, ToolCall};
+use reqwest::StatusCode;
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
 
@@ -15,6 +16,7 @@ use crate::providers::transcript::provider_transcript;
 const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
+const CODEX_MAX_ATTEMPTS: usize = 2;
 
 #[derive(Clone, Debug)]
 pub struct OpenAiCodexConfig {
@@ -154,32 +156,7 @@ impl OpenAiCodexProvider {
         instruction: &str,
         continuation: bool,
     ) -> Result<RunArtifacts> {
-        let response = self
-            .client
-            .post(&self.config.base_url)
-            .header(
-                "authorization",
-                format!("Bearer {}", self.config.access_token),
-            )
-            .header("chatgpt-account-id", &self.config.account_id)
-            .header("originator", "pi")
-            .header("openai-beta", "responses=experimental")
-            .header("content-type", "application/json")
-            .header("accept", "text/event-stream")
-            .json(body)
-            .send()
-            .map_err(|source| EvalHarnessError::ProviderHttp {
-                provider: "openai-codex".to_owned(),
-                source,
-            })?;
-
-        let status = response.status();
-        let response_text = response
-            .text()
-            .map_err(|source| EvalHarnessError::ProviderHttp {
-                provider: "openai-codex".to_owned(),
-                source,
-            })?;
+        let (status, response_text) = self.send_request_text_with_retries(body)?;
         if !status.is_success() {
             return Err(EvalHarnessError::ProviderStatus {
                 provider: "openai-codex".to_owned(),
@@ -224,7 +201,7 @@ impl OpenAiCodexProvider {
     }
 
     fn request_body(&self, fixture: &PromptFixture, instruction: &str) -> Value {
-        json!({
+        let mut body = json!({
             "model": self.config.model,
             "store": false,
             "stream": true,
@@ -234,11 +211,10 @@ impl OpenAiCodexProvider {
                 "content": [{"type": "input_text", "text": instruction}]
             }],
             "text": {},
-            "include": [],
-            "tools": fixture.tool_schemas,
-            "tool_choice": "auto",
-            "parallel_tool_calls": false
-        })
+            "include": []
+        });
+        add_tools_if_present(&mut body, &fixture.tool_schemas);
+        body
     }
 
     fn request_body_with_history(
@@ -267,19 +243,77 @@ impl OpenAiCodexProvider {
             }));
         }
 
-        json!({
+        let mut body = json!({
             "model": self.config.model,
             "store": false,
             "stream": true,
             "instructions": fixture.system_prompt,
             "input": input,
             "text": {},
-            "include": [],
-            "tools": fixture.tool_schemas,
-            "tool_choice": "auto",
-            "parallel_tool_calls": false
+            "include": []
+        });
+        add_tools_if_present(&mut body, &fixture.tool_schemas);
+        body
+    }
+
+    fn send_request_text_with_retries(&self, body: &Value) -> Result<(StatusCode, String)> {
+        retry_codex_attempts(|| self.send_request_text_once(body)).map_err(|(attempts, error)| {
+            EvalHarnessError::ProviderHttpWithContext {
+                provider: "openai-codex".to_owned(),
+                operation: error.operation,
+                attempts,
+                source: error.source,
+            }
         })
     }
+
+    fn send_request_text_once(
+        &self,
+        body: &Value,
+    ) -> std::result::Result<(StatusCode, String), CodexHttpAttemptError> {
+        let response = self
+            .client
+            .post(&self.config.base_url)
+            .header(
+                "authorization",
+                format!("Bearer {}", self.config.access_token),
+            )
+            .header("chatgpt-account-id", &self.config.account_id)
+            .header("originator", "pi")
+            .header("openai-beta", "responses=experimental")
+            .header("content-type", "application/json")
+            .header("accept", "text/event-stream")
+            .json(body)
+            .send()
+            .map_err(|source| CodexHttpAttemptError {
+                operation: "request",
+                source,
+            })?;
+        let status = response.status();
+        let bytes = response.bytes().map_err(|source| CodexHttpAttemptError {
+            operation: "response body read",
+            source,
+        })?;
+        Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+    }
+}
+
+struct CodexHttpAttemptError {
+    operation: &'static str,
+    source: reqwest::Error,
+}
+
+fn retry_codex_attempts<T, E>(
+    mut attempt: impl FnMut() -> std::result::Result<T, E>,
+) -> std::result::Result<T, (usize, E)> {
+    let mut last_error = None;
+    for attempt_number in 1..=CODEX_MAX_ATTEMPTS {
+        match attempt() {
+            Ok(response) => return Ok(response),
+            Err(error) => last_error = Some((attempt_number, error)),
+        }
+    }
+    Err(last_error.expect("at least one Codex request attempt runs"))
 }
 
 #[derive(Debug, Default)]
@@ -305,6 +339,17 @@ pub fn parse_openai_codex_sse(text: &str) -> Result<RunArtifacts> {
         artifacts = artifacts.with_tokens(tokens);
     }
     Ok(artifacts)
+}
+
+fn add_tools_if_present(body: &mut Value, tool_schemas: &Value) {
+    let Some(tools) = tool_schemas.as_array().filter(|tools| !tools.is_empty()) else {
+        return;
+    };
+    if let Some(object) = body.as_object_mut() {
+        object.insert("tools".to_owned(), Value::Array(tools.clone()));
+        object.insert("tool_choice".to_owned(), json!("auto"));
+        object.insert("parallel_tool_calls".to_owned(), json!(false));
+    }
 }
 
 fn parse_stream(text: &str) -> Result<ParsedCodexStream> {
@@ -586,6 +631,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn codex_request_body_omits_empty_tool_fields() {
+        let provider =
+            OpenAiCodexProvider::new(OpenAiCodexConfig::new("gpt-test", "token", "account"));
+        let fixture = PromptFixture {
+            system_prompt: "system".to_owned(),
+            tool_schemas: json!([]),
+        };
+
+        let body = provider.request_body(&fixture, "hello");
+
+        assert!(body.get("tools").is_none());
+        assert!(body.get("tool_choice").is_none());
+        assert!(body.get("parallel_tool_calls").is_none());
+    }
+
+    #[test]
+    fn codex_request_body_keeps_non_empty_tool_fields() {
+        let provider =
+            OpenAiCodexProvider::new(OpenAiCodexConfig::new("gpt-test", "token", "account"));
+        let fixture = PromptFixture {
+            system_prompt: "system".to_owned(),
+            tool_schemas: json!([{"name":"read","parameters":{"type":"object"}}]),
+        };
+
+        let body = provider.request_body(&fixture, "hello");
+
+        assert_eq!(body["tools"][0]["name"], "read");
+        assert_eq!(body["tool_choice"], "auto");
+        assert_eq!(body["parallel_tool_calls"], false);
+    }
+
+    #[test]
+    fn codex_response_text_uses_lossy_utf8_for_invalid_bytes() {
+        let text = String::from_utf8_lossy(&[b'o', b'k', 0xff]).into_owned();
+
+        assert_eq!(text, "ok�");
+    }
+
+    #[test]
     fn codex_sse_parser_extracts_output_item_done_tool_call() {
         let artifacts = parse_openai_codex_sse(concat!(
             "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Using read.\"}\n\n",
@@ -635,10 +719,37 @@ mod tests {
             .iter()
             .map(|call| call.name.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(
-            names,
-            vec!["bash", "write", "edit", "browser", "subagents"]
-        );
+        assert_eq!(names, vec!["bash", "write", "edit", "browser", "subagents"]);
+    }
+
+    #[test]
+    fn codex_retry_succeeds_after_transient_attempt_error() {
+        let mut attempts = 0;
+
+        let result = retry_codex_attempts(|| {
+            attempts += 1;
+            if attempts == 1 {
+                Err("transient")
+            } else {
+                Ok("response")
+            }
+        });
+
+        assert_eq!(result, Ok("response"));
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn codex_retry_reports_final_attempt_count_after_exhaustion() {
+        let mut attempts = 0;
+
+        let result = retry_codex_attempts(|| {
+            attempts += 1;
+            Err::<(), _>(attempts)
+        });
+
+        assert_eq!(result, Err((CODEX_MAX_ATTEMPTS, CODEX_MAX_ATTEMPTS)));
+        assert_eq!(attempts, CODEX_MAX_ATTEMPTS);
     }
 
     #[test]
@@ -656,14 +767,19 @@ mod tests {
             &[ToolCall::new("read", json!({"paths": ["README.md"]}))],
         );
 
+        assert!(body.get("tools").is_none());
+        assert!(body.get("tool_choice").is_none());
+        assert!(body.get("parallel_tool_calls").is_none());
         assert_eq!(body["input"][1]["type"], "function_call");
         assert_eq!(body["input"][1]["name"], "read");
         assert_eq!(body["input"][1]["arguments"], "{\"paths\":[\"README.md\"]}");
         assert_eq!(body["input"][2]["type"], "function_call_output");
         assert_eq!(body["input"][2]["call_id"], "call_0");
-        assert!(body["input"][2]["output"]
-            .as_str()
-            .is_some_and(|c| c.contains("README.md")));
+        assert!(
+            body["input"][2]["output"]
+                .as_str()
+                .is_some_and(|c| c.contains("README.md"))
+        );
     }
 
     #[test]

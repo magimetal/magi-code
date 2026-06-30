@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added native eval-harness skill benches for `rust-code-quality` and `rust-dev`, including TOML case fixtures, deterministic scoring, JSON/text reports, candidate skill gates, and SkillOpt artifact bridge staging.
+
 ### Fixed
 
 - Fixed `find` tool ignoring `tools.find.absolute_paths` setting: two unconditional cwd jails always rejected outside-cwd absolute paths regardless of the setting. Absolute outside-cwd paths now work when `tools.find.absolute_paths=true` (default), and are rejected with a setting-referencing error when `false`. Outside-cwd search output uses full canonical absolute paths.

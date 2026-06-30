@@ -41,6 +41,15 @@ pub enum EvalHarnessError {
         source: reqwest::Error,
     },
 
+    #[error("provider `{provider}` HTTP {operation} failed after {attempts} attempt(s): {source}")]
+    ProviderHttpWithContext {
+        provider: String,
+        operation: &'static str,
+        attempts: usize,
+        #[source]
+        source: reqwest::Error,
+    },
+
     #[error("provider `{provider}` returned HTTP {status}: {body}")]
     ProviderStatus {
         provider: String,

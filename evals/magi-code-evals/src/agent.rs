@@ -248,9 +248,7 @@ impl Agent for MagiCodeAgent {
                 .run_continuation(&self.fixture, instruction, &first.tool_calls)
             {
                 Ok(second) => Ok(merge_artifacts(first, second)),
-                Err(error) => Ok(first.with_error(format!(
-                    "continuation failed: {error}"
-                ))),
+                Err(error) => Ok(first.with_error(format!("continuation failed: {error}"))),
             }
         } else {
             Ok(first)
@@ -259,8 +257,7 @@ impl Agent for MagiCodeAgent {
 }
 
 fn needs_continuation(artifacts: &RunArtifacts) -> bool {
-    !artifacts.tool_calls.is_empty()
-        && artifacts.tool_calls.iter().all(|call| call.name == "read")
+    !artifacts.tool_calls.is_empty() && artifacts.tool_calls.iter().all(|call| call.name == "read")
 }
 
 fn merge_artifacts(first: RunArtifacts, second: RunArtifacts) -> RunArtifacts {

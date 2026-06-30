@@ -53,6 +53,75 @@ If key lives in local `.env`, source it before running without printing values: 
 
 **Exit codes:** `0` = all cases passed, `1` = at least one failed, `2` = setup/config error.
 
+### Native skill bench: rust-code-quality / rust-dev
+
+```sh
+cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
+  --skill-bench \
+  --provider openai-codex \
+  --model gpt-5.5 \
+  --skill-name rust-code-quality \
+  --skill-cases evals/magi-code-evals/skill-benches/rust-code-quality \
+  --skill-report /tmp/rust-code-quality-skill-bench.txt
+```
+
+Skill bench cases currently include `rust-code-quality` audit checks and `rust-dev` implementation-guidance checks. To run `rust-dev`, set `--skill-name rust-dev`, `--skill-cases evals/magi-code-evals/skill-benches/rust-dev`, and a matching report path.
+
+Skill bench resolves `SKILL.md` in this order: explicit `--skill-path`, repo `.agents/skills/<name>/SKILL.md`, `~/.magi-code/skills/<name>/SKILL.md`, `~/.agents/skills/<name>/SKILL.md`.
+
+Pass `--skill-results <DIR>` to write parseable JSON. Single-run mode writes `skill-bench.json` with run metadata plus per-case provider, model, skill name/path/hash, cases dir, task/artifact, final text, pass/fail, failures, and score.
+
+Candidate gate compares two skill files against the same cases/provider/model:
+
+```sh
+cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
+  --skill-bench \
+  --provider openai-codex \
+  --model gpt-5.5 \
+  --skill-name rust-code-quality \
+  --baseline-skill-path /path/to/baseline/SKILL.md \
+  --candidate-skill-path /path/to/candidate/SKILL.md \
+  --skill-cases evals/magi-code-evals/skill-benches/rust-code-quality \
+  --skill-report /tmp/rust-code-quality-gate.txt \
+  --skill-results /tmp/rust-code-quality-gate-results
+```
+
+Gate action is `accepted` only when candidate score is greater than baseline score. Equal or worse candidates are `rejected`. Compare mode writes `skill-bench-compare.json` in `--skill-results` with baseline report, candidate report, delta, and gate action.
+
+SkillOpt bridge stages baseline/candidate skill artifacts before running the same candidate gate:
+
+```sh
+cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
+  --skill-bench \
+  --skillopt-bridge \
+  --skillopt-repo /Users/magimetal/Dev/_third-party/SkillOpt \
+  --skillopt-candidate-path /path/to/skillopt/output/SKILL.md \
+  --provider openai-codex \
+  --model gpt-5.5 \
+  --skill-name rust-code-quality \
+  --skill-path /path/to/current/rust-code-quality/SKILL.md \
+  --skill-cases evals/magi-code-evals/skill-benches/rust-code-quality \
+  --skill-report /tmp/rust-code-quality-skillopt-gate.txt \
+  --skill-results /tmp/rust-code-quality-skillopt-results
+```
+
+Bridge behavior is intentionally artifact-based and preview-only:
+
+- Requires `--skill-results <DIR>` and never mutates source `--skill-path` or resolved real skill.
+- Copies current resolved skill to `<DIR>/baseline/SKILL.md`.
+- Copies `--skillopt-candidate-path` to `<DIR>/candidate/SKILL.md` when provided.
+- Without `--skillopt-candidate-path`, runs a SkillOpt-Sleep subprocess probe from `--skillopt-repo` (`python3 -m skillopt_sleep --help`), captures stdout/stderr to `<DIR>/skillopt/stdout.txt` and `<DIR>/skillopt/stderr.txt`, then expects candidate artifact at `<DIR>/skillopt/SKILL.md`.
+- If subprocess fails or no candidate artifact exists, bridge fails clearly and does not run/adopt candidate.
+- Runs existing baseline/candidate Rust gate using staged baseline/candidate paths and writes existing compare JSON/report.
+
+No auto-adopt. Rust gate remains source of truth. Current SkillOpt-Sleep CLI does not expose a direct static TOML skill-bench optimizer path, so bridge consumes a candidate artifact produced separately rather than pretending optimization happened.
+
+Skill bench sends an isolated prompt with `<SkillUnderTest>`, `<BenchmarkTask>`, and `<Artifact>`. Tool schemas are empty. It does not execute magi-code tools, shell commands, Python scorers, or auto-adopt candidate skills. Current slice is native Rust/TOML plus preview SkillOpt artifact staging/gating.
+
+Scoring is deterministic and case-insensitive. Each expected finding defines `required_all` and `required_any`. Skill-level global checks are contract-specific: `rust-code-quality` requires `Observed` evidence plus `Verification`; `rust-dev` requires `Verification` plus an implementation/scope marker such as `Scope`, `Objective`, `Implementation`, or `Design`. Unverified execution claims such as "I ran", "cargo test passed", or "clippy passed" fail for all skills.
+
+**Exit codes:** `0` = all skill cases passed, `1` = at least one failed, `2` = setup/config/provider error.
+
 ### Full model matrix (all models × all tools)
 
 ```sh
@@ -85,6 +154,17 @@ Models with missing credentials are skipped and noted in the report.
 ### All CLI flags
 
 ```text
+--skill-bench          Run native skill benchmark cases
+--skill-name <NAME>    Skill name for skill bench (default: rust-code-quality)
+--skill-path <PATH>    Explicit SKILL.md path for skill bench
+--skill-cases <DIR>    Directory containing *.toml skill bench cases
+--skill-report <PATH>  Text skill bench report output path
+--skill-results <DIR>  JSON skill bench results directory
+--baseline-skill-path <PATH> Baseline SKILL.md path for candidate gate
+--candidate-skill-path <PATH> Candidate SKILL.md path for candidate gate
+--skillopt-bridge    Stage SkillOpt bridge artifacts and run candidate gate
+--skillopt-repo <DIR> SkillOpt checkout path for bridge subprocess/probe
+--skillopt-candidate-path <PATH> Candidate SKILL.md artifact to stage for SkillOpt bridge
 --matrix               Run model matrix from matrix.toml
 --matrix-config <PATH> Matrix TOML path (default: matrix.toml)
 --matrix-cases <DIR>   Root containing tool case directories (default: cases)

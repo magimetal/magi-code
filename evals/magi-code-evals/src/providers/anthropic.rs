@@ -400,9 +400,11 @@ mod tests {
         assert_eq!(body["messages"][2]["role"], "user");
         assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
         assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "toolu_0");
-        assert!(body["messages"][2]["content"][0]["content"]
-            .as_str()
-            .is_some_and(|c| c.contains("README.md")));
+        assert!(
+            body["messages"][2]["content"][0]["content"]
+                .as_str()
+                .is_some_and(|c| c.contains("README.md"))
+        );
     }
 
     #[test]
@@ -446,9 +448,6 @@ mod tests {
             .iter()
             .map(|call| call.name.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(
-            names,
-            vec!["bash", "write", "edit", "browser", "subagents"]
-        );
+        assert_eq!(names, vec!["bash", "write", "edit", "browser", "subagents"]);
     }
 }
