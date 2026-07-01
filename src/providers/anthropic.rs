@@ -15,7 +15,10 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, collections::HashSet, fmt};
+use std::{
+    collections::{BTreeMap, HashSet, VecDeque},
+    fmt,
+};
 
 pub(crate) const ANTHROPIC_MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 pub(crate) const ANTHROPIC_MODELS_URL: &str = "https://api.anthropic.com/v1/models";
@@ -23,6 +26,7 @@ pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 pub(crate) const DEFAULT_MAX_TOKENS: u64 = 4096;
 const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
+const ANTHROPIC_STREAM_RECENT_EVENT_LIMIT: usize = 5;
 
 #[derive(Clone)]
 pub struct AnthropicProvider<T> {
@@ -365,6 +369,7 @@ pub(crate) fn parse_anthropic_model_catalog_response(
 #[derive(Default)]
 pub(crate) struct AnthropicStreamParser {
     event_buffer: String,
+    recent_event_types: VecDeque<String>,
     pending_tools: BTreeMap<u64, PendingAnthropicTool>,
     usage: Usage,
     saw_terminal_completion: bool,
@@ -443,6 +448,12 @@ impl AnthropicStreamParser {
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        if !event_type.is_empty() {
+            self.recent_event_types.push_back(event_type.to_string());
+            while self.recent_event_types.len() > ANTHROPIC_STREAM_RECENT_EVENT_LIMIT {
+                self.recent_event_types.pop_front();
+            }
+        }
         if event_type == "ping" {
             return Ok(Default::default());
         }
@@ -608,8 +619,27 @@ impl AnthropicStreamParser {
             .map(u64::to_string)
             .collect::<Vec<_>>()
             .join(", ");
+        let recent_events = self
+            .recent_event_types
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let pending_tools = self
+            .pending_tools
+            .iter()
+            .map(|(index, tool)| {
+                format!(
+                    "index {index} id {} name {} argument_bytes {}",
+                    tool.id,
+                    tool.name,
+                    tool.arguments_text.len()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
         anyhow::bail!(
-            "anthropic provider stream {context} with incomplete tool_use content block index(es): {indexes}"
+            "anthropic provider stream {context} with incomplete tool_use content block index(es): {indexes}; recent events: {recent_events}; pending tools: {pending_tools}"
         );
     }
 }
@@ -1065,6 +1095,38 @@ mod tests {
             .to_string();
         assert!(error.contains("incomplete tool_use"));
         assert!(error.contains("1"));
+    }
+
+    #[test]
+    fn anthropic_stream_parser_errors_on_pending_tool_with_partial_input_at_message_stop() {
+        let mut parser = AnthropicStreamParser::default();
+        let start = parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n").unwrap();
+        let delta = parser.push_chunk_outcome("data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"/tmp\"}}\n\n").unwrap();
+
+        assert!(start.unsafe_recovery_progress);
+        assert!(delta.unsafe_recovery_progress);
+        assert!(start.events.iter().chain(&delta.events).all(|event| {
+            !matches!(
+                event,
+                ProviderEvent::ToolCall(_) | ProviderEvent::ResponseItem(_)
+            )
+        }));
+
+        let error = parser
+            .push_chunk_outcome("data: {\"type\":\"message_stop\"}\n\n")
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("incomplete tool_use"), "{error}");
+        assert!(error.contains("index 1"), "{error}");
+        assert!(error.contains("recent events"), "{error}");
+        assert!(error.contains("content_block_delta"), "{error}");
+        assert!(error.contains("message_stop"), "{error}");
+        assert!(error.contains("call_1"), "{error}");
+        assert!(error.contains("read"), "{error}");
+        assert!(error.contains("argument_bytes 13"), "{error}");
+        assert!(!error.contains("/tmp"), "{error}");
+        assert!(!error.contains(r#"{"path":"/tmp"#), "{error}");
     }
 
     #[test]
