@@ -6,12 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.48.1] - 2026-07-01
+
 ### Added
 
 - Added `include_directories` to the `list_files` tool so callers can include direct child directories alongside files while preserving sorted output and separate file/directory metadata counts.
 
 ### Fixed
 
+- Fixed `/model claude-code/<alias>` selection requiring local Claude Code credentials even though Claude Code models are backed by a static catalog. Static Claude Code model selection now avoids credential readiness checks and persists the selected alias in isolated settings.
 - Fixed MCP stdio transport shutdown deadlock: stdout reader thread join is now bounded (500ms) with detach fallback instead of blocking forever when an escaped descendant keeps the pipe open.
 - Fixed MCP stdio transport not terminating the child process after a fatal reader error (malformed JSON-RPC or unreadable stdout). Reader fatal errors now trigger child/process-group cleanup via a shared cleanup handle.
 - Fixed MCP HTTP transport shutdown deadlock: SSE notification reader thread join is now bounded (500ms) with detach fallback. Best-effort session DELETE moved after the bounded reader shutdown.

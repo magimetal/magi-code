@@ -897,57 +897,59 @@ pub fn switch_model(
 ) -> anyhow::Result<(String, String, Option<String>)> {
     let model_id = ModelId::parse(model_id)?;
     let settings = read_settings(paths)?;
-    let auth = crate::config::read_auth(paths)?;
-    let target_credential = crate::config::resolve_provider_credential(
-        model_id.provider(),
-        &auth,
-        None,
-        &settings.custom_providers,
-    )?;
-    if let Some(custom) = settings.custom_providers.get(model_id.provider())
-        && target_credential.is_none()
-    {
-        let Some(env_var) = &custom.api_key_env_var else {
-            anyhow::bail!(
-                "custom provider '{}' is configured for no-auth but is not ready",
-                model_id.provider()
-            );
-        };
-        anyhow::bail!(
-            "custom provider '{}' is configured but not ready; set {env_var} before selecting models",
-            model_id.provider()
-        );
-    }
-    let target_auth_state = AuthState::for_provider_with_custom(
-        model_id.provider(),
-        target_credential.as_ref(),
-        &settings.custom_providers,
-    );
     let catalog = if model_id.provider() == providers::CLAUDE_CODE_PROVIDER {
         CatalogLoadResult {
             entries: claude_code_static_catalog(),
             source: CatalogSource::FreshCache,
         }
-    } else if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
-        load_openai_codex_catalog(paths, &target_auth_state, CachePreference::AllowStale)
-            .map_err(|e| anyhow::anyhow!(e))?
-    } else if model_id.provider() == providers::ANTHROPIC_PROVIDER {
-        load_anthropic_catalog(paths, &target_auth_state, CachePreference::AllowStale)
-            .map_err(|e| anyhow::anyhow!(e))?
-    } else if let Some(custom) = settings.custom_providers.get(model_id.provider()) {
-        load_custom_provider_catalog(
-            paths,
-            model_id.provider(),
-            custom,
-            target_credential.as_ref(),
-            CachePreference::AllowStale,
-        )
-        .map_err(|e| anyhow::anyhow!(e))?
     } else {
-        anyhow::bail!(
-            "unsupported provider '{}'; configure it with /login custom-provider before selecting models",
-            model_id.provider()
+        let auth = crate::config::read_auth(paths)?;
+        let target_credential = crate::config::resolve_provider_credential(
+            model_id.provider(),
+            &auth,
+            None,
+            &settings.custom_providers,
+        )?;
+        if let Some(custom) = settings.custom_providers.get(model_id.provider())
+            && target_credential.is_none()
+        {
+            let Some(env_var) = &custom.api_key_env_var else {
+                anyhow::bail!(
+                    "custom provider '{}' is configured for no-auth but is not ready",
+                    model_id.provider()
+                );
+            };
+            anyhow::bail!(
+                "custom provider '{}' is configured but not ready; set {env_var} before selecting models",
+                model_id.provider()
+            );
+        }
+        let target_auth_state = AuthState::for_provider_with_custom(
+            model_id.provider(),
+            target_credential.as_ref(),
+            &settings.custom_providers,
         );
+        if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
+            load_openai_codex_catalog(paths, &target_auth_state, CachePreference::AllowStale)
+                .map_err(|e| anyhow::anyhow!(e))?
+        } else if model_id.provider() == providers::ANTHROPIC_PROVIDER {
+            load_anthropic_catalog(paths, &target_auth_state, CachePreference::AllowStale)
+                .map_err(|e| anyhow::anyhow!(e))?
+        } else if let Some(custom) = settings.custom_providers.get(model_id.provider()) {
+            load_custom_provider_catalog(
+                paths,
+                model_id.provider(),
+                custom,
+                target_credential.as_ref(),
+                CachePreference::AllowStale,
+            )
+            .map_err(|e| anyhow::anyhow!(e))?
+        } else {
+            anyhow::bail!(
+                "unsupported provider '{}'; configure it with /login custom-provider before selecting models",
+                model_id.provider()
+            );
+        }
     };
     if !catalog
         .entries

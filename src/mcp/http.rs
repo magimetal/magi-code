@@ -1267,9 +1267,6 @@ mod tests {
         let server = MockServer::start(Mode::HangingGetSse);
         let mut client = McpClient::connect(&server.config()).unwrap();
         client.initialize().unwrap();
-        client
-            .send_notification("notifications/initialized", None)
-            .unwrap();
         thread::sleep(Duration::from_millis(50));
 
         let started = std::time::Instant::now();

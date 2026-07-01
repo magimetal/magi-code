@@ -44,6 +44,31 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.48.1`
+
+`v0.48.1` is a requested patch release with `list_files` directory inclusion support, reliability fixes across MCP/process/login/persistence/file-lock paths, Mission Control activity visibility for main-thread assistant messages, focused module splits, and `magi-code dna` extraction into the standalone `codebase-dna` crate.
+
+Before tagging `v0.48.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.48.1"` and README badges or version references match.
+2. Confirm the `v0.48.1` changelog calls out:
+   - `list_files.include_directories` support with sorted output and file/directory metadata counts.
+   - Static `/model claude-code/<alias>` selection no longer requires local Claude Code credentials before persisting the selected alias.
+   - MCP stdio and HTTP shutdown deadlock fixes with bounded reader joins and cleanup fallback.
+   - Interactive login timeout/cancellation polling and bounded worker cleanup.
+   - Atomic-write durability/error propagation, stale lock recovery, panic temp-file cleanup, token deletion parent-dir sync, and cross-process file locks for `write_file`/`edit`.
+   - MCP OAuth token refresh compare-and-swap pattern that releases locks during network I/O.
+   - Mission Control activity tree visibility for main-thread assistant messages.
+   - Six oversized modules split into focused submodules without behavior changes.
+   - `magi-code dna` removed from this crate and extracted into standalone `codebase-dna`.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.48.1`.
+5. Commit with subject `release: v0.48.1`.
+6. Create and push the immutable annotated tag `v0.48.1`.
+7. Publish a GitHub Release for `v0.48.1` using the changelog notes.
+
+Do not tag `v0.48.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.48.0`
 
 `v0.48.0` is a minor release adding Mission Control steering injection after any completed agent action (not just tool boundaries), a `cd` command policy that respects `tools.bash.absolute_paths`, and session history loss fixes for aborted turns.
