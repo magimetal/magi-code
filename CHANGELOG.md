@@ -20,6 +20,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed tool `write_file` and `edit` operations lacking cross-process file locking. Both now acquire `CrossProcessFileLock` around the read-modify-write cycle, preventing silent lost-update races between concurrent `magi-code` processes.
 - Fixed pipe reader threads being leaked when an escaped descendant holds the pipe fd open. `spawn_bounded_pipe_reader` now returns a `PipeReaderHandle` retaining the `JoinHandle`; callers join with a bounded grace period and warn via `CleanupOutcome` when the reader thread does not exit.
 - Fixed `AgentSteering` queue operations panicking on mutex poison. All lock sites now use `into_inner()` recovery, mirroring the TUI worker poison pattern.
+- Fixed Mission Control TUI activity tree not showing main-thread assistant messages. `TuiOutputSink` now bridges `OutputEvent::AssistantDelta`/`AssistantComplete` to `ActivityEvent::Started`/`Delta`/`Finished`, mirroring the subagent activity sink pattern. Each assistant text segment between tool calls gets its own root-level activity node.
 - Documented non-Unix process cleanup limitation: `terminate_direct_child` only kills the direct child, not descendants. Unix-only platform support documented with upgrade path (Windows Job Objects) for future cross-platform target.
 
 ### Changed
