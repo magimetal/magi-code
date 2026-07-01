@@ -1,0 +1,559 @@
+use super::event::{SessionEvent, SessionEventKind};
+use super::manager::Session;
+use super::metadata::{
+    metadata_path_for_session, read_session_metadata_for_append, report_session_diagnostic,
+    update_session_metadata_after_append,
+};
+use super::read::validate_session_id;
+use crate::{
+    output::{is_credential_like_key, redact_sensitive_text},
+    persistence::CrossProcessFileLock,
+};
+use anyhow::Context;
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, Weak},
+};
+
+pub const SESSION_TITLE_EVENT: &str = SessionEventKind::SessionTitle.as_str();
+
+/// Append a session event for paths where persistence is part of user-visible behavior.
+///
+/// Use this for CLI-managed user input, diagnostics, explicit session creation/resume flows,
+/// and other user-visible append paths where failures should be returned to the caller.
+pub fn record_session_event(
+    session: Option<&Session>,
+    cwd: &Path,
+    event_type: impl AsRef<str>,
+    payload: Value,
+) -> anyhow::Result<()> {
+    if let Some(session) = session {
+        session.append_owned(SessionEvent::new(
+            event_type.as_ref(),
+            session.id().to_string(),
+            cwd.to_path_buf(),
+            payload,
+        ))?;
+    }
+    Ok(())
+}
+
+/// Best-effort session event recording for runtime telemetry.
+///
+/// Use this for provider streaming chunks, tool call/result telemetry, automatic context cache
+/// events, and other agent-internal events that must not abort an in-flight provider/tool run.
+///
+/// Returns append failures so callers can surface one bounded warning while continuing execution.
+pub fn try_record_session_event(
+    session: Option<&Session>,
+    cwd: &Path,
+    event_type: impl AsRef<str>,
+    payload: Value,
+) -> anyhow::Result<()> {
+    record_session_event(session, cwd, event_type, payload)
+}
+
+pub fn sanitize_session_title(raw: &str) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .trim_matches(|ch| matches!(ch, '"' | '\'' | '“' | '”' | '‘' | '’'));
+    let collapsed = trimmed
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '"' | '\'' | '“' | '”' | '‘' | '’') {
+                return ' ';
+            }
+            if ch.is_control() || ch.is_whitespace() {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect::<String>();
+    let collapsed = collapsed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = collapsed
+        .trim()
+        .trim_matches(|ch| matches!(ch, '"' | '\'' | '“' | '”' | '‘' | '’'))
+        .trim();
+    if title.is_empty() {
+        return None;
+    }
+    Some(
+        title
+            .chars()
+            .take(crate::sessions::titles::SESSION_TITLE_MAX_CHARS)
+            .collect(),
+    )
+}
+
+pub fn record_session_title(
+    session: &Session,
+    cwd: &Path,
+    title: &str,
+    provider: &str,
+    model: &str,
+) -> anyhow::Result<()> {
+    let Some(title) = sanitize_session_title(title) else {
+        anyhow::bail!("session title is empty after sanitization");
+    };
+    session.append(&SessionEvent::new_kind(
+        SessionEventKind::SessionTitle,
+        session.id().to_string(),
+        cwd.to_path_buf(),
+        serde_json::json!({"title": title, "provider": provider, "model": model}),
+    ))
+}
+
+pub(crate) const COMPACTION_SCHEMA_VERSION: u64 = 1;
+
+pub(crate) fn sanitize_compaction_summary(raw: &str) -> Option<String> {
+    let cleaned = raw
+        .trim()
+        .chars()
+        .map(|ch| {
+            if ch.is_control() && !matches!(ch, '\n' | '\t') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect::<String>();
+    let redacted = redact_sensitive_text(cleaned.trim());
+    if redacted.trim().is_empty() {
+        None
+    } else {
+        Some(redacted.trim().to_string())
+    }
+}
+
+pub(crate) fn record_session_compaction(
+    session: &Session,
+    cwd: &Path,
+    summary: &str,
+    provider: &str,
+    model: &str,
+    cutoff_event_count: usize,
+) -> anyhow::Result<()> {
+    let Some(summary) = sanitize_compaction_summary(summary) else {
+        anyhow::bail!("compaction summary is empty after sanitization");
+    };
+    let provider = provider.trim();
+    let model = model.trim();
+    if provider.is_empty() || model.is_empty() {
+        anyhow::bail!("compaction provider and model must be non-empty");
+    }
+    session.append(&SessionEvent::new_kind(
+        SessionEventKind::Compaction,
+        session.id().to_string(),
+        cwd.to_path_buf(),
+        serde_json::json!({
+            "schema_version": COMPACTION_SCHEMA_VERSION,
+            "summary": summary,
+            "provider": provider,
+            "model": model,
+            "cutoff_event_count": cutoff_event_count,
+        }),
+    ))
+}
+fn redact_json_value(value: Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(redact_sensitive_text(&text)),
+        Value::Array(items) => Value::Array(items.into_iter().map(redact_json_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, value)| {
+                    let redacted = if is_credential_like_key(&key) {
+                        match value {
+                            Value::String(_) => Value::String("<redacted>".to_string()),
+                            other => redact_json_value(other),
+                        }
+                    } else {
+                        redact_json_value(value)
+                    };
+                    (key, redacted)
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+trait DurableSessionWriter {
+    fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()>;
+    fn flush_durable(&mut self) -> std::io::Result<()>;
+    fn sync_data_durable(&mut self) -> std::io::Result<()>;
+}
+
+impl DurableSessionWriter for fs::File {
+    fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.write_all(bytes)
+    }
+
+    fn flush_durable(&mut self) -> std::io::Result<()> {
+        self.flush()
+    }
+
+    fn sync_data_durable(&mut self) -> std::io::Result<()> {
+        self.sync_data()
+    }
+}
+
+fn append_event_line_durably(
+    writer: &mut dyn DurableSessionWriter,
+    event: &SessionEvent,
+) -> anyhow::Result<()> {
+    let mut line = serde_json::to_vec(event).context("failed to serialize session event")?;
+    line.push(b'\n');
+    writer
+        .write_all_durable(&line)
+        .context("failed to write session JSONL event")?;
+    writer
+        .flush_durable()
+        .context("failed to flush session JSONL event")?;
+    writer
+        .sync_data_durable()
+        .context("failed to sync session JSONL event")?;
+    Ok(())
+}
+
+fn sync_session_parent_dir(parent: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(parent)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = parent;
+    }
+    Ok(())
+}
+
+static SESSION_APPEND_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+
+fn session_append_lock(path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
+    let key = normalize_session_append_lock_path(path);
+    let registry = SESSION_APPEND_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut locks = registry
+        .lock()
+        .map_err(|_| anyhow::anyhow!("session append lock registry was poisoned"))?;
+    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+        return Ok(lock);
+    }
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(key, Arc::downgrade(&lock));
+    Ok(lock)
+}
+
+fn normalize_session_append_lock_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
+        && let Ok(parent) = parent.canonicalize()
+    {
+        return parent.join(file_name);
+    }
+    path.to_path_buf()
+}
+
+impl Session {
+    pub fn append(&self, event: &SessionEvent) -> anyhow::Result<()> {
+        self.append_owned(event.clone())
+    }
+
+    fn append_owned(&self, mut event: SessionEvent) -> anyhow::Result<()> {
+        validate_session_id(self.id.clone())?;
+        validate_session_id(event.session_id.clone())?;
+        if event.session_id != self.id {
+            anyhow::bail!(
+                "event session id {} does not match session {}",
+                event.session_id,
+                self.id
+            );
+        }
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let append_lock = session_append_lock(&self.path)?;
+        let _append_guard = append_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
+        let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
+        let previous_metadata = read_session_metadata_for_append(self).ok().flatten();
+        let is_new_session_file = !self.path.exists();
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .with_context(|| format!("failed to open session JSONL at {}", self.path.display()))?;
+        event.payload = redact_json_value(event.payload);
+        append_event_line_durably(&mut file, &event).with_context(|| {
+            format!("failed to append session JSONL at {}", self.path.display())
+        })?;
+        if is_new_session_file && let Some(parent) = self.path.parent() {
+            sync_session_parent_dir(parent).with_context(|| {
+                format!(
+                    "failed to sync session JSONL parent directory at {}",
+                    parent.display()
+                )
+            })?;
+        }
+        if let Err(error) = update_session_metadata_after_append(self, previous_metadata, &event) {
+            report_session_diagnostic(
+                "metadata sidecar update",
+                &metadata_path_for_session(self),
+                &error,
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::manager::SessionManager;
+    use super::*;
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    #[test]
+    fn session_jsonl_append_and_read_round_trip() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let event = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"hello"}),
+        );
+        session.append(&event).unwrap();
+
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "user_input");
+        assert_eq!(events[0].payload["text"], "hello");
+    }
+
+    #[test]
+    fn session_append_lock_is_shared_per_jsonl_path() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("session.jsonl");
+
+        let first = session_append_lock(&path).unwrap();
+        let second = session_append_lock(&path).unwrap();
+        let other = session_append_lock(&temp.path().join("other.jsonl")).unwrap();
+
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(!Arc::ptr_eq(&first, &other));
+    }
+
+    #[test]
+    fn concurrent_session_appends_remain_parseable_jsonl() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let mut handles = Vec::new();
+        for index in 0..24 {
+            let session = session.clone();
+            let cwd = temp.path().to_path_buf();
+            handles.push(std::thread::spawn(move || {
+                let event = SessionEvent::new(
+                    "diagnostic",
+                    session.id().to_string(),
+                    cwd,
+                    json!({"index": index}),
+                );
+                session.append(&event).unwrap();
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let tolerant = session.read_events_tolerant().unwrap();
+        assert!(
+            tolerant.diagnostics.is_empty(),
+            "{:?}",
+            tolerant.diagnostics
+        );
+        assert_eq!(tolerant.events.len(), 24);
+    }
+
+    #[test]
+    fn session_append_rejects_mismatched_or_unsafe_event_ids() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let mismatched = SessionEvent::new(
+            "user_input",
+            "other".to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"hello"}),
+        );
+        assert!(session.append(&mismatched).is_err());
+
+        let unsafe_event = SessionEvent::new(
+            "user_input",
+            "../escape".to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"hello"}),
+        );
+        assert!(session.append(&unsafe_event).is_err());
+    }
+
+    #[test]
+    fn record_session_event_propagates_append_failure() {
+        let temp = TempDir::new().unwrap();
+        let invalid_session =
+            Session::unchecked_for_test("../unsafe".to_string(), temp.path().join("unsafe.jsonl"));
+
+        let error = record_session_event(
+            Some(&invalid_session),
+            temp.path(),
+            "diagnostic",
+            json!({"message":"persist me"}),
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("must not contain '..'"));
+        assert!(!invalid_session.path().exists());
+    }
+
+    #[test]
+    fn metadata_sidecar_write_failure_warns_but_append_succeeds() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("metadata-fails").unwrap();
+        fs::create_dir_all(metadata_path_for_session(&session)).unwrap();
+
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"durable"}),
+            ))
+            .unwrap();
+
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].payload["text"], "durable");
+        assert!(metadata_path_for_session(&session).is_dir());
+    }
+
+    #[test]
+    fn redacted_session_events_remain_readable_for_resume() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let secret = "sk-testSecret123456";
+        session
+            .append(&SessionEvent::new(
+                "tool_result",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"tool":"bash", "success": true, "output": secret}),
+            ))
+            .unwrap();
+        let events = session.read_events().unwrap();
+        assert_eq!(events[0].event_type, "tool_result");
+        assert_eq!(events[0].payload["tool"], "bash");
+        assert_eq!(events[0].payload["success"], true);
+        assert!(!events[0].payload.to_string().contains(secret));
+    }
+
+    #[test]
+    fn redaction_preserves_numeric_token_usage_fields() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "usage",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({
+                    "input_tokens": 12,
+                    "output_tokens": 34,
+                    "cache_creation_input_tokens": 56,
+                    "token_estimate": 78,
+                    "access_token": "secret-token",
+                }),
+            ))
+            .unwrap();
+        let payload = session.read_events().unwrap().remove(0).payload;
+        assert_eq!(payload["input_tokens"], 12);
+        assert_eq!(payload["output_tokens"], 34);
+        assert_eq!(payload["cache_creation_input_tokens"], 56);
+        assert_eq!(payload["token_estimate"], 78);
+        assert_eq!(payload["access_token"], "<redacted>");
+    }
+
+    #[test]
+    fn session_append_flushes_and_syncs_event_line() {
+        #[derive(Default)]
+        struct RecordingWriter {
+            bytes: Vec<u8>,
+            flushed: bool,
+            synced: bool,
+        }
+
+        impl DurableSessionWriter for RecordingWriter {
+            fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+                self.bytes.extend_from_slice(bytes);
+                Ok(())
+            }
+
+            fn flush_durable(&mut self) -> std::io::Result<()> {
+                self.flushed = true;
+                Ok(())
+            }
+
+            fn sync_data_durable(&mut self) -> std::io::Result<()> {
+                self.synced = true;
+                Ok(())
+            }
+        }
+
+        let temp = TempDir::new().unwrap();
+        let event = SessionEvent::new(
+            "user_input",
+            "safe".to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"hello"}),
+        );
+        let mut writer = RecordingWriter::default();
+
+        append_event_line_durably(&mut writer, &event).unwrap();
+
+        assert!(writer.flushed);
+        assert!(writer.synced);
+        assert!(writer.bytes.ends_with(b"\n"));
+        let parsed: SessionEvent = serde_json::from_slice(&writer.bytes[..writer.bytes.len() - 1])
+            .expect("durable append writes one valid JSONL event");
+        assert_eq!(parsed.event_type, "user_input");
+    }
+
+    #[test]
+    fn try_record_session_event_returns_append_failure() {
+        let temp = TempDir::new().unwrap();
+        let invalid_session =
+            Session::unchecked_for_test("../unsafe".to_string(), temp.path().join("unsafe.jsonl"));
+
+        let error = try_record_session_event(
+            Some(&invalid_session),
+            temp.path(),
+            "assistant_chunk",
+            json!({"text":"best effort"}),
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("must not contain '..'"));
+        assert!(!invalid_session.path().exists());
+    }
+}

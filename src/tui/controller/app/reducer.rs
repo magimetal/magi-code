@@ -1,0 +1,155 @@
+use super::super::*;
+use super::{
+    MissionControlApp,
+    actions::{ActionContext, AppControlFlow, TuiAction},
+};
+
+impl MissionControlApp {
+    pub(super) fn apply_input_action(
+        &mut self,
+        action: TuiAction,
+        ui_state: &mut state::MissionControlState,
+        context: &mut ActionContext<'_>,
+    ) -> AppControlFlow {
+        let TuiAction::Input(action) = action;
+        match action {
+            input::InputAction::Submit(prompt) => {
+                self.submit(prompt, ui_state, context.receiver, context.last_area);
+            }
+            input::InputAction::SelectModel(model_id) => {
+                self.select_model(&model_id, ui_state);
+            }
+            input::InputAction::SelectSession(session_id) => {
+                match execute_switch_session_command(
+                    &mut self.state,
+                    ui_state,
+                    &session_id,
+                    context.receiver,
+                    &self.events,
+                ) {
+                    Ok(status) => {
+                        ui_state.status = status;
+                        self.refresh_git_pane(
+                            ui_state,
+                            crate::tui::git::GitRefreshReason::StatusOnly,
+                        );
+                    }
+                    Err(error) => ui_state.status = error.to_string(),
+                }
+            }
+            input::InputAction::SetSkillEnabled { name, enabled } => {
+                self.set_skill_enabled(&name, enabled, ui_state);
+                refresh_skill_autocomplete_candidates(
+                    context.autocomplete_candidates,
+                    &self.skills,
+                );
+            }
+            input::InputAction::ToggleSkillsSettingsScope => {
+                self.toggle_skills_settings_scope(ui_state, context.last_area);
+            }
+            input::InputAction::SetMcpServerEnabled { name, enabled } => {
+                self.set_mcp_server_enabled(&name, enabled, ui_state);
+            }
+            input::InputAction::SetToolEnabled { name, enabled } => {
+                self.set_tool_enabled(&name, enabled, ui_state);
+            }
+            input::InputAction::ToggleToolsSettingsScope => {
+                self.toggle_tools_settings_scope(ui_state, context.last_area);
+            }
+            input::InputAction::SetSubagentProfileEnabled { id, enabled } => {
+                self.set_subagent_profile_enabled(&id, enabled, ui_state);
+            }
+            input::InputAction::ToggleSubagentsSettingsScope => {
+                self.toggle_subagents_settings_scope(ui_state, context.last_area);
+            }
+            input::InputAction::PrimaryAgentSelectionChanged(selected_id) => {
+                self.persist_primary_agent_selection(selected_id.as_deref(), ui_state);
+            }
+            input::InputAction::ThinkingLevelSelectionChanged(level) => {
+                self.persist_thinking_level(level, ui_state);
+            }
+            input::InputAction::SelectLoginProvider(provider_id) => {
+                self.start_login(&provider_id, ui_state);
+            }
+            input::InputAction::SelectLogoutProvider(provider_id) => {
+                self.logout_provider(&provider_id, ui_state);
+            }
+            input::InputAction::SubmitLoginFallback(input) => {
+                self.submit_login_fallback(input, ui_state);
+            }
+            input::InputAction::SubmitCustomProviderSetupStep => {
+                self.submit_custom_provider_setup_step(ui_state);
+            }
+            input::InputAction::CopyLoginUrl => {
+                if let Some(url) = ui_state
+                    .modals
+                    .active_login
+                    .as_ref()
+                    .map(|login| login.url.clone())
+                {
+                    apply_copy_request(&url, ui_state, context.clipboard, Instant::now());
+                }
+            }
+            input::InputAction::OpenLoginUrl => {
+                ui_state.status = match ui_state
+                    .modals
+                    .active_login
+                    .as_ref()
+                    .map(|login| login.url.as_str())
+                {
+                    Some(url) if !url.is_empty() => match open_url_in_browser(url) {
+                        Ok(()) => "opened OAuth URL in browser".to_string(),
+                        Err(error) => {
+                            format!("could not open browser: {error}; press [Ctrl-Y] to copy URL")
+                        }
+                    },
+                    _ => "OAuth URL is not ready yet".to_string(),
+                };
+            }
+            input::InputAction::CancelLogin => {
+                if ui_state.modals.custom_provider_setup.is_some() {
+                    ui_state.clear_custom_provider_setup();
+                    ui_state.status =
+                        "custom provider setup cancelled; settings unchanged".to_string();
+                } else if let Some(status) = self.cancel_active_worker(ui_state) {
+                    ui_state.status = status;
+                    ui_state.clear_active_login();
+                } else {
+                    ui_state.status =
+                        "OpenAI Codex login cancelled; credentials unchanged".to_string();
+                    ui_state.clear_active_login();
+                }
+            }
+            input::InputAction::ConfirmLogout(provider_id) => {
+                self.remove_logout_provider(&provider_id, ui_state);
+            }
+            input::InputAction::CancelLogout => {
+                ui_state.status = "logout cancelled; credentials unchanged".to_string();
+            }
+            input::InputAction::ConfirmCustomProviderReplacement => {
+                self.confirm_custom_provider_replacement(ui_state);
+            }
+            input::InputAction::CancelCustomProviderReplacement => {
+                ui_state.clear_custom_provider_setup();
+                ui_state.status =
+                    "custom provider replacement cancelled; existing provider unchanged"
+                        .to_string();
+            }
+            input::InputAction::CancelRunningPrompt => {
+                self.cancel_running_prompt(ui_state);
+            }
+            input::InputAction::RefreshGitPane(reason) => {
+                self.refresh_git_pane(ui_state, reason);
+            }
+            input::InputAction::Exit => {
+                if let Some(status) = self.cancel_active_worker(ui_state) {
+                    ui_state.status = status;
+                }
+                self.join_worker_with_timeout(ui_state, WORKER_EXIT_JOIN_TIMEOUT);
+                return AppControlFlow::Exit;
+            }
+            input::InputAction::None => {}
+        }
+        AppControlFlow::Continue
+    }
+}

@@ -22,6 +22,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed `AgentSteering` queue operations panicking on mutex poison. All lock sites now use `into_inner()` recovery, mirroring the TUI worker poison pattern.
 - Documented non-Unix process cleanup limitation: `terminate_direct_child` only kills the direct child, not descendants. Unix-only platform support documented with upgrade path (Windows Job Objects) for future cross-platform target.
 
+### Changed
+
+- Split 6 oversized modules into focused submodules without behavior changes: `src/cli/mod.rs` (1125 lines → `cli/output.rs` + `cli/validation.rs`), `src/sessions/mod.rs` (2771 lines → `sessions/{event,manager,metadata,read,write,prune}.rs`), `src/output.rs` (2584 lines → `output/{redaction,events,renderers/{plain,rich,cli}}.rs`), `src/providers/stream.rs` (2471 lines → `stream/{openai_responses,chat_completions,reasoning,inline_tools}.rs`), `src/tui/render/mod.rs` (1283 lines → `render/modals/{sessions,skills,mcp,tools,subagents,auth,model,system_prompt}.rs`), and `src/tui/controller/app/mod.rs` (616 lines → `app/{actions,reducer}.rs` with `InputAction` dispatch extracted to reducer seam).
+
 ### Removed
 
 - Removed `magi-code dna` subcommand: extracted into standalone `codebase-dna` crate. The DNA fingerprint generator had zero coupling to the agent runtime (providers, tools, sessions, MCP, hooks, TUI) and added scope creep to the coding-agent binary. Users who want the codebase DNA visualization should install the standalone `codebase-dna` tool.

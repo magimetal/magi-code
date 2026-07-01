@@ -1,0 +1,383 @@
+use super::manager::{Session, SessionInternalDiagnostic, SessionManager};
+use super::metadata::{
+    metadata_path_for_session, push_session_diagnostic, report_session_diagnostic,
+    session_from_entry, session_metadata_for_listing,
+};
+use super::read::validate_session_id;
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, SystemTime},
+};
+
+pub(crate) const PRUNE_SESSIONS_DEFAULT_DAYS: u64 = 30;
+pub(crate) const PRUNE_SESSIONS_USAGE: &str =
+    "usage: /prune-sessions [days]; days must be a positive integer";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PruneSessionsReport {
+    pub(crate) retention_days: u64,
+    pub(crate) deleted_ids: Vec<String>,
+    pub(crate) skipped_active_id: Option<String>,
+    pub(crate) failed_ids: Vec<String>,
+    pub(crate) diagnostics: Vec<SessionInternalDiagnostic>,
+}
+
+impl PruneSessionsReport {
+    pub(crate) fn summary(&self) -> String {
+        let mut parts = vec![format!(
+            "pruned {} sessions older than {} days",
+            self.deleted_ids.len(),
+            self.retention_days
+        )];
+        if self.skipped_active_id.is_some() {
+            parts.push("skipped active session".to_string());
+        }
+        if !self.failed_ids.is_empty() {
+            parts.push(format!(
+                "failed to delete {} sessions: {}",
+                self.failed_ids.len(),
+                self.failed_ids.join(", ")
+            ));
+        }
+        parts.join("; ")
+    }
+}
+
+pub(crate) fn parse_prune_sessions_days(arg: Option<&str>) -> Result<u64, &'static str> {
+    let tokens = arg
+        .unwrap_or("")
+        .split_whitespace()
+        .filter(|token| !token.is_empty())
+        .collect::<Vec<_>>();
+    match tokens.as_slice() {
+        [] => Ok(PRUNE_SESSIONS_DEFAULT_DAYS),
+        [token] if token.chars().all(|ch| ch.is_ascii_digit()) && !token.is_empty() => {
+            let days = token.parse::<u64>().map_err(|_| PRUNE_SESSIONS_USAGE)?;
+            if days == 0 || days.checked_mul(86_400).is_none() {
+                return Err(PRUNE_SESSIONS_USAGE);
+            }
+            Ok(days)
+        }
+        _ => Err(PRUNE_SESSIONS_USAGE),
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PruneCandidate {
+    session: Session,
+    activity_time: SystemTime,
+}
+
+struct PruneCandidatesReport {
+    candidates: Vec<PruneCandidate>,
+    diagnostics: Vec<SessionInternalDiagnostic>,
+}
+
+impl SessionManager {
+    pub(crate) fn prune_sessions(
+        &self,
+        retention_days: u64,
+        active_session_id: Option<&str>,
+    ) -> anyhow::Result<PruneSessionsReport> {
+        self.prune_sessions_with(
+            SystemTime::now(),
+            retention_days,
+            active_session_id,
+            |path| fs::remove_file(path),
+        )
+    }
+
+    fn prune_sessions_with(
+        &self,
+        now: SystemTime,
+        retention_days: u64,
+        active_session_id: Option<&str>,
+        mut remove_file: impl FnMut(&Path) -> std::io::Result<()>,
+    ) -> anyhow::Result<PruneSessionsReport> {
+        let retention_secs = retention_days
+            .checked_mul(86_400)
+            .ok_or_else(|| anyhow::anyhow!(PRUNE_SESSIONS_USAGE))?;
+        let cutoff = now
+            .checked_sub(Duration::from_secs(retention_secs))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let mut report = PruneSessionsReport {
+            retention_days,
+            deleted_ids: Vec::new(),
+            skipped_active_id: None,
+            failed_ids: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        let candidates_report = self.prune_candidates()?;
+        report.diagnostics = candidates_report.diagnostics;
+        for candidate in candidates_report.candidates {
+            if candidate.activity_time >= cutoff {
+                continue;
+            }
+            if active_session_id == Some(candidate.session.id()) {
+                report.skipped_active_id = Some(candidate.session.id().to_string());
+                continue;
+            }
+            match remove_file(candidate.session.path()) {
+                Ok(()) => {
+                    let _ = fs::remove_file(metadata_path_for_session(&candidate.session));
+                    report.deleted_ids.push(candidate.session.id().to_string());
+                }
+                Err(_) => report.failed_ids.push(candidate.session.id().to_string()),
+            }
+        }
+        Ok(report)
+    }
+
+    fn prune_candidates(&self) -> anyhow::Result<PruneCandidatesReport> {
+        if !self.root.exists() {
+            return Ok(PruneCandidatesReport {
+                candidates: Vec::new(),
+                diagnostics: Vec::new(),
+            });
+        }
+        let mut candidates = Vec::new();
+        let mut diagnostics = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    push_session_diagnostic(
+                        &mut diagnostics,
+                        None,
+                        format!("failed to read session directory entry: {error}"),
+                    );
+                    continue;
+                }
+            };
+            let Ok(file_type) = entry.file_type() else {
+                push_session_diagnostic(
+                    &mut diagnostics,
+                    None,
+                    format!(
+                        "failed to read session file type at {}",
+                        entry.path().display()
+                    ),
+                );
+                continue;
+            };
+            if !file_type.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let Some((id, path)) = session_from_entry(path) else {
+                continue;
+            };
+            let id = match validate_session_id(id) {
+                Ok(id) => id,
+                Err(error) => {
+                    push_session_diagnostic(
+                        &mut diagnostics,
+                        None,
+                        format!("ignored invalid session file {}: {error}", path.display()),
+                    );
+                    continue;
+                }
+            };
+            let expected_path = self.path_for_valid_id(&id)?;
+            if path != expected_path {
+                push_session_diagnostic(
+                    &mut diagnostics,
+                    Some(id),
+                    format!(
+                        "ignored session file with unexpected path {}",
+                        path.display()
+                    ),
+                );
+                continue;
+            }
+            let session = Session { id, path };
+            let metadata = match session_metadata_for_listing(&session) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    report_session_diagnostic(
+                        "metadata load for prune",
+                        &metadata_path_for_session(&session),
+                        &error,
+                    );
+                    push_session_diagnostic(
+                        &mut diagnostics,
+                        Some(session.id.clone()),
+                        format!("failed to load session metadata for prune: {error}"),
+                    );
+                    continue;
+                }
+            };
+            candidates.push(PruneCandidate {
+                activity_time: metadata.activity_time(&session),
+                session,
+            });
+        }
+        Ok(PruneCandidatesReport {
+            candidates,
+            diagnostics,
+        })
+    }
+
+    #[cfg(test)]
+    fn prune_sessions_for_test(
+        &self,
+        now: SystemTime,
+        retention_days: u64,
+        active_session_id: Option<&str>,
+        remove_file: impl FnMut(&Path) -> std::io::Result<()>,
+    ) -> anyhow::Result<PruneSessionsReport> {
+        self.prune_sessions_with(now, retention_days, active_session_id, remove_file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::event::SessionEvent;
+    use super::*;
+    use chrono::{TimeZone, Utc};
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    #[test]
+    fn prune_sessions_parser_accepts_default_and_positive_integer_only() {
+        assert_eq!(parse_prune_sessions_days(None).unwrap(), 30);
+        assert_eq!(parse_prune_sessions_days(Some("   ")).unwrap(), 30);
+        assert_eq!(parse_prune_sessions_days(Some("7")).unwrap(), 7);
+        assert_eq!(parse_prune_sessions_days(Some("  07  ")).unwrap(), 7);
+        for invalid in [
+            "0",
+            "-1",
+            "+7",
+            "1.5",
+            "seven",
+            "7 now",
+            "18446744073709551616",
+        ] {
+            assert_eq!(
+                parse_prune_sessions_days(Some(invalid)),
+                Err(PRUNE_SESSIONS_USAGE)
+            );
+        }
+    }
+
+    #[test]
+    fn prune_sessions_deletes_only_old_inactive_top_level_jsonl() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        fs::create_dir_all(temp.path().join("sessions/nested")).unwrap();
+        let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
+        let old = manager.open("old-session").unwrap();
+        let active = manager.open("active-session").unwrap();
+        let new = manager.open("new-session").unwrap();
+        let invalid = temp.path().join("sessions/bad.name.jsonl");
+        let wrong_ext = temp.path().join("sessions/old-note.txt");
+        let nested = temp.path().join("sessions/nested/nested-session.jsonl");
+        append_event_at(&old, temp.path(), 2025, 12, 1);
+        append_event_at(&active, temp.path(), 2025, 12, 1);
+        append_event_at(&new, temp.path(), 2026, 1, 15);
+        fs::write(&invalid, "{}").unwrap();
+        fs::write(&wrong_ext, "keep").unwrap();
+        fs::write(&nested, "keep").unwrap();
+
+        let report = manager
+            .prune_sessions_for_test(now, 30, Some(active.id()), |path| fs::remove_file(path))
+            .unwrap();
+
+        assert_eq!(report.deleted_ids, vec!["old-session"]);
+        assert_eq!(report.skipped_active_id.as_deref(), Some("active-session"));
+        assert!(report.failed_ids.is_empty());
+        assert_eq!(report.diagnostics.len(), 1);
+        assert!(report.diagnostics[0].message.contains("invalid session"));
+        assert!(!old.path().exists());
+        assert!(active.path().exists());
+        assert!(new.path().exists());
+        assert!(invalid.exists());
+        assert!(wrong_ext.exists());
+        assert!(nested.exists());
+        assert_eq!(
+            report.summary(),
+            "pruned 1 sessions older than 30 days; skipped active session"
+        );
+    }
+
+    #[test]
+    fn prune_sessions_retains_equal_cutoff_and_uses_latest_valid_event() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
+        let equal = manager.open("equal-cutoff").unwrap();
+        let malformed_then_recent = manager.open("malformed-recent").unwrap();
+        append_event_at(&equal, temp.path(), 2026, 1, 1);
+        let old = event_at(&malformed_then_recent, temp.path(), 2025, 12, 1);
+        let recent = event_at(&malformed_then_recent, temp.path(), 2026, 1, 30);
+        fs::create_dir_all(malformed_then_recent.path().parent().unwrap()).unwrap();
+        fs::write(
+            malformed_then_recent.path(),
+            format!(
+                "{}\nnot json\n{}\n",
+                serde_json::to_string(&old).unwrap(),
+                serde_json::to_string(&recent).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let report = manager
+            .prune_sessions_for_test(now, 30, None, |path| fs::remove_file(path))
+            .unwrap();
+
+        assert!(report.deleted_ids.is_empty(), "{report:?}");
+        assert!(equal.path().exists());
+        assert!(malformed_then_recent.path().exists());
+    }
+
+    #[test]
+    fn prune_sessions_reports_partial_delete_failures_and_continues() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
+        let fail = manager.open("fail-session").unwrap();
+        let delete = manager.open("delete-session").unwrap();
+        append_event_at(&fail, temp.path(), 2025, 12, 1);
+        append_event_at(&delete, temp.path(), 2025, 12, 1);
+
+        let report = manager
+            .prune_sessions_for_test(now, 30, None, |path| {
+                if path.file_stem().and_then(|stem| stem.to_str()) == Some("fail-session") {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "nope",
+                    ))
+                } else {
+                    fs::remove_file(path)
+                }
+            })
+            .unwrap();
+
+        assert_eq!(report.deleted_ids, vec!["delete-session"]);
+        assert_eq!(report.failed_ids, vec!["fail-session"]);
+        assert!(fail.path().exists());
+        assert!(!delete.path().exists());
+        assert_eq!(
+            report.summary(),
+            "pruned 1 sessions older than 30 days; failed to delete 1 sessions: fail-session"
+        );
+    }
+
+    fn append_event_at(session: &Session, cwd: &Path, year: i32, month: u32, day: u32) {
+        session
+            .append(&event_at(session, cwd, year, month, day))
+            .unwrap();
+    }
+
+    fn event_at(session: &Session, cwd: &Path, year: i32, month: u32, day: u32) -> SessionEvent {
+        let mut event = SessionEvent::new(
+            "diagnostic",
+            session.id().to_string(),
+            cwd.to_path_buf(),
+            json!({}),
+        );
+        event.timestamp = Utc.with_ymd_and_hms(year, month, day, 0, 0, 0).unwrap();
+        event
+    }
+}

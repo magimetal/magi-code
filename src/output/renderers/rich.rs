@@ -1,0 +1,358 @@
+use std::{io::Write, path::Path};
+
+use crate::tools::contract::summary_metadata_label as summary_label;
+
+use super::{ASSISTANT_FLUSH_BYTE_THRESHOLD, pending_tool_display_summary};
+use crate::output::{
+    OutputEvent, OutputRenderer, RichStyle, StreamingRedactor, ToolDisplaySummary, ToolStatus,
+    redact_sensitive_text,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RichSection {
+    User,
+    Assistant,
+    Thinking,
+    Tool,
+}
+
+pub(crate) struct RichTranscriptRenderer<'a, W: Write> {
+    pub(super) writer: &'a mut W,
+    style: RichStyle,
+    header_rendered: bool,
+    current_section: Option<RichSection>,
+    pub(super) at_line_start: bool,
+    assistant_indent_pending: bool,
+    thinking_indent_pending: bool,
+    active_thinking_text: String,
+    active_thinking_redactor: StreamingRedactor,
+    active_thinking_open: bool,
+    assistant_redactor: StreamingRedactor,
+    assistant_unflushed_bytes: usize,
+}
+
+impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
+    pub(crate) fn new(writer: &'a mut W, style: RichStyle) -> Self {
+        Self {
+            writer,
+            style,
+            header_rendered: false,
+            current_section: None,
+            at_line_start: true,
+            assistant_indent_pending: false,
+            thinking_indent_pending: false,
+            active_thinking_text: String::new(),
+            active_thinking_redactor: StreamingRedactor::default(),
+            active_thinking_open: false,
+            assistant_redactor: StreamingRedactor::default(),
+            assistant_unflushed_bytes: 0,
+        }
+    }
+
+    fn write_assistant_visible(&mut self, text: &str) -> anyhow::Result<()> {
+        for ch in text.chars() {
+            if self.assistant_indent_pending {
+                write!(self.writer, "  ")?;
+                self.assistant_indent_pending = false;
+                self.at_line_start = false;
+            }
+            write!(self.writer, "{ch}")?;
+            if ch == '\n' {
+                self.at_line_start = true;
+                self.assistant_indent_pending = true;
+            } else {
+                self.at_line_start = false;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn flush_assistant(&mut self) -> anyhow::Result<()> {
+        let text = self.assistant_redactor.flush();
+        self.write_assistant_visible(&text)?;
+        if self.assistant_unflushed_bytes > 0 || !text.is_empty() {
+            self.writer.flush()?;
+            self.assistant_unflushed_bytes = 0;
+        }
+        Ok(())
+    }
+
+    fn note_assistant_delta_for_flush(&mut self, text: &str) -> anyhow::Result<()> {
+        self.assistant_unflushed_bytes = self.assistant_unflushed_bytes.saturating_add(text.len());
+        if text.contains('\n') || self.assistant_unflushed_bytes >= ASSISTANT_FLUSH_BYTE_THRESHOLD {
+            self.flush_assistant()?;
+        }
+        Ok(())
+    }
+
+    fn write_thinking_visible(&mut self, text: &str) -> anyhow::Result<()> {
+        for ch in text.chars() {
+            if self.thinking_indent_pending {
+                write!(self.writer, "  ")?;
+                self.thinking_indent_pending = false;
+                self.at_line_start = false;
+            }
+            write!(self.writer, "{ch}")?;
+            if ch == '\n' {
+                self.at_line_start = true;
+                self.thinking_indent_pending = true;
+            } else {
+                self.at_line_start = false;
+            }
+        }
+        self.active_thinking_text.push_str(text);
+        Ok(())
+    }
+
+    fn flush_active_thinking_redactor(&mut self) -> anyhow::Result<()> {
+        let text = self.active_thinking_redactor.flush();
+        self.write_thinking_visible(&text)
+    }
+
+    fn render_header(
+        &mut self,
+        session_id: Option<&str>,
+        model: &str,
+        cwd: &Path,
+    ) -> anyhow::Result<()> {
+        if self.header_rendered {
+            return Ok(());
+        }
+        writeln!(
+            self.writer,
+            "magi-code · session {} · model {} · cwd {}",
+            session_id.unwrap_or("<disabled>"),
+            model,
+            cwd.display()
+        )?;
+        self.header_rendered = true;
+        self.at_line_start = true;
+        Ok(())
+    }
+
+    pub(super) fn begin_section(
+        &mut self,
+        section: RichSection,
+        title: &str,
+    ) -> anyhow::Result<()> {
+        if section != RichSection::Thinking {
+            self.flush_thinking()?;
+        }
+        self.flush_assistant()?;
+        if !self.at_line_start {
+            writeln!(self.writer)?;
+        }
+        if self.current_section.is_some() || self.header_rendered {
+            writeln!(self.writer)?;
+        }
+        writeln!(self.writer, "{}", self.title(title))?;
+        self.current_section = Some(section);
+        self.at_line_start = true;
+        self.assistant_indent_pending = matches!(section, RichSection::Assistant);
+        self.thinking_indent_pending = matches!(section, RichSection::Thinking);
+        Ok(())
+    }
+
+    fn title(&self, text: &str) -> String {
+        if self.style.color {
+            format!("\x1b[1m{text}\x1b[0m")
+        } else {
+            text.to_string()
+        }
+    }
+
+    fn status_mark(&self, summary: &ToolDisplaySummary) -> &'static str {
+        if self.style.unicode {
+            summary.unicode_mark
+        } else {
+            summary.ascii_mark
+        }
+    }
+
+    fn status_colored(&self, summary: &ToolDisplaySummary) -> String {
+        let mark = self.status_mark(summary);
+        if !self.style.color {
+            return mark.to_string();
+        }
+        match summary.status {
+            ToolStatus::Running | ToolStatus::Writing => format!("\x1b[33m{mark}\x1b[0m"),
+            ToolStatus::Success => format!("\x1b[32m{mark}\x1b[0m"),
+            ToolStatus::Failure => format!("\x1b[31m{mark}\x1b[0m"),
+        }
+    }
+
+    fn render_indented_block(&mut self, text: &str) -> anyhow::Result<()> {
+        for line in text.lines() {
+            writeln!(self.writer, "  {line}")?;
+        }
+        self.at_line_start = true;
+        Ok(())
+    }
+
+    fn render_assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        self.flush_thinking()?;
+        if self.current_section != Some(RichSection::Assistant) {
+            self.begin_section(RichSection::Assistant, "Assistant")?;
+        }
+        let emitted = self.assistant_redactor.push(text);
+        self.write_assistant_visible(&emitted)?;
+        self.note_assistant_delta_for_flush(text)?;
+        Ok(())
+    }
+
+    fn render_thinking_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        if !self.active_thinking_open {
+            self.begin_section(RichSection::Thinking, "Thinking summary")?;
+            self.active_thinking_open = true;
+        }
+        let emitted = self.active_thinking_redactor.push(text);
+        self.write_thinking_visible(&emitted)?;
+        if text.contains('\n') {
+            self.flush_active_thinking_redactor()?;
+        }
+        self.writer.flush()?;
+        Ok(())
+    }
+
+    fn render_thinking_complete(&mut self, text: &str) -> anyhow::Result<()> {
+        self.flush_active_thinking_redactor()?;
+        let text = redact_sensitive_text(text);
+        if !self.active_thinking_open {
+            self.begin_section(RichSection::Thinking, "Thinking summary")?;
+            self.render_indented_block(&text)?;
+            self.writer.flush()?;
+            return Ok(());
+        }
+        let suffix = text
+            .strip_prefix(&self.active_thinking_text)
+            .unwrap_or_default();
+        if !suffix.is_empty() {
+            self.render_thinking_delta(suffix)?;
+        }
+        self.active_thinking_text.clear();
+        self.active_thinking_open = false;
+        self.thinking_indent_pending = false;
+        self.writer.flush()?;
+        Ok(())
+    }
+
+    pub(super) fn flush_thinking(&mut self) -> anyhow::Result<()> {
+        if self.active_thinking_open {
+            self.flush_active_thinking_redactor()?;
+            if !self.at_line_start {
+                writeln!(self.writer)?;
+                self.at_line_start = true;
+            }
+            self.active_thinking_text.clear();
+            self.active_thinking_open = false;
+            self.thinking_indent_pending = false;
+        }
+        Ok(())
+    }
+
+    fn render_tool(&mut self, summary: &ToolDisplaySummary) -> anyhow::Result<()> {
+        self.flush_thinking()?;
+        self.flush_assistant()?;
+        let title = format!("Tool · {}", redact_sensitive_text(&summary.tool_name));
+        self.begin_section(RichSection::Tool, &title)?;
+        writeln!(
+            self.writer,
+            "  {} {}",
+            self.status_colored(summary),
+            summary.label
+        )?;
+        if !summary.metadata.is_empty() {
+            let metadata = summary
+                .metadata
+                .iter()
+                .map(|(key, value)| format!("{} {}", display_metadata_key(key), value))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            writeln!(self.writer, "    {metadata}")?;
+        }
+        self.writer.flush()?;
+        self.at_line_start = true;
+        Ok(())
+    }
+}
+
+impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
+    fn render(&mut self, event: &OutputEvent) -> anyhow::Result<()> {
+        match event {
+            OutputEvent::SessionHeader {
+                session_id,
+                model,
+                cwd,
+            } => self.render_header(session_id.as_deref(), model, cwd),
+            OutputEvent::UserPrompt { text } => {
+                self.begin_section(RichSection::User, "You")?;
+                self.render_indented_block(&redact_sensitive_text(text))
+            }
+            OutputEvent::BashCommand { command } => {
+                self.begin_section(RichSection::Tool, "Bash")?;
+                self.render_indented_block(&format!("$ {}", redact_sensitive_text(command)))
+            }
+            OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
+            OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
+            OutputEvent::ThinkingSummaryComplete { text } => self.render_thinking_complete(text),
+            OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ContextUsage { .. }
+            | OutputEvent::ProviderContextInjection { .. } => Ok(()),
+            OutputEvent::SubdirInstructionInjection { path, .. } => {
+                self.flush_assistant()?;
+                self.begin_section(RichSection::Tool, "Instructions")?;
+                writeln!(
+                    self.writer,
+                    "  Loaded subdirectory instructions: {}",
+                    redact_sensitive_text(&path.display().to_string())
+                )?;
+                self.writer.flush()?;
+                Ok(())
+            }
+            OutputEvent::Diagnostic { level, message } => {
+                self.flush_assistant()?;
+                self.begin_section(RichSection::Tool, level)?;
+                writeln!(self.writer, "  {}", redact_sensitive_text(message))?;
+                self.writer.flush()?;
+                Ok(())
+            }
+            OutputEvent::HookDiagnostic { diagnostic } => {
+                self.flush_assistant()?;
+                self.begin_section(RichSection::Tool, "Hook")?;
+                writeln!(self.writer, "  {}", diagnostic.sanitized_message())?;
+                self.writer.flush()?;
+                Ok(())
+            }
+            OutputEvent::ToolStarted { call, .. } => {
+                if let Some(summary) = pending_tool_display_summary(call) {
+                    self.render_tool(&summary)?;
+                }
+                Ok(())
+            }
+            OutputEvent::ToolResult { summary, .. } => self.render_tool(summary),
+        }
+    }
+
+    fn finish(&mut self) -> anyhow::Result<()> {
+        self.flush_thinking()?;
+        self.flush_assistant()?;
+        if !self.at_line_start {
+            writeln!(self.writer)?;
+            self.at_line_start = true;
+        }
+        Ok(())
+    }
+}
+
+fn display_metadata_key(key: &str) -> String {
+    match key {
+        summary_label::EXIT_CODE => "exit".to_string(),
+        summary_label::OUTPUT_LINES => "lines".to_string(),
+        summary_label::EDIT_COUNT => "edits".to_string(),
+        summary_label::TIMED_OUT => "timed_out".to_string(),
+        summary_label::MATCHES_RETURNED => "matches".to_string(),
+        summary_label::IDENTITIES => "identities".to_string(),
+        summary_label::TOTAL_TOKENS => "tokens".to_string(),
+        other => other.replace('_', " "),
+    }
+}

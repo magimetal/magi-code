@@ -43,11 +43,13 @@ pub(crate) struct MissionControlApp {
     pub(crate) mcp: Option<std::sync::Arc<std::sync::Mutex<crate::mcp::manager::McpManager>>>,
 }
 
+mod actions;
 mod auth;
 mod catalog;
 mod compaction;
 mod git;
 mod modals;
+mod reducer;
 mod submit;
 mod workers;
 
@@ -324,156 +326,23 @@ impl MissionControlApp {
                         redraw_intent.request_immediate();
                         continue;
                     }
-                    match input::handle_key_with_all_viewports(
+                    let action = input::handle_key_with_all_viewports(
                         key,
                         &mut state,
                         viewports,
                         &autocomplete_candidates,
+                    );
+                    let mut action_context = actions::ActionContext {
+                        receiver: &receiver,
+                        autocomplete_candidates: &mut autocomplete_candidates,
+                        clipboard: &mut clipboard,
+                        last_area,
+                    };
+                    if matches!(
+                        self.apply_input_action(action.into(), &mut state, &mut action_context),
+                        actions::AppControlFlow::Exit
                     ) {
-                        input::InputAction::Submit(prompt) => {
-                            self.submit(prompt, &mut state, &receiver, last_area);
-                        }
-                        input::InputAction::SelectModel(model_id) => {
-                            self.select_model(&model_id, &mut state);
-                        }
-                        input::InputAction::SelectSession(session_id) => {
-                            match execute_switch_session_command(
-                                &mut self.state,
-                                &mut state,
-                                &session_id,
-                                &receiver,
-                                &self.events,
-                            ) {
-                                Ok(status) => {
-                                    state.status = status;
-                                    self.refresh_git_pane(
-                                        &mut state,
-                                        crate::tui::git::GitRefreshReason::StatusOnly,
-                                    );
-                                }
-                                Err(error) => state.status = error.to_string(),
-                            }
-                        }
-                        input::InputAction::SetSkillEnabled { name, enabled } => {
-                            self.set_skill_enabled(&name, enabled, &mut state);
-                            refresh_skill_autocomplete_candidates(
-                                &mut autocomplete_candidates,
-                                &self.skills,
-                            );
-                        }
-                        input::InputAction::ToggleSkillsSettingsScope => {
-                            self.toggle_skills_settings_scope(&mut state, last_area);
-                        }
-                        input::InputAction::SetMcpServerEnabled { name, enabled } => {
-                            self.set_mcp_server_enabled(&name, enabled, &mut state);
-                        }
-                        input::InputAction::SetToolEnabled { name, enabled } => {
-                            self.set_tool_enabled(&name, enabled, &mut state);
-                        }
-                        input::InputAction::ToggleToolsSettingsScope => {
-                            self.toggle_tools_settings_scope(&mut state, last_area);
-                        }
-                        input::InputAction::SetSubagentProfileEnabled { id, enabled } => {
-                            self.set_subagent_profile_enabled(&id, enabled, &mut state);
-                        }
-                        input::InputAction::ToggleSubagentsSettingsScope => {
-                            self.toggle_subagents_settings_scope(&mut state, last_area);
-                        }
-                        input::InputAction::PrimaryAgentSelectionChanged(selected_id) => {
-                            self.persist_primary_agent_selection(
-                                selected_id.as_deref(),
-                                &mut state,
-                            );
-                        }
-                        input::InputAction::ThinkingLevelSelectionChanged(level) => {
-                            self.persist_thinking_level(level, &mut state);
-                        }
-                        input::InputAction::SelectLoginProvider(provider_id) => {
-                            self.start_login(&provider_id, &mut state);
-                        }
-                        input::InputAction::SelectLogoutProvider(provider_id) => {
-                            self.logout_provider(&provider_id, &mut state);
-                        }
-                        input::InputAction::SubmitLoginFallback(input) => {
-                            self.submit_login_fallback(input, &mut state);
-                        }
-                        input::InputAction::SubmitCustomProviderSetupStep => {
-                            self.submit_custom_provider_setup_step(&mut state);
-                        }
-                        input::InputAction::CopyLoginUrl => {
-                            if let Some(url) = state
-                                .modals
-                                .active_login
-                                .as_ref()
-                                .map(|login| login.url.clone())
-                            {
-                                apply_copy_request(
-                                    &url,
-                                    &mut state,
-                                    &mut clipboard,
-                                    Instant::now(),
-                                );
-                            }
-                        }
-                        input::InputAction::OpenLoginUrl => {
-                            state.status = match state
-                                .modals
-                                .active_login
-                                .as_ref()
-                                .map(|login| login.url.as_str())
-                            {
-                                Some(url) if !url.is_empty() => match open_url_in_browser(url) {
-                                    Ok(()) => "opened OAuth URL in browser".to_string(),
-                                    Err(error) => format!(
-                                        "could not open browser: {error}; press [Ctrl-Y] to copy URL"
-                                    ),
-                                },
-                                _ => "OAuth URL is not ready yet".to_string(),
-                            };
-                        }
-                        input::InputAction::CancelLogin => {
-                            if state.modals.custom_provider_setup.is_some() {
-                                state.clear_custom_provider_setup();
-                                state.status =
-                                    "custom provider setup cancelled; settings unchanged"
-                                        .to_string();
-                            } else if let Some(status) = self.cancel_active_worker(&mut state) {
-                                state.status = status;
-                                state.clear_active_login();
-                            } else {
-                                state.status =
-                                    "OpenAI Codex login cancelled; credentials unchanged"
-                                        .to_string();
-                                state.clear_active_login();
-                            }
-                        }
-                        input::InputAction::ConfirmLogout(provider_id) => {
-                            self.remove_logout_provider(&provider_id, &mut state);
-                        }
-                        input::InputAction::CancelLogout => {
-                            state.status = "logout cancelled; credentials unchanged".to_string();
-                        }
-                        input::InputAction::ConfirmCustomProviderReplacement => {
-                            self.confirm_custom_provider_replacement(&mut state);
-                        }
-                        input::InputAction::CancelCustomProviderReplacement => {
-                            state.clear_custom_provider_setup();
-                            state.status = "custom provider replacement cancelled; existing provider unchanged".to_string();
-                        }
-                        input::InputAction::CancelRunningPrompt => {
-                            self.cancel_running_prompt(&mut state);
-                        }
-                        input::InputAction::RefreshGitPane(reason) => {
-                            self.refresh_git_pane(&mut state, reason);
-                        }
-                        input::InputAction::Exit => {
-                            if let Some(status) = self.cancel_active_worker(&mut state) {
-                                state.status = status;
-                            }
-                            self.join_worker_with_timeout(&mut state, WORKER_EXIT_JOIN_TIMEOUT);
-                            break;
-                        }
-                        input::InputAction::None => {}
+                        break;
                     }
                     if state.session_picker_visible() {
                         self.refresh_selected_session_preview(&mut state);
@@ -562,6 +431,63 @@ mod tests {
         }
     }
 
+    fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
+        crate::config::McPaths {
+            root: root.join("mc"),
+            cache: root.join("mc/cache"),
+            state: root.join("mc/state"),
+            sessions: root.join("mc/sessions"),
+            skills: root.join("mc/skills"),
+            prompts: root.join("mc/prompts"),
+            subagents: root.join("mc/subagents"),
+            primary_agents: root.join("mc/primary-agents"),
+            user_agents: root.join("mc/agents"),
+            settings_file: root.join("mc/settings.json"),
+            project_settings_file: root.join("project/.magi-code/settings.json"),
+            local_settings_file: None,
+            auth_file: root.join("mc/auth.json"),
+        }
+    }
+
+    fn test_app(temp: &tempfile::TempDir, sender: Sender<TuiEvent>) -> MissionControlApp {
+        MissionControlApp::new(
+            TuiSessionConfig {
+                config: EffectiveConfig {
+                    provider: Some("openai".to_string()),
+                    model: Some("test-model".to_string()),
+                    no_color: false,
+                    file_autocomplete_respects_gitignore: true,
+                    custom_providers: std::collections::BTreeMap::new(),
+                    thinking_level: crate::thinking::ThinkingLevel::Default,
+                    api_key: None,
+                    auth: None,
+                    paths: test_paths(temp.path()),
+                },
+                instructions: Vec::new(),
+                discovered_skills: SkillDiscovery::default(),
+                skills: SkillDiscovery::default(),
+                commands: CommandRegistry::mvp(),
+                manager: SessionManager::new(temp.path().join("sessions")),
+                active_session: None,
+                cwd: temp.path().to_path_buf(),
+            },
+            sender,
+        )
+    }
+
+    fn action_context<'a>(
+        receiver: &'a Receiver<TuiEvent>,
+        autocomplete_candidates: &'a mut Vec<state::AutocompleteCandidate>,
+        clipboard: &'a mut input::clipboard::Osc52Clipboard,
+    ) -> actions::ActionContext<'a> {
+        actions::ActionContext {
+            receiver,
+            autocomplete_candidates,
+            clipboard,
+            last_area: ratatui::layout::Rect::new(0, 0, 100, 30),
+        }
+    }
+
     #[test]
     fn paste_burst_bare_enter_while_prompt_focused_is_newline() {
         let now = Instant::now();
@@ -612,5 +538,116 @@ mod tests {
             now + Duration::from_millis(1),
             PASTE_BURST_THRESHOLD_MS
         ));
+    }
+
+    #[test]
+    fn reducer_exit_returns_exit_and_joins_without_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        let mut autocomplete_candidates = Vec::new();
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+
+        let result =
+            app.apply_input_action(input::InputAction::Exit.into(), &mut ui_state, &mut context);
+
+        assert!(matches!(result, actions::AppControlFlow::Exit));
+        assert!(!app.active_run);
+        assert!(app.worker.is_none());
+    }
+
+    #[test]
+    fn reducer_cancel_login_clears_custom_provider_setup() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.start_custom_provider_setup();
+        let mut autocomplete_candidates = Vec::new();
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+
+        let result = app.apply_input_action(
+            input::InputAction::CancelLogin.into(),
+            &mut ui_state,
+            &mut context,
+        );
+
+        assert!(matches!(result, actions::AppControlFlow::Continue));
+        assert!(ui_state.modals.custom_provider_setup.is_none());
+        assert_eq!(
+            ui_state.status,
+            "custom provider setup cancelled; settings unchanged"
+        );
+    }
+
+    #[test]
+    fn reducer_cancel_custom_provider_replacement_preserves_status() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.start_custom_provider_setup();
+        let mut autocomplete_candidates = Vec::new();
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+
+        let result = app.apply_input_action(
+            input::InputAction::CancelCustomProviderReplacement.into(),
+            &mut ui_state,
+            &mut context,
+        );
+
+        assert!(matches!(result, actions::AppControlFlow::Continue));
+        assert!(ui_state.modals.custom_provider_setup.is_none());
+        assert_eq!(
+            ui_state.status,
+            "custom provider replacement cancelled; existing provider unchanged"
+        );
+    }
+
+    #[test]
+    fn reducer_set_skill_enabled_refreshes_skill_autocomplete_candidates() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let skill = crate::skills::Skill {
+            name: "demo".to_string(),
+            path: temp.path().join("demo/SKILL.md"),
+            frontmatter: std::collections::BTreeMap::new(),
+            body: String::new(),
+        };
+        app.discovered_skills
+            .skills
+            .insert("demo".to_string(), skill.clone());
+        app.skills.skills.insert("demo".to_string(), skill);
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.open_skills_modal(
+            vec![state::SkillToggleRow {
+                name: "demo".to_string(),
+                enabled: true,
+            }],
+            5,
+        );
+        let mut autocomplete_candidates = Vec::new();
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+
+        let result = app.apply_input_action(
+            input::InputAction::SetSkillEnabled {
+                name: "demo".to_string(),
+                enabled: true,
+            }
+            .into(),
+            &mut ui_state,
+            &mut context,
+        );
+
+        assert!(matches!(result, actions::AppControlFlow::Continue));
+        assert!(autocomplete_candidates.iter().any(|candidate| {
+            candidate.kind == state::AutocompleteKind::SkillTag && candidate.name == "demo"
+        }));
     }
 }
