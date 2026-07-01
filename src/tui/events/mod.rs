@@ -4,7 +4,10 @@ use self::delivery::send_tui_event;
 use super::TuiEvent;
 use crate::{
     agent::AgentOutputSink,
-    output::{ActivityEvent, ActivityId, ActivitySender, OutputEvent},
+    output::{
+        ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
+        OutputEvent,
+    },
     tui::activity::ReasoningSummaryGroup,
 };
 use crossbeam_channel::Sender;
@@ -14,6 +17,8 @@ pub(crate) struct TuiOutputSink {
     activity_sender: ActivitySender,
     activity_namespace: String,
     reasoning_summary_group: ReasoningSummaryGroup,
+    assistant_turn: usize,
+    assistant_started: bool,
 }
 
 impl TuiOutputSink {
@@ -27,6 +32,8 @@ impl TuiOutputSink {
             activity_sender,
             activity_namespace,
             reasoning_summary_group: ReasoningSummaryGroup::default(),
+            assistant_turn: 0,
+            assistant_started: false,
         }
     }
     fn emit_primary_reasoning_summary_lines(&mut self, text: &str) -> anyhow::Result<()> {
@@ -35,6 +42,39 @@ impl TuiOutputSink {
                 .append_event(|| ActivityId::new("reasoning/1"), None, text)
         {
             self.activity_event(event)?;
+        }
+        Ok(())
+    }
+
+    fn emit_assistant_activity(&mut self, text: &str) -> anyhow::Result<()> {
+        if !self.assistant_started {
+            self.assistant_started = true;
+            let id = ActivityId::new(format!("assistant/{}", self.assistant_turn));
+            self.activity_event(ActivityEvent::Started {
+                id,
+                parent_id: None,
+                kind: ActivityKind::Assistant,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new("assistant"),
+            })?;
+        }
+        let id = ActivityId::new(format!("assistant/{}", self.assistant_turn));
+        self.activity_event(ActivityEvent::Delta {
+            id,
+            preview: text.to_string(),
+        })
+    }
+
+    fn finish_assistant_activity(&mut self) -> anyhow::Result<()> {
+        if self.assistant_started {
+            self.assistant_started = false;
+            let id = ActivityId::new(format!("assistant/{}", self.assistant_turn));
+            self.assistant_turn += 1;
+            self.activity_event(ActivityEvent::Finished {
+                id,
+                status: ActivityStatus::Success,
+                metadata: None,
+            })?;
         }
         Ok(())
     }
@@ -150,8 +190,17 @@ impl AgentOutputSink for TuiOutputSink {
     }
 
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
-        if let OutputEvent::ThinkingSummaryComplete { text } = &event {
-            self.emit_primary_reasoning_summary_lines(text)?;
+        match &event {
+            OutputEvent::ThinkingSummaryComplete { text } => {
+                self.emit_primary_reasoning_summary_lines(text)?;
+            }
+            OutputEvent::AssistantDelta { text } => {
+                self.emit_assistant_activity(text)?;
+            }
+            OutputEvent::AssistantComplete { .. } => {
+                self.finish_assistant_activity()?;
+            }
+            _ => {}
         }
         let event = namespace_output_event(event, &self.activity_namespace);
         send_tui_event(&self.sender, TuiEvent::Output(event))
@@ -407,5 +456,106 @@ mod tests {
             events[0],
             TuiEvent::Output(OutputEvent::ThinkingSummaryComplete { ref text }) if text == " \n\t\n "
         ));
+    }
+
+    #[test]
+    fn assistant_delta_emits_activity_started_delta_and_finished() {
+        let (sender, receiver) = crossbeam_channel::bounded(8);
+        let activity_sender: ActivitySender = std::sync::Arc::new(|_| {});
+        let mut sink = TuiOutputSink::new(sender, activity_sender, "run-1/".to_string());
+
+        sink.output_event(OutputEvent::AssistantDelta {
+            text: "hello".to_string(),
+        })
+        .unwrap();
+        sink.output_event(OutputEvent::AssistantDelta {
+            text: " world".to_string(),
+        })
+        .unwrap();
+        sink.output_event(OutputEvent::AssistantComplete {
+            text: "hello world".to_string(),
+        })
+        .unwrap();
+
+        let events = receiver.try_iter().collect::<Vec<_>>();
+
+        let started = events.iter().find(|e| {
+            matches!(e, TuiEvent::Activity(ActivityEvent::Started { id, kind, status, .. })
+                if id.as_str() == "run-1/assistant/0"
+                    && *kind == ActivityKind::Assistant
+                    && *status == ActivityStatus::Running)
+        });
+        assert!(
+            started.is_some(),
+            "expected ActivityEvent::Started for assistant/0"
+        );
+
+        let deltas = events
+            .iter()
+            .filter_map(|e| match e {
+                TuiEvent::Activity(ActivityEvent::Delta { id, preview })
+                    if id.as_str() == "run-1/assistant/0" =>
+                {
+                    Some(preview.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(deltas, vec!["hello", " world"]);
+
+        let finished = events.iter().find(|e| {
+            matches!(e, TuiEvent::Activity(ActivityEvent::Finished { id, status, .. })
+                if id.as_str() == "run-1/assistant/0"
+                    && *status == ActivityStatus::Success)
+        });
+        assert!(finished.is_some(), "expected Finished for assistant/0");
+
+        assert!(
+            events.iter().any(|e| {
+                matches!(e, TuiEvent::Output(OutputEvent::AssistantComplete { text })
+                if text == "hello world")
+            }),
+            "expected output event forwarded"
+        );
+    }
+
+    #[test]
+    fn assistant_activity_creates_new_node_per_turn() {
+        let (sender, receiver) = crossbeam_channel::bounded(16);
+        let activity_sender: ActivitySender = std::sync::Arc::new(|_| {});
+        let mut sink = TuiOutputSink::new(sender, activity_sender, "run-1/".to_string());
+
+        sink.output_event(OutputEvent::AssistantDelta {
+            text: "turn one".to_string(),
+        })
+        .unwrap();
+        sink.output_event(OutputEvent::AssistantComplete {
+            text: "turn one".to_string(),
+        })
+        .unwrap();
+        sink.output_event(OutputEvent::AssistantDelta {
+            text: "turn two".to_string(),
+        })
+        .unwrap();
+        sink.output_event(OutputEvent::AssistantComplete {
+            text: "turn two".to_string(),
+        })
+        .unwrap();
+
+        let events = receiver.try_iter().collect::<Vec<_>>();
+        assert!(
+            events.iter().any(|e| {
+                matches!(e, TuiEvent::Activity(ActivityEvent::Started { id, .. })
+                    if id.as_str() == "run-1/assistant/0")
+            }),
+            "expected node for assistant/0"
+        );
+        assert!(
+            events.iter().any(|e| {
+                matches!(e, TuiEvent::Activity(ActivityEvent::Started { id, .. })
+                    if id.as_str() == "run-1/assistant/1")
+            }),
+            "expected node for assistant/1"
+        );
     }
 }
