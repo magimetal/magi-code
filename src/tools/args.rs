@@ -123,6 +123,8 @@ impl ReadArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ListFilesArgs {
     pub(crate) path: String,
+    #[serde(default)]
+    pub(crate) include_directories: bool,
 }
 
 impl ListFilesArgs {

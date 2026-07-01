@@ -392,6 +392,12 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
         Some(ToolCapability::ListFiles) => {
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
             push_meta_value(lines, label::FILES, &result.metadata, meta::FILES);
+            push_meta_value(
+                lines,
+                label::DIRECTORIES,
+                &result.metadata,
+                meta::DIRECTORIES,
+            );
             push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
         }
         Some(ToolCapability::RepoMap) => {
@@ -1689,12 +1695,13 @@ mod tests {
                 "list_files",
                 true,
                 "a.txt\nb.txt",
-                json!({"path":"dir","files":2,"truncated":false}),
+                json!({"path":"dir","files":2,"directories":1,"truncated":false}),
             ),
         );
 
         assert!(block.contains("PATH: dir"), "{block}");
         assert!(block.contains("FILES: 2"), "{block}");
+        assert!(block.contains("DIRECTORIES: 1"), "{block}");
         assert!(block.contains("TRUNCATED: false"), "{block}");
     }
 

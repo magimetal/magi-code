@@ -219,7 +219,8 @@ impl ToolCapability {
             Self::ListFiles => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::PATH): {"type": "string", "minLength": 1}
+                    (arg_key::PATH): {"type": "string", "minLength": 1},
+                    (arg_key::INCLUDE_DIRECTORIES): {"type": "boolean"}
                 },
                 "required": [arg_key::PATH],
                 "additionalProperties": false
@@ -470,6 +471,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn list_files_schema_includes_optional_directory_flag() {
+        let definitions = mvp_tool_definitions_json();
+        let list_files = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == "list_files")
+            .expect("list_files definition");
+        let parameters = &list_files["parameters"];
+
+        assert_eq!(parameters["required"], json!(["path"]));
+        assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(
+            parameters["properties"]["include_directories"]["type"],
+            "boolean"
+        );
     }
 
     #[test]

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `include_directories` to the `list_files` tool so callers can include direct child directories alongside files while preserving sorted output and separate file/directory metadata counts.
+
 ### Fixed
 
 - Fixed MCP stdio transport shutdown deadlock: stdout reader thread join is now bounded (500ms) with detach fallback instead of blocking forever when an escaped descendant keeps the pipe open.
