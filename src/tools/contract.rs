@@ -1,6 +1,7 @@
 pub(crate) mod arg_key {
     pub(crate) const URL: &str = "url";
     pub(crate) const PATH: &str = "path";
+    pub(crate) const INCLUDE_DIRECTORIES: &str = "include_directories";
     pub(crate) const PROMPT: &str = "prompt";
     pub(crate) const PATHS: &str = "paths";
     pub(crate) const OFFSET: &str = "offset";
@@ -60,6 +61,7 @@ pub(crate) mod display_label {
     pub(crate) const TOTAL_MATCHED: &str = "TOTAL_MATCHED";
     pub(crate) const INDEX_READY: &str = "INDEX_READY";
     pub(crate) const FILES: &str = "FILES";
+    pub(crate) const DIRECTORIES: &str = "DIRECTORIES";
     pub(crate) const SKILL: &str = "SKILL";
     pub(crate) const REFERENCE: &str = "REFERENCE";
     pub(crate) const TASK_COUNT: &str = "TASK_COUNT";
@@ -134,6 +136,7 @@ pub(crate) mod metadata_key {
     pub(crate) const FAILED: &str = "failed";
     pub(crate) const TOTAL_TOKENS: &str = "total_tokens";
     pub(crate) const FILES: &str = "files";
+    pub(crate) const DIRECTORIES: &str = "directories";
     pub(crate) const SUCCEEDED: &str = "succeeded";
     pub(crate) const CONCURRENCY: &str = "concurrency";
     pub(crate) const PROVIDER: &str = "provider";
