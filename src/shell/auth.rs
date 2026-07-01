@@ -8,14 +8,19 @@ use std::{
         mpsc,
     },
     thread,
+    time::{Duration, Instant},
 };
+
+const LOGIN_WORKER_RECV_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const LOGIN_WORKER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
+const LOGIN_WORKER_JOIN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 struct LoginWorker {
     cancel: Arc<AtomicBool>,
     manual_tx: Option<mpsc::Sender<String>>,
     progress_rx: mpsc::Receiver<crate::login::LoginInstructions>,
     result_rx: mpsc::Receiver<Result<String, String>>,
-    handle: thread::JoinHandle<()>,
+    handle: Option<thread::JoinHandle<()>>,
 }
 
 pub(super) fn handle_login_builtin_interactive(
@@ -41,14 +46,9 @@ pub(super) fn handle_login_builtin_interactive(
     }
 
     let worker = spawn_login_worker(config.paths.clone());
-    let instructions = match worker.progress_rx.recv() {
+    let instructions = match receive_login_instructions(&worker) {
         Ok(instructions) => instructions,
-        Err(_) => {
-            return cleanup_login_worker_after_error(
-                worker,
-                anyhow::anyhow!("login worker exited before producing OAuth instructions"),
-            );
-        }
+        Err(error) => return cleanup_login_worker_after_error(worker, error),
     };
     writeln!(writer, "{}", instructions.message)?;
     writeln!(
@@ -101,7 +101,77 @@ fn spawn_login_worker(paths: crate::config::McPaths) -> LoginWorker {
         manual_tx: Some(manual_tx),
         progress_rx,
         result_rx,
-        handle,
+        handle: Some(handle),
+    }
+}
+
+fn receive_login_instructions(
+    worker: &LoginWorker,
+) -> anyhow::Result<crate::login::LoginInstructions> {
+    loop {
+        if worker.cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("login cancelled before OAuth instructions were available");
+        }
+        match worker
+            .progress_rx
+            .recv_timeout(LOGIN_WORKER_RECV_POLL_INTERVAL)
+        {
+            Ok(instructions) => return Ok(instructions),
+            Err(mpsc::RecvTimeoutError::Timeout) if worker_is_finished(worker) => {
+                anyhow::bail!("login worker exited before producing OAuth instructions");
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                anyhow::bail!("login worker exited before producing OAuth instructions");
+            }
+        }
+    }
+}
+
+fn receive_login_result(worker: &LoginWorker) -> anyhow::Result<Result<String, String>> {
+    loop {
+        if worker.cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("login cancelled before worker reported a result");
+        }
+        match worker
+            .result_rx
+            .recv_timeout(LOGIN_WORKER_RECV_POLL_INTERVAL)
+        {
+            Ok(result) => return Ok(result),
+            Err(mpsc::RecvTimeoutError::Timeout) if worker_is_finished(worker) => {
+                anyhow::bail!("login worker exited without reporting a result");
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                anyhow::bail!("login worker exited without reporting a result");
+            }
+        }
+    }
+}
+
+fn worker_is_finished(worker: &LoginWorker) -> bool {
+    worker
+        .handle
+        .as_ref()
+        .is_none_or(thread::JoinHandle::is_finished)
+}
+
+fn join_login_worker_with_timeout(worker: &mut LoginWorker) -> anyhow::Result<bool> {
+    let Some(handle) = worker.handle.take() else {
+        return Ok(true);
+    };
+    let deadline = Instant::now() + LOGIN_WORKER_JOIN_TIMEOUT;
+    while !handle.is_finished() && Instant::now() < deadline {
+        thread::sleep(LOGIN_WORKER_JOIN_POLL_INTERVAL);
+    }
+    if handle.is_finished() {
+        handle
+            .join()
+            .map_err(|_| anyhow::anyhow!("login worker panicked"))?;
+        Ok(true)
+    } else {
+        eprintln!("login warning=worker_join_timeout action=detach");
+        Ok(false)
     }
 }
 
@@ -111,28 +181,22 @@ fn cleanup_login_worker_after_error(
 ) -> anyhow::Result<String> {
     worker.cancel.store(true, Ordering::Relaxed);
     drop(worker.manual_tx.take());
-    let _ = worker.result_rx.recv();
-    worker
-        .handle
-        .join()
-        .map_err(|_| anyhow::anyhow!("login worker panicked"))?;
+    let _ = receive_login_result(&worker);
+    join_login_worker_with_timeout(&mut worker)?;
     Err(error)
 }
 
 fn finish_login_worker(mut worker: LoginWorker) -> anyhow::Result<String> {
     drop(worker.manual_tx.take());
-    let result = worker.result_rx.recv();
-    if worker.handle.join().is_err() {
-        worker.cancel.store(true, Ordering::Relaxed);
-        anyhow::bail!("login worker panicked");
-    }
-    let result = match result {
+    let result = match receive_login_result(&worker) {
         Ok(result) => result,
-        Err(_) => {
+        Err(error) => {
             worker.cancel.store(true, Ordering::Relaxed);
-            anyhow::bail!("login worker exited without reporting a result");
+            join_login_worker_with_timeout(&mut worker)?;
+            return Err(error);
         }
     };
+    join_login_worker_with_timeout(&mut worker)?;
     result.map_err(|error| {
         worker.cancel.store(true, Ordering::Relaxed);
         anyhow::anyhow!(error)
@@ -281,7 +345,10 @@ pub(super) fn handle_logout_builtin_interactive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::atomic::AtomicBool, time::Duration};
+    use std::{
+        sync::atomic::AtomicBool,
+        time::{Duration, Instant},
+    };
 
     fn fake_worker(
         body: impl FnOnce(
@@ -308,7 +375,7 @@ mod tests {
                 manual_tx: Some(manual_tx),
                 progress_rx,
                 result_rx,
-                handle,
+                handle: Some(handle),
             },
             cancel,
             joined,
@@ -335,6 +402,29 @@ mod tests {
         assert_eq!(error, "input failed");
         assert!(cancel.load(Ordering::Relaxed));
         assert!(joined.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn interactive_login_cleanup_detaches_stalled_worker() {
+        let (worker, cancel, joined) = fake_worker(|progress_tx, _result_tx, _cancel| {
+            let _ = progress_tx.send(crate::login::LoginInstructions {
+                url: "http://127.0.0.1/".to_string(),
+                message: "instructions".to_string(),
+            });
+            loop {
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+
+        let started = Instant::now();
+        let error = cleanup_login_worker_after_error(worker, anyhow::anyhow!("input failed"))
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "input failed");
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(!joined.load(Ordering::Relaxed));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

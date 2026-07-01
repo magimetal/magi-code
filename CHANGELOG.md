@@ -6,6 +6,22 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed MCP stdio transport shutdown deadlock: stdout reader thread join is now bounded (500ms) with detach fallback instead of blocking forever when an escaped descendant keeps the pipe open.
+- Fixed MCP stdio transport not terminating the child process after a fatal reader error (malformed JSON-RPC or unreadable stdout). Reader fatal errors now trigger child/process-group cleanup via a shared cleanup handle.
+- Fixed MCP HTTP transport shutdown deadlock: SSE notification reader thread join is now bounded (500ms) with detach fallback. Best-effort session DELETE moved after the bounded reader shutdown.
+- Fixed interactive login flow hanging forever on blocking channel receives when the OAuth worker thread stalls. Progress and result receives now use `recv_timeout` loops that poll cancel state and worker liveness; cleanup join is bounded with detach fallback.
+- Fixed `atomic_write` reporting success when parent-directory rename durability fails. `sync_parent_dir` now returns `io::Result` and errors propagate to callers with path context. Non-Unix platforms get explicit degraded-durability documentation instead of silent no-op.
+- Fixed cross-process lock files becoming unrecoverable on non-Unix after a crash. Age-based stale lock recovery now applies on all platforms, not just Unix.
+- Fixed `atomic_write` leaving temporary files on disk when the write closure panics. A `TempFileCleanupGuard` now removes the temp file on drop unless disarmed after successful rename.
+- Fixed MCP OAuth token provider holding the provider mutex and cross-process file lock across network I/O during token refresh. Token refresh now uses a compare-and-swap pattern: read under lock, release for network, reacquire, compare generation, write.
+- Fixed MCP OAuth token deletion not syncing the parent directory. `delete_token` now calls `sync_parent_dir` after successful `remove_file` for durable removal.
+- Fixed tool `write_file` and `edit` operations lacking cross-process file locking. Both now acquire `CrossProcessFileLock` around the read-modify-write cycle, preventing silent lost-update races between concurrent `magi-code` processes.
+- Fixed pipe reader threads being leaked when an escaped descendant holds the pipe fd open. `spawn_bounded_pipe_reader` now returns a `PipeReaderHandle` retaining the `JoinHandle`; callers join with a bounded grace period and warn via `CleanupOutcome` when the reader thread does not exit.
+- Fixed `AgentSteering` queue operations panicking on mutex poison. All lock sites now use `into_inner()` recovery, mirroring the TUI worker poison pattern.
+- Documented non-Unix process cleanup limitation: `terminate_direct_child` only kills the direct child, not descendants. Unix-only platform support documented with upgrade path (Windows Job Objects) for future cross-platform target.
+
 ### Removed
 
 - Removed `magi-code dna` subcommand: extracted into standalone `codebase-dna` crate. The DNA fingerprint generator had zero coupling to the agent runtime (providers, tools, sessions, MCP, hooks, TUI) and added scope creep to the coding-agent binary. Users who want the codebase DNA visualization should install the standalone `codebase-dna` tool.

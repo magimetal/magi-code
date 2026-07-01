@@ -190,10 +190,12 @@ fn run_cargo_install(command: &InstallCommand) -> Result<CommandOutput> {
         }
         if started.elapsed() >= UPDATE_TIMEOUT {
             let cleanup = terminate_child_tree_and_wait(&mut child)?;
-            let (stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_rx);
-            let (stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_rx);
+            let stdout_result = recv_pipe_reader_with_timeout(stdout_rx);
+            let stderr_result = recv_pipe_reader_with_timeout(stderr_rx);
+            let stdout_reader_timed_out = stdout_result.timed_out || stdout_result.join_timed_out;
+            let stderr_reader_timed_out = stderr_result.timed_out || stderr_result.join_timed_out;
             let mut stderr = annotate_bounded_output(
-                stderr,
+                stderr_result.output,
                 stderr_truncated.load(Ordering::Relaxed),
                 stderr_reader_timed_out,
             );
@@ -216,7 +218,7 @@ fn run_cargo_install(command: &InstallCommand) -> Result<CommandOutput> {
                     .and_then(|status| status.code())
                     .unwrap_or(124),
                 annotate_bounded_output(
-                    stdout,
+                    stdout_result.output,
                     stdout_truncated.load(Ordering::Relaxed),
                     stdout_reader_timed_out,
                 ),
@@ -225,17 +227,19 @@ fn run_cargo_install(command: &InstallCommand) -> Result<CommandOutput> {
         }
         thread::sleep(UPDATE_POLL_INTERVAL);
     };
-    let (stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_rx);
-    let (stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_rx);
+    let stdout_result = recv_pipe_reader_with_timeout(stdout_rx);
+    let stderr_result = recv_pipe_reader_with_timeout(stderr_rx);
+    let stdout_reader_timed_out = stdout_result.timed_out || stdout_result.join_timed_out;
+    let stderr_reader_timed_out = stderr_result.timed_out || stderr_result.join_timed_out;
     Ok(CommandOutput::new(
         status.code().unwrap_or(1),
         annotate_bounded_output(
-            stdout,
+            stdout_result.output,
             stdout_truncated.load(Ordering::Relaxed),
             stdout_reader_timed_out,
         ),
         annotate_bounded_output(
-            stderr,
+            stderr_result.output,
             stderr_truncated.load(Ordering::Relaxed),
             stderr_reader_timed_out,
         ),

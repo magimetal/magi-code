@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 const MAX_PENDING_STEERING_MESSAGES: usize = 16;
 pub(crate) const STEERING_HEADER: &str = "Steering update from user while current run was active:";
@@ -38,7 +38,7 @@ impl AgentSteering {
             return Err(SteeringRejected::Empty);
         }
 
-        let mut queue = self.inner.lock().expect("steering queue mutex poisoned");
+        let mut queue = self.lock_queue();
         if queue.messages.len() >= MAX_PENDING_STEERING_MESSAGES {
             return Err(SteeringRejected::Full {
                 capacity: MAX_PENDING_STEERING_MESSAGES,
@@ -55,7 +55,7 @@ impl AgentSteering {
 
     pub(crate) fn drain_collapsed(&self) -> Option<String> {
         let messages = {
-            let mut queue = self.inner.lock().expect("steering queue mutex poisoned");
+            let mut queue = self.lock_queue();
             if queue.messages.is_empty() {
                 return None;
             }
@@ -66,18 +66,20 @@ impl AgentSteering {
     }
 
     pub(crate) fn pending_count(&self) -> usize {
-        self.inner
-            .lock()
-            .expect("steering queue mutex poisoned")
-            .messages
-            .len()
+        self.lock_queue().messages.len()
     }
 
     pub(crate) fn clear(&self) -> usize {
-        let mut queue = self.inner.lock().expect("steering queue mutex poisoned");
+        let mut queue = self.lock_queue();
         let count = queue.messages.len();
         queue.messages.clear();
         count
+    }
+
+    fn lock_queue(&self) -> MutexGuard<'_, SteeringQueue> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -210,6 +212,34 @@ mod tests {
 
         assert_eq!(steering.clear(), 2);
         assert_eq!(steering.pending_count(), 0);
+        assert_eq!(steering.clear(), 0);
+    }
+
+    #[test]
+    fn recovers_after_queue_lock_poison() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("before poison".to_string()).unwrap();
+
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = steering.inner.lock().unwrap();
+            panic!("poison steering queue lock");
+        });
+
+        assert_eq!(steering.pending_count(), 1);
+        assert_eq!(
+            steering.try_enqueue("after poison".to_string()),
+            Ok(SteeringQueued {
+                position: 1,
+                pending_count: 2,
+            })
+        );
+        assert_eq!(
+            steering.drain_collapsed(),
+            Some(
+                "Steering update from user while current run was active:\n\n1. before poison\n\n2. after poison"
+                    .to_string()
+            )
+        );
         assert_eq!(steering.clear(), 0);
     }
 

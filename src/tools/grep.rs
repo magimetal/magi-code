@@ -128,14 +128,22 @@ impl ToolRuntime {
             let _ = terminate_child_tree_and_wait(&mut child);
             cancellation.check()?;
         }
-        let (stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_receiver);
-        let (stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_receiver);
+        let stdout_result = recv_pipe_reader_with_timeout(stdout_receiver);
+        let stderr_result = recv_pipe_reader_with_timeout(stderr_receiver);
+        let stdout = stdout_result.output;
+        let stderr = stderr_result.output;
         let mut reader_warnings = Vec::new();
-        if stdout_reader_timed_out {
+        if stdout_result.timed_out {
             reader_warnings.push("stdout reader still blocked after cleanup");
         }
-        if stderr_reader_timed_out {
+        if stderr_result.timed_out {
             reader_warnings.push("stderr reader still blocked after cleanup");
+        }
+        if stdout_result.join_timed_out {
+            reader_warnings.push("stdout pipe reader thread did not exit within grace period");
+        }
+        if stderr_result.join_timed_out {
+            reader_warnings.push("stderr pipe reader thread did not exit within grace period");
         }
         let cleanup_warning =
             combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
@@ -147,6 +155,8 @@ impl ToolRuntime {
         let stderr_locally_truncated = stderr_truncated.load(Ordering::Relaxed);
         let truncated = stdout.lines().count() > returned_lines || locally_truncated;
         let intentional_local_truncation = locally_truncated && returned_lines > 0;
+        let stdout_reader_timed_out = stdout_result.timed_out || stdout_result.join_timed_out;
+        let stderr_reader_timed_out = stderr_result.timed_out || stderr_result.join_timed_out;
         let success = grep_rg_success(
             timed_out,
             stdout_reader_timed_out,

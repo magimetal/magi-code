@@ -5,7 +5,8 @@ use crate::{
         jsonrpc::{ErrorData, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
     },
     tools::process::{
-        recv_pipe_reader_with_timeout, spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
+        PIPE_READER_JOIN_TIMEOUT, PipeReaderHandle, recv_pipe_reader_with_timeout,
+        spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
     },
 };
 use serde_json::Value;
@@ -17,7 +18,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, SyncSender},
+        mpsc::{self, Receiver, SyncSender},
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -32,6 +33,7 @@ pub(crate) struct StdioConnection {
     transport: McpStdioTransport,
     pending: PendingMap,
     reader_thread: Option<JoinHandle<()>>,
+    reader_done: Option<Receiver<()>>,
     timeout: Duration,
     closed: Arc<AtomicBool>,
 }
@@ -44,6 +46,8 @@ impl StdioConnection {
         let reader_pending = Arc::clone(&pending);
         let closed = Arc::new(AtomicBool::new(false));
         let reader_closed = Arc::clone(&closed);
+        let reader_transport = transport.cleanup_handle();
+        let (reader_done_sender, reader_done) = mpsc::sync_channel(1);
         let reader_thread = thread::spawn(move || {
             let mut reader = reader;
             loop {
@@ -57,6 +61,7 @@ impl StdioConnection {
                                 "MCP server stdout closed or unreadable: {error}"
                             )),
                         );
+                        reader_transport.terminate();
                         break;
                     }
                 };
@@ -68,6 +73,7 @@ impl StdioConnection {
                             &reader_pending,
                             McpError::Transport(format!("MCP malformed JSON-RPC message: {error}")),
                         );
+                        reader_transport.terminate();
                         break;
                     }
                 };
@@ -91,11 +97,13 @@ impl StdioConnection {
                     JsonRpcMessage::Notification(_) | JsonRpcMessage::Request(_) => {}
                 }
             }
+            let _ = reader_done_sender.send(());
         });
         Ok(Self {
             transport,
             pending,
             reader_thread: Some(reader_thread),
+            reader_done: Some(reader_done),
             timeout: Duration::from_secs(
                 config
                     .timeout
@@ -180,8 +188,17 @@ impl StdioConnection {
 
     pub(crate) fn shutdown(&mut self) {
         self.transport.shutdown();
-        if let Some(handle) = self.reader_thread.take() {
-            let _ = handle.join();
+        if let Some(handle) = self.reader_thread.take()
+            && let Some(receiver) = self.reader_done.take()
+        {
+            match receiver.recv_timeout(PIPE_READER_JOIN_TIMEOUT) {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let _ = handle.join();
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    // ponytail: Rust JoinHandle has no timeout; detach reader if escaped descendant keeps stdout open.
+                }
+            }
         }
     }
 }
@@ -204,7 +221,20 @@ pub(crate) struct McpStdioTransport {
     child: Arc<Mutex<Child>>,
     stdin: Arc<Mutex<BufWriter<ChildStdin>>>,
     stdout: Option<BufReader<ChildStdout>>,
-    stderr_receiver: Option<mpsc::Receiver<String>>,
+    stderr_receiver: Option<PipeReaderHandle>,
+}
+
+#[derive(Clone)]
+struct McpStdioCleanupHandle {
+    child: Arc<Mutex<Child>>,
+}
+
+impl McpStdioCleanupHandle {
+    fn terminate(&self) {
+        if let Ok(mut child) = self.child.lock() {
+            let _ = terminate_child_tree_and_wait(&mut child);
+        }
+    }
 }
 
 impl McpStdioTransport {
@@ -256,6 +286,12 @@ impl McpStdioTransport {
         })
     }
 
+    fn cleanup_handle(&self) -> McpStdioCleanupHandle {
+        McpStdioCleanupHandle {
+            child: Arc::clone(&self.child),
+        }
+    }
+
     pub(crate) fn writer(&self) -> Arc<Mutex<BufWriter<ChildStdin>>> {
         Arc::clone(&self.stdin)
     }
@@ -279,9 +315,7 @@ impl McpStdioTransport {
     }
 
     pub(crate) fn terminate(&self) {
-        if let Ok(mut child) = self.child.lock() {
-            let _ = terminate_child_tree_and_wait(&mut child);
-        }
+        self.cleanup_handle().terminate();
     }
 
     #[cfg(test)]
@@ -296,7 +330,7 @@ impl McpStdioTransport {
     pub(crate) fn shutdown(&mut self) {
         self.terminate();
         if let Some(receiver) = self.stderr_receiver.take() {
-            let _ = recv_pipe_reader_with_timeout(&receiver);
+            let _ = recv_pipe_reader_with_timeout(receiver);
         }
     }
 }
@@ -353,8 +387,41 @@ mod tests {
     use super::*;
     use std::{
         io::Cursor,
+        process::Command,
+        thread,
         time::{Duration, Instant},
     };
+
+    fn stdio_config(
+        command: &str,
+        args: Vec<String>,
+        timeout: Option<u64>,
+    ) -> McpStdioServerConfig {
+        let mut config = McpStdioServerConfig {
+            command: command.to_string(),
+            args,
+            env: std::collections::BTreeMap::new(),
+            enabled: true,
+            timeout,
+        };
+        if let Some(path) = env::var_os("PATH") {
+            config
+                .env
+                .insert("PATH".to_string(), path.to_string_lossy().into_owned());
+        }
+        config
+    }
+
+    fn wait_until_stopped(connection: &StdioConnection, timeout: Duration) -> bool {
+        let started = Instant::now();
+        while started.elapsed() < timeout {
+            if !connection.is_process_running() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
 
     #[test]
     fn read_message_skips_empty_and_accepts_crlf() {
@@ -376,18 +443,11 @@ mod tests {
 
     #[test]
     fn terminate_and_shutdown_do_not_wait_for_writer_lock() {
-        let mut config = McpStdioServerConfig {
-            command: "sh".to_string(),
-            args: vec!["-c".to_string(), "sleep 30".to_string()],
-            env: std::collections::BTreeMap::new(),
-            enabled: true,
-            timeout: Some(1),
-        };
-        if let Some(path) = env::var_os("PATH") {
-            config
-                .env
-                .insert("PATH".to_string(), path.to_string_lossy().into_owned());
-        }
+        let config = stdio_config(
+            "sh",
+            vec!["-c".to_string(), "sleep 30".to_string()],
+            Some(1),
+        );
         let transport = McpStdioTransport::spawn(&config).unwrap();
         let writer = transport.writer();
         let _guard = writer.lock().unwrap();
@@ -415,5 +475,46 @@ mod tests {
             started.elapsed()
         );
         assert!(!transport.is_running());
+    }
+
+    #[test]
+    fn reader_fatal_error_terminates_child() {
+        let config = stdio_config(
+            "sh",
+            vec![
+                "-c".to_string(),
+                "printf 'not-json\\n'; sleep 30".to_string(),
+            ],
+            Some(1),
+        );
+        let connection = StdioConnection::connect(&config).unwrap();
+
+        assert!(wait_until_stopped(&connection, Duration::from_secs(2)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_does_not_block_on_escaped_stdout_owner() {
+        if Command::new("python3").arg("--version").status().is_err() {
+            return;
+        }
+        let config = stdio_config(
+            "python3",
+            vec![
+                "-c".to_string(),
+                "import subprocess, sys, time; subprocess.Popen(['sleep', '5'], stdout=sys.stdout, stderr=subprocess.DEVNULL, start_new_session=True); time.sleep(30)".to_string(),
+            ],
+            Some(1),
+        );
+        let mut connection = StdioConnection::connect(&config).unwrap();
+        let started = Instant::now();
+
+        connection.shutdown();
+
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "elapsed: {:?}",
+            started.elapsed()
+        );
     }
 }

@@ -8,6 +8,7 @@ use crate::{
         protocol::{METHOD_INITIALIZE, METHOD_INITIALIZED, PROTOCOL_VERSION},
         sse::{DEFAULT_MAX_SSE_EVENT_BYTES, jsonrpc_message_from_event, read_sse_event},
     },
+    tools::process::recv_thread_completion_with_timeout,
 };
 use reqwest::{
     StatusCode,
@@ -32,6 +33,8 @@ const HEADER_MCP_SESSION_ID: &str = "Mcp-Session-Id";
 const HEADER_MCP_PROTOCOL_VERSION: &str = "MCP-Protocol-Version";
 const ACCEPT_POST: &str = "application/json, text/event-stream";
 const ACCEPT_GET: &str = "text/event-stream, application/json";
+const HTTP_SSE_READER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
+const HTTP_SHUTDOWN_REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
 
 type PendingMap = Arc<Mutex<HashMap<RequestId, SyncSender<McpResult<Value>>>>>;
 
@@ -50,6 +53,7 @@ pub(crate) struct HttpConnection {
     notification_stream_unavailable: Arc<Mutex<Option<String>>>,
     last_event_id: Arc<Mutex<Option<String>>>,
     get_thread: Mutex<Option<JoinHandle<()>>>,
+    get_thread_done: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
 impl std::fmt::Debug for HttpConnection {
@@ -122,6 +126,7 @@ impl HttpConnection {
             notification_stream_unavailable: Arc::new(Mutex::new(None)),
             last_event_id: Arc::new(Mutex::new(None)),
             get_thread: Mutex::new(None),
+            get_thread_done: Mutex::new(None),
         })
     }
 
@@ -195,7 +200,6 @@ impl HttpConnection {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.delete_session_best_effort();
         fail_pending(
             &self.pending,
             McpError::Transport("MCP HTTP server closed".to_string()),
@@ -203,8 +207,20 @@ impl HttpConnection {
         if let Ok(mut handle) = self.get_thread.lock()
             && let Some(handle) = handle.take()
         {
-            let _ = handle.join();
+            let completed = self
+                .get_thread_done
+                .lock()
+                .ok()
+                .and_then(|mut done| done.take())
+                .and_then(|receiver| {
+                    recv_thread_completion_with_timeout(&receiver, HTTP_SSE_READER_JOIN_TIMEOUT)
+                })
+                .is_some();
+            if completed {
+                let _ = handle.join();
+            }
         }
+        self.delete_session_best_effort();
     }
 
     fn post_json(
@@ -468,7 +484,9 @@ impl HttpConnection {
         let closed = Arc::clone(&self.closed);
         let unavailable = Arc::clone(&self.notification_stream_unavailable);
         let last_event_id = Arc::clone(&self.last_event_id);
+        let (done_sender, done_receiver) = mpsc::sync_channel(1);
         let handle = thread::spawn(move || {
+            let _completion = ThreadCompletion(done_sender);
             let mut builder = client
                 .get(&url)
                 .headers(headers.clone())
@@ -586,6 +604,9 @@ impl HttpConnection {
                 }
             }
         });
+        if let Ok(mut slot) = self.get_thread_done.lock() {
+            *slot = Some(done_receiver);
+        }
         if let Ok(mut slot) = self.get_thread.lock() {
             *slot = Some(handle);
         }
@@ -600,7 +621,7 @@ impl HttpConnection {
             .delete(&self.url)
             .headers(self.headers.clone())
             .header(HEADER_MCP_SESSION_ID, session_id)
-            .timeout(Duration::from_secs(5));
+            .timeout(HTTP_SHUTDOWN_REQUEST_TIMEOUT);
         if let Some(provider) = &self.token_provider
             && let Ok(token) = provider.access_token()
         {
@@ -616,6 +637,14 @@ impl HttpConnection {
 impl Drop for HttpConnection {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+struct ThreadCompletion(mpsc::SyncSender<()>);
+
+impl Drop for ThreadCompletion {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
     }
 }
 
@@ -834,6 +863,7 @@ mod tests {
         OAuth401ThenOk,
         AsyncAcceptedGetClosed,
         AuthRequiredMetadata,
+        HangingGetSse,
     }
 
     #[derive(Default)]
@@ -974,6 +1004,7 @@ mod tests {
                 Mode::AsyncAcceptedGetClosed => {
                     write_response(stream, "200 OK", "text/event-stream", "")
                 }
+                Mode::HangingGetSse => hold_sse_stream_open(stream),
                 _ => write_response(stream, "405 Method Not Allowed", "text/plain", "no"),
             }
             return;
@@ -1125,6 +1156,14 @@ mod tests {
         }
     }
 
+    fn hold_sse_stream_open(stream: &mut TcpStream) {
+        let response =
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n";
+        stream.write_all(response.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        thread::sleep(Duration::from_secs(2));
+    }
+
     fn write_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) {
         write_response_with_headers(stream, status, content_type, body, &[]);
     }
@@ -1221,6 +1260,26 @@ mod tests {
             started.elapsed()
         );
         client.shutdown();
+    }
+
+    #[test]
+    fn http_shutdown_is_bounded_when_get_sse_read_stalls() {
+        let server = MockServer::start(Mode::HangingGetSse);
+        let mut client = McpClient::connect(&server.config()).unwrap();
+        client.initialize().unwrap();
+        client
+            .send_notification("notifications/initialized", None)
+            .unwrap();
+        thread::sleep(Duration::from_millis(50));
+
+        let started = std::time::Instant::now();
+        client.shutdown();
+
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "elapsed: {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

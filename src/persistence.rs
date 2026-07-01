@@ -8,9 +8,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use anyhow::Context;
+
 const LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
-#[cfg(unix)]
 const STALE_LOCK_MAX_AGE: Duration = Duration::from_secs(5);
 
 /// Best-effort cross-process file lock using atomic lock-file creation.
@@ -73,8 +74,14 @@ fn recover_stale_lock(path: &Path) -> anyhow::Result<bool> {
 }
 
 #[cfg(not(unix))]
-fn recover_stale_lock(_path: &Path) -> anyhow::Result<bool> {
-    Ok(false)
+fn recover_stale_lock(path: &Path) -> anyhow::Result<bool> {
+    let Some(observed) = LockSnapshot::read(path)? else {
+        return Ok(true);
+    };
+    if !observed.is_older_than(STALE_LOCK_MAX_AGE) {
+        return Ok(false);
+    }
+    remove_lock_file_if_unchanged(path, &observed)
 }
 
 #[cfg(unix)]
@@ -85,7 +92,6 @@ fn steal_lock_if_old_enough(path: &Path, observed: &LockSnapshot) -> anyhow::Res
     remove_lock_file_if_unchanged(path, observed)
 }
 
-#[cfg(unix)]
 fn remove_lock_file_if_unchanged(path: &Path, observed: &LockSnapshot) -> anyhow::Result<bool> {
     let Some(_guard) = StaleLockRecoveryGuard::try_acquire(path)? else {
         return Ok(false);
@@ -103,12 +109,10 @@ fn remove_lock_file_if_unchanged(path: &Path, observed: &LockSnapshot) -> anyhow
     }
 }
 
-#[cfg(unix)]
 struct StaleLockRecoveryGuard {
     path: PathBuf,
 }
 
-#[cfg(unix)]
 impl StaleLockRecoveryGuard {
     fn try_acquire(lock_path: &Path) -> anyhow::Result<Option<Self>> {
         let path = stale_lock_recovery_guard_path(lock_path);
@@ -128,14 +132,12 @@ impl StaleLockRecoveryGuard {
     }
 }
 
-#[cfg(unix)]
 impl Drop for StaleLockRecoveryGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
     }
 }
 
-#[cfg(unix)]
 fn stale_lock_recovery_guard_path(path: &Path) -> PathBuf {
     let name = path
         .file_name()
@@ -152,6 +154,13 @@ fn stale_lock_recovery_guard_path(path: &Path) -> PathBuf {
 struct LockSnapshot {
     dev: u64,
     ino: u64,
+    modified: Option<SystemTime>,
+    contents: Vec<u8>,
+}
+
+#[cfg(not(unix))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LockSnapshot {
     modified: Option<SystemTime>,
     contents: Vec<u8>,
 }
@@ -185,6 +194,34 @@ impl LockSnapshot {
 
     fn same_file_and_contents(&self, other: &Self) -> bool {
         self.dev == other.dev && self.ino == other.ino && self.contents == other.contents
+    }
+}
+
+#[cfg(not(unix))]
+impl LockSnapshot {
+    fn read(path: &Path) -> anyhow::Result<Option<Self>> {
+        let mut file = match fs::File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let metadata = file.metadata()?;
+        let mut contents = Vec::new();
+        file.read_to_end(&mut contents)?;
+        Ok(Some(Self {
+            modified: metadata.modified().ok(),
+            contents,
+        }))
+    }
+
+    fn is_older_than(&self, max_age: Duration) -> bool {
+        self.modified
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= max_age)
+    }
+
+    fn same_file_and_contents(&self, other: &Self) -> bool {
+        self.contents == other.contents
     }
 }
 
@@ -303,33 +340,30 @@ pub(crate) fn atomic_write_with_permissions(
         .ok_or_else(|| anyhow::anyhow!("target path has no parent: {}", path.display()))?;
     fs::create_dir_all(parent)?;
     let temp = temp_path(path);
-    let result = (|| -> anyhow::Result<()> {
-        let target_mode = unix_target_mode(path, unix_mode)?;
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(target_mode.unwrap_or(0o666));
-        }
-        let mut file = options.open(&temp)?;
-        file.write_all(bytes)?;
-        file.flush()?;
-        file.sync_all()?;
-        drop(file);
-        #[cfg(unix)]
-        if let Some(mode) = target_mode {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&temp, fs::Permissions::from_mode(mode))?;
-        }
-        fs::rename(&temp, path)?;
-        sync_parent_dir(parent);
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+    let mut temp_guard = TempFileCleanupGuard::new(temp.clone());
+    let target_mode = unix_target_mode(path, unix_mode)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(target_mode.unwrap_or(0o666));
     }
-    result
+    let mut file = options.open(&temp)?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    file.sync_all()?;
+    drop(file);
+    #[cfg(unix)]
+    if let Some(mode) = target_mode {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp, fs::Permissions::from_mode(mode))?;
+    }
+    fs::rename(&temp, path)?;
+    temp_guard.disarm();
+    sync_parent_dir(parent)
+        .with_context(|| format!("failed to sync parent directory {}", parent.display()))?;
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -351,6 +385,28 @@ fn unix_target_mode(_path: &Path, unix_mode: Option<u32>) -> anyhow::Result<Opti
     Ok(unix_mode)
 }
 
+struct TempFileCleanupGuard {
+    path: Option<PathBuf>,
+}
+
+impl TempFileCleanupGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempFileCleanupGuard {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 fn temp_path(path: &Path) -> PathBuf {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -364,13 +420,18 @@ fn temp_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.{pid}.{stamp}.tmp"))
 }
 
-fn sync_parent_dir(parent: &Path) {
+pub(crate) fn sync_parent_dir(parent: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
-        if let Ok(dir) = fs::File::open(parent) {
-            let _ = dir.sync_all();
-        }
+        fs::File::open(parent)?.sync_all()?;
     }
+    #[cfg(not(unix))]
+    {
+        let _ = parent;
+        // ponytail: stdlib exposes no portable directory fsync on non-Unix; keep atomic rename
+        // behavior and rely on platform/filesystem durability semantics unless native support is added.
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -460,7 +521,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&lock).expect("lock remains"), "pid=1\n");
     }
 
-    #[cfg(unix)]
     #[test]
     fn stale_lock_recovery_guard_is_removed_on_drop() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -473,6 +533,43 @@ mod tests {
             assert!(guard_path.exists());
         }
         assert!(!guard_path.exists());
+    }
+
+    #[test]
+    fn temp_file_cleanup_guard_removes_armed_temp_on_drop() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let temp = dir.path().join(".state.tmp");
+        fs::write(&temp, "partial").expect("write temp");
+
+        {
+            let _guard = TempFileCleanupGuard::new(temp.clone());
+            assert!(temp.exists());
+        }
+
+        assert!(!temp.exists());
+    }
+
+    #[test]
+    fn temp_file_cleanup_guard_leaves_disarmed_temp_on_drop() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let temp = dir.path().join(".state.tmp");
+        fs::write(&temp, "complete").expect("write temp");
+
+        {
+            let mut guard = TempFileCleanupGuard::new(temp.clone());
+            guard.disarm();
+        }
+
+        assert_eq!(fs::read_to_string(&temp).expect("temp remains"), "complete");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sync_parent_dir_reports_missing_parent() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("missing");
+
+        assert!(sync_parent_dir(&missing).is_err());
     }
 
     #[cfg(unix)]

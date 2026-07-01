@@ -1,7 +1,7 @@
 use crate::{
     config::McpOAuthConfig,
     mcp::{McpError, McpResult},
-    persistence::{CrossProcessFileLock, atomic_write_with_permissions},
+    persistence::{CrossProcessFileLock, atomic_write_with_permissions, sync_parent_dir},
 };
 use base64::Engine;
 use schemars::JsonSchema;
@@ -270,7 +270,7 @@ pub(crate) struct TokenProvider {
     inner: Arc<Mutex<TokenProviderInner>>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct TokenProviderInner {
     mc_home: PathBuf,
     server_name: String,
@@ -307,9 +307,11 @@ impl TokenProvider {
     }
 
     fn with_inner(&self, force_refresh: bool) -> McpResult<String> {
-        let mut inner = self.inner.lock().map_err(|_| {
-            McpError::Transport("MCP OAuth token provider lock poisoned".to_string())
-        })?;
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| McpError::Transport("MCP OAuth token provider lock poisoned".to_string()))?
+            .clone();
         inner.access_token(force_refresh)
     }
 }
@@ -321,29 +323,29 @@ impl std::fmt::Debug for TokenProvider {
 }
 
 impl TokenProviderInner {
-    fn access_token(&mut self, force_refresh: bool) -> McpResult<String> {
-        let mc_home = self.mc_home.clone();
-        let server_name = self.server_name.clone();
-        with_token_lock(&mc_home, &server_name, || {
-            let token = read_token_unlocked(&mc_home, &server_name)?.ok_or_else(|| {
+    fn access_token(&self, force_refresh: bool) -> McpResult<String> {
+        loop {
+            let token = read_token_locked(&self.mc_home, &self.server_name)?.ok_or_else(|| {
                 McpError::Config(format!(
                     "not authenticated; run magi-code mcp login {}",
                     self.server_name
                 ))
             })?;
             self.validate_stored_token_metadata(&token)?;
-            if force_refresh || token_needs_refresh(&token) {
-                let refreshed = self.refresh_stored_token(&token)?;
+            if !force_refresh && !token_needs_refresh(&token) {
+                if token.access_token.trim().is_empty() {
+                    return Err(McpError::Config(format!(
+                        "not authenticated; run magi-code mcp login {}",
+                        self.server_name
+                    )));
+                }
+                return Ok(token.access_token);
+            }
+            let refreshed = self.refresh_stored_token(&token)?;
+            if write_token_if_unchanged(&self.mc_home, &self.server_name, &token, &refreshed)? {
                 return Ok(refreshed.access_token);
             }
-            if token.access_token.trim().is_empty() {
-                return Err(McpError::Config(format!(
-                    "not authenticated; run magi-code mcp login {}",
-                    self.server_name
-                )));
-            }
-            Ok(token.access_token)
-        })
+        }
     }
 
     fn validate_stored_token_metadata(&self, token: &StoredToken) -> McpResult<()> {
@@ -395,7 +397,7 @@ impl TokenProviderInner {
         ))
     }
 
-    fn refresh_stored_token(&mut self, stored: &StoredToken) -> McpResult<StoredToken> {
+    fn refresh_stored_token(&self, stored: &StoredToken) -> McpResult<StoredToken> {
         let refresh = stored
             .refresh_token
             .as_deref()
@@ -437,7 +439,6 @@ impl TokenProviderInner {
         if next.refresh_token.is_none() {
             next.refresh_token = stored.refresh_token.clone();
         }
-        write_token_unlocked(&self.mc_home, &self.server_name, &next)?;
         Ok(next)
     }
 }
@@ -761,12 +762,47 @@ pub(crate) fn delete_token(mc_home: &Path, server_name: &str) -> McpResult<()> {
     let path = token_file_path(mc_home, server_name);
     let _lock = CrossProcessFileLock::acquire(&path).map_err(lock_error)?;
     match fs::remove_file(&path) {
-        Ok(()) => Ok(()),
+        Ok(()) => sync_parent_after_token_delete(&path, server_name),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(McpError::Transport(format!(
             "failed to delete MCP OAuth token file for server '{server_name}': {error}"
         ))),
     }
+}
+
+fn sync_parent_after_token_delete(path: &Path, server_name: &str) -> McpResult<()> {
+    let parent = path.parent().ok_or_else(|| {
+        McpError::Transport(format!(
+            "failed to sync parent directory after deleting MCP OAuth token file for server '{server_name}': token path has no parent"
+        ))
+    })?;
+    sync_parent_dir(parent).map_err(|error| {
+        McpError::Transport(format!(
+            "failed to sync parent directory after deleting MCP OAuth token file for server '{server_name}': {error}"
+        ))
+    })
+}
+
+fn read_token_locked(mc_home: &Path, server_name: &str) -> McpResult<Option<StoredToken>> {
+    with_token_lock(mc_home, server_name, || {
+        read_token_unlocked(mc_home, server_name)
+    })
+}
+
+fn write_token_if_unchanged(
+    mc_home: &Path,
+    server_name: &str,
+    expected: &StoredToken,
+    next: &StoredToken,
+) -> McpResult<bool> {
+    with_token_lock(mc_home, server_name, || {
+        let current = read_token_unlocked(mc_home, server_name)?;
+        if current.as_ref() != Some(expected) {
+            return Ok(false);
+        }
+        write_token_unlocked(mc_home, server_name, next)?;
+        Ok(true)
+    })
 }
 
 fn with_token_lock<T>(
@@ -1796,7 +1832,7 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_force_refreshes_serialize_token_file_updates() {
+    fn concurrent_force_refreshes_keep_token_file_updates_consistent() {
         let temp = tempfile::TempDir::new().unwrap();
         let token_server = CountingTokenServer::start();
         let mut token = stored_token();
@@ -1835,7 +1871,8 @@ mod tests {
 
         assert!(first.starts_with("new-access-token-"), "{first}");
         assert!(second.starts_with("new-access-token-"), "{second}");
-        assert_eq!(*token_server.count.lock().unwrap(), 2);
+        let refresh_count = *token_server.count.lock().unwrap();
+        assert!((2..=3).contains(&refresh_count), "{refresh_count}");
         assert!(
             read_token(temp.path(), "remote")
                 .unwrap()
@@ -1843,6 +1880,74 @@ mod tests {
                 .access_token
                 .starts_with("new-access-token-")
         );
+    }
+
+    #[test]
+    fn refresh_releases_token_file_lock_during_network_request() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (request_started_tx, request_started_rx) = mpsc::channel();
+        let (release_response_tx, release_response_rx) = mpsc::channel();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0_u8; 4096];
+            let n = stream.read(&mut buffer).unwrap();
+            let request = String::from_utf8_lossy(&buffer[..n]);
+            assert!(request.contains("grant_type=refresh_token"), "{request}");
+            request_started_tx.send(()).unwrap();
+            release_response_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap();
+            loopback_write_response(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                r#"{"access_token":"new-access-token","token_type":"Bearer","expires_in":3600}"#,
+            );
+        });
+
+        let mut token = stored_token();
+        token.expires_at = Some(Utc::now().timestamp() - 60);
+        token.token_endpoint = Some(format!("{base}/token"));
+        token.resource = None;
+        write_token(temp.path(), "remote", &token).unwrap();
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let provider = TokenProvider::new(
+            temp.path().to_path_buf(),
+            "remote".to_string(),
+            token.server_url.clone(),
+            McpOAuthConfig {
+                client_id: Some("client-1".to_string()),
+                scopes: Vec::new(),
+                authorization_server: None,
+            },
+            client,
+        );
+        let refresh = thread::spawn(move || provider.access_token().unwrap());
+        request_started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+
+        let token_path = token_file_path(temp.path(), "remote");
+        let (lock_acquired_tx, lock_acquired_rx) = mpsc::channel();
+        let lock = thread::spawn(move || {
+            let lock = CrossProcessFileLock::acquire(&token_path).unwrap();
+            lock_acquired_tx.send(()).unwrap();
+            lock
+        });
+        lock_acquired_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("token file lock should be available while refresh request waits");
+        let held_lock = lock.join().unwrap();
+        drop(held_lock);
+        release_response_tx.send(()).unwrap();
+
+        assert_eq!(refresh.join().unwrap(), "new-access-token");
+        server.join().unwrap();
     }
 
     struct DiscoveryServer {

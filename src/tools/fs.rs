@@ -7,7 +7,7 @@ use super::{
     },
     contract::{metadata_key as meta, tool_name},
 };
-use crate::persistence::atomic_write;
+use crate::persistence::{CrossProcessFileLock, atomic_write};
 use serde_json::json;
 use std::{
     fs,
@@ -341,6 +341,7 @@ impl ToolRuntime {
         let _guard = lock
             .lock()
             .map_err(|_| anyhow::anyhow!("file mutation lock poisoned for '{}'", path.display()))?;
+        let _cross_process_guard = CrossProcessFileLock::acquire(&path)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
             self.ensure_parent_inside_after_creation(
@@ -401,16 +402,17 @@ impl ToolRuntime {
             &args.path,
             ExistingPathPolicy::edit(self.edit_absolute_paths),
         )?;
+        let lock = self.file_lock(&path)?;
+        let _guard = lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("file mutation lock poisoned for '{}'", path.display()))?;
+        let _cross_process_guard = CrossProcessFileLock::acquire(&path)?;
         let target_bytes = fs::metadata(&path)?.len();
         if target_bytes > FILE_EDIT_TARGET_MAX_BYTES {
             anyhow::bail!(
                 "edit target is {target_bytes} bytes; limit is {FILE_EDIT_TARGET_MAX_BYTES} bytes"
             );
         }
-        let lock = self.file_lock(&path)?;
-        let _guard = lock
-            .lock()
-            .map_err(|_| anyhow::anyhow!("file mutation lock poisoned for '{}'", path.display()))?;
         let original = fs::read_to_string(&path)?;
         let mut ranges = Vec::new();
         for (index, edit) in args.edits.iter().enumerate() {
@@ -730,4 +732,73 @@ fn lexical_normalize(path: &Path) -> PathBuf {
         }
     }
     normalized
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::args::{TextEdit, WriteArgs};
+    use std::{thread, time::Duration};
+
+    #[test]
+    fn write_waits_for_cross_process_file_lock() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("file.txt");
+        let held_lock = CrossProcessFileLock::acquire(&path).expect("hold lock");
+        let runtime = ToolRuntime::new(dir.path()).expect("runtime");
+
+        let writer = thread::spawn(move || {
+            runtime.write_file(WriteArgs {
+                path: "file.txt".to_string(),
+                content: "new".to_string(),
+            })
+        });
+
+        thread::sleep(Duration::from_millis(100));
+        assert!(
+            !path.exists(),
+            "write ran while cross-process lock was held"
+        );
+        drop(held_lock);
+
+        writer
+            .join()
+            .expect("writer thread")
+            .expect("write succeeds");
+        assert_eq!(fs::read_to_string(&path).expect("read written file"), "new");
+    }
+
+    #[test]
+    fn edit_waits_for_cross_process_file_lock() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("file.txt");
+        fs::write(&path, "old").expect("write original");
+        let held_lock = CrossProcessFileLock::acquire(&path).expect("hold lock");
+        let runtime = ToolRuntime::new(dir.path()).expect("runtime");
+
+        let editor = thread::spawn(move || {
+            runtime.edit(EditArgs {
+                path: "file.txt".to_string(),
+                allow_multiple_matches: false,
+                edits: vec![TextEdit {
+                    old_text: "old".to_string(),
+                    new_text: "new".to_string(),
+                }],
+            })
+        });
+
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            fs::read_to_string(&path).expect("read unchanged file"),
+            "old",
+            "edit ran while cross-process lock was held"
+        );
+        drop(held_lock);
+
+        editor
+            .join()
+            .expect("editor thread")
+            .expect("edit succeeds");
+        assert_eq!(fs::read_to_string(&path).expect("read edited file"), "new");
+    }
 }

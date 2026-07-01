@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -199,6 +199,9 @@ fn is_no_such_process(stderr: &[u8]) -> bool {
         .contains("no such process")
 }
 
+// ponytail: non-Unix cancellation kills only the direct child, not descendants; Windows has no
+// process-group equivalent without Job Objects, upgrade path: use winapi Job Objects with
+// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE if Windows becomes a supported target.
 #[cfg(not(unix))]
 fn terminate_direct_child(child: &mut Child) -> anyhow::Result<CleanupOutcome> {
     let mut warnings = Vec::new();
@@ -248,17 +251,35 @@ pub(crate) fn read_bounded_pipe(
     String::from_utf8_lossy(&bytes).to_string()
 }
 
+pub(crate) struct PipeReaderHandle {
+    receiver: mpsc::Receiver<String>,
+    done_receiver: mpsc::Receiver<()>,
+    join_handle: JoinHandle<()>,
+}
+
+pub(crate) struct PipeReaderResult {
+    pub(crate) output: String,
+    pub(crate) timed_out: bool,
+    pub(crate) join_timed_out: bool,
+}
+
 pub(crate) fn spawn_bounded_pipe_reader(
     pipe: impl Read + Send + 'static,
     max_bytes: usize,
     truncated: Arc<AtomicBool>,
-) -> mpsc::Receiver<String> {
+) -> PipeReaderHandle {
     let (sender, receiver) = mpsc::sync_channel(1);
-    let _ = thread::spawn(move || {
+    let (done_sender, done_receiver) = mpsc::sync_channel(1);
+    let join_handle = thread::spawn(move || {
         let output = read_bounded_pipe(pipe, max_bytes, truncated);
         let _ = sender.send(output);
+        let _ = done_sender.send(());
     });
-    receiver
+    PipeReaderHandle {
+        receiver,
+        done_receiver,
+        join_handle,
+    }
 }
 
 pub(crate) fn recv_thread_completion_with_timeout<T>(
@@ -268,10 +289,26 @@ pub(crate) fn recv_thread_completion_with_timeout<T>(
     receiver.recv_timeout(timeout).ok()
 }
 
-pub(crate) fn recv_pipe_reader_with_timeout(receiver: &mpsc::Receiver<String>) -> (String, bool) {
-    match recv_thread_completion_with_timeout(receiver, PIPE_READER_JOIN_TIMEOUT) {
-        Some(output) => (output, false),
-        None => (String::new(), true),
+pub(crate) fn recv_pipe_reader_with_timeout(handle: PipeReaderHandle) -> PipeReaderResult {
+    let (output, timed_out) =
+        match recv_thread_completion_with_timeout(&handle.receiver, PIPE_READER_JOIN_TIMEOUT) {
+            Some(output) => (output, false),
+            None => (String::new(), true),
+        };
+    let join_timed_out = match handle.done_receiver.recv_timeout(PIPE_READER_JOIN_TIMEOUT) {
+        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+            let _ = handle.join_handle.join();
+            false
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            // ponytail: Rust JoinHandle has no timeout; detached pipe reader remains only when bounded completion wait timed out.
+            true
+        }
+    };
+    PipeReaderResult {
+        output,
+        timed_out,
+        join_timed_out,
     }
 }
 
@@ -324,12 +361,37 @@ mod tests {
     #[test]
     fn spawn_bounded_pipe_reader_reports_completion_over_channel() {
         let truncated = Arc::new(AtomicBool::new(false));
-        let receiver = spawn_bounded_pipe_reader(Cursor::new(b"reader done"), 64, truncated);
+        let handle = spawn_bounded_pipe_reader(Cursor::new(b"reader done"), 64, truncated);
 
-        let (output, timed_out) = recv_pipe_reader_with_timeout(&receiver);
+        let result = recv_pipe_reader_with_timeout(handle);
 
-        assert_eq!(output, "reader done");
-        assert!(!timed_out);
+        assert_eq!(result.output, "reader done");
+        assert!(!result.timed_out);
+        assert!(!result.join_timed_out);
+    }
+
+    #[test]
+    fn recv_pipe_reader_with_timeout_reports_unjoined_reader() {
+        struct BlockingRead(mpsc::Receiver<()>);
+
+        impl Read for BlockingRead {
+            fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(0)
+            }
+        }
+
+        let (_block_sender, block_receiver) = mpsc::channel();
+        let truncated = Arc::new(AtomicBool::new(false));
+        let handle = spawn_bounded_pipe_reader(BlockingRead(block_receiver), 64, truncated);
+        let start = Instant::now();
+
+        let result = recv_pipe_reader_with_timeout(handle);
+
+        assert_eq!(result.output, "");
+        assert!(result.timed_out);
+        assert!(result.join_timed_out);
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 
     #[cfg(unix)]
