@@ -124,6 +124,11 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
   },
   "tools": {
     "read": { "absolute_paths": true },
+    "view_image": {
+      "absolute_paths": true,
+      "max_image_bytes": 5242880,
+      "vision_model": { "provider": "local-provider", "model": "vision-model-id" }
+    },
     "edit": { "absolute_paths": true },
     "write": { "absolute_paths": true },
     "ffgrep": { "absolute_paths": true },
@@ -242,6 +247,7 @@ Notes:
 - `context.model_overrides` is optional and non-secret. Keys must exactly match the active `provider/model` string, for example `openai-codex/gpt-5.5` or `zai/glm-5.2`; magi-code does not trim, normalize, infer, or validate model existence from these keys. Matching overrides apply after global context settings and cached catalog context-window metadata, so explicit local settings win when upstream metadata is missing, stale, or wrong. Overrides can set `max_tokens`, `reserve_tokens`, and `keep_recent_tokens`; oversizing `max_tokens` only changes local budgeting and can still be rejected by the provider.
 - `context.keep_recent_tokens` is legacy compatibility config. Active provider requests replay full structured session history and fail over budget instead of recent-slicing history.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
+- `tools.view_image.vision_model` selects the explicit provider/model used by the `view_image` vision tool; it does not fall back to the active chat model. `tools.view_image.max_image_bytes` bounds image payload size. See [Tools and safety model](tools-and-safety.md).
 - `tools.parallel_subagents.max_depth` defaults to `2`, allowing one nested subagent batch from a child and hiding the `parallel_subagents` provider schema at the limit. Accepted settings are bounded to `1` through `4`; set `1` to restore top-level-only subagents. Mission Control subagent task activity includes depth metadata for nested visibility.
 - `tools.output_compression.enabled` defaults to `false`. Set it to `true` to send curated provider-visible summaries for recognized `bash` outputs (`git status`, `git diff`, `cargo check`, `cargo test`) while preserving raw local/session tool results. See [Tool output compression](tool-output-compression.md).
 - `tools.bash.shell_expansion` defaults to `true`, so the `bash` / `shell` tool permits normal shell expansion such as `$VAR`, `~`, command substitution, and brace expansion. Set it to `false` to restore the stricter cwd preflight that rejects `$`, `~`, backticks, `{`, and `}` before execution.

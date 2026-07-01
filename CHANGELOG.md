@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Cleaned README tool documentation by moving EvalForge imagery into a dedicated Evaluations section and documenting `view_image` alongside related configuration and tool-safety references.
+
 ## [0.48.1] - 2026-07-01
 
 ### Added

@@ -20,6 +20,7 @@ The model can request these built-in tools:
 | `ffgrep` | Search file contents with ripgrep (`rg`) first, falling back to a bounded Rust regex walker when `rg` is unavailable or cannot run. |
 | `fffind` | Search cwd-relative file and directory paths with local bounded Rust fuzzy matching and bounded output. |
 | `repo_map` | Return compact ranked structural map of Rust/Python/TypeScript/TSX/Go symbols. Accepts optional `path`, `query`, and `maxTokens` 512–20,000 (default 4,096). Respects `.gitignore`, skips generated/vendor dirs, caps files/bytes/symbols/references, mutates nothing, and ranking is approximate. |
+| `view_image` | Inspect one local image through a configured vision model. Requires absolute `path` and `prompt`; supports `png`, `jpg`, `jpeg`, `gif`, and `webp`; enforces `max_image_bytes`; sends image bytes only to configured `tools.view_image.vision_model` (`openai-codex`/`openai` Responses API, Anthropic, Claude Code direct Anthropic Messages API, or OpenAI-compatible custom provider). Never falls back to active chat model. |
 | `skill` | Load a discovered skill's full `SKILL.md` or one relative reference file from that skill directory, up to 1 MiB. |
 | `parallel_subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
 | `web_fetch` | Fetch one public `http`/`https` URL with GET, no redirects, no auth/custom headers/body/cookies, max 512 KiB download, and 48 KiB redacted output cap. HTML uses readability Markdown extraction then HTML-to-Markdown fallback; JSON/XML/plain text returns raw text. Blocks private/loopback/link-local/unspecified/multicast DNS targets and pins validated addresses into the request. Accepts required `url` and optional `maxTokens` 1,000–10,000 (default 5,000). |
@@ -164,6 +165,30 @@ Rules:
   "edits": [{ "oldText": "old", "newText": "new" }]
 }
 ```
+
+`view_image` uses explicit vision settings; configure a provider/model before use:
+
+```json
+{
+  "tools": {
+    "view_image": {
+      "vision_model": {
+        "provider": "local-vision",
+        "model": "vision-model-id"
+      },
+      "absolute_paths": true,
+      "max_image_bytes": 5242880
+    }
+  }
+}
+```
+
+Rules:
+
+- `path` must be absolute and end in `png`, `jpg`, `jpeg`, `gif`, or `webp`.
+- `prompt` is required and should name exact visual details to inspect.
+- Image bytes go to configured vision model only; active chat model is not reused as fallback.
+- `tools.view_image.max_image_bytes` bounds payload size.
 
 Safety boundaries:
 

@@ -18,10 +18,6 @@
   <a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2/badge.svg"></a>
 </p>
 
-<p align="center">
-  <a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge Report" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2.svg"></a>
-</p>
-
 > **TL;DR:** install latest stable release tag, run `magi-code`, use `/login` to connect provider, then launch from repository you want agent to work in.
 
 ---
@@ -35,6 +31,7 @@
 - [Security essentials](#security-essentials)
 - [Repository layout](#repository-layout)
 - [Project docs](#project-docs)
+- [Evaluations](#evaluations)
 - [License](#license)
 
 ## What it does
@@ -111,7 +108,7 @@ Update installed binary:
 magi-code --update
 ```
 
-Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Mission Control `/skills`, `/tools`, and `/subagents` modals use `[Tab]` to switch write scope between global `~/.magi-code/settings.json` (or `MC_HOME/settings.json`) and exact cwd `<cwd>/.magi-code/settings.json`; `[Enter]` toggles selected row in active scope. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
+Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, Mission Control modal keys, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
 
 Maintainer/debug prompt fixture dump:
 
@@ -119,9 +116,9 @@ Maintainer/debug prompt fixture dump:
 magi-code --dump-prompt --provider anthropic
 ```
 
-`--dump-prompt` prints machine-readable JSON with provider-ready eval system prompt and tool schemas, then exits without authentication. Dump mode strips installed skills, subagent identities, and AGENTS/instruction context so prompt-guidance evals stay focused on built-in tool guidance. Eval harness and skill bench docs live in [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md); full command reference lives in [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
+`--dump-prompt` exits before authentication and prints provider-ready eval JSON. Eval harness and skill bench docs live in [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md) and [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
 
-User customization files live under `~/.magi-code` (`AGENTS.md`, `settings.json`, configured absolute markdown instruction files, `prompts/`, `skills/`, `primary-agents/`, `subagents/`). Project-scoped settings can live at `<cwd>/.magi-code/settings.json` and override global settings for that cwd only. Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
+User customization files live under `~/.magi-code`; project-scoped settings can live at `<cwd>/.magi-code/settings.json` and override global settings for that cwd only. Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
 
 See [Installation and updates](docs/features/installation-and-updates.md) for release-tag installs, stable `magi-code --update`, built binaries, and aliases.
 
@@ -147,83 +144,21 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 
 Feature docs index: [docs/features/](docs/features/)
 
-### Built-in tool notes
-
-| Tool | Purpose | Supported languages | Key args |
-| --- | --- | --- | --- |
-| `repo_map` | Compact ranked structural codebase map using tree-sitter symbol extraction. | Rust, Python, TypeScript/TSX, Go | `path`, `query`, `maxTokens` |
-
 ## Configuration essentials
 
-- Runtime state defaults to `~/.magi-code`.
-- Existing `~/.mc` auto-migrates on first launch only when `MC_HOME` is unset and `~/.magi-code` does not exist. If both directories exist, no migration occurs and `~/.magi-code` is used.
-- Set `MC_HOME` to isolate runs, profiles, or tests.
-- `~/.magi-code/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.magi-code/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths`, opt-in `instructions.subdir_discovery`, `mcp_servers` stdio/HTTP tool servers, per-model `context.model_overrides`, disabled lists such as `tools.disabled`, `skills.disabled`, and `subagents.disabled`, plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
-- `~/.magi-code/auth.json` stores provider-keyed credentials; keep it private.
-- Precedence: CLI flags > environment variables > exact cwd `<cwd>/.magi-code/settings.json` > `~/.magi-code/settings.json`/`auth.json` > defaults. No parent-directory project settings search.
-- Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md). Hook provider context injection display uses `hooks.injected_content.*` for Mission Control transcript/activity visibility; these settings do not enable injection itself.
-
-Opt-in subdirectory `AGENTS.md` discovery:
-
-```json
-{"instructions": {"subdir_discovery": true}}
-```
-
-Default false. When enabled, path-aware built-in tools (`read`, `view_image`, `edit`, `write`, `list_files`, plus explicit-path `grep`, `find`, and `ast_grep`) load newly discovered subdirectory `AGENTS.md` files as provider-visible context, nearest ancestor first. Walk stays inside active project root, stops before root `AGENTS.md`, is symlink-safe, caps files at 256KB, and dedupes per session. Excludes `bash`, browser, web/code search, MCP, skills, and subagents.
-
-MCP stdio and HTTP tool servers are configured under `mcp_servers` in `settings.json` and exposed to the agent as `mcp__<server>__<tool>`. Diagnose setup with `magi-code mcp list` or `magi-code mcp test <server>`; authenticate OAuth HTTP servers with `magi-code mcp login <server>`. Full transport, OAuth, security, header-redaction, and diagnostics details live in [MCP stdio and HTTP tools](docs/features/mcp-stdio-tools.md).
-
-Example `view_image` vision tool settings:
-
-```json
-{
-  "tools": {
-    "view_image": {
-      "vision_model": {
-        "provider": "local-vision",
-        "model": "vision-model-id"
-      },
-      "absolute_paths": true,
-      "max_image_bytes": 5242880
-    }
-  }
-}
-```
-
-`view_image` requires an absolute `path` and `prompt`, supports `png`, `jpg`, `jpeg`, `gif`, and `webp`, and sends image bytes to configured `openai-codex`/`openai` Responses API, Anthropic, Claude Code direct Anthropic Messages API, or OpenAI-compatible custom provider vision model. It never falls back to active chat model.
-
-Example custom provider catalog override:
-
-```json
-{
-  "custom_providers": {
-    "zai": {
-      "label": "Z.ai",
-      "base_url": "https://api.z.ai/api/coding/paas/v4",
-      "api_key_env_var": "ZAI_API_KEY",
-      "extra_models": ["glm-5.2"]
-    }
-  }
-}
-```
-
-`extra_models` augments provider `/models` discovery for validation; it does not replace live catalog parsing.
-
-Example isolated run:
-
-```sh
-MC_HOME=.mc-local cargo run --bin magi-code -- --no-session
-```
+- Runtime state defaults to `~/.magi-code`; set `MC_HOME` to isolate runs, profiles, or tests.
+- Project overrides live only at exact cwd `<cwd>/.magi-code/settings.json`; no parent-directory search.
+- `settings.json` is non-secret; `auth.json` stores provider credentials and must stay private.
+- Precedence: CLI flags > environment variables > cwd project settings > global settings/auth > defaults.
+- Configuration docs cover schema, paths, project/global merge behavior, subdirectory `AGENTS.md` discovery, MCP servers, custom providers, `view_image`, hooks, tool settings, and environment variables: [Configuration](docs/features/configuration.md).
 
 ## Security essentials
 
-- Never commit `~/.magi-code/auth.json`, access tokens, refresh tokens, API keys, account ids, transcripts containing secrets, or live auth output.
-- Do not use `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY` for `openai-codex` OAuth, `anthropic`, or `claude-code`; Anthropic uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth only, and `claude-code` isolates API-key env vars from its Claude Code OAuth direct HTTP path to avoid API billing.
+- Never commit credentials, tokens, account ids, transcripts containing secrets, or live auth output.
 - Provider credentials are assistant transport credentials only; `magi-code --update` uses Git/GitHub SSH authentication.
 - `bash` / `shell` has guardrails but no OS-level isolation; sandbox hostile repositories separately.
-- MCP stdio servers are external local processes. MCP HTTP servers are remote or localhost endpoints and must use HTTPS except localhost loopback HTTP. Keep `settings.json` non-secret: use `{env:VAR_NAME}` for sensitive static HTTP headers, never literal bearer/API keys. For OAuth HTTP MCP, configure `oauth`, run `magi-code mcp login <server>`, and keep tokens in `$MC_HOME/mcp-tokens/<server>.json` with owner-only permissions. magi-code redacts HTTP header values, OAuth tokens, and sanitized URLs in diagnostics. Use `magi-code mcp list` and `magi-code mcp test <server>` for diagnostics.
-- `web_fetch` performs one public HTTP(S) GET with required `url` and optional `maxTokens` (1,000–10,000, default 5,000), blocks private/local DNS targets, follows no redirects, sends no auth/custom headers/body/cookies, and extracts HTML to readable Markdown/text without JavaScript rendering.
-- Search tools require `EXA_API_KEY` from process environment only; never store it in settings, auth files, sessions, hooks, fixtures, or prompts.
+- `settings.json` is non-secret. Use environment references for sensitive MCP HTTP headers; keep OAuth tokens under `$MC_HOME/mcp-tokens/<server>.json`.
+- Search tools require `EXA_API_KEY` from process environment only.
 
 See [Security notes](docs/features/security.md) and [Tools and safety model](docs/features/tools-and-safety.md) for full boundaries.
 
@@ -254,6 +189,12 @@ Public Rust API compatibility is guarded in CI with `cargo semver-checks` on pul
 - [PRDs](docs/prd/)
 - [ADRs](docs/adr/)
 - [RFCs](docs/rfc/)
+
+## Evaluations
+
+<a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge Report" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2.svg"></a>
+
+Maintainer evals cover prompt-fixture dumps, tool-choice cases, native skill benches, candidate skill gates, and SkillOpt bridge artifacts. See [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md) and [Eval crate README](evals/magi-code-evals/README.md).
 
 ## License
 
