@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.48.2] - 2026-07-02
+
 ### Fixed
 
 - Fixed Anthropic stream parser diagnostics when `message_stop` arrives with pending `tool_use` content blocks. Error message now includes recent parsed event types, pending tool id/name, and argument byte count without leaking raw partial arguments. Added regression coverage for partial `input_json_delta` followed by `message_stop`.

@@ -44,6 +44,24 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.48.2`
+
+`v0.48.2` is a patch release hardening the Anthropic stream parser for `message_stop` with pending `tool_use` content blocks and cleaning README tool documentation.
+
+Before tagging `v0.48.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.48.2"` and README badges or version references match.
+2. Confirm the `v0.48.2` changelog calls out:
+   - Anthropic stream parser diagnostics when `message_stop` arrives with pending `tool_use` content blocks: error message now includes recent parsed event types, pending tool id/name, and argument byte count without leaking raw partial arguments, with regression coverage for partial `input_json_delta` followed by `message_stop`.
+   - Cleaned README tool documentation by moving EvalForge imagery into a dedicated Evaluations section and documenting `view_image` alongside related configuration and tool-safety references.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.48.2`.
+5. Commit with subject `release: v0.48.2`.
+6. Create and push the immutable annotated tag `v0.48.2`.
+7. Publish a GitHub Release for `v0.48.2` using the changelog notes.
+
+Do not tag `v0.48.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.48.1`
 
 `v0.48.1` is a requested patch release with `list_files` directory inclusion support, reliability fixes across MCP/process/login/persistence/file-lock paths, Mission Control activity visibility for main-thread assistant messages, focused module splits, and `magi-code dna` extraction into the standalone `codebase-dna` crate.
