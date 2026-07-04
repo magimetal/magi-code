@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added token/context count summary to the `/system-prompt` Mission Control modal, showing estimated token count, max context window, and percentage using existing token projection and context budget facilities.
 - Added skill source directory display in the `/skills` Mission Control modal, showing the parent directory of each discovered skill next to its name.
 ### Fixed
 

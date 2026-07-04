@@ -1888,6 +1888,8 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
 
     let modal = ui_state.modals.system_prompt_modal.as_ref().unwrap();
     assert!(!modal.content.trim().is_empty());
+    assert!(modal.content.contains("tokens /"));
+    assert!(modal.content.contains("max ("));
     assert!(modal.content.contains("## Available Tools"));
     assert!(modal.content.contains("<Subagent-Identities>"));
     assert!(modal.content.contains("- `reviewer` — Code review"));
