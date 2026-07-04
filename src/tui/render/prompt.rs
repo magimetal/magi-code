@@ -18,8 +18,8 @@ use ratatui::{
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&state.input).is_some();
     let block = prompt_block(state.is_prompt_focused(), is_bash_mode)
-        .title(prompt_agent_title(state, is_bash_mode))
-        .title_bottom(prompt_status_title(state, is_bash_mode))
+        .title(prompt_status_title(state, is_bash_mode))
+        .title_bottom(prompt_agent_title(state, is_bash_mode))
         .title_bottom(prompt_metadata_title(state).alignment(Alignment::Right));
     let inner = block.inner(area);
     frame.render_widget(block, area);

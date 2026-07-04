@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Changed Mission Control prompt pane border titles so the running prompt status and `[Alt-C]` cancel hint appear on the top-left border, while the `Prompt [Alt-P] • [Shift-Tab] Agent: …` title appears on the bottom-left border.
+
 ## [0.49.0] - 2026-07-04
 
 ### Added
