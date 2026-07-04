@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed autocomplete popup name column overlapping description text for long slash commands (`/system-prompt`, `/prune-sessions`). Name column now dynamically sizes to the widest visible candidate with a fixed gap so descriptions never butt against long command names.
 - Fixed `ast_grep` tool to silently ignore empty/whitespace `rewrite` arguments instead of erroring.
 
 ## [0.49.0] - 2026-07-04
