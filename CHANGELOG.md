@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `ast_grep` tool to silently ignore empty/whitespace `rewrite` arguments instead of erroring.
+
 ## [0.49.0] - 2026-07-04
 
 ### Added
