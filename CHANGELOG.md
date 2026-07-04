@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Changed Mission Control prompt pane border titles so the running prompt status and `[Alt-C]` cancel hint appear on the top-left border, while the `Prompt [Alt-P] • [Shift-Tab] Agent: …` title appears on the bottom-left border.
 ### Added
 
 - Added token/context count summary to the `/system-prompt` Mission Control modal, showing estimated token count, max context window, and percentage using existing token projection and context budget facilities.
