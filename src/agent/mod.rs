@@ -43,7 +43,8 @@ use crate::{
     hooks::{HookPhase, HookPolicyError, HookRuntime},
     instructions::InstructionFile,
     output::{
-        ActivityEvent, ActivityId, ActivitySender, HookContextMetadata, InvocationMode, OutputEvent,
+        ActivityEvent, ActivityId, ActivitySender, ContextUsageSource, HookContextMetadata,
+        InvocationMode, OutputEvent,
     },
     providers::{
         ChatMessage, Provider, ProviderConversationItem, ProviderRequest, ToolCall, Usage,
@@ -282,6 +283,35 @@ fn prompt_cache_key_for_session_id(session_id: &str) -> String {
         .collect()
 }
 
+fn prompt_cache_key_for_subagent(provider_id: &str, model: &str, agent_id: &str) -> String {
+    let material = format!("provider={provider_id}\nmodel={model}\nidentity={agent_id}");
+    let digest = Sha256::digest(material.as_bytes());
+    format!("magi-code-session-{}", lower_hex(digest))
+        .chars()
+        .take("magi-code-session-".len() + 32)
+        .collect()
+}
+
+fn prompt_cache_key_for_run(
+    run: &AgentRunRequest<'_, '_>,
+    provider_id: &str,
+    model: &str,
+) -> Option<String> {
+    match run.invocation_mode {
+        InvocationMode::Subagent => run
+            .agent_id
+            .as_deref()
+            .map(|agent_id| prompt_cache_key_for_subagent(provider_id, model, agent_id))
+            .or_else(|| {
+                run.session
+                    .map(|session| prompt_cache_key_for_session_id(session.id()))
+            }),
+        InvocationMode::Print | InvocationMode::Shell | InvocationMode::MissionControl => run
+            .session
+            .map(|session| prompt_cache_key_for_session_id(session.id())),
+    }
+}
+
 fn join_title_if_finished(title_handle: &mut Option<std::thread::JoinHandle<()>>) -> bool {
     if title_handle
         .as_ref()
@@ -348,6 +378,8 @@ struct RequestTokenProjectionCache {
     base_projection: ContextTokenCount,
     projected_turn_items: usize,
     projected_turn_tokens: usize,
+    calibrated_turn_items: Option<usize>,
+    calibrated_tokens: usize,
 }
 
 impl RequestTokenProjectionCache {
@@ -362,6 +394,8 @@ impl RequestTokenProjectionCache {
             ),
             projected_turn_items: 0,
             projected_turn_tokens: 0,
+            calibrated_turn_items: None,
+            calibrated_tokens: 0,
         }
     }
 
@@ -370,6 +404,21 @@ impl RequestTokenProjectionCache {
     }
 
     fn project_turn_items(&mut self, turn_items: &[ProviderConversationItem]) -> ContextTokenCount {
+        if let Some(calibrated_turn_items) = self.calibrated_turn_items
+            && calibrated_turn_items <= turn_items.len()
+        {
+            let delta_projection = project_provider_conversation_items_tokens(
+                &self.provider_id,
+                &self.model,
+                &turn_items[calibrated_turn_items..],
+            );
+            return ContextTokenCount {
+                tokens: self
+                    .calibrated_tokens
+                    .saturating_add(delta_projection.tokens),
+                source: ContextUsageSource::LastProviderUsage,
+            };
+        }
         if turn_items.len() < self.projected_turn_items {
             self.projected_turn_items = 0;
             self.projected_turn_tokens = 0;
@@ -392,6 +441,16 @@ impl RequestTokenProjectionCache {
                 .saturating_add(self.projected_turn_tokens),
             source: self.base_projection.source,
         }
+    }
+
+    fn calibrate_anthropic_input_tokens(&mut self, turn_item_count: usize, input_tokens: usize) {
+        if self.provider_id != crate::providers::ANTHROPIC_PROVIDER {
+            return;
+        }
+        self.calibrated_turn_items = Some(turn_item_count);
+        self.calibrated_tokens = input_tokens;
+        self.projected_turn_items = turn_item_count;
+        self.projected_turn_tokens = input_tokens.saturating_sub(self.base_projection.tokens);
     }
 }
 
@@ -727,7 +786,7 @@ impl AgentSession {
         let mut auto_continue_used = false;
         loop {
             cancellation.check()?;
-            let (request, request_sequence, request_input_tokens) =
+            let (request, request_sequence, request_input_tokens, request_turn_item_count) =
                 self.build_turn_request_and_emit_context_usage(&mut state, &mut run)?;
 
             let stream_result = match self.collect_provider_turn(
@@ -762,6 +821,11 @@ impl AgentSession {
                 return Err(error);
             }
 
+            if let Some(input_tokens) = stream_result.provider_input_tokens {
+                state
+                    .request_projection_cache
+                    .calibrate_anthropic_input_tokens(request_turn_item_count, input_tokens);
+            }
             if stream_result.tool_calls.is_empty() {
                 self.complete_assistant_turn_without_tools(&mut state, &mut run, &cancellation)?;
                 cancellation.check()?;
@@ -817,9 +881,7 @@ impl AgentSession {
             self.build_initial_conversation(&provider_prompt, run.session)?;
         let base_conversation =
             Arc::<[ProviderConversationItem]>::from(initial_conversation.conversation.clone());
-        let prompt_cache_key = run
-            .session
-            .map(|session| prompt_cache_key_for_session_id(session.id()));
+        let prompt_cache_key = prompt_cache_key_for_run(run, &self.provider_id, &self.model);
         let initial_request = self.request_from_conversation(
             initial_conversation.conversation.clone(),
             None,
@@ -971,7 +1033,8 @@ impl AgentSession {
         &self,
         state: &mut PrintTurnState<'_>,
         run: &mut AgentRunRequest<'_, '_>,
-    ) -> anyhow::Result<(ProviderRequest, u64, usize)> {
+    ) -> anyhow::Result<(ProviderRequest, u64, usize, usize)> {
+        let request_turn_item_count = state.turn_state.request_items_slice().len();
         let request = self.request_from_shared_conversation(
             Arc::clone(&state.base_conversation),
             state.turn_state.request_items_slice(),
@@ -995,7 +1058,12 @@ impl AgentSession {
                 request_sequence: current_request_sequence,
             })?;
         }
-        Ok((request, current_request_sequence, context_projection.tokens))
+        Ok((
+            request,
+            current_request_sequence,
+            context_projection.tokens,
+            request_turn_item_count,
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -9,6 +9,7 @@ pub(crate) enum ContextUsageSource {
     TokenizerEstimate,
     FallbackProjection,
     TokenizerProjection,
+    LastProviderUsage,
     ProviderExact,
     ProviderPartial,
 }

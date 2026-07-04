@@ -1,5 +1,6 @@
 use crate::{
     agent::cancellation::AgentCancellation,
+    config::AnthropicCacheTtl,
     model_catalog::ModelCatalogEntry,
     providers::{
         ANTHROPIC_PROVIDER, HttpRequest, HttpTransport, MessageRole, ProviderConversationItem,
@@ -27,12 +28,14 @@ pub(crate) const DEFAULT_MAX_TOKENS: u64 = 4096;
 const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 const ANTHROPIC_STREAM_RECENT_EVENT_LIMIT: usize = 5;
+const ANTHROPIC_EXTENDED_CACHE_TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
 
 #[derive(Clone)]
 pub struct AnthropicProvider<T> {
     model: String,
     api_key: String,
     transport: T,
+    cache_ttl: AnthropicCacheTtl,
 }
 
 impl<T: fmt::Debug> fmt::Debug for AnthropicProvider<T> {
@@ -42,6 +45,7 @@ impl<T: fmt::Debug> fmt::Debug for AnthropicProvider<T> {
             .field("model", &self.model)
             .field("api_key", &"<redacted>")
             .field("transport", &self.transport)
+            .field("cache_ttl", &self.cache_ttl)
             .finish()
     }
 }
@@ -52,15 +56,21 @@ impl<T> AnthropicProvider<T> {
             model: model.into(),
             api_key: api_key.into(),
             transport,
+            cache_ttl: AnthropicCacheTtl::default(),
         }
+    }
+
+    pub fn with_cache_ttl(mut self, cache_ttl: AnthropicCacheTtl) -> Self {
+        self.cache_ttl = cache_ttl;
+        self
     }
 
     pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
         HttpRequest {
             method: "POST".to_string(),
             url: ANTHROPIC_MESSAGES_URL.to_string(),
-            headers: anthropic_headers(&self.api_key, "text/event-stream"),
-            body: anthropic_messages_body(&self.model, request),
+            headers: anthropic_headers(&self.api_key, "text/event-stream", self.cache_ttl),
+            body: anthropic_messages_body_with_cache_ttl(&self.model, request, self.cache_ttl),
         }
     }
 
@@ -68,7 +78,12 @@ impl<T> AnthropicProvider<T> {
         HttpRequest {
             method: "GET".to_string(),
             url: format!("{ANTHROPIC_MODELS_URL}?limit=1000"),
-            headers: anthropic_headers(&self.api_key, "application/json"),
+            headers: anthropic_headers(
+                &self.api_key,
+                "application/json",
+                AnthropicCacheTtl::FiveMinutes,
+            ),
+
             body: Value::Null,
         }
     }
@@ -119,8 +134,12 @@ impl<T: HttpTransport + Send + Sync> crate::providers::Provider for AnthropicPro
     }
 }
 
-fn anthropic_headers(api_key: &str, accept: &str) -> BTreeMap<String, String> {
-    BTreeMap::from([
+fn anthropic_headers(
+    api_key: &str,
+    accept: &str,
+    cache_ttl: AnthropicCacheTtl,
+) -> BTreeMap<String, String> {
+    let mut headers = BTreeMap::from([
         ("accept".to_string(), accept.to_string()),
         (
             "anthropic-version".to_string(),
@@ -129,17 +148,50 @@ fn anthropic_headers(api_key: &str, accept: &str) -> BTreeMap<String, String> {
         ("content-type".to_string(), "application/json".to_string()),
         ("user-agent".to_string(), package_user_agent()),
         ("x-api-key".to_string(), api_key.to_string()),
-    ])
+    ]);
+    if cache_ttl == AnthropicCacheTtl::OneHour {
+        headers.insert(
+            "anthropic-beta".to_string(),
+            ANTHROPIC_EXTENDED_CACHE_TTL_BETA.to_string(),
+        );
+    }
+    headers
 }
 
 pub(crate) fn anthropic_messages_body(model: &str, request: &ProviderRequest) -> Value {
-    anthropic_messages_body_with_system_prefix(model, request, None)
+    anthropic_messages_body_with_cache_ttl(model, request, AnthropicCacheTtl::default())
+}
+
+pub(crate) fn anthropic_messages_body_with_cache_ttl(
+    model: &str,
+    request: &ProviderRequest,
+    cache_ttl: AnthropicCacheTtl,
+) -> Value {
+    anthropic_messages_body_with_system_prefix(model, request, None, cache_ttl)
 }
 
 pub(crate) fn anthropic_messages_body_with_system_prefix(
     model: &str,
     request: &ProviderRequest,
     system_prefix: Option<&str>,
+    cache_ttl: AnthropicCacheTtl,
+) -> Value {
+    anthropic_messages_body_with_system_prefix_inner(model, request, system_prefix, Some(cache_ttl))
+}
+
+pub(crate) fn anthropic_messages_body_with_system_prefix_without_cache_control(
+    model: &str,
+    request: &ProviderRequest,
+    system_prefix: Option<&str>,
+) -> Value {
+    anthropic_messages_body_with_system_prefix_inner(model, request, system_prefix, None)
+}
+
+fn anthropic_messages_body_with_system_prefix_inner(
+    model: &str,
+    request: &ProviderRequest,
+    system_prefix: Option<&str>,
+    cache_ttl: Option<AnthropicCacheTtl>,
 ) -> Value {
     let mut state = AnthropicBodyBuildState::default();
     for item in request.conversation_items_iter() {
@@ -151,6 +203,9 @@ pub(crate) fn anthropic_messages_body_with_system_prefix(
         "stream": request.stream,
         "messages": state.messages,
     });
+    if let Some(cache_ttl) = cache_ttl {
+        body["cache_control"] = anthropic_cache_control_json(cache_ttl);
+    }
     let system = response_instructions_with_prefix(request, system_prefix);
     if !system.is_empty() {
         body["system"] = json!(system);
@@ -159,6 +214,13 @@ pub(crate) fn anthropic_messages_body_with_system_prefix(
         body["tools"] = anthropic_tools_json(request.tool_definitions_json());
     }
     body
+}
+
+fn anthropic_cache_control_json(cache_ttl: AnthropicCacheTtl) -> Value {
+    match cache_ttl {
+        AnthropicCacheTtl::FiveMinutes => json!({"type":"ephemeral"}),
+        AnthropicCacheTtl::OneHour => json!({"type":"ephemeral","ttl":"1h"}),
+    }
 }
 
 fn response_instructions_with_prefix(
@@ -788,6 +850,53 @@ mod tests {
         assert_eq!(http.body["model"], "claude-test");
         assert_eq!(http.body["max_tokens"], DEFAULT_MAX_TOKENS);
         assert_eq!(http.body["stream"], true);
+    }
+
+    #[test]
+    fn anthropic_request_default_cache_control_uses_five_minute_shape() {
+        let body = anthropic_messages_body(
+            "claude-test",
+            &ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
+        );
+
+        assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
+        assert!(body["cache_control"].get("ttl").is_none());
+    }
+
+    #[test]
+    fn anthropic_request_with_system_prefix_includes_cache_control() {
+        let body = anthropic_messages_body_with_system_prefix(
+            "claude-test",
+            &ProviderRequest::new(
+                "ignored",
+                vec![ChatMessage::system("base sys"), ChatMessage::user("hello")],
+            ),
+            Some("prefix sys"),
+            AnthropicCacheTtl::FiveMinutes,
+        );
+
+        assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
+        assert_eq!(body["system"], "prefix sys\n\nbase sys");
+    }
+
+    #[test]
+    fn anthropic_request_one_hour_cache_control_emits_ttl() {
+        let provider =
+            AnthropicProvider::new("claude-test", "secret", CapturingTransport::default())
+                .with_cache_ttl(AnthropicCacheTtl::OneHour);
+        let http = provider.build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ));
+
+        assert_eq!(
+            http.body["cache_control"],
+            json!({"type":"ephemeral","ttl":"1h"})
+        );
+        assert_eq!(
+            http.headers["anthropic-beta"],
+            ANTHROPIC_EXTENDED_CACHE_TTL_BETA
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::{
     context::{project_text_tokens, usage_input_tokens},
     output::{ContextUsageSource, OutputEvent, redact_sensitive_text},
     providers::{
-        Provider, ProviderEvent, ProviderRequest, ToolCall,
+        ANTHROPIC_PROVIDER, Provider, ProviderEvent, ProviderRequest, ToolCall, Usage,
         error::incomplete_semantic_progress_timeout_error,
     },
     sessions::SessionEventKind,
@@ -31,6 +31,7 @@ pub(super) struct ProviderEventCollector<'a, 'sink, 'run> {
 pub(super) struct ProviderStreamResult {
     pub(super) tool_calls: Vec<ToolCall>,
     pub(super) reasoning_summaries: Vec<String>,
+    pub(super) provider_input_tokens: Option<usize>,
 }
 
 pub(super) struct ProviderStreamFailure {
@@ -103,6 +104,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     let mut observed_function_response_item = false;
     let mut observed_reasoning_delta = false;
     let mut reasoning_preview = String::new();
+    let mut provider_input_tokens = None;
     let mut projection_tracker = ContextProjectionTracker::new(
         collector.provider_id,
         collector.model,
@@ -157,9 +159,10 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                     emit_delta(&delta, true)?;
                 }
                 ProviderEvent::Usage(usage) => {
+                    let input_tokens = provider_usage_input_tokens(collector.provider_id, &usage);
                     if let Some(sink) = collector.output_sink.as_deref_mut()
                         && let Err(error) = sink.output_event(OutputEvent::ContextUsage {
-                            current_tokens: usage_input_tokens(&usage),
+                            current_tokens: input_tokens,
                             max_tokens: collector.context_budget_max_tokens,
                             reasoning_tokens: usage
                                 .reasoning_tokens
@@ -175,13 +178,15 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         }
                         return Err(error);
                     }
+                    provider_input_tokens = Some(input_tokens);
                     accumulate_total_tokens(collector.output, &usage);
                     collector.output.usage = Some(usage);
                 }
                 ProviderEvent::UsagePartial(usage) => {
+                    let input_tokens = provider_usage_input_tokens(collector.provider_id, &usage);
                     if let Some(sink) = collector.output_sink.as_deref_mut()
                         && let Err(error) = sink.output_event(OutputEvent::ContextUsage {
-                            current_tokens: usage_input_tokens(&usage),
+                            current_tokens: input_tokens,
                             max_tokens: collector.context_budget_max_tokens,
                             reasoning_tokens: usage
                                 .reasoning_tokens
@@ -324,6 +329,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     Ok(ProviderStreamResult {
         tool_calls,
         reasoning_summaries,
+        provider_input_tokens,
     })
 }
 
@@ -430,6 +436,17 @@ fn event_current_tokens(event: &OutputEvent) -> usize {
         OutputEvent::ContextUsage { current_tokens, .. } => *current_tokens,
         _ => unreachable!("context projection tracker only emits context usage"),
     }
+}
+
+fn provider_usage_input_tokens(provider_id: &str, usage: &Usage) -> usize {
+    if provider_id == ANTHROPIC_PROVIDER {
+        let tokens = usage
+            .input
+            .saturating_add(usage.cache_read)
+            .saturating_add(usage.cache_write);
+        return usize::try_from(tokens).unwrap_or(usize::MAX);
+    }
+    usage_input_tokens(usage)
 }
 
 fn accumulate_total_tokens(output: &mut AgentRunOutput, usage: &crate::providers::Usage) {

@@ -47,11 +47,22 @@ pub enum SettingsListKind {
     Subagents,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub enum AnthropicCacheTtl {
+    #[default]
+    #[serde(rename = "5m")]
+    FiveMinutes,
+    #[serde(rename = "1h")]
+    OneHour,
+}
+
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
     pub selected_model: SelectedModelSettings,
     pub no_color: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anthropic_cache_ttl: Option<AnthropicCacheTtl>,
     #[serde(
         default = "default_file_autocomplete_respects_gitignore",
         skip_serializing_if = "is_true"
@@ -89,6 +100,7 @@ impl Default for Settings {
         Self {
             selected_model: SelectedModelSettings::default(),
             no_color: None,
+            anthropic_cache_ttl: None,
             file_autocomplete_respects_gitignore: true,
             context: None,
             session_titles: SessionTitleSettings::default(),
@@ -701,6 +713,8 @@ struct SettingsWire {
     model: Option<String>,
     #[serde(default)]
     no_color: Option<bool>,
+    #[serde(default)]
+    anthropic_cache_ttl: Option<AnthropicCacheTtl>,
     #[serde(default = "default_file_autocomplete_respects_gitignore")]
     file_autocomplete_respects_gitignore: bool,
     #[serde(default)]
@@ -765,6 +779,7 @@ impl<'de> Deserialize<'de> for Settings {
         let settings = Self {
             selected_model: wire.selected_model,
             no_color: wire.no_color,
+            anthropic_cache_ttl: wire.anthropic_cache_ttl,
             file_autocomplete_respects_gitignore: wire.file_autocomplete_respects_gitignore,
             context: wire.context,
             session_titles: wire.session_titles,
@@ -1454,6 +1469,14 @@ fn update_raw_from_settings(
     if settings.selected_primary_agent.is_some() || object.contains_key("selected_primary_agent") {
         object.insert("selected_primary_agent".to_string(), selected_primary_agent);
     }
+    if let Some(cache_ttl) = settings.anthropic_cache_ttl {
+        object.insert(
+            "anthropic_cache_ttl".to_string(),
+            serde_json::to_value(cache_ttl)?,
+        );
+    } else {
+        object.remove("anthropic_cache_ttl");
+    }
     if scope == SettingsScope::Global {
         insert_default_schema_ref_if_absent(raw);
     }
@@ -1704,6 +1727,7 @@ mod tests {
             "skills",
             "subagents",
             "instructions",
+            "anthropic_cache_ttl",
         ] {
             assert!(schema_text.contains(key), "schema missing {key}");
         }
@@ -1712,6 +1736,41 @@ mod tests {
             SETTINGS_SCHEMA_RELATIVE_REF
         );
         assert_eq!(read_settings(&paths).unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn anthropic_cache_ttl_settings_parse_serialize_and_validate_schema() {
+        let settings: Settings = serde_json::from_str(r#"{"anthropic_cache_ttl":"1h"}"#).unwrap();
+        assert_eq!(
+            settings.anthropic_cache_ttl,
+            Some(AnthropicCacheTtl::OneHour)
+        );
+        assert_eq!(
+            serde_json::to_value(&settings).unwrap()["anthropic_cache_ttl"],
+            "1h"
+        );
+
+        let five_minute_settings: Settings =
+            serde_json::from_str(r#"{"anthropic_cache_ttl":"5m"}"#).unwrap();
+        assert_eq!(
+            five_minute_settings.anthropic_cache_ttl,
+            Some(AnthropicCacheTtl::FiveMinutes)
+        );
+        assert_eq!(
+            serde_json::to_value(&five_minute_settings).unwrap()["anthropic_cache_ttl"],
+            "5m"
+        );
+
+        let default_settings: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(default_settings.anthropic_cache_ttl, None);
+        assert!(
+            serde_json::to_value(&default_settings)
+                .unwrap()
+                .get("anthropic_cache_ttl")
+                .is_none()
+        );
+        let schema = serde_json::to_string(&schemars::schema_for!(Settings)).unwrap();
+        assert!(schema.contains("anthropic_cache_ttl"), "{schema}");
     }
 
     #[test]

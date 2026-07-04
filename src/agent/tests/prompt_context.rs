@@ -38,6 +38,69 @@ fn agent_prompt_cache_key_session_requests_reuse_bounded_hash() {
 }
 
 #[test]
+fn subagent_prompt_cache_key_uses_identity_material_not_session_id() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session_a = manager.create().unwrap();
+    let session_b = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let agent = AgentSession::from_system_prompt(
+        "system profile prompt".to_string(),
+        AgentSessionConfig::for_model("model").with_context_budget(ContextBudget {
+            enabled: false,
+            ..ContextBudget::default()
+        }),
+    );
+
+    for (session, agent_id) in [
+        (&session_a, "identity-a"),
+        (&session_b, "identity-a"),
+        (&session_b, "identity-b"),
+    ] {
+        agent
+            .run_print_with_tools_streaming_output_cancellable(
+                &provider,
+                AgentRunRequest {
+                    initial_instructions: &[],
+                    prompt: "child prompt",
+                    tools: None,
+                    hooks: None,
+                    session: Some(session),
+                    cwd: temp.path(),
+                    output_sink: None,
+                    cancellation: AgentCancellation::default(),
+                    session_title_job: None,
+                    semantic_progress_timeout: None,
+                    invocation_mode: crate::output::InvocationMode::Subagent,
+                    agent_id: Some(agent_id.to_string()),
+                    herdr_reporter: None,
+                },
+            )
+            .unwrap();
+    }
+
+    let requests = provider.requests();
+    let expected_a =
+        expected_prompt_cache_key_for_subagent(&agent.provider_id, &agent.model, "identity-a");
+    let expected_b =
+        expected_prompt_cache_key_for_subagent(&agent.provider_id, &agent.model, "identity-b");
+    assert_eq!(expected_a.len(), "magi-code-session-".len() + 32);
+    assert!(expected_a.starts_with("magi-code-session-"));
+    assert_eq!(requests[0].prompt_cache_key(), Some(expected_a.as_str()));
+    assert_eq!(requests[1].prompt_cache_key(), Some(expected_a.as_str()));
+    assert_eq!(requests[2].prompt_cache_key(), Some(expected_b.as_str()));
+    assert_ne!(expected_a, expected_b);
+    assert_ne!(
+        expected_a,
+        expected_prompt_cache_key_for_session_id(session_a.id())
+    );
+}
+
+#[test]
 fn agent_prompt_cache_key_sessionless_requests_omit_key() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = ScriptedProvider::new(vec![vec![
@@ -497,6 +560,72 @@ fn context_usage_refreshes_from_provider_usage_input_tokens() {
             ..
         }
     )));
+}
+
+#[test]
+fn anthropic_context_projection_calibrates_next_request_from_provider_usage() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::Usage(Usage {
+                input: 100,
+                output: 1,
+                cache_read: 40,
+                cache_write: 20,
+                total: 161,
+                ..Usage::default()
+            }),
+            read_call("call_1"),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("claude-test", &[], &SkillDiscovery::default())
+        .with_provider_id(crate::providers::ANTHROPIC_PROVIDER)
+        .with_context_budget(crate::context::ContextBudget {
+            max_tokens: 8_000,
+            reserve_tokens: 0,
+            ..crate::context::ContextBudget::default()
+        });
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let request_usage = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::ContextUsage {
+                current_tokens,
+                source,
+                request_sequence,
+                ..
+            } => Some((*current_tokens, *source, *request_sequence)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert!(
+        request_usage
+            .iter()
+            .any(|usage| { *usage == (160, crate::output::ContextUsageSource::ProviderExact, 0,) })
+    );
+    assert!(request_usage.iter().any(|(tokens, source, sequence)| {
+        *sequence == 1
+            && *tokens > 160
+            && *source == crate::output::ContextUsageSource::LastProviderUsage
+    }));
 }
 
 #[test]

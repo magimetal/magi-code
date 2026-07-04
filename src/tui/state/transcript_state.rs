@@ -68,7 +68,9 @@ pub(super) fn merge_context_usage(
 fn context_usage_source_strength(source: ContextUsageSource) -> u8 {
     match source {
         ContextUsageSource::ProviderExact => 4,
-        ContextUsageSource::TokenizerEstimate | ContextUsageSource::TokenizerProjection => 3,
+        ContextUsageSource::LastProviderUsage
+        | ContextUsageSource::TokenizerEstimate
+        | ContextUsageSource::TokenizerProjection => 3,
         ContextUsageSource::FallbackEstimate | ContextUsageSource::FallbackProjection => 2,
         ContextUsageSource::ProviderPartial => 1,
     }

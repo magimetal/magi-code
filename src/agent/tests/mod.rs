@@ -660,6 +660,21 @@ fn expected_prompt_cache_key_for_session_id(session_id: &str) -> String {
         .collect()
 }
 
+fn expected_prompt_cache_key_for_subagent(
+    provider_id: &str,
+    model: &str,
+    agent_id: &str,
+) -> String {
+    use sha2::{Digest, Sha256};
+
+    let material = format!("provider={provider_id}\nmodel={model}\nidentity={agent_id}");
+    let digest = Sha256::digest(material.as_bytes());
+    format!("magi-code-session-{}", crate::hex::lower_hex(digest))
+        .chars()
+        .take("magi-code-session-".len() + 32)
+        .collect()
+}
+
 fn write_call(id: &str, path: &str, content: &str) -> ProviderEvent {
     ProviderEvent::ToolCall(ToolCall {
         id: id.to_string(),

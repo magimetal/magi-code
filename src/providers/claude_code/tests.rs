@@ -328,6 +328,7 @@ fn claude_code_body_includes_system_prefix_and_user_messages() {
     );
     assert!(http.body["system"].as_str().unwrap().contains("\n\nsys"));
     assert_eq!(http.body["messages"][0]["role"], "user");
+    assert!(http.body.get("cache_control").is_none());
 }
 
 #[test]

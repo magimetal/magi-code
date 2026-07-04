@@ -2,7 +2,9 @@ use crate::{
     agent::cancellation::AgentCancellation,
     agent::steering::AgentSteering,
     agent::{AgentSession, AgentSessionConfig},
-    config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
+    config::{
+        AnthropicCacheTtl, CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings,
+    },
     context::ContextBudget,
     output::{HookContextMetadata, InvocationMode, OutputEvent, ToolDispatchContext},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
@@ -148,7 +150,17 @@ fn custom_provider_from_config<T>(
 pub(crate) fn provider_from_selection(
     config: &EffectiveConfig,
     selection: &ProviderSelection,
+    cwd: &Path,
+) -> Result<Arc<dyn Provider>> {
+    let cache_ttl = crate::config::read_settings(&config.paths)?.anthropic_cache_ttl;
+    provider_from_selection_with_anthropic_cache_ttl(config, selection, cwd, cache_ttl)
+}
+
+fn provider_from_selection_with_anthropic_cache_ttl(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
     _cwd: &Path,
+    anthropic_cache_ttl: Option<AnthropicCacheTtl>,
 ) -> Result<Arc<dyn Provider>> {
     let selected_custom_provider = supported_custom_provider(config, selection)?;
     let auth = config.require_auth()?;
@@ -181,9 +193,13 @@ pub(crate) fn provider_from_selection(
         (OPENAI_CODEX_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
         ),
-        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::ApiKey { key }) => Ok(Arc::new(
-            AnthropicProvider::new(selection.model.clone(), key, ReqwestHttpTransport),
-        )),
+        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::ApiKey { key }) => {
+            let cache_ttl = anthropic_cache_ttl.unwrap_or_default();
+            Ok(Arc::new(
+                AnthropicProvider::new(selection.model.clone(), key, ReqwestHttpTransport)
+                    .with_cache_ttl(cache_ttl),
+            ))
+        }
         (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::OAuth { .. }) => {
             anyhow::bail!("provider 'anthropic' requires Anthropic API-key auth, not OAuth token")
         }
@@ -514,7 +530,12 @@ fn run_provider_once_streaming_inner(
             cwd: options.cwd.to_path_buf(),
         })?;
     }
-    let provider = provider_from_selection(config, &selection, options.cwd)?;
+    let provider = provider_from_selection_with_anthropic_cache_ttl(
+        config,
+        &selection,
+        options.cwd,
+        settings.anthropic_cache_ttl,
+    )?;
     let title_job = match settings.session_titles.eligible_config() {
         Ok(Some(title_config)) => {
             options

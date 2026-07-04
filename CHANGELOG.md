@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Anthropic automatic prompt caching via top-level `cache_control` on every Anthropic request body, reducing cached input token cost by up to 90% and latency by up to 85% for multi-turn sessions. TTL defaults to 5 minutes (resets on each cache read) with optional 1-hour extended TTL configurable via `anthropic_cache_ttl` setting. Claude Code bridge intentionally uses a no-cache body variant.
+- Added stable identity-based `prompt_cache_key` derivation for subagent runs so siblings with the same `{provider, model, identity}` reuse OpenAI cache prefixes instead of cold-starting per child session. Non-subagent modes keep session-id keys.
+- Added provider-usage-calibrated token projection for Anthropic context budget decisions, using authoritative `Usage.input` from the prior response instead of the `chars/4` fallback so compaction thresholds trigger accurately.
+
 ## [0.48.2] - 2026-07-02
 
 ### Fixed
