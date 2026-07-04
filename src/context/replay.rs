@@ -996,6 +996,7 @@ mod tests {
             timestamp: Utc::now(),
             session_id: "session".to_string(),
             cwd: PathBuf::from("/tmp/replay-test"),
+            session_path: Some(PathBuf::from("/tmp/replay-test")),
             payload,
         }
     }

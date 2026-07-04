@@ -54,7 +54,7 @@ pub(crate) fn report_session_diagnostic(
         eprintln!("{bounded}");
     }
 }
-const SESSION_METADATA_SCHEMA_VERSION: u64 = 2;
+const SESSION_METADATA_SCHEMA_VERSION: u64 = 3;
 const SESSION_METADATA_EXTENSION: &str = "metadata.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +63,7 @@ pub(in crate::sessions) struct SessionMetadataRecord {
     session_id: String,
     latest_activity_timestamp: Option<DateTime<Utc>>,
     latest_title: Option<String>,
+    session_path: Option<PathBuf>,
     user_input_count: usize,
     jsonl_len: u64,
     jsonl_modified_ns: Option<u128>,
@@ -74,6 +75,7 @@ pub(crate) struct SessionMetadataSummary {
     pub(crate) session: Session,
     pub(crate) latest_activity_time: SystemTime,
     pub(crate) latest_title: Option<String>,
+    pub(crate) session_path: Option<PathBuf>,
 }
 
 impl SessionMetadataRecord {
@@ -83,6 +85,7 @@ impl SessionMetadataRecord {
             session_id: session.id.clone(),
             latest_activity_timestamp: None,
             latest_title: None,
+            session_path: None,
             user_input_count: 0,
             jsonl_len: marker.len,
             jsonl_modified_ns: marker.modified_ns,
@@ -91,6 +94,9 @@ impl SessionMetadataRecord {
     }
 
     fn apply_event(&mut self, event: &SessionEvent) {
+        if self.session_path.is_none() {
+            self.session_path = event.session_path.clone();
+        }
         self.latest_activity_timestamp = Some(
             self.latest_activity_timestamp
                 .map_or(event.timestamp, |current| current.max(event.timestamp)),
@@ -325,6 +331,7 @@ fn session_metadata_summary(session: Session) -> anyhow::Result<SessionMetadataS
         session,
         latest_activity_time,
         latest_title: record.latest_title,
+        session_path: record.session_path,
     })
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -890,6 +897,7 @@ mod tests {
         let sidecar = fs::read_to_string(metadata_path_for_session(&session)).unwrap();
 
         assert!(sidecar.contains("Safe Indexed Title"));
+        assert!(sidecar.contains("session_path"));
         for forbidden in [
             "raw prompt secret",
             "sk-testSecret123456",
@@ -904,6 +912,54 @@ mod tests {
         ] {
             assert!(!sidecar.contains(forbidden), "sidecar leaked {forbidden}");
         }
+    }
+
+    #[test]
+    fn metadata_indexes_first_session_path_and_keeps_legacy_missing_path_none() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let scoped = temp.path().join("scoped");
+        fs::create_dir(&scoped).unwrap();
+        let session = manager.open("scoped-session").unwrap();
+        session
+            .append(&SessionEvent::new(
+                "diagnostic",
+                session.id().to_string(),
+                scoped.clone(),
+                json!({}),
+            ))
+            .unwrap();
+
+        let record: SessionMetadataRecord =
+            serde_json::from_slice(&fs::read(metadata_path_for_session(&session)).unwrap())
+                .unwrap();
+        assert_eq!(record.schema_version, SESSION_METADATA_SCHEMA_VERSION);
+        assert_eq!(record.session_path.as_deref(), Some(scoped.as_path()));
+        let summary = manager
+            .list_metadata_summaries()
+            .unwrap()
+            .into_iter()
+            .find(|summary| summary.session.id() == session.id())
+            .unwrap();
+        assert_eq!(summary.session_path.as_deref(), Some(scoped.as_path()));
+
+        let legacy = manager.open("legacy-session").unwrap();
+        let mut legacy_event = SessionEvent::new(
+            "diagnostic",
+            legacy.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({}),
+        );
+        legacy_event.session_path = None;
+        fs::create_dir_all(legacy.path().parent().unwrap()).unwrap();
+        fs::write(
+            legacy.path(),
+            format!("{}\n", serde_json::to_string(&legacy_event).unwrap()),
+        )
+        .unwrap();
+
+        let legacy_record = session_metadata_for_listing(&legacy).unwrap();
+        assert_eq!(legacy_record.session_path, None);
     }
 
     #[test]

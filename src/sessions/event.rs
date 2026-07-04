@@ -1,3 +1,4 @@
+use super::resolve_session_scope_path;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -101,6 +102,8 @@ pub struct SessionEvent {
     pub timestamp: DateTime<Utc>,
     pub session_id: String,
     pub cwd: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_path: Option<PathBuf>,
     pub payload: Value,
 }
 
@@ -115,7 +118,8 @@ impl SessionEvent {
             event_type: event_type.into(),
             timestamp: Utc::now(),
             session_id,
-            cwd,
+            cwd: cwd.clone(),
+            session_path: Some(resolve_session_scope_path(&cwd)),
             payload,
         }
     }
@@ -160,6 +164,31 @@ mod tests {
         );
         assert!(serialized.get("kind").is_none());
         assert_eq!(event.kind(), Some(SessionEventKind::UserInput));
+        assert_eq!(event.session_path.as_deref(), Some(temp.path()));
+    }
+
+    #[test]
+    fn session_event_serializes_session_path_and_accepts_legacy_missing_field() {
+        let temp = TempDir::new().unwrap();
+        let event = SessionEvent::new(
+            "user_input",
+            "safe".to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"hello"}),
+        );
+
+        let serialized = serde_json::to_value(&event).unwrap();
+        assert_eq!(serialized["session_path"].as_str(), temp.path().to_str());
+
+        let legacy = json!({
+            "event_type": "user_input",
+            "timestamp": event.timestamp,
+            "session_id": "legacy-session",
+            "cwd": temp.path(),
+            "payload": {"text":"old"}
+        });
+        let parsed: SessionEvent = serde_json::from_value(legacy).unwrap();
+        assert_eq!(parsed.session_path, None);
     }
 
     #[test]

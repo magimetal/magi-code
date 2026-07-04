@@ -337,6 +337,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "user_input");
         assert_eq!(events[0].payload["text"], "hello");
+        assert_eq!(events[0].session_path.as_deref(), Some(temp.path()));
     }
 
     #[test]

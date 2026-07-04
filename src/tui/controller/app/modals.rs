@@ -305,7 +305,11 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
-        match session_picker_rows(&self.state.session_manager, self.state.active_session_id()) {
+        match session_picker_rows(
+            &self.state.session_manager,
+            self.state.active_session_id(),
+            &self.state.cwd,
+        ) {
             Ok(rows) => {
                 ui_state.open_session_picker(rows, session_picker_visible_rows(terminal_area));
                 self.refresh_selected_session_preview(ui_state);

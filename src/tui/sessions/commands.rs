@@ -3,6 +3,7 @@ use crate::{
     commands::BuiltInCommand,
     sessions::{
         Session, SessionEvent, SessionEventKind, SessionManager, parse_prune_sessions_days,
+        resolve_session_scope_path,
     },
     shell::{ShellState, handle_builtin},
     tui::{
@@ -37,11 +38,14 @@ fn drain_stale_tui_events(
 pub(crate) fn session_picker_rows(
     manager: &SessionManager,
     active_session_id: Option<&str>,
+    current_cwd: &Path,
 ) -> anyhow::Result<Vec<state::SessionPickerRow>> {
+    let current_session_path = resolve_session_scope_path(current_cwd);
     let mut sessions = manager.list_metadata_summaries()?;
     sessions.reverse();
     Ok(sessions
         .into_iter()
+        .filter(|summary| summary.session_path.as_deref() == Some(current_session_path.as_path()))
         .map(|summary| {
             let id = summary.session.id().to_string();
             state::SessionPickerRow {
@@ -353,6 +357,7 @@ pub(crate) fn execute_prune_sessions_command(
         picker.rows = session_picker_rows(
             &shell_state.session_manager,
             shell_state.active_session_id(),
+            &shell_state.cwd,
         )?;
         if picker.rows.is_empty() {
             picker.selected = 0;
@@ -575,7 +580,7 @@ mod tests {
             chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 0, 0, 0).unwrap();
         new.append(&new_event).unwrap();
 
-        let rows = session_picker_rows(&manager, Some(old.id())).unwrap();
+        let rows = session_picker_rows(&manager, Some(old.id()), temp.path()).unwrap();
 
         assert_eq!(
             rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
@@ -583,6 +588,56 @@ mod tests {
         );
         assert!(!rows[0].is_current);
         assert!(rows[1].is_current);
+    }
+
+    #[test]
+    fn session_picker_rows_filter_by_current_session_path_and_hide_missing_path() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let current = temp.path().join("current");
+        let other = temp.path().join("other");
+        fs::create_dir_all(&current).unwrap();
+        fs::create_dir_all(&other).unwrap();
+
+        let matching = manager.open("matching-session").unwrap();
+        matching
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                matching.id().to_string(),
+                current.clone(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        let hidden = manager.open("hidden-session").unwrap();
+        hidden
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                hidden.id().to_string(),
+                other,
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        let legacy = manager.open("legacy-session").unwrap();
+        let mut legacy_event = crate::sessions::SessionEvent::new(
+            "diagnostic",
+            legacy.id().to_string(),
+            current.clone(),
+            serde_json::json!({}),
+        );
+        legacy_event.session_path = None;
+        fs::create_dir_all(legacy.path().parent().unwrap()).unwrap();
+        fs::write(
+            legacy.path(),
+            format!("{}\n", serde_json::to_string(&legacy_event).unwrap()),
+        )
+        .unwrap();
+
+        let rows = session_picker_rows(&manager, None, &current).unwrap();
+
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            vec!["matching-session"]
+        );
     }
 
     #[test]
@@ -609,7 +664,7 @@ mod tests {
                 .unwrap();
         }
 
-        let rows = session_picker_rows(&manager, None).unwrap();
+        let rows = session_picker_rows(&manager, None, temp.path()).unwrap();
 
         assert_eq!(rows.len(), 1);
         assert!(rows[0].label.contains("Old durable title"));
@@ -805,7 +860,7 @@ mod tests {
             ))
             .unwrap();
 
-        let rows = session_picker_rows(&manager, None).unwrap();
+        let rows = session_picker_rows(&manager, None, temp.path()).unwrap();
 
         assert_eq!(rows.len(), 1);
         assert!(rows[0].preview.is_none());
@@ -815,7 +870,11 @@ mod tests {
     fn session_picker_rows_empty_when_no_sessions() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
-        assert!(session_picker_rows(&manager, None).unwrap().is_empty());
+        assert!(
+            session_picker_rows(&manager, None, temp.path())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

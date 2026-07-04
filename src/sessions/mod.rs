@@ -5,6 +5,7 @@ mod manager;
 mod metadata;
 mod prune;
 mod read;
+mod scope;
 mod write;
 
 pub use event::SessionEvent;
@@ -21,4 +22,5 @@ pub(crate) use metadata::{
     SessionTitleMetadata, latest_valid_compaction_checkpoint, session_title_metadata,
 };
 pub(crate) use prune::parse_prune_sessions_days;
+pub(crate) use scope::resolve_session_scope_path;
 pub(crate) use write::{record_session_compaction, sanitize_compaction_summary};
