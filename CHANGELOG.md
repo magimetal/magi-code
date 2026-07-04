@@ -10,6 +10,23 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Fixed subagent stalls caused by reasoning-only provider turns (no assistant text, no tool calls) silently ending the agent loop. The agent now detects this state and injects a single auto-continue (reason: `reasoning_only_no_output`), preventing 300s scheduler watchdog kills.
 - Fixed edit tool batch errors reporting only the first failing edit index. The tool now pre-validates all `oldText` strings and reports every failing edit with its index and a truncated preview, e.g. `2 edit(s) old_text not found: edit 1: "missing1"; edit 2: "missing2"`.
+### Changed
+
+- Renamed slash command `/model` to `/setmodel` across command registry, error messages, help text, autocomplete suggestions, and feature documentation. The old `/model` token is now an unknown command.
+
+### Added
+
+- Added `[Alt-M]` Mission Control hotkey that opens the model picker when no prompt is running. The hotkey shares the same idle guard as `/setmodel` and reports a status message instead of opening the picker during an active run.
+- Added `[Alt-M]` hotkey hint on the prompt border metadata line, shown before the active provider/model and hidden while a prompt is running.
+- Changed Mission Control prompt pane border titles so the running prompt status and `[Alt-C]` cancel hint appear on the top-left border, while the `Prompt [Alt-P] • [Shift-Tab] Agent: …` title appears on the bottom-left border.
+### Added
+
+- Added token/context count summary to the `/system-prompt` Mission Control modal, showing estimated token count, max context window, and percentage using existing token projection and context budget facilities.
+- Added skill source directory display in the `/skills` Mission Control modal, showing the parent directory of each discovered skill next to its name.
+### Fixed
+
+- Fixed autocomplete popup name column overlapping description text for long slash commands (`/system-prompt`, `/prune-sessions`). Name column now dynamically sizes to the widest visible candidate with a fixed gap so descriptions never butt against long command names.
+- Fixed `ast_grep` tool to silently ignore empty/whitespace `rewrite` arguments instead of erroring.
 
 ## [0.49.0] - 2026-07-04
 

@@ -1139,6 +1139,7 @@ fn active_modals_ignore_layout_shortcuts() {
     skills.open_skills_modal(
         vec![crate::tui::state::SkillToggleRow {
             name: "skill-a".into(),
+            source: "test".to_string(),
             enabled: true,
         }],
         1,
@@ -2396,6 +2397,17 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
 }
 
 #[test]
+fn alt_m_opens_set_model_picker() {
+    assert_eq!(
+        action_for_key(
+            modified_key(KeyCode::Char('m'), KeyModifiers::ALT),
+            KeyContext::Prompt
+        ),
+        Some(TuiAction::OpenSetModel)
+    );
+}
+
+#[test]
 fn alt_t_on_unsupported_model_reports_bounded_diagnostic() {
     let mut state = MissionControlState {
         provider: "local-ai".to_string(),
@@ -2984,10 +2996,12 @@ fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
         vec![
             crate::tui::state::SkillToggleRow {
                 name: "a".to_string(),
+                source: "test".to_string(),
                 enabled: true,
             },
             crate::tui::state::SkillToggleRow {
                 name: "b".to_string(),
+                source: "test".to_string(),
                 enabled: true,
             },
         ],
@@ -3106,6 +3120,7 @@ fn tab_in_settings_modals_returns_scope_toggle_actions() {
     skills.open_skills_modal(
         vec![crate::tui::state::SkillToggleRow {
             name: "a".to_string(),
+            source: "test".to_string(),
             enabled: true,
         }],
         DEFAULT_PICKER_VISIBLE_ROWS as usize,
@@ -3151,6 +3166,7 @@ fn skills_modal_uses_actual_viewport_to_keep_selection_visible() {
         (0..6)
             .map(|index| crate::tui::state::SkillToggleRow {
                 name: format!("skill-{index}"),
+                source: "test".to_string(),
                 enabled: true,
             })
             .collect(),
@@ -3284,6 +3300,7 @@ fn modal_priority_prefers_session_picker_over_later_modals() {
     state.open_skills_modal(
         vec![crate::tui::state::SkillToggleRow {
             name: "skill-a".to_string(),
+            source: "test".to_string(),
             enabled: true,
         }],
         1,

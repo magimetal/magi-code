@@ -51,15 +51,66 @@ fn render_prompt_shows_provider_model_and_thinking_on_bottom_right_border() {
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let metadata = find_text(buffer, "openai-codex • gpt-5.5 • Thinking: High [Alt-T]").unwrap();
+    let metadata = find_text(buffer, " • openai-codex • gpt-5.5 • Thinking: High [Alt-T]").unwrap();
+    let alt_t = find_text(buffer, "[Alt-T]").unwrap();
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
     assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
-    assert!(metadata.0 > layout.prompt.x + layout.prompt.width / 2);
+    assert!(alt_t.0 > layout.prompt.x + layout.prompt.width / 2);
 }
 
 #[test]
-fn render_running_status_and_cancel_hint_on_prompt_bottom_left_only() {
+fn render_prompt_shows_alt_m_hint_when_idle() {
+    let mut state = MissionControlState {
+        provider: "zai".to_string(),
+        model: "glm-5.2".to_string(),
+        provider_ready: true,
+        thinking_levels: crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
+        ..Default::default()
+    };
+    state.refresh_thinking_levels(
+        crate::thinking::ThinkingLevel::High,
+        state.thinking_levels.clone(),
+    );
+    let backend = TestBackend::new(100, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    assert!(
+        find_text(buffer, "[Alt-M]").is_some(),
+        "Alt-M hint should show when idle"
+    );
+    let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+    let hint = find_text(buffer, "[Alt-M]").unwrap();
+    assert_eq!(hint.1, layout.prompt.y + layout.prompt.height - 1);
+}
+
+#[test]
+fn render_prompt_hides_alt_m_hint_while_running() {
+    let mut state = MissionControlState {
+        provider: "zai".to_string(),
+        model: "glm-5.2".to_string(),
+        provider_ready: true,
+        thinking_levels: crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
+        ..Default::default()
+    };
+    state.refresh_thinking_levels(
+        crate::thinking::ThinkingLevel::High,
+        state.thinking_levels.clone(),
+    );
+    state.start_running_prompt("inspect".to_string());
+    let backend = TestBackend::new(100, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    assert!(
+        find_text(buffer, "[Alt-M]").is_none(),
+        "Alt-M hint should hide while running"
+    );
+}
+
+#[test]
+fn render_running_status_and_cancel_hint_on_prompt_top_left_only() {
     let mut state = MissionControlState {
         status: "running prompt…".to_string(),
         provider_ready: true,
@@ -76,8 +127,8 @@ fn render_running_status_and_cancel_hint_on_prompt_bottom_left_only() {
     let status = find_text_in_area(buffer, layout.prompt, "running prompt…").expect("status");
     let cancel = find_text_in_area(buffer, layout.prompt, "[Alt-C]").expect("cancel hint");
 
-    assert_eq!(status.1, layout.prompt.y + layout.prompt.height - 1);
-    assert_eq!(cancel.1, layout.prompt.y + layout.prompt.height - 1);
+    assert_eq!(status.1, layout.prompt.y);
+    assert_eq!(cancel.1, layout.prompt.y);
     assert!(status.0 < layout.prompt.x + layout.prompt.width / 2);
     let transcript = rendered_text_in_area(buffer, layout.transcript);
     assert!(!transcript.contains("run ◐"), "{transcript}");
@@ -86,7 +137,7 @@ fn render_running_status_and_cancel_hint_on_prompt_bottom_left_only() {
 }
 
 #[test]
-fn render_prompt_shows_pending_steering_count_on_bottom_left_border() {
+fn render_prompt_shows_pending_steering_count_on_top_left_border() {
     let state = MissionControlState {
         pending_steering_count: 3,
         provider_ready: true,
@@ -99,7 +150,7 @@ fn render_prompt_shows_pending_steering_count_on_bottom_left_border() {
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
     let queued = find_text_in_area(buffer, layout.prompt, "3 steering queued").expect("queued");
 
-    assert_eq!(queued.1, layout.prompt.y + layout.prompt.height - 1);
+    assert_eq!(queued.1, layout.prompt.y);
     let transcript = rendered_text_in_area(buffer, layout.transcript);
     assert!(!transcript.contains("3 steering queued"), "{transcript}");
 }

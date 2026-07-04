@@ -14,12 +14,13 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph, Wrap},
 };
+use unicode_width::UnicodeWidthStr;
 
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&state.input).is_some();
     let block = prompt_block(state.is_prompt_focused(), is_bash_mode)
-        .title(prompt_agent_title(state, is_bash_mode))
-        .title_bottom(prompt_status_title(state, is_bash_mode))
+        .title(prompt_status_title(state, is_bash_mode))
+        .title_bottom(prompt_agent_title(state, is_bash_mode))
         .title_bottom(prompt_metadata_title(state).alignment(Alignment::Right));
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -223,26 +224,39 @@ fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
     let provider = state.provider.trim();
     let model = state.model.trim();
     if provider.is_empty() && model.is_empty() {
-        Line::default()
+        return Line::default();
+    }
+    let mut parts = Vec::new();
+    if !provider.is_empty() {
+        parts.push(provider.to_string());
+    }
+    if !model.is_empty() {
+        parts.push(model.to_string());
+    }
+    let show_setmodel_hint = state.running_prompt.is_none();
+    let prefix = if show_setmodel_hint {
+        format!(
+            " {PADDED_INLINE_SEPARATOR}{}{PADDED_INLINE_SEPARATOR}Thinking: {} ",
+            parts.join(PADDED_INLINE_SEPARATOR),
+            state.thinking_label()
+        )
     } else {
-        let mut parts = Vec::new();
-        if !provider.is_empty() {
-            parts.push(provider.to_string());
-        }
-        if !model.is_empty() {
-            parts.push(model.to_string());
-        }
-        let prefix = format!(
+        format!(
             " {}{PADDED_INLINE_SEPARATOR}Thinking: {} ",
             parts.join(PADDED_INLINE_SEPARATOR),
             state.thinking_label()
-        );
-        Line::from(vec![
-            Span::styled(prefix, muted),
-            hotkey_span("[Alt-T]"),
-            Span::styled(" ", muted),
-        ])
+        )
+    };
+    let mut spans = Vec::new();
+    spans.push(Span::styled(" ", muted));
+    if show_setmodel_hint {
+        spans.push(hotkey_span("[Alt-M]"));
+        spans.push(Span::styled(" ", muted));
     }
+    spans.push(Span::styled(prefix, muted));
+    spans.push(hotkey_span("[Alt-T]"));
+    spans.push(Span::styled(" ", muted));
+    Line::from(spans)
 }
 
 pub(super) fn draw_autocomplete(
@@ -290,6 +304,21 @@ pub(super) fn draw_autocomplete(
         .selected
         .min(autocomplete.candidates.len().saturating_sub(1));
     let start = selected.saturating_add(1).saturating_sub(visible_count);
+
+    // ponytail: name column is sized to the widest visible candidate so long slash
+    // commands (e.g. /prune-sessions) never overflow into the description. Gap of 2
+    // keeps a visual separator even when a name hits the column edge.
+    const AUTOCOMPLETE_NAME_GAP: usize = 2;
+    let name_width = autocomplete
+        .candidates
+        .iter()
+        .skip(start)
+        .take(visible_count)
+        .map(|candidate| UnicodeWidthStr::width(candidate.display().as_str()))
+        .max()
+        .unwrap_or(0);
+    let name_field = name_width + AUTOCOMPLETE_NAME_GAP;
+
     let lines: Vec<Line<'_>> = autocomplete
         .candidates
         .iter()
@@ -319,7 +348,10 @@ pub(super) fn draw_autocomplete(
                     .bg(MATRIX_GREEN.panel_alt)
             };
             Line::from(vec![
-                Span::styled(format!("{:<13}", candidate.display()), name_style),
+                Span::styled(
+                    format!("{:<width$}", candidate.display(), width = name_field),
+                    name_style,
+                ),
                 Span::styled(candidate.description.clone(), description_style),
                 Span::styled(" ", base),
             ])

@@ -1039,6 +1039,7 @@ fn skills_modal_mouse_blocks_fallthrough() {
     state.open_skills_modal(
         vec![state::SkillToggleRow {
             name: "review".to_string(),
+            source: "test".to_string(),
             enabled: true,
         }],
         input::DEFAULT_PICKER_VISIBLE_ROWS as usize,

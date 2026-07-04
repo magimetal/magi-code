@@ -45,7 +45,7 @@ impl BuiltInCommand {
             Self::Logout => "logout",
             Self::Compact => "compact",
             Self::New => "new",
-            Self::Model => "model",
+            Self::Model => "setmodel",
             Self::Mcp => "mcp",
             Self::Tools => "tools",
             Self::Subagents => "subagents",
@@ -204,7 +204,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_slash_command("/model zai/glm-5.2", &registry),
+            parse_slash_command("/setmodel zai/glm-5.2", &registry),
             ParsedSlashCommand::BuiltIn {
                 command: BuiltInCommand::Model,
                 arg: Some("zai/glm-5.2")
@@ -213,6 +213,10 @@ mod tests {
         assert_eq!(
             parse_slash_command("/models", &registry),
             ParsedSlashCommand::Unknown { token: "/models" }
+        );
+        assert_eq!(
+            parse_slash_command("/model", &registry),
+            ParsedSlashCommand::Unknown { token: "/model" }
         );
         assert_eq!(
             parse_slash_command("/models zai/glm-5.2", &registry),
@@ -252,11 +256,11 @@ mod tests {
                 "login",
                 "logout",
                 "mcp",
-                "model",
                 "new",
                 "prune-sessions",
                 "quit",
                 "sessions",
+                "setmodel",
                 "skills",
                 "subagents",
                 "system-prompt",
@@ -288,7 +292,7 @@ mod tests {
             Some(BuiltInCommand::Mcp)
         );
         assert_eq!(
-            registry.get("/model").map(|command| command.command),
+            registry.get("/setmodel").map(|command| command.command),
             Some(BuiltInCommand::Model)
         );
         assert_eq!(
@@ -323,7 +327,7 @@ mod tests {
             registry.get("/quit").map(|command| command.command),
             Some(BuiltInCommand::Quit)
         );
-        for removed in ["/models", "/session", "/resume", "/skill:review"] {
+        for removed in ["/model", "/models", "/session", "/resume", "/skill:review"] {
             assert!(
                 registry.get(removed).is_none(),
                 "{removed} should be absent"

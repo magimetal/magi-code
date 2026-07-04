@@ -31,6 +31,7 @@ pub(crate) enum TuiAction {
     MovePromptCursorRight,
     MovePromptCursorUp,
     MovePromptCursorDown,
+    OpenSetModel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -137,6 +138,13 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         key: KeyPattern::new(KeyCode::Char('t'), KeyModifiers::ALT),
         label: "Alt-T",
         description: "cycle thinking level",
+    },
+    KeyBinding {
+        action: TuiAction::OpenSetModel,
+        context: KeyContext::Global,
+        key: KeyPattern::new(KeyCode::Char('m'), KeyModifiers::ALT),
+        label: "Alt-M",
+        description: "open model picker",
     },
     KeyBinding {
         action: TuiAction::FocusActivityLayout,
@@ -396,13 +404,13 @@ fn build_help_text() -> String {
         "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
         "Long prompt: mouse wheel over Prompt scrolls the editor.".to_string(),
         "Activity/Git tabs: [Tab] cycles the right column between Activity and Git only when no autocomplete or modal is active. Git is display-only: changed files, selected diff, clean state; no stage/commit/reset actions.".to_string(),
-        "Compatibility aliases: [Ctrl-T] focuses activity tree/Git file list; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles thinking level.".to_string(),
+        "Compatibility aliases: [Ctrl-T] focuses activity tree/Git file list; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles thinking level; [Alt-M] opens the model picker when no prompt is running.".to_string(),
         "Layout: [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them.".to_string(),
         "Help: [F1] toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
         "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; [Up]/[Down] navigate; [Tab]/[Enter] accept only when suggestions are visible; [Esc] dismiss.".to_string(),
         "System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll.".to_string(),
         "Sessions modal: two columns when space permits; [Tab]/[Shift-Tab] focus list or preview; [Up]/[Down] moves list or scrolls preview; mouse wheel scrolls hovered column; [Enter] switches; [Esc] closes. [Shift-Tab] depends on terminal delivery.".to_string(),
-        "TUI slash commands: /help opens this overlay; /login openai-codex authenticates; /logout openai-codex removes local auth; /model selects models; /system-prompt opens read-only prompt inspection; /skills manages skills; /sessions opens the preview session switcher; /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
+        "TUI slash commands: /help opens this overlay; /login openai-codex authenticates; /logout openai-codex removes local auth; /setmodel selects models; /system-prompt opens read-only prompt inspection; /skills manages skills; /sessions opens the preview session switcher; /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
         "Mouse: wheel follows the hovered scrollable pane; click activity items to select, click selected parents to expand/collapse.".to_string(),
         "".to_string(),
     ];
@@ -455,6 +463,7 @@ mod tests {
             "[Ctrl-Shift-Right]",
             "[Enter]",
             "[Alt-P]",
+            "[Alt-M]",
             "[Esc]",
         ] {
             assert!(help.contains(label), "missing {label}");

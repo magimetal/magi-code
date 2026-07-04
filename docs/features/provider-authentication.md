@@ -32,7 +32,7 @@ Non-secret selected model example:
 }
 ```
 
-Use `/model anthropic/<model-name>` after model catalog discovery. Missing Anthropic auth does not block Codex or custom provider catalogs.
+Use `/setmodel anthropic/<model-name>` after model catalog discovery. Missing Anthropic auth does not block Codex or custom provider catalogs.
 
 ### Claude Code direct provider: `claude-code`
 
@@ -59,7 +59,7 @@ OAuth refresh is transparent before requests. File-source refresh writes back to
 
 API-key fallback bills Anthropic API credits. It is not Claude Code subscription access. `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, and ambient `ANTHROPIC_API_KEY` do not satisfy `claude-code`; only the explicit provider-keyed `claude-code` auth record is used for API-key fallback.
 
-Static model aliases are available through `/model`: `claude-code/sonnet`, `claude-code/opus`, and `claude-code/haiku`. Direct requests map them to Anthropic model ids `claude-sonnet-4-5-20250929`, `claude-opus-4-8`, and `claude-haiku-4-5-20251001`.
+Static model aliases are available through `/setmodel`: `claude-code/sonnet`, `claude-code/opus`, and `claude-code/haiku`. Direct requests map them to Anthropic model ids `claude-sonnet-4-5-20250929`, `claude-opus-4-8`, and `claude-haiku-4-5-20251001`.
 
 ### Custom OpenAI-compatible providers
 

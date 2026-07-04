@@ -138,6 +138,13 @@ impl MissionControlApp {
             input::InputAction::CancelRunningPrompt => {
                 self.cancel_running_prompt(ui_state);
             }
+            input::InputAction::OpenSetModel => {
+                if self.active_run || self.worker.is_some() {
+                    ui_state.status = "cannot change model while a prompt is running".to_string();
+                } else {
+                    self.open_model_picker(ui_state, context.last_area);
+                }
+            }
             input::InputAction::RefreshGitPane(reason) => {
                 self.refresh_git_pane(ui_state, reason);
             }
