@@ -64,7 +64,10 @@ pub(in crate::tui::render) fn draw_skills_modal(
         .take(list_height as usize)
         .map(|row| {
             let mark = if row.enabled { "[x]" } else { "[ ]" };
-            ListItem::new(Line::from(vec![Span::raw(format!("{mark} {}", row.name))]))
+            ListItem::new(Line::from(vec![Span::raw(format!(
+                "{mark} {} ({})",
+                row.name, row.source
+            ))]))
         })
         .collect::<Vec<_>>();
     let mut list_state = ListState::default().with_selected(Some(

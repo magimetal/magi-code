@@ -37,6 +37,7 @@ fn session_row(id: &str) -> SessionPickerRow {
 fn skill_row(name: &str) -> SkillToggleRow {
     SkillToggleRow {
         name: name.to_string(),
+        source: "test".to_string(),
         enabled: true,
     }
 }

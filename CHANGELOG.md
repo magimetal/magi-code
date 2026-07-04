@@ -9,6 +9,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Changed Mission Control prompt pane border titles so the running prompt status and `[Alt-C]` cancel hint appear on the top-left border, while the `Prompt [Alt-P] • [Shift-Tab] Agent: …` title appears on the bottom-left border.
+### Added
+
+- Added token/context count summary to the `/system-prompt` Mission Control modal, showing estimated token count, max context window, and percentage using existing token projection and context budget facilities.
+- Added skill source directory display in the `/skills` Mission Control modal, showing the parent directory of each discovered skill next to its name.
+### Fixed
+
+- Fixed autocomplete popup name column overlapping description text for long slash commands (`/system-prompt`, `/prune-sessions`). Name column now dynamically sizes to the widest visible candidate with a fixed gap so descriptions never butt against long command names.
+- Fixed `ast_grep` tool to silently ignore empty/whitespace `rewrite` arguments instead of erroring.
 
 ## [0.49.0] - 2026-07-04
 
