@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.49.5] - 2026-07-04
+
 ### Added
 
 - Added debug-only TUI perf counters gated by `MAGI_TUI_PERF=1` (or `MC_TUI_PERF=1`) under debug builds. Footer displays compact drain time, render time, projected card count, and channel backlog. Release builds compile out all instrumentation with zero-cost no-ops.

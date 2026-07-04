@@ -44,6 +44,30 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.49.5`
+
+`v0.49.5` is a patch release with Mission Control TUI display pipeline performance improvements, debug-only TUI perf counters, incomplete Anthropic `tool_use` trace diagnostics, reasoning-only auto-continue recovery, edit-batch error reporting improvements, `/setmodel` command/hotkey updates, system-prompt token/context counts, skills modal source directory display, autocomplete layout fixes, and `ast_grep` empty-rewrite tolerance.
+
+Before tagging `v0.49.5`:
+
+1. Confirm `Cargo.toml` has `version = "0.49.5"` and README badges or version references match.
+2. Confirm the `v0.49.5` changelog calls out:
+   - Debug-only Mission Control TUI perf counters gated by `MAGI_TUI_PERF=1` or `MC_TUI_PERF=1`.
+   - Mission Control TUI render/event-drain/streaming/session/diff/activity performance optimizations.
+   - Structured incomplete Anthropic `tool_use` stream trace capture.
+   - Reasoning-only provider turns auto-continue once instead of stalling subagents.
+   - Edit tool batch errors report every failing edit index.
+   - `/model` renamed to `/setmodel`, `[Alt-M]` model picker hotkey added, and prompt border/title hints updated.
+   - `/system-prompt` modal token/context summary and `/skills` modal source directory display.
+   - Autocomplete popup spacing and `ast_grep` empty `rewrite` argument fixes.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.49.5`.
+5. Commit with subject `release: v0.49.5`.
+6. Create and push the immutable annotated tag `v0.49.5`.
+7. Publish a GitHub Release for `v0.49.5` using the changelog notes.
+
+Do not tag `v0.49.5` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.49.0`
 
 `v0.49.0` is a minor release adding session path tagging for scoped Mission Control session lists, Anthropic prompt caching, subagent prompt-cache key reuse, and provider-usage-calibrated Anthropic context budget projection.

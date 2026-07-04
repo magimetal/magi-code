@@ -948,17 +948,50 @@ mod tests {
         LOCK.get_or_init(|| Mutex::new(()))
     }
 
+    fn read_http_request(stream: &mut TcpStream) -> String {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+        let mut bytes = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            let n = match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    break;
+                }
+                Err(_) => break,
+            };
+            bytes.extend_from_slice(&buf[..n]);
+            let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&bytes[..header_end]).to_ascii_lowercase();
+            let content_length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if bytes.len() >= header_end + 4 + content_length {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&bytes).to_string()
+    }
+
     fn handle_request(stream: &mut TcpStream, mode: Mode, seen: &Arc<Mutex<Seen>>) {
         if matches!(mode, Mode::Timeout) {
             thread::sleep(Duration::from_millis(1500));
             return;
         }
-        let mut buf = [0u8; 8192];
-        let n = stream.read(&mut buf).unwrap_or(0);
-        if n == 0 {
+        let request = read_http_request(stream);
+        if request.is_empty() {
             return;
         }
-        let request = String::from_utf8_lossy(&buf[..n]).to_string();
         let mut parts = request.split("\r\n\r\n");
         let head = parts.next().unwrap_or("");
         let body = parts.next().unwrap_or("");

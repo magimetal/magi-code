@@ -130,7 +130,10 @@ fn skills_modal_renders_title_toggles_help_selection_and_empty_state() {
     assert!(rendered.contains("[x] enabled-skill (test)"), "{rendered}");
     assert!(rendered.contains("[ ] disabled-skill (test)"), "{rendered}");
     assert!(rendered.contains("[Up]/[Down] move"), "{rendered}");
-    assert!(rendered.contains("> [ ] disabled-skill (test)"), "{rendered}");
+    assert!(
+        rendered.contains("> [ ] disabled-skill (test)"),
+        "{rendered}"
+    );
 
     state.open_skills_modal(Vec::new(), TEST_PICKER_VISIBLE_ROWS);
     terminal.draw(|frame| draw(frame, &state)).unwrap();

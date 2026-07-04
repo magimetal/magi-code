@@ -179,11 +179,11 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
         model: "model".to_string(),
         ..Default::default()
     };
-    let backend = TestBackend::new(100, 24);
+    let backend = TestBackend::new(200, 24);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
+    let layout = layout_for(Rect::new(0, 0, 200, 24), &state);
 
     for area in [layout.activity_tree, layout.detail, layout.prompt] {
         assert_square_corners(buffer, area);
@@ -208,7 +208,10 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert_eq!(buffer[agent_help].fg, MATRIX_GREEN.green_dim);
     assert!(!buffer[agent_help].modifier.contains(Modifier::BOLD));
     assert!(prompt.contains(" Recent action/status "));
-    assert!(prompt.contains(" provider • model "));
+    assert!(
+        prompt.contains(" [Alt-M]   • provider • model "),
+        "{prompt}"
+    );
 }
 
 #[test]
