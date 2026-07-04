@@ -161,6 +161,10 @@ pub(super) fn hash_combine(left: u64, right: u64) -> u64 {
 }
 
 fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -> TranscriptCard {
+    #[cfg(any(test, debug_assertions))]
+    state.perf.increment_projected_cards();
+    #[cfg(not(any(test, debug_assertions)))]
+    crate::tui::perf::increment_projected_cards();
     #[cfg(test)]
     PROJECT_ENTRY_COUNT.with(|count| count.set(count.get().saturating_add(1)));
 

@@ -149,6 +149,8 @@ pub(crate) struct MissionControlApp {
     pending_session_switch: Option<PendingSessionSwitch>,
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
+    #[cfg(any(test, debug_assertions))]
+    tui_perf_enabled: bool,
 }
 
 mod actions;
@@ -210,6 +212,8 @@ impl MissionControlApp {
             pending_session_switch: None,
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
+            #[cfg(any(test, debug_assertions))]
+            tui_perf_enabled: crate::tui::perf::TuiPerfCounters::from_env().enabled(),
         }
     }
 
@@ -490,6 +494,10 @@ impl MissionControlApp {
             footer_cwd: self.state.cwd.display().to_string(),
             ..Default::default()
         };
+        #[cfg(any(test, debug_assertions))]
+        {
+            state.perf = crate::tui::perf::TuiPerfCounters::with_enabled(self.tui_perf_enabled);
+        }
         state.refresh_thinking_levels(self.config.thinking_level, thinking_levels);
         let mut autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
         draw_initial_frame(&mut terminal, &mut state)?;
@@ -509,7 +517,26 @@ impl MissionControlApp {
         let mut drain_budget_state = DrainLoopBudgetState::default();
         loop {
             let drain_outcome = if drain_budget_state.should_drain_at_loop_top() {
-                drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET)
+                #[cfg(any(test, debug_assertions))]
+                {
+                    if state.perf.enabled() {
+                        state.perf.set_backlog_before_drain(receiver.len());
+                        let started = Instant::now();
+                        let outcome =
+                            drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET);
+                        state.perf.record_drain_us(
+                            Instant::now().duration_since(started).as_micros() as u64,
+                        );
+                        state.perf.set_backlog_after_drain(receiver.len());
+                        outcome
+                    } else {
+                        drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET)
+                    }
+                }
+                #[cfg(not(any(test, debug_assertions)))]
+                {
+                    drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET)
+                }
             } else {
                 DrainOutcome::default()
             };
@@ -561,10 +588,24 @@ impl MissionControlApp {
                 redraw_intent.request_immediate();
             }
             if should_draw_frame(redraw_intent) {
+                #[cfg(any(test, debug_assertions))]
+                let draw_started = if state.perf.enabled() {
+                    state.perf.set_backlog_before_draw(receiver.len());
+                    state.perf.reset_projected_cards();
+                    Some(Instant::now())
+                } else {
+                    None
+                };
                 terminal.draw(|frame| {
                     last_area = frame.area();
                     render::draw(frame, &state);
                 })?;
+                #[cfg(any(test, debug_assertions))]
+                if let Some(started) = draw_started {
+                    state
+                        .perf
+                        .record_draw_us(Instant::now().duration_since(started).as_micros() as u64);
+                }
                 redraw_intent.clear();
                 if drain_budget_state.after_draw() {
                     continue;
@@ -584,6 +625,10 @@ impl MissionControlApp {
                     recv(receiver) -> event => {
                         match event {
                             Ok(event) => {
+                                #[cfg(any(test, debug_assertions))]
+                                if state.perf.enabled() {
+                                    state.perf.set_backlog_before_drain(receiver.len().saturating_add(1));
+                                }
                                 let budget_started = Instant::now();
                                 let mut drain_outcome = DrainOutcome::default();
                                 apply_tui_event_to_state(
@@ -602,6 +647,14 @@ impl MissionControlApp {
                                 drain_outcome.processed = tail_outcome.processed;
                                 drain_outcome.exhausted = tail_outcome.exhausted;
                                 drain_outcome.result.merge(tail_outcome.result);
+                                #[cfg(any(test, debug_assertions))]
+                                if state.perf.enabled() {
+                                    state.perf.record_drain_us(
+                                        Instant::now().duration_since(budget_started).as_micros()
+                                            as u64,
+                                    );
+                                    state.perf.set_backlog_after_drain(receiver.len());
+                                }
                                 if self.handle_startup_drain(
                                     &mut state,
                                     &drain_outcome.result,

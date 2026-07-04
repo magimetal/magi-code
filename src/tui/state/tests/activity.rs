@@ -239,6 +239,194 @@ fn activity_detail_cache_invalidates_after_status_change() {
 }
 
 #[test]
+fn selected_activity_body_window_returns_bounded_visible_lines() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("tool-window");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("window detail"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: (0..80)
+            .map(|index| format!("body sentinel {index}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    });
+
+    let window = state.selected_activity_body_window(5, 80);
+
+    assert!(window.lines.len() <= 5, "{}", window.lines.len());
+    assert_eq!(window.scroll_offset, 0);
+}
+
+#[test]
+fn selected_activity_body_window_scrolls_to_later_lines() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("tool-window-scroll");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("window scroll"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: (0..80)
+            .map(|index| format!("scroll sentinel {index}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    });
+    state.detail_scroll = 30;
+
+    let text = plain_projection(&state.selected_activity_body_window(5, 80).lines);
+
+    assert!(!text.contains("scroll sentinel 0"), "{text}");
+    assert!(
+        text.contains("scroll sentinel 28") || text.contains("scroll sentinel 29"),
+        "{text}"
+    );
+}
+
+#[test]
+fn embedded_diff_body_line_styles_survive_activity_body_windowing() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("tool-diff-window");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("diff detail"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: "DIFF:\ndiff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new".to_string(),
+    });
+
+    let window = state.selected_activity_body_window(20, 80);
+
+    assert!(
+        window
+            .lines
+            .iter()
+            .any(|line| line.spans.iter().any(|span| {
+                span.text == "-old" && span.role == crate::rendering::DisplayRole::DiffRemoved
+            }))
+    );
+    assert!(
+        window
+            .lines
+            .iter()
+            .any(|line| line.spans.iter().any(|span| {
+                span.text == "+new" && span.role == crate::rendering::DisplayRole::DiffInserted
+            }))
+    );
+}
+
+#[test]
+fn selected_activity_update_invalidates_body_window_cache() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("tool-window-invalidate");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("invalidate detail"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: id.clone(),
+        preview: "before sentinel".to_string(),
+    });
+    assert!(
+        state
+            .selected_activity_body_window(5, 80)
+            .lines
+            .iter()
+            .any(|line| { line.plain_text().contains("before sentinel") })
+    );
+    assert!(
+        state
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .is_some_and(|detail| detail.body_wrap_cache.contains_key(&80))
+    );
+
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id,
+        preview: "after sentinel".to_string(),
+        metadata: None,
+        status: None,
+    });
+    assert!(
+        state
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .is_none()
+    );
+    let text = plain_projection(&state.selected_activity_body_window(5, 80).lines);
+
+    assert!(text.contains("after sentinel"), "{text}");
+    assert!(!text.contains("before sentinel"), "{text}");
+}
+
+#[test]
+fn detail_body_visual_rows_reuses_width_cache_and_rebuilds_new_width() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("tool-window-cache");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("cache detail"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: "abcdefghij".repeat(8),
+    });
+
+    let rows_at_20 = state.detail_body_visual_rows(20);
+    let cache_widths_after_first = state
+        .activity_render_cache
+        .borrow()
+        .selected_detail
+        .as_ref()
+        .map(|detail| detail.body_wrap_cache.len())
+        .unwrap_or_default();
+    let rows_at_20_again = state.detail_body_visual_rows(20);
+    let cache_widths_after_second = state
+        .activity_render_cache
+        .borrow()
+        .selected_detail
+        .as_ref()
+        .map(|detail| detail.body_wrap_cache.len())
+        .unwrap_or_default();
+    let rows_at_10 = state.detail_body_visual_rows(10);
+    let cache_widths_after_new_width = state
+        .activity_render_cache
+        .borrow()
+        .selected_detail
+        .as_ref()
+        .map(|detail| detail.body_wrap_cache.len())
+        .unwrap_or_default();
+
+    assert_eq!(rows_at_20, rows_at_20_again);
+    assert_eq!(cache_widths_after_first, 1);
+    assert_eq!(cache_widths_after_second, 1);
+    assert_eq!(cache_widths_after_new_width, 2);
+    assert!(rows_at_10 >= rows_at_20);
+}
+
+#[test]
 fn provider_context_injection_child_does_not_fail_successful_parent_tool() {
     let mut state = MissionControlState::default();
     let tool = ActivityId::new("tool-1");

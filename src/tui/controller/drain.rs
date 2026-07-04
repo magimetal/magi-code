@@ -351,7 +351,7 @@ fn apply_git_refresh_result(
     state: &mut state::MissionControlState,
     reason: git::GitRefreshReason,
     status: Option<git::GitStatusUpdate>,
-    diff: Option<String>,
+    diff: Option<state::RenderedGitDiff>,
 ) {
     match reason {
         git::GitRefreshReason::StatusOnly => {
@@ -364,12 +364,12 @@ fn apply_git_refresh_result(
                 state.replace_git_status(update.status, update.rows);
             }
             if let Some(diff) = diff {
-                state.replace_git_diff_text(diff);
+                state.git_pane.replace_rendered_diff(diff);
             }
         }
         git::GitRefreshReason::SelectedDiffOnly => {
             if let Some(diff) = diff {
-                state.replace_git_diff_text(diff);
+                state.git_pane.replace_rendered_diff(diff);
             }
         }
     }

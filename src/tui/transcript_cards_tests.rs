@@ -720,6 +720,26 @@ fn visual_text_excludes_card_decoration_and_keeps_labels() {
     assert!(!text.contains('│'));
 }
 
+#[test]
+fn tui_perf_projected_card_counter_only_updates_when_enabled() {
+    let mut disabled = MissionControlState::default();
+    disabled.transcript.push("assistant: off".to_string());
+    let _ = project_cards(&disabled);
+    assert_eq!(disabled.perf.latest_snapshot(), None);
+
+    let mut enabled = MissionControlState {
+        perf: crate::tui::perf::TuiPerfCounters::with_enabled(true),
+        ..Default::default()
+    };
+    enabled.transcript.push("assistant: on".to_string());
+    enabled.perf.reset_projected_cards();
+    let _ = project_cards(&enabled);
+    enabled.perf.record_draw_us(1);
+
+    let snapshot = enabled.perf.latest_snapshot().unwrap();
+    assert_eq!(snapshot.projected_cards, 1);
+}
+
 fn line_text(line: &Line<'static>) -> String {
     line.spans
         .iter()

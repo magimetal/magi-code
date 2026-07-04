@@ -365,6 +365,99 @@ fn cached_transcript_lines_reuses_width_cache() {
 }
 
 #[test]
+fn cached_visual_line_lookup_uses_generation_cache_key() {
+    let mut state = MissionControlState::default();
+    for index in 0..50 {
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: format!("answer {index}"),
+        });
+    }
+
+    let _ = state.cached_transcript_lines(80);
+    let generation = state.transcript_visual_generation();
+    reset_project_entry_count_for_test();
+
+    let _ = state.cached_transcript_lines(80);
+
+    assert_eq!(state.transcript_visual_generation(), generation);
+    assert_eq!(project_entry_count_for_test(), 0);
+    assert_eq!(
+        state
+            .transcript_cache
+            .borrow()
+            .visual_lines
+            .get(&80)
+            .map(|cached| cached.generation),
+        Some(generation)
+    );
+}
+
+#[test]
+fn appending_transcript_entry_changes_generation_and_refreshes_cache() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "first".to_string(),
+    });
+    let first = cached_render_line_text(&state.cached_transcript_lines(80));
+    let generation = state.transcript_visual_generation();
+
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "answer".to_string(),
+    });
+    let second = cached_render_line_text(&state.cached_transcript_lines(80));
+
+    assert_ne!(state.transcript_visual_generation(), generation);
+    assert!(first.contains("first"));
+    assert!(second.contains("answer"));
+}
+
+#[test]
+fn active_assistant_row_mutation_changes_generation_and_refreshes_cache() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "draft".to_string(),
+    });
+    let _ = state.cached_transcript_lines(80);
+    let generation = state.transcript_visual_generation();
+
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: " update".to_string(),
+    });
+    let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+    assert_ne!(state.transcript_visual_generation(), generation);
+    assert!(rendered.contains("draft update"), "{rendered}");
+}
+
+#[test]
+fn linked_activity_update_changes_generation_only_for_affected_entries() {
+    let mut state = MissionControlState::default();
+    let call = test_tool_call(
+        "call_read",
+        "read",
+        serde_json::json!({"path":"src/lib.rs"}),
+    );
+    let id = ActivityId::new(call.id.clone());
+    apply_tool_started(&mut state, call, "read src/lib.rs");
+    let _ = state.cached_transcript_lines(80);
+    let generation = state.transcript_visual_generation();
+
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("unrelated"),
+        preview: "noise".to_string(),
+    });
+    assert_eq!(state.transcript_visual_generation(), generation);
+
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: "fresh preview".to_string(),
+    });
+    let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+    assert_ne!(state.transcript_visual_generation(), generation);
+    assert!(rendered.contains("fresh preview"), "{rendered}");
+}
+#[test]
 fn activity_events_reproject_only_affected_linked_transcript_card() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {

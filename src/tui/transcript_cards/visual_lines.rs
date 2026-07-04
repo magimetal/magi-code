@@ -2,7 +2,7 @@ use super::{
     ACTIVITY_BUTTON_LABEL, CARD_LAYOUT_MIN_WIDTH, TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
     projection::{
         TranscriptCard, TranscriptCardRole, TranscriptCardStatus, cached_project_entry,
-        hash_combine, project_cards, transcript_card_content_marker,
+        project_cards,
     },
 };
 use crate::{
@@ -52,27 +52,26 @@ pub(crate) fn cached_visual_lines_ref(
     width: u16,
 ) -> Ref<'_, Vec<TranscriptVisualLine>> {
     let width = width.max(1);
-    let cards_marker = transcript_cards_marker(state);
+    let generation = state.transcript_visual_generation();
     let active = state.is_transcript_focused();
     let needs_refresh = state
         .transcript_cache
         .borrow()
         .visual_lines
         .get(&width)
-        .is_none_or(|cached| cached.cards_marker != cards_marker || cached.active != active);
+        .is_none_or(|cached| cached.generation != generation || cached.active != active);
 
     if needs_refresh {
         let lines = visual_lines(state, width);
         state.transcript_cache.borrow_mut().visual_lines.insert(
             width,
             transcript::CachedTranscriptVisualLines {
-                cards_marker,
+                generation,
                 active,
                 lines,
             },
         );
     }
-
     Ref::map(state.transcript_cache.borrow(), |cache| {
         &cache
             .visual_lines
@@ -325,22 +324,6 @@ fn visible_visual_lines_from_visual_lines(
         scroll_offset,
         has_overflow_above: visible_start > 0,
     }
-}
-
-fn transcript_cards_marker(state: &MissionControlState) -> u64 {
-    if state.transcript.is_empty() {
-        return 0;
-    }
-    state
-        .transcript
-        .iter()
-        .enumerate()
-        .fold(0u64, |marker, (entry_index, entry)| {
-            hash_combine(
-                marker,
-                transcript_card_content_marker(state, entry_index, entry),
-            )
-        })
 }
 
 fn compact_visual_lines(state: &MissionControlState) -> Vec<TranscriptVisualLine> {

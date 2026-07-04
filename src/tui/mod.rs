@@ -3,6 +3,7 @@ mod events;
 mod git;
 mod input;
 mod layout;
+mod perf;
 mod prompt;
 pub(crate) mod render;
 mod screens;
@@ -131,7 +132,7 @@ pub(crate) enum TuiEvent {
         request_id: u64,
         reason: git::GitRefreshReason,
         status: Option<git::GitStatusUpdate>,
-        diff: Option<String>,
+        diff: Option<state::RenderedGitDiff>,
     },
     SessionPreviewLoaded {
         request_id: u64,

@@ -59,7 +59,9 @@ fn git_refresh_result_updates_pane() {
                     untracked: false,
                 }],
             }),
-            diff: Some("diff --git a/src/lib.rs b/src/lib.rs".to_string()),
+            diff: Some(state::RenderedGitDiff::from_text(
+                "diff --git a/src/lib.rs b/src/lib.rs".to_string(),
+            )),
         },
         &mut DrainResult::default(),
     );
@@ -67,6 +69,8 @@ fn git_refresh_result_updates_pane() {
     assert_eq!(state.pending_git_refresh_request_id, None);
     assert_eq!(state.git_changed_count(), 1);
     assert!(state.git_pane.diff_text.contains("diff --git"));
+    assert!(!state.git_pane.diff_display_lines.is_empty());
+    assert_eq!(state.git_pane.diff_render_scroll(1, 80), 0);
 }
 
 #[test]

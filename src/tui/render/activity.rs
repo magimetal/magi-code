@@ -159,8 +159,9 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     if body_height == 0 {
         return;
     }
-    let body_lines = state
-        .selected_activity_body_lines()
+    let body_window = state.selected_activity_body_window(body_height, wrap_width);
+    let body_lines = body_window
+        .lines
         .into_iter()
         .map(display_line_to_tui_line)
         .collect::<Vec<_>>();
@@ -169,9 +170,7 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false })
             .scroll((
-                crate::tui::transcript::usize_to_u16_saturating(
-                    state.detail_render_scroll(body_height, wrap_width),
-                ),
+                crate::tui::transcript::usize_to_u16_saturating(body_window.scroll_offset),
                 0,
             )),
         chunks[1],
