@@ -205,6 +205,28 @@ fn unicode_width_drives_wrapping_and_prompt_vertical_movement() {
 }
 
 #[test]
+fn assistant_stream_state_boundary_invalidates_cached_card() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "visible assistant text ".repeat(8),
+    });
+
+    reset_project_entry_count_for_test();
+    let streaming = cached_render_line_text(&state.cached_transcript_lines(40));
+    let warmed_count = project_entry_count_for_test();
+    assert!(streaming.contains("Assistant …"), "{streaming}");
+
+    state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+        text: String::new(),
+    });
+
+    let finished = cached_render_line_text(&state.cached_transcript_lines(40));
+    assert!(project_entry_count_for_test() > warmed_count);
+    assert!(finished.contains("Assistant"), "{finished}");
+    assert!(!finished.contains("Assistant …"), "{finished}");
+}
+
+#[test]
 fn assistant_complete_reconciles_dropped_deltas_without_duplication() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::AssistantDelta {
@@ -218,6 +240,110 @@ fn assistant_complete_reconciles_dropped_deltas_without_duplication() {
     });
 
     assert_eq!(state.transcript, vec!["assistant: Hello world".to_string()]);
+}
+
+#[test]
+fn assistant_deltas_append_incrementally_to_one_active_row() {
+    let mut state = MissionControlState::default();
+    for index in 0..80 {
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: format!("word{index} "),
+        });
+    }
+
+    assert_eq!(state.transcript.len(), 1);
+    assert!(state.transcript[0].starts_with("assistant: word0 word1"));
+    assert_eq!(state.active_assistant_transcript_index, Some(0));
+    assert!(state.active_assistant_text.contains("word79"));
+}
+
+#[test]
+fn assistant_complete_replaces_streamed_partial_text() {
+    let mut state = MissionControlState::default();
+    for _ in 0..40 {
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "partial ".to_string(),
+        });
+    }
+
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "authoritative final".to_string(),
+    });
+
+    assert_eq!(state.transcript, vec!["assistant: authoritative final"]);
+    assert_eq!(state.active_assistant_transcript_index, None);
+    assert!(state.active_assistant_text.is_empty());
+}
+
+#[test]
+fn assistant_streaming_redactor_suppresses_split_secret_deltas() {
+    let mut state = MissionControlState::default();
+    let secret = "s".repeat(400);
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "api_key=".to_string(),
+    });
+    for chunk in secret.as_bytes().chunks(17) {
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: std::str::from_utf8(chunk).unwrap().to_string(),
+        });
+    }
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: " done ".to_string(),
+    });
+
+    let rendered = state.transcript.join("\n");
+    assert!(!rendered.contains(&secret[..120]), "{rendered}");
+}
+
+#[test]
+fn assistant_streaming_strips_control_sequences() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: format!(
+            "{}\u{1b}[31mRED\u{1b}[0m safe {}",
+            "safe ".repeat(40),
+            "tail ".repeat(40)
+        ),
+    });
+
+    let rendered = state.transcript.join("\n");
+    assert!(!rendered.contains('\u{1b}'), "{rendered:?}");
+    assert!(rendered.contains("RED"), "{rendered}");
+}
+
+#[test]
+fn assistant_streaming_redactor_resets_after_completion_cancel_and_session_reset() {
+    let long_visible = "visible ".repeat(40);
+
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "api_key=".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "done".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: long_visible.clone(),
+    });
+    assert!(state.transcript.join("\n").contains("visible"));
+
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "api_key=".to_string(),
+    });
+    state.record_canceled_transcript("stop");
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: long_visible.clone(),
+    });
+    assert!(state.transcript.join("\n").contains("visible"));
+
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "api_key=".to_string(),
+    });
+    state.reset_for_new_session();
+    state.apply_output_event(&OutputEvent::AssistantDelta { text: long_visible });
+    assert!(state.transcript.join("\n").contains("visible"));
 }
 
 #[test]

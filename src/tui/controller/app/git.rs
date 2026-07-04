@@ -93,13 +93,13 @@ impl MissionControlApp {
                     let update = git::collect_status(&cwd);
                     let selected = request.selected.or_else(|| update.rows.first().cloned());
                     if let Some(row) = selected {
-                        diff = Some(git::collect_diff(&cwd, &row));
+                        diff = Some(git::collect_rendered_diff(&cwd, &row));
                     }
                     status = Some(update);
                 }
                 git::GitRefreshReason::SelectedDiffOnly => {
                     if let Some(row) = request.selected {
-                        diff = Some(git::collect_diff(&cwd, &row));
+                        diff = Some(git::collect_rendered_diff(&cwd, &row));
                     }
                 }
             }

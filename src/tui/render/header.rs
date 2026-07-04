@@ -42,11 +42,18 @@ fn footer_left_text(state: &MissionControlState) -> String {
 }
 
 fn footer_right_text(state: &MissionControlState) -> String {
-    if state.update_notice.is_some() {
+    let base = if state.update_notice.is_some() {
         "Update available! run `--update`".to_string()
     } else {
         format!("🤘MAGI-CODE v{CURRENT_VERSION}🤘")
+    };
+    #[cfg(any(test, debug_assertions))]
+    {
+        if let Some(perf) = state.perf.footer_text() {
+            return format!("{perf}{PADDED_INLINE_SEPARATOR}{base}");
+        }
     }
+    base
 }
 
 fn footer_right_line(state: &MissionControlState) -> Line<'static> {
@@ -144,6 +151,29 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("[F1] help"), "{text}");
+    }
+
+    #[test]
+    fn footer_right_includes_perf_text_only_after_snapshot_exists() {
+        let state = MissionControlState {
+            #[cfg(any(test, debug_assertions))]
+            perf: crate::tui::perf::TuiPerfCounters::with_enabled(true),
+            ..Default::default()
+        };
+        assert!(!footer_right_text(&state).contains("perf drain"));
+
+        #[cfg(any(test, debug_assertions))]
+        {
+            state.perf.record_drain_us(400);
+            state.perf.increment_projected_cards();
+            state.perf.set_backlog_before_drain(3);
+            state.perf.set_backlog_after_drain(2);
+            state.perf.set_backlog_before_draw(1);
+            state.perf.record_draw_us(2100);
+        }
+        let text = footer_right_text(&state);
+        assert!(text.contains("perf drain 0.4/0.4ms draw 2.1/2.1ms cards 1 backlog 3/2/1"));
+        assert!(text.contains("MAGI-CODE v"));
     }
 
     #[test]

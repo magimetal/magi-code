@@ -30,6 +30,31 @@ impl MissionControlApp {
         }
 
         let command = tui_submit_command(&prompt, &self.commands);
+        if self.pending_session_switch.is_some()
+            && matches!(
+                command,
+                TuiSubmitCommand::None | TuiSubmitCommand::New | TuiSubmitCommand::PruneSessions(_)
+            )
+        {
+            ui_state.input = prompt;
+            ui_state.prompt_cursor = ui_state.input.len();
+            ui_state.prompt_scroll = 0;
+            ui_state.prompt_target_column = None;
+            ui_state.focus_prompt();
+            ui_state.status = "session switch loading; action blocked".to_string();
+            return false;
+        }
+        if !self.startup_policy_loaded
+            && !matches!(command, TuiSubmitCommand::Help | TuiSubmitCommand::Quit)
+        {
+            ui_state.input = prompt;
+            ui_state.prompt_cursor = ui_state.input.len();
+            ui_state.prompt_scroll = 0;
+            ui_state.prompt_target_column = None;
+            ui_state.focus_prompt();
+            ui_state.status = "startup policy still loading; prompt execution disabled".to_string();
+            return false;
+        }
         if command.requires_idle() && (self.active_run || self.worker.is_some()) {
             if let Some(message) = command.active_run_error() {
                 let _ = send_critical(&self.events, TuiEvent::Error(message.to_string()));
@@ -190,6 +215,7 @@ impl MissionControlApp {
                 let _ = drain_stale_tui_events(receiver);
                 match execute_new_session_command(&mut self.state, ui_state) {
                     Ok(status) => {
+                        self.session_generation = self.session_generation.saturating_add(1);
                         ui_state.status = status;
                         self.refresh_git_pane(ui_state, git::GitRefreshReason::StatusOnly);
                     }
@@ -201,7 +227,10 @@ impl MissionControlApp {
             }
             TuiSubmitCommand::PruneSessions(arg) => {
                 match execute_prune_sessions_command(&mut self.state, ui_state, arg) {
-                    Ok(status) => ui_state.status = status,
+                    Ok(status) => {
+                        ui_state.status = status;
+                        self.request_selected_session_preview(ui_state);
+                    }
                     Err(error) => ui_state.status = error.to_string(),
                 }
                 return false;

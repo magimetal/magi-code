@@ -255,16 +255,15 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                     reasoning_preview.clear();
                 }
                 ProviderEvent::ToolCall(call) => {
-                    // Intentional ordering: flush text before tool processing; do not simplify unless equally ordered and faster.
-                    if let Err(error) = collector.assistant_chunk_batch.flush() {
-                        collector
-                            .session_persistence
-                            .warn_once(collector.output_sink, &error)?;
-                    }
                     if let Some(event) = projection_tracker.force_event_if_changed()
                         && let Some(sink) = collector.output_sink.as_deref_mut()
                         && let Err(error) = sink.output_event(event)
                     {
+                        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
+                            collector
+                                .session_persistence
+                                .warn_once(collector.output_sink, &persistence_error)?;
+                        }
                         return Err(error);
                     }
                     tool_calls.push(call);

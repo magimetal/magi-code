@@ -2,6 +2,33 @@ use super::*;
 
 const PASTE_BURST_THRESHOLD_MS: u128 = 10;
 
+#[derive(Debug, Default)]
+struct DrainLoopBudgetState {
+    draw_before_next_drain: bool,
+    continue_after_pending_draw: bool,
+}
+
+impl DrainLoopBudgetState {
+    fn should_drain_at_loop_top(&self) -> bool {
+        !self.draw_before_next_drain
+    }
+
+    fn apply_outcome(&mut self, outcome: &DrainOutcome, redraw_intent: &mut RedrawIntent) {
+        if outcome.result.changed {
+            redraw_intent.request_immediate();
+        }
+        if outcome.exhausted && outcome.result.changed {
+            self.draw_before_next_drain = true;
+            self.continue_after_pending_draw = true;
+        }
+    }
+
+    fn after_draw(&mut self) -> bool {
+        self.draw_before_next_drain = false;
+        std::mem::take(&mut self.continue_after_pending_draw)
+    }
+}
+
 fn should_record_key_event_at(key: &crossterm::event::KeyEvent) -> bool {
     key.kind != crossterm::event::KeyEventKind::Release
 }
@@ -21,6 +48,77 @@ fn should_treat_enter_as_paste_newline(
         && state.is_prompt_focused()
         && !state.modal_active()
 }
+
+fn draw_initial_frame<B>(
+    terminal: &mut ratatui::Terminal<B>,
+    state: &mut state::MissionControlState,
+) -> Result<()>
+where
+    B: ratatui::backend::Backend,
+    B::Error: Send + Sync + 'static,
+{
+    terminal.draw(|frame| render::draw(frame, state))?;
+    Ok(())
+}
+
+fn load_startup_data(
+    config: EffectiveConfig,
+    manager: SessionManager,
+    active_session_id: Option<String>,
+    cwd: PathBuf,
+    skills: SkillDiscovery,
+    model: String,
+    provider: String,
+) -> TuiStartupLoaded {
+    let settings = crate::config::read_settings(&config.paths).ok();
+    let subagent_profile_discovery =
+        crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
+    let primary_agent_discovery =
+        crate::primary_agents::discover_primary_agent_profiles(&config.paths.primary_agents);
+    let (persisted_primary_agent, persisted_primary_agent_error) =
+        match crate::config::selected_primary_agent(&config.paths) {
+            Ok(selected) => (selected, None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+    let active_latest_title = active_session_id.and_then(|active_id| {
+        manager
+            .list_metadata_summaries()
+            .ok()?
+            .into_iter()
+            .find(|summary| summary.session.id() == active_id)
+            .and_then(|summary| summary.latest_title)
+    });
+    let file_autocomplete_candidates =
+        tui_file_autocomplete_candidates(&cwd, config.file_autocomplete_respects_gitignore);
+    let skill_autocomplete_candidates = tui_skill_autocomplete_candidates(&skills);
+    let thinking_levels = cached_thinking_levels_for_model(&config.paths, &provider, &model);
+    let footer_git_branch = crate::tui::sessions::commands::current_git_branch(&cwd);
+    TuiStartupLoaded {
+        settings,
+        subagent_profile_discovery,
+        primary_agent_discovery,
+        persisted_primary_agent,
+        persisted_primary_agent_error,
+        active_latest_title,
+        file_autocomplete_candidates,
+        skill_autocomplete_candidates,
+        thinking_levels,
+        footer_git_branch,
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingSessionPreview {
+    request_id: u64,
+    session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingSessionSwitch {
+    request_id: u64,
+    session_id: String,
+    generation: u64,
+}
+
 pub(crate) struct MissionControlApp {
     pub(crate) config: EffectiveConfig,
     pub(crate) instructions: Vec<InstructionFile>,
@@ -41,6 +139,18 @@ pub(crate) struct MissionControlApp {
     pub(crate) disabled_subagent_profiles:
         std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) mcp: Option<std::sync::Arc<std::sync::Mutex<crate::mcp::manager::McpManager>>>,
+    pub(crate) startup_policy_loaded: bool,
+    pub(crate) next_startup_request_id: u64,
+    session_generation: u64,
+    next_session_preview_request_id: u64,
+    active_session_preview: Option<PendingSessionPreview>,
+    queued_session_preview: Option<String>,
+    next_session_switch_request_id: u64,
+    pending_session_switch: Option<PendingSessionSwitch>,
+    next_footer_git_branch_request_id: u64,
+    pending_footer_git_branch_request_id: Option<u64>,
+    #[cfg(any(test, debug_assertions))]
+    tui_perf_enabled: bool,
 }
 
 mod actions;
@@ -68,24 +178,12 @@ impl MissionControlApp {
             config.config.auth_state(),
         )
         .with_config(config.config.clone());
-        let effective_settings = crate::config::read_settings(&config.config.paths).ok();
-        let mcp = effective_settings.as_ref().and_then(|settings| {
-            (!settings.mcp_servers.is_empty()).then(|| {
-                std::sync::Arc::new(std::sync::Mutex::new(
-                    crate::mcp::manager::McpManager::from_settings_with_paths(
-                        &settings.mcp_servers,
-                        Some(&config.config.paths.root),
-                    ),
-                ))
-            })
-        });
-        let subagent_profile_discovery =
-            crate::subagents::profiles::discover_subagent_profiles(&config.config.paths.subagents);
         Self {
             config: config.config,
             instructions: config.instructions,
             discovered_skills: config.discovered_skills,
-            subagent_profile_discovery,
+            subagent_profile_discovery:
+                crate::subagents::profiles::SubagentProfileDiscovery::default(),
             skills: config.skills,
             commands: config.commands,
             state,
@@ -98,38 +196,281 @@ impl MissionControlApp {
             git_refresh: GitRefreshCoordinator::default(),
             steering: crate::agent::steering::AgentSteering::new(),
             disabled_tools: std::sync::Arc::new(std::sync::Mutex::new(
-                effective_settings
-                    .as_ref()
-                    .map(crate::config::disabled_tool_names_from_settings)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect(),
+                std::collections::HashSet::new(),
             )),
             disabled_subagent_profiles: std::sync::Arc::new(std::sync::Mutex::new(
-                effective_settings
-                    .as_ref()
-                    .map(crate::config::disabled_subagent_profile_names_from_settings)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect(),
+                std::collections::HashSet::new(),
             )),
-            mcp,
+            mcp: None,
+            startup_policy_loaded: false,
+            next_startup_request_id: 0,
+            session_generation: 0,
+            next_session_preview_request_id: 0,
+            active_session_preview: None,
+            queued_session_preview: None,
+            next_session_switch_request_id: 0,
+            pending_session_switch: None,
+            next_footer_git_branch_request_id: 0,
+            pending_footer_git_branch_request_id: None,
+            #[cfg(any(test, debug_assertions))]
+            tui_perf_enabled: crate::tui::perf::TuiPerfCounters::from_env().enabled(),
         }
     }
 
+    fn start_startup_loader(&mut self) -> u64 {
+        self.next_startup_request_id = self.next_startup_request_id.saturating_add(1);
+        let request_id = self.next_startup_request_id;
+        let sender = self.events.clone();
+        let config = self.config.clone();
+        let manager = self.state.session_manager.clone();
+        let active_session_id = self.state.active_session_id().map(ToOwned::to_owned);
+        let cwd = self.state.cwd.clone();
+        let skills = self.skills.clone();
+        let model = self.state.model.clone();
+        let provider = self.state.auth_state.provider().to_string();
+        thread::spawn(move || {
+            let result = std::panic::catch_unwind(|| {
+                load_startup_data(
+                    config,
+                    manager,
+                    active_session_id,
+                    cwd,
+                    skills,
+                    model,
+                    provider,
+                )
+            })
+            .map_err(|_| "startup loader panicked".to_string());
+            let _ = send_tui_event(
+                &sender,
+                TuiEvent::StartupLoaded {
+                    request_id,
+                    result: Box::new(result),
+                },
+            );
+        });
+        request_id
+    }
+
+    fn apply_startup_loaded(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        loaded: TuiStartupLoaded,
+        autocomplete_candidates: &mut Vec<state::AutocompleteCandidate>,
+    ) {
+        if let Some(settings) = &loaded.settings {
+            if let Ok(mut disabled_tools) = self.disabled_tools.lock() {
+                *disabled_tools = crate::config::disabled_tool_names_from_settings(settings)
+                    .into_iter()
+                    .collect();
+            }
+            if let Ok(mut disabled_subagents) = self.disabled_subagent_profiles.lock() {
+                *disabled_subagents =
+                    crate::config::disabled_subagent_profile_names_from_settings(settings)
+                        .into_iter()
+                        .collect();
+            }
+            self.skills = filter_enabled_skills(
+                &self.discovered_skills,
+                &crate::config::disabled_skill_names_from_settings(settings),
+            );
+            self.mcp = (!settings.mcp_servers.is_empty()).then(|| {
+                std::sync::Arc::new(std::sync::Mutex::new(
+                    crate::mcp::manager::McpManager::from_settings_with_paths(
+                        &settings.mcp_servers,
+                        Some(&self.config.paths.root),
+                    ),
+                ))
+            });
+        }
+        self.subagent_profile_discovery = loaded.subagent_profile_discovery;
+        autocomplete_candidates.extend(loaded.file_autocomplete_candidates);
+        autocomplete_candidates.extend(loaded.skill_autocomplete_candidates);
+        ui_state.refresh_thinking_levels(self.config.thinking_level, loaded.thinking_levels);
+        if let Some(error) = loaded.persisted_primary_agent_error {
+            record_primary_agent_startup_diagnostics(
+                ui_state,
+                &[crate::primary_agents::PrimaryAgentProfileDiagnostic {
+                    id: None,
+                    path: None,
+                    message: format!(
+                        "could not read stored primary agent selection; using None: {error}"
+                    ),
+                }],
+            );
+        }
+        let persisted_resolution = resolve_persisted_primary_agent_selection(
+            loaded.persisted_primary_agent.as_deref(),
+            &loaded.primary_agent_discovery.profiles,
+        );
+        ui_state.set_primary_agents(
+            loaded
+                .primary_agent_discovery
+                .profiles
+                .into_values()
+                .map(Into::into)
+                .collect(),
+        );
+        ui_state.set_selected_primary_agent_id(persisted_resolution.selected_id.as_deref());
+        record_primary_agent_startup_diagnostics(
+            ui_state,
+            &loaded.primary_agent_discovery.diagnostics,
+        );
+        record_primary_agent_startup_diagnostics(ui_state, &persisted_resolution.diagnostics);
+        apply_footer_context(
+            ui_state,
+            self.state.current_session.as_ref(),
+            loaded.active_latest_title.as_deref(),
+            &self.state.cwd,
+        );
+        ui_state.footer_git_branch = loaded.footer_git_branch;
+        self.startup_policy_loaded = true;
+        if ui_state.status == "starting Mission Control…" {
+            ui_state.status = "Mission Control ready".to_string();
+        }
+    }
+
+    fn handle_startup_drain(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+        autocomplete_candidates: &mut Vec<state::AutocompleteCandidate>,
+    ) -> bool {
+        let mut changed = false;
+        for (_request_id, loaded) in &drain_result.startup_loaded {
+            match loaded {
+                Ok(loaded) => {
+                    self.apply_startup_loaded(ui_state, loaded.clone(), autocomplete_candidates);
+                    changed = true;
+                }
+                Err(error) => {
+                    ui_state.record_error_transcript(error);
+                    ui_state.status = error.clone();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn request_footer_git_branch_refresh(&mut self) {
+        if self.pending_footer_git_branch_request_id.is_some() {
+            return;
+        }
+        self.next_footer_git_branch_request_id =
+            self.next_footer_git_branch_request_id.saturating_add(1);
+        let request_id = self.next_footer_git_branch_request_id;
+        self.pending_footer_git_branch_request_id = Some(request_id);
+        let cwd = self.state.cwd.clone();
+        let sender = self.events.clone();
+        thread::spawn(move || {
+            let branch = crate::tui::sessions::commands::current_git_branch(&cwd);
+            let _ = send_tui_event(
+                &sender,
+                TuiEvent::FooterGitBranchLoaded { request_id, branch },
+            );
+        });
+    }
+
+    fn handle_footer_git_branch_drain(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+    ) -> bool {
+        let mut changed = false;
+        for (request_id, branch) in &drain_result.footer_git_branch_loaded {
+            if self.pending_footer_git_branch_request_id != Some(*request_id) {
+                continue;
+            }
+            self.pending_footer_git_branch_request_id = None;
+            if ui_state.footer_git_branch != *branch {
+                ui_state.footer_git_branch = branch.clone();
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn handle_background_session_drain(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+        receiver: &Receiver<TuiEvent>,
+    ) -> bool {
+        let mut changed = self.handle_session_preview_drain(ui_state, drain_result);
+        changed |= self.handle_session_switch_drain(ui_state, drain_result, receiver);
+        changed |= self.handle_footer_git_branch_drain(ui_state, drain_result);
+        changed
+    }
+
+    fn handle_session_switch_drain(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+        receiver: &Receiver<TuiEvent>,
+    ) -> bool {
+        let mut changed = false;
+        for (request_id, session_id, result) in &drain_result.session_switch_loaded {
+            let Some(pending) = self.pending_session_switch.clone() else {
+                continue;
+            };
+            if pending.request_id != *request_id || pending.session_id != *session_id {
+                continue;
+            }
+            self.pending_session_switch = None;
+            match result {
+                Ok(loaded) => {
+                    if self.active_run
+                        || self.session_generation != pending.generation
+                        || self.state.active_session_id() == Some(session_id.as_str())
+                    {
+                        ui_state.status =
+                            "session switch result ignored; state changed".to_string();
+                        changed = true;
+                        continue;
+                    }
+                    if let Err(error) = preserve_critical_tui_events(receiver, &self.events) {
+                        ui_state.status = error.to_string();
+                        changed = true;
+                        continue;
+                    }
+                    self.state.current_session = Some(loaded.session.clone());
+                    self.session_generation = self.session_generation.saturating_add(1);
+                    ui_state.reset_for_new_session();
+                    apply_session_hydration_snapshot(ui_state, loaded.snapshot.clone());
+                    for diagnostic in &loaded.diagnostics {
+                        ui_state.apply_output_event(&OutputEvent::Diagnostic {
+                            level: "warning".to_string(),
+                            message: diagnostic.clone(),
+                        });
+                    }
+                    apply_footer_context(
+                        ui_state,
+                        self.state.current_session.as_ref(),
+                        loaded.latest_title.as_deref(),
+                        &self.state.cwd,
+                    );
+                    ui_state.close_session_picker();
+                    ui_state.status = loaded.status.clone();
+                    self.refresh_git_pane(ui_state, crate::tui::git::GitRefreshReason::StatusOnly);
+                    changed = true;
+                }
+                Err(error) => {
+                    ui_state.status = error.clone();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     pub(crate) fn run(&mut self, receiver: Receiver<TuiEvent>) -> Result<()> {
+        let _terminal_guard = terminal::TerminalGuard::enter()?;
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
-        let mut autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
-        autocomplete_candidates.extend(tui_file_autocomplete_candidates(
-            &self.state.cwd,
-            self.config.file_autocomplete_respects_gitignore,
-        ));
-        autocomplete_candidates.extend(tui_skill_autocomplete_candidates(&self.skills));
         let provider = self.state.auth_state.provider().to_string();
         let model = self.state.model.clone();
-        let thinking_levels =
-            cached_thinking_levels_for_model(&self.config.paths, &provider, &model);
+        let thinking_levels = crate::thinking::available_thinking_levels(&provider, &model, None);
         let mut state = state::MissionControlState {
             provider,
             model,
@@ -138,57 +479,30 @@ impl MissionControlApp {
             thinking_levels: thinking_levels.clone(),
             focus_pane: state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
+            status: "starting Mission Control…".to_string(),
+            footer_session: self
+                .state
+                .current_session
+                .as_ref()
+                .map(|session| session.id().to_string())
+                .unwrap_or_else(|| "<disabled>".to_string()),
+            footer_session_id: self
+                .state
+                .current_session
+                .as_ref()
+                .map(|session| session.id().to_string()),
+            footer_cwd: self.state.cwd.display().to_string(),
             ..Default::default()
         };
+        #[cfg(any(test, debug_assertions))]
+        {
+            state.perf = crate::tui::perf::TuiPerfCounters::with_enabled(self.tui_perf_enabled);
+        }
         state.refresh_thinking_levels(self.config.thinking_level, thinking_levels);
-        let primary_agent_discovery = crate::primary_agents::discover_primary_agent_profiles(
-            &self.config.paths.primary_agents,
-        );
-        let persisted_primary_agent =
-            match crate::config::selected_primary_agent(&self.config.paths) {
-                Ok(selected) => selected,
-                Err(error) => {
-                    let diagnostic = crate::primary_agents::PrimaryAgentProfileDiagnostic {
-                        id: None,
-                        path: None,
-                        message: format!(
-                            "could not read stored primary agent selection; using None: {error}"
-                        ),
-                    };
-                    record_primary_agent_startup_diagnostics(&mut state, &[diagnostic]);
-                    None
-                }
-            };
-        let persisted_resolution = resolve_persisted_primary_agent_selection(
-            persisted_primary_agent.as_deref(),
-            &primary_agent_discovery.profiles,
-        );
-        state.set_primary_agents(
-            primary_agent_discovery
-                .profiles
-                .into_values()
-                .map(Into::into)
-                .collect(),
-        );
-        state.set_selected_primary_agent_id(persisted_resolution.selected_id.as_deref());
-        record_primary_agent_startup_diagnostics(&mut state, &primary_agent_discovery.diagnostics);
-        record_primary_agent_startup_diagnostics(&mut state, &persisted_resolution.diagnostics);
-        let active_latest_title = self.state.active_session_id().and_then(|active_id| {
-            self.state
-                .session_manager
-                .list_metadata_summaries()
-                .ok()?
-                .into_iter()
-                .find(|summary| summary.session.id() == active_id)
-                .and_then(|summary| summary.latest_title)
-        });
-        apply_footer_context(
-            &mut state,
-            self.state.current_session.as_ref(),
-            active_latest_title.as_deref(),
-            &self.state.cwd,
-        );
-        self.refresh_git_pane(&mut state, crate::tui::git::GitRefreshReason::StatusOnly);
+        let mut autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
+        draw_initial_frame(&mut terminal, &mut state)?;
+        let startup_request_id = self.start_startup_loader();
+        state.pending_startup_request_id = Some(startup_request_id);
         let _update_check_handle = spawn_startup_update_check(
             self.events.clone(),
             crate::update_check::check_github_for_update,
@@ -200,12 +514,43 @@ impl MissionControlApp {
         let mut last_footer_git_branch_refresh = Instant::now();
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let input_events = TerminalInputBridge::spawn();
+        let mut drain_budget_state = DrainLoopBudgetState::default();
         loop {
-            let drain_result = drain_tui_events(&receiver, &mut state);
+            let drain_outcome = if drain_budget_state.should_drain_at_loop_top() {
+                #[cfg(any(test, debug_assertions))]
+                {
+                    if state.perf.enabled() {
+                        state.perf.set_backlog_before_drain(receiver.len());
+                        let started = Instant::now();
+                        let outcome =
+                            drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET);
+                        state.perf.record_drain_us(
+                            Instant::now().duration_since(started).as_micros() as u64,
+                        );
+                        state.perf.set_backlog_after_drain(receiver.len());
+                        outcome
+                    } else {
+                        drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET)
+                    }
+                }
+                #[cfg(not(any(test, debug_assertions)))]
+                {
+                    drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET)
+                }
+            } else {
+                DrainOutcome::default()
+            };
+            let drain_result = &drain_outcome.result;
+            if self.handle_startup_drain(&mut state, drain_result, &mut autocomplete_candidates) {
+                redraw_intent.request_immediate();
+            }
+            if self.handle_background_session_drain(&mut state, drain_result, &receiver) {
+                redraw_intent.request_immediate();
+            }
             if self.sync_steering_feedback(&mut state) {
                 redraw_intent.request_immediate();
             }
-            if self.handle_git_refresh_drain(&mut state, &drain_result) {
+            if self.handle_git_refresh_drain(&mut state, drain_result) {
                 redraw_intent.request_immediate();
             }
             if drain_result.run_finished {
@@ -220,19 +565,18 @@ impl MissionControlApp {
                 self.finish_worker_if_ready(&mut state);
                 redraw_intent.request_immediate();
             }
-            if drain_result.changed {
-                redraw_intent.request_immediate();
-            }
+            drain_budget_state.apply_outcome(&drain_outcome, &mut redraw_intent);
             if drain_result.model_catalog_finished {
                 self.model_catalog_loading = false;
+            }
+            if drain_outcome.exhausted && !drain_outcome.result.changed {
+                continue;
             }
             let now = Instant::now();
             if now.duration_since(last_footer_git_branch_refresh)
                 >= FOOTER_GIT_BRANCH_REFRESH_INTERVAL
             {
-                if refresh_footer_git_branch(&mut state, &self.state.cwd) {
-                    redraw_intent.request_immediate();
-                }
+                self.request_footer_git_branch_refresh();
                 last_footer_git_branch_refresh = now;
             }
             if state.expire_toast(now) {
@@ -244,11 +588,28 @@ impl MissionControlApp {
                 redraw_intent.request_immediate();
             }
             if should_draw_frame(redraw_intent) {
+                #[cfg(any(test, debug_assertions))]
+                let draw_started = if state.perf.enabled() {
+                    state.perf.set_backlog_before_draw(receiver.len());
+                    state.perf.reset_projected_cards();
+                    Some(Instant::now())
+                } else {
+                    None
+                };
                 terminal.draw(|frame| {
                     last_area = frame.area();
                     render::draw(frame, &state);
                 })?;
+                #[cfg(any(test, debug_assertions))]
+                if let Some(started) = draw_started {
+                    state
+                        .perf
+                        .record_draw_us(Instant::now().duration_since(started).as_micros() as u64);
+                }
                 redraw_intent.clear();
+                if drain_budget_state.after_draw() {
+                    continue;
+                }
             }
             let input_event = if let Some(event) = pending_input_events.pop_front() {
                 event
@@ -264,23 +625,65 @@ impl MissionControlApp {
                     recv(receiver) -> event => {
                         match event {
                             Ok(event) => {
-                                let mut drain_result = DrainResult::default();
-                                apply_tui_event_to_state(&mut state, event, &mut drain_result);
-                                drain_result.merge(drain_tui_events(&receiver, &mut state));
+                                #[cfg(any(test, debug_assertions))]
+                                if state.perf.enabled() {
+                                    state.perf.set_backlog_before_drain(receiver.len().saturating_add(1));
+                                }
+                                let budget_started = Instant::now();
+                                let mut drain_outcome = DrainOutcome::default();
+                                apply_tui_event_to_state(
+                                    &mut state,
+                                    event,
+                                    &mut drain_outcome.result,
+                                );
+                                let tail_outcome = drain_tui_events_budgeted_from(
+                                    &receiver,
+                                    &mut state,
+                                    UI_DRAIN_BUDGET,
+                                    1,
+                                    budget_started,
+                                    Instant::now,
+                                );
+                                drain_outcome.processed = tail_outcome.processed;
+                                drain_outcome.exhausted = tail_outcome.exhausted;
+                                drain_outcome.result.merge(tail_outcome.result);
+                                #[cfg(any(test, debug_assertions))]
+                                if state.perf.enabled() {
+                                    state.perf.record_drain_us(
+                                        Instant::now().duration_since(budget_started).as_micros()
+                                            as u64,
+                                    );
+                                    state.perf.set_backlog_after_drain(receiver.len());
+                                }
+                                if self.handle_startup_drain(
+                                    &mut state,
+                                    &drain_outcome.result,
+                                    &mut autocomplete_candidates,
+                                ) {
+                                    redraw_intent.request_immediate();
+                                }
+                                if self.handle_background_session_drain(
+                                    &mut state,
+                                    &drain_outcome.result,
+                                    &receiver,
+                                ) {
+                                    redraw_intent.request_immediate();
+                                }
                                 if self.sync_steering_feedback(&mut state) {
                                     redraw_intent.request_immediate();
                                 }
-                                if self.handle_git_refresh_drain(&mut state, &drain_result) {
+                                if self.handle_git_refresh_drain(&mut state, &drain_outcome.result) {
                                     redraw_intent.request_immediate();
                                 }
-                                if drain_result.run_finished {
+                                if drain_outcome.result.run_finished {
                                     self.join_completed_worker(&mut state);
                                     self.active_run = false;
                                 }
-                                if drain_result.changed {
-                                    redraw_intent.request_immediate();
-                                }
-                                if drain_result.model_catalog_finished {
+                                drain_budget_state.apply_outcome(
+                                    &drain_outcome,
+                                    &mut redraw_intent,
+                                );
+                                if drain_outcome.result.model_catalog_finished {
                                     self.model_catalog_loading = false;
                                 }
                                 continue;
@@ -450,7 +853,7 @@ mod tests {
     }
 
     fn test_app(temp: &tempfile::TempDir, sender: Sender<TuiEvent>) -> MissionControlApp {
-        MissionControlApp::new(
+        let mut app = MissionControlApp::new(
             TuiSessionConfig {
                 config: EffectiveConfig {
                     provider: Some("openai".to_string()),
@@ -472,7 +875,9 @@ mod tests {
                 cwd: temp.path().to_path_buf(),
             },
             sender,
-        )
+        );
+        app.startup_policy_loaded = true;
+        app
     }
 
     fn action_context<'a>(
@@ -486,6 +891,415 @@ mod tests {
             clipboard,
             last_area: ratatui::layout::Rect::new(0, 0, 100, 30),
         }
+    }
+
+    fn loaded_startup(_temp: &tempfile::TempDir) -> TuiStartupLoaded {
+        TuiStartupLoaded {
+            settings: Some(crate::config::Settings::default()),
+            subagent_profile_discovery:
+                crate::subagents::profiles::SubagentProfileDiscovery::default(),
+            primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
+            persisted_primary_agent: None,
+            persisted_primary_agent_error: None,
+            active_latest_title: Some("Loaded title".to_string()),
+            file_autocomplete_candidates: vec![state::AutocompleteCandidate::file_tag(
+                "src/lib.rs",
+            )],
+            skill_autocomplete_candidates: vec![state::AutocompleteCandidate::skill_tag(
+                "rust-dev",
+            )],
+            thinking_levels: vec![crate::thinking::ThinkingLevel::Default],
+            footer_git_branch: Some("main".to_string()),
+        }
+    }
+
+    fn test_area() -> ratatui::layout::Rect {
+        ratatui::layout::Rect::new(0, 0, 100, 30)
+    }
+
+    #[test]
+    fn startup_loaded_applies_once_and_stale_request_is_ignored() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState {
+            pending_startup_request_id: Some(2),
+            status: "starting Mission Control…".to_string(),
+            ..Default::default()
+        };
+        let mut autocomplete_candidates = tui_autocomplete_candidates(&app.commands);
+        let mut result = DrainResult::default();
+
+        apply_control_event_to_state(
+            &mut ui_state,
+            TuiEvent::StartupLoaded {
+                request_id: 1,
+                result: Box::new(Ok(loaded_startup(&temp))),
+            },
+            &mut result,
+        );
+        assert!(result.startup_loaded.is_empty());
+        assert_eq!(ui_state.status, "starting Mission Control…");
+
+        apply_control_event_to_state(
+            &mut ui_state,
+            TuiEvent::StartupLoaded {
+                request_id: 2,
+                result: Box::new(Ok(loaded_startup(&temp))),
+            },
+            &mut result,
+        );
+        assert_eq!(result.startup_loaded.len(), 1);
+        assert!(app.handle_startup_drain(&mut ui_state, &result, &mut autocomplete_candidates));
+        assert!(app.startup_policy_loaded);
+        assert_eq!(ui_state.footer_git_branch.as_deref(), Some("main"));
+        assert!(
+            autocomplete_candidates
+                .iter()
+                .any(|candidate| candidate.name == "src/lib.rs")
+        );
+    }
+
+    #[test]
+    fn startup_loaded_preserves_user_prompt_focus_and_modal_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState {
+            pending_startup_request_id: Some(1),
+            input: "typed before load".to_string(),
+            prompt_cursor: 5,
+            focus_pane: state::TuiFocusPane::ActivityTree,
+            ..Default::default()
+        };
+        ui_state.start_custom_provider_setup();
+        let mut autocomplete_candidates = Vec::new();
+        let mut result = DrainResult::default();
+
+        apply_control_event_to_state(
+            &mut ui_state,
+            TuiEvent::StartupLoaded {
+                request_id: 1,
+                result: Box::new(Ok(loaded_startup(&temp))),
+            },
+            &mut result,
+        );
+        app.handle_startup_drain(&mut ui_state, &result, &mut autocomplete_candidates);
+
+        assert_eq!(ui_state.input, "typed before load");
+        assert_eq!(ui_state.prompt_cursor, 5);
+        assert_eq!(ui_state.focus_pane, state::TuiFocusPane::ActivityTree);
+        assert!(ui_state.modals.custom_provider_setup.is_some());
+        assert!(ui_state.running_prompt.is_none());
+    }
+
+    #[test]
+    fn initial_state_draws_before_startup_loaded_event_arrives() {
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let mut ui_state = state::MissionControlState {
+            provider: "openai".to_string(),
+            model: "test-model".to_string(),
+            focus_pane: state::TuiFocusPane::Prompt,
+            status: "starting Mission Control…".to_string(),
+            ..Default::default()
+        };
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+
+        draw_initial_frame(&mut terminal, &mut ui_state).unwrap();
+
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(ui_state.status, "starting Mission Control…");
+        sender
+            .send(TuiEvent::StartupLoaded {
+                request_id: 1,
+                result: Box::new(Ok(loaded_startup(&tempfile::TempDir::new().unwrap()))),
+            })
+            .unwrap();
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(TuiEvent::StartupLoaded { request_id: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn submit_is_blocked_until_startup_policy_loaded() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = MissionControlApp::new(
+            TuiSessionConfig {
+                config: EffectiveConfig {
+                    provider: Some("openai".to_string()),
+                    model: Some("test-model".to_string()),
+                    no_color: false,
+                    file_autocomplete_respects_gitignore: true,
+                    custom_providers: std::collections::BTreeMap::new(),
+                    thinking_level: crate::thinking::ThinkingLevel::Default,
+                    api_key: None,
+                    auth: None,
+                    paths: test_paths(temp.path()),
+                },
+                instructions: Vec::new(),
+                discovered_skills: SkillDiscovery::default(),
+                skills: SkillDiscovery::default(),
+                commands: CommandRegistry::mvp(),
+                manager: SessionManager::new(temp.path().join("sessions")),
+                active_session: None,
+                cwd: temp.path().to_path_buf(),
+            },
+            sender,
+        );
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(!app.submit("hello".to_string(), &mut ui_state, &receiver, test_area()));
+
+        assert_eq!(ui_state.input, "hello");
+        assert_eq!(
+            ui_state.status,
+            "startup policy still loading; prompt execution disabled"
+        );
+        assert!(!app.active_run);
+    }
+
+    #[test]
+    fn session_preview_loaded_applies_selected_row_and_ignores_stale() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.open_session_picker(
+            vec![state::SessionPickerRow {
+                id: "target".to_string(),
+                label: "target".to_string(),
+                is_current: false,
+                preview: None,
+            }],
+            1,
+        );
+        app.active_session_preview = Some(PendingSessionPreview {
+            request_id: 2,
+            session_id: "target".to_string(),
+        });
+        let mut stale = DrainResult::default();
+        stale.session_preview_loaded.push((
+            1,
+            "target".to_string(),
+            state::SessionPreviewState::Empty,
+        ));
+
+        assert!(!app.handle_session_preview_drain(&mut ui_state, &stale));
+        assert!(
+            ui_state.modals.session_picker.as_ref().unwrap().rows[0]
+                .preview
+                .is_none()
+        );
+
+        let mut current = DrainResult::default();
+        current.session_preview_loaded.push((
+            2,
+            "target".to_string(),
+            state::SessionPreviewState::Empty,
+        ));
+        assert!(app.handle_session_preview_drain(&mut ui_state, &current));
+        assert!(matches!(
+            ui_state.modals.session_picker.as_ref().unwrap().rows[0].preview,
+            Some(state::SessionPreviewState::Empty)
+        ));
+    }
+
+    #[test]
+    fn rapid_session_preview_navigation_coalesces_to_one_active_and_latest_queued() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.open_session_picker(
+            vec![
+                state::SessionPickerRow {
+                    id: "one".to_string(),
+                    label: "one".to_string(),
+                    is_current: false,
+                    preview: None,
+                },
+                state::SessionPickerRow {
+                    id: "two".to_string(),
+                    label: "two".to_string(),
+                    is_current: false,
+                    preview: None,
+                },
+                state::SessionPickerRow {
+                    id: "three".to_string(),
+                    label: "three".to_string(),
+                    is_current: false,
+                    preview: None,
+                },
+            ],
+            3,
+        );
+
+        assert!(app.request_selected_session_preview(&mut ui_state));
+        ui_state.session_picker_down(3);
+        assert!(!app.request_selected_session_preview(&mut ui_state));
+        ui_state.session_picker_down(3);
+        assert!(!app.request_selected_session_preview(&mut ui_state));
+
+        assert_eq!(
+            app.active_session_preview.as_ref().unwrap().session_id,
+            "one"
+        );
+        assert_eq!(app.queued_session_preview.as_deref(), Some("three"));
+    }
+
+    #[test]
+    fn pending_session_switch_blocks_submit_new_prune_and_second_switch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.pending_session_switch = Some(PendingSessionSwitch {
+            request_id: 1,
+            session_id: "target".to_string(),
+            generation: 0,
+        });
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(!app.submit("hello".to_string(), &mut ui_state, &receiver, test_area()));
+        assert_eq!(ui_state.status, "session switch loading; action blocked");
+        assert!(!app.submit("/new".to_string(), &mut ui_state, &receiver, test_area()));
+        assert_eq!(ui_state.status, "session switch loading; action blocked");
+        assert!(!app.submit(
+            "/prune-sessions 1".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area()
+        ));
+        assert_eq!(ui_state.status, "session switch loading; action blocked");
+
+        let mut autocomplete_candidates = Vec::new();
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+        let _ = app.apply_input_action(
+            input::InputAction::SelectSession("other".to_string()).into(),
+            &mut ui_state,
+            &mut context,
+        );
+        assert_eq!(ui_state.status, "session switch already loading");
+    }
+
+    #[test]
+    fn session_switch_result_applies_snapshot_and_preserves_critical_events() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "user_input",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"target prompt"}),
+            ))
+            .unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(8);
+        let mut app = test_app(&temp, sender.clone());
+        app.state.session_manager = manager;
+        app.state.current_session = Some(active.clone());
+        app.pending_session_switch = Some(PendingSessionSwitch {
+            request_id: 7,
+            session_id: target.id().to_string(),
+            generation: app.session_generation,
+        });
+        let loaded = start_session_switch_load(
+            &app.state.session_manager,
+            app.state.config.as_ref(),
+            target.id(),
+        )
+        .unwrap();
+        sender
+            .send(TuiEvent::RunFinished { final_event: None })
+            .unwrap();
+        let mut ui_state = state::MissionControlState {
+            transcript: vec!["old".to_string()],
+            ..Default::default()
+        };
+        let mut result = DrainResult::default();
+        result
+            .session_switch_loaded
+            .push((7, target.id().to_string(), Ok(loaded)));
+
+        assert!(app.handle_session_switch_drain(&mut ui_state, &result, &receiver));
+
+        assert_eq!(app.state.active_session_id(), Some(target.id()));
+        assert_eq!(ui_state.transcript, vec!["you: target prompt".to_string()]);
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(TuiEvent::RunFinished { final_event: None })
+        ));
+    }
+
+    #[test]
+    fn session_switch_result_ignored_after_generation_change() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.state.session_manager = manager;
+        app.state.current_session = Some(active.clone());
+        app.pending_session_switch = Some(PendingSessionSwitch {
+            request_id: 3,
+            session_id: target.id().to_string(),
+            generation: 0,
+        });
+        app.session_generation = 1;
+        let loaded = start_session_switch_load(
+            &app.state.session_manager,
+            app.state.config.as_ref(),
+            target.id(),
+        )
+        .unwrap();
+        let mut ui_state = state::MissionControlState {
+            transcript: vec!["keep".to_string()],
+            ..Default::default()
+        };
+        let mut result = DrainResult::default();
+        result
+            .session_switch_loaded
+            .push((3, target.id().to_string(), Ok(loaded)));
+
+        assert!(app.handle_session_switch_drain(&mut ui_state, &result, &receiver));
+        assert_eq!(app.state.active_session_id(), Some(active.id()));
+        assert_eq!(ui_state.transcript, vec!["keep".to_string()]);
+    }
+
+    #[test]
+    fn footer_branch_event_updates_branch_and_ignores_stale() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.pending_footer_git_branch_request_id = Some(2);
+        let mut ui_state = state::MissionControlState::default();
+        let mut stale = DrainResult::default();
+        stale
+            .footer_git_branch_loaded
+            .push((1, Some("old".to_string())));
+        assert!(!app.handle_footer_git_branch_drain(&mut ui_state, &stale));
+        assert!(ui_state.footer_git_branch.is_none());
+
+        let mut current = DrainResult::default();
+        current
+            .footer_git_branch_loaded
+            .push((2, Some("main".to_string())));
+        assert!(app.handle_footer_git_branch_drain(&mut ui_state, &current));
+        assert_eq!(ui_state.footer_git_branch.as_deref(), Some("main"));
     }
 
     #[test]
@@ -538,6 +1352,34 @@ mod tests {
             now + Duration::from_millis(1),
             PASTE_BURST_THRESHOLD_MS
         ));
+    }
+
+    #[test]
+    fn app_loop_draws_between_budgeted_chunks_under_full_receiver() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        for _ in 0..4 {
+            sender.send(TuiEvent::Done).unwrap();
+        }
+        let mut ui_state = state::MissionControlState::default();
+        let mut redraw_intent = RedrawIntent::None;
+        let mut budget_state = DrainLoopBudgetState::default();
+
+        let outcome = drain_tui_events_budgeted(
+            &receiver,
+            &mut ui_state,
+            DrainBudget {
+                max_events: 2,
+                max_elapsed: Duration::from_secs(1),
+            },
+        );
+        budget_state.apply_outcome(&outcome, &mut redraw_intent);
+
+        assert!(outcome.exhausted);
+        assert_eq!(receiver.len(), 2);
+        assert!(!budget_state.should_drain_at_loop_top());
+        assert!(should_draw_frame(redraw_intent));
+        assert!(budget_state.after_draw());
+        assert!(budget_state.should_drain_at_loop_top());
     }
 
     #[test]

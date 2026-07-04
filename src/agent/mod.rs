@@ -1251,20 +1251,23 @@ impl AgentSession {
         run: &mut AgentRunRequest<'_, '_>,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<()> {
-        if let Err(error) = state.assistant_chunk_batch.flush() {
-            state
-                .session_persistence
-                .warn_once(&mut run.output_sink, &error)?;
-        }
         let assistant_text = state.turn_state.assistant_segment().to_string();
         if let Err(error) = cancellation.check() {
             self.record_cancelled_terminal_status(state, run)?;
             return Err(error);
         }
-        if let Some(sink) = run.output_sink.as_deref_mut() {
+        let assistant_complete_error = if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::AssistantComplete {
                 text: assistant_text.clone(),
-            })?;
+            })
+            .err()
+        } else {
+            None
+        };
+        if let Err(error) = state.assistant_chunk_batch.flush() {
+            state
+                .session_persistence
+                .warn_once(&mut run.output_sink, &error)?;
         }
         if !assistant_text.is_empty() && assistant_text.trim().is_empty() {
             state.output.text.clear();
@@ -1274,6 +1277,9 @@ impl AgentSession {
                 json!({"text": assistant_text, "usage": state.output.usage}),
                 &mut run.output_sink,
             )?;
+        }
+        if let Some(error) = assistant_complete_error {
+            return Err(error);
         }
         if !assistant_text.is_empty() {
             let assistant_message_id = format!("assistant-turn-{}", state.turn_state.iteration());
@@ -1314,18 +1320,12 @@ impl AgentSession {
     fn prepare_tool_turn_assistant_complete(
         &self,
         state: &mut PrintTurnState<'_>,
-        run: &mut AgentRunRequest<'_, '_>,
-    ) -> anyhow::Result<Option<String>> {
+    ) -> Option<String> {
         if state.turn_state.assistant_segment().trim().is_empty() {
-            return Ok(None);
+            return None;
         }
         state.turn_state.prepare_tool_turn();
-        if let Err(error) = state.assistant_chunk_batch.flush() {
-            state
-                .session_persistence
-                .warn_once(&mut run.output_sink, &error)?;
-        }
-        Ok(Some(state.turn_state.assistant_segment().to_string()))
+        Some(state.turn_state.assistant_segment().to_string())
     }
 
     fn run_tool_turn_and_maybe_emit_assistant_complete<'run, 'sink>(
@@ -1335,11 +1335,22 @@ impl AgentSession {
         run: &mut AgentRunRequest<'run, 'sink>,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<()> {
-        let tool_turn_assistant_complete = self.prepare_tool_turn_assistant_complete(state, run)?;
-        if let Some(text) = tool_turn_assistant_complete
+        let tool_turn_assistant_complete = self.prepare_tool_turn_assistant_complete(state);
+        let assistant_complete_error = if let Some(text) = tool_turn_assistant_complete
             && let Some(sink) = run.output_sink.as_deref_mut()
         {
-            sink.output_event(OutputEvent::AssistantComplete { text })?;
+            sink.output_event(OutputEvent::AssistantComplete { text })
+                .err()
+        } else {
+            None
+        };
+        if let Err(error) = state.assistant_chunk_batch.flush() {
+            state
+                .session_persistence
+                .warn_once(&mut run.output_sink, &error)?;
+        }
+        if let Some(error) = assistant_complete_error {
+            return Err(error);
         }
         run_tool_lifecycle(ToolLifecycleRun {
             tool_calls,

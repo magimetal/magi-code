@@ -1,6 +1,78 @@
 use super::*;
 
 #[test]
+fn no_tool_assistant_complete_precedes_chunk_flush_and_output_persistence() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("final".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = SessionOrderProbeSink::new(&session);
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say final",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(sink.events_at_assistant_complete, vec!["user_input"]);
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        event_types,
+        vec!["user_input", "assistant_chunk", "assistant_output"]
+    );
+}
+
+#[test]
+fn assistant_complete_sink_error_still_flushes_and_persists_replay() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("persist me".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = FailingOutputSink::new(SinkFailurePoint::AssistantComplete);
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say final",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(error, "sink assistant complete broke");
+    let events = session.read_events().unwrap();
+    assert_eq!(assistant_chunk_text(&events), "persist me");
+    let assistant_output = events
+        .iter()
+        .find(|event| event.event_type == "assistant_output")
+        .expect("assistant output persisted after sink failure");
+    assert_eq!(assistant_output.payload["text"], "persist me");
+}
+
+#[test]
 fn request_token_projection_cache_projects_only_appended_turn_items() {
     let base_items = vec![ProviderConversationItem::Message(ChatMessage::user(
         "hello",

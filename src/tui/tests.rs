@@ -59,7 +59,9 @@ fn git_refresh_result_updates_pane() {
                     untracked: false,
                 }],
             }),
-            diff: Some("diff --git a/src/lib.rs b/src/lib.rs".to_string()),
+            diff: Some(state::RenderedGitDiff::from_text(
+                "diff --git a/src/lib.rs b/src/lib.rs".to_string(),
+            )),
         },
         &mut DrainResult::default(),
     );
@@ -67,6 +69,8 @@ fn git_refresh_result_updates_pane() {
     assert_eq!(state.pending_git_refresh_request_id, None);
     assert_eq!(state.git_changed_count(), 1);
     assert!(state.git_pane.diff_text.contains("diff --git"));
+    assert!(!state.git_pane.diff_display_lines.is_empty());
+    assert_eq!(state.git_pane.diff_render_scroll(1, 80), 0);
 }
 
 #[test]
@@ -216,6 +220,108 @@ fn failed_bash_tool_result_requests_git_refresh() {
     let result = drain_tui_events(&receiver, &mut state);
 
     assert_eq!(result.git_refresh, Some(git::GitRefreshReason::StatusOnly));
+}
+
+#[test]
+fn budgeted_drain_stops_at_event_count_budget() {
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    for _ in 0..3 {
+        sender.send(TuiEvent::Done).unwrap();
+    }
+    let mut ui_state = state::MissionControlState::default();
+
+    let outcome = drain_tui_events_budgeted(
+        &receiver,
+        &mut ui_state,
+        DrainBudget {
+            max_events: 2,
+            max_elapsed: Duration::from_secs(1),
+        },
+    );
+
+    assert_eq!(outcome.processed, 2);
+    assert!(outcome.exhausted);
+    assert_eq!(receiver.len(), 1);
+    assert!(outcome.result.changed);
+}
+
+#[test]
+fn budgeted_drain_stops_at_elapsed_budget() {
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    for _ in 0..3 {
+        sender.send(TuiEvent::Done).unwrap();
+    }
+    let mut ui_state = state::MissionControlState::default();
+    let start = Instant::now();
+    let mut calls = 0;
+
+    let outcome = drain_tui_events_budgeted_with_clock(
+        &receiver,
+        &mut ui_state,
+        DrainBudget {
+            max_events: 4,
+            max_elapsed: Duration::from_millis(2),
+        },
+        || {
+            calls += 1;
+            if calls == 1 {
+                start
+            } else {
+                start + Duration::from_millis(3)
+            }
+        },
+    );
+
+    assert_eq!(outcome.processed, 1);
+    assert!(outcome.exhausted);
+    assert_eq!(receiver.len(), 2);
+}
+
+#[test]
+fn later_budgeted_drain_resumes_and_applies_run_finished() {
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    sender.send(TuiEvent::Done).unwrap();
+    sender
+        .send(TuiEvent::RunFinished { final_event: None })
+        .unwrap();
+    let mut ui_state = state::MissionControlState::default();
+    let budget = DrainBudget {
+        max_events: 1,
+        max_elapsed: Duration::from_secs(1),
+    };
+
+    let first = drain_tui_events_budgeted(&receiver, &mut ui_state, budget);
+    let second = drain_tui_events_budgeted(&receiver, &mut ui_state, budget);
+
+    assert_eq!(first.processed, 1);
+    assert!(!first.result.run_finished);
+    assert_eq!(second.processed, 1);
+    assert!(second.result.run_finished);
+    assert_eq!(receiver.len(), 0);
+}
+
+#[test]
+fn budgeted_drain_merges_strongest_git_refresh_within_chunk() {
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    send_tool_result(&sender, "write", true);
+    send_tool_result(&sender, "edit", true);
+    let mut ui_state = state::MissionControlState::default();
+    ui_state.set_right_column_tab(state::RightColumnTab::Git);
+
+    let outcome = drain_tui_events_budgeted(
+        &receiver,
+        &mut ui_state,
+        DrainBudget {
+            max_events: 2,
+            max_elapsed: Duration::from_secs(1),
+        },
+    );
+
+    assert_eq!(outcome.processed, 2);
+    assert_eq!(
+        outcome.result.git_refresh,
+        Some(git::GitRefreshReason::StatusAndSelectedDiff)
+    );
 }
 
 #[test]
@@ -655,7 +761,7 @@ fn test_app_with_active_session(
     sender: Sender<TuiEvent>,
     active_session: Option<Session>,
 ) -> MissionControlApp {
-    MissionControlApp::new(
+    let mut app = MissionControlApp::new(
         TuiSessionConfig {
             config: EffectiveConfig {
                 provider: Some("openai".to_string()),
@@ -677,7 +783,11 @@ fn test_app_with_active_session(
             cwd: temp.path().to_path_buf(),
         },
         sender,
-    )
+    );
+    app.startup_policy_loaded = true;
+    app.subagent_profile_discovery =
+        crate::subagents::profiles::discover_subagent_profiles(&app.config.paths.subagents);
+    app
 }
 
 fn write_codex_auth(paths: &crate::config::McPaths) {

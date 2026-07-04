@@ -1,5 +1,5 @@
 use super::super::*;
-use super::MissionControlApp;
+use super::{MissionControlApp, PendingSessionPreview};
 use crate::{
     config::{SettingsListKind, SettingsScope},
     tools::MVP_TOOL_CAPABILITIES,
@@ -317,7 +317,7 @@ impl MissionControlApp {
         ) {
             Ok(rows) => {
                 ui_state.open_session_picker(rows, session_picker_visible_rows(terminal_area));
-                self.refresh_selected_session_preview(ui_state);
+                self.request_selected_session_preview(ui_state);
                 ui_state.status = "select session".to_string();
             }
             Err(error) => {
@@ -326,18 +326,98 @@ impl MissionControlApp {
         }
     }
 
-    pub(crate) fn refresh_selected_session_preview(
+    pub(crate) fn request_selected_session_preview(
         &mut self,
         ui_state: &mut state::MissionControlState,
     ) -> bool {
         let Some(session_id) = ui_state.selected_session_preview_needs_load() else {
             return false;
         };
-        let preview = match self.state.session_manager.open(&session_id) {
-            Ok(session) => load_session_preview(&session),
-            Err(error) => state::SessionPreviewState::Error(error.to_string()),
-        };
-        ui_state.set_session_preview(&session_id, preview)
+        self.request_session_preview(session_id)
+    }
+
+    fn request_session_preview(&mut self, session_id: String) -> bool {
+        if self
+            .active_session_preview
+            .as_ref()
+            .is_some_and(|pending| pending.session_id == session_id)
+            || self.queued_session_preview.as_ref() == Some(&session_id)
+        {
+            return false;
+        }
+        if self.active_session_preview.is_some() {
+            self.queued_session_preview = Some(session_id);
+            return false;
+        }
+        self.spawn_session_preview_worker(session_id);
+        true
+    }
+
+    fn spawn_session_preview_worker(&mut self, session_id: String) {
+        self.next_session_preview_request_id =
+            self.next_session_preview_request_id.saturating_add(1);
+        let request_id = self.next_session_preview_request_id;
+        self.active_session_preview = Some(PendingSessionPreview {
+            request_id,
+            session_id: session_id.clone(),
+        });
+        let manager = self.state.session_manager.clone();
+        let sender = self.events.clone();
+        thread::spawn(move || {
+            let preview = match manager.open(&session_id) {
+                Ok(session) => load_session_preview(&session),
+                Err(error) => state::SessionPreviewState::Error(error.to_string()),
+            };
+            let _ = send_tui_event(
+                &sender,
+                TuiEvent::SessionPreviewLoaded {
+                    request_id,
+                    session_id,
+                    preview,
+                },
+            );
+        });
+    }
+
+    pub(crate) fn handle_session_preview_drain(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+    ) -> bool {
+        let mut changed = false;
+        for (request_id, session_id, preview) in &drain_result.session_preview_loaded {
+            if self
+                .active_session_preview
+                .as_ref()
+                .is_none_or(|pending| pending.request_id != *request_id)
+            {
+                continue;
+            }
+            self.active_session_preview = None;
+            changed |= ui_state.set_session_preview(session_id, preview.clone());
+            if let Some(queued) = self.queued_session_preview.take()
+                && ui_state
+                    .modals
+                    .session_picker
+                    .as_ref()
+                    .is_some_and(|picker| {
+                        picker
+                            .rows
+                            .iter()
+                            .any(|row| row.id == queued && row.preview.is_none())
+                    })
+            {
+                self.spawn_session_preview_worker(queued);
+            }
+        }
+        changed
+    }
+
+    pub(crate) fn refresh_selected_session_preview(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+    ) -> bool {
+        self.request_selected_session_preview(ui_state)
     }
 
     pub(crate) fn set_skill_enabled(

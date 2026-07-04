@@ -8,6 +8,21 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added debug-only TUI perf counters gated by `MAGI_TUI_PERF=1` (or `MC_TUI_PERF=1`) under debug builds. Footer displays compact drain time, render time, projected card count, and channel backlog. Release builds compile out all instrumentation with zero-cost no-ops.
+
+### Changed
+
+- Optimized Mission Control TUI display pipeline to eliminate FPS throttles and pixel-visibility delays across 11 fixes:
+  - Initial frame draws immediately after alternate screen entry; heavy startup work (autocomplete file walk, MCP manager, subagent profiles, session listing, git branch) deferred to background worker with stale-request guards.
+  - Budgeted event drain (128 events / 2ms) replaces unbounded queue drain; frames render between event chunks to prevent flood starvation.
+  - Streaming assistant deltas now use an incremental redactor (O(delta) per token) instead of full accumulated text reconcile (O(n²) across stream). Streaming cards render as plain-text tail; markdown parsing deferred to completion.
+  - `AssistantComplete` emitted to UI before persistence flush in both no-tool and tool-turn paths; sink failure still preserves replay persistence.
+  - Session preview, session switch (up to 20k events / 16MiB hydration), and periodic footer git branch reads moved to worker threads off the UI thread.
+  - Adaptive input poll (100ms idle / 0ms drain) replaces fixed 10ms poll cycle.
+  - Transcript visual-line cache validation uses O(1) generation counter instead of full-history marker fold.
+  - Git diff projection built in worker thread; diff detail draw materializes only visible viewport lines instead of cloning full diff per frame.
+  - Activity detail body draw windows visible lines with per-width wrap cache instead of cloning full body per frame.
+  - Streaming redactor holds back split `sk-`/`eyJ`/`key=` secret prefixes across token deltas.
 - Added structured provider stream trace capture for incomplete Anthropic `tool_use` failures, including persisted replay-visible diagnostics across provider streams, session events, and context replay.
 
 ### Fixed

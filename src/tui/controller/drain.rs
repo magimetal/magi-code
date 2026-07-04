@@ -1,13 +1,58 @@
 use super::*;
 
+pub(crate) const UI_DRAIN_BUDGET: DrainBudget = DrainBudget {
+    max_events: 128,
+    max_elapsed: Duration::from_millis(2),
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DrainBudget {
+    pub(crate) max_events: usize,
+    pub(crate) max_elapsed: Duration,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct DrainOutcome {
+    pub(crate) result: DrainResult,
+    pub(crate) processed: usize,
+    pub(crate) exhausted: bool,
+}
+
+#[derive(Debug, Default, Clone)]
 pub(crate) struct DrainResult {
     pub(crate) changed: bool,
     pub(crate) run_finished: bool,
     pub(crate) model_catalog_finished: bool,
     pub(crate) git_refresh: Option<git::GitRefreshReason>,
     pub(crate) git_refresh_finished: Vec<u64>,
+    pub(crate) startup_loaded: Vec<(u64, Result<TuiStartupLoaded, String>)>,
+    pub(crate) session_preview_loaded: Vec<(u64, String, state::SessionPreviewState)>,
+    pub(crate) session_switch_loaded: Vec<(u64, String, Result<SessionSwitchLoad, String>)>,
+    pub(crate) footer_git_branch_loaded: Vec<(u64, Option<String>)>,
 }
+
+impl PartialEq for DrainResult {
+    fn eq(&self, other: &Self) -> bool {
+        self.changed == other.changed
+            && self.run_finished == other.run_finished
+            && self.model_catalog_finished == other.model_catalog_finished
+            && self.git_refresh == other.git_refresh
+            && self.git_refresh_finished == other.git_refresh_finished
+            && self.startup_loaded == other.startup_loaded
+            && self.session_preview_loaded == other.session_preview_loaded
+            && self.session_switch_loaded.len() == other.session_switch_loaded.len()
+            && self
+                .session_switch_loaded
+                .iter()
+                .zip(&other.session_switch_loaded)
+                .all(|(left, right)| {
+                    left.0 == right.0 && left.1 == right.1 && left.2.is_ok() == right.2.is_ok()
+                })
+            && self.footer_git_branch_loaded == other.footer_git_branch_loaded
+    }
+}
+
+impl Eq for DrainResult {}
 
 pub(crate) fn strongest_git_refresh(
     current: Option<git::GitRefreshReason>,
@@ -35,6 +80,55 @@ pub(crate) fn drain_tui_events(
         apply_tui_event_to_state(state, event, &mut result);
     }
     result
+}
+
+pub(crate) fn drain_tui_events_budgeted(
+    receiver: &Receiver<TuiEvent>,
+    state: &mut state::MissionControlState,
+    budget: DrainBudget,
+) -> DrainOutcome {
+    drain_tui_events_budgeted_with_clock(receiver, state, budget, Instant::now)
+}
+
+pub(crate) fn drain_tui_events_budgeted_with_clock(
+    receiver: &Receiver<TuiEvent>,
+    state: &mut state::MissionControlState,
+    budget: DrainBudget,
+    mut now: impl FnMut() -> Instant,
+) -> DrainOutcome {
+    let started = now();
+    drain_tui_events_budgeted_from(receiver, state, budget, 0, started, now)
+}
+
+pub(crate) fn drain_tui_events_budgeted_from(
+    receiver: &Receiver<TuiEvent>,
+    state: &mut state::MissionControlState,
+    budget: DrainBudget,
+    already_processed: usize,
+    started: Instant,
+    mut now: impl FnMut() -> Instant,
+) -> DrainOutcome {
+    let mut outcome = DrainOutcome {
+        processed: already_processed,
+        ..Default::default()
+    };
+    if outcome.processed >= budget.max_events {
+        outcome.exhausted = true;
+        return outcome;
+    }
+    while outcome.processed < budget.max_events {
+        if outcome.processed > 0 && now().duration_since(started) >= budget.max_elapsed {
+            outcome.exhausted = true;
+            return outcome;
+        }
+        let Ok(event) = receiver.try_recv() else {
+            return outcome;
+        };
+        apply_tui_event_to_state(state, event, &mut outcome.result);
+        outcome.processed += 1;
+    }
+    outcome.exhausted = true;
+    outcome
 }
 
 pub(crate) fn apply_tui_event_to_state(
@@ -211,6 +305,43 @@ pub(crate) fn apply_control_event_to_state(
             state.pending_git_refresh_request_id = None;
             apply_git_refresh_result(state, reason, status, diff);
         }
+        TuiEvent::StartupLoaded {
+            request_id,
+            result: loaded,
+        } => {
+            if state.pending_startup_request_id != Some(request_id) {
+                return;
+            }
+            state.pending_startup_request_id = None;
+            match *loaded {
+                Ok(loaded) => result.startup_loaded.push((request_id, Ok(loaded))),
+                Err(error) => {
+                    state.record_error_transcript(&error);
+                    state.status = error;
+                }
+            }
+        }
+        TuiEvent::SessionPreviewLoaded {
+            request_id,
+            session_id,
+            preview,
+        } => {
+            result
+                .session_preview_loaded
+                .push((request_id, session_id, preview));
+        }
+        TuiEvent::SessionSwitchLoaded {
+            request_id,
+            session_id,
+            result: switch_result,
+        } => {
+            result
+                .session_switch_loaded
+                .push((request_id, session_id, *switch_result));
+        }
+        TuiEvent::FooterGitBranchLoaded { request_id, branch } => {
+            result.footer_git_branch_loaded.push((request_id, branch));
+        }
         TuiEvent::Output(_) | TuiEvent::Activity(_) => {}
     }
     result.changed = true;
@@ -220,7 +351,7 @@ fn apply_git_refresh_result(
     state: &mut state::MissionControlState,
     reason: git::GitRefreshReason,
     status: Option<git::GitStatusUpdate>,
-    diff: Option<String>,
+    diff: Option<state::RenderedGitDiff>,
 ) {
     match reason {
         git::GitRefreshReason::StatusOnly => {
@@ -233,12 +364,12 @@ fn apply_git_refresh_result(
                 state.replace_git_status(update.status, update.rows);
             }
             if let Some(diff) = diff {
-                state.replace_git_diff_text(diff);
+                state.git_pane.replace_rendered_diff(diff);
             }
         }
         git::GitRefreshReason::SelectedDiffOnly => {
             if let Some(diff) = diff {
-                state.replace_git_diff_text(diff);
+                state.git_pane.replace_rendered_diff(diff);
             }
         }
     }

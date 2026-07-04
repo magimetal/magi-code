@@ -3,6 +3,7 @@ mod events;
 mod git;
 mod input;
 mod layout;
+mod perf;
 mod prompt;
 pub(crate) mod render;
 mod screens;
@@ -20,6 +21,8 @@ mod worker;
 use self::input::submit_command::{
     is_new_session_command, is_quit_command, slash_command_token, unsupported_slash_command,
 };
+#[cfg(test)]
+use self::sessions::commands::execute_switch_session_command;
 use self::{
     events::delivery::send_tui_event,
     input::{
@@ -37,9 +40,10 @@ use self::{
         record_primary_agent_startup_diagnostics, resolve_persisted_primary_agent_selection,
     },
     sessions::commands::{
-        apply_footer_context, execute_new_session_command, execute_prune_sessions_command,
-        execute_switch_session_command, load_session_preview, refresh_footer_git_branch,
-        session_picker_rows,
+        SessionSwitchLoad, apply_footer_context, apply_session_hydration_snapshot,
+        execute_new_session_command, execute_prune_sessions_command, load_session_preview,
+        preserve_critical_tui_events, session_picker_rows, short_session_id,
+        start_session_switch_load,
     },
     worker::{
         WorkerFinalEvent, WorkerOutcomeState, WorkerState, apply_worker_final_event,
@@ -128,8 +132,40 @@ pub(crate) enum TuiEvent {
         request_id: u64,
         reason: git::GitRefreshReason,
         status: Option<git::GitStatusUpdate>,
-        diff: Option<String>,
+        diff: Option<state::RenderedGitDiff>,
     },
+    SessionPreviewLoaded {
+        request_id: u64,
+        session_id: String,
+        preview: state::SessionPreviewState,
+    },
+    SessionSwitchLoaded {
+        request_id: u64,
+        session_id: String,
+        result: Box<Result<SessionSwitchLoad, String>>,
+    },
+    FooterGitBranchLoaded {
+        request_id: u64,
+        branch: Option<String>,
+    },
+    StartupLoaded {
+        request_id: u64,
+        result: Box<Result<TuiStartupLoaded, String>>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TuiStartupLoaded {
+    pub(crate) settings: Option<crate::config::Settings>,
+    pub(crate) subagent_profile_discovery: crate::subagents::profiles::SubagentProfileDiscovery,
+    pub(crate) primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery,
+    pub(crate) persisted_primary_agent: Option<String>,
+    pub(crate) persisted_primary_agent_error: Option<String>,
+    pub(crate) active_latest_title: Option<String>,
+    pub(crate) file_autocomplete_candidates: Vec<state::AutocompleteCandidate>,
+    pub(crate) skill_autocomplete_candidates: Vec<state::AutocompleteCandidate>,
+    pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
+    pub(crate) footer_git_branch: Option<String>,
 }
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
@@ -183,7 +219,6 @@ pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
 
 pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
     install_terminal_restore_panic_hook();
-    let _terminal = terminal::TerminalGuard::enter()?;
     let (sender, receiver) = bounded::<TuiEvent>(1024);
     let mut app = MissionControlApp::new(config, sender);
     app.run(receiver)

@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn drain_stale_tui_events(
+pub(crate) fn preserve_critical_tui_events(
     receiver: &Receiver<TuiEvent>,
     sender: &Sender<TuiEvent>,
 ) -> anyhow::Result<()> {
@@ -275,6 +275,111 @@ fn compact_preview_error(error: &str) -> String {
 pub(crate) const SESSION_SWITCH_MAX_EVENTS: usize = 20_000;
 pub(crate) const SESSION_SWITCH_MAX_BYTES: usize = 16 * 1024 * 1024;
 
+#[derive(Debug, Clone)]
+pub(crate) struct SessionHydrationSnapshot {
+    pub(crate) transcript: Vec<String>,
+    pub(crate) transcript_activity_links:
+        std::collections::HashMap<usize, crate::tui::transcript_cards::TranscriptActivityLink>,
+    pub(crate) nodes:
+        std::collections::HashMap<crate::output::ActivityId, crate::tui::activity::ActivityNode>,
+    pub(crate) roots: Vec<crate::output::ActivityId>,
+    pub(crate) children:
+        std::collections::HashMap<crate::output::ActivityId, Vec<crate::output::ActivityId>>,
+    pub(crate) expanded: std::collections::HashSet<crate::output::ActivityId>,
+    pub(crate) active_tool_transcripts:
+        std::collections::HashMap<crate::output::ActivityId, state::ActiveToolTranscript>,
+    pub(crate) context_usage: Option<state::ContextUsageState>,
+    pub(crate) selected: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SessionSwitchLoad {
+    pub(crate) session: Session,
+    pub(crate) latest_title: Option<String>,
+    pub(crate) snapshot: SessionHydrationSnapshot,
+    pub(crate) diagnostics: Vec<String>,
+    pub(crate) status: String,
+}
+
+pub(crate) fn hydrate_session_history_snapshot(
+    events: &[SessionEvent],
+    injected_content_settings: &crate::config::InjectedContentSettings,
+) -> SessionHydrationSnapshot {
+    let mut ui_state = state::MissionControlState::default();
+    history::hydrate_session_history(&mut ui_state, events, injected_content_settings);
+    SessionHydrationSnapshot {
+        transcript: ui_state.transcript,
+        transcript_activity_links: ui_state.transcript_activity_links,
+        nodes: ui_state.nodes,
+        roots: ui_state.roots,
+        children: ui_state.children,
+        expanded: ui_state.expanded,
+        active_tool_transcripts: ui_state.active_tool_transcripts,
+        context_usage: ui_state.context_usage,
+        selected: ui_state.selected,
+    }
+}
+
+pub(crate) fn apply_session_hydration_snapshot(
+    ui_state: &mut state::MissionControlState,
+    snapshot: SessionHydrationSnapshot,
+) {
+    ui_state.transcript = snapshot.transcript;
+    ui_state.transcript_activity_links = snapshot.transcript_activity_links;
+    ui_state.nodes = snapshot.nodes;
+    ui_state.roots = snapshot.roots;
+    ui_state.children = snapshot.children;
+    ui_state.expanded = snapshot.expanded;
+    ui_state.active_tool_transcripts = snapshot.active_tool_transcripts;
+    ui_state.context_usage = snapshot.context_usage;
+    ui_state.selected = snapshot.selected;
+    ui_state.invalidate_transcript_cache();
+    ui_state.invalidate_activity_render_cache();
+}
+
+pub(crate) fn start_session_switch_load(
+    manager: &SessionManager,
+    config: Option<&crate::config::EffectiveConfig>,
+    session_id: &str,
+) -> Result<SessionSwitchLoad, String> {
+    load_session_switch(manager, config, session_id).map_err(|error| error.to_string())
+}
+
+fn load_session_switch(
+    manager: &SessionManager,
+    config: Option<&crate::config::EffectiveConfig>,
+    session_id: &str,
+) -> anyhow::Result<SessionSwitchLoad> {
+    let sessions = manager.list_metadata_summaries()?;
+    let target_summary = sessions
+        .iter()
+        .find(|summary| summary.session.id() == session_id && summary.session.path().exists());
+    let Some(target_summary) = target_summary else {
+        anyhow::bail!("session no longer exists: {}", short_session_id(session_id));
+    };
+    let latest_title = target_summary.latest_title.clone();
+    let session = manager.open(session_id)?;
+    let tolerant = session
+        .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
+    let injected_content_settings = config
+        .and_then(|config| crate::config::read_settings(&config.paths).ok())
+        .map(|settings| settings.hooks.injected_content)
+        .unwrap_or_default();
+    let snapshot = hydrate_session_history_snapshot(&tolerant.events, &injected_content_settings);
+    Ok(SessionSwitchLoad {
+        session,
+        latest_title,
+        snapshot,
+        diagnostics: tolerant
+            .diagnostics
+            .into_iter()
+            .map(|diagnostic| diagnostic.message)
+            .collect(),
+        status: format!("switched session: {}", short_session_id(session_id)),
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn execute_switch_session_command(
     shell_state: &mut ShellState,
     ui_state: &mut state::MissionControlState,
@@ -301,7 +406,7 @@ pub(crate) fn execute_switch_session_command(
     let tolerant = session
         .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
     let events = tolerant.events;
-    drain_stale_tui_events(receiver, sender)?;
+    preserve_critical_tui_events(receiver, sender)?;
     shell_state.current_session = Some(session);
     ui_state.reset_for_new_session();
     let injected_content_settings = shell_state
@@ -367,11 +472,6 @@ pub(crate) fn execute_prune_sessions_command(
             picker.selected = picker.selected.min(picker.rows.len() - 1);
             picker.scroll = picker.scroll.min(picker.selected);
             picker.preview_scroll = 0;
-            if let Some(row) = picker.rows.get_mut(picker.selected)
-                && let Ok(session) = shell_state.session_manager.open(&row.id)
-            {
-                row.preview = Some(load_session_preview(&session));
-            }
         }
     }
     let active_latest_title = shell_state.active_session_id().and_then(|active_id| {
@@ -403,9 +503,9 @@ pub(crate) fn apply_footer_context(
         .map(|session| session_title_label(session.id(), latest_title))
         .unwrap_or_else(|| "<disabled>".to_string());
     ui_state.footer_cwd = cwd.display().to_string();
-    ui_state.footer_git_branch = current_git_branch(cwd);
 }
 
+#[cfg(test)]
 pub(crate) fn refresh_footer_git_branch(
     ui_state: &mut state::MissionControlState,
     cwd: &Path,
@@ -425,7 +525,7 @@ fn session_title_label(session_id: &str, latest_title: Option<&str>) -> String {
     }
 }
 
-fn short_session_id(session_id: &str) -> String {
+pub(crate) fn short_session_id(session_id: &str) -> String {
     let char_count = session_id.chars().count();
     if char_count <= 8 {
         return session_id.to_string();
@@ -442,7 +542,7 @@ fn short_session_id(session_id: &str) -> String {
     format!("{prefix}...{suffix}")
 }
 
-fn current_git_branch(cwd: &Path) -> Option<String> {
+pub(crate) fn current_git_branch(cwd: &Path) -> Option<String> {
     let git_dir = find_git_dir(cwd)?;
     let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
     let head = head.trim();
@@ -480,6 +580,26 @@ mod tests {
     use crossbeam_channel::bounded;
 
     #[test]
+    fn apply_footer_context_does_not_read_git_branch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let git_dir = temp.path().join(".git");
+        fs::create_dir(&git_dir).unwrap();
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("footer-session").unwrap();
+        let mut ui_state = state::MissionControlState {
+            footer_git_branch: Some("old".to_string()),
+            ..Default::default()
+        };
+
+        apply_footer_context(&mut ui_state, Some(&session), Some("Title"), temp.path());
+
+        assert_eq!(ui_state.footer_git_branch.as_deref(), Some("old"));
+        assert_eq!(ui_state.footer_session, "Title  [foot...sion]");
+        assert_eq!(ui_state.footer_cwd, temp.path().display().to_string());
+    }
+
+    #[test]
     fn refresh_footer_git_branch_detects_branch_change() {
         let temp = tempfile::TempDir::new().unwrap();
         let git_dir = temp.path().join(".git");
@@ -508,7 +628,7 @@ mod tests {
             .send(TuiEvent::RunFinished { final_event: None })
             .unwrap();
 
-        drain_stale_tui_events(&receiver, &sender).unwrap();
+        preserve_critical_tui_events(&receiver, &sender).unwrap();
 
         assert!(matches!(
             receiver.try_recv(),

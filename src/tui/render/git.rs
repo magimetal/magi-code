@@ -72,16 +72,14 @@ pub(super) fn draw_diff_detail(frame: &mut Frame<'_>, area: Rect, state: &Missio
     if text_area.height == 0 || text_area.width == 0 {
         return;
     }
+    let window = state
+        .git_pane
+        .diff_visible_window(text_area.height, text_area.width.max(1));
     frame.render_widget(
-        Paragraph::new(state.git_pane.diff_display_lines.clone())
+        Paragraph::new(window.lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false })
-            .scroll((
-                state
-                    .git_pane
-                    .diff_render_scroll(text_area.height, text_area.width.max(1)),
-                0,
-            )),
+            .scroll((window.scroll_offset, 0)),
         text_area,
     );
 }
@@ -168,5 +166,18 @@ mod tests {
         assert!(rendered.contains("new.txt"), "{rendered}");
         assert!(rendered.contains("first line"), "{rendered}");
         assert!(rendered.contains("second line"), "{rendered}");
+    }
+
+    #[test]
+    fn draw_diff_detail_tiny_pane_does_not_panic() {
+        let mut state = MissionControlState::default();
+        state.set_right_column_tab(RightColumnTab::Git);
+        state.replace_git_diff_text("line".to_string());
+        let backend = TestBackend::new(1, 1);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_diff_detail(frame, Rect::new(0, 0, 1, 1), &state))
+            .unwrap();
     }
 }

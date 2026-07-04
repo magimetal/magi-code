@@ -514,6 +514,58 @@ fn final_assistant_boundary_without_pending_steering_emits_no_diagnostic() {
 }
 
 #[test]
+fn tool_turn_assistant_complete_precedes_chunk_flush_and_tool_lifecycle() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "tool text").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::TextDelta("I will inspect.".to_string()),
+            read_call("call_order"),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = SessionOrderProbeSink::new(&session);
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(sink.events_at_assistant_complete, vec!["user_input"]);
+    let assistant_complete = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::AssistantComplete { text } if text == "I will inspect."))
+        .expect("assistant complete");
+    let tool_started = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolStarted { call, .. } if call.id == "call_order"))
+        .expect("tool started");
+    assert!(assistant_complete < tool_started);
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(event_types[1], "assistant_chunk");
+    assert_eq!(event_types[2], "tool_call");
+}
+
+#[test]
 fn mixed_text_tool_turn_emits_assistant_complete_before_tools() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "tool text").unwrap();
@@ -1462,6 +1514,46 @@ fn sink_error_during_tool_result_stops_without_continuation() {
         .map(|event| event.event_type)
         .collect::<Vec<_>>();
     assert_eq!(event_types, vec!["user_input", "tool_call"]);
+}
+
+#[test]
+fn sink_error_during_tool_turn_assistant_complete_flushes_assistant_chunk() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("before tool".to_string()),
+        read_call("call_1"),
+        ProviderEvent::Done,
+    ]]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = FailingOutputSink::new(SinkFailurePoint::AssistantComplete);
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(error, "sink assistant complete broke");
+    assert_eq!(provider.requests().len(), 1);
+    let events = session.read_events().unwrap();
+    assert_eq!(assistant_chunk_text(&events), "before tool");
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.event_type.as_str())
+            .collect::<Vec<_>>(),
+        vec!["user_input", "assistant_chunk"]
+    );
 }
 
 #[test]

@@ -37,11 +37,15 @@ impl MissionControlState {
                 );
             }
             OutputEvent::ThinkingSummaryDelta { text } => {
+                let changed_index = self.active_assistant_transcript_index();
                 self.assistant_streaming = false;
+                self.invalidate_transcript_changed_entry_cache(0, changed_index);
                 self.append_thinking_delta(text);
             }
             OutputEvent::ThinkingSummaryComplete { text } => {
+                let changed_index = self.active_assistant_transcript_index();
                 self.assistant_streaming = false;
+                self.invalidate_transcript_changed_entry_cache(0, changed_index);
                 self.reconcile_thinking_summary(text);
             }
             OutputEvent::AssistantDelta { text } => {
@@ -51,7 +55,7 @@ impl MissionControlState {
             }
             OutputEvent::AssistantComplete { text } => {
                 self.assistant_streaming = false;
-                self.finish_assistant_live_redaction();
+                let _ = self.finish_assistant_live_redaction();
                 self.reconcile_assistant_text(text);
             }
             OutputEvent::Diagnostic { level, message } => {
@@ -130,7 +134,8 @@ impl MissionControlState {
     pub(crate) fn finish_assistant_streaming(&mut self) {
         if self.assistant_streaming {
             let changed_index = self.active_assistant_transcript_index;
-            self.finish_assistant_live_redaction();
+            let visible_tail = self.finish_assistant_live_redaction();
+            self.append_assistant_visible_delta(&visible_tail);
             self.assistant_streaming = false;
             self.invalidate_transcript_changed_entry_cache(0, changed_index);
         }
@@ -329,8 +334,11 @@ impl MissionControlState {
             .and_then(|index| index.checked_sub(drained));
     }
 
-    fn finish_assistant_live_redaction(&mut self) {
+    fn finish_assistant_live_redaction(&mut self) -> String {
         self.active_assistant_text.clear();
+        let visible_tail = self.active_assistant_redactor.flush();
+        self.active_assistant_redactor = StreamingRedactor::default();
+        visible_tail
     }
 
     fn finish_thinking_live_redaction(&mut self) {
@@ -338,15 +346,18 @@ impl MissionControlState {
     }
 
     fn finish_hard_stream_boundary(&mut self) {
-        self.finish_assistant_live_redaction();
+        let changed_index = self.active_assistant_transcript_index();
+        let visible_tail = self.finish_assistant_live_redaction();
+        self.append_assistant_visible_delta(&visible_tail);
         self.finish_thinking_live_redaction();
         self.active_assistant_transcript_index = None;
         self.active_thinking_transcript_index = None;
         self.assistant_streaming = false;
+        self.invalidate_transcript_changed_entry_cache(0, changed_index);
     }
 
     fn append_assistant_delta(&mut self, text: &str) {
-        if text.is_empty() {
+        if text.is_empty() || (self.active_assistant_text.is_empty() && text.trim().is_empty()) {
             return;
         }
         if self.active_assistant_text.is_empty()
@@ -357,14 +368,66 @@ impl MissionControlState {
             self.active_assistant_transcript_index = None;
         }
         self.active_assistant_text.push_str(text);
-        let (drained, index) = transcript::reconcile_assistant_text(
+        let visible_delta = self.active_assistant_redactor.push(text);
+        if visible_delta.is_empty() {
+            self.ensure_active_assistant_row();
+        } else {
+            self.append_assistant_visible_delta(&visible_delta);
+        }
+    }
+
+    fn ensure_active_assistant_row(&mut self) {
+        if let Some(index) = self.active_assistant_transcript_index
+            && self
+                .transcript
+                .get(index)
+                .is_some_and(|line| line.starts_with("assistant: "))
+        {
+            return;
+        }
+        self.active_assistant_transcript_index = None;
+        let index = self.transcript.len();
+        let drained = transcript::push_transcript(&mut self.transcript, "assistant: ".to_string());
+        self.normalize_transcript_indices_after_drain(drained);
+        self.active_assistant_transcript_index = Some(
+            index
+                .saturating_sub(drained)
+                .min(self.transcript.len().saturating_sub(1)),
+        );
+        self.retain_valid_active_tool_transcripts();
+        self.invalidate_transcript_append_cache(drained);
+    }
+
+    fn append_assistant_visible_delta(&mut self, visible_delta: &str) {
+        if visible_delta.is_empty() {
+            return;
+        }
+        let visible_delta = transcript::sanitize_preview(visible_delta);
+        if visible_delta.is_empty() {
+            return;
+        }
+        if let Some(index) = self.active_assistant_transcript_index
+            && let Some(line) = self.transcript.get_mut(index)
+            && line.starts_with("assistant: ")
+        {
+            line.push_str(&visible_delta);
+            self.invalidate_transcript_entry_cache(index);
+            return;
+        }
+        self.active_assistant_transcript_index = None;
+        let index = self.transcript.len();
+        let drained = transcript::push_transcript(
             &mut self.transcript,
-            self.active_assistant_text.as_str(),
-            self.active_assistant_transcript_index,
+            format!("assistant: {visible_delta}"),
         );
         self.normalize_transcript_indices_after_drain(drained);
-        self.active_assistant_transcript_index = index;
-        self.invalidate_transcript_changed_entry_cache(drained, index);
+        self.active_assistant_transcript_index = Some(
+            index
+                .saturating_sub(drained)
+                .min(self.transcript.len().saturating_sub(1)),
+        );
+        self.retain_valid_active_tool_transcripts();
+        self.invalidate_transcript_append_cache(drained);
     }
 
     fn reconcile_assistant_text(&mut self, text: &str) {
@@ -377,6 +440,7 @@ impl MissionControlState {
             return;
         }
         self.active_assistant_text.clear();
+        self.active_assistant_redactor = StreamingRedactor::default();
         let (drained, index) = transcript::reconcile_assistant_text(
             &mut self.transcript,
             text,

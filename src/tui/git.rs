@@ -1,6 +1,6 @@
 use crate::{
     output::redact_sensitive_text,
-    tui::state::{GitChangedFile, GitPaneStatus},
+    tui::state::{GitChangedFile, GitPaneStatus, RenderedGitDiff},
 };
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -129,6 +129,10 @@ pub(crate) fn collect_diff(cwd: &Path, row: &GitChangedFile) -> String {
     } else {
         redact_sensitive_text(&combined)
     }
+}
+
+pub(crate) fn collect_rendered_diff(cwd: &Path, row: &GitChangedFile) -> RenderedGitDiff {
+    RenderedGitDiff::from_text(collect_diff(cwd, row))
 }
 
 pub(crate) fn parse_porcelain_status(input: &str) -> Vec<GitChangedFile> {
@@ -766,6 +770,27 @@ mod tests {
             output_with_truncation(&output.stdout, output.stdout_truncated)
                 .contains("[output truncated]")
         );
+    }
+
+    #[test]
+    fn collect_rendered_diff_returns_worker_ready_projection() {
+        let repo = git_repo();
+        fs::write(repo.path().join("changed.txt"), "before\n").unwrap();
+        git(repo.path(), ["add", "changed.txt"]);
+        fs::write(repo.path().join("changed.txt"), "before\nafter\n").unwrap();
+        let row = GitChangedFile {
+            status: "M".to_string(),
+            path: "changed.txt".to_string(),
+            staged: false,
+            unstaged: true,
+            untracked: false,
+        };
+
+        let rendered = collect_rendered_diff(repo.path(), &row);
+
+        assert!(rendered.text.contains("Unstaged diff"), "{}", rendered.text);
+        assert!(rendered.text.contains("+after"), "{}", rendered.text);
+        assert!(!rendered.lines.is_empty());
     }
 
     #[test]

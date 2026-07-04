@@ -58,6 +58,10 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         | TuiEvent::RunCanceled { .. }
         | TuiEvent::RunFinished { .. }
         | TuiEvent::SessionTitleUpdated { .. }
+        | TuiEvent::SessionPreviewLoaded { .. }
+        | TuiEvent::SessionSwitchLoaded { .. }
+        | TuiEvent::FooterGitBranchLoaded { .. }
+        | TuiEvent::StartupLoaded { .. }
         | TuiEvent::GitRefresh { .. } => EventDelivery::Critical,
     }
 }

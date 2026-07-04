@@ -12,15 +12,17 @@ use super::{
 use crate::output::ActivityEvent;
 use crate::output::{
     ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ContextUsageSource, OutputEvent,
-    ProviderContextInjectionDisplay, pending_tool_display_summary,
+    ProviderContextInjectionDisplay, StreamingRedactor, pending_tool_display_summary,
 };
-use crate::rendering::{DisplayLine, plain_projection};
+use crate::rendering::DisplayLine;
+#[cfg(test)]
+use crate::rendering::plain_projection;
 use crate::tool_display::format_tool_activity_detail_block;
 use crate::tui::{PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators};
 use crate::update_check::UpdateCheckResult;
 #[cfg(test)]
 use ratatui::text::Line;
-use std::cell::{Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
@@ -50,7 +52,9 @@ mod transcript_state;
 
 use activity_state::ActiveSubagentTranscript;
 pub(crate) use activity_state::ActiveToolTranscript;
-pub(crate) use git_state::{GitChangedFile, GitPaneState, GitPaneStatus, RightColumnTab};
+pub(crate) use git_state::{
+    GitChangedFile, GitPaneState, GitPaneStatus, RenderedGitDiff, RightColumnTab,
+};
 use modal::ModalState;
 pub(crate) use modal::{
     AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, McpServerToggleRow,
@@ -98,11 +102,24 @@ pub(crate) struct ActivityRenderCache {
 }
 
 #[derive(Debug, Clone)]
+struct ActivityBodyWrapCache {
+    total_rows: usize,
+    line_rows: Vec<usize>,
+    row_starts: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ActivityBodyWindow {
+    pub(crate) lines: Vec<DisplayLine>,
+    pub(crate) scroll_offset: usize,
+}
+
+#[derive(Debug, Clone)]
 struct ActivityDetailCache {
     id: Option<ActivityId>,
     summary_lines: Vec<DisplayLine>,
     body_lines: Vec<DisplayLine>,
-    body_visual_rows: HashMap<u16, usize>,
+    body_wrap_cache: HashMap<u16, ActivityBodyWrapCache>,
 }
 
 impl ActivityRenderCache {
@@ -131,6 +148,9 @@ pub(crate) struct MissionControlState {
     pub(crate) transcript: Vec<String>,
     pub(crate) transcript_activity_links: HashMap<usize, TranscriptActivityLink>,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
+    pub(super) transcript_visual_generation: Cell<u64>,
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) perf: super::perf::TuiPerfCounters,
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
 
     // right-column Git pane
@@ -139,6 +159,8 @@ pub(crate) struct MissionControlState {
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) active_assistant_text: String,
+    // StreamingRedactor holds back a short tail so split credentials are not exposed mid-stream.
+    pub(crate) active_assistant_redactor: StreamingRedactor,
     pub(crate) active_assistant_transcript_index: Option<usize>,
     pub(crate) active_thinking_text: String,
     pub(crate) active_thinking_transcript_index: Option<usize>,
@@ -185,6 +207,7 @@ pub(crate) struct MissionControlState {
     pub(crate) toast: Option<ToastState>,
     pub(crate) pending_model_catalog_request_id: Option<u64>,
     pub(crate) pending_git_refresh_request_id: Option<u64>,
+    pub(crate) pending_startup_request_id: Option<u64>,
 
     // modal and primary-agent display state
     pub(crate) modals: ModalState,
@@ -213,21 +236,48 @@ impl MissionControlState {
     }
 
     pub(crate) fn invalidate_transcript_cache(&self) {
+        self.bump_transcript_visual_generation();
         self.transcript_cache.borrow_mut().clear();
     }
 
     fn invalidate_transcript_visual_projection_cache(&self) {
+        self.bump_transcript_visual_generation();
         self.transcript_cache.borrow_mut().clear_visual_projection();
     }
 
     fn invalidate_transcript_entry_cache(&self, entry_index: usize) {
+        if entry_index >= self.transcript.len() {
+            return;
+        }
+        self.bump_transcript_visual_generation();
         self.transcript_cache.borrow_mut().evict_card(entry_index);
     }
 
     fn invalidate_transcript_entries_cache(&self, entry_indices: impl IntoIterator<Item = usize>) {
+        let entry_indices = entry_indices
+            .into_iter()
+            .filter(|index| {
+                self.transcript
+                    .get(*index)
+                    .is_some_and(|entry| !entry.is_empty())
+            })
+            .collect::<Vec<_>>();
+        if entry_indices.is_empty() {
+            return;
+        }
+        self.bump_transcript_visual_generation();
         self.transcript_cache
             .borrow_mut()
             .evict_cards(entry_indices);
+    }
+
+    pub(crate) fn transcript_visual_generation(&self) -> u64 {
+        self.transcript_visual_generation.get()
+    }
+
+    fn bump_transcript_visual_generation(&self) {
+        self.transcript_visual_generation
+            .set(self.transcript_visual_generation.get().wrapping_add(1));
     }
 
     fn invalidate_transcript_append_cache(&self, drained: usize) {
@@ -345,7 +395,14 @@ impl MissionControlState {
     #[cfg(test)]
     pub(crate) fn selected_activity_display_lines(&self) -> Vec<DisplayLine> {
         let mut lines = self.selected_activity_summary_lines();
-        let body = self.selected_activity_body_lines();
+        self.ensure_selected_activity_detail_cache();
+        let body = self
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .map(|detail| detail.body_lines.clone())
+            .unwrap_or_default();
         if !body.is_empty() {
             lines.push(DisplayLine::plain(""));
             lines.extend(body);
@@ -361,16 +418,6 @@ impl MissionControlState {
             .as_ref()
             .map(|detail| detail.summary_lines.clone())
             .unwrap_or_else(|| vec![DisplayLine::plain(no_activity_selected_text())])
-    }
-
-    pub(crate) fn selected_activity_body_lines(&self) -> Vec<DisplayLine> {
-        self.ensure_selected_activity_detail_cache();
-        self.activity_render_cache
-            .borrow()
-            .selected_detail
-            .as_ref()
-            .map(|detail| detail.body_lines.clone())
-            .unwrap_or_default()
     }
 
     fn ensure_selected_activity_detail_cache(&self) {
@@ -402,7 +449,7 @@ impl MissionControlState {
             id: selected_id,
             summary_lines,
             body_lines,
-            body_visual_rows: HashMap::new(),
+            body_wrap_cache: HashMap::new(),
         });
     }
 

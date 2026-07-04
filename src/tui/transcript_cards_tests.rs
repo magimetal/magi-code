@@ -720,6 +720,26 @@ fn visual_text_excludes_card_decoration_and_keeps_labels() {
     assert!(!text.contains('│'));
 }
 
+#[test]
+fn tui_perf_projected_card_counter_only_updates_when_enabled() {
+    let mut disabled = MissionControlState::default();
+    disabled.transcript.push("assistant: off".to_string());
+    let _ = project_cards(&disabled);
+    assert_eq!(disabled.perf.latest_snapshot(), None);
+
+    let mut enabled = MissionControlState {
+        perf: crate::tui::perf::TuiPerfCounters::with_enabled(true),
+        ..Default::default()
+    };
+    enabled.transcript.push("assistant: on".to_string());
+    enabled.perf.reset_projected_cards();
+    let _ = project_cards(&enabled);
+    enabled.perf.record_draw_us(1);
+
+    let snapshot = enabled.perf.latest_snapshot().unwrap();
+    assert_eq!(snapshot.projected_cards, 1);
+}
+
 fn line_text(line: &Line<'static>) -> String {
     line.spans
         .iter()
@@ -1120,15 +1140,70 @@ fn activity_preview_updates_invalidate_transcript_card_projection() {
 fn streaming_large_assistant_projection_is_bounded() {
     let large = format!(
         "old-start\n{}\nrecent-end",
-        "middle line\n".repeat(STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES + 20)
+        "middle line\n".repeat(STREAMING_ASSISTANT_PLAIN_TAIL_LINES + 20)
     );
-    let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::AssistantDelta { text: large });
+    let state = MissionControlState {
+        transcript: vec![format!("assistant: {large}")],
+        assistant_streaming: true,
+        active_assistant_transcript_index: Some(0),
+        ..Default::default()
+    };
     let cards = project_cards(&state);
     let text = plain_projection(&cards[0].assistant_lines);
     assert!(text.contains(STREAMING_ASSISTANT_PREVIEW_MARKER));
     assert!(text.contains("recent-end"));
     assert!(!text.contains("old-start"));
+}
+
+#[test]
+fn streaming_assistant_renders_markdown_as_plain_text() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: format!("{}**bold** {}", "plain ".repeat(40), "tail ".repeat(40)),
+    });
+
+    let cards = project_cards(&state);
+    assert_eq!(cards[0].status, TranscriptCardStatus::Running);
+    let text = plain_projection(&cards[0].assistant_lines);
+    assert!(text.contains("**bold**"), "{text}");
+}
+
+#[test]
+fn completed_assistant_renders_markdown_projection() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "**bold**".to_string(),
+    });
+
+    let cards = project_cards(&state);
+    assert_eq!(cards[0].status, TranscriptCardStatus::Success);
+    let text = plain_projection(&cards[0].assistant_lines);
+    assert_eq!(text, "bold");
+}
+
+#[test]
+fn streaming_copy_is_tail_only_but_completed_copy_is_full() {
+    let large = format!(
+        "old-start\n{}\nrecent-end",
+        "middle line\n".repeat(STREAMING_ASSISTANT_PLAIN_TAIL_LINES + 20)
+    );
+    let mut state = MissionControlState {
+        transcript: vec![format!("assistant: {large}")],
+        assistant_streaming: true,
+        active_assistant_transcript_index: Some(0),
+        ..Default::default()
+    };
+
+    let streaming_copy = state.transcript_visual_text();
+    assert!(streaming_copy.contains(STREAMING_ASSISTANT_PREVIEW_MARKER));
+    assert!(streaming_copy.contains("recent-end"));
+    assert!(!streaming_copy.contains("old-start"));
+
+    state.apply_output_event(&OutputEvent::AssistantComplete { text: large });
+    let completed_copy = state.transcript_visual_text();
+    assert!(completed_copy.contains("old-start"));
+    assert!(completed_copy.contains("recent-end"));
+    assert!(!completed_copy.contains(STREAMING_ASSISTANT_PREVIEW_MARKER));
 }
 
 #[test]

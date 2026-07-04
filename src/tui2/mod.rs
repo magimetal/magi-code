@@ -143,6 +143,10 @@ impl Tui2App {
             | TuiEvent::CompactionFinished { .. }
             | TuiEvent::LoginFinished { .. }
             | TuiEvent::UpdateCheck(_)
+            | TuiEvent::StartupLoaded { .. }
+            | TuiEvent::SessionPreviewLoaded { .. }
+            | TuiEvent::SessionSwitchLoaded { .. }
+            | TuiEvent::FooterGitBranchLoaded { .. }
             | TuiEvent::GitRefresh { .. } => { /* drained; workspace content not built yet */ }
         }
     }
