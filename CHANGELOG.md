@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added skill source directory display in the `/skills` Mission Control modal, showing the parent directory of each discovered skill next to its name.
+
 ## [0.49.0] - 2026-07-04
 
 ### Added
