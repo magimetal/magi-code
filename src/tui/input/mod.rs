@@ -170,6 +170,8 @@ pub(crate) enum InputAction {
     ToggleToolsSettingsScope,
     SetSubagentProfileEnabled { id: String, enabled: bool },
     ToggleSubagentsSettingsScope,
+    SetModelEnabled { id: String, enabled: bool },
+    ToggleModelsSettingsScope,
     PrimaryAgentSelectionChanged(Option<String>),
     ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel),
     SelectLoginProvider(String),
@@ -225,6 +227,7 @@ pub(crate) struct KeyViewports {
     pub(crate) mcp_modal: Option<PickerViewport>,
     pub(crate) tools_modal: Option<PickerViewport>,
     pub(crate) subagents_modal: Option<PickerViewport>,
+    pub(crate) models_modal: Option<PickerViewport>,
 }
 
 pub(crate) fn handle_key_with_all_viewports(
@@ -315,6 +318,7 @@ fn prompt_accepts_paste(state: &MissionControlState) -> bool {
         && !state.mcp_modal_visible()
         && !state.tools_modal_visible()
         && !state.subagents_modal_visible()
+        && !state.models_modal_visible()
         && !state.system_prompt_modal_visible()
         && state.modals.logout_confirmation.is_none()
         && state
@@ -381,6 +385,10 @@ fn handle_key_inner_at(
         .subagents_modal
         .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
+    let models_modal_viewport = viewports
+        .models_modal
+        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
+        .safe();
 
     if standalone_ctrl {
         handle_standalone_ctrl_key(key, state, now);
@@ -396,6 +404,7 @@ fn handle_key_inner_at(
         mcp_modal: mcp_modal_viewport,
         tools_modal: tools_modal_viewport,
         subagents_modal: subagents_modal_viewport,
+        models_modal: models_modal_viewport,
     };
     if let Some(action) = modal::handle_modal_key(key, state, modal_viewports) {
         clear_standalone_ctrl_after_non_standalone_key(key, state);

@@ -89,6 +89,12 @@ impl MissionControlApp {
             input::InputAction::ToggleSubagentsSettingsScope => {
                 self.toggle_subagents_settings_scope(ui_state, context.last_area);
             }
+            input::InputAction::SetModelEnabled { id, enabled } => {
+                self.set_model_enabled(&id, enabled, ui_state);
+            }
+            input::InputAction::ToggleModelsSettingsScope => {
+                self.toggle_models_settings_scope(ui_state, context.last_area);
+            }
             input::InputAction::PrimaryAgentSelectionChanged(selected_id) => {
                 self.persist_primary_agent_selection(selected_id.as_deref(), ui_state);
             }

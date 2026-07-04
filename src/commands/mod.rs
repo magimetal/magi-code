@@ -10,6 +10,7 @@ pub enum BuiltInCommand {
     Compact,
     New,
     Model,
+    Models,
     Mcp,
     Tools,
     Subagents,
@@ -21,13 +22,14 @@ pub enum BuiltInCommand {
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Help,
         Self::Login,
         Self::Logout,
         Self::Compact,
         Self::New,
         Self::Model,
+        Self::Models,
         Self::Mcp,
         Self::Tools,
         Self::Subagents,
@@ -46,6 +48,7 @@ impl BuiltInCommand {
             Self::Compact => "compact",
             Self::New => "new",
             Self::Model => "setmodel",
+            Self::Models => "models",
             Self::Mcp => "mcp",
             Self::Tools => "tools",
             Self::Subagents => "subagents",
@@ -65,6 +68,7 @@ impl BuiltInCommand {
             Self::Compact => "summarize earlier session turns into a replay boundary",
             Self::New => "start a new session",
             Self::Model => "select a provider-qualified model",
+            Self::Models => "manage model availability",
             Self::Mcp => "manage MCP server availability",
             Self::Tools => "manage session tool availability",
             Self::Subagents => "manage subagent profile availability",
@@ -212,7 +216,10 @@ mod tests {
         );
         assert_eq!(
             parse_slash_command("/models", &registry),
-            ParsedSlashCommand::Unknown { token: "/models" }
+            ParsedSlashCommand::BuiltIn {
+                command: BuiltInCommand::Models,
+                arg: None
+            }
         );
         assert_eq!(
             parse_slash_command("/model", &registry),
@@ -220,7 +227,10 @@ mod tests {
         );
         assert_eq!(
             parse_slash_command("/models zai/glm-5.2", &registry),
-            ParsedSlashCommand::Unknown { token: "/models" }
+            ParsedSlashCommand::BuiltIn {
+                command: BuiltInCommand::Models,
+                arg: Some("zai/glm-5.2")
+            }
         );
         assert_eq!(
             parse_slash_command("/missing arg", &registry),
@@ -256,6 +266,7 @@ mod tests {
                 "login",
                 "logout",
                 "mcp",
+                "models",
                 "new",
                 "prune-sessions",
                 "quit",
@@ -286,6 +297,10 @@ mod tests {
         assert_eq!(
             registry.get("/new").map(|command| command.command),
             Some(BuiltInCommand::New)
+        );
+        assert_eq!(
+            registry.get("/models").map(|command| command.command),
+            Some(BuiltInCommand::Models)
         );
         assert_eq!(
             registry.get("/mcp").map(|command| command.command),
@@ -327,7 +342,7 @@ mod tests {
             registry.get("/quit").map(|command| command.command),
             Some(BuiltInCommand::Quit)
         );
-        for removed in ["/model", "/models", "/session", "/resume", "/skill:review"] {
+        for removed in ["/model", "/session", "/resume", "/skill:review"] {
             assert!(
                 registry.get(removed).is_none(),
                 "{removed} should be absent"

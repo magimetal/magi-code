@@ -23,6 +23,11 @@ pub(crate) struct DrainResult {
     pub(crate) changed: bool,
     pub(crate) run_finished: bool,
     pub(crate) model_catalog_finished: bool,
+    pub(crate) model_catalog_loaded: Vec<(
+        u64,
+        Result<crate::model_catalog::CatalogForUi, String>,
+        usize,
+    )>,
     pub(crate) git_refresh: Option<git::GitRefreshReason>,
     pub(crate) git_refresh_finished: Vec<u64>,
     pub(crate) startup_loaded: Vec<(u64, Result<TuiStartupLoaded, String>)>,
@@ -36,6 +41,7 @@ impl PartialEq for DrainResult {
         self.changed == other.changed
             && self.run_finished == other.run_finished
             && self.model_catalog_finished == other.model_catalog_finished
+            && self.model_catalog_loaded.len() == other.model_catalog_loaded.len()
             && self.git_refresh == other.git_refresh
             && self.git_refresh_finished == other.git_refresh_finished
             && self.startup_loaded == other.startup_loaded
@@ -213,20 +219,9 @@ pub(crate) fn apply_control_event_to_state(
             }
             state.pending_model_catalog_request_id = None;
             result.model_catalog_finished = true;
-            match catalog_result {
-                Ok(catalog) => {
-                    state.open_model_picker(catalog.entries, catalog.notice, visible_rows);
-                    state.status = if catalog.stale {
-                        "model catalog loaded from stale cache".to_string()
-                    } else {
-                        "model catalog loaded".to_string()
-                    };
-                }
-                Err(error) => {
-                    state.record_error_transcript(&error);
-                    state.status = error;
-                }
-            }
+            result
+                .model_catalog_loaded
+                .push((request_id, catalog_result, visible_rows));
         }
         TuiEvent::LoginInstructions(instructions) => {
             state.set_login_instructions(instructions.url, instructions.message);

@@ -346,6 +346,7 @@ fn render_model_picker_modal_shows_current_model_and_available_models() {
             crate::model_catalog::ModelCatalogEntry::new_codex("gpt-current"),
             crate::model_catalog::ModelCatalogEntry::new_codex("gpt-next"),
         ],
+        std::collections::BTreeSet::new(),
         Some("using stale openai-codex model catalog".to_string()),
         5,
     );
@@ -362,5 +363,88 @@ fn render_model_picker_modal_shows_current_model_and_available_models() {
     assert!(rendered.contains("Model Picker"));
     assert!(rendered.contains("current: openai-codex/gpt-current"));
     assert!(rendered.contains("openai-codex/gpt-next"));
+    assert!(!rendered.contains("[disabled]"));
     assert!(rendered.contains("using stale openai-codex model catalog"));
+}
+
+#[test]
+fn models_modal_renders_title_help_scope_states_rows_and_selection() {
+    let mut state = MissionControlState::default();
+    state.open_models_modal_scoped(
+        vec![
+            crate::tui::state::ModelToggleRow {
+                id: "openai-codex/gpt-enabled".to_string(),
+                provider: "openai-codex".to_string(),
+                display_name: "Enabled".to_string(),
+                enabled: true,
+            },
+            crate::tui::state::ModelToggleRow {
+                id: "openai-codex/gpt-disabled".to_string(),
+                provider: "openai-codex".to_string(),
+                display_name: "Disabled".to_string(),
+                enabled: false,
+            },
+        ],
+        TEST_PICKER_VISIBLE_ROWS,
+        crate::config::SettingsScope::Global,
+        "Global".to_string(),
+        false,
+    );
+    state.modals.models_modal.as_mut().unwrap().selected = 1;
+    let backend = TestBackend::new(110, 24);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("Models"), "{rendered}");
+    assert!(rendered.contains("[Tab] switch scope"), "{rendered}");
+    assert!(rendered.contains("Scope: Global"), "{rendered}");
+    assert!(
+        rendered.contains("[x] openai-codex/gpt-enabled  Enabled"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("[ ] openai-codex/gpt-disabled  Disabled [disabled]"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("> [ ] openai-codex/gpt-disabled"),
+        "{rendered}"
+    );
+
+    state.open_models_modal_scoped(
+        Vec::new(),
+        TEST_PICKER_VISIBLE_ROWS,
+        crate::config::SettingsScope::Global,
+        "Local".to_string(),
+        true,
+    );
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("Scope: Local"), "{rendered}");
+    assert!(rendered.contains("Loading models..."), "{rendered}");
+
+    state.set_models_rows(Vec::new(), false, TEST_PICKER_VISIBLE_ROWS);
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("No models discovered"), "{rendered}");
 }

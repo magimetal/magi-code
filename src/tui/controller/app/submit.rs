@@ -86,11 +86,19 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::Model(Some(model_id)) => {
-                self.select_model(model_id, ui_state);
+                self.select_model_from_text(model_id, ui_state);
                 return false;
             }
             TuiSubmitCommand::Model(None) => {
                 self.open_model_picker(ui_state, terminal_area);
+                return false;
+            }
+            TuiSubmitCommand::Models(Some(_)) => {
+                ui_state.status = "usage: /models".to_string();
+                return false;
+            }
+            TuiSubmitCommand::Models(None) => {
+                self.open_models_modal(ui_state, terminal_area);
                 return false;
             }
             TuiSubmitCommand::Mcp(Some(_)) => {

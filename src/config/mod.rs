@@ -36,9 +36,10 @@ pub use settings::{
     TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
     disabled_names_for_modal_scope, disabled_skill_names, read_settings, read_settings_for_scope,
     remove_custom_provider, scope_has_disabled_list, selected_primary_agent,
-    set_mcp_server_enabled, set_selected_primary_agent, set_skill_disabled,
-    set_skill_disabled_for_scope, set_subagent_profile_disabled, set_thinking_level,
-    set_tool_disabled, update_settings_for_scope_preserving_unknown_top_level_fields,
+    set_mcp_server_enabled, set_model_disabled_for_scope, set_selected_primary_agent,
+    set_skill_disabled, set_skill_disabled_for_scope, set_subagent_profile_disabled,
+    set_thinking_level, set_tool_disabled,
+    update_settings_for_scope_preserving_unknown_top_level_fields,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{
@@ -47,8 +48,9 @@ pub(crate) use settings::{
     validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
 pub(crate) use settings::{
-    disabled_skill_names_from_settings, disabled_subagent_profile_names_from_settings,
-    disabled_tool_names_from_settings, load_config_with_settings,
+    disabled_model_ids_from_settings, disabled_skill_names_from_settings,
+    disabled_subagent_profile_names_from_settings, disabled_tool_names_from_settings,
+    load_config_with_settings,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2293,6 +2295,66 @@ mod tests {
         assert!(!raw.contains("accountId"));
         assert_eq!(paths.auth_file, paths.root.join("auth.json"));
         assert!(!paths.auth_file.exists());
+    }
+
+    #[test]
+    fn disabled_model_settings_scope_and_unknown_fields() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths {
+            root: temp.path().join("mc"),
+            cache: temp.path().join("mc/cache"),
+            state: temp.path().join("mc/state"),
+            sessions: temp.path().join("mc/sessions"),
+            skills: temp.path().join("mc/skills"),
+            prompts: temp.path().join("mc/prompts"),
+            subagents: temp.path().join("mc/subagents"),
+            primary_agents: temp.path().join("mc/primary-agents"),
+            user_agents: temp.path().join("mc/agents"),
+            settings_file: temp.path().join("mc/settings.json"),
+            project_settings_file: temp.path().join("repo/.magi-code/settings.json"),
+            local_settings_file: None,
+            auth_file: temp.path().join("mc/auth.json"),
+        };
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(temp.path().join("repo")).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"future_setting":true,"models":{"disabled":[" openai-codex/gpt-a ","","openai-codex/gpt-a"],"future":true}}"#,
+        )
+        .unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+        assert_eq!(
+            disabled_model_ids_from_settings(&settings),
+            BTreeSet::from(["openai-codex/gpt-a".to_string()])
+        );
+        set_model_disabled_for_scope(
+            &paths,
+            SettingsScope::Project,
+            "anthropic/claude-test",
+            true,
+        )
+        .unwrap();
+        let project_disabled = disabled_names_for_modal_scope(
+            &paths,
+            SettingsScope::Project,
+            SettingsListKind::Models,
+        )
+        .unwrap();
+        assert!(project_disabled.contains("anthropic/claude-test"));
+        assert!(project_disabled.contains("openai-codex/gpt-a"));
+
+        set_model_disabled_for_scope(
+            &paths,
+            SettingsScope::Project,
+            "anthropic/claude-test",
+            false,
+        )
+        .unwrap();
+        let raw = fs::read_to_string(&paths.settings_file).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(value["future_setting"], true);
+        assert_eq!(value["models"]["future"], true);
     }
 
     #[test]

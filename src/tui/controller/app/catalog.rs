@@ -2,6 +2,25 @@ use super::super::*;
 use super::MissionControlApp;
 
 impl MissionControlApp {
+    pub(crate) fn select_model_from_text(
+        &mut self,
+        model_id: &str,
+        ui_state: &mut state::MissionControlState,
+    ) {
+        let disabled = match crate::config::read_settings(&self.config.paths) {
+            Ok(settings) => crate::config::disabled_model_ids_from_settings(&settings),
+            Err(error) => {
+                ui_state.status = format!("failed to read model settings: {error}");
+                return;
+            }
+        };
+        if disabled.contains(model_id) {
+            ui_state.status = format!("cannot select disabled model: {model_id}");
+            return;
+        }
+        self.select_model(model_id, ui_state);
+    }
+
     pub(crate) fn select_model(
         &mut self,
         model_id: &str,
@@ -67,8 +86,23 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
+        if let Some(catalog) = &self.model_catalog_cache {
+            let disabled = crate::config::read_settings(&self.config.paths)
+                .map(|settings| crate::config::disabled_model_ids_from_settings(&settings))
+                .unwrap_or_default();
+            ui_state.open_model_picker(
+                catalog.entries.clone(),
+                disabled,
+                catalog.notice.clone(),
+                model_picker_visible_rows(terminal_area, catalog.notice.is_some()),
+            );
+            ui_state.status = "model catalog loaded".to_string();
+            return;
+        }
         ui_state.status = "loading model catalogs…".to_string();
         self.model_catalog_loading = true;
+        self.pending_model_catalog_consumer =
+            Some(super::PendingModelCatalogConsumer::SetModelPicker);
         self.next_model_catalog_request_id += 1;
         let request_id = self.next_model_catalog_request_id;
         ui_state.pending_model_catalog_request_id = Some(request_id);

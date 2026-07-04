@@ -238,6 +238,7 @@ mod tests {
                 "login",
                 "logout",
                 "mcp",
+                "models",
                 "new",
                 "prune-sessions",
                 "quit",

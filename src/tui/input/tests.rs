@@ -1220,6 +1220,7 @@ fn active_modals_ignore_layout_shortcuts() {
     };
     model.open_model_picker(
         vec![crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a")],
+        std::collections::BTreeSet::new(),
         None,
         1,
     );
@@ -2755,6 +2756,7 @@ fn model_picker_keys_take_priority_over_autocomplete_and_prompt() {
             crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a"),
             crate::model_catalog::ModelCatalogEntry::new_codex("gpt-b"),
         ],
+        std::collections::BTreeSet::new(),
         None,
         1,
     );
@@ -2782,6 +2784,7 @@ fn model_picker_uses_actual_viewport_to_keep_selection_visible() {
         (0..6)
             .map(|index| crate::model_catalog::ModelCatalogEntry::new_codex(format!("gpt-{index}")))
             .collect(),
+        std::collections::BTreeSet::new(),
         None,
         2,
     );
@@ -3115,6 +3118,134 @@ fn subagents_modal_keys_toggle_and_do_not_edit_prompt() {
 }
 
 #[test]
+fn models_modal_keys_toggle_move_close_and_do_not_edit_prompt() {
+    let mut state = MissionControlState {
+        input: "keep".to_string(),
+        transcript_scroll: 3,
+        ..Default::default()
+    };
+    state.open_models_modal_scoped(
+        vec![
+            crate::tui::state::ModelToggleRow {
+                id: "openai/a".to_string(),
+                provider: "openai".to_string(),
+                display_name: "A".to_string(),
+                enabled: true,
+            },
+            crate::tui::state::ModelToggleRow {
+                id: "openai/b".to_string(),
+                provider: "openai".to_string(),
+                display_name: "B".to_string(),
+                enabled: true,
+            },
+        ],
+        DEFAULT_PICKER_VISIBLE_ROWS as usize,
+        crate::config::SettingsScope::Global,
+        "Global".to_string(),
+        false,
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Tab), &mut state),
+        InputAction::ToggleModelsSettingsScope
+    );
+    assert!(matches!(
+        handle_key(key(KeyCode::Down), &mut state),
+        InputAction::None
+    ));
+    assert!(matches!(
+        handle_key(key(KeyCode::Up), &mut state),
+        InputAction::None
+    ));
+    assert!(matches!(
+        handle_key(key(KeyCode::Down), &mut state),
+        InputAction::None
+    ));
+    match handle_key(key(KeyCode::Enter), &mut state) {
+        InputAction::SetModelEnabled { id, enabled } => {
+            assert_eq!(id, "openai/b");
+            assert!(!enabled);
+        }
+        other => panic!("unexpected action: {other:?}"),
+    }
+    assert_eq!(state.input, "keep");
+    assert_eq!(state.transcript_scroll, 3);
+    assert!(state.models_modal_visible());
+    assert!(matches!(
+        handle_key(key(KeyCode::Esc), &mut state),
+        InputAction::None
+    ));
+    assert!(!state.models_modal_visible());
+}
+
+#[test]
+fn models_modal_enter_on_loading_or_empty_is_noop_and_consumes_input() {
+    let mut state = MissionControlState {
+        input: "draft".to_string(),
+        ..Default::default()
+    };
+    state.open_models_modal_scoped(
+        Vec::new(),
+        DEFAULT_PICKER_VISIBLE_ROWS as usize,
+        crate::config::SettingsScope::Global,
+        "Global".to_string(),
+        true,
+    );
+
+    assert_eq!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::None
+    );
+    assert_eq!(state.input, "draft");
+    assert!(state.models_modal_visible());
+
+    state.set_models_rows(Vec::new(), false, DEFAULT_PICKER_VISIBLE_ROWS as usize);
+    assert_eq!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::None
+    );
+    assert_eq!(state.input, "draft");
+}
+
+#[test]
+fn models_modal_uses_actual_viewport_to_keep_selection_visible() {
+    let mut state = MissionControlState::default();
+    state.open_models_modal_scoped(
+        (0..6)
+            .map(|index| crate::tui::state::ModelToggleRow {
+                id: format!("openai/gpt-{index}"),
+                provider: "openai".to_string(),
+                display_name: format!("GPT {index}"),
+                enabled: true,
+            })
+            .collect(),
+        2,
+        crate::config::SettingsScope::Global,
+        "Global".to_string(),
+        false,
+    );
+
+    for _ in 0..3 {
+        assert!(matches!(
+            handle_key_with_all_viewports(
+                key(KeyCode::Down),
+                &mut state,
+                KeyViewports {
+                    models_modal: Some(PickerViewport { visible_rows: 2 }),
+                    ..KeyViewports::default()
+                },
+                &[]
+            ),
+            InputAction::None
+        ));
+    }
+
+    let modal = state.modals.models_modal.as_ref().unwrap();
+    assert_eq!(modal.selected, 3);
+    assert!(modal.selected >= modal.scroll);
+    assert!(modal.selected < modal.scroll + 2);
+}
+
+#[test]
 fn tab_in_settings_modals_returns_scope_toggle_actions() {
     let mut skills = MissionControlState::default();
     skills.open_skills_modal(
@@ -3156,6 +3287,24 @@ fn tab_in_settings_modals_returns_scope_toggle_actions() {
     assert_eq!(
         handle_key(key(KeyCode::Tab), &mut subagents),
         InputAction::ToggleSubagentsSettingsScope
+    );
+
+    let mut models = MissionControlState::default();
+    models.open_models_modal_scoped(
+        vec![crate::tui::state::ModelToggleRow {
+            id: "openai/gpt-test".to_string(),
+            provider: "openai".to_string(),
+            display_name: "GPT Test".to_string(),
+            enabled: true,
+        }],
+        DEFAULT_PICKER_VISIBLE_ROWS as usize,
+        crate::config::SettingsScope::Global,
+        "Global".to_string(),
+        false,
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Tab), &mut models),
+        InputAction::ToggleModelsSettingsScope
     );
 }
 

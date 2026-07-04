@@ -32,6 +32,12 @@ pub(crate) fn switch_shell_model(
         .config
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("/setmodel requires loaded runtime config"))?;
+    let disabled = crate::config::disabled_model_ids_from_settings(&crate::config::read_settings(
+        &config.paths,
+    )?);
+    if disabled.contains(model_id) {
+        anyhow::bail!("cannot select disabled model: {model_id}");
+    }
     let result = switch_model_selection(&config.paths, &state.auth_state, model_id)?;
     refresh_runtime_provider_selection(state, &result.provider, &result.model)?;
     Ok(result)

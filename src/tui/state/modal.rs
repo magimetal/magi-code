@@ -179,6 +179,14 @@ impl SessionPickerState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModelToggleRow {
+    pub(crate) id: String,
+    pub(crate) provider: String,
+    pub(crate) display_name: String,
+    pub(crate) enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkillToggleRow {
     pub(crate) name: String,
     pub(crate) source: String,
@@ -273,7 +281,28 @@ pub(crate) struct SubagentsModalState {
     pub(crate) scope_label: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModelsModalState {
+    pub(crate) rows: Vec<ModelToggleRow>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+    pub(crate) settings_scope: SettingsScope,
+    pub(crate) scope_label: String,
+    pub(crate) loading: bool,
+}
+
 impl SubagentsModalState {
+    pub(super) fn clamp(&mut self, visible_rows: usize) {
+        clamp_picker_window(
+            self.rows.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
+    }
+}
+
+impl ModelsModalState {
     pub(super) fn clamp(&mut self, visible_rows: usize) {
         clamp_picker_window(
             self.rows.len(),
@@ -304,6 +333,7 @@ pub(crate) struct ModalState {
     pub(crate) mcp_modal: Option<McpModalState>,
     pub(crate) tools_modal: Option<ToolsModalState>,
     pub(crate) subagents_modal: Option<SubagentsModalState>,
+    pub(crate) models_modal: Option<ModelsModalState>,
     pub(crate) session_picker: Option<SessionPickerState>,
 }
 
@@ -320,6 +350,7 @@ impl ModalState {
             || self.mcp_modal.is_some()
             || self.tools_modal.is_some()
             || self.subagents_modal.is_some()
+            || self.models_modal.is_some()
             || self.session_picker.is_some()
     }
 }
@@ -949,6 +980,117 @@ impl MissionControlState {
         }
     }
 
+    pub(crate) fn open_models_modal_scoped(
+        &mut self,
+        rows: Vec<ModelToggleRow>,
+        visible_rows: usize,
+        settings_scope: SettingsScope,
+        scope_label: String,
+        loading: bool,
+    ) {
+        let mut modal = ModelsModalState {
+            rows,
+            selected: 0,
+            scroll: 0,
+            settings_scope,
+            scope_label,
+            loading,
+        };
+        modal.clamp(visible_rows);
+        self.modals.models_modal = Some(modal);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn models_modal_scope(&self) -> Option<SettingsScope> {
+        self.modals
+            .models_modal
+            .as_ref()
+            .map(|modal| modal.settings_scope)
+    }
+
+    pub(crate) fn set_models_modal_scope_rows(
+        &mut self,
+        settings_scope: SettingsScope,
+        scope_label: String,
+        rows: Vec<ModelToggleRow>,
+        visible_rows: usize,
+    ) {
+        if let Some(modal) = &mut self.modals.models_modal {
+            modal.settings_scope = settings_scope;
+            modal.scope_label = scope_label;
+            modal.rows = rows;
+            modal.loading = false;
+            modal.clamp(visible_rows);
+        }
+    }
+
+    pub(crate) fn set_models_rows(
+        &mut self,
+        rows: Vec<ModelToggleRow>,
+        loading: bool,
+        visible_rows: usize,
+    ) {
+        if let Some(modal) = &mut self.modals.models_modal {
+            let selected_id = modal.rows.get(modal.selected).map(|row| row.id.clone());
+            modal.rows = rows;
+            if let Some(selected_id) = selected_id
+                && let Some(index) = modal.rows.iter().position(|row| row.id == selected_id)
+            {
+                modal.selected = index;
+            }
+            modal.loading = loading;
+            modal.clamp(visible_rows);
+        }
+    }
+
+    pub(crate) fn close_models_modal(&mut self) -> bool {
+        self.modals.models_modal.take().is_some()
+    }
+
+    pub(crate) fn models_modal_visible(&self) -> bool {
+        self.modals.models_modal.is_some()
+    }
+
+    pub(crate) fn models_modal_up(&mut self, visible_rows: usize) -> bool {
+        let Some(modal) = &mut self.modals.models_modal else {
+            return false;
+        };
+        let before = (modal.selected, modal.scroll);
+        modal.selected = modal.selected.saturating_sub(1);
+        modal.clamp(visible_rows);
+        before != (modal.selected, modal.scroll)
+    }
+
+    pub(crate) fn models_modal_down(&mut self, visible_rows: usize) -> bool {
+        let Some(modal) = &mut self.modals.models_modal else {
+            return false;
+        };
+        let before = (modal.selected, modal.scroll);
+        if !modal.rows.is_empty() {
+            modal.selected = modal.selected.saturating_add(1).min(modal.rows.len() - 1);
+        }
+        modal.clamp(visible_rows);
+        before != (modal.selected, modal.scroll)
+    }
+
+    pub(crate) fn toggle_selected_model_enabled(&mut self) -> Option<(String, bool)> {
+        let modal = self.modals.models_modal.as_mut()?;
+        if modal.loading {
+            return None;
+        }
+        let row = modal.rows.get_mut(modal.selected)?;
+        row.enabled = !row.enabled;
+        Some((row.id.clone(), row.enabled))
+    }
+
+    pub(crate) fn set_model_row_enabled(&mut self, id: &str, enabled: bool) {
+        if let Some(modal) = &mut self.modals.models_modal
+            && let Some(row) = modal.rows.iter_mut().find(|row| row.id == id)
+        {
+            row.enabled = enabled;
+        }
+    }
+
     pub(crate) fn open_system_prompt_modal(&mut self, content: String) {
         self.modals.system_prompt_modal = Some(SystemPromptModalState { content, scroll: 0 });
         self.hide_autocomplete();
@@ -1224,10 +1366,15 @@ impl MissionControlState {
     pub(crate) fn open_model_picker(
         &mut self,
         entries: Vec<crate::model_catalog::ModelCatalogEntry>,
+        disabled_ids: std::collections::BTreeSet<String>,
         notice: Option<String>,
         visible_rows: usize,
     ) {
         let current_model_id = format!("{}/{}", self.provider, self.model);
+        let entries = entries
+            .into_iter()
+            .filter(|entry| !disabled_ids.contains(&entry.id))
+            .collect::<Vec<_>>();
         let selected = entries
             .iter()
             .position(|entry| entry.id == current_model_id)
@@ -1276,5 +1423,129 @@ impl MissionControlState {
             .as_ref()
             .and_then(|picker| picker.entries.get(picker.selected))
             .map(|entry| entry.id.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::state::MissionControlState;
+
+    fn row(id: &str, enabled: bool) -> ModelToggleRow {
+        ModelToggleRow {
+            id: id.to_string(),
+            provider: id.split('/').next().unwrap().to_string(),
+            display_name: id.to_string(),
+            enabled,
+        }
+    }
+
+    #[test]
+    fn models_modal_open_close_loading_and_empty_states() {
+        let mut state = MissionControlState::default();
+
+        state.open_models_modal_scoped(
+            Vec::new(),
+            5,
+            SettingsScope::Global,
+            "Global".to_string(),
+            true,
+        );
+
+        let modal = state.modals.models_modal.as_ref().unwrap();
+        assert!(modal.loading);
+        assert!(modal.rows.is_empty());
+        assert_eq!(modal.selected, 0);
+        assert_eq!(modal.scroll, 0);
+        assert!(state.models_modal_visible());
+
+        state.set_models_rows(Vec::new(), false, 5);
+        let modal = state.modals.models_modal.as_ref().unwrap();
+        assert!(!modal.loading);
+        assert!(modal.rows.is_empty());
+        assert_eq!(state.toggle_selected_model_enabled(), None);
+        assert!(state.close_models_modal());
+        assert!(!state.models_modal_visible());
+    }
+
+    #[test]
+    fn models_modal_selection_moves_with_clamping() {
+        let mut state = MissionControlState::default();
+        state.open_models_modal_scoped(
+            vec![
+                row("openai/a", true),
+                row("openai/b", true),
+                row("openai/c", true),
+            ],
+            2,
+            SettingsScope::Global,
+            "Global".to_string(),
+            false,
+        );
+
+        assert!(!state.models_modal_up(2));
+        assert_eq!(state.modals.models_modal.as_ref().unwrap().selected, 0);
+        assert!(state.models_modal_down(2));
+        assert!(state.models_modal_down(2));
+        assert!(!state.models_modal_down(2));
+        let modal = state.modals.models_modal.as_ref().unwrap();
+        assert_eq!(modal.selected, 2);
+        assert!(modal.selected >= modal.scroll);
+        assert!(modal.selected < modal.scroll + 2);
+    }
+
+    #[test]
+    fn models_modal_toggle_returns_id_and_new_enabled_state() {
+        let mut state = MissionControlState::default();
+        state.open_models_modal_scoped(
+            vec![row("openai/a", true), row("openai/b", false)],
+            5,
+            SettingsScope::Global,
+            "Global".to_string(),
+            false,
+        );
+        state.models_modal_down(5);
+
+        assert_eq!(
+            state.toggle_selected_model_enabled(),
+            Some(("openai/b".to_string(), true))
+        );
+        assert!(state.modals.models_modal.as_ref().unwrap().rows[1].enabled);
+
+        state.set_models_rows(vec![row("openai/a", true)], true, 5);
+        assert_eq!(state.toggle_selected_model_enabled(), None);
+    }
+
+    #[test]
+    fn models_modal_scope_replacement_rebuilds_rows_and_clamps_selection() {
+        let mut state = MissionControlState::default();
+        state.open_models_modal_scoped(
+            vec![
+                row("openai/a", true),
+                row("openai/b", true),
+                row("openai/c", true),
+            ],
+            2,
+            SettingsScope::Global,
+            "Global".to_string(),
+            false,
+        );
+        state.models_modal_down(2);
+        state.models_modal_down(2);
+
+        state.set_models_modal_scope_rows(
+            SettingsScope::Project,
+            "Project".to_string(),
+            vec![row("openai/z", false)],
+            2,
+        );
+
+        let modal = state.modals.models_modal.as_ref().unwrap();
+        assert_eq!(modal.settings_scope, SettingsScope::Project);
+        assert_eq!(modal.scope_label, "Project");
+        assert_eq!(modal.rows, vec![row("openai/z", false)]);
+        assert_eq!(modal.selected, 0);
+        assert_eq!(modal.scroll, 0);
+        assert!(!modal.loading);
     }
 }

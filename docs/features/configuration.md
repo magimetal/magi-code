@@ -18,7 +18,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.magi-code/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, MCP stdio/HTTP server, session-title, custom-provider, instruction discovery, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
+| `~/.magi-code/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, model availability, MCP stdio/HTTP server, session-title, custom-provider, instruction discovery, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
 | `.magi-code/settings.json` | Cwd-local project settings. Same schema as global `settings.json`; overrides global settings for current cwd only. Hand-edit or commit per project. |
 | `~/.magi-code/state/settings.schema.json` | Generated JSON Schema for `settings.json`, produced from Rust settings structs during startup. Non-secret and safe to regenerate. |
 | `~/.magi-code/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
@@ -45,8 +45,8 @@ Project-scoped settings:
 - Path: `<cwd>/.magi-code/settings.json`.
 - Schema: same as global `~/.magi-code/settings.json`.
 - Lookup: cwd only; no parent-directory traversal.
-- Creation: not auto-created at startup. Mission Control `/skills`, `/tools`, and `/subagents` create it on first Project-scope mutation.
-- Writes: most CLI/settings writes remain global-only. Mission Control `/skills`, `/tools`, and `/subagents` use `[Tab]` to choose Global or Project scope and write only selected scope.
+- Creation: not auto-created at startup. Mission Control `/skills`, `/tools`, `/subagents`, and `/models` create it on first Project-scope mutation.
+- Writes: most CLI/settings writes remain global-only. Mission Control `/skills`, `/tools`, `/subagents`, and `/models` use `[Tab]` to choose Global or Project scope and write only selected scope.
 - Invalid JSON: startup fails and names the local file path.
 - Merge: defaults load first, then global, then local, then env/CLI. Objects deep-merge recursively; arrays replace entirely; scalars replace.
 - Maps: `mcp_servers` and `custom_providers` union by key; same key uses local value.
@@ -220,6 +220,9 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
       "extra_models": ["provider-private-model"]
     }
   },
+  "models": {
+    "disabled": ["openai-codex/example-model"]
+  },
   "selected_primary_agent": "tars"
 }
 ```
@@ -255,6 +258,7 @@ Notes:
 - `hooks.show_in_tui` is optional, non-secret, and defaults to `false`. It only affects Mission Control display for already-enabled matching hook lifecycle rows: `true` shows hook running/success/failure activity rows; it does not make hooks execute when `hooks.enabled` is `false`, and it does not control provider context injection visibility.
 - `hooks.injected_content` is optional, non-secret, and controls Mission Control visibility for provider context injection only. `show_in_transcript` and `show_in_activity_tree` both default to `false`; enable either surface gate to display provider context injection rows without changing provider injection behavior. `style` defaults to `content`, which shows redacted/truncated injected content; set `style: "metadata"` to hide injected content and show only label, status, item count, and byte count.
 - `skills.disabled` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
+- `models.disabled` is normally maintained by `/models` in Mission Control TUI. It stores canonical `provider/model` ids only. Disabled models are marked and blocked in `/setmodel`; active model is not auto-switched, and CLI `--model` bypasses this list.
 - `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
 - API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`.
 
@@ -282,6 +286,7 @@ Notes:
 | Skill additional discovery roots | `skills.additional_paths` | None | Optional non-secret absolute directory paths containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children; relative entries are skipped with diagnostics. |
 | Configured markdown instructions | `instructions.additional_markdown_paths` | None | Optional non-secret absolute `.md` file paths appended after `AGENTS.md` in configured order and inherited by subagents. Invalid paths fail locally before provider requests. |
 | Disabled skill names | `skills.disabled` | None | Optional non-secret skill-name list maintained by `/skills`; skill files are not edited or deleted. |
+| Disabled model ids | `models.disabled` | None | Optional non-secret `provider/model` list maintained by `/models`; `/setmodel` marks and blocks these rows; CLI `--model` bypasses. |
 | Per-model context budget overrides | `context.model_overrides.<provider/model>.max_tokens`, `reserve_tokens`, `keep_recent_tokens` | None | Optional non-secret local budget overrides. Exact `provider/model` key matches only; applied after cached catalog metadata; does not change provider-side model capability. |
 | Bash shell expansion policy | `tools.bash.shell_expansion` | None | Optional non-secret tool setting. Defaults `true`; set `false` to reject `$`, `~`, backticks, `{`, and `}` in `bash` / `shell` commands before execution. |
 | Parallel subagent max depth | `tools.parallel_subagents.max_depth` | None | Optional non-secret tool limit. Defaults `2`, bounded `1`–`4`; set `1` for top-level-only subagents. |

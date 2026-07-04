@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `/models` Mission Control command that manages model availability via an enable/disable modal with Global/Project settings scope, mirroring `/skills` and `/subagents`. Disabled models are filtered out of the `/setmodel` picker entirely. Shell `/setmodel provider/model` still rejects manually-typed disabled model IDs. CLI `--model` bypasses the disabled list.
+
 ## [0.49.5] - 2026-07-04
 
 ### Added

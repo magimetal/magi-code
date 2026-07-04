@@ -45,6 +45,7 @@ pub enum SettingsListKind {
     Skills,
     Tools,
     Subagents,
+    Models,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -77,6 +78,8 @@ pub struct Settings {
     pub tools: ToolSettings,
     #[serde(default, skip_serializing_if = "SubagentsSettings::is_default")]
     pub subagents: SubagentsSettings,
+    #[serde(default, skip_serializing_if = "ModelsSettings::is_default")]
+    pub models: ModelsSettings,
     #[serde(default, skip_serializing_if = "HookSettings::is_default")]
     pub hooks: HookSettings,
     #[serde(default, skip_serializing_if = "InstructionsSettings::is_default")]
@@ -107,6 +110,7 @@ impl Default for Settings {
             compaction: CompactionSettings::default(),
             tools: ToolSettings::default(),
             subagents: SubagentsSettings::default(),
+            models: ModelsSettings::default(),
             hooks: HookSettings::default(),
             instructions: InstructionsSettings::default(),
             skills: SkillsSettings::default(),
@@ -528,6 +532,20 @@ impl SubagentsSettings {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct ModelsSettings {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
+    #[serde(default, flatten)]
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl ModelsSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 macro_rules! absolute_path_tool_settings {
     ($($name:ident),+ $(,)?) => {
         $(
@@ -728,6 +746,8 @@ struct SettingsWire {
     #[serde(default)]
     subagents: SubagentsSettings,
     #[serde(default)]
+    models: ModelsSettings,
+    #[serde(default)]
     hooks: HookSettings,
     #[serde(default)]
     instructions: InstructionsSettings,
@@ -786,6 +806,7 @@ impl<'de> Deserialize<'de> for Settings {
             compaction: wire.compaction,
             tools: wire.tools,
             subagents: wire.subagents,
+            models: wire.models,
             hooks: wire.hooks,
             instructions: wire.instructions,
             skills: wire.skills,
@@ -1086,6 +1107,10 @@ pub(crate) fn disabled_subagent_profile_names_from_settings(
     normalized_name_set(&settings.subagents.disabled)
 }
 
+pub(crate) fn disabled_model_ids_from_settings(settings: &Settings) -> BTreeSet<String> {
+    normalized_name_set(&settings.models.disabled)
+}
+
 fn normalized_name_set(names: &[String]) -> BTreeSet<String> {
     names
         .iter()
@@ -1100,6 +1125,7 @@ fn disabled_names_from_settings(settings: &Settings, kind: SettingsListKind) -> 
         SettingsListKind::Skills => disabled_skill_names_from_settings(settings),
         SettingsListKind::Tools => disabled_tool_names_from_settings(settings),
         SettingsListKind::Subagents => disabled_subagent_profile_names_from_settings(settings),
+        SettingsListKind::Models => disabled_model_ids_from_settings(settings),
     }
 }
 
@@ -1181,6 +1207,15 @@ pub fn set_subagent_profile_disabled(
     )
 }
 
+pub fn set_model_disabled_for_scope(
+    paths: &McPaths,
+    scope: SettingsScope,
+    model_id: &str,
+    disabled: bool,
+) -> anyhow::Result<BTreeSet<String>> {
+    update_disabled_name_for_scope(paths, scope, SettingsListKind::Models, model_id, disabled)
+}
+
 fn update_disabled_name_for_scope(
     paths: &McPaths,
     scope: SettingsScope,
@@ -1210,6 +1245,7 @@ fn update_disabled_name_for_scope(
             SettingsListKind::Skills => settings.skills.disabled = list.clone(),
             SettingsListKind::Tools => settings.tools.disabled = list.clone(),
             SettingsListKind::Subagents => settings.subagents.disabled = list.clone(),
+            SettingsListKind::Models => settings.models.disabled = list.clone(),
         }
     })?;
     if scope == SettingsScope::Project && list.is_empty() {
@@ -1242,6 +1278,7 @@ pub fn scope_has_disabled_list(
         SettingsListKind::Skills => has_path(raw.as_object(), &["skills", "disabled"]),
         SettingsListKind::Tools => has_path(raw.as_object(), &["tools", "disabled"]),
         SettingsListKind::Subagents => has_path(raw.as_object(), &["subagents", "disabled"]),
+        SettingsListKind::Models => has_path(raw.as_object(), &["models", "disabled"]),
     })
 }
 
@@ -1391,11 +1428,13 @@ fn update_raw_from_settings(
     let instructions = serde_json::to_value(&settings.instructions)?;
     let skills = serde_json::to_value(&settings.skills)?;
     let subagents = serde_json::to_value(&settings.subagents)?;
+    let models = serde_json::to_value(&settings.models)?;
     let integrations = serde_json::to_value(&settings.integrations)?;
     let tui = serde_json::to_value(&settings.tui)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
     let preserve_tools = raw_group_has_unknown_fields(raw, "tools", KNOWN_TOOL_KEYS);
     let preserve_subagents = raw_group_has_unknown_fields(raw, "subagents", KNOWN_SUBAGENTS_KEYS);
+    let preserve_models = raw_group_has_unknown_fields(raw, "models", KNOWN_MODELS_KEYS);
     let object = raw.as_object_mut().expect("settings raw object");
     for legacy_key in [
         "provider",
@@ -1455,6 +1494,11 @@ fn update_raw_from_settings(
         object.remove("subagents");
     } else {
         object.insert("subagents".to_string(), subagents);
+    }
+    if settings.models.is_default() && !preserve_models {
+        object.remove("models");
+    } else {
+        object.insert("models".to_string(), models);
     }
     if settings.integrations.is_default() {
         object.remove("integrations");
@@ -1535,6 +1579,7 @@ fn preserve_explicit_empty_disabled_list(
         SettingsListKind::Skills => ("skills", "disabled"),
         SettingsListKind::Tools => ("tools", "disabled"),
         SettingsListKind::Subagents => ("subagents", "disabled"),
+        SettingsListKind::Models => ("models", "disabled"),
     };
     let object = raw.as_object_mut().expect("settings raw object");
     let group_value = object
@@ -1569,6 +1614,7 @@ const KNOWN_TOOL_KEYS: &[&str] = &[
     "disabled",
 ];
 const KNOWN_SUBAGENTS_KEYS: &[&str] = &["disabled"];
+const KNOWN_MODELS_KEYS: &[&str] = &["disabled"];
 
 fn tools_value_preserving_unknowns(
     raw: &serde_json::Value,
@@ -1726,6 +1772,7 @@ mod tests {
             "tui",
             "skills",
             "subagents",
+            "models",
             "instructions",
             "anthropic_cache_ttl",
         ] {

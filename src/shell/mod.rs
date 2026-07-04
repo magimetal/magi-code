@@ -351,6 +351,9 @@ pub fn handle_builtin(
                 .unwrap_or_default();
             Ok(format!("model switched to {model_id}{suffix}"))
         }
+        BuiltInCommand::Models => {
+            anyhow::bail!("/models is only available in Mission Control TUI")
+        }
         BuiltInCommand::PruneSessions => handle_prune_sessions_builtin(arg, state),
         BuiltInCommand::Help => {
             anyhow::bail!(
@@ -555,6 +558,13 @@ mod tests {
             }
         );
         assert_eq!(
+            handle_line("/models", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::Models,
+                arg: None
+            }
+        );
+        assert_eq!(
             handle_line("/mcp", &commands),
             ShellAction::BuiltIn {
                 command: BuiltInCommand::Mcp,
@@ -660,6 +670,58 @@ mod tests {
             Some("gpt-next")
         );
         assert!(output.contains("model switched to openai-codex/gpt-next"));
+    }
+
+    #[test]
+    fn model_builtin_rejects_disabled_model_without_changing_selection() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        crate::model_catalog::write_catalog_cache(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[crate::model_catalog::ModelCatalogEntry::new_codex(
+                "gpt-next",
+            )],
+        )
+        .unwrap();
+        crate::config::set_model_disabled_for_scope(
+            &paths,
+            crate::config::SettingsScope::Global,
+            "openai-codex/gpt-next",
+            true,
+        )
+        .unwrap();
+        let config = crate::config::EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("gpt-test".to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: None,
+            paths: paths.clone(),
+        };
+        let mut state = test_state(&temp).with_config(config);
+
+        let error = handle_builtin(
+            BuiltInCommand::Model,
+            Some("openai-codex/gpt-next"),
+            &mut state,
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert_eq!(error, "cannot select disabled model: openai-codex/gpt-next");
+        assert_eq!(state.model, "gpt-test");
+        assert_ne!(
+            crate::config::read_settings(&paths)
+                .unwrap()
+                .selected_model
+                .model
+                .as_deref(),
+            Some("gpt-next")
+        );
     }
 
     #[test]
@@ -837,6 +899,16 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("usage: /sessions"));
+    }
+
+    #[test]
+    fn shell_models_command_reports_tui_only() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let error = handle_builtin(BuiltInCommand::Models, None, &mut state)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "/models is only available in Mission Control TUI");
     }
 
     #[test]

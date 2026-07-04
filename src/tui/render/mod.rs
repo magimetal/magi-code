@@ -15,9 +15,10 @@ use super::{
 #[cfg(test)]
 pub(in crate::tui::render) use modals::{PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect};
 pub(crate) use modals::{
-    auth_picker_list_area, mcp_modal_list_area, model_picker_list_area, sessions_modal_areas,
-    sessions_modal_list_area, sessions_modal_preview_area, skills_modal_list_area,
-    subagents_modal_list_area, system_prompt_text_area, tools_modal_list_area,
+    auth_picker_list_area, mcp_modal_list_area, model_picker_list_area, models_modal_list_area,
+    sessions_modal_areas, sessions_modal_list_area, sessions_modal_preview_area,
+    skills_modal_list_area, subagents_modal_list_area, system_prompt_text_area,
+    tools_modal_list_area,
 };
 use ratatui::{
     Frame,
@@ -57,6 +58,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     modals::draw_mcp_modal(frame, frame.area(), state);
     modals::draw_tools_modal(frame, frame.area(), state);
     modals::draw_subagents_modal(frame, frame.area(), state);
+    modals::draw_models_modal(frame, frame.area(), state);
     modals::draw_model_picker(frame, frame.area(), state);
     modals::draw_login_picker(frame, frame.area(), state);
     modals::draw_logout_confirmation(frame, frame.area(), state);

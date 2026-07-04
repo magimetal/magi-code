@@ -119,6 +119,11 @@ struct PendingSessionSwitch {
     generation: u64,
 }
 
+enum PendingModelCatalogConsumer {
+    SetModelPicker,
+    ModelsModal,
+}
+
 pub(crate) struct MissionControlApp {
     pub(crate) config: EffectiveConfig,
     pub(crate) instructions: Vec<InstructionFile>,
@@ -133,6 +138,8 @@ pub(crate) struct MissionControlApp {
     pub(crate) worker: Option<WorkerState>,
     pub(crate) model_catalog_loading: bool,
     pub(crate) next_model_catalog_request_id: u64,
+    model_catalog_cache: Option<crate::model_catalog::CatalogForUi>,
+    pending_model_catalog_consumer: Option<PendingModelCatalogConsumer>,
     pub(crate) git_refresh: GitRefreshCoordinator,
     pub(crate) steering: crate::agent::steering::AgentSteering,
     pub(crate) disabled_tools: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
@@ -193,6 +200,8 @@ impl MissionControlApp {
             worker: None,
             model_catalog_loading: false,
             next_model_catalog_request_id: 0,
+            model_catalog_cache: None,
+            pending_model_catalog_consumer: None,
             git_refresh: GitRefreshCoordinator::default(),
             steering: crate::agent::steering::AgentSteering::new(),
             disabled_tools: std::sync::Arc::new(std::sync::Mutex::new(
@@ -541,6 +550,9 @@ impl MissionControlApp {
                 DrainOutcome::default()
             };
             let drain_result = &drain_outcome.result;
+            if self.handle_model_catalog_drain(&mut state, drain_result) {
+                redraw_intent.request_immediate();
+            }
             if self.handle_startup_drain(&mut state, drain_result, &mut autocomplete_candidates) {
                 redraw_intent.request_immediate();
             }
@@ -654,6 +666,9 @@ impl MissionControlApp {
                                             as u64,
                                     );
                                     state.perf.set_backlog_after_drain(receiver.len());
+                                }
+                                if self.handle_model_catalog_drain(&mut state, &drain_outcome.result) {
+                                    redraw_intent.request_immediate();
                                 }
                                 if self.handle_startup_drain(
                                     &mut state,
@@ -1540,5 +1555,178 @@ mod tests {
         assert!(autocomplete_candidates.iter().any(|candidate| {
             candidate.kind == state::AutocompleteKind::SkillTag && candidate.name == "demo"
         }));
+    }
+
+    fn catalog(
+        entries: Vec<crate::model_catalog::ModelCatalogEntry>,
+    ) -> crate::model_catalog::CatalogForUi {
+        crate::model_catalog::CatalogForUi {
+            entries,
+            stale: false,
+            notice: None,
+        }
+    }
+
+    #[test]
+    fn open_models_modal_with_cached_catalog_shows_rows_immediately() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.model_catalog_cache = Some(catalog(vec![
+            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a"),
+        ]));
+        let mut ui_state = state::MissionControlState::default();
+
+        app.open_models_modal(&mut ui_state, test_area());
+
+        let modal = ui_state.modals.models_modal.as_ref().unwrap();
+        assert!(!modal.loading);
+        assert_eq!(modal.rows[0].id, "openai-codex/gpt-a");
+        assert_eq!(ui_state.status, "showing models: global settings");
+    }
+
+    #[test]
+    fn open_models_modal_without_catalog_shows_loading() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+
+        app.open_models_modal(&mut ui_state, test_area());
+
+        let modal = ui_state.modals.models_modal.as_ref().unwrap();
+        assert!(modal.loading);
+        assert!(modal.rows.is_empty());
+        assert!(app.model_catalog_loading);
+        assert!(matches!(
+            app.pending_model_catalog_consumer,
+            Some(PendingModelCatalogConsumer::ModelsModal)
+        ));
+        assert_eq!(ui_state.status, "loading models");
+    }
+
+    #[test]
+    fn toggle_models_scope_rebuilds_rows_for_new_scope() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.model_catalog_cache = Some(catalog(vec![
+            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a"),
+            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-b"),
+        ]));
+        std::fs::create_dir_all(temp.path().join("project")).unwrap();
+        crate::config::set_model_disabled_for_scope(
+            &app.config.paths,
+            crate::config::SettingsScope::Project,
+            "openai-codex/gpt-b",
+            true,
+        )
+        .unwrap();
+        let mut ui_state = state::MissionControlState::default();
+        app.open_models_modal(&mut ui_state, test_area());
+
+        app.toggle_models_settings_scope(&mut ui_state, test_area());
+
+        let modal = ui_state.modals.models_modal.as_ref().unwrap();
+        assert_eq!(modal.settings_scope, crate::config::SettingsScope::Project);
+        assert!(
+            modal
+                .rows
+                .iter()
+                .find(|row| row.id == "openai-codex/gpt-a")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !modal
+                .rows
+                .iter()
+                .find(|row| row.id == "openai-codex/gpt-b")
+                .unwrap()
+                .enabled
+        );
+    }
+
+    #[test]
+    fn persist_model_enable_disable_writes_selected_scope_settings() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        std::fs::create_dir_all(temp.path().join("project")).unwrap();
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.open_models_modal_scoped(
+            vec![state::ModelToggleRow {
+                id: "openai-codex/gpt-a".to_string(),
+                provider: "openai-codex".to_string(),
+                display_name: "gpt-a".to_string(),
+                enabled: false,
+            }],
+            5,
+            crate::config::SettingsScope::Project,
+            "Project".to_string(),
+            false,
+        );
+
+        app.set_model_enabled("openai-codex/gpt-a", false, &mut ui_state);
+
+        let global = crate::config::read_settings_for_scope(
+            &app.config.paths,
+            crate::config::SettingsScope::Global,
+        )
+        .unwrap_or_default();
+        let project = crate::config::read_settings_for_scope(
+            &app.config.paths,
+            crate::config::SettingsScope::Project,
+        )
+        .unwrap_or_default();
+        assert!(global.models.disabled.is_empty());
+        assert_eq!(project.models.disabled, vec!["openai-codex/gpt-a"]);
+        assert!(ui_state.status.contains("project settings"));
+    }
+
+    #[test]
+    fn catalog_event_populates_open_models_modal_and_closed_modal_is_ignored() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.open_models_modal_scoped(
+            Vec::new(),
+            5,
+            crate::config::SettingsScope::Global,
+            "Global".to_string(),
+            true,
+        );
+        app.pending_model_catalog_consumer = Some(PendingModelCatalogConsumer::ModelsModal);
+        let mut drain = DrainResult::default();
+        drain.model_catalog_loaded.push((
+            1,
+            Ok(catalog(vec![
+                crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a"),
+            ])),
+            5,
+        ));
+
+        assert!(app.handle_model_catalog_drain(&mut ui_state, &drain));
+        let modal = ui_state.modals.models_modal.as_ref().unwrap();
+        assert!(!modal.loading);
+        assert_eq!(modal.rows[0].id, "openai-codex/gpt-a");
+
+        ui_state.close_models_modal();
+        app.pending_model_catalog_consumer = Some(PendingModelCatalogConsumer::ModelsModal);
+        let mut drain = DrainResult::default();
+        drain.model_catalog_loaded.push((
+            2,
+            Ok(catalog(vec![
+                crate::model_catalog::ModelCatalogEntry::new_codex("gpt-b"),
+            ])),
+            5,
+        ));
+        assert!(app.handle_model_catalog_drain(&mut ui_state, &drain));
+        assert!(!ui_state.models_modal_visible());
+        assert_eq!(
+            app.model_catalog_cache.as_ref().unwrap().entries[0].id,
+            "openai-codex/gpt-b"
+        );
     }
 }

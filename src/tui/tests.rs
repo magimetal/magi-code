@@ -599,9 +599,9 @@ fn model_catalog_event_opens_picker_with_captured_viewport_rows() {
 
     assert!(result.changed);
     assert_eq!(ui_state.pending_model_catalog_request_id, None);
-    let picker = ui_state.modals.model_picker.as_ref().unwrap();
-    assert_eq!(picker.selected, 5);
-    assert_eq!(picker.scroll, 4);
+    assert_eq!(result.model_catalog_loaded.len(), 1);
+    assert_eq!(result.model_catalog_loaded[0].2, 2);
+    assert!(ui_state.modals.model_picker.is_none());
 }
 
 #[test]
@@ -629,17 +629,8 @@ fn model_catalog_stale_cache_sets_stale_status() {
 
     assert!(result.changed);
     assert_eq!(ui_state.pending_model_catalog_request_id, None);
-    assert_eq!(ui_state.status, "model catalog loaded from stale cache");
-    assert_eq!(
-        ui_state
-            .modals
-            .model_picker
-            .as_ref()
-            .unwrap()
-            .notice
-            .as_deref(),
-        Some("using stale openai-codex model catalog")
-    );
+    assert_eq!(result.model_catalog_loaded.len(), 1);
+    assert!(matches!(result.model_catalog_loaded[0].1, Ok(ref catalog) if catalog.stale));
 }
 
 #[test]
@@ -653,6 +644,7 @@ fn stale_model_catalog_event_does_not_mutate_picker() {
         vec![crate::model_catalog::ModelCatalogEntry::new_codex(
             "gpt-current",
         )],
+        std::collections::BTreeSet::new(),
         Some("current notice".to_string()),
         4,
     );
@@ -2847,6 +2839,78 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
         Some(crate::providers::OPENAI_CODEX_PROVIDER)
     );
     assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-next"));
+}
+
+#[test]
+fn tui_direct_setmodel_rejects_disabled_model_without_changing_selection() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    crate::model_catalog::write_catalog_cache(
+        &app.config.paths,
+        crate::providers::OPENAI_CODEX_PROVIDER,
+        &[crate::model_catalog::ModelCatalogEntry::new_codex(
+            "gpt-next",
+        )],
+    )
+    .unwrap();
+    crate::config::set_model_disabled_for_scope(
+        &app.config.paths,
+        crate::config::SettingsScope::Global,
+        "openai-codex/gpt-next",
+        true,
+    )
+    .unwrap();
+    let mut ui_state = state::MissionControlState {
+        provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        model: "gpt-old".to_string(),
+        ..Default::default()
+    };
+
+    app.submit(
+        "/setmodel openai-codex/gpt-next".to_string(),
+        &mut ui_state,
+        &receiver,
+        test_area(),
+    );
+
+    assert_eq!(
+        ui_state.status,
+        "cannot select disabled model: openai-codex/gpt-next"
+    );
+    assert_eq!(ui_state.model, "gpt-old");
+    assert_ne!(app.state.model, "gpt-next");
+}
+
+#[test]
+fn model_picker_excludes_disabled_models() {
+    let mut ui_state = state::MissionControlState {
+        provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        model: "gpt-old".to_string(),
+        ..Default::default()
+    };
+
+    ui_state.open_model_picker(
+        vec![
+            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-disabled"),
+            crate::model_catalog::ModelCatalogEntry::new_codex("gpt-enabled"),
+        ],
+        std::collections::BTreeSet::from(["openai-codex/gpt-disabled".to_string()]),
+        None,
+        5,
+    );
+
+    let picker = ui_state.modals.model_picker.as_ref().unwrap();
+    let ids = picker
+        .entries
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["openai-codex/gpt-enabled"]);
+    assert_eq!(
+        ui_state.selected_model_picker_id().as_deref(),
+        Some("openai-codex/gpt-enabled")
+    );
 }
 
 #[test]

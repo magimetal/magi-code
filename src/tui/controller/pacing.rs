@@ -90,6 +90,7 @@ impl DrainResult {
         self.changed |= other.changed;
         self.run_finished |= other.run_finished;
         self.model_catalog_finished |= other.model_catalog_finished;
+        self.model_catalog_loaded.extend(other.model_catalog_loaded);
         self.git_refresh = strongest_git_refresh(self.git_refresh, other.git_refresh);
         self.git_refresh_finished.extend(other.git_refresh_finished);
         self.startup_loaded.extend(other.startup_loaded);
