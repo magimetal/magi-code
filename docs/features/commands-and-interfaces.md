@@ -45,8 +45,8 @@ Interactive slash commands:
 | `/compact [custom instructions]` | Run manual session compaction for the active persisted session. Older turns stay in JSONL history; future provider requests use the generated summary boundary plus later turns. Fails locally with no checkpoint when sessions are disabled, no active session exists, provider/auth/config fails, or the compaction request exceeds context budget. Mission Control rejects it while another provider run is active. |
 | `/new` | Create and switch to a new session. |
 | `/prune-sessions [days]` | Delete old local top-level session JSONL files. With no argument it prunes sessions older than 30 days; with one positive integer such as `/prune-sessions 7` it uses that many days. Invalid, zero, signed, fractional, or multiple arguments are a no-op usage error. The active session is never deleted, Mission Control rejects pruning while a prompt/tool run is active, and failures are reported by count/session id. |
-| `/model <provider>/<model-name>` | Validate against discovered or cached provider catalog, switch active provider/model, and persist settings. |
-| `/model` | Print provider-qualified usage in classic shell; open the TUI model picker in Mission Control. |
+| `/setmodel <provider>/<model-name>` | Validate against discovered or cached provider catalog, switch active provider/model, and persist settings. |
+| `/setmodel` | Print provider-qualified usage in classic shell; open the TUI model picker in Mission Control. [Alt-M] opens the same picker from the prompt border when no prompt is running. |
 | `/sessions` | Open a two-column Mission Control session switcher with selected-session preview; classic shell reports that it is TUI-only. |
 | `/skills` | Open Mission Control skill enable/disable modal; `[Tab]` switches Global/Project settings scope; classic shell reports that it is TUI-only. |
 | `/tools` | Open Mission Control tool enable/disable modal; `[Tab]` switches Global/Project settings scope; classic shell reports that it is TUI-only. |

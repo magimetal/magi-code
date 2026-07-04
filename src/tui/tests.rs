@@ -1298,7 +1298,7 @@ fn slash_command_recognizers_use_command_token_after_trim() {
     assert!(is_new_session_command("/new please"));
     assert!(is_new_session_command("/new\ntext"));
     assert!(!is_new_session_command("/new-session"));
-    assert!(!is_new_session_command("/model"));
+    assert!(!is_new_session_command("/setmodel"));
     assert!(is_quit_command(" /quit "));
     assert!(is_quit_command(" /quit now "));
 }
@@ -1339,7 +1339,7 @@ fn unsupported_slash_command_recognizer_treats_all_builtins_as_supported() {
 #[test]
 fn unsupported_slash_command_recognizer_keeps_new_model_skills_system_prompt_and_quit_tokens() {
     assert_eq!(unsupported_slash_command("/compact keep file paths"), None);
-    assert_eq!(unsupported_slash_command("/model gpt-next"), None);
+    assert_eq!(unsupported_slash_command("/setmodel gpt-next"), None);
     assert_eq!(unsupported_slash_command("/skills"), None);
     assert_eq!(unsupported_slash_command("/subagents"), None);
     assert_eq!(unsupported_slash_command("/system-prompt"), None);
@@ -1423,7 +1423,7 @@ fn submit_idle_only_commands_reject_while_provider_run_active() {
         ("/compact", "cannot compact while a prompt is running"),
         ("/login", "cannot start login while a prompt is running"),
         ("/logout", "cannot logout while a prompt is running"),
-        ("/model", "cannot change model while a prompt is running"),
+        ("/setmodel", "cannot change model while a prompt is running"),
         (
             "/mcp",
             "cannot manage MCP servers while a prompt is running",
@@ -2393,7 +2393,7 @@ fn submit_invalid_model_command_reports_error_and_creates_no_worker() {
     let mut ui_state = state::MissionControlState::default();
 
     app.submit(
-        "/model gpt-next".to_string(),
+        "/setmodel gpt-next".to_string(),
         &mut ui_state,
         &receiver,
         test_area(),
@@ -2434,7 +2434,12 @@ fn submit_model_picker_rejects_fresh_codex_cache_when_active_provider_is_openai(
         ..Default::default()
     };
 
-    app.submit("/model".to_string(), &mut ui_state, &receiver, test_area());
+    app.submit(
+        "/setmodel".to_string(),
+        &mut ui_state,
+        &receiver,
+        test_area(),
+    );
 
     assert!(ui_state.status.contains("loading model catalogs"));
     assert!(ui_state.modals.model_picker.is_none());

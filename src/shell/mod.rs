@@ -576,7 +576,7 @@ mod tests {
             }
         );
         assert_eq!(
-            handle_line("/model openai-codex/gpt-next", &commands),
+            handle_line("/setmodel openai-codex/gpt-next", &commands),
             ShellAction::BuiltIn {
                 command: BuiltInCommand::Model,
                 arg: Some("openai-codex/gpt-next".to_string())
@@ -615,7 +615,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
         let output = handle_builtin(BuiltInCommand::Model, None, &mut state).unwrap();
-        assert!(output.contains("usage: /model <provider>/<model-name>"));
+        assert!(output.contains("usage: /setmodel <provider>/<model-name>"));
     }
 
     #[test]
@@ -1203,7 +1203,7 @@ mod tests {
         };
         let mut state = test_state(&temp).with_config(config);
         let commands = CommandRegistry::mvp();
-        let input = b"/model gpt-next\n/skill:review\n/quit\n";
+        let input = b"/setmodel gpt-next\n/skill:review\n/quit\n";
         let mut reader = &input[..];
         let mut output = Vec::new();
         let mut prompts = Vec::new();

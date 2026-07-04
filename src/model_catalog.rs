@@ -220,7 +220,7 @@ pub fn validate_openai_codex_active(auth_state: &AuthState) -> Result<(), String
     let provider = auth_state.provider();
     if provider != providers::OPENAI_CODEX_PROVIDER {
         return Err(format!(
-            "/model requires active provider '{}'; current provider is '{provider}'",
+            "/setmodel requires active provider '{}'; current provider is '{provider}'",
             providers::OPENAI_CODEX_PROVIDER
         ));
     }
@@ -573,7 +573,7 @@ fn load_openai_codex_catalog_with_models_dev(
                 });
             }
             Err(format!(
-                "openai-codex model discovery unavailable: {error}; run /login openai-codex and retry /model when network access is available"
+                "openai-codex model discovery unavailable: {error}; run /login openai-codex and retry /setmodel when network access is available"
             ))
         }
     }
@@ -659,7 +659,7 @@ pub fn load_anthropic_catalog(
                 });
             }
             Err(format!(
-                "anthropic model discovery unavailable: {error}; set ANTHROPIC_API_KEY and retry /model when network access is available"
+                "anthropic model discovery unavailable: {error}; set ANTHROPIC_API_KEY and retry /setmodel when network access is available"
             ))
         }
     }
@@ -972,7 +972,7 @@ pub fn switch_model(
 }
 
 pub fn model_usage() -> &'static str {
-    "usage: /model <provider>/<model-name> (examples: /model openai-codex/<model-name>, /model anthropic/<model-name>, /model claude-code/sonnet, /model custom-local/<model-name>)"
+    "usage: /setmodel <provider>/<model-name> (examples: /setmodel openai-codex/<model-name>, /setmodel anthropic/<model-name>, /setmodel claude-code/sonnet, /setmodel custom-local/<model-name>)"
 }
 
 pub fn catalog_cache_path(paths: &McPaths, provider: &str) -> Option<PathBuf> {

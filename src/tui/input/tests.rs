@@ -2397,6 +2397,17 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
 }
 
 #[test]
+fn alt_m_opens_set_model_picker() {
+    assert_eq!(
+        action_for_key(
+            modified_key(KeyCode::Char('m'), KeyModifiers::ALT),
+            KeyContext::Prompt
+        ),
+        Some(TuiAction::OpenSetModel)
+    );
+}
+
+#[test]
 fn alt_t_on_unsupported_model_reports_bounded_diagnostic() {
     let mut state = MissionControlState {
         provider: "local-ai".to_string(),
