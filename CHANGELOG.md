@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added token/context count summary to the `/system-prompt` Mission Control modal, showing estimated token count, max context window, and percentage using existing token projection and context budget facilities.
+
 ## [0.49.0] - 2026-07-04
 
 ### Added
