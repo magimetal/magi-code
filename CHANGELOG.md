@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Renamed slash command `/model` to `/setmodel` across command registry, error messages, help text, autocomplete suggestions, and feature documentation. The old `/model` token is now an unknown command.
+
+### Added
+
+- Added `[Alt-M]` Mission Control hotkey that opens the model picker when no prompt is running. The hotkey shares the same idle guard as `/setmodel` and reports a status message instead of opening the picker during an active run.
+- Added `[Alt-M]` hotkey hint on the prompt border metadata line, shown before the active provider/model and hidden while a prompt is running.
+
 ## [0.49.0] - 2026-07-04
 
 ### Added

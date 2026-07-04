@@ -559,6 +559,54 @@ mod tests {
     }
 
     #[test]
+    fn reducer_open_set_model_opens_picker_when_idle() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        let mut autocomplete_candidates = Vec::new();
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+
+        let result = app.apply_input_action(
+            input::InputAction::OpenSetModel.into(),
+            &mut ui_state,
+            &mut context,
+        );
+
+        assert!(matches!(result, actions::AppControlFlow::Continue));
+        assert!(app.model_catalog_loading);
+        assert!(ui_state.pending_model_catalog_request_id.is_some());
+        assert_eq!(ui_state.status, "loading model catalogs…");
+    }
+
+    #[test]
+    fn reducer_open_set_model_rejects_while_active_run() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let mut ui_state = state::MissionControlState::default();
+        let mut autocomplete_candidates = Vec::new();
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+
+        let result = app.apply_input_action(
+            input::InputAction::OpenSetModel.into(),
+            &mut ui_state,
+            &mut context,
+        );
+
+        assert!(matches!(result, actions::AppControlFlow::Continue));
+        assert!(!app.model_catalog_loading);
+        assert!(ui_state.pending_model_catalog_request_id.is_none());
+        assert_eq!(
+            ui_state.status,
+            "cannot change model while a prompt is running"
+        );
+    }
+
+    #[test]
     fn reducer_cancel_login_clears_custom_provider_setup() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(1);
