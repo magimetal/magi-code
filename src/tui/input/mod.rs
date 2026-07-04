@@ -184,6 +184,7 @@ pub(crate) enum InputAction {
     ConfirmCustomProviderReplacement,
     CancelCustomProviderReplacement,
     CancelRunningPrompt,
+    OpenSetModel,
     RefreshGitPane(GitRefreshReason),
     Exit,
 }
@@ -685,6 +686,7 @@ fn apply_action(
                 state.help_scroll = 0;
             }
         }
+        TuiAction::OpenSetModel => return InputAction::OpenSetModel,
         TuiAction::FocusTranscriptLayout => state.focus_transcript_layout(),
         TuiAction::FocusActivityLayout => state.focus_activity_layout(),
         TuiAction::MoveSelectionUp if state.right_column_tab() == RightColumnTab::Git => {

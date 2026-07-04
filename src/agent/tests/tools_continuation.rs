@@ -1,6 +1,58 @@
 use super::*;
 
 #[test]
+fn reasoning_only_turn_auto_continues_once() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::ReasoningSummaryComplete("thinking only".to_string()),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "answer directly",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "done");
+    assert_eq!(provider.requests().len(), 2);
+    assert!(provider.requests()[1].messages().iter().any(|message| {
+        message.role == crate::providers::MessageRole::User && message.content == "Continue"
+    }));
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::Diagnostic { message, .. }
+            if message == "Provider returned reasoning with no text or tool calls; auto-continuing once."
+    )));
+
+    let auto_continue = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .find(|event| event.payload["reason"] == "reasoning_only_no_output")
+        .expect("reasoning-only auto-continue event");
+    assert_eq!(auto_continue.event_type, "user_input");
+    assert_eq!(auto_continue.payload["text"], "Continue");
+    assert_eq!(auto_continue.payload["auto_recovery"], true);
+}
+
+#[test]
 fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() {
     // Large count is fixture data for optimization measurement, not a runtime ceiling.
     let temp = tempfile::TempDir::new().unwrap();

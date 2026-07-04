@@ -5,6 +5,48 @@ use crate::providers::CODEX_RESPONSES_URL;
 pub(crate) const CODEX_SESSION_EXPIRED_MESSAGE: &str =
     "Your ChatGPT session expired before this request finished.";
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ProviderStreamTrace {
+    pub(crate) schema_version: u64,
+    pub(crate) provider: String,
+    pub(crate) failure_context: String,
+    pub(crate) message_delta_stop_reason: Option<String>,
+    pub(crate) recent_events: Vec<ProviderStreamTraceEvent>,
+    pub(crate) pending_tool_count: usize,
+    pub(crate) pending_tools_truncated: bool,
+    pub(crate) pending_tools: Vec<ProviderStreamTracePendingTool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ProviderStreamTraceEvent {
+    pub(crate) seq: u64,
+    pub(crate) event_type: String,
+    pub(crate) index: Option<u64>,
+    pub(crate) content_block_type: Option<String>,
+    pub(crate) delta_type: Option<String>,
+    pub(crate) message_delta_stop_reason: Option<String>,
+    pub(crate) usage: Option<ProviderStreamTraceUsage>,
+    pub(crate) partial_json_bytes: Option<usize>,
+    pub(crate) partial_json_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ProviderStreamTraceUsage {
+    pub(crate) input_tokens: Option<u64>,
+    pub(crate) output_tokens: Option<u64>,
+    pub(crate) cache_read_input_tokens: Option<u64>,
+    pub(crate) cache_creation_input_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ProviderStreamTracePendingTool {
+    pub(crate) index: u64,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) argument_bytes: usize,
+    pub(crate) argument_sha256: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProviderErrorKind {
     HttpStatus { status: u16 },
@@ -17,6 +59,7 @@ pub(crate) enum ProviderErrorKind {
 pub(crate) struct ProviderError {
     kind: ProviderErrorKind,
     message: String,
+    stream_trace: Option<ProviderStreamTrace>,
 }
 
 impl ProviderError {
@@ -24,6 +67,7 @@ impl ProviderError {
         Self {
             kind: ProviderErrorKind::HttpStatus { status },
             message: message.into(),
+            stream_trace: None,
         }
     }
 
@@ -31,6 +75,7 @@ impl ProviderError {
         Self {
             kind: ProviderErrorKind::Transport,
             message: message.into(),
+            stream_trace: None,
         }
     }
 
@@ -38,6 +83,7 @@ impl ProviderError {
         Self {
             kind: ProviderErrorKind::StreamTerminal,
             message: message.into(),
+            stream_trace: None,
         }
     }
 
@@ -45,7 +91,17 @@ impl ProviderError {
         Self {
             kind: ProviderErrorKind::StreamFailedIncomplete,
             message: message.into(),
+            stream_trace: None,
         }
+    }
+
+    pub(crate) fn stream_trace(&self) -> Option<&ProviderStreamTrace> {
+        self.stream_trace.as_ref()
+    }
+
+    pub(crate) fn with_stream_trace(mut self, trace: ProviderStreamTrace) -> Self {
+        self.stream_trace = Some(trace);
+        self
     }
 
     pub(crate) fn is_incomplete_semantic_progress_timeout(&self) -> bool {
@@ -109,9 +165,23 @@ pub(crate) fn incomplete_semantic_progress_timeout_error(error: &anyhow::Error) 
         .is_some_and(ProviderError::is_incomplete_semantic_progress_timeout)
 }
 
+pub(crate) fn provider_stream_trace_from_error(
+    error: &anyhow::Error,
+) -> Option<ProviderStreamTrace> {
+    error.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<ProviderError>()
+            .and_then(ProviderError::stream_trace)
+            .cloned()
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CODEX_SESSION_EXPIRED_MESSAGE, ProviderError};
+    use super::{
+        CODEX_SESSION_EXPIRED_MESSAGE, ProviderError, ProviderStreamTrace,
+        ProviderStreamTracePendingTool, provider_stream_trace_from_error,
+    };
 
     #[test]
     fn incomplete_semantic_progress_timeout_recovery_is_narrow() {
@@ -153,5 +223,33 @@ mod tests {
             )
             .is_codex_session_expired_401()
         );
+    }
+
+    #[test]
+    fn provider_error_stream_trace_is_carried_without_display_leak() {
+        let trace = ProviderStreamTrace {
+            schema_version: 1,
+            provider: "anthropic".to_string(),
+            failure_context: "message_stop".to_string(),
+            message_delta_stop_reason: Some("tool_use".to_string()),
+            recent_events: Vec::new(),
+            pending_tool_count: 1,
+            pending_tools_truncated: false,
+            pending_tools: vec![ProviderStreamTracePendingTool {
+                index: 1,
+                id: "toolu_1".to_string(),
+                name: "read".to_string(),
+                argument_bytes: 13,
+                argument_sha256: "a".repeat(64),
+            }],
+        };
+        let error = anyhow::anyhow!(
+            ProviderError::stream_terminal("message only").with_stream_trace(trace.clone())
+        )
+        .context("wrapped");
+
+        assert_eq!(error.to_string(), "wrapped");
+        assert!(!error.to_string().contains("toolu_1"));
+        assert_eq!(provider_stream_trace_from_error(&error), Some(trace));
     }
 }

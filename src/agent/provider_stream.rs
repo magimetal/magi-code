@@ -8,7 +8,10 @@ use crate::{
     output::{ContextUsageSource, OutputEvent, redact_sensitive_text},
     providers::{
         ANTHROPIC_PROVIDER, Provider, ProviderEvent, ProviderRequest, ToolCall, Usage,
-        error::incomplete_semantic_progress_timeout_error,
+        error::{
+            ProviderStreamTrace, incomplete_semantic_progress_timeout_error,
+            provider_stream_trace_from_error,
+        },
     },
     sessions::SessionEventKind,
 };
@@ -43,6 +46,7 @@ pub(super) struct ProviderStreamFailure {
     pub(super) unsafe_tool_call_progress: bool,
     pub(super) reasoning_preview: Option<String>,
     pub(super) partial_tool_call_summary: Option<String>,
+    pub(super) provider_stream_trace: Option<Box<ProviderStreamTrace>>,
     pub(super) cancelled: bool,
 }
 
@@ -68,6 +72,12 @@ impl ProviderStreamFailure {
         Some(payload)
     }
 
+    pub(super) fn provider_stream_trace_payload(&self) -> Option<serde_json::Value> {
+        self.provider_stream_trace
+            .as_deref()
+            .and_then(|trace| serde_json::to_value(trace).ok())
+    }
+
     pub(super) fn eligible_for_auto_continue(&self) -> bool {
         incomplete_semantic_progress_timeout_error(&self.error)
             && self.partial_assistant_text
@@ -80,6 +90,7 @@ impl ProviderStreamFailure {
 impl From<anyhow::Error> for ProviderStreamFailure {
     fn from(error: anyhow::Error) -> Self {
         let cancelled = is_run_canceled(&error);
+        let provider_stream_trace = provider_stream_trace_from_error(&error).map(Box::new);
         Self {
             error,
             partial_assistant_text: false,
@@ -89,6 +100,7 @@ impl From<anyhow::Error> for ProviderStreamFailure {
             unsafe_tool_call_progress: false,
             reasoning_preview: None,
             partial_tool_call_summary: None,
+            provider_stream_trace,
             cancelled,
         }
     }
@@ -292,6 +304,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
         }
         let cancelled = is_run_canceled(&error);
         let unsafe_tool_call_progress = unsafe_tool_call_progress_from_error(&error);
+        let provider_stream_trace = provider_stream_trace_from_error(&error).map(Box::new);
         return Err(ProviderStreamFailure {
             error,
             partial_assistant_text: !collector.output.text.trim().is_empty(),
@@ -303,6 +316,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             partial_tool_call_summary: unsafe_tool_call_progress.then(|| {
                 "partial provider tool-call progress observed; raw arguments omitted".to_string()
             }),
+            provider_stream_trace,
             cancelled,
         });
     }
@@ -322,6 +336,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             unsafe_tool_call_progress,
             reasoning_preview: (!reasoning_preview.trim().is_empty()).then_some(reasoning_preview),
             partial_tool_call_summary: None,
+            provider_stream_trace: None,
             cancelled: true,
         });
     }

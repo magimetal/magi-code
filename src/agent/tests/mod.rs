@@ -333,6 +333,52 @@ struct AutoContinueProvider {
     requests: Mutex<Vec<ProviderRequest>>,
 }
 
+struct AnthropicPendingToolMessageStopTransport {
+    requests: Arc<Mutex<Vec<HttpRequest>>>,
+}
+
+impl AnthropicPendingToolMessageStopTransport {
+    fn new() -> Self {
+        Self {
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn requests_handle(&self) -> Arc<Mutex<Vec<HttpRequest>>> {
+        Arc::clone(&self.requests)
+    }
+}
+
+impl HttpTransport for AnthropicPendingToolMessageStopTransport {
+    fn stream_json(
+        &self,
+        request: HttpRequest,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+    }
+
+    fn stream_json_cancellable(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.requests.lock().unwrap().push(request);
+        cancellation.check()?;
+        on_chunk(
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_trace_full_id\",\"name\":\"read\"}}\n\n",
+        )?;
+        on_chunk(
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"/tmp\"}}\n\n",
+        )?;
+        on_chunk(
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":7}}\n\n",
+        )?;
+        on_chunk("data: {\"type\":\"message_stop\"}\n\n")
+    }
+}
+
 struct AnthropicHiddenToolProgressTransport {
     requests: Arc<Mutex<Vec<HttpRequest>>>,
 }

@@ -2749,10 +2749,12 @@ fn open_synthetic_skills_modal(state: &mut MissionControlState) {
         vec![
             crate::tui::state::SkillToggleRow {
                 name: "synthetic-render-skill".to_string(),
+                source: "test".to_string(),
                 enabled: true,
             },
             crate::tui::state::SkillToggleRow {
                 name: "disabled-render-skill".to_string(),
+                source: "test".to_string(),
                 enabled: false,
             },
         ],

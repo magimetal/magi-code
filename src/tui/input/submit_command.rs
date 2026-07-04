@@ -110,7 +110,7 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::Logout => "/logout",
             BuiltInCommand::Compact => "/compact",
             BuiltInCommand::New => "/new",
-            BuiltInCommand::Model => "/model",
+            BuiltInCommand::Model => "/setmodel",
             BuiltInCommand::Mcp => "/mcp",
             BuiltInCommand::Tools => "/tools",
             BuiltInCommand::Subagents => "/subagents",

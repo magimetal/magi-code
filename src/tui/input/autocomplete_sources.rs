@@ -238,11 +238,11 @@ mod tests {
                 "login",
                 "logout",
                 "mcp",
-                "model",
                 "new",
                 "prune-sessions",
                 "quit",
                 "sessions",
+                "setmodel",
                 "skills",
                 "subagents",
                 "system-prompt",
@@ -251,7 +251,7 @@ mod tests {
                 "git-status"
             ]
         );
-        assert!(names.contains(&"model"));
+        assert!(names.contains(&"setmodel"));
         assert!(names.contains(&"mcp"));
         assert!(names.contains(&"login"));
         assert!(names.contains(&"sessions"));

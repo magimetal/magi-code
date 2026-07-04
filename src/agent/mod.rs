@@ -826,6 +826,15 @@ impl AgentSession {
                     .request_projection_cache
                     .calibrate_anthropic_input_tokens(request_turn_item_count, input_tokens);
             }
+            if stream_result.tool_calls.is_empty()
+                && state.turn_state.assistant_segment().trim().is_empty()
+                && !stream_result.reasoning_summaries.is_empty()
+                && !auto_continue_used
+            {
+                self.auto_continue_after_reasoning_only_turn(&mut state, &mut run)?;
+                auto_continue_used = true;
+                continue;
+            }
             if stream_result.tool_calls.is_empty() {
                 self.complete_assistant_turn_without_tools(&mut state, &mut run, &cancellation)?;
                 cancellation.check()?;
@@ -1112,6 +1121,11 @@ impl AgentSession {
             &state.output.text,
             &mut run.output_sink,
         )?;
+        if let Some(payload) = failure.provider_stream_trace_payload() {
+            state
+                .session_persistence
+                .record_provider_stream_trace(payload, &mut run.output_sink)?;
+        }
         if let Some(payload) = failure.recovery_payload() {
             state
                 .session_persistence
@@ -1137,6 +1151,34 @@ impl AgentSession {
         state: &mut PrintTurnState<'_>,
         run: &mut AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<()> {
+        self.auto_continue_turn(
+            state,
+            run,
+            "incomplete_semantic_progress_timeout",
+            "Provider stream timed out after partial response; auto-continuing once.",
+        )
+    }
+
+    fn auto_continue_after_reasoning_only_turn(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<()> {
+        self.auto_continue_turn(
+            state,
+            run,
+            "reasoning_only_no_output",
+            "Provider returned reasoning with no text or tool calls; auto-continuing once.",
+        )
+    }
+
+    fn auto_continue_turn(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+        reason: &str,
+        diagnostic: &str,
+    ) -> anyhow::Result<()> {
         if let Err(error) = state.assistant_chunk_batch.flush() {
             state
                 .session_persistence
@@ -1148,7 +1190,7 @@ impl AgentSession {
             json!({
                 "text": "Continue",
                 "auto_recovery": true,
-                "reason": "incomplete_semantic_progress_timeout"
+                "reason": reason
             }),
         )?;
         if let Some(sink) = run.output_sink.as_deref_mut() {
@@ -1157,8 +1199,7 @@ impl AgentSession {
             })?;
             sink.output_event(OutputEvent::Diagnostic {
                 level: "info".to_string(),
-                message: "Provider stream timed out after partial response; auto-continuing once."
-                    .to_string(),
+                message: diagnostic.to_string(),
             })?;
         }
         Ok(())

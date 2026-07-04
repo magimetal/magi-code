@@ -414,15 +414,35 @@ impl ToolRuntime {
             );
         }
         let original = fs::read_to_string(&path)?;
+        let missing_edits = args
+            .edits
+            .iter()
+            .enumerate()
+            .filter(|(_, edit)| !edit.old_text.is_empty() && !original.contains(&edit.old_text))
+            .map(|(index, edit)| (index, edit.old_text.as_str()))
+            .collect::<Vec<_>>();
+        if !missing_edits.is_empty() {
+            let details = missing_edits
+                .iter()
+                .map(|(index, old_text)| {
+                    format!(
+                        "edit {index}: \"{}\"",
+                        truncate_old_text_preview(old_text, 80)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            anyhow::bail!(
+                "{} edit(s) old_text not found: {details}",
+                missing_edits.len()
+            );
+        }
         let mut ranges = Vec::new();
         for (index, edit) in args.edits.iter().enumerate() {
             if edit.old_text.is_empty() {
                 anyhow::bail!("edit {index} old_text must not be empty");
             }
             let matches = original.match_indices(&edit.old_text).collect::<Vec<_>>();
-            if matches.is_empty() {
-                anyhow::bail!("edit {index} old_text not found");
-            }
             if !args.allow_multiple_matches && matches.len() > 1 {
                 anyhow::bail!(
                     "edit {index} old_text is ambiguous ({} matches)",
@@ -529,6 +549,10 @@ fn append_notice_with_cap(output: &mut String, notice: &str) {
         end -= 1;
     }
     output.push_str(&notice[..end]);
+}
+
+fn truncate_old_text_preview(text: &str, max_chars: usize) -> String {
+    text.chars().take(max_chars).collect()
 }
 
 fn edit_success_content(edit_count: usize, replacement_count: usize) -> String {

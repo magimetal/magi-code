@@ -186,7 +186,20 @@ impl MissionControlApp {
                             agent,
                             ui_state.selected_primary_agent_profile().as_ref(),
                         );
-                        ui_state.open_system_prompt_modal(agent.system_prompt().to_string());
+                        let prompt = agent.system_prompt();
+                        let provider_id = run_config.provider_id();
+                        let model = run_config.model.as_deref().unwrap_or_else(|| {
+                            crate::providers::default_model_for_provider(provider_id)
+                        });
+                        let count = crate::context::project_text_tokens(provider_id, model, prompt);
+                        let max_tokens = crate::config::load_context_budget(&run_config)
+                            .unwrap_or_default()
+                            .max_tokens;
+                        let percent = count.tokens * 100 / max_tokens.max(1);
+                        ui_state.open_system_prompt_modal(format!(
+                            "~{} tokens / {} max ({}%)\n\n{}",
+                            count.tokens, max_tokens, percent, prompt
+                        ));
                         ui_state.status = "showing current computed system prompt".to_string();
                     }
                     Err(error) => {

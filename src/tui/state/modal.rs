@@ -181,6 +181,7 @@ impl SessionPickerState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkillToggleRow {
     pub(crate) name: String,
+    pub(crate) source: String,
     pub(crate) enabled: bool,
 }
 

@@ -299,6 +299,89 @@ fn provider_stream_auto_continue_anthropic_hidden_tool_progress_blocks_recovery(
 }
 
 #[test]
+fn anthropic_pending_tool_message_stop_records_provider_stream_trace() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let transport = AnthropicPendingToolMessageStopTransport::new();
+    let requests = transport.requests_handle();
+    let provider = AnthropicProvider::new("claude-test", "secret", transport);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "trace pending tool",
+            None,
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap_err();
+    let error = error.to_string();
+
+    assert!(error.contains("incomplete tool_use"), "{error}");
+    assert!(error.contains("unsafe tool-call progress"), "{error}");
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    let events = session.read_events().unwrap();
+    let event_types = events
+        .iter()
+        .map(|event| event.event_type.as_str())
+        .collect::<Vec<_>>();
+    assert!(event_types.contains(&"user_input"));
+    assert!(event_types.contains(&"turn_status"));
+    assert!(event_types.contains(&"provider_stream_trace"));
+    assert!(event_types.contains(&"abort_recovery"));
+    assert!(!event_types.contains(&"tool_call"));
+    assert!(!event_types.contains(&"provider_response_item"));
+    let turn_status_index = event_types
+        .iter()
+        .position(|kind| *kind == "turn_status")
+        .unwrap();
+    let trace_index = event_types
+        .iter()
+        .position(|kind| *kind == "provider_stream_trace")
+        .unwrap();
+    let recovery_index = event_types
+        .iter()
+        .position(|kind| *kind == "abort_recovery")
+        .unwrap();
+    assert!(turn_status_index < trace_index && trace_index < recovery_index);
+    let trace = &events[trace_index].payload;
+    assert_eq!(trace["provider"], "anthropic");
+    assert_eq!(trace["failure_context"], "message_stop");
+    assert_eq!(trace["message_delta_stop_reason"], "tool_use");
+    assert_eq!(
+        trace["recent_events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["event_type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec![
+            "content_block_start",
+            "content_block_delta",
+            "message_delta",
+            "message_stop"
+        ]
+    );
+    let pending = &trace["pending_tools"][0];
+    assert_eq!(pending["index"], 1);
+    assert_eq!(pending["id"], "toolu_trace_full_id");
+    assert_eq!(pending["name"], "read");
+    assert_eq!(pending["argument_bytes"], 13);
+    let hash = pending["argument_sha256"].as_str().unwrap();
+    assert_eq!(hash.len(), 64);
+    assert!(
+        hash.chars()
+            .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+    );
+    let serialized = serde_json::to_string(trace).unwrap();
+    assert!(!serialized.contains("/tmp"));
+    assert!(!serialized.contains(r#"{\"path\":\"/tmp"#));
+}
+
+#[test]
 fn provider_stream_auto_continue_retry_cap_records_one_final_failure() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));

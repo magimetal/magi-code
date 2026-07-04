@@ -512,6 +512,17 @@ mod tests {
     }
 
     #[test]
+    fn empty_rewrite_ignored_not_error() {
+        let (_temp, runtime) = runtime();
+        let result = runtime.dispatch("ast_grep", json!({"pattern": "test", "rewrite": "   "}));
+        assert!(
+            !result.content.contains("rewrite must not be empty"),
+            "empty rewrite should be ignored, not error: {}",
+            result.content
+        );
+    }
+
+    #[test]
     fn dispatch_name_resolves_to_capability() {
         assert_eq!(
             crate::tools::ToolCapability::from_dispatch_name("ast_grep"),

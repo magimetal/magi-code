@@ -496,6 +496,40 @@ mod tests {
     }
 
     #[test]
+    fn provider_stream_trace_session_event_is_redacted_before_write() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new_kind(
+                SessionEventKind::ProviderStreamTrace,
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({
+                    "schema_version": 1,
+                    "provider": "anthropic",
+                    "api_key": "sk-secret123456",
+                    "recent_events": [{"seq": 1, "usage": {"output_tokens": 7}}],
+                    "pending_tools": [{
+                        "index": 1,
+                        "id": "toolu_1",
+                        "name": "read",
+                        "argument_bytes": 13,
+                        "argument_sha256": "a".repeat(64)
+                    }]
+                }),
+            ))
+            .unwrap();
+
+        let payload = session.read_events().unwrap().remove(0).payload;
+        assert_eq!(payload["api_key"], "<redacted>");
+        assert_eq!(payload["schema_version"], 1);
+        assert_eq!(payload["recent_events"][0]["seq"], 1);
+        assert_eq!(payload["recent_events"][0]["usage"]["output_tokens"], 7);
+        assert_eq!(payload["pending_tools"][0]["argument_bytes"], 13);
+    }
+
+    #[test]
     fn session_append_flushes_and_syncs_event_line() {
         #[derive(Default)]
         struct RecordingWriter {

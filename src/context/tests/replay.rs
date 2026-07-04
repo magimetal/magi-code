@@ -569,6 +569,49 @@ fn full_conversation_replay_excludes_local_only_session_events() {
 }
 
 #[test]
+fn provider_stream_trace_is_local_only_and_not_replayed() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"visible"}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "provider_stream_trace",
+        json!({"pending_tools":[{"argument_sha256":"trace_hash_marker_123"}]}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "assistant_output",
+        json!({"text":"done"}),
+    );
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+    let material = conversation_cache_material("p", "m", "sys", &replay.items);
+    let recent =
+        recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
+    let debug = format!("{replay:?}");
+
+    assert!(material.contains("visible"));
+    assert!(material.contains("done"));
+    for provider_context in [material, recent, debug] {
+        assert!(!provider_context.contains("provider_stream_trace"));
+        assert!(!provider_context.contains("trace_hash_marker_123"));
+    }
+    assert!(
+        !replay
+            .legacy_lossy_events
+            .contains(&"provider_stream_trace".to_string())
+    );
+}
+
+#[test]
 fn hook_context_injection_audit_is_local_only_but_provider_context_replays() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
