@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added skill source directory display in the `/skills` Mission Control modal, showing the parent directory of each discovered skill next to its name.
 ### Fixed
 
 - Fixed autocomplete popup name column overlapping description text for long slash commands (`/system-prompt`, `/prune-sessions`). Name column now dynamically sizes to the widest visible candidate with a fixed gap so descriptions never butt against long command names.

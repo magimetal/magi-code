@@ -44,10 +44,15 @@ impl MissionControlApp {
         Ok(self
             .discovered_skills
             .skills
-            .keys()
-            .map(|name| state::SkillToggleRow {
-                name: name.clone(),
-                enabled: !disabled.contains(name),
+            .values()
+            .map(|skill| state::SkillToggleRow {
+                name: skill.name.clone(),
+                source: skill
+                    .path
+                    .parent()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+                enabled: !disabled.contains(&skill.name),
             })
             .collect())
     }
