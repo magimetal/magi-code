@@ -14,6 +14,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph, Wrap},
 };
+use unicode_width::UnicodeWidthStr;
 
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&state.input).is_some();
@@ -290,6 +291,21 @@ pub(super) fn draw_autocomplete(
         .selected
         .min(autocomplete.candidates.len().saturating_sub(1));
     let start = selected.saturating_add(1).saturating_sub(visible_count);
+
+    // ponytail: name column is sized to the widest visible candidate so long slash
+    // commands (e.g. /prune-sessions) never overflow into the description. Gap of 2
+    // keeps a visual separator even when a name hits the column edge.
+    const AUTOCOMPLETE_NAME_GAP: usize = 2;
+    let name_width = autocomplete
+        .candidates
+        .iter()
+        .skip(start)
+        .take(visible_count)
+        .map(|candidate| UnicodeWidthStr::width(candidate.display().as_str()))
+        .max()
+        .unwrap_or(0);
+    let name_field = name_width + AUTOCOMPLETE_NAME_GAP;
+
     let lines: Vec<Line<'_>> = autocomplete
         .candidates
         .iter()
@@ -319,7 +335,10 @@ pub(super) fn draw_autocomplete(
                     .bg(MATRIX_GREEN.panel_alt)
             };
             Line::from(vec![
-                Span::styled(format!("{:<13}", candidate.display()), name_style),
+                Span::styled(
+                    format!("{:<width$}", candidate.display(), width = name_field),
+                    name_style,
+                ),
                 Span::styled(candidate.description.clone(), description_style),
                 Span::styled(" ", base),
             ])
