@@ -19,6 +19,7 @@ pub(crate) enum SessionEventKind {
     HookContextInjection,
     TurnStatus,
     AbortRecovery,
+    ProviderStreamTrace,
     ContextCache,
     SessionTitle,
     Compaction,
@@ -42,6 +43,7 @@ impl SessionEventKind {
             Self::HookContextInjection => "hook_context_injection",
             Self::TurnStatus => "turn_status",
             Self::AbortRecovery => "abort_recovery",
+            Self::ProviderStreamTrace => "provider_stream_trace",
             Self::ContextCache => "context_cache",
             Self::SessionTitle => "session_title",
             Self::Compaction => "compaction",
@@ -65,6 +67,7 @@ impl SessionEventKind {
             "hook_context_injection" => Some(Self::HookContextInjection),
             "turn_status" => Some(Self::TurnStatus),
             "abort_recovery" => Some(Self::AbortRecovery),
+            "provider_stream_trace" => Some(Self::ProviderStreamTrace),
             "context_cache" => Some(Self::ContextCache),
             "session_title" => Some(Self::SessionTitle),
             "compaction" => Some(Self::Compaction),
@@ -82,6 +85,7 @@ impl SessionEventKind {
                 | Self::HookContextInjection
                 | Self::TurnStatus
                 | Self::AbortRecovery
+                | Self::ProviderStreamTrace
                 | Self::ContextCache
                 | Self::SessionTitle
                 | Self::Diagnostic
@@ -218,6 +222,15 @@ mod tests {
             Some(SessionEventKind::AbortRecovery)
         );
         assert!(SessionEventKind::AbortRecovery.is_local_only());
+        assert_eq!(
+            SessionEventKind::ProviderStreamTrace.as_str(),
+            "provider_stream_trace"
+        );
+        assert_eq!(
+            SessionEventKind::parse("provider_stream_trace"),
+            Some(SessionEventKind::ProviderStreamTrace)
+        );
+        assert!(SessionEventKind::ProviderStreamTrace.is_local_only());
         assert!(!SessionEventKind::ProviderContextItem.is_local_only());
         assert!(!SessionEventKind::ReasoningSummary.is_local_only());
         assert!(!SessionEventKind::ToolResult.is_local_only());
@@ -231,6 +244,19 @@ mod tests {
             .kind(),
             None
         );
+    }
+
+    #[test]
+    fn provider_stream_trace_event_kind_is_local_only() {
+        assert_eq!(
+            SessionEventKind::ProviderStreamTrace.as_str(),
+            "provider_stream_trace"
+        );
+        assert_eq!(
+            SessionEventKind::parse("provider_stream_trace"),
+            Some(SessionEventKind::ProviderStreamTrace)
+        );
+        assert!(SessionEventKind::ProviderStreamTrace.is_local_only());
     }
 
     #[test]

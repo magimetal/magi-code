@@ -89,6 +89,14 @@ impl<'a> SessionPersistence<'a> {
         self.try_record(SessionEventKind::AbortRecovery, payload, output_sink)
     }
 
+    pub(super) fn record_provider_stream_trace(
+        &mut self,
+        payload: Value,
+        output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    ) -> anyhow::Result<()> {
+        self.try_record(SessionEventKind::ProviderStreamTrace, payload, output_sink)
+    }
+
     pub(super) fn record_required(
         &self,
         kind: SessionEventKind,
