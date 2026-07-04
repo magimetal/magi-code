@@ -44,6 +44,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.49.0`
+
+`v0.49.0` is a minor release adding session path tagging for scoped Mission Control session lists, Anthropic prompt caching, subagent prompt-cache key reuse, and provider-usage-calibrated Anthropic context budget projection.
+
+Before tagging `v0.49.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.49.0"` and README badges or version references match.
+2. Confirm the `v0.49.0` changelog calls out:
+   - Session path tagging for new JSONL session events and metadata sidecars so Mission Control `/sessions` only lists sessions matching the current repository/worktree scope while hiding legacy sessions without explicit scope tags.
+   - Anthropic automatic prompt caching via top-level `cache_control` on every Anthropic request body, reducing cached input token cost and latency for multi-turn sessions, with configurable 5-minute or 1-hour TTL behavior.
+   - Stable identity-based `prompt_cache_key` derivation for subagent runs so sibling subagents with the same `{provider, model, identity}` reuse OpenAI cache prefixes.
+   - Provider-usage-calibrated token projection for Anthropic context budget decisions using authoritative prior-response `Usage.input` instead of the `chars/4` fallback.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.49.0`.
+5. Commit with subject `release: v0.49.0`.
+6. Create and push the immutable annotated tag `v0.49.0`.
+7. Publish a GitHub Release for `v0.49.0` using the changelog notes.
+
+Do not tag `v0.49.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.48.2`
 
 `v0.48.2` is a patch release hardening the Anthropic stream parser for `message_stop` with pending `tool_use` content blocks and cleaning README tool documentation.

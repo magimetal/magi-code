@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-07-04
+
 ### Added
 
 - Added session path tagging for new JSONL session events and metadata sidecars so Mission Control `/sessions` only lists sessions matching the current repository/worktree scope while hiding legacy sessions without explicit scope tags.
