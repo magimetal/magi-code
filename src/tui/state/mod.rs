@@ -12,7 +12,7 @@ use super::{
 use crate::output::ActivityEvent;
 use crate::output::{
     ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ContextUsageSource, OutputEvent,
-    ProviderContextInjectionDisplay, pending_tool_display_summary,
+    ProviderContextInjectionDisplay, StreamingRedactor, pending_tool_display_summary,
 };
 use crate::rendering::{DisplayLine, plain_projection};
 use crate::tool_display::format_tool_activity_detail_block;
@@ -139,6 +139,8 @@ pub(crate) struct MissionControlState {
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) active_assistant_text: String,
+    // StreamingRedactor holds back a short tail so split credentials are not exposed mid-stream.
+    pub(crate) active_assistant_redactor: StreamingRedactor,
     pub(crate) active_assistant_transcript_index: Option<usize>,
     pub(crate) active_thinking_text: String,
     pub(crate) active_thinking_transcript_index: Option<usize>,
@@ -185,6 +187,7 @@ pub(crate) struct MissionControlState {
     pub(crate) toast: Option<ToastState>,
     pub(crate) pending_model_catalog_request_id: Option<u64>,
     pub(crate) pending_git_refresh_request_id: Option<u64>,
+    pub(crate) pending_startup_request_id: Option<u64>,
 
     // modal and primary-agent display state
     pub(crate) modals: ModalState,

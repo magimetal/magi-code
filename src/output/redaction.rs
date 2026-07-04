@@ -29,7 +29,11 @@ impl StreamingRedactor {
         }
         let char_count = self.pending.chars().count();
         if char_count <= Self::HOLD_BACK_CHARS {
-            return String::new();
+            if pending_may_start_secret(&self.pending) {
+                return String::new();
+            }
+            let emitted = std::mem::take(&mut self.pending);
+            return redact_sensitive_text(&emitted);
         }
         let emit_chars = char_count - Self::HOLD_BACK_CHARS;
         let split = char_split_index(&self.pending, emit_chars);
@@ -94,6 +98,67 @@ fn char_split_index(text: &str, chars: usize) -> usize {
         .nth(chars)
         .map(|(index, _)| index)
         .unwrap_or(text.len())
+}
+
+fn pending_may_start_secret(text: &str) -> bool {
+    let trimmed_end = text.trim_end_matches(char::is_whitespace);
+    if trimmed_end.len() != text.len() && redact_sensitive_text(text) != text {
+        return false;
+    }
+    let token = trimmed_end
+        .rsplit(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | '{' | '['))
+        .next()
+        .unwrap_or(text)
+        .trim_matches(|ch: char| matches!(ch, '"' | '\''));
+    let normalized = token.to_ascii_lowercase().replace('-', "_");
+    if normalized.is_empty() {
+        return false;
+    }
+    if normalized == "bearer" || normalized.starts_with("bearer ") {
+        return true;
+    }
+    if normalized.contains('=') || normalized.contains(':') {
+        return normalized.split(['=', ':']).next().is_some_and(|key| {
+            let key = key.trim_matches(|ch: char| matches!(ch, '"' | '\''));
+            key == "key" || is_credential_like_key(key)
+        });
+    }
+    if matches!(normalized.as_str(), "sk" | "sk_" | "eyj") {
+        return true;
+    }
+    [
+        "api_",
+        "api_k",
+        "api_ke",
+        "api_key",
+        "apikey",
+        "authorization",
+        "bearer",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "access_",
+        "access_token",
+        "refresh_",
+        "refresh_token",
+        "auth_",
+        "auth_token",
+        "id_",
+        "id_token",
+        "client_",
+        "client_secret",
+        "exa_",
+        "exa_api_key",
+        "account_",
+        "account_id",
+        "accountid",
+        "chatgpt_",
+        "chatgpt_account_id",
+        "code",
+    ]
+    .iter()
+    .any(|prefix| prefix.starts_with(normalized.as_str()) || normalized.starts_with(prefix))
 }
 
 pub(crate) fn is_credential_like_key(key: &str) -> bool {
@@ -195,6 +260,49 @@ mod tests {
             !emitted.contains(&secret[..StreamingRedactor::MAX_PENDING_CHARS]),
             "{emitted}"
         );
+    }
+
+    #[test]
+    fn streaming_redactor_holds_split_sk_secret_until_flush() {
+        let mut redactor = StreamingRedactor::default();
+        let mut emitted = String::new();
+        emitted.push_str(&redactor.push("sk-"));
+        assert_eq!(emitted, "");
+        emitted.push_str(&redactor.push("abc123secret"));
+        assert_eq!(emitted, "<redacted>");
+
+        emitted.push_str(&redactor.flush());
+        assert_eq!(emitted, "<redacted>");
+        assert!(!emitted.contains("sk-"));
+        assert!(!emitted.contains("abc123secret"));
+    }
+
+    #[test]
+    fn streaming_redactor_holds_split_eyj_secret_until_flush() {
+        let mut redactor = StreamingRedactor::default();
+        let mut emitted = String::new();
+        emitted.push_str(&redactor.push("eyJ"));
+        assert_eq!(emitted, "");
+        emitted.push_str(&redactor.push("abc123secret"));
+        assert_eq!(emitted, "<redacted>");
+
+        emitted.push_str(&redactor.flush());
+        assert_eq!(emitted, "<redacted>");
+        assert!(!emitted.contains("eyJ"));
+        assert!(!emitted.contains("abc123secret"));
+    }
+
+    #[test]
+    fn streaming_redactor_holds_split_key_assignment_until_flush() {
+        let mut redactor = StreamingRedactor::default();
+        let mut emitted = String::new();
+        emitted.push_str(&redactor.push("key="));
+        emitted.push_str(&redactor.push("abc123secret"));
+        assert_eq!(emitted, "");
+
+        emitted.push_str(&redactor.flush());
+        assert_eq!(emitted, "key=<redacted>");
+        assert!(!emitted.contains("abc123secret"));
     }
 
     #[test]

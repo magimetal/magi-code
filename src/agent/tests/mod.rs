@@ -112,6 +112,7 @@ impl AgentOutputSink for ProbeActivitySink {
 enum SinkFailurePoint {
     ActivityStarted,
     ActivityFinished,
+    AssistantComplete,
     ToolResult,
 }
 
@@ -139,9 +140,18 @@ impl AgentOutputSink for FailingOutputSink {
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
         if matches!(
             (&self.failure_point, &event),
-            (SinkFailurePoint::ToolResult, OutputEvent::ToolResult { .. })
+            (
+                SinkFailurePoint::AssistantComplete,
+                OutputEvent::AssistantComplete { .. }
+            ) | (SinkFailurePoint::ToolResult, OutputEvent::ToolResult { .. })
         ) {
-            anyhow::bail!("sink tool result broke");
+            anyhow::bail!(match self.failure_point {
+                SinkFailurePoint::AssistantComplete => "sink assistant complete broke",
+                SinkFailurePoint::ToolResult => "sink tool result broke",
+                SinkFailurePoint::ActivityStarted | SinkFailurePoint::ActivityFinished => {
+                    "sink output broke"
+                }
+            });
         }
         self.outputs.push(event);
         Ok(())
@@ -161,6 +171,47 @@ impl AgentOutputSink for FailingOutputSink {
             anyhow::bail!("sink activity broke");
         }
         self.activities.push(event);
+        Ok(())
+    }
+
+    fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+struct SessionOrderProbeSink<'a> {
+    session: &'a crate::sessions::Session,
+    events_at_assistant_complete: Vec<String>,
+    outputs: Vec<OutputEvent>,
+}
+
+impl<'a> SessionOrderProbeSink<'a> {
+    fn new(session: &'a crate::sessions::Session) -> Self {
+        Self {
+            session,
+            events_at_assistant_complete: Vec::new(),
+            outputs: Vec::new(),
+        }
+    }
+}
+
+impl AgentOutputSink for SessionOrderProbeSink<'_> {
+    fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        if matches!(event, OutputEvent::AssistantComplete { .. })
+            && self.events_at_assistant_complete.is_empty()
+        {
+            self.events_at_assistant_complete = self
+                .session
+                .read_events()?
+                .into_iter()
+                .map(|event| event.event_type)
+                .collect();
+        }
+        self.outputs.push(event);
         Ok(())
     }
 

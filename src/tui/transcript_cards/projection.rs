@@ -1,6 +1,6 @@
 use super::{
     BASH_MODE_RESPONSE_TITLE, CHILD_PREVIEW_LINES, PREVIEW_LINE_MAX_DISPLAY_WIDTH,
-    STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES, STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES,
+    STREAMING_ASSISTANT_PLAIN_TAIL_BYTES, STREAMING_ASSISTANT_PLAIN_TAIL_LINES,
     STREAMING_ASSISTANT_PREVIEW_MARKER, TOOL_PREVIEW_LINES,
 };
 use crate::{
@@ -242,7 +242,14 @@ fn basic_card(
 fn assistant_card(id: TranscriptCardId, body: &str, streaming: bool) -> TranscriptCard {
     let body = transcript::sanitize_preview(body.trim_end_matches('\n'));
     let rendered_body = streaming_assistant_render_body(&body, streaming);
-    let assistant_lines = render(&rendered_body, RenderInputKind::Markdown);
+    let assistant_lines = render(
+        &rendered_body,
+        if streaming {
+            RenderInputKind::Plain
+        } else {
+            RenderInputKind::Markdown
+        },
+    );
     TranscriptCard {
         id,
         role: TranscriptCardRole::Assistant,
@@ -519,14 +526,14 @@ fn truncate_preview_line(line: &str, max_width: usize) -> String {
 
 fn streaming_assistant_render_body(body: &str, streaming: bool) -> std::borrow::Cow<'_, str> {
     if !streaming
-        || (body.len() <= STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES
-            && !exceeds_line_limit(body, STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES))
+        || (body.len() <= STREAMING_ASSISTANT_PLAIN_TAIL_BYTES
+            && !exceeds_line_limit(body, STREAMING_ASSISTANT_PLAIN_TAIL_LINES))
     {
         return std::borrow::Cow::Borrowed(body);
     }
 
-    let suffix = utf8_suffix(body, STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES);
-    let recent = recent_lines_suffix(suffix, STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES);
+    let suffix = utf8_suffix(body, STREAMING_ASSISTANT_PLAIN_TAIL_BYTES);
+    let recent = recent_lines_suffix(suffix, STREAMING_ASSISTANT_PLAIN_TAIL_LINES);
     std::borrow::Cow::Owned(format!("{STREAMING_ASSISTANT_PREVIEW_MARKER}\n{recent}"))
 }
 

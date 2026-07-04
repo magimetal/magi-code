@@ -171,6 +171,7 @@ impl MissionControlState {
         self.running_prompt = None;
         self.assistant_streaming = false;
         self.active_assistant_text.clear();
+        self.active_assistant_redactor = StreamingRedactor::default();
         self.active_assistant_transcript_index = None;
         self.active_thinking_text.clear();
         self.active_thinking_transcript_index = None;

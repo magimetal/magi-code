@@ -155,8 +155,8 @@ fn render_transcript_tails_overflow_by_default() {
 #[test]
 fn render_transcript_tails_single_long_wrapped_message() {
     let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::AssistantDelta {
-        text: format!("HEAD {} TAIL-WRAPPED", "x".repeat(180)),
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: format!("HEAD {}\nTAIL-WRAPPED", "x".repeat(180)),
     });
 
     let backend = TestBackend::new(50, 12);

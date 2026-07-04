@@ -1,10 +1,52 @@
 use super::super::*;
 use super::{
-    MissionControlApp,
+    MissionControlApp, PendingSessionSwitch,
     actions::{ActionContext, AppControlFlow, TuiAction},
 };
 
 impl MissionControlApp {
+    fn start_session_switch_worker(
+        &mut self,
+        session_id: String,
+        ui_state: &mut state::MissionControlState,
+    ) {
+        if self.pending_session_switch.is_some() {
+            ui_state.status = "session switch already loading".to_string();
+            return;
+        }
+        if self.active_run || self.worker.is_some() {
+            ui_state.status = "cannot switch sessions while a prompt is running".to_string();
+            return;
+        }
+        if self.state.active_session_id() == Some(session_id.as_str()) {
+            ui_state.close_session_picker();
+            ui_state.status = format!("session unchanged: {}", short_session_id(&session_id));
+            return;
+        }
+        self.next_session_switch_request_id = self.next_session_switch_request_id.saturating_add(1);
+        let request_id = self.next_session_switch_request_id;
+        self.pending_session_switch = Some(PendingSessionSwitch {
+            request_id,
+            session_id: session_id.clone(),
+            generation: self.session_generation,
+        });
+        ui_state.status = "loading session…".to_string();
+        let manager = self.state.session_manager.clone();
+        let config = self.state.config.clone();
+        let sender = self.events.clone();
+        thread::spawn(move || {
+            let result = start_session_switch_load(&manager, config.as_ref(), &session_id);
+            let _ = send_tui_event(
+                &sender,
+                TuiEvent::SessionSwitchLoaded {
+                    request_id,
+                    session_id,
+                    result: Box::new(result),
+                },
+            );
+        });
+    }
+
     pub(super) fn apply_input_action(
         &mut self,
         action: TuiAction,
@@ -20,22 +62,7 @@ impl MissionControlApp {
                 self.select_model(&model_id, ui_state);
             }
             input::InputAction::SelectSession(session_id) => {
-                match execute_switch_session_command(
-                    &mut self.state,
-                    ui_state,
-                    &session_id,
-                    context.receiver,
-                    &self.events,
-                ) {
-                    Ok(status) => {
-                        ui_state.status = status;
-                        self.refresh_git_pane(
-                            ui_state,
-                            crate::tui::git::GitRefreshReason::StatusOnly,
-                        );
-                    }
-                    Err(error) => ui_state.status = error.to_string(),
-                }
+                self.start_session_switch_worker(session_id, ui_state);
             }
             input::InputAction::SetSkillEnabled { name, enabled } => {
                 self.set_skill_enabled(&name, enabled, ui_state);
