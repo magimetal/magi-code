@@ -2,7 +2,7 @@ use crate::{
     agent::cancellation::{AgentCancellation, is_run_canceled},
     providers::{
         HttpRequest, HttpTransport, ProviderEvent,
-        error::{ProviderError, retryable_provider_error},
+        error::{ProviderError, provider_stream_trace_from_error, retryable_provider_error},
     },
 };
 use std::{
@@ -287,15 +287,19 @@ fn incomplete_stream_error(
     {
         return error;
     }
+    let stream_trace = provider_stream_trace_from_error(&error);
     let unsafe_suffix = if unsafe_recovery_progress {
         "; unsafe tool-call progress observed"
     } else {
         ""
     };
-    ProviderError::stream_failed_incomplete(format!(
+    let mut wrapped = ProviderError::stream_failed_incomplete(format!(
         "provider stream ended prematurely after partial response; response is incomplete: {error}{unsafe_suffix}"
-    ))
-    .into()
+    ));
+    if let Some(trace) = stream_trace {
+        wrapped = wrapped.with_stream_trace(trace);
+    }
+    wrapped.into()
 }
 
 fn contains_actionable_provider_error(error: &anyhow::Error) -> bool {
@@ -357,7 +361,12 @@ fn provider_retry_backoff(attempt: usize) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::stream::StreamParseOutcome;
+    use crate::providers::{
+        error::{
+            ProviderStreamTrace, ProviderStreamTracePendingTool, provider_stream_trace_from_error,
+        },
+        stream::StreamParseOutcome,
+    };
     use serde_json::Value;
     use std::{
         collections::{BTreeMap, VecDeque},
@@ -616,6 +625,73 @@ mod tests {
 
     fn status_error(status: u16) -> anyhow::Error {
         ProviderError::http_status(status, format!("http {status}")).into()
+    }
+
+    #[derive(Default)]
+    struct TraceErrorParser;
+
+    impl ProviderStreamParser for TraceErrorParser {
+        fn push_chunk_outcome(&mut self, _chunk: &str) -> anyhow::Result<StreamParseOutcome> {
+            Ok(StreamParseOutcome {
+                events: vec![ProviderEvent::TextDelta("partial".to_string())],
+                semantic_progress: true,
+                unsafe_recovery_progress: true,
+            })
+        }
+
+        fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+            Err(ProviderError::stream_terminal("traced terminal")
+                .with_stream_trace(test_trace())
+                .into())
+        }
+    }
+
+    fn test_trace() -> ProviderStreamTrace {
+        ProviderStreamTrace {
+            schema_version: 1,
+            provider: "anthropic".to_string(),
+            failure_context: "message_stop".to_string(),
+            message_delta_stop_reason: Some("tool_use".to_string()),
+            recent_events: Vec::new(),
+            pending_tool_count: 1,
+            pending_tools_truncated: false,
+            pending_tools: vec![ProviderStreamTracePendingTool {
+                index: 1,
+                id: "toolu_1".to_string(),
+                name: "read".to_string(),
+                argument_bytes: 13,
+                argument_sha256: "a".repeat(64),
+            }],
+        }
+    }
+
+    #[test]
+    fn incomplete_stream_error_preserves_provider_stream_trace() {
+        let attempt_error = stream_with_transport_attempt_result_with_parser::<
+            SingleChunkTransport,
+            TraceErrorParser,
+        >(
+            &SingleChunkTransport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            TraceErrorParser,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+
+        assert!(attempt_error.made_semantic_progress);
+        assert!(attempt_error.unsafe_recovery_progress);
+        assert_eq!(
+            provider_stream_trace_from_error(&attempt_error.error),
+            Some(test_trace())
+        );
+        assert!(
+            attempt_error
+                .error
+                .to_string()
+                .contains("unsafe tool-call progress")
+        );
     }
 
     #[test]

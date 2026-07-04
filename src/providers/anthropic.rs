@@ -5,6 +5,10 @@ use crate::{
     providers::{
         ANTHROPIC_PROVIDER, HttpRequest, HttpTransport, MessageRole, ProviderConversationItem,
         ProviderEvent, ProviderRequest, ProviderToolResult, ToolCall, Usage,
+        error::{
+            ProviderError, ProviderStreamTrace, ProviderStreamTraceEvent,
+            ProviderStreamTracePendingTool, ProviderStreamTraceUsage,
+        },
         openai::{
             fetch_model_catalog_response_text_cancellable, package_user_agent,
             response_instructions,
@@ -16,6 +20,7 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     fmt,
@@ -28,6 +33,8 @@ pub(crate) const DEFAULT_MAX_TOKENS: u64 = 4096;
 const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 const ANTHROPIC_STREAM_RECENT_EVENT_LIMIT: usize = 5;
+const ANTHROPIC_STREAM_TRACE_EVENT_LIMIT: usize = 16;
+const ANTHROPIC_STREAM_TRACE_PENDING_TOOL_LIMIT: usize = 16;
 const ANTHROPIC_EXTENDED_CACHE_TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
 
 #[derive(Clone)]
@@ -432,6 +439,9 @@ pub(crate) fn parse_anthropic_model_catalog_response(
 pub(crate) struct AnthropicStreamParser {
     event_buffer: String,
     recent_event_types: VecDeque<String>,
+    trace_sequence: u64,
+    trace_events: VecDeque<ProviderStreamTraceEvent>,
+    message_delta_stop_reason: Option<String>,
     pending_tools: BTreeMap<u64, PendingAnthropicTool>,
     usage: Usage,
     saw_terminal_completion: bool,
@@ -515,6 +525,7 @@ impl AnthropicStreamParser {
             while self.recent_event_types.len() > ANTHROPIC_STREAM_RECENT_EVENT_LIMIT {
                 self.recent_event_types.pop_front();
             }
+            self.record_trace_event(&value, event_type);
         }
         if event_type == "ping" {
             return Ok(Default::default());
@@ -700,10 +711,86 @@ impl AnthropicStreamParser {
             })
             .collect::<Vec<_>>()
             .join("; ");
-        anyhow::bail!(
+        Err(ProviderError::stream_terminal(format!(
             "anthropic provider stream {context} with incomplete tool_use content block index(es): {indexes}; recent events: {recent_events}; pending tools: {pending_tools}"
-        );
+        ))
+        .with_stream_trace(self.provider_stream_trace(context))
+        .into())
     }
+
+    fn record_trace_event(&mut self, value: &Value, event_type: &str) {
+        self.trace_sequence = self.trace_sequence.saturating_add(1);
+        let usage = value
+            .get("usage")
+            .or_else(|| value.pointer("/message/usage"));
+        let message_delta_stop_reason = value
+            .pointer("/delta/stop_reason")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if message_delta_stop_reason.is_some() {
+            self.message_delta_stop_reason = message_delta_stop_reason.clone();
+        }
+        let partial_json = value.pointer("/delta/partial_json").and_then(Value::as_str);
+        self.trace_events.push_back(ProviderStreamTraceEvent {
+            seq: self.trace_sequence,
+            event_type: event_type.to_string(),
+            index: value.get("index").and_then(Value::as_u64),
+            content_block_type: value
+                .pointer("/content_block/type")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            delta_type: value
+                .pointer("/delta/type")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            message_delta_stop_reason,
+            usage: usage.map(|usage| ProviderStreamTraceUsage {
+                input_tokens: usage.get("input_tokens").and_then(Value::as_u64),
+                output_tokens: usage.get("output_tokens").and_then(Value::as_u64),
+                cache_read_input_tokens: usage
+                    .get("cache_read_input_tokens")
+                    .and_then(Value::as_u64),
+                cache_creation_input_tokens: usage
+                    .get("cache_creation_input_tokens")
+                    .and_then(Value::as_u64),
+            }),
+            partial_json_bytes: partial_json.map(str::len),
+            partial_json_sha256: partial_json.map(sha256_hex),
+        });
+        while self.trace_events.len() > ANTHROPIC_STREAM_TRACE_EVENT_LIMIT {
+            self.trace_events.pop_front();
+        }
+    }
+
+    fn provider_stream_trace(&self, context: &str) -> ProviderStreamTrace {
+        let pending_tools = self
+            .pending_tools
+            .iter()
+            .take(ANTHROPIC_STREAM_TRACE_PENDING_TOOL_LIMIT)
+            .map(|(index, tool)| ProviderStreamTracePendingTool {
+                index: *index,
+                id: tool.id.clone(),
+                name: tool.name.clone(),
+                argument_bytes: tool.arguments_text.len(),
+                argument_sha256: sha256_hex(&tool.arguments_text),
+            })
+            .collect();
+        ProviderStreamTrace {
+            schema_version: 1,
+            provider: "anthropic".to_string(),
+            failure_context: context.to_string(),
+            message_delta_stop_reason: self.message_delta_stop_reason.clone(),
+            recent_events: self.trace_events.iter().cloned().collect(),
+            pending_tool_count: self.pending_tools.len(),
+            pending_tools_truncated: self.pending_tools.len()
+                > ANTHROPIC_STREAM_TRACE_PENDING_TOOL_LIMIT,
+            pending_tools,
+        }
+    }
+}
+
+fn sha256_hex(text: &str) -> String {
+    crate::hex::lower_hex(Sha256::digest(text.as_bytes()))
 }
 
 fn event_index(value: &Value, event_context: &str) -> anyhow::Result<u64> {
@@ -740,7 +827,9 @@ fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::{ChatMessage, Provider, ProviderToolResult};
+    use crate::providers::{
+        ChatMessage, Provider, ProviderToolResult, error::provider_stream_trace_from_error,
+    };
     use std::{
         collections::VecDeque,
         sync::{Arc, Mutex},
@@ -835,6 +924,81 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn anthropic_stream_trace_snapshot_on_pending_tool_message_stop() {
+        let mut parser = AnthropicStreamParser::default();
+        parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_trace_full_id\",\"name\":\"read\"}}\n\n").unwrap();
+        parser.push_chunk_outcome("data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"/tmp\"}}\n\n").unwrap();
+        parser.push_chunk_outcome("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":7}}\n\n").unwrap();
+        let error = parser
+            .push_chunk_outcome("data: {\"type\":\"message_stop\"}\n\n")
+            .unwrap_err();
+        let trace = provider_stream_trace_from_error(&error).unwrap();
+
+        assert_eq!(trace.provider, "anthropic");
+        assert_eq!(trace.failure_context, "message_stop");
+        assert_eq!(trace.message_delta_stop_reason.as_deref(), Some("tool_use"));
+        assert_eq!(
+            trace
+                .recent_events
+                .iter()
+                .map(|event| event.event_type.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "content_block_start",
+                "content_block_delta",
+                "message_delta",
+                "message_stop"
+            ]
+        );
+        let pending = trace.pending_tools.first().unwrap();
+        assert_eq!(pending.index, 1);
+        assert_eq!(pending.id, "toolu_trace_full_id");
+        assert_eq!(pending.name, "read");
+        assert_eq!(pending.argument_bytes, 13);
+        assert_eq!(pending.argument_sha256.len(), 64);
+        assert!(
+            pending
+                .argument_sha256
+                .chars()
+                .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+        );
+        let serialized = serde_json::to_string(&trace).unwrap();
+        assert!(!serialized.contains("/tmp"));
+        assert!(!serialized.contains(r#"{\"path\":\"/tmp"#));
+    }
+
+    #[test]
+    fn anthropic_stream_trace_bounds_recent_events_and_omits_raw_partial_json() {
+        let mut parser = AnthropicStreamParser::default();
+        for index in 0..20 {
+            parser
+                .push_chunk_outcome(&format!(
+                    "data: {{\"type\":\"content_block_start\",\"index\":{index},\"content_block\":{{\"type\":\"tool_use\",\"id\":\"toolu_{index}\",\"name\":\"read\"}}}}\n\n"
+                ))
+                .unwrap();
+            parser
+                .push_chunk_outcome(&format!(
+                    "data: {{\"type\":\"content_block_delta\",\"index\":{index},\"delta\":{{\"type\":\"input_json_delta\",\"partial_json\":\"raw-/tmp-marker-{index}\"}}}}\n\n"
+                ))
+                .unwrap();
+        }
+        let error = parser.finish().unwrap_err();
+        let trace = provider_stream_trace_from_error(&error).unwrap();
+        let serialized = serde_json::to_string(&trace).unwrap();
+
+        assert!(trace.recent_events.len() <= ANTHROPIC_STREAM_TRACE_EVENT_LIMIT);
+        assert_eq!(trace.pending_tool_count, 20);
+        assert_eq!(
+            trace.pending_tools.len(),
+            ANTHROPIC_STREAM_TRACE_PENDING_TOOL_LIMIT
+        );
+        assert!(trace.pending_tools_truncated);
+        assert!(!serialized.contains("raw-/tmp-marker"));
+        assert!(!serialized.contains("/tmp"));
+        assert!(serialized.contains("partial_json_sha256"));
     }
 
     #[test]

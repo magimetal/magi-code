@@ -1121,6 +1121,11 @@ impl AgentSession {
             &state.output.text,
             &mut run.output_sink,
         )?;
+        if let Some(payload) = failure.provider_stream_trace_payload() {
+            state
+                .session_persistence
+                .record_provider_stream_trace(payload, &mut run.output_sink)?;
+        }
         if let Some(payload) = failure.recovery_payload() {
             state
                 .session_persistence

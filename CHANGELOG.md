@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added structured provider stream trace capture for incomplete Anthropic `tool_use` failures, including persisted replay-visible diagnostics across provider streams, session events, and context replay.
+
 ### Fixed
 
 - Fixed subagent stalls caused by reasoning-only provider turns (no assistant text, no tool calls) silently ending the agent loop. The agent now detects this state and injects a single auto-continue (reason: `reasoning_only_no_output`), preventing 300s scheduler watchdog kills.
