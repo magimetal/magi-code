@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed subagent stalls caused by reasoning-only provider turns (no assistant text, no tool calls) silently ending the agent loop. The agent now detects this state and injects a single auto-continue (reason: `reasoning_only_no_output`), preventing 300s scheduler watchdog kills.
+- Fixed edit tool batch errors reporting only the first failing edit index. The tool now pre-validates all `oldText` strings and reports every failing edit with its index and a truncated preview, e.g. `2 edit(s) old_text not found: edit 1: "missing1"; edit 2: "missing2"`.
+
 ## [0.49.0] - 2026-07-04
 
 ### Added
