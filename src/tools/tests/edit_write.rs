@@ -194,6 +194,39 @@ fn failed_edit_has_no_display_diff() {
 }
 
 #[test]
+fn edit_reports_all_missing_edits_in_batch() {
+    let (temp, runtime) = runtime();
+    fs::write(temp.path().join("a.txt"), "hello world").unwrap();
+
+    let result = runtime.dispatch(
+        "edit",
+        json!({
+            "path": "a.txt",
+            "edits": [
+                {"oldText": "hello", "newText": "hi"},
+                {"oldText": "missing1", "newText": "x"},
+                {"oldText": "missing2", "newText": "y"}
+            ]
+        }),
+    );
+
+    assert!(!result.success);
+    assert!(
+        result.content.contains("2 edit(s) old_text not found"),
+        "{}",
+        result.content
+    );
+    assert!(result.content.contains("edit 1"), "{}", result.content);
+    assert!(result.content.contains("edit 2"), "{}", result.content);
+    assert!(result.content.contains("missing1"), "{}", result.content);
+    assert!(result.content.contains("missing2"), "{}", result.content);
+    assert_eq!(
+        fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+        "hello world"
+    );
+}
+
+#[test]
 fn write_creates_parents_and_edit_replaces_unique_text() {
     let (temp, runtime) = runtime();
     let written = runtime.dispatch(
