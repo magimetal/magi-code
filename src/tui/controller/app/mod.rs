@@ -675,6 +675,7 @@ mod tests {
         ui_state.open_skills_modal(
             vec![state::SkillToggleRow {
                 name: "demo".to_string(),
+                source: "test".to_string(),
                 enabled: true,
             }],
             5,

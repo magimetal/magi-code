@@ -110,7 +110,7 @@ fn render_prompt_hides_alt_m_hint_while_running() {
 }
 
 #[test]
-fn render_running_status_and_cancel_hint_on_prompt_bottom_left_only() {
+fn render_running_status_and_cancel_hint_on_prompt_top_left_only() {
     let mut state = MissionControlState {
         status: "running prompt…".to_string(),
         provider_ready: true,
@@ -127,8 +127,8 @@ fn render_running_status_and_cancel_hint_on_prompt_bottom_left_only() {
     let status = find_text_in_area(buffer, layout.prompt, "running prompt…").expect("status");
     let cancel = find_text_in_area(buffer, layout.prompt, "[Alt-C]").expect("cancel hint");
 
-    assert_eq!(status.1, layout.prompt.y + layout.prompt.height - 1);
-    assert_eq!(cancel.1, layout.prompt.y + layout.prompt.height - 1);
+    assert_eq!(status.1, layout.prompt.y);
+    assert_eq!(cancel.1, layout.prompt.y);
     assert!(status.0 < layout.prompt.x + layout.prompt.width / 2);
     let transcript = rendered_text_in_area(buffer, layout.transcript);
     assert!(!transcript.contains("run ◐"), "{transcript}");
@@ -137,7 +137,7 @@ fn render_running_status_and_cancel_hint_on_prompt_bottom_left_only() {
 }
 
 #[test]
-fn render_prompt_shows_pending_steering_count_on_bottom_left_border() {
+fn render_prompt_shows_pending_steering_count_on_top_left_border() {
     let state = MissionControlState {
         pending_steering_count: 3,
         provider_ready: true,
@@ -150,7 +150,7 @@ fn render_prompt_shows_pending_steering_count_on_bottom_left_border() {
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
     let queued = find_text_in_area(buffer, layout.prompt, "3 steering queued").expect("queued");
 
-    assert_eq!(queued.1, layout.prompt.y + layout.prompt.height - 1);
+    assert_eq!(queued.1, layout.prompt.y);
     let transcript = rendered_text_in_area(buffer, layout.transcript);
     assert!(!transcript.contains("3 steering queued"), "{transcript}");
 }

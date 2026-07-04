@@ -304,11 +304,10 @@ impl AstGrepArgs {
         {
             anyhow::bail!("language must not be empty when provided");
         }
-        if let Some(rewrite) = &self.rewrite
-            && rewrite.trim().is_empty()
-        {
-            anyhow::bail!("rewrite must not be empty when provided");
-        }
+        self.rewrite = self
+            .rewrite
+            .take()
+            .filter(|rewrite| !rewrite.trim().is_empty());
         Ok(self)
     }
 }

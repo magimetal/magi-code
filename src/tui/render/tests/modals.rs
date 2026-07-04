@@ -102,10 +102,12 @@ fn skills_modal_renders_title_toggles_help_selection_and_empty_state() {
         vec![
             crate::tui::state::SkillToggleRow {
                 name: "enabled-skill".to_string(),
+                source: "test".to_string(),
                 enabled: true,
             },
             crate::tui::state::SkillToggleRow {
                 name: "disabled-skill".to_string(),
+                source: "test".to_string(),
                 enabled: false,
             },
         ],
@@ -125,10 +127,10 @@ fn skills_modal_renders_title_toggles_help_selection_and_empty_state() {
         .map(|cell| cell.symbol())
         .collect::<String>();
     assert!(rendered.contains("Skills"), "{rendered}");
-    assert!(rendered.contains("[x] enabled-skill"), "{rendered}");
-    assert!(rendered.contains("[ ] disabled-skill"), "{rendered}");
+    assert!(rendered.contains("[x] enabled-skill (test)"), "{rendered}");
+    assert!(rendered.contains("[ ] disabled-skill (test)"), "{rendered}");
     assert!(rendered.contains("[Up]/[Down] move"), "{rendered}");
-    assert!(rendered.contains("> [ ] disabled-skill"), "{rendered}");
+    assert!(rendered.contains("> [ ] disabled-skill (test)"), "{rendered}");
 
     state.open_skills_modal(Vec::new(), TEST_PICKER_VISIBLE_ROWS);
     terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -149,6 +151,7 @@ fn skills_modal_small_viewports_do_not_panic_or_overflow() {
         state.open_skills_modal(
             vec![crate::tui::state::SkillToggleRow {
                 name: "tiny-skill".to_string(),
+                source: "test".to_string(),
                 enabled: true,
             }],
             TEST_PICKER_VISIBLE_ROWS,
