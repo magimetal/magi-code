@@ -205,6 +205,28 @@ fn unicode_width_drives_wrapping_and_prompt_vertical_movement() {
 }
 
 #[test]
+fn assistant_stream_state_boundary_invalidates_cached_card() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "visible assistant text ".repeat(8),
+    });
+
+    reset_project_entry_count_for_test();
+    let streaming = cached_render_line_text(&state.cached_transcript_lines(40));
+    let warmed_count = project_entry_count_for_test();
+    assert!(streaming.contains("Assistant …"), "{streaming}");
+
+    state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+        text: String::new(),
+    });
+
+    let finished = cached_render_line_text(&state.cached_transcript_lines(40));
+    assert!(project_entry_count_for_test() > warmed_count);
+    assert!(finished.contains("Assistant"), "{finished}");
+    assert!(!finished.contains("Assistant …"), "{finished}");
+}
+
+#[test]
 fn assistant_complete_reconciles_dropped_deltas_without_duplication() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::AssistantDelta {

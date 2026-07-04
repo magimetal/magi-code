@@ -790,8 +790,7 @@ mod tests {
 
         assert!(rendered.text.contains("Unstaged diff"), "{}", rendered.text);
         assert!(rendered.text.contains("+after"), "{}", rendered.text);
-        assert_eq!(rendered.lines.len(), rendered.line_widths.len());
-        assert!(rendered.line_widths.iter().all(|width| *width > 0));
+        assert!(!rendered.lines.is_empty());
     }
 
     #[test]

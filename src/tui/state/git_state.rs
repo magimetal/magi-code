@@ -3,8 +3,7 @@ use crate::{
     tui::{theme::MATRIX_GREEN, transcript},
 };
 use ratatui::text::{Line, Span};
-use std::cell::Cell;
-use unicode_width::UnicodeWidthStr;
+use std::{cell::RefCell, collections::HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum RightColumnTab {
@@ -44,7 +43,6 @@ pub(crate) enum GitPaneStatus {
 pub(crate) struct RenderedGitDiff {
     pub(crate) text: String,
     pub(crate) lines: Vec<Line<'static>>,
-    pub(crate) line_widths: Vec<usize>,
 }
 
 impl RenderedGitDiff {
@@ -55,19 +53,11 @@ impl RenderedGitDiff {
             RenderInputKind::Plain
         };
         let display_lines = render(&text, kind);
-        let line_widths = display_lines
-            .iter()
-            .map(|line| UnicodeWidthStr::width(line.plain_text().as_str()).max(1))
-            .collect();
         let lines = display_lines
             .into_iter()
             .map(display_line_to_tui_line)
             .collect();
-        Self {
-            text,
-            lines,
-            line_widths,
-        }
+        Self { text, lines }
     }
 }
 
@@ -75,6 +65,13 @@ impl RenderedGitDiff {
 pub(crate) struct GitDiffVisibleWindow {
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) scroll_offset: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GitDiffWrapCache {
+    total_rows: usize,
+    line_rows: Vec<usize>,
+    row_starts: Vec<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -86,8 +83,7 @@ pub(crate) struct GitPaneState {
     pub(crate) diff_text: String,
     pub(crate) diff_display_lines: Vec<Line<'static>>,
     pub(crate) diff_scroll: usize,
-    diff_line_widths: Vec<usize>,
-    diff_visual_row_cache: Cell<Option<(u16, usize)>>,
+    diff_wrap_cache: RefCell<HashMap<u16, GitDiffWrapCache>>,
 }
 
 impl GitPaneState {
@@ -123,8 +119,7 @@ impl GitPaneState {
     pub(crate) fn replace_rendered_diff(&mut self, rendered: RenderedGitDiff) {
         self.diff_text = rendered.text;
         self.diff_display_lines = rendered.lines;
-        self.diff_line_widths = rendered.line_widths;
-        self.diff_visual_row_cache.set(None);
+        self.diff_wrap_cache.borrow_mut().clear();
         self.diff_scroll = 0;
     }
 
@@ -263,58 +258,72 @@ impl GitPaneState {
             };
         }
 
+        self.ensure_diff_wrap_cache(wrap_width);
         let start_row = usize::from(self.diff_render_scroll(visible_rows, wrap_width));
         let end_row = start_row.saturating_add(usize::from(visible_rows));
-        let wrap_width = usize::from(wrap_width.max(1));
-        let mut current_row = 0usize;
-        let mut lines = Vec::new();
-        let mut scroll_offset = 0;
-
-        for (index, line) in self.diff_display_lines.iter().enumerate() {
-            let width = self
-                .diff_line_widths
-                .get(index)
-                .copied()
-                .unwrap_or(1)
-                .max(1);
-            let line_rows = width.saturating_add(wrap_width - 1) / wrap_width;
-            let next_row = current_row.saturating_add(line_rows.max(1));
-            if next_row <= start_row {
-                current_row = next_row;
-                continue;
-            }
-            if current_row >= end_row {
-                break;
-            }
-            if lines.is_empty() && start_row > current_row {
-                scroll_offset = transcript::usize_to_u16_saturating(start_row - current_row);
-            }
-            lines.push(line.clone());
-            current_row = next_row;
+        let cache = self.diff_wrap_cache.borrow();
+        let Some(wrap_cache) = cache.get(&wrap_width) else {
+            return GitDiffVisibleWindow {
+                lines: Vec::new(),
+                scroll_offset: 0,
+            };
+        };
+        let first = wrap_cache
+            .row_starts
+            .partition_point(|start| *start <= start_row)
+            .saturating_sub(1);
+        let mut end = first;
+        while end < wrap_cache.row_starts.len()
+            && wrap_cache.row_starts[end] < end_row
+            && wrap_cache.line_rows[end] > 0
+        {
+            end += 1;
         }
+        let scroll_offset = start_row.saturating_sub(wrap_cache.row_starts[first]);
 
         GitDiffVisibleWindow {
-            lines,
-            scroll_offset,
+            lines: self.diff_display_lines[first..end].to_vec(),
+            scroll_offset: transcript::usize_to_u16_saturating(scroll_offset),
         }
     }
 
     fn diff_visual_rows(&self, wrap_width: u16) -> usize {
         let wrap_width = wrap_width.max(1);
-        if let Some((cached_width, cached_rows)) = self.diff_visual_row_cache.get()
-            && cached_width == wrap_width
-        {
-            return cached_rows;
+        self.ensure_diff_wrap_cache(wrap_width);
+        self.diff_wrap_cache
+            .borrow()
+            .get(&wrap_width)
+            .map(|cache| cache.total_rows)
+            .unwrap_or(1)
+    }
+
+    fn ensure_diff_wrap_cache(&self, wrap_width: u16) {
+        let wrap_width = wrap_width.max(1);
+        if self.diff_wrap_cache.borrow().contains_key(&wrap_width) {
+            return;
         }
-        let wrap_width_usize = usize::from(wrap_width);
-        let rows = self
-            .diff_line_widths
+        let line_rows = self
+            .diff_display_lines
             .iter()
-            .map(|width| width.saturating_add(wrap_width_usize - 1) / wrap_width_usize)
-            .sum::<usize>()
-            .max(1);
-        self.diff_visual_row_cache.set(Some((wrap_width, rows)));
-        rows
+            .map(|line| transcript::ratatui_wrapped_line_rows(vec![line.clone()], wrap_width))
+            .collect::<Vec<_>>();
+        let mut total_rows = 0usize;
+        let row_starts = line_rows
+            .iter()
+            .map(|rows| {
+                let start = total_rows;
+                total_rows = total_rows.saturating_add(*rows);
+                start
+            })
+            .collect::<Vec<_>>();
+        self.diff_wrap_cache.borrow_mut().insert(
+            wrap_width,
+            GitDiffWrapCache {
+                total_rows: total_rows.max(1),
+                line_rows,
+                row_starts,
+            },
+        );
     }
 
     fn clamp_selection(&mut self) {
@@ -453,6 +462,23 @@ mod tests {
     }
 
     #[test]
+    fn git_diff_word_wrap_rows_match_ratatui_paragraph() {
+        let mut state = GitPaneState::default();
+        state.replace_rendered_diff(RenderedGitDiff::from_text(
+            "aaaaaa bbbbbb cccccc".to_string(),
+        ));
+
+        assert_eq!(state.diff_visual_rows(10), 3);
+        assert_eq!(state.diff_scroll_overflow(1, 10), 2);
+        assert!(state.scroll_diff_down_by(2, 1, 10));
+
+        let window = state.diff_visible_window(1, 10);
+
+        assert_eq!(window.lines.len(), 1);
+        assert_eq!(window.scroll_offset, 2);
+    }
+
+    #[test]
     fn git_selection_clamps_after_refresh() {
         let mut state = GitPaneState {
             selected: 4,
@@ -490,16 +516,13 @@ mod tests {
         state.replace_diff_text("short".to_string());
         assert_eq!(state.diff_display_lines.len(), 1);
         assert_eq!(state.diff_render_scroll(1, 80), 0);
-        assert_eq!(state.diff_visual_row_cache.get(), Some((80, 1)));
+        assert!(state.diff_wrap_cache.borrow().contains_key(&80));
 
         state.replace_diff_text("long line wraps".to_string());
         assert_eq!(state.diff_display_lines.len(), 1);
-        assert_eq!(state.diff_visual_row_cache.get(), None);
+        assert!(state.diff_wrap_cache.borrow().is_empty());
         assert!(state.scroll_diff_down_by(10, 1, 4));
-        assert_eq!(
-            state.diff_visual_row_cache.get().map(|(width, _)| width),
-            Some(4)
-        );
+        assert!(state.diff_wrap_cache.borrow().contains_key(&4));
     }
 
     #[test]

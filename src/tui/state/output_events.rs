@@ -37,11 +37,15 @@ impl MissionControlState {
                 );
             }
             OutputEvent::ThinkingSummaryDelta { text } => {
+                let changed_index = self.active_assistant_transcript_index();
                 self.assistant_streaming = false;
+                self.invalidate_transcript_changed_entry_cache(0, changed_index);
                 self.append_thinking_delta(text);
             }
             OutputEvent::ThinkingSummaryComplete { text } => {
+                let changed_index = self.active_assistant_transcript_index();
                 self.assistant_streaming = false;
+                self.invalidate_transcript_changed_entry_cache(0, changed_index);
                 self.reconcile_thinking_summary(text);
             }
             OutputEvent::AssistantDelta { text } => {
@@ -342,12 +346,14 @@ impl MissionControlState {
     }
 
     fn finish_hard_stream_boundary(&mut self) {
+        let changed_index = self.active_assistant_transcript_index();
         let visible_tail = self.finish_assistant_live_redaction();
         self.append_assistant_visible_delta(&visible_tail);
         self.finish_thinking_live_redaction();
         self.active_assistant_transcript_index = None;
         self.active_thinking_transcript_index = None;
         self.assistant_streaming = false;
+        self.invalidate_transcript_changed_entry_cache(0, changed_index);
     }
 
     fn append_assistant_delta(&mut self, text: &str) {
