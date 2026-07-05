@@ -44,6 +44,24 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.49.7`
+
+`v0.49.7` is a patch release adding token/prompt caching support to the Claude Code provider. The `anthropic_cache_ttl` setting now flows into `ClaudeCodeProvider`, emitting `cache_control` breakpoints (`ephemeral` for 5m, `ephemeral` with `ttl: "1h"` for 1h TTL) and the `extended-cache-ttl-2025-04-11` beta header for 1h TTL. Cache remains opt-in: absent TTL produces no `cache_control`.
+
+Before tagging `v0.49.7`:
+
+1. Confirm `Cargo.toml` has `version = "0.49.7"` and README badges or version references match.
+2. Confirm the `v0.49.7` changelog calls out:
+   - Added token/prompt caching support to the Claude Code provider via `anthropic_cache_ttl`, emitting `cache_control` breakpoints and the `extended-cache-ttl-2025-04-11` beta header for 1h TTL.
+   - Cache remains opt-in: absent TTL produces no `cache_control`.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.49.7`.
+5. Commit with subject `release: v0.49.7`.
+6. Create and push the immutable annotated tag `v0.49.7`.
+7. Publish a GitHub Release for `v0.49.7` using the changelog notes.
+
+Do not tag `v0.49.7` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.49.6`
 
 `v0.49.6` is a patch release adding the `/models` Mission Control command for model enable/disable management and shipping security/reliability fixes across provider stream recovery, Claude Code OAuth billing, MCP HTTP/OAuth/SSE hardening, `web_fetch` SSRF protection, session replay bounds, JSON redaction depth, UTF-8 truncation safety, MCP pagination/protocol validation, subagent error redaction, and subagent scheduler worker joining.
