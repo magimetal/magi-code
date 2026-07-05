@@ -68,12 +68,8 @@ pub(super) const TOOL_PREVIEW_LINES: usize = 4;
 pub(super) const CHILD_PREVIEW_LINES: usize = 2;
 pub(super) const BASH_MODE_RESPONSE_TITLE: &str = "Bash Mode Response";
 pub(super) const ACTIVITY_BUTTON_LABEL: &str = "[view-activity]";
-pub(super) const STREAMING_ASSISTANT_PLAIN_TAIL_BYTES: usize = 128;
-pub(super) const STREAMING_ASSISTANT_PLAIN_TAIL_LINES: usize = 120;
 pub(super) const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: usize = 2;
 pub(super) const PREVIEW_LINE_MAX_DISPLAY_WIDTH: usize = 240;
-pub(crate) const STREAMING_ASSISTANT_PREVIEW_MARKER: &str =
-    "[… streaming preview truncated; final message will render fully …]";
 
 #[cfg(test)]
 #[path = "../transcript_cards_tests.rs"]

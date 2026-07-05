@@ -231,12 +231,11 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        if self
+        if !self
             .transcript_cache
             .borrow()
             .visual_rows
-            .get(&wrap_width.max(1))
-            .is_none()
+            .contains_key(&wrap_width.max(1))
         {
             let before = self.transcript_scroll;
             self.transcript_scroll = self.transcript_scroll.saturating_add(usize::from(rows));
@@ -258,12 +257,11 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        if self
+        if !self
             .transcript_cache
             .borrow()
             .visual_rows
-            .get(&wrap_width.max(1))
-            .is_none()
+            .contains_key(&wrap_width.max(1))
         {
             let before = self.transcript_scroll;
             self.transcript_scroll = self.transcript_scroll.saturating_sub(usize::from(rows));

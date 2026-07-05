@@ -1,7 +1,6 @@
 use super::{
     BASH_MODE_RESPONSE_TITLE, CHILD_PREVIEW_LINES, PREVIEW_LINE_MAX_DISPLAY_WIDTH,
-    STREAMING_ASSISTANT_PLAIN_TAIL_BYTES, STREAMING_ASSISTANT_PLAIN_TAIL_LINES,
-    STREAMING_ASSISTANT_PREVIEW_MARKER, TOOL_PREVIEW_LINES,
+    TOOL_PREVIEW_LINES,
 };
 use crate::{
     hash::stable_hash,
@@ -267,9 +266,8 @@ fn assistant_card(
     plain_first_final: bool,
 ) -> TranscriptCard {
     let body = transcript::sanitize_preview(body.trim_end_matches('\n'));
-    let rendered_body = streaming_assistant_render_body(&body, streaming);
     let assistant_lines = render(
-        &rendered_body,
+        &body,
         if streaming || plain_first_final {
             RenderInputKind::Plain
         } else {
@@ -548,43 +546,4 @@ fn truncate_preview_line(line: &str, max_width: usize) -> String {
     }
     out.push_str(MARKER);
     out
-}
-
-fn streaming_assistant_render_body(body: &str, streaming: bool) -> std::borrow::Cow<'_, str> {
-    if !streaming
-        || (body.len() <= STREAMING_ASSISTANT_PLAIN_TAIL_BYTES
-            && !exceeds_line_limit(body, STREAMING_ASSISTANT_PLAIN_TAIL_LINES))
-    {
-        return std::borrow::Cow::Borrowed(body);
-    }
-
-    let suffix = utf8_suffix(body, STREAMING_ASSISTANT_PLAIN_TAIL_BYTES);
-    let recent = recent_lines_suffix(suffix, STREAMING_ASSISTANT_PLAIN_TAIL_LINES);
-    std::borrow::Cow::Owned(format!("{STREAMING_ASSISTANT_PREVIEW_MARKER}\n{recent}"))
-}
-
-fn exceeds_line_limit(text: &str, max_lines: usize) -> bool {
-    text.lines().nth(max_lines).is_some()
-}
-
-fn recent_lines_suffix(text: &str, max_lines: usize) -> &str {
-    if max_lines == 0 {
-        return "";
-    }
-    text.match_indices('\n')
-        .rev()
-        .nth(max_lines - 1)
-        .map(|(index, _)| &text[index + 1..])
-        .unwrap_or(text)
-}
-
-fn utf8_suffix(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut start = text.len().saturating_sub(max_bytes);
-    while start < text.len() && !text.is_char_boundary(start) {
-        start = start.saturating_add(1);
-    }
-    &text[start..]
 }
