@@ -55,7 +55,7 @@ pub(crate) fn provider_prompt_dump(
             dump_from_anthropic_body(anthropic_messages_body(&request.model, &request), "system")
         }
         PromptDumpProviderTarget::ClaudeCode => dump_from_anthropic_body(
-            claude_code_messages_body(&request.model, &request),
+            claude_code_messages_body(&request.model, &request, false),
             "system",
         ),
         PromptDumpProviderTarget::OpenAi | PromptDumpProviderTarget::OpenAiCompatible => {

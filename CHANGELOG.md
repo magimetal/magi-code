@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added `/models` Mission Control command that manages model availability via an enable/disable modal with Global/Project settings scope, mirroring `/skills` and `/subagents`. Disabled models are filtered out of the `/setmodel` picker entirely. Shell `/setmodel provider/model` still rejects manually-typed disabled model IDs. CLI `--model` bypasses the disabled list.
 
+### Fixed
+
+- Fixed Claude Code OAuth premium-model requests by adding the Claude Code billing route marker to OAuth-only system text, using `?beta=true` Messages requests, and updating subscription model aliases to `sonnet`, `opus`, and `fable` ids used by Claude Code.
+
 ## [0.49.5] - 2026-07-04
 
 ### Added

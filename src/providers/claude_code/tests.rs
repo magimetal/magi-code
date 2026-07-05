@@ -113,6 +113,12 @@ fn claude_code_api_key_headers_exclude_oauth_headers() {
     assert!(!http.headers.contains_key("authorization"));
     assert!(http.headers["anthropic-beta"].contains("interleaved-thinking"));
     assert!(!http.headers["anthropic-beta"].contains("oauth-2025-04-20"));
+    assert!(
+        !http.body["system"]
+            .as_str()
+            .unwrap()
+            .contains(body::CLAUDE_CODE_BILLING_HEADER)
+    );
 }
 
 #[test]
@@ -141,9 +147,22 @@ fn claude_code_oauth_headers_exclude_api_key_headers() {
     assert_eq!(http.headers["authorization"], "Bearer cc-token");
     assert_eq!(http.headers["x-app"], "cli");
     assert!(http.headers["user-agent"].starts_with("claude-cli/"));
-    assert!(http.headers["anthropic-beta"].contains("claude-code-20250219"));
-    assert!(http.headers["anthropic-beta"].contains("oauth-2025-04-20"));
+    let beta = &http.headers["anthropic-beta"];
+    assert!(beta.contains("claude-code-20250219"));
+    assert!(beta.contains("oauth-2025-04-20"));
     assert!(!http.headers.contains_key("x-api-key"));
+    assert!(
+        http.body["system"]
+            .as_str()
+            .unwrap()
+            .starts_with(body::CLAUDE_CODE_BILLING_HEADER)
+    );
+    assert!(
+        http.body["system"]
+            .as_str()
+            .unwrap()
+            .contains(body::CLAUDE_CODE_SYSTEM_PREFIX)
+    );
 }
 
 #[test]
@@ -319,7 +338,7 @@ fn claude_code_body_includes_system_prefix_and_user_messages() {
         ))
         .unwrap();
 
-    assert_eq!(http.body["model"], "claude-sonnet-4-5-20250929");
+    assert_eq!(http.body["model"], "claude-sonnet-4-6");
     assert!(
         http.body["system"]
             .as_str()
@@ -334,7 +353,7 @@ fn claude_code_body_includes_system_prefix_and_user_messages() {
 #[test]
 fn claude_code_body_preserves_tool_continuation() {
     let provider = ClaudeCodeProvider::new(
-        "haiku",
+        "fable",
         ClaudeCodeAuth::ApiKey {
             key: "test-key".to_string(),
         },
@@ -351,7 +370,7 @@ fn claude_code_body_preserves_tool_continuation() {
 
     let http = provider.build_http_request(&request).unwrap();
 
-    assert_eq!(http.body["model"], "claude-haiku-4-5-20251001");
+    assert_eq!(http.body["model"], "claude-fable-5");
     assert_eq!(http.body["messages"][1]["content"][0]["type"], "tool_use");
     assert_eq!(
         http.body["messages"][2]["content"][0]["type"],
@@ -411,7 +430,7 @@ fn claude_code_stream_uses_anthropic_parser_for_text_tool_usage_and_done() {
 
     assert_eq!(
         requests.lock().unwrap()[0].url,
-        "https://api.anthropic.com/v1/messages"
+        "https://api.anthropic.com/v1/messages?beta=true"
     );
     assert!(events.contains(&ProviderEvent::TextDelta("hi".to_string())));
     assert!(events.iter().any(|event| matches!(event, ProviderEvent::ToolCall(call) if call.id == "call_1" && call.name == "read" && call.arguments == json!({"path":"a.txt"}))));

@@ -57,11 +57,13 @@ impl<T> ClaudeCodeProvider<T> {
         request: &ProviderRequest,
     ) -> anyhow::Result<HttpRequest> {
         let auth = lock_auth(&self.auth)?;
+        let access_mode = auth.access_mode();
+        let is_oauth = access_mode.is_oauth();
         Ok(HttpRequest {
             method: "POST".to_string(),
             url: body::messages_url(),
-            headers: headers::claude_code_headers(auth.access_mode()),
-            body: body::claude_code_messages_body(&self.model, request),
+            headers: headers::claude_code_headers(access_mode),
+            body: body::claude_code_messages_body(&self.model, request, is_oauth),
         })
     }
 }

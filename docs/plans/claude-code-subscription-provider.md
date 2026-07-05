@@ -234,7 +234,7 @@ Add a separate, opt-in `claude-code` provider path that drives the official Clau
 - **Where:** `src/model_catalog.rs`, docs using `/model`, model usage help.
 - **Why:** Claude Code CLI model support is local/CLI-managed; magi-code should not call Anthropic model APIs or require API-key auth for this provider.
 - **Acceptance criteria:**
-  - Aggregated catalog includes static `claude-code/sonnet`, `claude-code/opus`, and `claude-code/haiku` entries.
+  - Aggregated catalog includes static `claude-code/sonnet`, `claude-code/opus`, and `claude-code/fable` entries.
   - Static entries are clearly marked provider-local aliases if model catalog supports labels/metadata.
   - Missing Claude Code install/auth does not block catalog rendering.
   - `/model claude-code/sonnet` persists selected provider/model.

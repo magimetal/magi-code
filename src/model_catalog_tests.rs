@@ -17,7 +17,7 @@ fn aggregated_catalog_includes_claude_code_static_models() {
 
     assert!(ids.contains(&"claude-code/sonnet"));
     assert!(ids.contains(&"claude-code/opus"));
-    assert!(ids.contains(&"claude-code/haiku"));
+    assert!(ids.contains(&"claude-code/fable"));
 }
 
 #[test]
@@ -44,16 +44,13 @@ fn switch_model_accepts_claude_code_static_model() {
 fn claude_code_model_aliases_resolve_to_real_anthropic_model_ids() {
     assert_eq!(
         resolve_claude_code_model_alias("sonnet"),
-        "claude-sonnet-4-5-20250929"
+        "claude-sonnet-4-6"
     );
     assert_eq!(resolve_claude_code_model_alias("opus"), "claude-opus-4-8");
-    assert_eq!(
-        resolve_claude_code_model_alias("haiku"),
-        "claude-haiku-4-5-20251001"
-    );
+    assert_eq!(resolve_claude_code_model_alias("fable"), "claude-fable-5");
     assert_eq!(
         resolve_claude_code_model_alias("claude-code/sonnet"),
-        "claude-sonnet-4-5-20250929"
+        "claude-sonnet-4-6"
     );
     assert_eq!(
         resolve_claude_code_model_alias("custom-model"),
@@ -447,7 +444,7 @@ fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
         [
             "claude-code/sonnet",
             "claude-code/opus",
-            "claude-code/haiku",
+            "claude-code/fable",
             "provider-a/success-a"
         ]
     );
