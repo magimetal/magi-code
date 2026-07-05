@@ -21,6 +21,8 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicU64},
 };
 
+const MAX_TOOLS_LIST_PAGES: usize = 100;
+
 pub(crate) struct McpClient {
     connection: McpConnection,
     next_id: AtomicU64,
@@ -183,7 +185,7 @@ impl McpClient {
         let mut tools = Vec::new();
         let mut cursor = None;
         let mut seen_cursors = HashSet::new();
-        loop {
+        for page in 0..MAX_TOOLS_LIST_PAGES {
             let params = serde_json::to_value(ListToolsParams {
                 cursor: cursor.clone(),
             })
@@ -200,10 +202,16 @@ impl McpClient {
                     });
                 }
             } else {
-                break;
+                return Ok(tools);
+            }
+            if page + 1 == MAX_TOOLS_LIST_PAGES {
+                return Err(McpError::Protocol {
+                    code: -32603,
+                    message: format!("MCP tools/list exceeded {MAX_TOOLS_LIST_PAGES} pages"),
+                });
             }
         }
-        Ok(tools)
+        unreachable!("tools/list pagination loop returns from inside bounded range")
     }
 
     #[cfg(test)]
@@ -385,6 +393,16 @@ mod tests {
         client.initialize().unwrap();
         let error = client.list_tools().unwrap_err().to_string();
         assert!(error.contains("repeated pagination cursor"), "{error}");
+        client.shutdown();
+    }
+
+    #[test]
+    fn list_tools_rejects_excessive_pagination() {
+        let mut client =
+            McpClient::connect_stdio(&mock_config("infinite_unique_cursor", 2)).unwrap();
+        client.initialize().unwrap();
+        let error = client.list_tools().unwrap_err().to_string();
+        assert!(error.contains("exceeded 100 pages"), "{error}");
         client.shutdown();
     }
 

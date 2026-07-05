@@ -94,6 +94,9 @@ fn finalize_tolerant_read_diagnostics(
     diagnostics
 }
 
+pub(crate) const MAX_METADATA_VISIT_LINES: usize = 100_000;
+pub(crate) const MAX_METADATA_VISIT_BYTES: usize = 64 * 1024 * 1024;
+
 impl Session {
     pub fn read_events(&self) -> anyhow::Result<Vec<SessionEvent>> {
         validate_session_id(self.id.clone())?;

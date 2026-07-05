@@ -1,6 +1,9 @@
 use crate::{
     instructions::InstructionFile,
-    sessions::{Session, SessionEventKind},
+    sessions::{
+        MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES, Session, SessionEventKind,
+        report_session_diagnostic,
+    },
 };
 use std::{collections::HashSet, path::PathBuf};
 
@@ -34,8 +37,14 @@ impl SubdirInstructionState {
     }
 
     pub(crate) fn seed_from_full_session_log(&mut self, session: &Session) {
-        let Ok(events) = session.read_events_tolerant() else {
-            return;
+        let events = match session
+            .read_events_tolerant_bounded(MAX_METADATA_VISIT_LINES, MAX_METADATA_VISIT_BYTES)
+        {
+            Ok(events) => events,
+            Err(error) => {
+                report_session_diagnostic("subdir instruction replay", session.path(), &error);
+                return;
+            }
         };
         for event in events.events {
             match event.kind() {
@@ -86,6 +95,27 @@ mod tests {
         sessions::{SessionManager, record_session_event},
     };
     use serde_json::json;
+
+    #[test]
+    fn oversized_session_log_does_not_seed_subdir_claims() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .open("oversized")
+            .unwrap();
+        std::fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(session.path())
+            .unwrap()
+            .set_len((crate::sessions::MAX_METADATA_VISIT_BYTES as u64) + 1)
+            .unwrap();
+
+        let state = SubdirInstructionState::new(&[], Some(&session));
+
+        assert!(state.claimed.is_empty());
+    }
 
     #[test]
     fn seeds_initial_and_full_session_audit_paths() {

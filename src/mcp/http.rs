@@ -29,6 +29,10 @@ use std::{
 };
 
 pub(crate) const MAX_MCP_HTTP_ERROR_BODY_BYTES: usize = 1024;
+#[cfg(not(test))]
+pub(crate) const MAX_MCP_HTTP_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+#[cfg(test)]
+pub(crate) const MAX_MCP_HTTP_RESPONSE_BYTES: usize = 1024;
 const HEADER_MCP_SESSION_ID: &str = "Mcp-Session-Id";
 const HEADER_MCP_PROTOCOL_VERSION: &str = "MCP-Protocol-Version";
 const ACCEPT_POST: &str = "application/json, text/event-stream";
@@ -40,6 +44,7 @@ type PendingMap = Arc<Mutex<HashMap<RequestId, SyncSender<McpResult<Value>>>>>;
 
 pub(crate) struct HttpConnection {
     client: Client,
+    sse_client: Client,
     url: String,
     display_url: String,
     server_name: Option<String>,
@@ -113,6 +118,13 @@ impl HttpConnection {
         };
         Ok(Self {
             client,
+            // SSE is long-lived: use connect timeout only, not overall body timeout.
+            // reqwest blocking currently exposes no per-read timeout on ClientBuilder;
+            // request waiters remain bounded by `self.timeout`, and SSE event bytes are capped.
+            sse_client: Client::builder()
+                .connect_timeout(timeout)
+                .build()
+                .map_err(sanitize_reqwest_error)?,
             url: config.url.clone(),
             display_url: sanitize_url(&config.url),
             server_name: server_name.map(ToString::to_string),
@@ -281,9 +293,18 @@ impl HttpConnection {
             return self.read_sse_response(response, request_id);
         }
         if content_type.contains("application/json") || content_type.is_empty() {
-            let value: Value = response
-                .json()
-                .map_err(|error| sanitize_reqwest_error_with_timeout(error, self.timeout))?;
+            let mut bytes = Vec::new();
+            let mut limited = response.take(MAX_MCP_HTTP_RESPONSE_BYTES as u64 + 1);
+            limited.read_to_end(&mut bytes).map_err(|_| {
+                McpError::Transport("MCP HTTP response body read failed".to_string())
+            })?;
+            if bytes.len() > MAX_MCP_HTTP_RESPONSE_BYTES {
+                return Err(McpError::Transport(format!(
+                    "MCP HTTP response body from {} exceeded {} bytes",
+                    self.display_url, MAX_MCP_HTTP_RESPONSE_BYTES
+                )));
+            }
+            let value: Value = serde_json::from_slice(&bytes).map_err(McpError::transport)?;
             return self.value_from_jsonrpc_message(value, request_id);
         }
         Err(McpError::Transport(format!(
@@ -473,7 +494,7 @@ impl HttpConnection {
         {
             return;
         }
-        let client = self.client.clone();
+        let client = self.sse_client.clone();
         let url = self.url.clone();
         let display_url = self.display_url.clone();
         let headers = self.headers.clone();
@@ -821,8 +842,13 @@ fn bound_text(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
     }
-    let mut bounded = text.to_string();
-    bounded.truncate(max);
+    let end = text
+        .char_indices()
+        .rev()
+        .find(|(i, _)| *i <= max)
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let mut bounded = text[..end].to_string();
     bounded.push_str("...");
     bounded
 }
@@ -864,6 +890,7 @@ mod tests {
         AsyncAcceptedGetClosed,
         AuthRequiredMetadata,
         HangingGetSse,
+        OversizedJsonResponse,
     }
 
     #[derive(Default)]
@@ -1097,6 +1124,15 @@ mod tests {
             );
             return;
         }
+        if matches!(mode, Mode::OversizedJsonResponse) {
+            write_response(
+                stream,
+                "200 OK",
+                "application/json",
+                &"{".repeat(MAX_MCP_HTTP_RESPONSE_BYTES + 1),
+            );
+            return;
+        }
         let value: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
         let method = value.get("method").and_then(Value::as_str).unwrap_or("");
         let id = value.get("id").cloned().unwrap_or(json!(1));
@@ -1218,7 +1254,7 @@ mod tests {
         }
         response.push_str("\r\n");
         response.push_str(body);
-        stream.write_all(response.as_bytes()).unwrap();
+        let _ = stream.write_all(response.as_bytes());
     }
 
     #[test]
@@ -1266,6 +1302,15 @@ mod tests {
         let error = client.initialize().unwrap_err().to_string();
         assert!(error.contains("500"), "{error}");
         assert!(error.len() < 1200, "{}", error.len());
+    }
+
+    #[test]
+    fn http_success_json_body_is_capped() {
+        let server = MockServer::start(Mode::OversizedJsonResponse);
+        let client = McpClient::connect(&server.config()).unwrap();
+        let error = client.initialize().unwrap_err().to_string();
+        assert!(error.contains("response body"), "{error}");
+        assert!(error.contains("exceeded"), "{error}");
     }
 
     #[test]
@@ -1697,6 +1742,12 @@ mod tests {
             write_response(&mut stream, "200 OK", "application/json", &body);
         });
         format!("http://{addr}/token")
+    }
+
+    #[test]
+    fn bound_text_truncates_at_utf8_char_boundary() {
+        assert_eq!(bound_text("éx", 1), "...");
+        assert_eq!(bound_text("éx", 2), "é...");
     }
 
     #[test]

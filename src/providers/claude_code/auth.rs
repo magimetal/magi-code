@@ -125,6 +125,12 @@ pub(crate) enum ClaudeCodeAccessMode<'a> {
     ApiKey(&'a str),
 }
 
+impl ClaudeCodeAccessMode<'_> {
+    pub(crate) fn is_oauth(&self) -> bool {
+        matches!(self, ClaudeCodeAccessMode::OAuth(_))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ClaudeOAuthCredential {
     pub(crate) access_token: String,

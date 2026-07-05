@@ -617,6 +617,26 @@ fn failed_subagent_result_includes_partial_session_snapshot() {
 }
 
 #[test]
+fn failed_subagent_result_redacts_sensitive_error_text() {
+    let result = failed_result(
+        "g1".to_string(),
+        SubagentTask {
+            intent: "redact failure".to_string(),
+            agent: None,
+            identity: None,
+            context: None,
+            cwd: None,
+        },
+        PathBuf::from("."),
+        "child failed with api_key = sk-subagentSecret123456".to_string(),
+    );
+
+    let error = result.error.as_deref().unwrap();
+    assert!(!error.contains("sk-subagentSecret123456"));
+    assert!(error.contains("<redacted>"), "{error}");
+}
+
+#[test]
 fn truncate_string_field_caps_tiny_limits() {
     for limit in 0..=3 {
         let mut value = "abcdef".to_string();

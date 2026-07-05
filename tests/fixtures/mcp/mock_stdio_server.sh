@@ -43,6 +43,8 @@ while IFS= read -r line; do
         printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","description":"Echo input text","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}}}]}}\n' "$id"
       elif [ "$mode" = "repeated_cursor" ]; then
         printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","description":"Echo input text","inputSchema":{"type":"object"}}],"nextCursor":"same"}}\n' "$id"
+      elif [ "$mode" = "infinite_unique_cursor" ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","description":"Echo input text","inputSchema":{"type":"object"}}],"nextCursor":"cursor-%s"}}\n' "$id" "$id"
       else
         printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","description":"Echo input text","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}}},{"name":"add","description":"Add two integers","inputSchema":{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}}}}]}}\n' "$id"
       fi

@@ -59,7 +59,27 @@ OAuth refresh is transparent before requests. File-source refresh writes back to
 
 API-key fallback bills Anthropic API credits. It is not Claude Code subscription access. `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, and ambient `ANTHROPIC_API_KEY` do not satisfy `claude-code`; only the explicit provider-keyed `claude-code` auth record is used for API-key fallback.
 
-Static model aliases are available through `/setmodel`: `claude-code/sonnet`, `claude-code/opus`, and `claude-code/haiku`. Direct requests map them to Anthropic model ids `claude-sonnet-4-5-20250929`, `claude-opus-4-8`, and `claude-haiku-4-5-20251001`.
+#### OAuth billing route marker
+
+Claude Code OAuth requests POST to `https://api.anthropic.com/v1/messages?beta=true`. OAuth request bodies prepend this marker to `system` text:
+
+```text
+x-anthropic-billing-header: cc_version=2.1.185; cc_entrypoint=sdk-cli; cch=00000;
+```
+
+This is a body-level system text block, not an HTTP header. `src/providers/claude_code/body.rs` injects it only when `ClaudeCodeAccessMode::is_oauth()` is true. API-key fallback excludes it and bills Anthropic API credits.
+
+Without the marker, premium Claude Code models can route to default Claude.ai OAuth quota and return `429 rate_limit_error` despite valid Claude Code credentials. Claude Code `view_image` OAuth requests use the same marker path in `src/tools/view_image.rs`.
+
+Current static `/setmodel` model aliases:
+
+| Alias | Anthropic model id |
+| --- | --- |
+| `claude-code/sonnet` / `sonnet` | `claude-sonnet-4-6` |
+| `claude-code/opus` / `opus` | `claude-opus-4-8` |
+| `claude-code/fable` / `fable` | `claude-fable-5` |
+
+`src/model_catalog.rs` owns alias resolution in `resolve_claude_code_model_alias()`.
 
 ### Custom OpenAI-compatible providers
 

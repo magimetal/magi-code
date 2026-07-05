@@ -1331,6 +1331,8 @@ fn validate_authorization_server_metadata(metadata: &AuthorizationServerMetadata
     if metadata.token_endpoint.trim().is_empty() {
         return Err(metadata_missing("token_endpoint"));
     }
+    require_https_endpoint("authorization_endpoint", &metadata.authorization_endpoint)?;
+    require_https_endpoint("token_endpoint", &metadata.token_endpoint)?;
     if metadata
         .code_challenge_methods_supported
         .as_ref()
@@ -1341,6 +1343,29 @@ fn validate_authorization_server_metadata(metadata: &AuthorizationServerMetadata
         ));
     }
     Ok(())
+}
+
+fn require_https_endpoint(field: &str, endpoint: &str) -> McpResult<()> {
+    let url = reqwest::Url::parse(endpoint).map_err(|_| McpError::Protocol {
+        code: -32602,
+        message: format!("MCP OAuth authorization-server metadata {field} is not a valid URL"),
+    })?;
+    if url.scheme() == "https" {
+        return Ok(());
+    }
+    #[cfg(test)]
+    if url.scheme() == "http"
+        && matches!(
+            url.host_str(),
+            Some("127.0.0.1") | Some("localhost") | Some("[::1]")
+        )
+    {
+        return Ok(());
+    }
+    Err(McpError::Protocol {
+        code: -32602,
+        message: format!("MCP OAuth authorization-server metadata {field} must use https"),
+    })
 }
 
 fn metadata_missing(field: &str) -> McpError {
@@ -1629,10 +1654,10 @@ mod tests {
             .unwrap();
         assert_eq!(protected.resource, "http://127.0.0.1/mcp");
 
-        let auth_body = r#"{"issuer":"http://127.0.0.1/auth","authorization_endpoint":"http://127.0.0.1/authorize","token_endpoint":"http://127.0.0.1/token","registration_endpoint":"http://127.0.0.1/register","code_challenge_methods_supported":["S256"]}"#;
+        let auth_body = r#"{"issuer":"http://127.0.0.1/auth","authorization_endpoint":"https://auth.example.test/authorize","token_endpoint":"https://auth.example.test/token","registration_endpoint":"http://127.0.0.1/register","code_challenge_methods_supported":["S256"]}"#;
         let auth_url = serve_once("/.well-known/oauth-authorization-server", auth_body, 200);
         let auth = discover_authorization_server(&auth_url, &client).unwrap();
-        assert_eq!(auth.token_endpoint, "http://127.0.0.1/token");
+        assert_eq!(auth.token_endpoint, "https://auth.example.test/token");
 
         let (registration_url, body_rx) = serve_once_with_body(
             "/register",
@@ -1767,7 +1792,7 @@ mod tests {
             (
                 "/.well-known/openid-configuration",
                 200,
-                r#"{"issuer":"http://issuer.example.test","authorization_endpoint":"http://issuer.example.test/authorize","token_endpoint":"http://issuer.example.test/token","code_challenge_methods_supported":["S256"]}"#,
+                r#"{"issuer":"http://issuer.example.test","authorization_endpoint":"https://issuer.example.test/authorize","token_endpoint":"https://issuer.example.test/token","code_challenge_methods_supported":["S256"]}"#,
             ),
         ]);
         let client = reqwest::blocking::Client::builder()
@@ -1778,6 +1803,30 @@ mod tests {
         let metadata = discover_authorization_server(&server.base, &client).unwrap();
 
         assert_eq!(metadata.issuer, "http://issuer.example.test");
+    }
+
+    #[test]
+    fn authorization_server_metadata_rejects_non_https_endpoints() {
+        let metadata = AuthorizationServerMetadata {
+            issuer: "https://auth.example.test".to_string(),
+            authorization_endpoint: "http://auth.example.test/authorize".to_string(),
+            token_endpoint: "https://auth.example.test/token".to_string(),
+            registration_endpoint: None,
+            scopes_supported: None,
+            response_types_supported: None,
+            grant_types_supported: None,
+            code_challenge_methods_supported: Some(vec!["S256".to_string()]),
+            extra: BTreeMap::new(),
+        };
+
+        let error = validate_authorization_server_metadata(&metadata)
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("authorization_endpoint must use https"),
+            "{error}"
+        );
     }
 
     #[test]

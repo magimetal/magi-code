@@ -19,8 +19,10 @@ pub use write::{
 
 pub(crate) use event::SessionEventKind;
 pub(crate) use metadata::{
-    SessionTitleMetadata, latest_valid_compaction_checkpoint, session_title_metadata,
+    SessionTitleMetadata, latest_valid_compaction_checkpoint, report_session_diagnostic,
+    session_title_metadata,
 };
 pub(crate) use prune::parse_prune_sessions_days;
+pub(crate) use read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES};
 pub(crate) use scope::resolve_session_scope_path;
 pub(crate) use write::{record_session_compaction, sanitize_compaction_summary};

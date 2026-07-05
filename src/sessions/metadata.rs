@@ -1,6 +1,6 @@
 use super::event::{SessionEvent, SessionEventKind};
 use super::manager::{Session, SessionInternalDiagnostic, SessionListReport, SessionManager};
-use super::read::validate_session_id;
+use super::read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES, validate_session_id};
 use super::write::{
     COMPACTION_SCHEMA_VERSION, sanitize_compaction_summary, sanitize_session_title,
 };
@@ -275,11 +275,15 @@ fn rebuild_session_metadata_from_jsonl(session: &Session) -> anyhow::Result<Sess
     validate_session_id(session.id.clone())?;
     let marker = jsonl_marker(session)?;
     let mut record = SessionMetadataRecord::empty(session, marker, true);
-    session.visit_events_tolerant_bounded(usize::MAX, usize::MAX, |event| {
-        if event.session_id == session.id {
-            record.apply_event(&event);
-        }
-    })?;
+    session.visit_events_tolerant_bounded(
+        MAX_METADATA_VISIT_LINES,
+        MAX_METADATA_VISIT_BYTES,
+        |event| {
+            if event.session_id == session.id {
+                record.apply_event(&event);
+            }
+        },
+    )?;
     let marker = jsonl_marker(session)?;
     record.jsonl_len = marker.len;
     record.jsonl_modified_ns = marker.modified_ns;
@@ -441,25 +445,29 @@ pub(crate) struct SessionTitleMetadata {
 
 pub(crate) fn session_title_metadata(session: &Session) -> anyhow::Result<SessionTitleMetadata> {
     let mut metadata = SessionTitleMetadata::default();
-    session.visit_events_tolerant_bounded(usize::MAX, usize::MAX, |event| match event.kind() {
-        Some(SessionEventKind::SessionTitle) => {
-            if let Some(title) = event.payload.get("title").and_then(Value::as_str)
-                && let Some(title) = sanitize_session_title(title)
-            {
-                metadata.latest_title = Some(title);
+    session.visit_events_tolerant_bounded(
+        MAX_METADATA_VISIT_LINES,
+        MAX_METADATA_VISIT_BYTES,
+        |event| match event.kind() {
+            Some(SessionEventKind::SessionTitle) => {
+                if let Some(title) = event.payload.get("title").and_then(Value::as_str)
+                    && let Some(title) = sanitize_session_title(title)
+                {
+                    metadata.latest_title = Some(title);
+                }
             }
-        }
-        Some(SessionEventKind::UserInput) => {
-            metadata.user_input_count = metadata.user_input_count.saturating_add(1);
-            if metadata.first_user_input_text.is_none()
-                && let Some(text) = event.payload.get("text").and_then(Value::as_str)
-                && !text.trim().is_empty()
-            {
-                metadata.first_user_input_text = Some(text.to_string());
+            Some(SessionEventKind::UserInput) => {
+                metadata.user_input_count = metadata.user_input_count.saturating_add(1);
+                if metadata.first_user_input_text.is_none()
+                    && let Some(text) = event.payload.get("text").and_then(Value::as_str)
+                    && !text.trim().is_empty()
+                {
+                    metadata.first_user_input_text = Some(text.to_string());
+                }
             }
-        }
-        _ => {}
-    })?;
+            _ => {}
+        },
+    )?;
     Ok(metadata)
 }
 
@@ -707,6 +715,50 @@ mod tests {
                 .as_deref(),
             Some("first durable prompt")
         );
+    }
+
+    #[test]
+    fn session_title_metadata_rejects_oversized_jsonl() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("oversized-title").unwrap();
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(session.path())
+            .unwrap()
+            .set_len((MAX_METADATA_VISIT_BYTES as u64) + 1)
+            .unwrap();
+
+        let error = session_title_metadata(&session).unwrap_err().to_string();
+
+        assert!(error.contains("tolerant read limit exceeded"), "{error}");
+        assert!(error.contains("bytes"), "{error}");
+    }
+
+    #[test]
+    fn metadata_rebuild_rejects_oversized_jsonl() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("oversized-metadata").unwrap();
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(session.path())
+            .unwrap()
+            .set_len((MAX_METADATA_VISIT_BYTES as u64) + 1)
+            .unwrap();
+
+        let error = session_metadata_for_listing(&session)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("tolerant read limit exceeded"), "{error}");
+        assert!(error.contains("bytes"), "{error}");
     }
 
     #[test]

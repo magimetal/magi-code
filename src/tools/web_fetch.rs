@@ -291,6 +291,24 @@ fn validate_public_addrs(host: &str, addrs: Vec<SocketAddr>) -> anyhow::Result<P
     })
 }
 
+fn is_shared_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    octets[0] == 100 && (octets[1] & 0b1100_0000) == 64
+}
+
+fn is_benchmarking_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    octets[0] == 198 && matches!(octets[1], 18 | 19)
+}
+
+fn is_documentation_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    matches!(
+        octets,
+        [192, 0, 2, _] | [198, 51, 100, _] | [203, 0, 113, _]
+    )
+}
+
 fn is_public_ipv4(ip: std::net::Ipv4Addr) -> bool {
     let octets = ip.octets();
     !(ip.is_private()
@@ -298,6 +316,10 @@ fn is_public_ipv4(ip: std::net::Ipv4Addr) -> bool {
         || ip.is_link_local()
         || ip.is_unspecified()
         || ip.is_multicast()
+        || octets == [255, 255, 255, 255]
+        || is_shared_ipv4(ip)
+        || is_benchmarking_ipv4(ip)
+        || is_documentation_ipv4(ip)
         || octets[0] == 127)
 }
 
@@ -370,6 +392,14 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
             IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)),
             IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(255, 255, 255, 255)),
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(100, 127, 255, 254)),
+            IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(198, 19, 255, 254)),
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
+            IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1)),
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1)),
             IpAddr::V6(Ipv6Addr::LOCALHOST),
             IpAddr::V6("fc00::1".parse().unwrap()),
             IpAddr::V6("fe80::1".parse().unwrap()),
@@ -378,6 +408,8 @@ mod tests {
             assert!(validate_public_addrs("bad", vec![SocketAddr::new(ip, 80)]).is_err());
         }
         assert!(is_public_ip(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))));
+        assert!(is_public_ip(IpAddr::V4(Ipv4Addr::new(100, 128, 0, 1))));
+        assert!(is_public_ip(IpAddr::V4(Ipv4Addr::new(198, 20, 0, 1))));
         assert!(resolve_public_target(&Url::parse("http://127.0.0.1/").unwrap()).is_err());
         assert!(resolve_public_target(&Url::parse("http://localhost/").unwrap()).is_err());
     }
