@@ -8,7 +8,11 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{
+    fs,
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+};
 
 use super::{canonical_json, event_line, is_local_only_session_event};
 
@@ -27,6 +31,8 @@ const UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT: usize = 128_000;
 const FAILED_TURN_RECOVERY_SUMMARY_CHAR_LIMIT: usize = 12_000;
 const FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT: usize = 4_000;
 const FAILED_TURN_RECOVERY_TOOL_OUTPUT_CHAR_LIMIT: usize = 3_000;
+const CHILD_SESSION_RECOVERY_MAX_LINES: usize = 200;
+const CHILD_SESSION_RECOVERY_MAX_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ConversationReplayLimits {
@@ -720,6 +726,9 @@ fn abort_recovery_from_payload(payload: &Value) -> AbortRecovery {
 
 fn turn_needs_recovery_summary(turn: &ReplayTurn) -> bool {
     !turn.abort_recoveries.is_empty()
+        || failed_turn_tool_results(&turn.items)
+            .iter()
+            .any(|result| subagent_child_recovery_summary(&result.output).is_some())
         || !failed_turn_tool_calls_without_results(&turn.items).is_empty()
         || !failed_turn_legacy_notes(&turn.items).is_empty()
 }
@@ -809,6 +818,9 @@ fn failed_turn_recovery_summary(turn: &ReplayTurn, oversized: bool) -> Option<St
                     FAILED_TURN_RECOVERY_TOOL_OUTPUT_CHAR_LIMIT,
                 )));
             }
+            if let Some(child_summary) = subagent_child_recovery_summary(&result.output) {
+                summary.push_str(&child_summary);
+            }
         }
     }
 
@@ -844,6 +856,105 @@ fn failed_turn_recovery_summary(turn: &ReplayTurn, oversized: bool) -> Option<St
     } else {
         Some(summary)
     }
+}
+
+fn subagent_child_recovery_summary(output: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(output).ok()?;
+    let results = value.get("results")?.as_array()?;
+    let mut summary = String::new();
+    for result in results {
+        if result.get("status").and_then(Value::as_str) != Some("failed") {
+            continue;
+        }
+        let Some(path) = result.get("session_path").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(child) = child_session_file_recovery_snapshot(path) else {
+            continue;
+        };
+        summary.push_str("  child session recovery snapshot:\n");
+        summary.push_str(&indent_recovery_block(&child));
+    }
+    (!summary.trim().is_empty()).then_some(summary)
+}
+
+fn child_session_file_recovery_snapshot(path: &str) -> Option<String> {
+    let path = Path::new(path);
+    if path.extension().and_then(std::ffi::OsStr::to_str) != Some("jsonl") {
+        return None;
+    }
+    if path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(std::ffi::OsStr::to_str)
+        != Some("subagents")
+    {
+        return None;
+    }
+    let id = path.file_stem().and_then(std::ffi::OsStr::to_str)?;
+    crate::sessions::validate_session_id(id.to_string()).ok()?;
+    let lines = child_session_tail_lines(
+        path,
+        CHILD_SESSION_RECOVERY_MAX_LINES,
+        CHILD_SESSION_RECOVERY_MAX_BYTES,
+    )?;
+    let mut snapshot = String::new();
+    for line in lines {
+        let Ok(event) = serde_json::from_str::<SessionEvent>(&line) else {
+            continue;
+        };
+        match event.kind() {
+            Some(SessionEventKind::AssistantChunk | SessionEventKind::AssistantOutput) => {
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+                    snapshot.push_str(text);
+                }
+            }
+            Some(SessionEventKind::AbortRecovery) => {
+                if !snapshot.is_empty() {
+                    snapshot.push('\n');
+                }
+                snapshot.push_str("abort recovery: ");
+                snapshot.push_str(&event.payload.to_string());
+            }
+            _ => {}
+        }
+    }
+    let snapshot = sanitize_recovery_text(&snapshot, FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT);
+    (!snapshot.trim().is_empty()).then_some(snapshot)
+}
+
+fn child_session_tail_lines(
+    path: &Path,
+    max_lines: usize,
+    max_bytes: usize,
+) -> Option<Vec<String>> {
+    if max_lines == 0 || max_bytes == 0 {
+        return Some(Vec::new());
+    }
+    let mut file = fs::File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    let max_bytes_u64 = u64::try_from(max_bytes).ok()?;
+    let start = file_len.saturating_sub(max_bytes_u64);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::with_capacity(usize::try_from(file_len - start).ok()?);
+    file.take(max_bytes_u64).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let lines = if start > 0 {
+        text.split_once('\n').map_or("", |(_, rest)| rest)
+    } else {
+        text.as_ref()
+    };
+    Some(
+        lines
+            .lines()
+            .rev()
+            .take(max_lines)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect(),
+    )
 }
 
 fn failed_turn_user_objectives(items: &[ProviderConversationItem]) -> Vec<String> {
@@ -1092,6 +1203,170 @@ mod tests {
                 if message.content.contains("Tool calls without recovered result")
                     && message.content.contains("read")
         )));
+    }
+
+    #[test]
+    fn failed_subagents_tool_result_recovers_child_session_snapshot() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let child_dir = temp.path().join("subagents");
+        fs::create_dir_all(&child_dir).unwrap();
+        let child_path = child_dir.join("child.jsonl");
+        let child_event = SessionEvent {
+            event_type: SessionEventKind::AssistantChunk.as_str().to_string(),
+            timestamp: Utc::now(),
+            session_id: "child".to_string(),
+            cwd: temp.path().to_path_buf(),
+            session_path: Some(temp.path().to_path_buf()),
+            payload: json!({"text":"child checkpoint"}),
+        };
+        fs::write(
+            &child_path,
+            format!("{}\n", serde_json::to_string(&child_event).unwrap()),
+        )
+        .unwrap();
+        let tool_output = json!({
+            "summary":{"total":1,"completed":0,"failed":1},
+            "results":[{
+                "id":"g1",
+                "status":"failed",
+                "intent":"child",
+                "agent":null,
+                "identity":null,
+                "cwd": temp.path().to_string_lossy(),
+                "session_id":"child",
+                "session_path": child_path.to_string_lossy(),
+                "changed_files":[],
+                "output":"",
+                "output_truncated":false,
+                "error":"planned"
+            }]
+        })
+        .to_string();
+
+        let replay = build_conversation_replay_from_events(
+            "session",
+            &[
+                event(SessionEventKind::UserInput, json!({"text":"parent"})),
+                event(
+                    SessionEventKind::ToolCall,
+                    json!({"id":"subagents_1","name":"subagents","arguments":{}}),
+                ),
+                event(
+                    SessionEventKind::ToolResult,
+                    json!({"call_id":"subagents_1","result":{"tool_name":"subagents","success":false,"content":tool_output}}),
+                ),
+                event(
+                    SessionEventKind::TurnStatus,
+                    json!({"status":"failed","assistant_text":""}),
+                ),
+            ],
+        );
+
+        let summary = replay
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ProviderConversationItem::Message(message)
+                    if message.content.contains("child session recovery snapshot") =>
+                {
+                    Some(message.content.as_str())
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(summary.contains("child checkpoint"), "{summary}");
+    }
+
+    #[test]
+    fn oversized_child_session_snapshot_reads_only_bounded_tail() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let child_dir = temp.path().join("subagents");
+        fs::create_dir_all(&child_dir).unwrap();
+        let child_path = child_dir.join("child.jsonl");
+        let old_event = SessionEvent {
+            event_type: SessionEventKind::AssistantChunk.as_str().to_string(),
+            timestamp: Utc::now(),
+            session_id: "child".to_string(),
+            cwd: temp.path().to_path_buf(),
+            session_path: Some(temp.path().to_path_buf()),
+            payload: json!({"text":"outside-cap-secret-should-not-appear"}),
+        };
+        let recent_event = SessionEvent {
+            event_type: SessionEventKind::AssistantChunk.as_str().to_string(),
+            timestamp: Utc::now(),
+            session_id: "child".to_string(),
+            cwd: temp.path().to_path_buf(),
+            session_path: Some(temp.path().to_path_buf()),
+            payload: json!({"text":"recent child checkpoint"}),
+        };
+        let mut content = String::new();
+        content.push_str(&serde_json::to_string(&old_event).unwrap());
+        content.push('\n');
+        content.push_str(
+            &"padding outside snapshot window\n".repeat(CHILD_SESSION_RECOVERY_MAX_BYTES / 4),
+        );
+        content.push_str(&serde_json::to_string(&recent_event).unwrap());
+        content.push('\n');
+        fs::write(&child_path, content).unwrap();
+        assert!(
+            fs::metadata(&child_path).unwrap().len()
+                > u64::try_from(CHILD_SESSION_RECOVERY_MAX_BYTES).unwrap()
+        );
+        let tool_output = json!({
+            "summary":{"total":1,"completed":0,"failed":1},
+            "results":[{
+                "id":"g1",
+                "status":"failed",
+                "intent":"child",
+                "agent":null,
+                "identity":null,
+                "cwd": temp.path().to_string_lossy(),
+                "session_id":"child",
+                "session_path": child_path.to_string_lossy(),
+                "changed_files":[],
+                "output":"",
+                "output_truncated":false,
+                "error":"planned"
+            }]
+        })
+        .to_string();
+
+        let replay = build_conversation_replay_from_events(
+            "session",
+            &[
+                event(SessionEventKind::UserInput, json!({"text":"parent"})),
+                event(
+                    SessionEventKind::ToolCall,
+                    json!({"id":"subagents_1","name":"subagents","arguments":{}}),
+                ),
+                event(
+                    SessionEventKind::ToolResult,
+                    json!({"call_id":"subagents_1","result":{"tool_name":"subagents","success":false,"content":tool_output}}),
+                ),
+                event(
+                    SessionEventKind::TurnStatus,
+                    json!({"status":"failed","assistant_text":""}),
+                ),
+            ],
+        );
+
+        let summary = replay
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ProviderConversationItem::Message(message)
+                    if message.content.contains("child session recovery snapshot") =>
+                {
+                    Some(message.content.as_str())
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(summary.contains("recent child checkpoint"), "{summary}");
+        assert!(
+            !summary.contains("outside-cap-secret-should-not-appear"),
+            "{summary}"
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 pub(crate) type SubagentProviderResolver =
@@ -49,4 +50,5 @@ pub struct SubagentRunConfig {
     pub parent_activity_id: Option<ActivityId>,
     pub activity_sender: Option<ActivitySender>,
     pub inherited_hooks: Option<HookRuntime>,
+    pub semantic_progress_timeout: Duration,
 }

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed provider stream recovery after partial assistant progress so incomplete turns persist bounded recovery diagnostics, replay safely into later provider requests, and subagent workers auto-continue recoverable partial-output timeouts instead of stalling.
+
 ### Added
 
 - Added `/models` Mission Control command that manages model availability via an enable/disable modal with Global/Project settings scope, mirroring `/skills` and `/subagents`. Disabled models are filtered out of the `/setmodel` picker entirely. Shell `/setmodel provider/model` still rejects manually-typed disabled model IDs. CLI `--model` bypasses the disabled list.

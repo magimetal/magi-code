@@ -628,6 +628,9 @@ fn run_provider_once_streaming_inner(
         parent_activity_id: None,
         activity_sender: None,
         inherited_hooks,
+        semantic_progress_timeout: settings
+            .provider_stream
+            .subagent_semantic_progress_timeout(),
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -644,7 +647,7 @@ fn run_provider_once_streaming_inner(
         output_sink: options.output_sink,
         cancellation,
         session_title_job: title_job,
-        semantic_progress_timeout: None,
+        semantic_progress_timeout: Some(settings.provider_stream.semantic_progress_timeout()),
         invocation_mode: options.invocation_mode,
         agent_id: options
             .selected_primary_agent

@@ -12,7 +12,7 @@ use crate::{
     hooks::HookPolicyError,
     output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus, redact_sensitive_text},
     providers::{Provider, ProviderSelection},
-    sessions::SessionManager,
+    sessions::{SessionEventKind, SessionManager},
     tools::ToolResult,
 };
 use serde_json::Value;
@@ -23,8 +23,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(not(test))]
-const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_secs(120);
 #[cfg(test)]
 pub(super) const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration =
     Duration::from_millis(40);
@@ -149,6 +147,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         parent_activity_id: Some(task_activity_id.clone()),
         activity_sender: config.activity_sender.clone(),
         inherited_hooks: config.inherited_hooks.clone(),
+        semantic_progress_timeout: config.semantic_progress_timeout,
     };
     tools = tools.with_subagents(move |arguments, context| {
         let mut config = child_config.clone();
@@ -196,7 +195,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             output_sink: Some(&mut child_sink),
             cancellation,
             session_title_job: None,
-            semantic_progress_timeout: Some(SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT),
+            semantic_progress_timeout: Some(config.semantic_progress_timeout),
             invocation_mode: crate::output::InvocationMode::Subagent,
             agent_id: task.identity.clone().or_else(|| task.agent.clone()),
             herdr_reporter: None,
@@ -343,13 +342,14 @@ pub(super) struct FailedSubagentInput<'a> {
 }
 
 pub(super) fn finish_failed_subagent(input: FailedSubagentInput<'_>) -> SubagentTaskResult {
-    let result = failed_result_with_session(
+    let result = failed_result_with_session_and_output(
         input.id,
         input.task,
         input.cwd,
         input.session.map(|session| session.id().to_string()),
         input.session.map(|session| session.path().to_path_buf()),
         input.error,
+        failed_subagent_session_snapshot(input.session),
     );
     input
         .finisher
@@ -375,6 +375,18 @@ pub(super) fn failed_result_with_session(
     session_path: Option<PathBuf>,
     error: String,
 ) -> SubagentTaskResult {
+    failed_result_with_session_and_output(id, task, cwd, session_id, session_path, error, None)
+}
+
+pub(super) fn failed_result_with_session_and_output(
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    session_id: Option<String>,
+    session_path: Option<PathBuf>,
+    error: String,
+    output: Option<String>,
+) -> SubagentTaskResult {
     SubagentTaskResult {
         id,
         status: SubagentStatus::Failed,
@@ -386,7 +398,7 @@ pub(super) fn failed_result_with_session(
         session_path,
         total_tokens: None,
         changed_files: Vec::new(),
-        output: String::new(),
+        output: output.unwrap_or_default(),
         output_truncated: false,
         error: Some(redact_sensitive_text(&error)),
     }
@@ -394,6 +406,54 @@ pub(super) fn failed_result_with_session(
 
 pub(super) fn format_duration(duration: Duration) -> String {
     format!("{:.3}s", duration.as_secs_f64())
+}
+
+fn failed_subagent_session_snapshot(session: Option<&crate::sessions::Session>) -> Option<String> {
+    const SNAPSHOT_EVENT_LIMIT: usize = 200;
+    const SNAPSHOT_BYTE_LIMIT: usize = 256 * 1024;
+    let session = session?;
+    let events = session
+        .read_recent_events_tolerant(SNAPSHOT_EVENT_LIMIT, SNAPSHOT_BYTE_LIMIT)
+        .ok()?
+        .events;
+    let mut assistant = String::new();
+    let mut recovery = Vec::new();
+    for event in events {
+        match event.kind() {
+            Some(SessionEventKind::AssistantChunk | SessionEventKind::AssistantOutput) => {
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+                    assistant.push_str(text);
+                }
+            }
+            Some(SessionEventKind::ReasoningSummary) => {
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+                    recovery.push(format!("reasoning summary: {text}"));
+                }
+            }
+            Some(SessionEventKind::AbortRecovery) => {
+                recovery.push(format!("abort recovery: {}", event.payload));
+            }
+            _ => {}
+        }
+    }
+    let mut snapshot = String::new();
+    if !assistant.trim().is_empty() {
+        snapshot.push_str("Partial subagent output before failure:\n");
+        snapshot.push_str(assistant.trim());
+        snapshot.push('\n');
+    }
+    for item in recovery {
+        if !snapshot.is_empty() {
+            snapshot.push('\n');
+        }
+        snapshot.push_str(&item);
+    }
+    if snapshot.trim().is_empty() {
+        None
+    } else {
+        truncate_string_field(&mut snapshot, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
+        Some(snapshot)
+    }
 }
 
 pub(super) fn changed_files_from_tool_results(tool_results: &[ToolResult]) -> Vec<PathBuf> {

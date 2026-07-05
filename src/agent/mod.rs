@@ -800,11 +800,28 @@ impl AgentSession {
             ) {
                 Ok(stream_result) => stream_result,
                 Err(failure) if !auto_continue_used && failure.eligible_for_auto_continue() => {
+                    self.record_auto_continue_decision(
+                        &failure,
+                        "continuing",
+                        None,
+                        &mut state,
+                        &mut run,
+                    )?;
                     self.auto_continue_after_incomplete_stream(&mut state, &mut run)?;
                     auto_continue_used = true;
                     continue;
                 }
                 Err(failure) => {
+                    let reason = if auto_continue_used {
+                        Some("auto-continue already used for this turn")
+                    } else {
+                        failure.auto_continue_block_reason()
+                    };
+                    if failure.recovery_diagnostic_relevant() {
+                        self.record_auto_continue_decision(
+                            &failure, "blocked", reason, &mut state, &mut run,
+                        )?;
+                    }
                     self.record_provider_stream_failure(&failure, &mut state, &mut run)?;
                     return Err(failure.error);
                 }
@@ -1103,6 +1120,41 @@ impl AgentSession {
                 request_input_tokens,
             },
         )
+    }
+
+    fn record_auto_continue_decision(
+        &self,
+        failure: &ProviderStreamFailure,
+        decision: &str,
+        reason: Option<&str>,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<()> {
+        let mut message = format!("provider stream recovery decision: {decision}");
+        if let Some(reason) = reason {
+            message.push_str("; reason: ");
+            message.push_str(reason);
+        }
+        if failure.unsafe_tool_call_progress {
+            message.push_str("; partial tool-call progress observed and raw arguments omitted");
+        }
+        state.session_persistence.try_record(
+            SessionEventKind::Diagnostic,
+            json!({"level":"warning", "message": message}),
+            &mut run.output_sink,
+        )?;
+        if let Some(sink) = run.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::Diagnostic {
+                level: if decision == "continuing" {
+                    "info"
+                } else {
+                    "warning"
+                }
+                .to_string(),
+                message,
+            })?;
+        }
+        Ok(())
     }
 
     fn record_provider_stream_failure(
