@@ -399,6 +399,21 @@ impl Provider for LargeOutputProvider {
     }
 }
 
+struct PartialThenFailProvider;
+
+impl Provider for PartialThenFailProvider {
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        on_event(ProviderEvent::TextDelta(
+            "checkpoint before failure".to_string(),
+        ))?;
+        anyhow::bail!("planned partial failure")
+    }
+}
+
 impl Provider for TokenUsageProvider {
     fn stream(
         &self,
@@ -434,6 +449,7 @@ fn config(provider: Arc<dyn Provider>, cwd: &Path) -> SubagentRunConfig {
         parent_activity_id: None,
         activity_sender: None,
         inherited_hooks: None,
+        semantic_progress_timeout: SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
     }
 }
 
@@ -561,6 +577,42 @@ fn run_subagents_caps_large_child_output_in_result() {
         result
             .output
             .contains(SUBAGENT_TRUNCATION_MARKER.trim_start())
+    );
+}
+
+#[test]
+fn failed_subagent_result_includes_partial_session_snapshot() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let mut cfg = config(Arc::new(PartialThenFailProvider), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "partial fail".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Failed);
+    assert!(
+        result.output.contains("checkpoint before failure"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result
+            .session_path
+            .as_ref()
+            .is_some_and(|path| path.exists())
     );
 }
 
@@ -1365,6 +1417,7 @@ fn child_prompt_reuses_parent_agents_filtered_skills_and_tools() {
         parent_activity_id: None,
         activity_sender: None,
         inherited_hooks: None,
+        semantic_progress_timeout: SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
     };
     run_subagents(
         SubagentsArgs {

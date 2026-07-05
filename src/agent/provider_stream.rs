@@ -79,11 +79,41 @@ impl ProviderStreamFailure {
     }
 
     pub(super) fn eligible_for_auto_continue(&self) -> bool {
-        incomplete_semantic_progress_timeout_error(&self.error)
-            && self.partial_assistant_text
-            && !self.observed_tool_call
-            && !self.observed_function_response_item
-            && !self.cancelled
+        self.auto_continue_block_reason().is_none()
+    }
+
+    pub(super) fn recovery_diagnostic_relevant(&self) -> bool {
+        self.unsafe_tool_call_progress
+            || self.provider_stream_trace.is_some()
+            || incomplete_semantic_progress_timeout_error(&self.error)
+    }
+
+    pub(super) fn auto_continue_block_reason(&self) -> Option<&'static str> {
+        if self.cancelled {
+            return Some("run was cancelled");
+        }
+        if self.unsafe_tool_call_progress {
+            return Some(
+                "partial provider tool-call progress was observed; automatic recovery cannot safely reconstruct arguments",
+            );
+        }
+        if !incomplete_semantic_progress_timeout_error(&self.error) {
+            return Some("failure was not semantic-progress timeout");
+        }
+        if !self.partial_assistant_text {
+            return Some("no partial assistant text was available to continue from");
+        }
+        if self.observed_tool_call {
+            return Some(
+                "complete tool call was observed; automatic recovery must not rerun tools",
+            );
+        }
+        if self.observed_function_response_item {
+            return Some(
+                "provider function response item was observed; automatic recovery must not infer missing protocol state",
+            );
+        }
+        None
     }
 }
 
@@ -314,7 +344,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             unsafe_tool_call_progress,
             reasoning_preview: (!reasoning_preview.trim().is_empty()).then_some(reasoning_preview),
             partial_tool_call_summary: unsafe_tool_call_progress.then(|| {
-                "partial provider tool-call progress observed; raw arguments omitted".to_string()
+                "partial provider tool-call progress observed; raw arguments omitted; complete-tool-call recovery not attempted without a finished parser event".to_string()
             }),
             provider_stream_trace,
             cancelled,
@@ -501,4 +531,37 @@ fn unsafe_tool_call_progress_from_error(error: &anyhow::Error) -> bool {
             .to_string()
             .contains("unsafe tool-call progress observed")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::error::ProviderError;
+
+    #[test]
+    fn auto_continue_block_reason_explains_partial_tool_call_progress() {
+        let failure = ProviderStreamFailure {
+            error: ProviderError::stream_failed_incomplete(
+                "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout",
+            )
+            .into(),
+            partial_assistant_text: true,
+            observed_tool_call: false,
+            observed_function_response_item: false,
+            observed_reasoning_delta: false,
+            unsafe_tool_call_progress: true,
+            reasoning_preview: None,
+            partial_tool_call_summary: Some("partial provider tool-call progress observed; raw arguments omitted".to_string()),
+            provider_stream_trace: None,
+            cancelled: false,
+        };
+
+        assert!(!failure.eligible_for_auto_continue());
+        assert_eq!(
+            failure.auto_continue_block_reason(),
+            Some(
+                "partial provider tool-call progress was observed; automatic recovery cannot safely reconstruct arguments"
+            )
+        );
+    }
 }

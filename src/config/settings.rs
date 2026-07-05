@@ -11,6 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use super::{
@@ -94,6 +95,8 @@ pub struct Settings {
     pub integrations: IntegrationsSettings,
     #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
     pub tui: TuiSettings,
+    #[serde(default, skip_serializing_if = "ProviderStreamSettings::is_default")]
+    pub provider_stream: ProviderStreamSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_primary_agent: Option<String>,
 }
@@ -118,6 +121,7 @@ impl Default for Settings {
             mcp_servers: BTreeMap::new(),
             integrations: IntegrationsSettings::default(),
             tui: TuiSettings::default(),
+            provider_stream: ProviderStreamSettings::default(),
             selected_primary_agent: None,
         }
     }
@@ -255,6 +259,7 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_custom_provider_settings(settings)?;
     validate_context_model_overrides(settings.context.as_ref())?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
+    settings.provider_stream.validate()?;
     Ok(())
 }
 
@@ -432,6 +437,69 @@ pub(crate) fn validate_mcp_server_name(name: &str) -> anyhow::Result<()> {
     {
         anyhow::bail!(
             "mcp server name '{name}' must contain only ASCII letters, digits, '_' or '-'"
+        );
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct ProviderStreamSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_progress_timeout_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_semantic_progress_timeout_seconds: Option<u64>,
+}
+
+pub const DEFAULT_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS: u64 = 60;
+pub const DEFAULT_SUBAGENT_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS: u64 = 120;
+pub const MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS: u64 = 600;
+
+impl Default for ProviderStreamSettings {
+    fn default() -> Self {
+        Self {
+            semantic_progress_timeout_seconds: None,
+            subagent_semantic_progress_timeout_seconds: None,
+        }
+    }
+}
+
+impl ProviderStreamSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub(crate) fn semantic_progress_timeout(&self) -> Duration {
+        Duration::from_secs(
+            self.semantic_progress_timeout_seconds
+                .unwrap_or(DEFAULT_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS),
+        )
+    }
+
+    pub(crate) fn subagent_semantic_progress_timeout(&self) -> Duration {
+        Duration::from_secs(
+            self.subagent_semantic_progress_timeout_seconds
+                .unwrap_or(DEFAULT_SUBAGENT_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS),
+        )
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        validate_provider_stream_timeout(
+            "provider_stream.semantic_progress_timeout_seconds",
+            self.semantic_progress_timeout_seconds,
+        )?;
+        validate_provider_stream_timeout(
+            "provider_stream.subagent_semantic_progress_timeout_seconds",
+            self.subagent_semantic_progress_timeout_seconds,
+        )
+    }
+}
+
+fn validate_provider_stream_timeout(field: &str, value: Option<u64>) -> anyhow::Result<()> {
+    if let Some(value) = value
+        && !(1..=MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS).contains(&value)
+    {
+        anyhow::bail!(
+            "{field} must be between 1 and {MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS} seconds"
         );
     }
     Ok(())
@@ -764,6 +832,8 @@ struct SettingsWire {
     #[serde(default)]
     tui: TuiSettings,
     #[serde(default)]
+    provider_stream: ProviderStreamSettings,
+    #[serde(default)]
     thinking_level: Option<ThinkingLevel>,
     #[serde(default)]
     selected_primary_agent: Option<String>,
@@ -814,6 +884,7 @@ impl<'de> Deserialize<'de> for Settings {
             mcp_servers: wire.mcp_servers,
             integrations: wire.integrations,
             tui: wire.tui,
+            provider_stream: wire.provider_stream,
             selected_primary_agent: wire.selected_primary_agent,
         };
         Ok(settings)
@@ -1431,6 +1502,7 @@ fn update_raw_from_settings(
     let models = serde_json::to_value(&settings.models)?;
     let integrations = serde_json::to_value(&settings.integrations)?;
     let tui = serde_json::to_value(&settings.tui)?;
+    let provider_stream = serde_json::to_value(&settings.provider_stream)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
     let preserve_tools = raw_group_has_unknown_fields(raw, "tools", KNOWN_TOOL_KEYS);
     let preserve_subagents = raw_group_has_unknown_fields(raw, "subagents", KNOWN_SUBAGENTS_KEYS);
@@ -1509,6 +1581,11 @@ fn update_raw_from_settings(
         object.remove("tui");
     } else {
         object.insert("tui".to_string(), tui);
+    }
+    if settings.provider_stream.is_default() {
+        object.remove("provider_stream");
+    } else {
+        object.insert("provider_stream".to_string(), provider_stream);
     }
     if settings.selected_primary_agent.is_some() || object.contains_key("selected_primary_agent") {
         object.insert("selected_primary_agent".to_string(), selected_primary_agent);
@@ -1738,6 +1815,50 @@ mod tests {
         let settings = serde_json::from_str(raw)?;
         validate_settings(&settings)?;
         Ok(settings)
+    }
+
+    #[test]
+    fn provider_stream_settings_defaults_parse_validate_and_resolve() {
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.provider_stream, ProviderStreamSettings::default());
+        assert_eq!(
+            absent.provider_stream.semantic_progress_timeout(),
+            Duration::from_secs(DEFAULT_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS)
+        );
+        assert_eq!(
+            absent.provider_stream.subagent_semantic_progress_timeout(),
+            Duration::from_secs(DEFAULT_SUBAGENT_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS)
+        );
+
+        let configured: Settings = serde_json::from_str(
+            r#"{"provider_stream":{"semantic_progress_timeout_seconds":90,"subagent_semantic_progress_timeout_seconds":180}}"#,
+        )
+        .unwrap();
+        validate_settings(&configured).unwrap();
+        assert_eq!(
+            configured.provider_stream.semantic_progress_timeout(),
+            Duration::from_secs(90)
+        );
+        assert_eq!(
+            configured
+                .provider_stream
+                .subagent_semantic_progress_timeout(),
+            Duration::from_secs(180)
+        );
+
+        let too_low = parse_validated_settings(
+            r#"{"provider_stream":{"semantic_progress_timeout_seconds":0}}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(too_low.contains("provider_stream.semantic_progress_timeout_seconds"));
+
+        let too_high = parse_validated_settings(
+            r#"{"provider_stream":{"subagent_semantic_progress_timeout_seconds":601}}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(too_high.contains("provider_stream.subagent_semantic_progress_timeout_seconds"));
     }
 
     #[test]

@@ -685,6 +685,7 @@ fn subagents_final_result_is_sent_to_parent_continuation() {
         parent_activity_id: None,
         activity_sender: None,
         inherited_hooks: None,
+        semantic_progress_timeout: std::time::Duration::from_millis(40),
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -756,6 +757,7 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
         parent_activity_id: None,
         activity_sender: None,
         inherited_hooks: None,
+        semantic_progress_timeout: std::time::Duration::from_millis(40),
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -860,6 +862,7 @@ fn inherited_child_hook_context_stays_child_local() {
         parent_activity_id: None,
         activity_sender: None,
         inherited_hooks: Some(hooks),
+        semantic_progress_timeout: std::time::Duration::from_millis(40),
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -979,6 +982,7 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
         parent_activity_id: None,
         activity_sender: None,
         inherited_hooks: Some(hooks),
+        semantic_progress_timeout: std::time::Duration::from_millis(40),
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
