@@ -350,6 +350,7 @@ fn selected_activity_update_invalidates_body_window_cache() {
             .iter()
             .any(|line| { line.plain_text().contains("before sentinel") })
     );
+    assert!(state.detail_body_visual_rows(80) > 0);
     assert!(
         state
             .activity_render_cache

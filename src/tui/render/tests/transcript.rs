@@ -234,6 +234,7 @@ fn render_transcript_markdown_code_and_boundaries() {
     let backend = TestBackend::new(100, 30);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
     let rendered = buffer
         .content()
@@ -271,6 +272,7 @@ fn render_transcript_assistant_diff_fence_uses_diff_styles() {
     let backend = TestBackend::new(80, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
 
     assert!(find_text(buffer, "language: diff").is_some());
@@ -291,6 +293,7 @@ fn render_transcript_multiline_markdown_preserves_alignment() {
 
     let backend = TestBackend::new(80, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let layout = layout_for(Rect::new(0, 0, 80, 20), &state);
     let rendered = rendered_text_in_area(terminal.backend().buffer(), layout.transcript);

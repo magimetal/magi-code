@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::{ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus};
 
 #[test]
 fn layout_mode_defaults_and_switches_without_touching_display_state() {
@@ -65,4 +66,32 @@ fn pane_focus_defaults_and_switches_without_touching_display_state() {
     assert_eq!(state.transcript_scroll, 4);
     assert_eq!(state.activity_scroll, 5);
     assert_eq!(state.detail_scroll, 6);
+}
+
+#[test]
+fn detail_first_scroll_and_window_do_not_build_full_wrap_cache() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("tool-large-detail");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("large detail"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: (0..200)
+            .map(|index| format!("detail line {index}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    });
+
+    assert!(state.scroll_detail_down_by(3, 6, 80));
+    let window = state.selected_activity_body_window(6, 80);
+
+    assert!(window.lines.len() <= 6);
+    let cache = state.activity_render_cache.borrow();
+    let detail = cache.selected_detail.as_ref().expect("detail cache");
+    assert!(detail.body_wrap_cache.is_empty());
 }

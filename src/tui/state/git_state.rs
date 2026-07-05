@@ -226,6 +226,15 @@ impl GitPaneState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
+        let wrap_width = wrap_width.max(1);
+        if !self.diff_wrap_cache.borrow().contains_key(&wrap_width)
+            && usize::from(rows) <= usize::from(visible_rows.max(1))
+        {
+            let before = self.diff_scroll;
+            self.diff_scroll = self.diff_scroll.saturating_add(usize::from(rows));
+            return self.diff_scroll != before;
+        }
+
         let before = self.diff_render_scroll(visible_rows, wrap_width);
         self.diff_scroll = self
             .diff_scroll
@@ -251,23 +260,30 @@ impl GitPaneState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> GitDiffVisibleWindow {
-        if visible_rows == 0 || wrap_width == 0 || self.diff_display_lines.is_empty() {
+        let wrap_width = wrap_width.max(1);
+        if visible_rows == 0 || self.diff_display_lines.is_empty() {
             return GitDiffVisibleWindow {
                 lines: Vec::new(),
                 scroll_offset: 0,
             };
         }
 
-        self.ensure_diff_wrap_cache(wrap_width);
-        let start_row = usize::from(self.diff_render_scroll(visible_rows, wrap_width));
-        let end_row = start_row.saturating_add(usize::from(visible_rows));
-        let cache = self.diff_wrap_cache.borrow();
-        let Some(wrap_cache) = cache.get(&wrap_width) else {
-            return GitDiffVisibleWindow {
-                lines: Vec::new(),
-                scroll_offset: 0,
-            };
-        };
+        if let Some(wrap_cache) = self.diff_wrap_cache.borrow().get(&wrap_width) {
+            return self.diff_visible_window_from_cache(wrap_cache, visible_rows);
+        }
+        self.diff_visible_window_partial(visible_rows, wrap_width)
+    }
+
+    fn diff_visible_window_from_cache(
+        &self,
+        wrap_cache: &GitDiffWrapCache,
+        visible_rows: u16,
+    ) -> GitDiffVisibleWindow {
+        let visible_rows = usize::from(visible_rows);
+        let start_row = self
+            .diff_scroll
+            .min(wrap_cache.total_rows.saturating_sub(visible_rows));
+        let end_row = start_row.saturating_add(visible_rows);
         let first = wrap_cache
             .row_starts
             .partition_point(|start| *start <= start_row)
@@ -281,6 +297,45 @@ impl GitPaneState {
         }
         let scroll_offset = start_row.saturating_sub(wrap_cache.row_starts[first]);
 
+        GitDiffVisibleWindow {
+            lines: self.diff_display_lines[first..end].to_vec(),
+            scroll_offset: transcript::usize_to_u16_saturating(scroll_offset),
+        }
+    }
+
+    fn diff_visible_window_partial(
+        &self,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> GitDiffVisibleWindow {
+        let visible_end = self.diff_scroll.saturating_add(usize::from(visible_rows));
+        let mut current_row = 0usize;
+        let mut first = None;
+        let mut end = 0usize;
+        let mut scroll_offset = 0usize;
+        for (index, line) in self.diff_display_lines.iter().enumerate() {
+            let rows = transcript::ratatui_wrapped_line_rows(vec![line.clone()], wrap_width);
+            let next_row = current_row.saturating_add(rows);
+            if next_row <= self.diff_scroll {
+                current_row = next_row;
+                continue;
+            }
+            if first.is_none() {
+                first = Some(index);
+                scroll_offset = self.diff_scroll.saturating_sub(current_row);
+            }
+            if current_row >= visible_end {
+                break;
+            }
+            end = index.saturating_add(1);
+            current_row = next_row;
+        }
+        let Some(first) = first else {
+            return GitDiffVisibleWindow {
+                lines: Vec::new(),
+                scroll_offset: 0,
+            };
+        };
         GitDiffVisibleWindow {
             lines: self.diff_display_lines[first..end].to_vec(),
             scroll_offset: transcript::usize_to_u16_saturating(scroll_offset),
@@ -411,6 +466,45 @@ mod tests {
         assert_eq!(window.scroll_offset, 0);
         assert_eq!(window.lines.len(), 6);
         assert!(line_text(&window.lines[0]).contains("line 0"));
+    }
+
+    #[test]
+    fn diff_visible_window_does_not_build_full_wrap_cache_on_first_draw() {
+        let mut state = GitPaneState::default();
+        state.replace_rendered_diff(RenderedGitDiff::from_text(
+            (0..200)
+                .map(|line| format!("line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ));
+
+        let window = state.diff_visible_window(6, 80);
+
+        assert_eq!(window.lines.len(), 6);
+        assert!(state.diff_wrap_cache.borrow().is_empty());
+    }
+
+    #[test]
+    fn diff_visible_window_scrolls_without_full_wrap_cache() {
+        let mut state = GitPaneState::default();
+        state.replace_rendered_diff(RenderedGitDiff::from_text(
+            (0..200)
+                .map(|line| format!("sentinel-{line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ));
+
+        assert!(state.scroll_diff_down_by(3, 6, 80));
+        let window = state.diff_visible_window(6, 80);
+        let rendered = window
+            .lines
+            .iter()
+            .map(line_text)
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(rendered.contains("sentinel-3"), "{rendered}");
+        assert!(state.diff_wrap_cache.borrow().is_empty());
     }
 
     #[test]

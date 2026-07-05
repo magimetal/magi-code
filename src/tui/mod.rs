@@ -208,9 +208,16 @@ pub(crate) fn send_critical(sender: &Sender<TuiEvent>, event: TuiEvent) -> anyho
 }
 
 pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
-    // High-volume previews use bounded drop-on-full backpressure. This protects
-    // provider/tool progress; it is not render throttling because received
-    // visible events render on next available frame.
+    // High-volume previews use bounded drop-on-full backpressure. Keep a small
+    // queue reserve so critical final/control events do not sit behind stale
+    // preview bursts before their bounded send timeout starts failing.
+    const BEST_EFFORT_QUEUE_RESERVE: usize = 64;
+    if sender.capacity().is_some_and(|capacity| {
+        capacity > BEST_EFFORT_QUEUE_RESERVE
+            && sender.len() >= capacity.saturating_sub(BEST_EFFORT_QUEUE_RESERVE)
+    }) {
+        return;
+    }
     match sender.try_send(event) {
         Ok(()) | Err(crossbeam_channel::TrySendError::Full(_)) => {}
         Err(crossbeam_channel::TrySendError::Disconnected(_)) => {}
@@ -218,6 +225,7 @@ pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
 }
 
 pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
+    crate::rendering::highlight::prewarm();
     install_terminal_restore_panic_hook();
     let (sender, receiver) = bounded::<TuiEvent>(1024);
     let mut app = MissionControlApp::new(config, sender);

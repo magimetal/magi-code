@@ -1,5 +1,78 @@
 use super::*;
 
+fn selected_activity_body_window_from_cache(
+    body_lines: &[DisplayLine],
+    wrap_cache: &ActivityBodyWrapCache,
+    detail_scroll: usize,
+    body_height: u16,
+) -> ActivityBodyWindow {
+    let body_height = usize::from(body_height);
+    let render_scroll = detail_scroll.min(wrap_cache.total_rows.saturating_sub(body_height));
+    let viewport_end = render_scroll.saturating_add(body_height);
+    if wrap_cache.total_rows == 0 || body_lines.is_empty() {
+        return ActivityBodyWindow {
+            lines: Vec::new(),
+            scroll_offset: 0,
+        };
+    }
+    let first = wrap_cache
+        .row_starts
+        .partition_point(|start| *start <= render_scroll)
+        .saturating_sub(1);
+    let mut end = first;
+    while end < wrap_cache.row_starts.len()
+        && wrap_cache.row_starts[end] < viewport_end
+        && wrap_cache.line_rows[end] > 0
+    {
+        end += 1;
+    }
+    let scroll_offset = render_scroll.saturating_sub(wrap_cache.row_starts[first]);
+    ActivityBodyWindow {
+        lines: body_lines[first..end].to_vec(),
+        scroll_offset,
+    }
+}
+
+fn selected_activity_body_window_partial(
+    body_lines: &[DisplayLine],
+    detail_scroll: usize,
+    body_height: u16,
+    wrap_width: u16,
+) -> ActivityBodyWindow {
+    let visible_end = detail_scroll.saturating_add(usize::from(body_height));
+    let mut current_row = 0usize;
+    let mut first = None;
+    let mut end = 0usize;
+    let mut scroll_offset = 0usize;
+    for (index, line) in body_lines.iter().enumerate() {
+        let rows = transcript::ratatui_wrapped_visual_rows(&line.plain_text(), wrap_width);
+        let next_row = current_row.saturating_add(rows);
+        if next_row <= detail_scroll {
+            current_row = next_row;
+            continue;
+        }
+        if first.is_none() {
+            first = Some(index);
+            scroll_offset = detail_scroll.saturating_sub(current_row);
+        }
+        if current_row >= visible_end {
+            break;
+        }
+        end = index.saturating_add(1);
+        current_row = next_row;
+    }
+    let Some(first) = first else {
+        return ActivityBodyWindow {
+            lines: Vec::new(),
+            scroll_offset: 0,
+        };
+    };
+    ActivityBodyWindow {
+        lines: body_lines[first..end].to_vec(),
+        scroll_offset,
+    }
+}
+
 impl MissionControlState {
     pub(crate) fn focus_activity_layout(&mut self) {
         self.layout_mode = TuiLayoutMode::ActivityFocused;
@@ -158,6 +231,18 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
+        if self
+            .transcript_cache
+            .borrow()
+            .visual_rows
+            .get(&wrap_width.max(1))
+            .is_none()
+        {
+            let before = self.transcript_scroll;
+            self.transcript_scroll = self.transcript_scroll.saturating_add(usize::from(rows));
+            return self.transcript_scroll != before;
+        }
+
         let before = self.transcript_render_scroll(visible_rows, wrap_width);
         let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
         self.transcript_scroll = self
@@ -173,6 +258,18 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
+        if self
+            .transcript_cache
+            .borrow()
+            .visual_rows
+            .get(&wrap_width.max(1))
+            .is_none()
+        {
+            let before = self.transcript_scroll;
+            self.transcript_scroll = self.transcript_scroll.saturating_sub(usize::from(rows));
+            return self.transcript_scroll != before;
+        }
+
         let before = self.transcript_render_scroll(visible_rows, wrap_width);
         let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
         self.transcript_scroll = self
@@ -346,6 +443,19 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
+        let wrap_width = wrap_width.max(1);
+        let cache_ready = self
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .is_some_and(|detail| detail.body_wrap_cache.contains_key(&wrap_width));
+        if !cache_ready && usize::from(rows) <= usize::from(visible_rows.max(1)) {
+            let before = self.detail_scroll;
+            self.detail_scroll = self.detail_scroll.saturating_add(usize::from(rows));
+            return self.detail_scroll != before;
+        }
+
         let before = self.detail_render_scroll(visible_rows, wrap_width);
         let overflow = self.detail_scroll_overflow(visible_rows, wrap_width);
         self.detail_scroll = self
@@ -427,20 +537,7 @@ impl MissionControlState {
                 scroll_offset: 0,
             };
         }
-        self.ensure_selected_activity_body_wrap_cache(wrap_width);
-        let body_height = usize::from(body_height);
-        let render_scroll = {
-            let cache = self.activity_render_cache.borrow();
-            let total_rows = cache
-                .selected_detail
-                .as_ref()
-                .and_then(|detail| detail.body_wrap_cache.get(&wrap_width))
-                .map(|cache| cache.total_rows)
-                .unwrap_or_default();
-            self.detail_scroll
-                .min(total_rows.saturating_sub(body_height))
-        };
-        let viewport_end = render_scroll.saturating_add(body_height);
+        self.ensure_selected_activity_detail_cache();
         let cache = self.activity_render_cache.borrow();
         let Some(detail) = cache.selected_detail.as_ref() else {
             return ActivityBodyWindow {
@@ -448,34 +545,26 @@ impl MissionControlState {
                 scroll_offset: 0,
             };
         };
-        let Some(wrap_cache) = detail.body_wrap_cache.get(&wrap_width) else {
-            return ActivityBodyWindow {
-                lines: Vec::new(),
-                scroll_offset: 0,
-            };
-        };
-        if wrap_cache.total_rows == 0 || detail.body_lines.is_empty() {
+        if detail.body_lines.is_empty() {
             return ActivityBodyWindow {
                 lines: Vec::new(),
                 scroll_offset: 0,
             };
         }
-        let first = wrap_cache
-            .row_starts
-            .partition_point(|start| *start <= render_scroll)
-            .saturating_sub(1);
-        let mut end = first;
-        while end < wrap_cache.row_starts.len()
-            && wrap_cache.row_starts[end] < viewport_end
-            && wrap_cache.line_rows[end] > 0
-        {
-            end += 1;
+        if let Some(wrap_cache) = detail.body_wrap_cache.get(&wrap_width) {
+            return selected_activity_body_window_from_cache(
+                &detail.body_lines,
+                wrap_cache,
+                self.detail_scroll,
+                body_height,
+            );
         }
-        let scroll_offset = render_scroll.saturating_sub(wrap_cache.row_starts[first]);
-        ActivityBodyWindow {
-            lines: detail.body_lines[first..end].to_vec(),
-            scroll_offset,
-        }
+        selected_activity_body_window_partial(
+            &detail.body_lines,
+            self.detail_scroll,
+            body_height,
+            wrap_width,
+        )
     }
 
     fn ensure_selected_activity_body_wrap_cache(&self, wrap_width: u16) {

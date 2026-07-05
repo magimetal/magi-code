@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Improved Mission Control TUI frame latency under streaming and scrollback load by deferring expensive startup/state work, caching visible transcript/card projections, and preserving selection/render correctness with focused regression coverage.
+
 ## [0.49.7] - 2026-07-05
 
 ### Added

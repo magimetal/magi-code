@@ -146,6 +146,17 @@ pub(super) fn transcript_card_content_marker(
     if state.active_assistant_transcript_index() == Some(entry_index) {
         hash ^= 0x9e37_79b9_7f4a_7c15;
     }
+    let plain_first_marker = state.final_assistant_plain_first_marker(entry_index);
+    match plain_first_marker {
+        1 => {
+            hash ^= 0x517c_c1b7_dae5_8a2d;
+            if state.transcript_selection_active() {
+                hash ^= 0x3c8b_a73d_142f_e9b6;
+            }
+        }
+        2 => hash ^= 0xa24f_9c3e_65b1_d47a,
+        _ => {}
+    }
     if let Some(link) = state.transcript_activity_links.get(&entry_index) {
         hash = hash_combine(hash, stable_hash(link.activity_id.as_str().as_bytes()));
         hash = hash_combine(hash, stable_hash(link.tool_name.as_bytes()));
@@ -186,7 +197,13 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
                 "🧠Reasoning Summary",
                 body,
             ),
-            "assistant" => assistant_card(id, body, active_assistant),
+            "assistant" => assistant_card(
+                id,
+                body,
+                active_assistant,
+                !state.transcript_selection_active()
+                    && state.consume_final_assistant_plain_first(entry_index),
+            ),
             "tool" => tool_card(state, id, link, body),
             "error" => basic_card(id, TranscriptCardRole::Error, "Error", body),
             "session" => basic_card(id, TranscriptCardRole::Session, "Session", body),
@@ -243,12 +260,17 @@ fn basic_card(
     }
 }
 
-fn assistant_card(id: TranscriptCardId, body: &str, streaming: bool) -> TranscriptCard {
+fn assistant_card(
+    id: TranscriptCardId,
+    body: &str,
+    streaming: bool,
+    plain_first_final: bool,
+) -> TranscriptCard {
     let body = transcript::sanitize_preview(body.trim_end_matches('\n'));
     let rendered_body = streaming_assistant_render_body(&body, streaming);
     let assistant_lines = render(
         &rendered_body,
-        if streaming {
+        if streaming || plain_first_final {
             RenderInputKind::Plain
         } else {
             RenderInputKind::Markdown

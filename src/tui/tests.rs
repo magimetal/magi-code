@@ -201,6 +201,33 @@ fn send_tool_result(sender: &Sender<TuiEvent>, name: &str, success: bool) {
 }
 
 #[test]
+fn best_effort_sends_leave_queue_reserve_for_critical_events() {
+    let (sender, receiver) = bounded::<TuiEvent>(128);
+    for index in 0..64 {
+        sender
+            .send(TuiEvent::Output(OutputEvent::AssistantDelta {
+                text: format!("queued {index}"),
+            }))
+            .unwrap();
+    }
+
+    send_best_effort(
+        &sender,
+        TuiEvent::Output(OutputEvent::AssistantDelta {
+            text: "dropped preview".to_string(),
+        }),
+    );
+    send_critical(&sender, TuiEvent::Done).unwrap();
+
+    let events = receiver.try_iter().collect::<Vec<_>>();
+    assert_eq!(events.len(), 65);
+    assert!(matches!(events.last(), Some(TuiEvent::Done)));
+    assert!(!events.iter().any(|event| {
+        matches!(event, TuiEvent::Output(OutputEvent::AssistantDelta { text }) if text == "dropped preview")
+    }));
+}
+
+#[test]
 fn successful_write_tool_result_requests_git_refresh() {
     let (sender, receiver) = bounded::<TuiEvent>(1);
     send_tool_result(&sender, "write", true);

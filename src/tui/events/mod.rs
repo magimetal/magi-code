@@ -12,6 +12,8 @@ use crate::{
 };
 use crossbeam_channel::Sender;
 
+const ASSISTANT_ACTIVITY_DELTA_BYTES: usize = 96;
+
 pub(crate) struct TuiOutputSink {
     sender: Sender<TuiEvent>,
     activity_sender: ActivitySender,
@@ -19,6 +21,7 @@ pub(crate) struct TuiOutputSink {
     reasoning_summary_group: ReasoningSummaryGroup,
     assistant_turn: usize,
     assistant_started: bool,
+    pending_assistant_activity: String,
 }
 
 impl TuiOutputSink {
@@ -34,6 +37,7 @@ impl TuiOutputSink {
             reasoning_summary_group: ReasoningSummaryGroup::default(),
             assistant_turn: 0,
             assistant_started: false,
+            pending_assistant_activity: String::new(),
         }
     }
     fn emit_primary_reasoning_summary_lines(&mut self, text: &str) -> anyhow::Result<()> {
@@ -46,10 +50,23 @@ impl TuiOutputSink {
         Ok(())
     }
 
+    fn assistant_activity_id(&self) -> ActivityId {
+        ActivityId::new(format!("assistant/{}", self.assistant_turn))
+    }
+
+    fn flush_assistant_activity_delta(&mut self) -> anyhow::Result<()> {
+        if self.pending_assistant_activity.is_empty() {
+            return Ok(());
+        }
+        let id = self.assistant_activity_id();
+        let preview = std::mem::take(&mut self.pending_assistant_activity);
+        self.activity_event(ActivityEvent::Delta { id, preview })
+    }
+
     fn emit_assistant_activity(&mut self, text: &str) -> anyhow::Result<()> {
         if !self.assistant_started {
             self.assistant_started = true;
-            let id = ActivityId::new(format!("assistant/{}", self.assistant_turn));
+            let id = self.assistant_activity_id();
             self.activity_event(ActivityEvent::Started {
                 id,
                 parent_id: None,
@@ -58,17 +75,20 @@ impl TuiOutputSink {
                 metadata: ActivityMetadata::new("assistant"),
             })?;
         }
-        let id = ActivityId::new(format!("assistant/{}", self.assistant_turn));
-        self.activity_event(ActivityEvent::Delta {
-            id,
-            preview: text.to_string(),
-        })
+        self.pending_assistant_activity.push_str(text);
+        if self.pending_assistant_activity.len() >= ASSISTANT_ACTIVITY_DELTA_BYTES
+            || self.pending_assistant_activity.contains('\n')
+        {
+            self.flush_assistant_activity_delta()?;
+        }
+        Ok(())
     }
 
     fn finish_assistant_activity(&mut self) -> anyhow::Result<()> {
         if self.assistant_started {
+            self.flush_assistant_activity_delta()?;
             self.assistant_started = false;
-            let id = ActivityId::new(format!("assistant/{}", self.assistant_turn));
+            let id = self.assistant_activity_id();
             self.assistant_turn += 1;
             self.activity_event(ActivityEvent::Finished {
                 id,
@@ -501,7 +521,7 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(deltas, vec!["hello", " world"]);
+        assert_eq!(deltas, vec!["hello world"]);
 
         let finished = events.iter().find(|e| {
             matches!(e, TuiEvent::Activity(ActivityEvent::Finished { id, status, .. })

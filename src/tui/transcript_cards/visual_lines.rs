@@ -33,6 +33,7 @@ pub(crate) struct TranscriptActivityButton {
 pub(crate) struct TranscriptVisualLine {
     pub(crate) line: Line<'static>,
     pub(crate) copy_text: String,
+    pub(crate) copy_byte_range: Option<(usize, usize)>,
     pub(crate) copyable: bool,
     pub(crate) copy_continuation: bool,
     pub(crate) visual_copy_column_offset: u16,
@@ -40,11 +41,13 @@ pub(crate) struct TranscriptVisualLine {
 }
 
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
-    if width >= CARD_LAYOUT_MIN_WIDTH {
+    let mut lines = if width >= CARD_LAYOUT_MIN_WIDTH {
         wide_visual_lines(state, width)
     } else {
         compact_visual_lines(state)
-    }
+    };
+    annotate_copy_byte_ranges(&mut lines, 0, false);
+    lines
 }
 
 pub(crate) fn cached_visual_lines_ref(
@@ -99,16 +102,6 @@ pub(crate) fn visible_tail_lines(
     visible_scrollback_lines(state, width, visible_rows, 0)
 }
 
-pub(crate) fn visible_uncached_lines(
-    state: &MissionControlState,
-    width: u16,
-    visible_start: usize,
-    visible_rows: u16,
-) -> VisibleTranscriptLines {
-    let lines = crate::tui::render::transcript::uncached_transcript_visual_lines(state, width);
-    visible_lines_from_visual_lines(&lines, width, visible_start, visible_rows)
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct VisibleTranscriptLines {
     pub(crate) lines: Vec<Line<'static>>,
@@ -121,6 +114,8 @@ pub(crate) struct VisibleTranscriptVisualLines {
     pub(crate) lines: Vec<TranscriptVisualLine>,
     pub(crate) scroll_offset: usize,
     pub(crate) has_overflow_above: bool,
+    #[cfg(test)]
+    pub(crate) visual_start_row: usize,
 }
 
 impl VisibleTranscriptVisualLines {
@@ -131,6 +126,28 @@ impl VisibleTranscriptVisualLines {
             has_overflow_above: self.has_overflow_above,
         }
     }
+}
+
+fn annotate_copy_byte_ranges(
+    lines: &mut [TranscriptVisualLine],
+    mut byte_base: usize,
+    mut copy_line_seen: bool,
+) -> (usize, bool) {
+    for line in lines {
+        line.copy_byte_range = None;
+        if !line.copyable {
+            continue;
+        }
+        if !line.copy_continuation && copy_line_seen {
+            byte_base = byte_base.saturating_add(1);
+        }
+        copy_line_seen = true;
+        let line_start = byte_base;
+        let line_end = line_start.saturating_add(line.copy_text.len());
+        line.copy_byte_range = Some((line_start, line_end));
+        byte_base = line_end;
+    }
+    (byte_base, copy_line_seen)
 }
 
 pub(crate) fn visible_visual_lines_windowed(
@@ -162,14 +179,18 @@ pub(crate) fn visible_visual_lines_windowed(
             lines: visible_lines,
             scroll_offset,
             has_overflow_above: visible_start > 0,
+            #[cfg(test)]
+            visual_start_row: visible_start,
         };
     }
 
     let mut user_turn_seen = false;
+    let mut byte_base = 0usize;
+    let mut copy_line_seen = false;
     for (entry_index, entry) in state.transcript.iter().enumerate() {
         let card = cached_project_entry(state, entry_index, entry);
         let prepend_separator = card.role == TranscriptCardRole::UserPrompt && user_turn_seen;
-        let block = card_visual_lines(
+        let mut block = card_visual_lines(
             &card,
             state.is_transcript_focused(),
             width,
@@ -179,12 +200,18 @@ pub(crate) fn visible_visual_lines_windowed(
         if card.role == TranscriptCardRole::UserPrompt {
             user_turn_seen = true;
         }
+        let (next_byte_base, next_copy_line_seen) =
+            annotate_copy_byte_ranges(&mut block, byte_base, copy_line_seen);
+        byte_base = next_byte_base;
+        copy_line_seen = next_copy_line_seen;
         for line in block {
             if current_row >= stop_row {
                 return VisibleTranscriptVisualLines {
                     lines: visible_lines,
                     scroll_offset,
                     has_overflow_above: visible_start > 0,
+                    #[cfg(test)]
+                    visual_start_row: visible_start,
                 };
             }
             append_visible_visual_line(
@@ -203,6 +230,8 @@ pub(crate) fn visible_visual_lines_windowed(
         lines: visible_lines,
         scroll_offset,
         has_overflow_above: visible_start > 0,
+        #[cfg(test)]
+        visual_start_row: visible_start,
     }
 }
 
@@ -237,7 +266,7 @@ pub(crate) fn visible_scrollback_visual_lines(
             prepend_separator,
         );
         collected_rows = collected_rows.saturating_add(visual_rows_for_lines(&block, width));
-        blocks.push(block);
+        blocks.push((entry_index, block));
         if entry_index == 0 {
             reached_start = true;
             break;
@@ -247,7 +276,11 @@ pub(crate) fn visible_scrollback_visual_lines(
         }
     }
 
-    let lines = blocks.into_iter().rev().flatten().collect::<Vec<_>>();
+    let lines = blocks
+        .into_iter()
+        .rev()
+        .flat_map(|(_, block)| block)
+        .collect::<Vec<_>>();
     let visible_start = collected_rows
         .saturating_sub(visible_rows)
         .saturating_sub(scrollback_rows);
@@ -279,16 +312,6 @@ fn append_visible_visual_line(
         visible_lines.push(line);
     }
     *current_row = next_row;
-}
-
-fn visible_lines_from_visual_lines(
-    lines: &[TranscriptVisualLine],
-    width: u16,
-    visible_start: usize,
-    visible_rows: u16,
-) -> VisibleTranscriptLines {
-    visible_visual_lines_from_visual_lines(lines, width, visible_start, visible_rows)
-        .into_visible_lines()
 }
 
 fn visible_visual_lines_from_visual_lines(
@@ -323,6 +346,8 @@ fn visible_visual_lines_from_visual_lines(
         lines: visible_lines,
         scroll_offset,
         has_overflow_above: visible_start > 0,
+        #[cfg(test)]
+        visual_start_row: visible_start,
     }
 }
 
@@ -450,6 +475,7 @@ fn append_compact_card_lines(
     lines.push(TranscriptVisualLine {
         line: Line::from(Span::styled(title.clone(), label_style)),
         copy_text: title,
+        copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: 0,
@@ -475,6 +501,7 @@ fn append_wide_card_lines(
             label_style,
         )),
         copy_text: title,
+        copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: 3,
@@ -527,6 +554,7 @@ fn append_card_body_lines(
                 lines.push(TranscriptVisualLine {
                     line: indent_display_line(line.clone(), "  "),
                     copy_text: format!("  {copy_text}"),
+                    copy_byte_range: None,
                     copyable: true,
                     copy_continuation: false,
                     visual_copy_column_offset: code_block_gutter_copy_offset(line),
@@ -613,6 +641,7 @@ fn push_text_line(
     lines.push(TranscriptVisualLine {
         line: Line::from(Span::styled(text.clone(), style)),
         copy_text: text,
+        copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: 0,
@@ -645,6 +674,7 @@ fn push_activity_button_line(
             Span::styled(button.to_string(), button_style),
         ]),
         copy_text: String::new(),
+        copy_byte_range: None,
         copyable: true,
         copy_continuation: true,
         visual_copy_column_offset: 0,
@@ -677,6 +707,7 @@ fn push_wide_spans(
         lines.push(TranscriptVisualLine {
             line: wide_body_line(row_spans, width, edge_style),
             copy_text,
+            copy_byte_range: None,
             copyable: true,
             copy_continuation: index > 0,
             visual_copy_column_offset: 2,
@@ -731,6 +762,7 @@ fn push_wide_assistant_spans(
                 edge_style,
             ),
             copy_text,
+            copy_byte_range: None,
             copyable: true,
             copy_continuation: index > 0,
             visual_copy_column_offset,
@@ -950,6 +982,7 @@ fn blank_visual_line(_card: &TranscriptCard) -> TranscriptVisualLine {
     TranscriptVisualLine {
         line: Line::from(""),
         copy_text: String::new(),
+        copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: 0,
@@ -964,6 +997,7 @@ fn separator_visual_line(_card: &TranscriptCard) -> TranscriptVisualLine {
             MATRIX_GREEN.dim(false).add_modifier(Modifier::DIM),
         )),
         copy_text: TRANSCRIPT_TURN_SEPARATOR.to_string(),
+        copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: 0,
@@ -978,6 +1012,7 @@ fn wide_separator_visual_line(_card: &TranscriptCard, width: u16) -> TranscriptV
             MATRIX_GREEN.dim(false).add_modifier(Modifier::DIM),
         )),
         copy_text: TRANSCRIPT_TURN_SEPARATOR.to_string(),
+        copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: 0,
@@ -1023,6 +1058,7 @@ fn wide_bottom_visual_line(
     TranscriptVisualLine {
         line,
         copy_text: String::new(),
+        copy_byte_range: None,
         copyable: false,
         copy_continuation: false,
         visual_copy_column_offset: 0,

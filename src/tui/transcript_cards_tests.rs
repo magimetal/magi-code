@@ -1169,6 +1169,56 @@ fn streaming_assistant_renders_markdown_as_plain_text() {
 }
 
 #[test]
+fn completed_assistant_projects_plain_first_then_rich_without_changing_body() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "**bold**".to_string(),
+    });
+
+    state.enable_final_assistant_plain_first_for_next_paint();
+    let first = project_cards(&state);
+    assert_eq!(first[0].status, TranscriptCardStatus::Success);
+    assert_eq!(first[0].body, "**bold**");
+    assert_eq!(plain_projection(&first[0].assistant_lines), "**bold**");
+
+    let second = project_cards(&state);
+    assert_eq!(second[0].body, "**bold**");
+    assert_eq!(plain_projection(&second[0].assistant_lines), "bold");
+}
+
+#[test]
+fn completed_assistant_plain_first_waits_while_transcript_selection_active() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "**bold**".to_string(),
+    });
+
+    state.enable_final_assistant_plain_first_for_next_paint();
+    state.start_selection(
+        crate::tui::layout::TuiPane::Transcript,
+        crate::tui::input::selection::TextPosition::new(0, 0, 0),
+    );
+    let selected_visible = state.visible_transcript_lines(CARD_LAYOUT_MIN_WIDTH, 10);
+    let selected_render = selected_visible
+        .lines
+        .iter()
+        .map(line_text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(selected_render.contains("bold"), "{selected_render}");
+    assert!(!selected_render.contains("**bold**"), "{selected_render}");
+
+    assert!(state.clear_selection());
+    let first = project_cards(&state);
+    assert_eq!(first[0].body, "**bold**");
+    assert_eq!(plain_projection(&first[0].assistant_lines), "**bold**");
+
+    let second = project_cards(&state);
+    assert_eq!(second[0].body, "**bold**");
+    assert_eq!(plain_projection(&second[0].assistant_lines), "bold");
+}
+
+#[test]
 fn completed_assistant_renders_markdown_projection() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::AssistantComplete {

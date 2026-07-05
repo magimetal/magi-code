@@ -11,10 +11,12 @@ pub(crate) use projection::{
     TranscriptCardRole, TranscriptCardStatus, project_cards, project_entry_count_for_test,
     reset_project_entry_count_for_test,
 };
+#[cfg(test)]
+pub(crate) use visual_lines::visual_lines;
 pub(crate) use visual_lines::{
     TranscriptVisualLine, VisibleTranscriptLines, cached_visual_lines_ref, rendered_line_text,
-    visible_scrollback_lines, visible_tail_lines, visible_uncached_lines, visual_line_rows,
-    visual_lines,
+    visible_scrollback_lines, visible_scrollback_visual_lines, visible_tail_lines,
+    visual_line_rows,
 };
 
 #[cfg(test)]

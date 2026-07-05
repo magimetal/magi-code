@@ -148,6 +148,9 @@ pub(crate) struct MissionControlState {
     pub(crate) transcript: Vec<String>,
     pub(crate) transcript_activity_links: HashMap<usize, TranscriptActivityLink>,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
+    pub(super) final_assistant_plain_first_entries: RefCell<HashSet<usize>>,
+    pub(super) final_assistant_rich_refresh_entries: RefCell<HashSet<usize>>,
+    pub(super) final_assistant_plain_first_enabled: Cell<bool>,
     pub(super) transcript_visual_generation: Cell<u64>,
     #[cfg(any(test, debug_assertions))]
     pub(crate) perf: super::perf::TuiPerfCounters,
@@ -236,6 +239,13 @@ impl MissionControlState {
     }
 
     pub(crate) fn invalidate_transcript_cache(&self) {
+        self.final_assistant_plain_first_entries
+            .borrow_mut()
+            .clear();
+        self.final_assistant_rich_refresh_entries
+            .borrow_mut()
+            .clear();
+        self.final_assistant_plain_first_enabled.set(false);
         self.bump_transcript_visual_generation();
         self.transcript_cache.borrow_mut().clear();
     }
@@ -249,6 +259,13 @@ impl MissionControlState {
         if entry_index >= self.transcript.len() {
             return;
         }
+        self.final_assistant_plain_first_entries
+            .borrow_mut()
+            .remove(&entry_index);
+        self.final_assistant_rich_refresh_entries
+            .borrow_mut()
+            .remove(&entry_index);
+        self.final_assistant_plain_first_enabled.set(false);
         self.bump_transcript_visual_generation();
         self.transcript_cache.borrow_mut().evict_card(entry_index);
     }
@@ -280,6 +297,63 @@ impl MissionControlState {
             .set(self.transcript_visual_generation.get().wrapping_add(1));
     }
 
+    pub(crate) fn final_assistant_plain_first_marker(&self, entry_index: usize) -> u8 {
+        if self.final_assistant_plain_first_enabled.get()
+            && self
+                .final_assistant_plain_first_entries
+                .borrow()
+                .contains(&entry_index)
+        {
+            1
+        } else if self
+            .final_assistant_rich_refresh_entries
+            .borrow()
+            .contains(&entry_index)
+        {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn enable_final_assistant_plain_first_for_next_paint(&self) {
+        if !self.final_assistant_plain_first_entries.borrow().is_empty() {
+            self.final_assistant_plain_first_enabled.set(true);
+        }
+    }
+
+    pub(crate) fn consume_final_assistant_plain_first(&self, entry_index: usize) -> bool {
+        if !self.final_assistant_plain_first_enabled.get() {
+            return false;
+        }
+        if !self
+            .final_assistant_plain_first_entries
+            .borrow_mut()
+            .remove(&entry_index)
+        {
+            return false;
+        }
+        self.final_assistant_plain_first_enabled.set(false);
+        self.final_assistant_rich_refresh_entries
+            .borrow_mut()
+            .insert(entry_index);
+        self.bump_transcript_visual_generation();
+        true
+    }
+
+    fn mark_final_assistant_plain_first(&self, entry_index: Option<usize>) {
+        let Some(entry_index) = entry_index else {
+            return;
+        };
+        self.final_assistant_rich_refresh_entries
+            .borrow_mut()
+            .remove(&entry_index);
+        self.final_assistant_plain_first_entries
+            .borrow_mut()
+            .insert(entry_index);
+        self.bump_transcript_visual_generation();
+    }
+
     fn invalidate_transcript_append_cache(&self, drained: usize) {
         if drained > 0 {
             self.invalidate_transcript_cache();
@@ -302,13 +376,15 @@ impl MissionControlState {
         }
     }
 
+    pub(crate) fn transcript_selection_active(&self) -> bool {
+        self.selection
+            .as_ref()
+            .is_some_and(|selection| selection.pane == TuiPane::Transcript)
+    }
+
     #[cfg(test)]
     pub(crate) fn cached_transcript_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let selection_active = self
-            .selection
-            .as_ref()
-            .is_some_and(|selection| selection.pane == TuiPane::Transcript);
-        if selection_active {
+        if self.transcript_selection_active() {
             return super::render::transcript::uncached_transcript_lines(self, width);
         }
         super::transcript_cards::cached_visual_lines_ref(self, width)
@@ -322,11 +398,7 @@ impl MissionControlState {
         width: u16,
         visible_rows: u16,
     ) -> super::transcript_cards::VisibleTranscriptLines {
-        let selection_active = self
-            .selection
-            .as_ref()
-            .is_some_and(|selection| selection.pane == TuiPane::Transcript);
-        if !selection_active {
+        if !self.transcript_selection_active() {
             if self.transcript_scroll == 0 {
                 return super::transcript_cards::visible_tail_lines(self, width, visible_rows);
             }
@@ -338,8 +410,7 @@ impl MissionControlState {
             );
         }
 
-        let render_scroll = self.transcript_render_scroll(visible_rows, width);
-        super::transcript_cards::visible_uncached_lines(self, width, render_scroll, visible_rows)
+        super::render::transcript::selected_visible_transcript_lines(self, width, visible_rows)
     }
 
     pub(crate) fn update_context_window(&mut self, max_tokens: usize) {
@@ -505,6 +576,7 @@ impl MissionControlState {
             usize::from(column),
             wrap_width,
         )
+        .map(|position| TextPosition::new(position.byte, usize::from(row), position.col))
     }
 
     pub(crate) fn transcript_activity_button_for_cell(

@@ -332,6 +332,20 @@ impl MissionControlState {
         self.active_thinking_transcript_index = self
             .active_thinking_transcript_index
             .and_then(|index| index.checked_sub(drained));
+        let shifted_plain_first = self
+            .final_assistant_plain_first_entries
+            .borrow()
+            .iter()
+            .filter_map(|index| index.checked_sub(drained))
+            .collect();
+        *self.final_assistant_plain_first_entries.borrow_mut() = shifted_plain_first;
+        let shifted_rich_refresh = self
+            .final_assistant_rich_refresh_entries
+            .borrow()
+            .iter()
+            .filter_map(|index| index.checked_sub(drained))
+            .collect();
+        *self.final_assistant_rich_refresh_entries.borrow_mut() = shifted_rich_refresh;
     }
 
     fn finish_assistant_live_redaction(&mut self) -> String {
@@ -449,6 +463,7 @@ impl MissionControlState {
         self.normalize_transcript_indices_after_drain(drained);
         self.active_assistant_transcript_index = None;
         self.invalidate_transcript_changed_entry_cache(drained, index);
+        self.mark_final_assistant_plain_first(index);
     }
 
     fn append_thinking_delta(&mut self, text: &str) {

@@ -16,6 +16,13 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     let text_area = super::transcript_text_area_for_pane(area);
     let visible_rows = text_area.height;
     let wrap_width = text_area.width.max(1);
+    if !state
+        .selection
+        .as_ref()
+        .is_some_and(|selection| selection.pane == TuiPane::Transcript)
+    {
+        state.enable_final_assistant_plain_first_for_next_paint();
+    }
     let visible = state.visible_transcript_lines(wrap_width, visible_rows);
     if area.height > 0 && area.width > 0 {
         frame.render_widget(
@@ -98,6 +105,7 @@ fn compact_context_limit(tokens: usize) -> String {
     format!("{}k", tokens.saturating_add(500) / 1_000)
 }
 
+#[cfg(test)]
 pub(in crate::tui) fn uncached_transcript_visual_lines(
     state: &MissionControlState,
     width: u16,
@@ -125,26 +133,18 @@ pub(in crate::tui) fn uncached_transcript_lines(
         .collect()
 }
 
+#[cfg(test)]
 fn selected_transcript_visual_lines(
     state: &MissionControlState,
     width: u16,
     selection: (usize, usize),
 ) -> Vec<crate::tui::transcript_cards::TranscriptVisualLine> {
-    let mut byte_base = 0usize;
-    let mut copy_line_seen = false;
     crate::tui::transcript_cards::visual_lines(state, width)
         .into_iter()
         .map(|visual_line| {
-            if !visual_line.copyable {
+            let Some((line_start, line_end)) = visual_line.copy_byte_range else {
                 return visual_line;
-            }
-            if !visual_line.copy_continuation && copy_line_seen {
-                byte_base = byte_base.saturating_add(1);
-            }
-            copy_line_seen = true;
-            let line_start = byte_base;
-            let line_end = line_start.saturating_add(visual_line.copy_text.len());
-            byte_base = line_end;
+            };
             let start = selection.0.max(line_start);
             let end = selection.1.min(line_end);
             if start >= end {
@@ -157,6 +157,160 @@ fn selected_transcript_visual_lines(
             }
         })
         .collect()
+}
+
+pub(in crate::tui) fn selected_visible_transcript_lines(
+    state: &MissionControlState,
+    width: u16,
+    visible_rows: u16,
+) -> crate::tui::transcript_cards::VisibleTranscriptLines {
+    let Some(active_selection) = state
+        .selection
+        .as_ref()
+        .filter(|selection| selection.pane == TuiPane::Transcript)
+    else {
+        return if state.transcript_scroll == 0 {
+            crate::tui::transcript_cards::visible_tail_lines(state, width, visible_rows)
+        } else {
+            crate::tui::transcript_cards::visible_scrollback_lines(
+                state,
+                width,
+                visible_rows,
+                state.transcript_scroll,
+            )
+        };
+    };
+    if active_selection.byte_range().is_none() {
+        return if state.transcript_scroll == 0 {
+            crate::tui::transcript_cards::visible_tail_lines(state, width, visible_rows)
+        } else {
+            crate::tui::transcript_cards::visible_scrollback_lines(
+                state,
+                width,
+                visible_rows,
+                state.transcript_scroll,
+            )
+        };
+    }
+
+    let visible = crate::tui::transcript_cards::visible_scrollback_visual_lines(
+        state,
+        width,
+        visible_rows,
+        state.transcript_scroll,
+    );
+    let mut line_start_row = -(visible.scroll_offset as isize);
+    let lines = visible
+        .lines
+        .into_iter()
+        .map(|visual_line| {
+            let rows = crate::tui::transcript_cards::visual_line_rows(&visual_line, width);
+            let selected = visual_line_with_active_selection(
+                &visual_line,
+                active_selection,
+                line_start_row,
+                rows,
+                width,
+            );
+            line_start_row = line_start_row.saturating_add(rows as isize);
+            selected
+        })
+        .collect();
+
+    crate::tui::transcript_cards::VisibleTranscriptLines {
+        lines,
+        scroll_offset: visible.scroll_offset,
+        has_overflow_above: visible.has_overflow_above,
+    }
+}
+
+fn visual_line_with_active_selection(
+    visual_line: &crate::tui::transcript_cards::TranscriptVisualLine,
+    selection: &crate::tui::input::selection::ActiveSelection,
+    line_start_row: isize,
+    line_rows: usize,
+    width: u16,
+) -> Line<'static> {
+    if !visual_line.copyable || line_rows == 0 {
+        return visual_line.line.clone();
+    }
+
+    let (selection_start, selection_end) = if selection.anchor.byte <= selection.current.byte {
+        (selection.anchor, selection.current)
+    } else {
+        (selection.current, selection.anchor)
+    };
+    let line_end_row = line_start_row.saturating_add(line_rows as isize);
+    if selection_end.row < line_start_row.max(0) as usize
+        || selection_start.row as isize >= line_end_row
+    {
+        return visual_line.line.clone();
+    }
+
+    let first_row = (selection_start.row as isize).max(line_start_row);
+    let last_row = (selection_end.row as isize).min(line_end_row - 1);
+    let mut selected_copy_start = usize::MAX;
+    let mut selected_copy_end = 0usize;
+    for row in first_row..=last_row {
+        let row_usize = row as usize;
+        let start_col = if row_usize == selection_start.row {
+            selection_start.col
+        } else {
+            0
+        };
+        let end_col = if row_usize == selection_end.row {
+            selection_end.col
+        } else {
+            usize::from(width.max(1))
+        };
+        if start_col >= end_col {
+            continue;
+        }
+        let row_in_line = (row - line_start_row) as usize;
+        let Some(start) = copy_byte_for_visual_cell(visual_line, row_in_line, start_col, width)
+        else {
+            continue;
+        };
+        let Some(end) = copy_byte_for_visual_cell(visual_line, row_in_line, end_col, width) else {
+            continue;
+        };
+        if start < end {
+            selected_copy_start = selected_copy_start.min(start);
+            selected_copy_end = selected_copy_end.max(end);
+        }
+    }
+
+    if selected_copy_start >= selected_copy_end {
+        visual_line.line.clone()
+    } else {
+        visual_line_with_selection(visual_line, selected_copy_start, selected_copy_end)
+    }
+}
+
+fn copy_byte_for_visual_cell(
+    visual_line: &crate::tui::transcript_cards::TranscriptVisualLine,
+    row: usize,
+    column: usize,
+    width: u16,
+) -> Option<usize> {
+    let column_offset = usize::from(visual_line.visual_copy_column_offset);
+    let aligned_copy_text = if column_offset == 0 {
+        visual_line.copy_text.clone()
+    } else {
+        format!("{}{}", " ".repeat(column_offset), visual_line.copy_text)
+    };
+    let position = crate::tui::transcript::text_position_for_visual_cell(
+        &aligned_copy_text,
+        row,
+        column,
+        width.max(1),
+    )?;
+    Some(
+        position
+            .byte
+            .saturating_sub(column_offset)
+            .min(visual_line.copy_text.len()),
+    )
 }
 
 fn visual_line_with_selection(
@@ -379,6 +533,282 @@ mod tests {
         let buffer = terminal.backend().buffer();
         assert!(find_text(buffer, "entry 498").is_some());
         assert!(find_text(buffer, "entry 0").is_none());
+    }
+
+    #[test]
+    fn first_transcript_scroll_up_does_not_project_full_scrollback() {
+        let mut state = MissionControlState::default();
+        for index in 0..500 {
+            state.transcript.push(format!("session: entry {index}"));
+        }
+        crate::tui::transcript_cards::reset_project_entry_count_for_test();
+
+        assert!(state.scroll_transcript_up_by(3, 4, 80));
+
+        assert_eq!(
+            crate::tui::transcript_cards::project_entry_count_for_test(),
+            0
+        );
+        let backend = TestBackend::new(80, 8);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw_transcript(frame, Rect::new(0, 0, 80, 6), &state))
+            .unwrap();
+        let projected = crate::tui::transcript_cards::project_entry_count_for_test();
+        assert!(
+            projected < 50,
+            "first scroll draw should stay windowed, projected {projected}"
+        );
+    }
+
+    #[test]
+    fn selection_overlay_keeps_transcript_projection_windowed() {
+        let mut state = MissionControlState::default();
+        for index in 0..500 {
+            state.transcript.push(format!("session: entry {index}"));
+        }
+        state.start_selection(
+            TuiPane::Transcript,
+            crate::tui::input::selection::TextPosition::new(0, 0, 0),
+        );
+        state.update_selection(
+            TuiPane::Transcript,
+            crate::tui::input::selection::TextPosition::new(8, 0, 8),
+        );
+        crate::tui::transcript_cards::reset_project_entry_count_for_test();
+        let backend = TestBackend::new(80, 8);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_transcript(frame, Rect::new(0, 0, 80, 6), &state))
+            .unwrap();
+
+        let projected = crate::tui::transcript_cards::project_entry_count_for_test();
+        assert!(
+            projected < 50,
+            "selection draw should overlay visible window only, projected {projected}"
+        );
+    }
+
+    #[test]
+    fn cold_selection_overlay_for_visible_tail_row_stays_windowed() {
+        let mut state = MissionControlState::default();
+        for index in 0..500 {
+            state.transcript.push(format!("session: entry {index}"));
+        }
+        let area = Rect::new(0, 0, 80, 6);
+        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let visible_visual = crate::tui::transcript_cards::visible_scrollback_visual_lines(
+            &state,
+            text_area.width,
+            text_area.height,
+            0,
+        );
+        let (row, col) = visible_line_position_for_text(
+            &visible_visual.lines,
+            visible_visual.scroll_offset,
+            text_area.width,
+            "entry 499",
+        )
+        .expect("latest entry visible before render");
+        state.start_selection(
+            TuiPane::Transcript,
+            crate::tui::input::selection::TextPosition::new(10_000, row, col),
+        );
+        state.update_selection(
+            TuiPane::Transcript,
+            crate::tui::input::selection::TextPosition::new(10_005, row, col + 5),
+        );
+        crate::tui::transcript_cards::reset_project_entry_count_for_test();
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state))
+            .unwrap();
+
+        let projected = crate::tui::transcript_cards::project_entry_count_for_test();
+        assert!(
+            projected < 50,
+            "cold selection draw should not project hidden prefix, projected {projected}"
+        );
+        let buffer = terminal.backend().buffer();
+        let row_start = find_text(buffer, "entry 499").expect("latest entry visible");
+        assert!(
+            (0..5)
+                .any(|offset| buffer[(row_start.0 + offset, row_start.1)].bg
+                    == MATRIX_GREEN.selection),
+            "latest entry row should contain selected cells"
+        );
+    }
+
+    #[test]
+    fn selection_overlay_uses_global_copy_offsets_for_visible_tail_window() {
+        let mut state = MissionControlState::default();
+        for index in 0..500 {
+            state.transcript.push(format!("session: entry {index}"));
+        }
+        let area = Rect::new(0, 0, 80, 8);
+        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let visible = state.visible_transcript_lines(text_area.width, text_area.height);
+        let visible_row = visible
+            .lines
+            .iter()
+            .position(|line| {
+                crate::tui::transcript_cards::rendered_line_text(line).contains("entry 499")
+            })
+            .expect("latest visible body row");
+        let row_text =
+            crate::tui::transcript_cards::rendered_line_text(&visible.lines[visible_row]);
+        let column = row_text.find("entry 499").expect("entry column") as u16;
+        let global_row = crate::tui::transcript_cards::visual_lines(&state, text_area.width)
+            .iter()
+            .position(|line| {
+                crate::tui::transcript_cards::rendered_line_text(&line.line).contains("entry 499")
+            })
+            .expect("latest global body row");
+        let render_scroll = state.transcript_render_scroll(text_area.height, text_area.width);
+        let rendered_row = global_row.saturating_sub(render_scroll) as u16;
+        let start = state
+            .transcript_text_position_for_cell(
+                rendered_row,
+                column,
+                text_area.height,
+                text_area.width,
+            )
+            .expect("selection start");
+        let end = state
+            .transcript_text_position_for_cell(
+                rendered_row,
+                column + 5,
+                text_area.height,
+                text_area.width,
+            )
+            .expect("selection end");
+        assert!(
+            start.byte > 0,
+            "selection must not start at first global byte"
+        );
+        state.start_selection(TuiPane::Transcript, start);
+        state.update_selection(TuiPane::Transcript, end);
+        crate::tui::transcript_cards::reset_project_entry_count_for_test();
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state))
+            .unwrap();
+
+        let projected = crate::tui::transcript_cards::project_entry_count_for_test();
+        assert!(
+            projected < 50,
+            "selection draw should keep projection windowed, projected {projected}"
+        );
+        let buffer = terminal.backend().buffer();
+        let selected_cells = (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| buffer[(x, y)].bg == MATRIX_GREEN.selection)
+            .collect::<Vec<_>>();
+        assert!(
+            !selected_cells.is_empty(),
+            "selection overlay should highlight visible cells"
+        );
+        let row_start = find_text(buffer, "entry 499").expect("latest entry visible");
+        assert!(
+            (0..9)
+                .any(|offset| buffer[(row_start.0 + offset, row_start.1)].bg
+                    == MATRIX_GREEN.selection),
+            "latest entry row should contain selected cells"
+        );
+    }
+
+    #[test]
+    fn selection_overlay_highlights_visible_row_when_global_range_fits_local_window_len() {
+        let mut state = MissionControlState::default();
+        state.transcript.push("session: h".to_string());
+        for index in 0..2 {
+            state
+                .transcript
+                .push(format!("session: visible-row-{index} {}", "x".repeat(500)));
+        }
+        let width = 80;
+        let visible_rows = 18;
+        let visible_visual = crate::tui::transcript_cards::visible_scrollback_visual_lines(
+            &state,
+            width,
+            visible_rows,
+            0,
+        );
+        assert!(visible_visual.has_overflow_above, "overflow above required");
+        let visible_copy_len = copy_len_for_visual_lines(&visible_visual.lines);
+        let first_visible_line_row = visible_visual
+            .visual_start_row
+            .saturating_sub(visible_visual.scroll_offset);
+        let all_lines = crate::tui::transcript_cards::visual_lines(&state, width);
+        let hidden_prefix_copy_len =
+            copy_len_before_visual_row(&all_lines, width, first_visible_line_row);
+        assert!(
+            hidden_prefix_copy_len < visible_copy_len,
+            "hidden prefix copy len {hidden_prefix_copy_len} should be shorter than visible window copy len {visible_copy_len}"
+        );
+
+        let target = (0..2)
+            .map(|index| format!("visible-row-{index}"))
+            .find(|target| {
+                visible_line_position_for_text(
+                    &visible_visual.lines,
+                    visible_visual.scroll_offset,
+                    width,
+                    target,
+                )
+                .is_some()
+                    && visual_line_position_for_text(&all_lines, width, target)
+                        .is_some_and(|(_, _, byte)| byte + target.len() <= visible_copy_len)
+            })
+            .expect("visible target whose global byte end fits local window length");
+        let (target_row, target_col) = visible_line_position_for_text(
+            &visible_visual.lines,
+            visible_visual.scroll_offset,
+            width,
+            &target,
+        )
+        .expect("target visible line in viewport");
+        let selection_start = visual_line_position_for_text(&all_lines, width, &target)
+            .map(|(_, _, byte)| byte)
+            .expect("target visible line in full projection");
+        let selection_end = selection_start + target.len();
+        assert!(
+            selection_end <= visible_copy_len,
+            "old local/global comparison would have treated visible selection as above viewport: selection_end {selection_end}, visible_copy_len {visible_copy_len}"
+        );
+        state.start_selection(
+            TuiPane::Transcript,
+            crate::tui::input::selection::TextPosition::new(
+                selection_start,
+                target_row,
+                target_col,
+            ),
+        );
+        state.update_selection(
+            TuiPane::Transcript,
+            crate::tui::input::selection::TextPosition::new(
+                selection_end,
+                target_row,
+                target_col + target.len(),
+            ),
+        );
+
+        let selected = selected_visible_transcript_lines(&state, width, visible_rows);
+
+        let target_line = selected
+            .lines
+            .iter()
+            .find(|line| crate::tui::transcript_cards::rendered_line_text(line).contains(&target))
+            .expect("selected target line visible");
+        assert!(
+            line_has_selection(target_line),
+            "visible target line should contain selection highlight"
+        );
     }
 
     #[test]
@@ -637,6 +1067,7 @@ mod tests {
             8,
         );
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let _ = crate::tui::transcript_cards::visual_lines(&state, text_area.width);
         let alpha_row = crate::tui::transcript_cards::visual_lines(&state, text_area.width)
             .iter()
             .position(|line| {
@@ -699,6 +1130,7 @@ mod tests {
             8,
         );
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let _ = crate::tui::transcript_cards::visual_lines(&state, text_area.width);
         let alpha_row = crate::tui::transcript_cards::visual_lines(&state, text_area.width)
             .iter()
             .position(|line| {
@@ -755,6 +1187,7 @@ mod tests {
                 MATRIX_GREEN.pane(),
             )]),
             copy_text: copy_text.to_string(),
+            copy_byte_range: None,
             copyable: true,
             copy_continuation: false,
             visual_copy_column_offset: 0,
@@ -808,6 +1241,92 @@ mod tests {
                 assert_ne!(buffer[(x, y)].symbol(), symbol, "symbol at ({x}, {y})");
             }
         }
+    }
+
+    fn copy_len_for_visual_lines(
+        lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
+    ) -> usize {
+        let mut len = 0usize;
+        let mut copy_line_seen = false;
+        for line in lines.iter().filter(|line| line.copyable) {
+            if !line.copy_continuation && copy_line_seen {
+                len = len.saturating_add(1);
+            }
+            copy_line_seen = true;
+            len = len.saturating_add(line.copy_text.len());
+        }
+        len
+    }
+
+    fn copy_len_before_visual_row(
+        lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
+        width: u16,
+        row: usize,
+    ) -> usize {
+        let mut len = 0usize;
+        let mut copy_line_seen = false;
+        let mut current_row = 0usize;
+        for line in lines {
+            let rows = crate::tui::transcript_cards::visual_line_rows(line, width);
+            if current_row.saturating_add(rows) > row {
+                break;
+            }
+            if line.copyable {
+                if !line.copy_continuation && copy_line_seen {
+                    len = len.saturating_add(1);
+                }
+                copy_line_seen = true;
+                len = len.saturating_add(line.copy_text.len());
+            }
+            current_row = current_row.saturating_add(rows);
+        }
+        len
+    }
+
+    fn visual_line_position_for_text(
+        lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
+        width: u16,
+        needle: &str,
+    ) -> Option<(usize, usize, usize)> {
+        let mut current_row = 0usize;
+        for line in lines {
+            let rendered_text = crate::tui::transcript_cards::rendered_line_text(&line.line);
+            if let Some(column) = rendered_text.find(needle) {
+                let (line_start, _) = line.copy_byte_range?;
+                let copy_start = line.copy_text.find(needle)?;
+                return Some((current_row, column, line_start + copy_start));
+            }
+            current_row = current_row
+                .saturating_add(crate::tui::transcript_cards::visual_line_rows(line, width));
+        }
+        None
+    }
+
+    fn visible_line_position_for_text(
+        lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
+        scroll_offset: usize,
+        width: u16,
+        needle: &str,
+    ) -> Option<(usize, usize)> {
+        let mut current_row = -(scroll_offset as isize);
+        for line in lines {
+            let rendered_text = crate::tui::transcript_cards::rendered_line_text(&line.line);
+            if let Some(column) = rendered_text.find(needle)
+                && current_row >= 0
+            {
+                return Some((current_row as usize, column));
+            }
+            current_row = current_row.saturating_add(
+                crate::tui::transcript_cards::visual_line_rows(line, width) as isize,
+            );
+        }
+        None
+    }
+
+    fn line_has_selection(line: &Line<'static>) -> bool {
+        line.spans
+            .iter()
+            .any(|span| span.style == MATRIX_GREEN.selection())
     }
 
     fn find_ascii_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
