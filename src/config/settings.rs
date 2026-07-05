@@ -442,7 +442,7 @@ pub(crate) fn validate_mcp_server_name(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ProviderStreamSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_progress_timeout_seconds: Option<u64>,
@@ -453,15 +453,6 @@ pub struct ProviderStreamSettings {
 pub const DEFAULT_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS: u64 = 60;
 pub const DEFAULT_SUBAGENT_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS: u64 = 120;
 pub const MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS: u64 = 600;
-
-impl Default for ProviderStreamSettings {
-    fn default() -> Self {
-        Self {
-            semantic_progress_timeout_seconds: None,
-            subagent_semantic_progress_timeout_seconds: None,
-        }
-    }
-}
 
 impl ProviderStreamSettings {
     pub fn is_default(&self) -> bool {

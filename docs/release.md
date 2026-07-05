@@ -44,6 +44,37 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.49.6`
+
+`v0.49.6` is a patch release adding the `/models` Mission Control command for model enable/disable management and shipping security/reliability fixes across provider stream recovery, Claude Code OAuth billing, MCP HTTP/OAuth/SSE hardening, `web_fetch` SSRF protection, session replay bounds, JSON redaction depth, UTF-8 truncation safety, MCP pagination/protocol validation, subagent error redaction, and subagent scheduler worker joining.
+
+Before tagging `v0.49.6`:
+
+1. Confirm `Cargo.toml` has `version = "0.49.6"` and README badges or version references match.
+2. Confirm the `v0.49.6` changelog calls out:
+   - Added `/models` Mission Control command with Global/Project scope, mirroring `/skills` and `/subagents`, filtering disabled models from `/setmodel` and rejecting shell-typed disabled IDs.
+   - Fixed provider stream recovery after partial assistant progress with bounded diagnostics and subagent auto-continue.
+   - Fixed Claude Code OAuth premium-model billing marker, `?beta=true` Messages requests, and `sonnet`/`opus`/`fable` subscription aliases.
+   - Hardened MCP HTTP transport with 10 MiB response body cap.
+   - Enforced HTTPS on MCP OAuth authorization/token endpoints.
+   - Expanded `web_fetch` SSRF protection for CGNAT, benchmarking, documentation, and broadcast IP ranges.
+   - Bounded session metadata/title JSONL replay to 100K lines / 64 MiB.
+   - Fixed subdir instruction replay seed-state drop with bounded tolerant read.
+   - Capped JSON redaction depth at 128 levels.
+   - Switched MCP GET SSE to connect-timeout-only client.
+   - Fixed `bound_text` UTF-8 boundary panic.
+   - Added MCP `tools/list` 100-page iteration cap.
+   - Added JSON-RPC `"jsonrpc": "2.0"` version validation.
+   - Redacted subagent failure error text before parent-visible storage.
+   - Fixed subagent scheduler worker thread joining on normal completion.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.49.6`.
+5. Commit with subject `release: v0.49.6`.
+6. Create and push the immutable annotated tag `v0.49.6`.
+7. Publish a GitHub Release for `v0.49.6` using the changelog notes.
+
+Do not tag `v0.49.6` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.49.5`
 
 `v0.49.5` is a patch release with Mission Control TUI display pipeline performance improvements, debug-only TUI perf counters, incomplete Anthropic `tool_use` trace diagnostics, reasoning-only auto-continue recovery, edit-batch error reporting improvements, `/setmodel` command/hotkey updates, system-prompt token/context counts, skills modal source directory display, autocomplete layout fixes, and `ast_grep` empty-rewrite tolerance.
