@@ -10,7 +10,7 @@ use crate::{
     agent::cancellation::AgentCancellation,
     agent::{AgentRunRequest, AgentSession},
     hooks::HookPolicyError,
-    output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus},
+    output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus, redact_sensitive_text},
     providers::{Provider, ProviderSelection},
     sessions::SessionManager,
     tools::ToolResult,
@@ -388,7 +388,7 @@ pub(super) fn failed_result_with_session(
         changed_files: Vec::new(),
         output: String::new(),
         output_truncated: false,
-        error: Some(error),
+        error: Some(redact_sensitive_text(&error)),
     }
 }
 

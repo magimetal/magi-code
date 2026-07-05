@@ -251,6 +251,9 @@ impl SubagentScheduler {
         }
 
         self.config.cancellation.check()?;
+        if !observed_stall && remaining == 0 {
+            self.wait_for_worker_completion(&mut workers, &receiver, &mut results, &mut remaining)?;
+        }
         if observed_stall && !self.wait_for_worker_shutdown(&mut workers, &receiver, &mut results) {
             annotate_shutdown_pending(&mut results);
         }
@@ -290,6 +293,41 @@ impl SubagentScheduler {
                 }
             }
         })
+    }
+
+    fn wait_for_worker_completion(
+        &mut self,
+        workers: &mut Vec<thread::JoinHandle<()>>,
+        receiver: &mpsc::Receiver<WorkerEvent>,
+        results: &mut [Option<SubagentTaskResult>],
+        remaining: &mut usize,
+    ) -> anyhow::Result<()> {
+        let deadline = Instant::now() + DEFAULT_WORKER_SHUTDOWN_GRACE;
+        while Instant::now() < deadline {
+            while let Ok(event) = receiver.try_recv() {
+                if let Err(error) = self.apply_worker_event(event, results, remaining) {
+                    join_finished_workers(workers);
+                    return Err(error);
+                }
+            }
+            join_finished_workers(workers);
+            if workers.is_empty() {
+                return Ok(());
+            }
+            thread::sleep(self.wait.poll_interval.min(Duration::from_millis(10)));
+        }
+        while let Ok(event) = receiver.try_recv() {
+            if let Err(error) = self.apply_worker_event(event, results, remaining) {
+                join_finished_workers(workers);
+                return Err(error);
+            }
+        }
+        join_finished_workers(workers);
+        if workers.is_empty() {
+            Ok(())
+        } else {
+            anyhow::bail!("subagent worker still running after task completion")
+        }
     }
 
     fn wait_for_worker_shutdown(
