@@ -44,6 +44,24 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.49.8`
+
+`v0.49.8` is a patch release improving Mission Control TUI streaming performance and fixing jumbled assistant text during streaming by preserving full assistant tails instead of truncating transient projections.
+
+Before tagging `v0.49.8`:
+
+1. Confirm `Cargo.toml` has `version = "0.49.8"` and README badges or version references match.
+2. Confirm the `v0.49.8` changelog calls out:
+   - Improved Mission Control TUI frame latency under streaming and scrollback load through deferred startup/state work and cached transcript/card projections.
+   - Fixed Mission Control streaming assistant rendering jumbled text by preserving full assistant tails instead of truncating transient streaming projections.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.49.8`.
+5. Commit with subject `release: v0.49.8`.
+6. Create and push the immutable annotated tag `v0.49.8`.
+7. Publish a GitHub Release for `v0.49.8` using the changelog notes.
+
+Do not tag `v0.49.8` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.49.7`
 
 `v0.49.7` is a patch release adding token/prompt caching support to the Claude Code provider. The `anthropic_cache_ttl` setting now flows into `ClaudeCodeProvider`, emitting `cache_control` breakpoints (`ephemeral` for 5m, `ephemeral` with `ttl: "1h"` for 1h TTL) and the `extended-cache-ttl-2025-04-11` beta header for 1h TTL. Cache remains opt-in: absent TTL produces no `cache_control`.
