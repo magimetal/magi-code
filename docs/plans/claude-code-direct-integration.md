@@ -10,7 +10,7 @@ Rewrite `claude-code` provider from `claude -p --output-format stream-json` subp
 - **Observed:** `src/providers/anthropic.rs` already builds Anthropic Messages API bodies, headers, tool schemas, SSE parsing, `ToolCall`, `ResponseItem`, `Usage`, and `Done` events.
 - **Observed:** `src/config/auth.rs::resolve_provider_credential` hard-codes `claude-code` to `ProviderCredential::NoAuth`; `ProviderCredential::is_supported_for_provider` only allows `NoAuth` for `claude-code`.
 - **Observed:** `src/agent/runner.rs::provider_from_selection` creates `ClaudeCodeProvider::new(model, cwd)` only for `ProviderCredential::NoAuth` and rejects API key/OAuth for `claude-code`.
-- **Observed:** `src/model_catalog.rs::claude_code_static_catalog` exposes `claude-code/sonnet`, `opus`, `haiku` as local CLI aliases, not real Anthropic model ids.
+- **Observed:** `src/model_catalog.rs::claude_code_static_catalog` exposes `claude-code/sonnet`, `opus`, `fable` as provider aliases.
 - **Observed:** `src/providers/transport.rs` already provides `ReqwestHttpTransport`, redacted HTTP errors, cancellation-aware stream reads, and idle/wall timeouts.
 - **Inferred:** Smallest safe implementation is to keep `claude-code` as a first-class provider, reuse Anthropic Messages body/SSE parsing, and make auth selection explicit instead of routing generic `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY` into this provider.
 
@@ -25,7 +25,7 @@ Rewrite `claude-code` provider from `claude -p --output-format stream-json` subp
 - **Credential shape:** keep `ProviderCredential` unchanged. `resolve_provider_credential("claude-code", ...)` returns existing `ProviderCredential::OAuth { access, account_id: None }` for readiness only, or `ProviderCredential::ApiKey { key }` for explicit provider-keyed API-key fallback. Full refresh/source state lives in provider-internal `ClaudeCodeAuth` from `src/providers/claude_code/auth.rs`.
 - **Refresh persistence:** file-source OAuth refresh writes updated Claude Code JSON atomically to `~/.claude/.credentials.json` with mode `0600`. Keychain-source OAuth refresh is read-only for v1: refresh is transparent for current run, but refreshed tokens are not written back to Keychain because `security add-generic-password -w <token-json>` would expose secrets in process argv and adding a Keychain framework dependency is outside this migration slice.
 - **API-key fallback:** fallback source is only explicit provider-keyed `auth.json` record for `claude-code`. Do not use `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, or ambient `ANTHROPIC_API_KEY` for this provider.
-- **Model aliases:** use documented Anthropic model strings: `sonnet -> claude-sonnet-4-5-20250929`, `opus -> claude-opus-4-8`, `haiku -> claude-haiku-4-5-20251001` (verified from Anthropic docs search on 2026-06-16; implementation should encode source/date in test names or comments).
+- **Model aliases:** use Claude Code subscription model strings: `sonnet -> claude-sonnet-4-6`, `opus -> claude-opus-4-8`, `fable -> claude-fable-5`.
 
 ## Target Module Structure
 
@@ -299,12 +299,12 @@ Supporting shared Anthropic code stays in `src/providers/anthropic.rs` unless ex
 - **Where:** `src/model_catalog.rs`, `src/providers/request.rs` if default model resolution maps aliases.
 - **Why:** Direct HTTP API cannot send opaque CLI aliases unless Anthropic accepts them; user requirement says aliases should map to real model IDs.
 - **Alias table:**
-  - `claude-code/sonnet` -> `claude-sonnet-4-5-20250929`.
+  - `claude-code/sonnet` -> `claude-sonnet-4-6`.
   - `claude-code/opus` -> `claude-opus-4-8`.
-  - `claude-code/haiku` -> `claude-haiku-4-5-20251001`.
+  - `claude-code/fable` -> `claude-fable-5`.
 - **Implementation notes:**
   - Add `resolve_claude_code_model_alias(model: &str) -> &str/String` near provider request/model code.
-  - Keep displayed ids `claude-code/sonnet`, `opus`, `haiku` for backward compatibility, but send resolved model id in HTTP body.
+  - Keep displayed ids `claude-code/sonnet`, `opus`, `fable`, but send resolved model id in HTTP body.
   - Add a test/comment noting alias source/date from Anthropic docs search on 2026-06-16.
 - **Acceptance criteria:**
   - Existing user selection `claude-code/sonnet` still works.
@@ -401,7 +401,7 @@ Supporting shared Anthropic code stays in `src/providers/anthropic.rs` unless ex
 ## Phase 10 — Migration and compatibility
 
 - **Provider id:** Keep `CLAUDE_CODE_PROVIDER = "claude-code"`.
-- **Selection aliases:** Keep `claude-code/sonnet`, `claude-code/opus`, `claude-code/haiku`; map to real model ids internally.
+- **Selection aliases:** Keep `claude-code/sonnet`, `claude-code/opus`, `claude-code/fable`; map to real model ids internally.
 - **Runtime behavior:** Users no longer need `claude` executable for provider execution, but OAuth source still depends on Claude Code login artifacts.
 - **Auth behavior:** Existing no-auth `claude-code` runs become missing-auth errors if Claude credentials cannot be found. Error must say where magi-code looked and how to fix: run Claude Code login to populate Keychain/`~/.claude`, or configure explicit provider-keyed API key.
 - **Billing:** API-key fallback uses Anthropic API credits; OAuth subscription path uses Claude Code subscription access. Docs and error messages must make this explicit.

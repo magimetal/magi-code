@@ -25,6 +25,9 @@ Diagnose common launch, update, authentication, provider, session, context, and 
 - `provider 'openai-codex' requires provider-keyed OAuth auth`: do not use `--api-key` or `MC_API_KEY` for Codex OAuth.
 - `missing auth for provider 'openai'`: configure `openai` as a custom provider first, or select `openai-codex` after `/login openai-codex`.
 - `401`/`403` from Codex backend: token may be expired, scoped incorrectly, or from a mismatched account. Re-run `/login openai-codex`; do not paste tokens into logs.
+- Claude Code `429 rate_limit_error` on `sonnet`, `opus`, or `fable`: usually billing route marker missing from OAuth `system` text, not actual rate limiting. Check `src/providers/claude_code/body.rs` for `CLAUDE_CODE_BILLING_HEADER` injection only when `ClaudeCodeAccessMode::is_oauth()` is true. API-key fallback must not include it.
+- Claude Code `404 not_found_error`: invalid or stale model id. Check `resolve_claude_code_model_alias()` in `src/model_catalog.rs`; current aliases map `sonnet` to `claude-sonnet-4-6`, `opus` to `claude-opus-4-8`, and `fable` to `claude-fable-5`.
+- Diagnose Claude Code premium-model failures: run a minimal prompt with no tools, verify model ids through Anthropic `/v1/models`, then inspect the serialized request body. OAuth premium-model requests need `x-anthropic-billing-header: cc_version=2.1.185; cc_entrypoint=sdk-cli; cch=00000;` at the start of `system` text and messages URL `https://api.anthropic.com/v1/messages?beta=true`.
 - Wrong provider selected: check `--provider`, `MC_PROVIDER`, and `~/.magi-code/settings.json` in precedence order.
 
 ### Session, context, and skill problems

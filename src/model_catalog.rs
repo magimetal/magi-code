@@ -244,16 +244,15 @@ pub fn load_aggregated_catalog(
 
 pub(crate) fn resolve_claude_code_model_alias(model: &str) -> String {
     match model.strip_prefix("claude-code/").unwrap_or(model) {
-        // Anthropic docs search verified these direct Messages model ids on 2026-06-16.
-        "sonnet" => "claude-sonnet-4-5-20250929".to_string(),
+        "sonnet" => "claude-sonnet-4-6".to_string(),
         "opus" => "claude-opus-4-8".to_string(),
-        "haiku" => "claude-haiku-4-5-20251001".to_string(),
+        "fable" => "claude-fable-5".to_string(),
         other => other.to_string(),
     }
 }
 
 pub(crate) fn claude_code_static_catalog() -> Vec<ModelCatalogEntry> {
-    ["sonnet", "opus", "haiku"]
+    ["sonnet", "opus", "fable"]
         .into_iter()
         .map(|model| {
             let mut entry = ModelCatalogEntry::new(providers::CLAUDE_CODE_PROVIDER, model);

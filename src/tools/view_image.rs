@@ -12,7 +12,10 @@ use crate::{
     providers::{
         ANTHROPIC_PROVIDER, CLAUDE_CODE_PROVIDER, CODEX_RESPONSES_URL, OPENAI_CODEX_PROVIDER,
         ProviderEvent, StreamParser,
-        claude_code::{auth::ClaudeCodeAuth, body::CLAUDE_CODE_SYSTEM_PREFIX},
+        claude_code::{
+            auth::ClaudeCodeAuth,
+            body::{CLAUDE_CODE_BILLING_HEADER, CLAUDE_CODE_SYSTEM_PREFIX, messages_url},
+        },
         codex_account_id_for, codex_sse_headers,
     },
 };
@@ -425,9 +428,15 @@ fn build_vision_request(
             let mut headers =
                 crate::providers::claude_code::headers::claude_code_headers(auth.access_mode());
             headers.insert("accept".to_string(), "application/json".to_string());
-            let system = format!("{CLAUDE_CODE_SYSTEM_PREFIX}\n\n{system_prompt}");
+            let system = if auth.access_mode().is_oauth() {
+                format!(
+                    "{CLAUDE_CODE_BILLING_HEADER}\n\n{CLAUDE_CODE_SYSTEM_PREFIX}\n\n{system_prompt}"
+                )
+            } else {
+                format!("{CLAUDE_CODE_SYSTEM_PREFIX}\n\n{system_prompt}")
+            };
             VisionHttpRequest {
-                url: ANTHROPIC_MESSAGES_URL.to_string(),
+                url: messages_url(),
                 headers,
                 body: anthropic_view_image_body(
                     &crate::model_catalog::resolve_claude_code_model_alias(&config.model),
@@ -1484,19 +1493,30 @@ mod tests {
         );
         let body = request_body_json(&request);
 
-        assert_eq!(request.url, ANTHROPIC_MESSAGES_URL);
+        assert_eq!(
+            request.url,
+            crate::providers::claude_code::body::messages_url()
+        );
+        assert!(request.url.ends_with("?beta=true"));
         assert_eq!(request.headers["accept"], "application/json");
         assert_eq!(request.headers["authorization"], "Bearer cc-access-token");
         assert_eq!(request.headers["x-app"], "cli");
-        assert!(request.headers["anthropic-beta"].contains("claude-code-20250219"));
-        assert!(request.headers["anthropic-beta"].contains("oauth-2025-04-20"));
+        let beta = &request.headers["anthropic-beta"];
+        assert!(beta.contains("claude-code-20250219"));
+        assert!(beta.contains("oauth-2025-04-20"));
         assert!(!request.headers.contains_key("x-api-key"));
-        assert_eq!(body["model"], "claude-sonnet-4-5-20250929");
+        assert_eq!(body["model"], "claude-sonnet-4-6");
         assert!(
             body["system"]
                 .as_str()
                 .unwrap()
-                .starts_with(CLAUDE_CODE_SYSTEM_PREFIX)
+                .starts_with(CLAUDE_CODE_BILLING_HEADER)
+        );
+        assert!(
+            body["system"]
+                .as_str()
+                .unwrap()
+                .contains(CLAUDE_CODE_SYSTEM_PREFIX)
         );
         assert!(body["system"].as_str().unwrap().contains("system prompt"));
         assert_eq!(body["stream"], false);
@@ -1524,7 +1544,25 @@ mod tests {
             "image/jpeg",
             "QUJD".to_string(),
         );
+        let body = request_body_json(&request);
 
+        assert_eq!(
+            request.url,
+            crate::providers::claude_code::body::messages_url()
+        );
+        assert!(request.url.ends_with("?beta=true"));
+        assert!(
+            !body["system"]
+                .as_str()
+                .unwrap()
+                .contains(CLAUDE_CODE_BILLING_HEADER)
+        );
+        assert!(
+            body["system"]
+                .as_str()
+                .unwrap()
+                .starts_with(CLAUDE_CODE_SYSTEM_PREFIX)
+        );
         assert_eq!(request.headers["x-api-key"], "sk-ant-api-key");
         assert!(!request.headers.contains_key("authorization"));
         assert!(!request.headers.contains_key("x-app"));
@@ -1568,7 +1606,10 @@ mod tests {
         let requests = fake.requests.borrow();
 
         assert_eq!(result.content, "cc ok");
-        assert_eq!(requests[0].url, ANTHROPIC_MESSAGES_URL);
+        assert_eq!(
+            requests[0].url,
+            crate::providers::claude_code::body::messages_url()
+        );
         assert_eq!(requests[0].headers["x-api-key"], "claude-code-api-key");
         let body = request_body_json(&requests[0]);
         assert_eq!(body["messages"][0]["content"][0]["type"], "image");

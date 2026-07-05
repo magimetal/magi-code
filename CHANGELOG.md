@@ -12,6 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Claude Code OAuth premium-model requests by adding the Claude Code billing route marker to OAuth-only system text, using `?beta=true` Messages requests, and updating subscription model aliases to `sonnet`, `opus`, and `fable` ids used by Claude Code.
 - Hardened MCP HTTP transport against unbounded response bodies: success-path JSON reads are now capped at 10 MiB before deserialization, preventing memory exhaustion from malicious or oversized server responses.
 - Enforced HTTPS on MCP OAuth `authorization_endpoint` and `token_endpoint` in authorization server metadata validation. Non-HTTPS endpoints are now rejected to prevent auth code/token leakage over plaintext.
 - Expanded `web_fetch` SSRF protection to reject additional non-public IP ranges: carrier-grade NAT (`100.64.0.0/10`), benchmarking (`198.18.0.0/15`), documentation blocks (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), and broadcast (`255.255.255.255`).
