@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
 #[allow(dead_code)]
@@ -80,13 +80,40 @@ pub(crate) struct ErrorData {
     pub(crate) data: Option<Value>,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum JsonRpcMessage {
     Response(JsonRpcResponse),
     Error(JsonRpcError),
     Notification(JsonRpcNotification),
     Request(JsonRpcRequest),
+}
+
+impl<'de> Deserialize<'de> for JsonRpcMessage {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        if value.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Err(de::Error::custom(
+                "JSON-RPC message missing jsonrpc \"2.0\"",
+            ));
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum UntaggedMessage {
+            Response(JsonRpcResponse),
+            Error(JsonRpcError),
+            Notification(JsonRpcNotification),
+            Request(JsonRpcRequest),
+        }
+        match UntaggedMessage::deserialize(value).map_err(de::Error::custom)? {
+            UntaggedMessage::Response(message) => Ok(JsonRpcMessage::Response(message)),
+            UntaggedMessage::Error(message) => Ok(JsonRpcMessage::Error(message)),
+            UntaggedMessage::Notification(message) => Ok(JsonRpcMessage::Notification(message)),
+            UntaggedMessage::Request(message) => Ok(JsonRpcMessage::Request(message)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -126,5 +153,25 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(error, JsonRpcMessage::Error(_)));
+    }
+
+    #[test]
+    fn jsonrpc_message_rejects_wrong_version() {
+        let error = serde_json::from_value::<JsonRpcMessage>(json!({
+            "jsonrpc":"1.0","id":1,"result":{}
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("jsonrpc"), "{error}");
+    }
+
+    #[test]
+    fn jsonrpc_message_rejects_missing_version() {
+        let error = serde_json::from_value::<JsonRpcMessage>(json!({
+            "id":1,"result":{}
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("jsonrpc"), "{error}");
     }
 }

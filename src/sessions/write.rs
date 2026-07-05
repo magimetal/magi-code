@@ -159,25 +159,46 @@ pub(crate) fn record_session_compaction(
         }),
     ))
 }
+const MAX_REDACTION_DEPTH: usize = 128;
+
 fn redact_json_value(value: Value) -> Value {
+    redact_json_value_at_depth(value, 0)
+}
+
+fn redact_json_value_at_depth(value: Value, depth: usize) -> Value {
     match value {
         Value::String(text) => Value::String(redact_sensitive_text(&text)),
-        Value::Array(items) => Value::Array(items.into_iter().map(redact_json_value).collect()),
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .map(|(key, value)| {
-                    let redacted = if is_credential_like_key(&key) {
-                        match value {
-                            Value::String(_) => Value::String("<redacted>".to_string()),
-                            other => redact_json_value(other),
-                        }
-                    } else {
-                        redact_json_value(value)
-                    };
-                    (key, redacted)
-                })
-                .collect(),
-        ),
+        Value::Array(items) => {
+            if depth >= MAX_REDACTION_DEPTH {
+                return Value::String("<redacted: max depth>".to_string());
+            }
+            Value::Array(
+                items
+                    .into_iter()
+                    .map(|value| redact_json_value_at_depth(value, depth + 1))
+                    .collect(),
+            )
+        }
+        Value::Object(map) => {
+            if depth >= MAX_REDACTION_DEPTH {
+                return Value::String("<redacted: max depth>".to_string());
+            }
+            Value::Object(
+                map.into_iter()
+                    .map(|(key, value)| {
+                        let redacted = if is_credential_like_key(&key) {
+                            match value {
+                                Value::String(_) => Value::String("<redacted>".to_string()),
+                                other => redact_json_value_at_depth(other, depth + 1),
+                            }
+                        } else {
+                            redact_json_value_at_depth(value, depth + 1)
+                        };
+                        (key, redacted)
+                    })
+                    .collect(),
+            )
+        }
         other => other,
     }
 }
@@ -527,6 +548,20 @@ mod tests {
         assert_eq!(payload["recent_events"][0]["seq"], 1);
         assert_eq!(payload["recent_events"][0]["usage"]["output_tokens"], 7);
         assert_eq!(payload["pending_tools"][0]["argument_bytes"], 13);
+    }
+
+    #[test]
+    fn redaction_caps_deep_json_nesting() {
+        let mut value = json!({"api_key":"sk-testSecret123456"});
+        for _ in 0..(MAX_REDACTION_DEPTH + 8) {
+            value = json!([value]);
+        }
+
+        let redacted = redact_json_value(value);
+        let text = redacted.to_string();
+
+        assert!(text.contains("<redacted: max depth>"), "{text}");
+        assert!(!text.contains("sk-testSecret"), "{text}");
     }
 
     #[test]

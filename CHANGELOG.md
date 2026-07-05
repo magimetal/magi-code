@@ -10,6 +10,21 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added `/models` Mission Control command that manages model availability via an enable/disable modal with Global/Project settings scope, mirroring `/skills` and `/subagents`. Disabled models are filtered out of the `/setmodel` picker entirely. Shell `/setmodel provider/model` still rejects manually-typed disabled model IDs. CLI `--model` bypasses the disabled list.
 
+### Fixed
+
+- Hardened MCP HTTP transport against unbounded response bodies: success-path JSON reads are now capped at 10 MiB before deserialization, preventing memory exhaustion from malicious or oversized server responses.
+- Enforced HTTPS on MCP OAuth `authorization_endpoint` and `token_endpoint` in authorization server metadata validation. Non-HTTPS endpoints are now rejected to prevent auth code/token leakage over plaintext.
+- Expanded `web_fetch` SSRF protection to reject additional non-public IP ranges: carrier-grade NAT (`100.64.0.0/10`), benchmarking (`198.18.0.0/15`), documentation blocks (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), and broadcast (`255.255.255.255`).
+- Bounded session metadata and title JSONL replay paths to 100K lines / 64 MiB, replacing previous unbounded `usize::MAX` reads that could cause memory/CPU exhaustion on large or corrupt session files.
+- Fixed subdir instruction replay silently dropping seed state on session read failure; now uses bounded tolerant read and emits a session diagnostic warning.
+- Capped recursive JSON redaction depth at 128 levels to prevent stack overflow on deeply nested provider/tool payloads during session persistence.
+- Switched MCP GET SSE notification stream to a connect-timeout-only client, preventing the overall request timeout from prematurely killing long-lived SSE connections.
+- Fixed `bound_text` panic when truncating at a non-char UTF-8 boundary; truncation now aligns to the nearest char boundary.
+- Added 100-page iteration cap to MCP `tools/list` pagination to prevent unbounded loops from malicious servers returning perpetual `nextCursor`.
+- Added JSON-RPC `"jsonrpc": "2.0"` version validation; messages with missing or incorrect protocol version are now rejected.
+- Redacted subagent failure error text with `redact_sensitive_text()` before storing in parent-visible results, preventing potential credential/path leakage from child processes.
+- Fixed subagent scheduler not joining worker threads on normal completion; late worker events are now drained and late failures propagated before returning.
+
 ## [0.49.5] - 2026-07-04
 
 ### Added
