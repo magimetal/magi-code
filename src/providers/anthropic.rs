@@ -35,7 +35,7 @@ const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 const ANTHROPIC_STREAM_RECENT_EVENT_LIMIT: usize = 5;
 const ANTHROPIC_STREAM_TRACE_EVENT_LIMIT: usize = 16;
 const ANTHROPIC_STREAM_TRACE_PENDING_TOOL_LIMIT: usize = 16;
-const ANTHROPIC_EXTENDED_CACHE_TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
+pub(crate) const ANTHROPIC_EXTENDED_CACHE_TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
 
 #[derive(Clone)]
 pub struct AnthropicProvider<T> {

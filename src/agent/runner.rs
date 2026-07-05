@@ -206,20 +206,22 @@ fn provider_from_selection_with_anthropic_cache_ttl(
         (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'anthropic' requires Anthropic API-key auth; refusing no-auth configuration"
         ),
-        (CLAUDE_CODE_PROVIDER, ProviderCredential::OAuth { .. }) => {
-            Ok(Arc::new(ClaudeCodeProvider::new(
+        (CLAUDE_CODE_PROVIDER, ProviderCredential::OAuth { .. }) => Ok(Arc::new(
+            ClaudeCodeProvider::new(
                 selection.model.clone(),
                 ClaudeCodeAuth::resolve_oauth()?,
                 ReqwestHttpTransport,
-            )))
-        }
-        (CLAUDE_CODE_PROVIDER, ProviderCredential::ApiKey { key }) => {
-            Ok(Arc::new(ClaudeCodeProvider::new(
+            )
+            .with_cache_ttl(anthropic_cache_ttl),
+        )),
+        (CLAUDE_CODE_PROVIDER, ProviderCredential::ApiKey { key }) => Ok(Arc::new(
+            ClaudeCodeProvider::new(
                 selection.model.clone(),
                 ClaudeCodeAuth::ApiKey { key },
                 ReqwestHttpTransport,
-            )))
-        }
+            )
+            .with_cache_ttl(anthropic_cache_ttl),
+        )),
         (CLAUDE_CODE_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'claude-code' requires Claude Code OAuth credentials from Keychain/~/.claude or explicit provider-keyed API-key auth; API-key fallback bills Anthropic API credits"
         ),
@@ -926,6 +928,38 @@ mod primary_agent_tests {
         let selection = ProviderSelection::from_config(&config).unwrap();
 
         let _provider = provider_from_selection(&config, &selection, temp.path()).unwrap();
+    }
+
+    #[test]
+    fn provider_selection_threads_anthropic_cache_ttl_into_claude_code_provider() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = EffectiveConfig {
+            provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
+            model: Some(crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: Some(ProviderCredential::ApiKey {
+                key: "api-key".to_string(),
+            }),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+        let selection = ProviderSelection::from_config(&config).unwrap();
+
+        let provider = provider_from_selection_with_anthropic_cache_ttl(
+            &config,
+            &selection,
+            temp.path(),
+            Some(AnthropicCacheTtl::OneHour),
+        )
+        .unwrap();
+
+        assert_eq!(
+            provider.anthropic_cache_ttl_for_test(),
+            Some(AnthropicCacheTtl::OneHour)
+        );
     }
 
     #[test]

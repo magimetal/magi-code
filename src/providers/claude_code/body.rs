@@ -1,7 +1,11 @@
 use crate::providers::anthropic::{
-    ANTHROPIC_MESSAGES_URL, anthropic_messages_body_with_system_prefix_without_cache_control,
+    ANTHROPIC_MESSAGES_URL, anthropic_messages_body_with_system_prefix,
+    anthropic_messages_body_with_system_prefix_without_cache_control,
 };
-use crate::{model_catalog::resolve_claude_code_model_alias, providers::ProviderRequest};
+use crate::{
+    config::AnthropicCacheTtl, model_catalog::resolve_claude_code_model_alias,
+    providers::ProviderRequest,
+};
 use serde_json::Value;
 
 pub(crate) const CLAUDE_CODE_SYSTEM_PREFIX: &str =
@@ -14,6 +18,7 @@ pub(crate) fn claude_code_messages_body(
     model: &str,
     request: &ProviderRequest,
     is_oauth: bool,
+    cache_ttl: Option<AnthropicCacheTtl>,
 ) -> Value {
     let resolved_model = resolve_claude_code_model_alias(model);
     let oauth_system_prefix;
@@ -24,11 +29,19 @@ pub(crate) fn claude_code_messages_body(
     } else {
         CLAUDE_CODE_SYSTEM_PREFIX
     };
-    anthropic_messages_body_with_system_prefix_without_cache_control(
-        &resolved_model,
-        request,
-        Some(system_prefix),
-    )
+    match cache_ttl {
+        Some(cache_ttl) => anthropic_messages_body_with_system_prefix(
+            &resolved_model,
+            request,
+            Some(system_prefix),
+            cache_ttl,
+        ),
+        None => anthropic_messages_body_with_system_prefix_without_cache_control(
+            &resolved_model,
+            request,
+            Some(system_prefix),
+        ),
+    }
 }
 
 pub(crate) fn messages_url() -> String {

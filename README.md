@@ -149,6 +149,7 @@ Feature docs index: [docs/features/](docs/features/)
 - Runtime state defaults to `~/.magi-code`; set `MC_HOME` to isolate runs, profiles, or tests.
 - Project overrides live only at exact cwd `<cwd>/.magi-code/settings.json`; no parent-directory search.
 - `settings.json` is non-secret; `auth.json` stores provider credentials and must stay private.
+- `anthropic_cache_ttl` is optional in `settings.json`; accepted values are `"5m"` and `"1h"`. It enables Anthropic prompt-cache request fields for `anthropic` and direct `claude-code` providers only. Claude Code sends no cache control when setting absent. Cache writes can increase cost; savings depend on provider cache eligibility, minimum cacheable length, and repeated prompt shape.
 - Precedence: CLI flags > environment variables > cwd project settings > global settings/auth > defaults.
 - Configuration docs cover schema, paths, project/global merge behavior, subdirectory `AGENTS.md` discovery, MCP servers, custom providers, `view_image`, hooks, tool settings, and environment variables: [Configuration](docs/features/configuration.md).
 

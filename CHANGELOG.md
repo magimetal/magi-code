@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added token/prompt caching support to the Claude Code provider. The `anthropic_cache_ttl` setting now flows into `ClaudeCodeProvider`, emitting `cache_control` breakpoints (`ephemeral` for 5m, `ephemeral` with `ttl: "1h"` for 1h) and the `extended-cache-ttl-2025-04-11` beta header for 1h TTL. Cache remains opt-in: absent TTL produces no `cache_control`.
+
 ## [0.49.6] - 2026-07-05
 
 ### Added

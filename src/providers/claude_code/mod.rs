@@ -7,6 +7,7 @@ mod tests;
 
 use crate::{
     agent::cancellation::AgentCancellation,
+    config::AnthropicCacheTtl,
     providers::{
         HttpRequest, HttpTransport, Provider, ProviderEvent, ProviderRequest,
         anthropic::AnthropicStreamParser,
@@ -29,6 +30,7 @@ fn lock_auth(
 pub struct ClaudeCodeProvider<T> {
     model: String,
     auth: Mutex<ClaudeCodeAuth>,
+    cache_ttl: Option<AnthropicCacheTtl>,
     transport: T,
 }
 
@@ -39,6 +41,7 @@ impl<T: fmt::Debug> fmt::Debug for ClaudeCodeProvider<T> {
             .field("model", &self.model)
             .field("auth", &"<redacted>")
             .field("transport", &self.transport)
+            .field("cache_ttl", &self.cache_ttl)
             .finish()
     }
 }
@@ -48,8 +51,14 @@ impl<T> ClaudeCodeProvider<T> {
         Self {
             model: model.into(),
             auth: Mutex::new(auth),
+            cache_ttl: None,
             transport,
         }
+    }
+
+    pub(crate) fn with_cache_ttl(mut self, cache_ttl: Option<AnthropicCacheTtl>) -> Self {
+        self.cache_ttl = cache_ttl;
+        self
     }
 
     pub(crate) fn build_http_request(
@@ -62,13 +71,18 @@ impl<T> ClaudeCodeProvider<T> {
         Ok(HttpRequest {
             method: "POST".to_string(),
             url: body::messages_url(),
-            headers: headers::claude_code_headers(access_mode),
-            body: body::claude_code_messages_body(&self.model, request, is_oauth),
+            headers: headers::claude_code_headers(access_mode, self.cache_ttl),
+            body: body::claude_code_messages_body(&self.model, request, is_oauth, self.cache_ttl),
         })
     }
 }
 
 impl<T: HttpTransport + Send + Sync> Provider for ClaudeCodeProvider<T> {
+    #[cfg(test)]
+    fn anthropic_cache_ttl_for_test(&self) -> Option<AnthropicCacheTtl> {
+        self.cache_ttl
+    }
+
     fn stream(
         &self,
         request: ProviderRequest,

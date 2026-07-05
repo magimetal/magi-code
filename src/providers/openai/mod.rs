@@ -37,6 +37,11 @@ use crate::{
 pub(crate) const CODEX_MODEL_CATALOG_CLIENT_VERSION: &str = "0.128.0";
 
 pub trait Provider: Send + Sync {
+    #[cfg(test)]
+    fn anthropic_cache_ttl_for_test(&self) -> Option<crate::config::AnthropicCacheTtl> {
+        None
+    }
+
     fn stream(
         &self,
         request: ProviderRequest,

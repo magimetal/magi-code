@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent::cancellation::AgentCancellation;
+use crate::config::AnthropicCacheTtl;
 use crate::providers::{ChatMessage, Provider, ProviderToolResult};
 use serde_json::json;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -93,6 +94,10 @@ impl HttpTransport for CapturingTransport {
     }
 }
 
+fn beta_tokens(http: &HttpRequest) -> Vec<&str> {
+    http.headers["anthropic-beta"].split(',').collect()
+}
+
 #[test]
 fn claude_code_api_key_headers_exclude_oauth_headers() {
     let provider = ClaudeCodeProvider::new(
@@ -111,7 +116,13 @@ fn claude_code_api_key_headers_exclude_oauth_headers() {
 
     assert_eq!(http.headers["x-api-key"], "test-key");
     assert!(!http.headers.contains_key("authorization"));
-    assert!(http.headers["anthropic-beta"].contains("interleaved-thinking"));
+    assert_eq!(
+        beta_tokens(&http),
+        vec![
+            "interleaved-thinking-2025-05-14",
+            "fine-grained-tool-streaming-2025-05-14"
+        ]
+    );
     assert!(!http.headers["anthropic-beta"].contains("oauth-2025-04-20"));
     assert!(
         !http.body["system"]
@@ -147,9 +158,15 @@ fn claude_code_oauth_headers_exclude_api_key_headers() {
     assert_eq!(http.headers["authorization"], "Bearer cc-token");
     assert_eq!(http.headers["x-app"], "cli");
     assert!(http.headers["user-agent"].starts_with("claude-cli/"));
-    let beta = &http.headers["anthropic-beta"];
-    assert!(beta.contains("claude-code-20250219"));
-    assert!(beta.contains("oauth-2025-04-20"));
+    assert_eq!(
+        beta_tokens(&http),
+        vec![
+            "interleaved-thinking-2025-05-14",
+            "fine-grained-tool-streaming-2025-05-14",
+            "claude-code-20250219",
+            "oauth-2025-04-20"
+        ]
+    );
     assert!(!http.headers.contains_key("x-api-key"));
     assert!(
         http.body["system"]
@@ -351,6 +368,101 @@ fn claude_code_body_includes_system_prefix_and_user_messages() {
 }
 
 #[test]
+fn claude_code_body_and_api_key_headers_include_five_minute_cache_when_configured() {
+    let provider = ClaudeCodeProvider::new(
+        "sonnet",
+        ClaudeCodeAuth::ApiKey {
+            key: "test-key".to_string(),
+        },
+        CapturingTransport::default(),
+    )
+    .with_cache_ttl(Some(AnthropicCacheTtl::FiveMinutes));
+    let http = provider
+        .build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ))
+        .unwrap();
+
+    assert_eq!(http.body["cache_control"], json!({"type":"ephemeral"}));
+    assert!(http.body["cache_control"].get("ttl").is_none());
+    assert_eq!(
+        beta_tokens(&http),
+        vec![
+            "interleaved-thinking-2025-05-14",
+            "fine-grained-tool-streaming-2025-05-14"
+        ]
+    );
+}
+
+#[test]
+fn claude_code_body_and_api_key_headers_include_one_hour_cache_when_configured() {
+    let provider = ClaudeCodeProvider::new(
+        "sonnet",
+        ClaudeCodeAuth::ApiKey {
+            key: "test-key".to_string(),
+        },
+        CapturingTransport::default(),
+    )
+    .with_cache_ttl(Some(AnthropicCacheTtl::OneHour));
+    let http = provider
+        .build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ))
+        .unwrap();
+
+    assert_eq!(
+        http.body["cache_control"],
+        json!({"type":"ephemeral","ttl":"1h"})
+    );
+    assert_eq!(
+        beta_tokens(&http),
+        vec![
+            "interleaved-thinking-2025-05-14",
+            "fine-grained-tool-streaming-2025-05-14",
+            "extended-cache-ttl-2025-04-11"
+        ]
+    );
+}
+
+#[test]
+fn claude_code_oauth_headers_include_extended_cache_beta_only_for_one_hour_cache() {
+    let oauth = auth::ClaudeOAuthCredential {
+        access_token: "cc-token".to_string(),
+        refresh_token: "cc-refresh".to_string(),
+        expires_at_ms: Some(4102444800000),
+        source: auth::ClaudeCredentialSource::Keychain,
+        store: Arc::new(auth::ClaudeCodeCredentialStore::with_credentials_path(
+            "/tmp/unused".into(),
+        )),
+    };
+    let provider = ClaudeCodeProvider::new(
+        "sonnet",
+        ClaudeCodeAuth::OAuth(oauth),
+        CapturingTransport::default(),
+    )
+    .with_cache_ttl(Some(AnthropicCacheTtl::OneHour));
+    let http = provider
+        .build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ))
+        .unwrap();
+
+    assert_eq!(
+        beta_tokens(&http),
+        vec![
+            "interleaved-thinking-2025-05-14",
+            "fine-grained-tool-streaming-2025-05-14",
+            "claude-code-20250219",
+            "oauth-2025-04-20",
+            "extended-cache-ttl-2025-04-11"
+        ]
+    );
+}
+
+#[test]
 fn claude_code_body_preserves_tool_continuation() {
     let provider = ClaudeCodeProvider::new(
         "fable",
@@ -401,7 +513,7 @@ fn claude_code_body_omits_tools_when_disabled() {
 #[test]
 fn claude_code_stream_uses_anthropic_parser_for_text_tool_usage_and_done() {
     let transport = CapturingTransport::with_chunks(vec![concat!(
-        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":2}}}\n\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":7}}}\n\n",
         "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
         "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n",
         "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"a.txt\\\"}\"}}\n\n",
@@ -435,4 +547,7 @@ fn claude_code_stream_uses_anthropic_parser_for_text_tool_usage_and_done() {
     assert!(events.contains(&ProviderEvent::TextDelta("hi".to_string())));
     assert!(events.iter().any(|event| matches!(event, ProviderEvent::ToolCall(call) if call.id == "call_1" && call.name == "read" && call.arguments == json!({"path":"a.txt"}))));
     assert!(events.contains(&ProviderEvent::Done));
+    assert!(events.iter().any(
+        |event| matches!(event, ProviderEvent::Usage(usage) if usage.input == 2 && usage.cache_read == 7)
+    ));
 }
