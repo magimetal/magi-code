@@ -42,6 +42,7 @@ pub struct AnthropicProvider<T> {
     api_key: String,
     transport: T,
     cache_ttl: AnthropicCacheTtl,
+    max_output_tokens: Option<u64>,
 }
 
 impl<T: fmt::Debug> fmt::Debug for AnthropicProvider<T> {
@@ -52,6 +53,7 @@ impl<T: fmt::Debug> fmt::Debug for AnthropicProvider<T> {
             .field("api_key", &"<redacted>")
             .field("transport", &self.transport)
             .field("cache_ttl", &self.cache_ttl)
+            .field("max_output_tokens", &self.max_output_tokens)
             .finish()
     }
 }
@@ -63,6 +65,7 @@ impl<T> AnthropicProvider<T> {
             api_key: api_key.into(),
             transport,
             cache_ttl: AnthropicCacheTtl::default(),
+            max_output_tokens: None,
         }
     }
 
@@ -71,12 +74,22 @@ impl<T> AnthropicProvider<T> {
         self
     }
 
+    pub fn with_max_output_tokens(mut self, max: Option<u64>) -> Self {
+        self.max_output_tokens = max;
+        self
+    }
+
     pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
         HttpRequest {
             method: "POST".to_string(),
             url: ANTHROPIC_MESSAGES_URL.to_string(),
             headers: anthropic_headers(&self.api_key, "text/event-stream", self.cache_ttl),
-            body: anthropic_messages_body_with_cache_ttl(&self.model, request, self.cache_ttl),
+            body: anthropic_messages_body_with_cache_ttl(
+                &self.model,
+                request,
+                self.cache_ttl,
+                self.max_output_tokens,
+            ),
         }
     }
 
@@ -154,16 +167,26 @@ fn anthropic_headers(
     headers
 }
 
-pub(crate) fn anthropic_messages_body(model: &str, request: &ProviderRequest) -> Value {
-    anthropic_messages_body_with_cache_ttl(model, request, AnthropicCacheTtl::default())
+pub(crate) fn anthropic_messages_body(
+    model: &str,
+    request: &ProviderRequest,
+    max_output_tokens: Option<u64>,
+) -> Value {
+    anthropic_messages_body_with_cache_ttl(
+        model,
+        request,
+        AnthropicCacheTtl::default(),
+        max_output_tokens,
+    )
 }
 
 pub(crate) fn anthropic_messages_body_with_cache_ttl(
     model: &str,
     request: &ProviderRequest,
     cache_ttl: AnthropicCacheTtl,
+    max_output_tokens: Option<u64>,
 ) -> Value {
-    anthropic_messages_body_with_system_prefix(model, request, None, cache_ttl)
+    anthropic_messages_body_with_system_prefix(model, request, None, cache_ttl, max_output_tokens)
 }
 
 pub(crate) fn anthropic_messages_body_with_system_prefix(
@@ -171,16 +194,30 @@ pub(crate) fn anthropic_messages_body_with_system_prefix(
     request: &ProviderRequest,
     system_prefix: Option<&str>,
     cache_ttl: AnthropicCacheTtl,
+    max_output_tokens: Option<u64>,
 ) -> Value {
-    anthropic_messages_body_with_system_prefix_inner(model, request, system_prefix, Some(cache_ttl))
+    anthropic_messages_body_with_system_prefix_inner(
+        model,
+        request,
+        system_prefix,
+        Some(cache_ttl),
+        max_output_tokens,
+    )
 }
 
 pub(crate) fn anthropic_messages_body_with_system_prefix_without_cache_control(
     model: &str,
     request: &ProviderRequest,
     system_prefix: Option<&str>,
+    max_output_tokens: Option<u64>,
 ) -> Value {
-    anthropic_messages_body_with_system_prefix_inner(model, request, system_prefix, None)
+    anthropic_messages_body_with_system_prefix_inner(
+        model,
+        request,
+        system_prefix,
+        None,
+        max_output_tokens,
+    )
 }
 
 fn anthropic_messages_body_with_system_prefix_inner(
@@ -188,6 +225,7 @@ fn anthropic_messages_body_with_system_prefix_inner(
     request: &ProviderRequest,
     system_prefix: Option<&str>,
     cache_ttl: Option<AnthropicCacheTtl>,
+    max_output_tokens: Option<u64>,
 ) -> Value {
     let mut state = AnthropicBodyBuildState::default();
     for item in request.conversation_items_iter() {
@@ -196,7 +234,7 @@ fn anthropic_messages_body_with_system_prefix_inner(
     state.trace_dropped_replay_items();
     let mut body = json!({
         "model": model,
-        "max_tokens": DEFAULT_MAX_TOKENS,
+        "max_tokens": max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
         "stream": request.stream,
         "messages": state.messages,
     });
@@ -1031,10 +1069,36 @@ mod tests {
     }
 
     #[test]
+    fn anthropic_request_uses_configured_max_output_tokens_when_provided() {
+        let provider =
+            AnthropicProvider::new("claude-test", "secret", CapturingTransport::default())
+                .with_max_output_tokens(Some(8192));
+        let http = provider.build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ));
+
+        assert_eq!(http.body["max_tokens"], 8192);
+    }
+
+    #[test]
+    fn anthropic_request_falls_back_to_default_max_tokens_when_none() {
+        let provider =
+            AnthropicProvider::new("claude-test", "secret", CapturingTransport::default());
+        let http = provider.build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ));
+
+        assert_eq!(http.body["max_tokens"], DEFAULT_MAX_TOKENS);
+    }
+
+    #[test]
     fn anthropic_request_default_cache_control_uses_five_minute_shape() {
         let body = anthropic_messages_body(
             "claude-test",
             &ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
+            None,
         );
 
         assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
@@ -1051,6 +1115,7 @@ mod tests {
             ),
             Some("prefix sys"),
             AnthropicCacheTtl::FiveMinutes,
+            None,
         );
 
         assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
@@ -1099,6 +1164,7 @@ mod tests {
                 "ignored",
                 vec![ChatMessage::system("sys"), ChatMessage::user("hello")],
             ),
+            None,
         );
         assert_eq!(body["system"], "sys");
         assert_eq!(body["messages"][0]["role"], "user");
@@ -1109,6 +1175,7 @@ mod tests {
         let body = anthropic_messages_body(
             "claude-test",
             &ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
+            None,
         );
         assert_eq!(body["tools"][0]["name"], "read");
         assert!(body["tools"][0].get("input_schema").is_some());
@@ -1124,7 +1191,7 @@ mod tests {
                 "description":"Echo",
                 "parameters":{"type":"object","properties":{"text":{"type":"string"}}}
             })]);
-        let body = anthropic_messages_body("claude-test", &request);
+        let body = anthropic_messages_body("claude-test", &request, None);
         let tool = body["tools"].as_array().unwrap().last().unwrap();
         assert_eq!(tool["name"], "mcp__mock__echo");
         assert_eq!(tool["input_schema"]["properties"]["text"]["type"], "string");
@@ -1136,7 +1203,7 @@ mod tests {
         let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
             .with_response_items(vec![json!({"type":"function_call","call_id":"call_1","name":"read","arguments":"{\"path\":\"a.txt\"}"})])
             .with_tool_results(vec![ProviderToolResult { call_id: "call_1".into(), tool_name: "read".into(), success: false, output: "boom".into() }]);
-        let body = anthropic_messages_body("claude-test", &request);
+        let body = anthropic_messages_body("claude-test", &request, None);
         assert_eq!(body["messages"][1]["content"][0]["type"], "tool_use");
         assert_eq!(
             body["messages"][1]["content"][0]["input"],
@@ -1159,7 +1226,7 @@ mod tests {
                 success: false,
                 output: "".into(),
             }]);
-        let body = anthropic_messages_body("claude-test", &request);
+        let body = anthropic_messages_body("claude-test", &request, None);
 
         assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
         assert_eq!(
@@ -1181,7 +1248,7 @@ mod tests {
                 success: true,
                 output: "".into(),
             }]);
-        let body = anthropic_messages_body("claude-test", &request);
+        let body = anthropic_messages_body("claude-test", &request, None);
 
         assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
         assert_eq!(body["messages"][2]["content"][0]["content"], "");
@@ -1193,6 +1260,7 @@ mod tests {
         let body = anthropic_messages_body(
             "claude-test",
             &ProviderRequest::new_without_tools("ignored", vec![ChatMessage::user("hello")]),
+            None,
         );
         assert!(body.get("tools").is_none());
     }
@@ -1205,7 +1273,7 @@ mod tests {
             .collect::<Vec<_>>();
         let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
             .with_disabled_tool_names(disabled);
-        let body = anthropic_messages_body("claude-test", &request);
+        let body = anthropic_messages_body("claude-test", &request, None);
 
         assert!(body.get("tools").is_none());
     }
