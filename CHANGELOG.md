@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.49.9] - 2026-07-06
+
 ### Changed
 
 - Reduced avoidable allocations and redundant computation on hot runtime paths: provider tool definitions are now built once per request body instead of twice, tool dispatch no longer clones full argument JSON unconditionally, TUI selection overlay no longer allocates padded text per visual cell, session append serialization runs before mutex/file lock acquisition, and duplicate tool-call detection uses O(1) set lookup instead of linear scan.

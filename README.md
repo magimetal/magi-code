@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.49.8" src="https://img.shields.io/badge/version-0.49.8-blue">
+  <img alt="Version 0.49.9" src="https://img.shields.io/badge/version-0.49.9-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20Anthropic%20%7C%20custom-412991"></a>
@@ -56,7 +56,7 @@ Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials 
 Install latest stable release tag:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.49.8 --locked magi-code
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.49.9 --locked magi-code
 ```
 
 Run from target repository:
