@@ -3,8 +3,9 @@ use super::{
     activity::{SubagentActivitySink, subagent_task_activity_metadata},
     cwd::resolve_child_cwd,
     scheduler::{
-        PreparedSubagentTask, SchedulerWaitConfig, SharedTaskQueue, SharedTaskResults,
-        SubagentScheduler, output_from_results,
+        PreparedSubagentTask, SCHEDULER_EVENT_CHANNEL_BOUND, SchedulerTaskReporter,
+        SchedulerWaitConfig, SharedTaskQueue, SharedTaskResults, SubagentScheduler, WorkerEvent,
+        output_from_results,
     },
     worker::{
         SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, SUBAGENT_RESULT_ERROR_CHAR_LIMIT,
@@ -1256,6 +1257,79 @@ fn parent_cancellation_drains_worker_before_returning() {
     assert!(crate::agent::cancellation::is_run_canceled(&error));
     assert!(returned.load(Ordering::SeqCst));
     assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn stalled_child_scheduler_waits_for_worker_exit_before_returning() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let provider = Arc::new(DrainOnCancellationProvider::new(entered_tx, release_rx));
+    let cfg = config(provider.clone(), temp.path());
+    let returned = Arc::new(AtomicBool::new(false));
+    let returned_in_thread = Arc::clone(&returned);
+
+    let handle = thread::spawn(move || {
+        let output = run_subagents_with_wait(
+            SubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "stall until canceled".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+            SchedulerWaitConfig {
+                poll_interval: Duration::from_millis(10),
+                stall_after: Duration::from_millis(40),
+            },
+        )
+        .unwrap();
+        returned_in_thread.store(true, Ordering::SeqCst);
+        output
+    });
+
+    entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while !provider.observed_child_cancellation.load(Ordering::SeqCst)
+        && std::time::Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(provider.observed_child_cancellation.load(Ordering::SeqCst));
+    assert!(!returned.load(Ordering::SeqCst));
+    release_tx.send(()).unwrap();
+
+    let output = handle.join().unwrap();
+    assert!(returned.load(Ordering::SeqCst));
+    assert_eq!(output.summary.failed, 1);
+    assert!(
+        output.results[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("stalled with no activity")
+    );
+}
+
+#[test]
+fn scheduler_progress_events_are_bounded_and_droppable() {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(SCHEDULER_EVENT_CHANNEL_BOUND);
+    let reporter = SchedulerTaskReporter { index: 0, sender };
+
+    for _ in 0..(SCHEDULER_EVENT_CHANNEL_BOUND * 2) {
+        reporter.progress();
+    }
+
+    let mut progress_events = 0;
+    while let Ok(event) = receiver.try_recv() {
+        assert!(matches!(event, WorkerEvent::TaskProgress { index: 0, .. }));
+        progress_events += 1;
+    }
+    assert_eq!(progress_events, SCHEDULER_EVENT_CHANNEL_BOUND);
 }
 
 #[test]

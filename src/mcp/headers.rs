@@ -77,17 +77,10 @@ pub(crate) fn redact_headers(headers: &BTreeMap<String, String>) -> BTreeMap<Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, OnceLock};
-
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
-
     #[test]
     fn resolves_literal_and_env_headers() {
-        let _guard = env_lock().lock().unwrap();
-        unsafe { std::env::set_var("MCP_HEADER_TEST_TOKEN", "secret-token") };
+        let _guard = crate::test_support::env::env_lock();
+        crate::test_support::env::set_env_var("MCP_HEADER_TEST_TOKEN", "secret-token");
         let mut headers = BTreeMap::new();
         headers.insert(
             "Authorization".to_string(),
@@ -99,13 +92,13 @@ mod tests {
 
         assert_eq!(resolved.get("authorization").unwrap(), "secret-token");
         assert_eq!(resolved.get("x-team").unwrap(), "platform");
-        unsafe { std::env::remove_var("MCP_HEADER_TEST_TOKEN") };
+        crate::test_support::env::remove_env_var("MCP_HEADER_TEST_TOKEN");
     }
 
     #[test]
     fn missing_env_error_does_not_echo_value() {
-        let _guard = env_lock().lock().unwrap();
-        unsafe { std::env::remove_var("MCP_HEADER_TEST_MISSING") };
+        let _guard = crate::test_support::env::env_lock();
+        crate::test_support::env::remove_env_var("MCP_HEADER_TEST_MISSING");
         let mut headers = BTreeMap::new();
         headers.insert(
             "Authorization".to_string(),

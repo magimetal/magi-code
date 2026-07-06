@@ -6,6 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed secret leakage in provider error responses by redacting error bodies before truncation, preventing credential tokens split at the display boundary from surviving into user/session output.
+- Fixed secret leakage in MCP tool results by running `redact_sensitive_text` over MCP text and `structured_content` blocks before byte bounding, closing an untrusted-integration boundary gap.
+- Fixed stalled subagent workers being detached while still executing: the scheduler now retains ownership until thread exit, preventing repository mutation, event emission, or resource holding after the caller observes a failed/canceled task.
+- Fixed unbounded subagent scheduler event channel by switching to a bounded `sync_channel(512)` with `try_send` progress drops under backpressure, preventing memory growth during chatty subagent runs.
+- Fixed TUI worker cancellation silently detaching provider/tool threads after timeout: blocked exit now reports `exit_blocked` and keeps the worker attached instead of silently logging `action=detach`.
+- Fixed pipe reader thread detachment by adding a retry join after process-group cleanup, preventing blocked reader threads and file descriptors from accumulating when descendants hold the pipe open.
+- Fixed `atomic_write` returning a generic error after the target file was already replaced: callers now receive a typed `AtomicWriteCommittedButUndurable` error distinguishing committed-but-undurable from not-committed.
+- Fixed cross-process file lock cleanup removing replacement lock files: lock drop now validates an ownership snapshot before removal, preserving newer locks created at the same path.
+- Fixed unsound Rust 2024 `set_var`/`remove_var` in parallel tests by unifying all test env mutation through `test_support::env`, eliminating local env mutexes in MCP and TUI test modules.
+
 ## [0.49.9] - 2026-07-06
 
 ### Changed

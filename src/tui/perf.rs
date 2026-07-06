@@ -145,16 +145,6 @@ mod active {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use std::sync::{Mutex, MutexGuard};
-
-        static ENV_MUTEX: Mutex<()> = Mutex::new(());
-
-        fn env_lock() -> MutexGuard<'static, ()> {
-            ENV_MUTEX
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        }
-
         #[test]
         fn tui_perf_disabled_does_not_update_counters() {
             let perf = TuiPerfCounters::default();
@@ -200,24 +190,16 @@ mod active {
 
         #[test]
         fn tui_perf_env_reads_supported_flags() {
-            let _guard = env_lock();
-            unsafe {
-                env::remove_var("MAGI_TUI_PERF");
-                env::remove_var("MC_TUI_PERF");
-            }
+            let _guard = crate::test_support::env::env_lock();
+            crate::test_support::env::remove_env_var("MAGI_TUI_PERF");
+            crate::test_support::env::remove_env_var("MC_TUI_PERF");
             assert!(!TuiPerfCounters::from_env().enabled());
-            unsafe {
-                env::set_var("MC_TUI_PERF", "1");
-            }
+            crate::test_support::env::set_env_var("MC_TUI_PERF", "1");
             assert!(TuiPerfCounters::from_env().enabled());
-            unsafe {
-                env::remove_var("MC_TUI_PERF");
-                env::set_var("MAGI_TUI_PERF", "1");
-            }
+            crate::test_support::env::remove_env_var("MC_TUI_PERF");
+            crate::test_support::env::set_env_var("MAGI_TUI_PERF", "1");
             assert!(TuiPerfCounters::from_env().enabled());
-            unsafe {
-                env::remove_var("MAGI_TUI_PERF");
-            }
+            crate::test_support::env::remove_env_var("MAGI_TUI_PERF");
         }
     }
 }

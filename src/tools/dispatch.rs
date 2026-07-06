@@ -5,7 +5,7 @@ use super::{
         RepoMapArgs, SkillArgs, SubagentsArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
     },
 };
-use crate::{mcp::ContentBlock, output::ToolDispatchContext};
+use crate::{mcp::ContentBlock, output::ToolDispatchContext, output::redact_sensitive_text};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -350,7 +350,12 @@ fn sanitize_mcp_result_content(result: &crate::mcp::CallToolResult) -> String {
             output.push('\n');
         }
         match block {
-            ContentBlock::Text { text } => output.push_str(text),
+            ContentBlock::Text { text } => {
+                output.push_str(&bounded_text(
+                    &redact_sensitive_text(text),
+                    MAX_MCP_TOOL_TEXT_BYTES,
+                ));
+            }
             ContentBlock::Image { mime_type, .. } => {
                 output.push_str(&format!("[mcp content block redacted: image {mime_type}]"))
             }
@@ -367,7 +372,7 @@ fn sanitize_mcp_result_content(result: &crate::mcp::CallToolResult) -> String {
         if !output.is_empty() {
             output.push('\n');
         }
-        let structured = structured.to_string();
+        let structured = redact_sensitive_text(&structured.to_string());
         output.push_str("structuredContent: ");
         output.push_str(&bounded_text(&structured, MAX_MCP_STRUCTURED_JSON_BYTES));
     }
@@ -670,6 +675,40 @@ mod tests {
             tool_result
                 .content
                 .contains("[truncated: MCP output exceeded")
+        );
+    }
+
+    #[test]
+    fn mcp_result_sanitizer_redacts_text_and_structured_content() {
+        let text_secret = "sk-fakeMcpTextSecret123";
+        let structured_secret = "plain-mcp-structured-secret";
+        let result = CallToolResult {
+            content: vec![ContentBlock::Text {
+                text: format!("token from server: {text_secret}"),
+            }],
+            structured_content: Some(json!({"api_key": structured_secret, "count": 7})),
+            is_error: Some(false),
+        };
+
+        let tool_result = mcp_call_result_to_tool_result("mcp__mock__echo", result);
+
+        assert!(tool_result.success);
+        assert!(tool_result.content.matches("<redacted>").count() >= 2);
+        assert!(tool_result.content.contains(r#""count":7"#));
+        assert!(
+            !tool_result.content.contains(text_secret),
+            "{}",
+            tool_result.content
+        );
+        assert!(
+            !tool_result.content.contains(structured_secret),
+            "{}",
+            tool_result.content
+        );
+        assert!(
+            !tool_result.content.contains("sk-"),
+            "{}",
+            tool_result.content
         );
     }
 

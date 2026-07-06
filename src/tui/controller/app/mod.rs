@@ -825,7 +825,9 @@ impl MissionControlApp {
             }
         }
         self.cancel_active_worker(&mut state);
-        self.join_worker_with_timeout(&mut state, WORKER_EXIT_JOIN_TIMEOUT);
+        if !self.join_worker_with_timeout(&mut state, WORKER_EXIT_JOIN_TIMEOUT) {
+            return Err(anyhow::anyhow!(state.status.clone()));
+        }
         Ok(())
     }
 }

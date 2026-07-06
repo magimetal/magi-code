@@ -15,6 +15,7 @@ const PROCESS_TABLE_PROBE_INTERVAL: Duration = Duration::from_millis(100);
 const TERM_GRACE: Duration = Duration::from_millis(50);
 const KILL_GRACE: Duration = Duration::from_millis(1000);
 pub(crate) const PIPE_READER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
+const PIPE_READER_JOIN_RETRY_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
 pub(crate) struct CleanupOutcome {
@@ -301,8 +302,19 @@ pub(crate) fn recv_pipe_reader_with_timeout(handle: PipeReaderHandle) -> PipeRea
             false
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
-            // ponytail: Rust JoinHandle has no timeout; detached pipe reader remains only when bounded completion wait timed out.
-            true
+            match handle
+                .done_receiver
+                .recv_timeout(PIPE_READER_JOIN_RETRY_TIMEOUT)
+            {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let _ = handle.join_handle.join();
+                    false
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    // ponytail: Rust JoinHandle has no timeout; repeated timeout is surfaced so callers can report blocked pipe-reader cleanup.
+                    true
+                }
+            }
         }
     };
     PipeReaderResult {
@@ -371,7 +383,33 @@ mod tests {
     }
 
     #[test]
-    fn recv_pipe_reader_with_timeout_reports_unjoined_reader() {
+    fn recv_pipe_reader_with_timeout_retries_join_after_initial_timeout() {
+        struct BlockingRead(mpsc::Receiver<()>);
+
+        impl Read for BlockingRead {
+            fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(0)
+            }
+        }
+
+        let (block_sender, block_receiver) = mpsc::channel();
+        let truncated = Arc::new(AtomicBool::new(false));
+        let handle = spawn_bounded_pipe_reader(BlockingRead(block_receiver), 64, truncated);
+        thread::spawn(move || {
+            thread::sleep(PIPE_READER_JOIN_TIMEOUT + Duration::from_millis(50));
+            drop(block_sender);
+        });
+
+        let result = recv_pipe_reader_with_timeout(handle);
+
+        assert_eq!(result.output, "");
+        assert!(result.timed_out);
+        assert!(!result.join_timed_out);
+    }
+
+    #[test]
+    fn recv_pipe_reader_with_timeout_reports_repeated_join_timeout() {
         struct BlockingRead(mpsc::Receiver<()>);
 
         impl Read for BlockingRead {
@@ -400,6 +438,35 @@ mod tests {
         assert!(!process_statuses_have_live_member("Z 123\nZ+ 123\n", 123));
         assert!(process_statuses_have_live_member("S 123\nZ 123\n", 123));
         assert!(!process_statuses_have_live_member("S 456\n", 123));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pipe_reader_joins_after_process_group_cleanup_closes_descendant_pipe() {
+        use std::{
+            os::unix::process::CommandExt,
+            process::{Command, Stdio},
+            thread,
+        };
+
+        let mut child = Command::new("/bin/bash")
+            .arg("-lc")
+            .arg("(sleep 5) & wait")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let truncated = Arc::new(AtomicBool::new(false));
+        let reader = spawn_bounded_pipe_reader(stdout, 64, truncated);
+
+        thread::sleep(Duration::from_millis(50));
+        let _ = terminate_child_tree_and_wait(&mut child).unwrap();
+        let result = recv_pipe_reader_with_timeout(reader);
+
+        assert!(!result.join_timed_out);
     }
 
     #[cfg(unix)]

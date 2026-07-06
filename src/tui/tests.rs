@@ -1782,6 +1782,42 @@ fn cancel_active_worker_returns_before_join_grace_while_worker_shuts_down() {
 }
 
 #[test]
+fn join_worker_timeout_sets_blocking_status_and_keeps_worker_attached() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(2);
+    let mut app = test_app(&temp, sender);
+    app.active_run = true;
+    let running = Arc::new(AtomicBool::new(true));
+    let thread_running = Arc::clone(&running);
+    app.worker = Some(WorkerState {
+        handle: thread::spawn(move || {
+            while thread_running.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }),
+        cancel: Arc::new(AtomicBool::new(false)),
+        login_manual: None,
+        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome_reconciled: false,
+        steering: crate::agent::steering::AgentSteering::default(),
+        accepts_steering: true,
+    });
+    let mut ui_state = state::MissionControlState::default();
+
+    assert!(!app.join_worker_with_timeout(&mut ui_state, Duration::from_millis(5)));
+
+    assert!(app.worker.is_some());
+    assert!(
+        ui_state.status.contains("exit blocked"),
+        "{}",
+        ui_state.status
+    );
+    assert!(!ui_state.status.contains("detach"), "{}", ui_state.status);
+    running.store(false, Ordering::SeqCst);
+    assert!(app.join_worker_with_timeout(&mut ui_state, Duration::from_secs(1)));
+}
+
+#[test]
 fn cancel_running_prompt_sets_visible_status_before_worker_reconciliation() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(2);

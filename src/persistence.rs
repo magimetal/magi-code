@@ -1,14 +1,13 @@
 use std::{
     collections::HashMap,
-    fs,
+    error::Error,
+    fmt, fs,
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-
-use anyhow::Context;
 
 const LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -21,6 +20,7 @@ const STALE_LOCK_MAX_AGE: Duration = Duration::from_secs(5);
 /// can be detected and recovered before the bounded timeout backstop.
 pub(crate) struct CrossProcessFileLock {
     path: PathBuf,
+    owner: LockSnapshot,
 }
 
 impl CrossProcessFileLock {
@@ -39,8 +39,15 @@ impl CrossProcessFileLock {
             {
                 Ok(mut file) => {
                     writeln!(file, "pid={}", std::process::id())?;
+                    writeln!(file, "token={}", lock_owner_token())?;
                     file.flush()?;
-                    return Ok(Self { path });
+                    let owner = LockSnapshot::read(&path)?.ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "created file lock disappeared before ownership snapshot: {}",
+                            path.display()
+                        )
+                    })?;
+                    return Ok(Self { path, owner });
                 }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                     if recover_stale_lock(&path)? {
@@ -282,8 +289,38 @@ unsafe extern "C" {
 
 impl Drop for CrossProcessFileLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if let Err(error) = remove_owned_lock_file(&self.path, &self.owner) {
+            eprintln!(
+                "warning: failed to clean up file lock {}: {error:#}",
+                self.path.display()
+            );
+        }
     }
+}
+
+fn remove_owned_lock_file(path: &Path, owner: &LockSnapshot) -> anyhow::Result<()> {
+    let Some(current) = LockSnapshot::read(path)? else {
+        return Ok(());
+    };
+    if !current.same_file_and_contents(owner) {
+        anyhow::bail!(
+            "lock file ownership changed; leaving replacement lock in place: {}",
+            path.display()
+        );
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn lock_owner_token() -> String {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{}-{stamp}", std::process::id())
 }
 
 fn lock_path(path: &Path) -> PathBuf {
@@ -326,6 +363,37 @@ fn normalize_lock_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+#[derive(Debug)]
+pub(crate) struct AtomicWriteCommittedButUndurable {
+    path: PathBuf,
+    parent: PathBuf,
+    source: anyhow::Error,
+}
+
+impl AtomicWriteCommittedButUndurable {
+    #[cfg(test)]
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl fmt::Display for AtomicWriteCommittedButUndurable {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "atomic write committed to {} but parent directory sync failed for {}; file contents changed but durability is uncertain",
+            self.path.display(),
+            self.parent.display()
+        )
+    }
+}
+
+impl Error for AtomicWriteCommittedButUndurable {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     atomic_write_with_permissions(path, bytes, None)
 }
@@ -334,6 +402,15 @@ pub(crate) fn atomic_write_with_permissions(
     path: &Path,
     bytes: &[u8],
     #[allow(unused_variables)] unix_mode: Option<u32>,
+) -> anyhow::Result<()> {
+    atomic_write_with_permissions_and_parent_sync(path, bytes, unix_mode, sync_parent_dir)
+}
+
+fn atomic_write_with_permissions_and_parent_sync(
+    path: &Path,
+    bytes: &[u8],
+    #[allow(unused_variables)] unix_mode: Option<u32>,
+    sync_parent: impl FnOnce(&Path) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let parent = path
         .parent()
@@ -361,8 +438,11 @@ pub(crate) fn atomic_write_with_permissions(
     }
     fs::rename(&temp, path)?;
     temp_guard.disarm();
-    sync_parent_dir(parent)
-        .with_context(|| format!("failed to sync parent directory {}", parent.display()))?;
+    sync_parent(parent).map_err(|error| AtomicWriteCommittedButUndurable {
+        path: path.to_path_buf(),
+        parent: parent.to_path_buf(),
+        source: error,
+    })?;
     Ok(())
 }
 
@@ -570,6 +650,41 @@ mod tests {
         let missing = dir.path().join("missing");
 
         assert!(sync_parent_dir(&missing).is_err());
+    }
+
+    #[test]
+    fn cross_process_lock_drop_keeps_replacement_lock_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("state.json");
+        let lock = lock_path(&target);
+        let guard = CrossProcessFileLock::acquire(&target).expect("acquire lock");
+        fs::remove_file(&lock).expect("remove owned lock");
+        fs::write(&lock, "pid=999999\ntoken=replacement\n").expect("write replacement lock");
+
+        drop(guard);
+
+        assert_eq!(
+            fs::read_to_string(&lock).expect("replacement remains"),
+            "pid=999999\ntoken=replacement\n"
+        );
+    }
+
+    #[test]
+    fn atomic_write_reports_committed_but_undurable_after_parent_sync_failure() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("state.json");
+        fs::write(&path, "old").expect("write original");
+
+        let error = atomic_write_with_permissions_and_parent_sync(&path, b"new", None, |_| {
+            Err(anyhow::anyhow!(std::io::Error::other("sync failed")))
+        })
+        .expect_err("parent sync failure should report error");
+        let committed = error
+            .downcast_ref::<AtomicWriteCommittedButUndurable>()
+            .expect("committed-but-undurable error");
+
+        assert_eq!(committed.path(), path.as_path());
+        assert_eq!(fs::read_to_string(&path).expect("read committed"), "new");
     }
 
     #[cfg(unix)]

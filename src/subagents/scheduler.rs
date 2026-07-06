@@ -23,6 +23,7 @@ use std::{
 const DEFAULT_SCHEDULER_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const DEFAULT_SCHEDULER_STALL_AFTER: Duration = Duration::from_secs(300);
 const DEFAULT_WORKER_SHUTDOWN_GRACE: Duration = Duration::from_millis(250);
+pub(super) const SCHEDULER_EVENT_CHANNEL_BOUND: usize = 512;
 
 #[derive(Debug, Clone)]
 pub(super) struct PreparedSubagentTask {
@@ -115,13 +116,13 @@ pub(super) enum WorkerEvent {
 }
 
 pub(super) struct SchedulerTaskReporter {
-    index: usize,
-    sender: mpsc::Sender<WorkerEvent>,
+    pub(super) index: usize,
+    pub(super) sender: mpsc::SyncSender<WorkerEvent>,
 }
 
 impl SchedulerTaskReporter {
     pub(super) fn progress(&self) {
-        let _ = self.sender.send(WorkerEvent::TaskProgress {
+        let _ = self.sender.try_send(WorkerEvent::TaskProgress {
             index: self.index,
             at: Instant::now(),
         });
@@ -201,7 +202,7 @@ impl SubagentScheduler {
     }
 
     pub(super) fn run(mut self) -> anyhow::Result<SubagentsOutput> {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = mpsc::sync_channel(SCHEDULER_EVENT_CHANNEL_BOUND);
         let mut workers = Vec::new();
         for _ in 0..self.concurrency {
             workers.push(Self::spawn_worker(
@@ -254,8 +255,8 @@ impl SubagentScheduler {
         if !observed_stall && remaining == 0 {
             self.wait_for_worker_completion(&mut workers, &receiver, &mut results, &mut remaining)?;
         }
-        if observed_stall && !self.wait_for_worker_shutdown(&mut workers, &receiver, &mut results) {
-            annotate_shutdown_pending(&mut results);
+        if observed_stall {
+            self.wait_for_worker_shutdown_blocking(&mut workers, &receiver, &mut results);
         }
         if let Some(error) = worker_error {
             return Err(error);
@@ -274,7 +275,7 @@ impl SubagentScheduler {
         queue: SharedTaskQueue,
         config: SubagentRunConfig,
         batch_id: ActivityId,
-        sender: mpsc::Sender<WorkerEvent>,
+        sender: mpsc::SyncSender<WorkerEvent>,
         finishers: Vec<TaskActivityFinisher>,
     ) -> thread::JoinHandle<()> {
         thread::spawn(move || {
@@ -330,26 +331,26 @@ impl SubagentScheduler {
         }
     }
 
-    fn wait_for_worker_shutdown(
+    fn wait_for_worker_shutdown_blocking(
         &mut self,
         workers: &mut Vec<thread::JoinHandle<()>>,
         receiver: &mpsc::Receiver<WorkerEvent>,
         results: &mut [Option<SubagentTaskResult>],
-    ) -> bool {
-        let deadline = Instant::now() + DEFAULT_WORKER_SHUTDOWN_GRACE;
+    ) {
         let mut remaining = usize::MAX;
-        while Instant::now() < deadline {
+        while !workers.is_empty() {
             while let Ok(event) = receiver.try_recv() {
                 let _ = self.apply_worker_event(event, results, &mut remaining);
             }
             join_finished_workers(workers);
             if workers.is_empty() {
-                return true;
+                break;
             }
             thread::sleep(self.wait.poll_interval.min(Duration::from_millis(10)));
         }
-        join_finished_workers(workers);
-        workers.is_empty()
+        while let Ok(event) = receiver.try_recv() {
+            let _ = self.apply_worker_event(event, results, &mut remaining);
+        }
     }
 
     fn cancel_and_drain_workers(
@@ -359,14 +360,15 @@ impl SubagentScheduler {
         results: &mut [Option<SubagentTaskResult>],
     ) -> bool {
         self.cancel_unfinished_tasks();
-        self.wait_for_worker_shutdown(workers, receiver, results)
+        self.wait_for_worker_shutdown_blocking(workers, receiver, results);
+        true
     }
 
     fn run_worker(
         queue: SharedTaskQueue,
         config: SubagentRunConfig,
         batch_id: ActivityId,
-        sender: mpsc::Sender<WorkerEvent>,
+        sender: mpsc::SyncSender<WorkerEvent>,
         finishers: Vec<TaskActivityFinisher>,
     ) -> anyhow::Result<()> {
         loop {
@@ -601,21 +603,6 @@ impl SubagentScheduler {
                 result.ok_or_else(|| anyhow::anyhow!("subagent result missing at index {index}"))
             })
             .collect()
-    }
-}
-
-pub(super) fn annotate_shutdown_pending(results: &mut [Option<SubagentTaskResult>]) {
-    for result in results.iter_mut().flatten() {
-        if result.status != SubagentStatus::Failed {
-            continue;
-        }
-        let Some(error) = &mut result.error else {
-            continue;
-        };
-        if error.contains("worker still shutting down") {
-            continue;
-        }
-        error.push_str("; cancellation requested and worker still shutting down");
     }
 }
 

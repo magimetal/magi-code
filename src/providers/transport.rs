@@ -16,6 +16,7 @@ const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const PROVIDER_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const PROVIDER_ERROR_BODY_MAX_BYTES: usize = 16 * 1024;
+const PROVIDER_ERROR_BODY_REDACTION_SLACK_BYTES: usize = 4 * 1024;
 const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROVIDER_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 const PROVIDER_WORKER_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -429,8 +430,9 @@ fn read_bounded_redacted_response_body_with_limit<R>(
 where
     R: Read + Send + 'static,
 {
-    match read_body_prefix_with_idle_timeout(reader, max_bytes, idle_timeout) {
-        Ok((bytes, truncated)) => format_redacted_response_body(bytes, truncated),
+    let read_limit = max_bytes.saturating_add(PROVIDER_ERROR_BODY_REDACTION_SLACK_BYTES);
+    match read_body_prefix_with_idle_timeout(reader, read_limit, idle_timeout) {
+        Ok((bytes, truncated)) => format_redacted_response_body(bytes, max_bytes, truncated),
         Err(error) => format!(
             "<failed to read provider error body: {}>",
             redact_sensitive_text(&error.to_string())
@@ -514,8 +516,19 @@ where
     }
 }
 
-fn format_redacted_response_body(bytes: Vec<u8>, truncated: bool) -> String {
-    let mut body = redact_response_body(&String::from_utf8_lossy(&bytes));
+fn format_redacted_response_body(bytes: Vec<u8>, max_bytes: usize, truncated: bool) -> String {
+    let body = redact_response_body(&String::from_utf8_lossy(&bytes));
+    truncate_redacted_response_body(body, max_bytes, truncated || bytes.len() > max_bytes)
+}
+
+fn truncate_redacted_response_body(mut body: String, max_bytes: usize, truncated: bool) -> String {
+    if body.len() > max_bytes {
+        let mut end = max_bytes;
+        while !body.is_char_boundary(end) {
+            end -= 1;
+        }
+        body.truncate(end);
+    }
     if truncated {
         if !body.is_empty() {
             body.push('\n');
@@ -834,6 +847,24 @@ mod tests {
         .unwrap();
 
         assert_eq!(chunks, vec!["hello ".to_string(), "☃".to_string()]);
+    }
+
+    #[test]
+    fn provider_error_body_redacts_secret_split_at_display_limit() {
+        let secret = "sk-fakeBoundarySecret123";
+        let body = format!("{} {secret}", "x".repeat(29));
+        let redacted = read_bounded_redacted_response_body_with_limit(
+            std::io::Cursor::new(body.into_bytes()),
+            33,
+            Duration::from_secs(1),
+        );
+
+        assert!(
+            redacted.contains("<truncated provider error body>"),
+            "{redacted}"
+        );
+        assert!(!redacted.contains(secret), "{redacted}");
+        assert!(!redacted.contains("sk-"), "{redacted}");
     }
 
     #[test]

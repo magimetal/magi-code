@@ -48,7 +48,12 @@ impl MissionControlApp {
         if self.finish_worker_if_ready(ui_state) || self.worker.is_none() {
             true
         } else {
-            eprintln!("tui warning=worker_join_timeout action=detach");
+            let message = format!(
+                "provider worker did not shut down within {}ms; exit blocked to avoid background tool/session writes",
+                timeout.as_millis()
+            );
+            ui_state.status = message.clone();
+            eprintln!("tui warning=worker_join_timeout action=exit_blocked {message}");
             false
         }
     }
