@@ -1,0 +1,8 @@
+{
+  "format": ["rust", "markdown", "json", "toml"],
+  "ignore": ["target/**", "repos/**", "docs/plans/**", "Cargo.lock"],
+  "reporters": ["console", "json"],
+  "output": "target/duplicate-reports/jscpd",
+  "minTokens": 50,
+  "threshold": 10
+}

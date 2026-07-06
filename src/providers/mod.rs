@@ -6,6 +6,7 @@ pub(crate) use error::ProviderError;
 mod openai;
 mod openai_stream;
 mod prompt_dump;
+mod replay_trace;
 mod request;
 mod sse;
 mod stream;

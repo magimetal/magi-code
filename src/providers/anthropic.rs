@@ -13,9 +13,8 @@ use crate::{
             fetch_model_catalog_response_text_cancellable, package_user_agent,
             response_instructions,
         },
-        openai_stream::{
-            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport_parser,
-        },
+        openai_stream::stream_with_transport_parser,
+        replay_trace::ReplayDropTrace,
         sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
     },
 };
@@ -35,7 +34,6 @@ const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 const ANTHROPIC_STREAM_RECENT_EVENT_LIMIT: usize = 5;
 const ANTHROPIC_STREAM_TRACE_EVENT_LIMIT: usize = 16;
 const ANTHROPIC_STREAM_TRACE_PENDING_TOOL_LIMIT: usize = 16;
-const REPLAY_DROP_DEBUG_LOG_LIMIT: usize = 8;
 pub(crate) const ANTHROPIC_EXTENDED_CACHE_TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
 
 #[derive(Clone)]
@@ -114,23 +112,13 @@ impl<T> AnthropicProvider<T> {
 }
 
 impl<T: HttpTransport + Send + Sync> crate::providers::Provider for AnthropicProvider<T> {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
-    }
-
     fn stream_cancellable(
         &self,
         request: ProviderRequest,
         cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        let semantic_progress_timeout = request
-            .semantic_progress_timeout()
-            .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
+        let semantic_progress_timeout = request.semantic_progress_timeout_or_default();
         stream_with_transport_parser(
             &self.transport,
             self.build_http_request(&request),
@@ -205,7 +193,7 @@ fn anthropic_messages_body_with_system_prefix_inner(
     for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
     }
-    state.trace_dropped_replay_items("anthropic");
+    state.trace_dropped_replay_items();
     let mut body = json!({
         "model": model,
         "max_tokens": DEFAULT_MAX_TOKENS,
@@ -244,12 +232,22 @@ fn response_instructions_with_prefix(
     }
 }
 
-#[derive(Default)]
 struct AnthropicBodyBuildState {
     messages: Vec<Value>,
     seen_tool_calls: HashSet<String>,
     seen_tool_results: HashSet<String>,
-    dropped_replay_items: usize,
+    replay_drop_trace: ReplayDropTrace,
+}
+
+impl Default for AnthropicBodyBuildState {
+    fn default() -> Self {
+        Self {
+            messages: Vec::new(),
+            seen_tool_calls: HashSet::new(),
+            seen_tool_results: HashSet::new(),
+            replay_drop_trace: ReplayDropTrace::new("anthropic"),
+        }
+    }
 }
 
 impl AnthropicBodyBuildState {
@@ -369,24 +367,11 @@ impl AnthropicBodyBuildState {
     }
 
     fn drop_replay_item(&mut self, reason: &str) {
-        self.dropped_replay_items += 1;
-        if std::env::var_os("MC_PROVIDER_REPLAY_DEBUG").is_some()
-            && self.dropped_replay_items <= REPLAY_DROP_DEBUG_LOG_LIMIT
-        {
-            eprintln!(
-                "provider_replay_drop provider=anthropic reason={reason} count={}",
-                self.dropped_replay_items
-            );
-        }
+        self.replay_drop_trace.drop_item(reason);
     }
 
-    fn trace_dropped_replay_items(&self, provider: &str) {
-        if self.dropped_replay_items > 0 && std::env::var_os("MC_PROVIDER_REPLAY_DEBUG").is_some() {
-            eprintln!(
-                "provider_replay_drop_summary provider={provider} dropped_replay_items={}",
-                self.dropped_replay_items
-            );
-        }
+    fn trace_dropped_replay_items(&self) {
+        self.replay_drop_trace.trace_summary();
     }
 }
 

@@ -6,10 +6,7 @@ use crate::{
         CODEX_MODELS_URL, CODEX_RESPONSES_URL, HttpRequest, HttpTransport, ProviderEvent,
         ProviderRequest,
         error::codex_session_expired_provider_error,
-        openai_stream::{
-            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport,
-            stream_with_transport_attempt_result,
-        },
+        openai_stream::{stream_with_transport, stream_with_transport_attempt_result},
     },
 };
 use serde_json::Value;
@@ -153,23 +150,13 @@ pub(crate) fn codex_account_id_for(
 }
 
 impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
-    }
-
     fn stream_cancellable(
         &self,
         request: ProviderRequest,
         cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        let semantic_progress_timeout = request
-            .semantic_progress_timeout()
-            .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
+        let semantic_progress_timeout = request.semantic_progress_timeout_or_default();
         let http_request = self.build_http_request(&request)?;
         let result = stream_with_transport_attempt_result(
             &self.transport,

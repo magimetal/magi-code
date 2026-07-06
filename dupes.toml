@@ -1,0 +1,9 @@
+min_nodes = 15
+min_lines = 8
+similarity_threshold = 0.85
+exclude = ["target", "repos", "docs/plans"]
+exclude_tests = false
+max_exact_duplicates = 190
+max_near_duplicates = 110
+max_exact_percent = 5.4
+max_near_percent = 4.1

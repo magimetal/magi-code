@@ -1,3 +1,4 @@
+use crate::agent::cancellation::AgentCancellation;
 use std::{
     io::Read,
     process::{Child, Command, ExitStatus},
@@ -227,6 +228,103 @@ fn terminate_direct_child(child: &mut Child) -> anyhow::Result<CleanupOutcome> {
     Ok(CleanupOutcome::new(observed_status, warnings))
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BoundedChildProcessLimits {
+    pub(crate) stdout_max_bytes: usize,
+    pub(crate) stderr_max_bytes: usize,
+    pub(crate) timeout: Duration,
+    pub(crate) poll_interval: Duration,
+}
+
+#[derive(Debug)]
+pub(crate) struct BoundedChildProcessOutput {
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+    pub(crate) stdout_truncated: bool,
+    pub(crate) stderr_truncated: bool,
+    pub(crate) timed_out: bool,
+    pub(crate) status: Option<ExitStatus>,
+    pub(crate) cleanup_warning: Option<String>,
+}
+
+pub(crate) fn run_bounded_child_process(
+    mut child: Child,
+    limits: BoundedChildProcessLimits,
+    cancellation: &AgentCancellation,
+) -> anyhow::Result<BoundedChildProcessOutput> {
+    let stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("child stdout pipe unavailable"))?;
+    let stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("child stderr pipe unavailable"))?;
+    let stdout_truncated = Arc::new(AtomicBool::new(false));
+    let stdout_receiver = spawn_bounded_pipe_reader(
+        stdout_pipe,
+        limits.stdout_max_bytes,
+        Arc::clone(&stdout_truncated),
+    );
+    let stderr_truncated = Arc::new(AtomicBool::new(false));
+    let stderr_receiver = spawn_bounded_pipe_reader(
+        stderr_pipe,
+        limits.stderr_max_bytes,
+        Arc::clone(&stderr_truncated),
+    );
+
+    let start = Instant::now();
+    let mut timed_out = false;
+    let cleanup = loop {
+        if cancellation.is_canceled() {
+            break terminate_child_tree_and_wait(&mut child)?;
+        }
+        if child.try_wait()?.is_some() {
+            break terminate_child_tree_and_wait(&mut child)?;
+        }
+        if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed) {
+            break terminate_child_tree_and_wait(&mut child)?;
+        }
+        if start.elapsed() >= limits.timeout {
+            timed_out = true;
+            break terminate_child_tree_and_wait(&mut child)?;
+        }
+        thread::sleep(limits.poll_interval);
+    };
+    if cancellation.is_canceled() {
+        let _ = terminate_child_tree_and_wait(&mut child);
+        cancellation.check()?;
+    }
+
+    let stdout_result = recv_pipe_reader_with_timeout(stdout_receiver);
+    let stderr_result = recv_pipe_reader_with_timeout(stderr_receiver);
+    let mut reader_warnings = Vec::new();
+    if stdout_result.timed_out {
+        reader_warnings.push("stdout reader still blocked after cleanup");
+    }
+    if stderr_result.timed_out {
+        reader_warnings.push("stderr reader still blocked after cleanup");
+    }
+    if stdout_result.join_timed_out {
+        reader_warnings.push("stdout pipe reader thread did not exit within grace period");
+    }
+    if stderr_result.join_timed_out {
+        reader_warnings.push("stderr pipe reader thread did not exit within grace period");
+    }
+    let cleanup_warning =
+        combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
+
+    Ok(BoundedChildProcessOutput {
+        stdout: stdout_result.output,
+        stderr: stderr_result.output,
+        stdout_truncated: stdout_truncated.load(Ordering::Relaxed),
+        stderr_truncated: stderr_truncated.load(Ordering::Relaxed),
+        timed_out,
+        status: cleanup.status,
+        cleanup_warning,
+    })
+}
+
 pub(crate) fn read_bounded_pipe(
     mut pipe: impl Read,
     max_bytes: usize,
@@ -345,6 +443,135 @@ pub(crate) fn combine_cleanup_warning(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[cfg(unix)]
+    fn bounded_child_limits(timeout: Duration) -> BoundedChildProcessLimits {
+        BoundedChildProcessLimits {
+            stdout_max_bytes: 64,
+            stderr_max_bytes: 64,
+            timeout,
+            poll_interval: Duration::from_millis(10),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_bounded_child_process_captures_stdout_and_stderr() {
+        use std::{os::unix::process::CommandExt, process::Stdio};
+
+        let child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("printf out; printf err >&2")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+
+        let output = run_bounded_child_process(
+            child,
+            bounded_child_limits(Duration::from_secs(1)),
+            &AgentCancellation::default(),
+        )
+        .unwrap();
+
+        assert_eq!(output.stdout, "out");
+        assert_eq!(output.stderr, "err");
+        assert!(!output.stdout_truncated);
+        assert!(!output.stderr_truncated);
+        assert!(!output.timed_out);
+        assert!(output.status.unwrap().success());
+        assert!(output.cleanup_warning.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_bounded_child_process_reports_stdout_truncation() {
+        use std::{os::unix::process::CommandExt, process::Stdio};
+
+        let child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("printf 12345")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+
+        let output = run_bounded_child_process(
+            child,
+            BoundedChildProcessLimits {
+                stdout_max_bytes: 4,
+                stderr_max_bytes: 64,
+                timeout: Duration::from_secs(1),
+                poll_interval: Duration::from_millis(10),
+            },
+            &AgentCancellation::default(),
+        )
+        .unwrap();
+
+        assert_eq!(output.stdout, "1234");
+        assert!(output.stdout_truncated);
+        assert!(!output.stderr_truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_bounded_child_process_reports_timeout() {
+        use std::{os::unix::process::CommandExt, process::Stdio};
+
+        let child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("sleep 5")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+
+        let output = run_bounded_child_process(
+            child,
+            bounded_child_limits(Duration::from_millis(30)),
+            &AgentCancellation::default(),
+        )
+        .unwrap();
+
+        assert!(output.timed_out);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_bounded_child_process_preserves_prompt_canceled_error() {
+        use std::{os::unix::process::CommandExt, process::Stdio, thread};
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancellation = AgentCancellation::new(Arc::clone(&cancel));
+        let child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("sleep 5")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            cancel.store(true, Ordering::SeqCst);
+        });
+
+        let error = run_bounded_child_process(
+            child,
+            bounded_child_limits(Duration::from_secs(1)),
+            &cancellation,
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("prompt canceled"));
+    }
 
     #[test]
     fn read_bounded_pipe_exact_limit_not_truncated() {

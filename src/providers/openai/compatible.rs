@@ -3,10 +3,7 @@ use crate::{
     model_catalog::ModelCatalogEntry,
     providers::{
         HttpRequest, HttpTransport, ProviderEvent, ProviderRequest,
-        openai_stream::{
-            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport_parser,
-        },
-        stream::StreamParser,
+        openai_stream::stream_with_transport_parser, stream::StreamParser,
     },
 };
 use serde_json::Value;
@@ -119,23 +116,13 @@ impl<T> OpenAiCompatibleProvider<T> {
 }
 
 impl<T: HttpTransport + Send + Sync> Provider for OpenAiCompatibleProvider<T> {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
-    }
-
     fn stream_cancellable(
         &self,
         request: ProviderRequest,
         cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        let semantic_progress_timeout = request
-            .semantic_progress_timeout()
-            .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
+        let semantic_progress_timeout = request.semantic_progress_timeout_or_default();
         stream_with_transport_parser(
             &self.transport,
             self.build_http_request(&request),

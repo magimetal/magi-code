@@ -289,9 +289,10 @@ mod tests {
     }
 
     impl Provider for CapturingProvider {
-        fn stream(
+        fn stream_cancellable(
             &self,
             request: ProviderRequest,
+            _cancellation: &AgentCancellation,
             on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             *self.request.lock().unwrap() = Some(request);
@@ -306,9 +307,10 @@ mod tests {
     }
 
     impl Provider for AppendingProvider {
-        fn stream(
+        fn stream_cancellable(
             &self,
             request: ProviderRequest,
+            _cancellation: &AgentCancellation,
             on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             *self.request.lock().unwrap() = Some(request);

@@ -356,9 +356,10 @@ impl CountingProvider {
 }
 
 impl Provider for CountingProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         self.requests.lock().unwrap().push(request.clone());
@@ -387,9 +388,10 @@ struct TokenUsageProvider;
 struct LargeOutputProvider;
 
 impl Provider for LargeOutputProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         _request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         on_event(ProviderEvent::TextDelta(
@@ -403,9 +405,10 @@ impl Provider for LargeOutputProvider {
 struct PartialThenFailProvider;
 
 impl Provider for PartialThenFailProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         _request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         on_event(ProviderEvent::TextDelta(
@@ -416,9 +419,10 @@ impl Provider for PartialThenFailProvider {
 }
 
 impl Provider for TokenUsageProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         _request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         on_event(ProviderEvent::Usage(Usage {
@@ -485,9 +489,10 @@ impl WritingProvider {
 }
 
 impl Provider for WritingProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let has_tool_result = !request.tool_results().is_empty();
@@ -519,9 +524,10 @@ impl PolicyToolProvider {
 }
 
 impl Provider for PolicyToolProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let has_tool_result = !request.tool_results().is_empty();
@@ -754,14 +760,6 @@ impl StallingAfterToolResultProvider {
 }
 
 impl Provider for StallingAfterToolResultProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
-    }
-
     fn stream_cancellable(
         &self,
         request: ProviderRequest,
@@ -809,9 +807,10 @@ impl ChildCancelingProvider {
 }
 
 impl Provider for ChildCancelingProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         self.requests.lock().unwrap().push(request);
@@ -824,14 +823,6 @@ impl Provider for ChildCancelingProvider {
 }
 
 impl Provider for DrainOnCancellationProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
-    }
-
     fn stream_cancellable(
         &self,
         request: ProviderRequest,
@@ -874,9 +865,10 @@ impl NestedSubagentsProvider {
 }
 
 impl Provider for NestedSubagentsProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let has_tool_result = !request.tool_results().is_empty();

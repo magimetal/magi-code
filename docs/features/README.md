@@ -17,6 +17,7 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | [Memory benchmark history](memory-benchmark-history.md) | Maintainer peak RSS run history, update rules, missing-field handling, and regression trigger guidance. |
 | [fffind and content-search benchmarks](fff-benchmarks.md) | Maintainer credential-free FFF path/content benchmark harnesses, latest results, shipped `ffgrep` backend status, and interpretation rules. |
 | [Eval harness and skill benches](eval-harness-and-skill-benches.md) | Maintainer prompt-fixture dump, tool-choice evals, native skill benches, candidate gate, SkillOpt bridge, and skill-specific scoring contracts. |
+| [Duplicate detection](duplicate-detection.md) | Maintainer `cargo-dupes` and `jscpd` config, commands, thresholds, metrics, and duplicate cleanup policy. |
 | [Commands and interfaces](commands-and-interfaces.md) | Startup flags, print mode, classic shell commands, Mission Control command surfaces. |
 | [Mission Control TUI](mission-control-tui.md) | TUI launch constraints, transcript/activity behavior, modals, autocomplete, controls. |
 | [Sessions, context, and cache](sessions-context-cache.md) | JSONL sessions, structured replay, context budget failure, local cache keys/catalogs. |
@@ -33,5 +34,6 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 ## Maintainer notes
 
 - Keep feature docs user-facing. Governance stays in [PRDs](../prd/) and [ADRs](../adr/).
+- Maintainer duplicate detection workflow: [Duplicate detection](duplicate-detection.md).
 - Do not add real API keys, OAuth tokens, refresh tokens, account ids, bearer headers, auth codes, or credential output to examples.
 - When behavior changes, update README overview plus the relevant feature doc in the same change.

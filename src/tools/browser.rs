@@ -5,10 +5,7 @@ use super::{
         BrowserModeArg,
     },
     contract::{metadata_key as meta, tool_name},
-    process::{
-        combine_cleanup_warning, recv_pipe_reader_with_timeout, spawn_bounded_pipe_reader,
-        terminate_child_tree_and_wait,
-    },
+    process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
 use crate::agent::cancellation::AgentCancellation;
 use regex::Regex;
@@ -17,12 +14,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use uuid::Uuid;
 
@@ -184,7 +176,7 @@ impl ToolRuntime {
             command.process_group(0);
         }
 
-        let mut child = match command.spawn() {
+        let child = match command.spawn() {
             Ok(child) => child,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(browser_failure_result(
@@ -197,82 +189,31 @@ impl ToolRuntime {
             Err(error) => return Err(error.into()),
         };
 
-        let stdout_pipe = child
-            .stdout
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("browser stdout pipe unavailable"))?;
-        let stderr_pipe = child
-            .stderr
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("browser stderr pipe unavailable"))?;
-        let stdout_truncated = Arc::new(AtomicBool::new(false));
-        let stdout_receiver = spawn_bounded_pipe_reader(
-            stdout_pipe,
-            BROWSER_STDOUT_MAX_BYTES,
-            Arc::clone(&stdout_truncated),
-        );
-        let stderr_truncated = Arc::new(AtomicBool::new(false));
-        let stderr_receiver = spawn_bounded_pipe_reader(
-            stderr_pipe,
-            BROWSER_STDERR_MAX_BYTES,
-            Arc::clone(&stderr_truncated),
-        );
-        let timeout = Duration::from_secs(BROWSER_TIMEOUT_SECS);
-        let start = Instant::now();
-        let mut timed_out = false;
-        let cleanup = loop {
-            if cancellation.is_canceled() {
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            if child.try_wait()?.is_some() {
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed)
-            {
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            if start.elapsed() >= timeout {
-                timed_out = true;
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
-        if cancellation.is_canceled() {
-            let _ = terminate_child_tree_and_wait(&mut child);
-            cancellation.check()?;
-        }
-
-        let stdout_result = recv_pipe_reader_with_timeout(stdout_receiver);
-        let stderr_result = recv_pipe_reader_with_timeout(stderr_receiver);
-        let stdout = stdout_result.output;
-        let stderr = stderr_result.output;
-        let mut reader_warnings = Vec::new();
-        if stdout_result.timed_out {
-            reader_warnings.push("stdout reader still blocked after cleanup");
-        }
-        if stderr_result.timed_out {
-            reader_warnings.push("stderr reader still blocked after cleanup");
-        }
-        if stdout_result.join_timed_out {
-            reader_warnings.push("stdout pipe reader thread did not exit within grace period");
-        }
-        if stderr_result.join_timed_out {
-            reader_warnings.push("stderr pipe reader thread did not exit within grace period");
-        }
-        let cleanup_warning =
-            combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
-        let stdout_truncated = stdout_truncated.load(Ordering::Relaxed);
-        let stderr_truncated = stderr_truncated.load(Ordering::Relaxed);
-        let exit_code = if timed_out {
+        let output = run_bounded_child_process(
+            child,
+            BoundedChildProcessLimits {
+                stdout_max_bytes: BROWSER_STDOUT_MAX_BYTES,
+                stderr_max_bytes: BROWSER_STDERR_MAX_BYTES,
+                timeout: Duration::from_secs(BROWSER_TIMEOUT_SECS),
+                poll_interval: Duration::from_millis(20),
+            },
+            cancellation,
+        )?;
+        let stdout = output.stdout;
+        let stderr = output.stderr;
+        let cleanup_warning = output.cleanup_warning;
+        let stdout_truncated = output.stdout_truncated;
+        let stderr_truncated = output.stderr_truncated;
+        let exit_code = if output.timed_out {
             None
         } else {
-            cleanup.status.as_ref().and_then(|status| status.code())
+            output.status.as_ref().and_then(|status| status.code())
         };
         let mut metadata = self.browser_metadata_base(
             built,
             transport,
             exit_code,
-            timed_out,
+            output.timed_out,
             cleanup_warning.clone(),
         );
         metadata[meta::STDOUT_TRUNCATED] = json!(stdout_truncated);
@@ -283,18 +224,18 @@ impl ToolRuntime {
 
         let raw_stdout = stdout.trim();
         let raw_stderr = stderr.trim();
-        let status_success = cleanup
+        let status_success = output
             .status
             .as_ref()
             .is_some_and(|status| status.success());
         let success = status_success
-            && !timed_out
+            && !output.timed_out
             && !stdout_truncated
             && !stderr_truncated
             && cleanup_warning.is_none();
         let mut content = if success {
             browser_success_content(&built.action, raw_stdout, &mut metadata)
-        } else if timed_out {
+        } else if output.timed_out {
             "dev-browser command timed out".to_string()
         } else if stdout_truncated || stderr_truncated {
             format!(
@@ -823,7 +764,13 @@ mod tests {
     use super::*;
     use crate::tools::ToolRuntime;
     use serde_json::json;
-    use std::{fs, sync::Arc, sync::atomic::AtomicBool, time::Duration};
+    use std::{
+        fs,
+        sync::Arc,
+        sync::atomic::{AtomicBool, Ordering},
+        thread,
+        time::Duration,
+    };
 
     #[test]
     fn browser_args_validate_transport_defaults_and_rejections() {

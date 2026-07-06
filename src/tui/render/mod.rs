@@ -287,6 +287,9 @@ pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
 }
 
 #[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

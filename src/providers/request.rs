@@ -3,6 +3,7 @@ use crate::{
     providers::{
         ANTHROPIC_PROVIDER, CLAUDE_CODE_PROVIDER, DEFAULT_ANTHROPIC_MODEL,
         DEFAULT_CLAUDE_CODE_MODEL, DEFAULT_CODEX_MODEL, OPENAI_CODEX_PROVIDER,
+        openai_stream::PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
     },
     thinking::ThinkingLevel,
     tools::tool_definitions_json_with_dynamic,
@@ -348,8 +349,14 @@ impl ProviderRequest {
         self
     }
 
+    #[cfg(test)]
     pub(crate) fn semantic_progress_timeout(&self) -> Option<Duration> {
         self.semantic_progress_timeout
+    }
+
+    pub(crate) fn semantic_progress_timeout_or_default(&self) -> Duration {
+        self.semantic_progress_timeout
+            .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT)
     }
 
     pub(crate) fn with_prompt_cache_key(mut self, key: impl Into<String>) -> Self {

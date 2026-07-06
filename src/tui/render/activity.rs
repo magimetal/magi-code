@@ -210,7 +210,7 @@ fn kind_mark(kind: &ActivityKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{output::ActivityId, rendering::DisplayRole};
+    use crate::{output::ActivityId, rendering::DisplayRole, tui::render::test_support::find_text};
     use ratatui::{Terminal, backend::TestBackend, style::Modifier};
 
     fn state_with_activity(count: usize) -> MissionControlState {
@@ -234,21 +234,6 @@ mod tests {
             .draw(|frame| draw_tree(frame, Rect::new(0, 0, 80, 8), state))
             .unwrap();
         terminal.backend().buffer().clone()
-    }
-
-    fn find_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
-        let width = buffer.area.width;
-        let height = buffer.area.height;
-        for y in 0..height {
-            let row = (0..width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>();
-            if let Some(index) = row.find(needle) {
-                let x = row[..index].chars().count() as u16;
-                return Some((x, y));
-            }
-        }
-        None
     }
 
     #[test]

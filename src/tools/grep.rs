@@ -2,10 +2,7 @@ use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{DEFAULT_GREP_FALLBACK_LIMITS, GrepArgs, GrepFallbackLimits},
     contract::{metadata_key as meta, tool_name},
-    process::{
-        combine_cleanup_warning, recv_pipe_reader_with_timeout, spawn_bounded_pipe_reader,
-        terminate_child_tree_and_wait,
-    },
+    process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
 use crate::agent::cancellation::AgentCancellation;
 use regex::Regex;
@@ -16,11 +13,6 @@ use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
     time::{Duration, Instant},
 };
 use walkdir::WalkDir;
@@ -90,90 +82,47 @@ impl ToolRuntime {
         {
             command.process_group(0);
         }
-        let Ok(mut child) = command.spawn() else {
+        let Ok(child) = command.spawn() else {
             return Ok(None);
         };
-        let stdout = child.stdout.take().expect("stdout piped");
-        let stderr = child.stderr.take().expect("stderr piped");
-        let stdout_truncated = Arc::new(AtomicBool::new(false));
-        let stdout_truncated_for_reader = Arc::clone(&stdout_truncated);
-        let stdout_receiver =
-            spawn_bounded_pipe_reader(stdout, 64 * 1024, stdout_truncated_for_reader);
-        let stderr_truncated = Arc::new(AtomicBool::new(false));
-        let stderr_truncated_for_reader = Arc::clone(&stderr_truncated);
-        let stderr_receiver =
-            spawn_bounded_pipe_reader(stderr, 16 * 1024, stderr_truncated_for_reader);
-        let timeout = Duration::from_secs(5);
-        let start = Instant::now();
-        let mut timed_out = false;
-        let cleanup = loop {
-            if cancellation.is_canceled() {
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            if child.try_wait()?.is_some() {
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed)
-            {
-                // Performance-sensitive: bounded output plus termination avoids rg stalls; change only with a proven faster equivalent.
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            if start.elapsed() >= timeout {
-                timed_out = true;
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
-        if cancellation.is_canceled() {
-            let _ = terminate_child_tree_and_wait(&mut child);
-            cancellation.check()?;
-        }
-        let stdout_result = recv_pipe_reader_with_timeout(stdout_receiver);
-        let stderr_result = recv_pipe_reader_with_timeout(stderr_receiver);
-        let stdout = stdout_result.output;
-        let stderr = stderr_result.output;
-        let mut reader_warnings = Vec::new();
-        if stdout_result.timed_out {
-            reader_warnings.push("stdout reader still blocked after cleanup");
-        }
-        if stderr_result.timed_out {
-            reader_warnings.push("stderr reader still blocked after cleanup");
-        }
-        if stdout_result.join_timed_out {
-            reader_warnings.push("stdout pipe reader thread did not exit within grace period");
-        }
-        if stderr_result.join_timed_out {
-            reader_warnings.push("stderr pipe reader thread did not exit within grace period");
-        }
-        let cleanup_warning =
-            combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
+        let output = run_bounded_child_process(
+            child,
+            BoundedChildProcessLimits {
+                stdout_max_bytes: 64 * 1024,
+                stderr_max_bytes: 16 * 1024,
+                timeout: Duration::from_secs(5),
+                poll_interval: Duration::from_millis(20),
+            },
+            cancellation,
+        )?;
+        let stdout = output.stdout;
+        let stderr = output.stderr;
+        let cleanup_warning = output.cleanup_warning;
         let requested_limit = limit.unwrap_or(100);
         let lines = stdout.lines().take(requested_limit).collect::<Vec<_>>();
         let returned_lines = lines.len();
         let content = lines.join("\n");
-        let locally_truncated = stdout_truncated.load(Ordering::Relaxed);
-        let stderr_locally_truncated = stderr_truncated.load(Ordering::Relaxed);
+        let locally_truncated = output.stdout_truncated;
+        let stderr_locally_truncated = output.stderr_truncated;
         let truncated = stdout.lines().count() > returned_lines || locally_truncated;
         let intentional_local_truncation = locally_truncated && returned_lines > 0;
-        let stdout_reader_timed_out = stdout_result.timed_out || stdout_result.join_timed_out;
-        let stderr_reader_timed_out = stderr_result.timed_out || stderr_result.join_timed_out;
         let success = grep_rg_success(
-            timed_out,
-            stdout_reader_timed_out,
-            stderr_reader_timed_out,
+            output.timed_out,
+            false,
+            false,
             cleanup_warning.as_deref(),
-            cleanup
+            output
                 .status
                 .as_ref()
                 .is_some_and(|status| status.success()),
-            cleanup.status.as_ref().and_then(|status| status.code()),
+            output.status.as_ref().and_then(|status| status.code()),
             intentional_local_truncation,
         ) && !stderr_locally_truncated;
         Ok(Some(ToolResult {
             tool_name: tool_name::GREP.to_string(),
             success,
             content,
-            metadata: json!({(meta::ENGINE): "rg", (meta::EXIT_CODE): cleanup.status.as_ref().and_then(|status| status.code()), (meta::MATCHES_RETURNED): returned_lines, (meta::TRUNCATED): truncated, (meta::TIMED_OUT): timed_out, (meta::STDERR): stderr, "stderr_truncated": stderr_locally_truncated, (meta::CLEANUP_WARNING): cleanup_warning}),
+            metadata: json!({(meta::ENGINE): "rg", (meta::EXIT_CODE): output.status.as_ref().and_then(|status| status.code()), (meta::MATCHES_RETURNED): returned_lines, (meta::TRUNCATED): truncated, (meta::TIMED_OUT): output.timed_out, (meta::STDERR): stderr, "stderr_truncated": stderr_locally_truncated, (meta::CLEANUP_WARNING): cleanup_warning}),
             display: ToolResultDisplay::default(),
         }))
     }

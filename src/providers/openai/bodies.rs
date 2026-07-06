@@ -1,12 +1,12 @@
 use crate::providers::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderToolResult,
+    replay_trace::ReplayDropTrace,
 };
 #[cfg(test)]
 use crate::tools::mvp_tool_definitions_json_with_subagents;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-const REPLAY_DROP_DEBUG_LOG_LIMIT: usize = 8;
 #[cfg(test)]
 use std::sync::OnceLock;
 
@@ -18,7 +18,7 @@ pub(crate) fn openai_compatible_chat_completions_body(
     for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
     }
-    state.trace_dropped_replay_items("openai_chat_completions");
+    state.trace_dropped_replay_items();
     let mut body = json!({
         "model": model,
         "stream": request.stream,
@@ -70,12 +70,23 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
     body
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct ChatBodyBuildState {
     messages: Vec<Value>,
     seen_tool_calls: HashSet<String>,
     seen_tool_results: HashSet<String>,
-    dropped_replay_items: usize,
+    replay_drop_trace: ReplayDropTrace,
+}
+
+impl Default for ChatBodyBuildState {
+    fn default() -> Self {
+        Self {
+            messages: Vec::new(),
+            seen_tool_calls: HashSet::new(),
+            seen_tool_results: HashSet::new(),
+            replay_drop_trace: ReplayDropTrace::new("openai_chat_completions"),
+        }
+    }
 }
 
 impl ChatBodyBuildState {
@@ -173,24 +184,11 @@ impl ChatBodyBuildState {
     }
 
     fn drop_replay_item(&mut self, reason: &str) {
-        self.dropped_replay_items += 1;
-        if std::env::var_os("MC_PROVIDER_REPLAY_DEBUG").is_some()
-            && self.dropped_replay_items <= REPLAY_DROP_DEBUG_LOG_LIMIT
-        {
-            eprintln!(
-                "provider_replay_drop provider=openai_chat_completions reason={reason} count={}",
-                self.dropped_replay_items
-            );
-        }
+        self.replay_drop_trace.drop_item(reason);
     }
 
-    fn trace_dropped_replay_items(&self, provider: &str) {
-        if self.dropped_replay_items > 0 && std::env::var_os("MC_PROVIDER_REPLAY_DEBUG").is_some() {
-            eprintln!(
-                "provider_replay_drop_summary provider={provider} dropped_replay_items={}",
-                self.dropped_replay_items
-            );
-        }
+    fn trace_dropped_replay_items(&self) {
+        self.replay_drop_trace.trace_summary();
     }
 }
 
@@ -349,40 +347,18 @@ struct ResponseInputBuildState {
 
 impl ResponseInputBuildState {
     fn append_codex_conversation_item(&mut self, item: &ProviderConversationItem) {
-        match item {
-            ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
-                self.input.push(message_json(message));
-            }
-            ProviderConversationItem::Message(_) => {}
-            ProviderConversationItem::ResponseItem(item) => {
-                if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
-                    let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
-                        return;
-                    };
-                    if !self.seen_tool_results.insert(call_id.to_string()) {
-                        return;
-                    }
-                }
-                self.input.push(sanitize_codex_replayed_response_item(item));
-            }
-            ProviderConversationItem::ToolResult(result) => {
-                if self.seen_tool_results.insert(result.call_id.clone()) {
-                    self.input.push(provider_tool_result_item(result));
-                }
-            }
-            ProviderConversationItem::LegacyReplayNote {
-                event_type,
-                content,
-            } => {
-                self.input.push(json!({
-                    "role": "user",
-                    "content": ProviderConversationItem::legacy_note_text(event_type, content),
-                }));
-            }
-        }
+        self.append_response_conversation_item(item, sanitize_codex_replayed_response_item);
     }
 
     fn append_custom_conversation_item(&mut self, item: &ProviderConversationItem) {
+        self.append_response_conversation_item(item, sanitize_custom_stateless_response_item);
+    }
+
+    fn append_response_conversation_item(
+        &mut self,
+        item: &ProviderConversationItem,
+        sanitize: fn(&Value) -> Value,
+    ) {
         match item {
             ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
                 self.input.push(message_json(message));
@@ -397,8 +373,7 @@ impl ResponseInputBuildState {
                         return;
                     }
                 }
-                self.input
-                    .push(sanitize_custom_stateless_response_item(item));
+                self.input.push(sanitize(item));
             }
             ProviderConversationItem::ToolResult(result) => {
                 if self.seen_tool_results.insert(result.call_id.clone()) {

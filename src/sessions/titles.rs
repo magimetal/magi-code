@@ -193,9 +193,10 @@ mod tests {
     }
 
     impl Provider for CapturingProvider {
-        fn stream(
+        fn stream_cancellable(
             &self,
             request: ProviderRequest,
+            _cancellation: &AgentCancellation,
             on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             *self.request.lock().unwrap() = Some(request);
@@ -368,9 +369,10 @@ mod tests {
         struct PanicProvider;
 
         impl Provider for PanicProvider {
-            fn stream(
+            fn stream_cancellable(
                 &self,
                 _request: ProviderRequest,
+                _cancellation: &AgentCancellation,
                 _on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
             ) -> anyhow::Result<()> {
                 panic!("stream should not run after cancellation");
@@ -396,14 +398,6 @@ mod tests {
         }
 
         impl Provider for CancelAfterFirstDelta {
-            fn stream(
-                &self,
-                request: ProviderRequest,
-                on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-            ) -> anyhow::Result<()> {
-                self.stream_cancellable(request, &AgentCancellation::default(), on_event)
-            }
-
             fn stream_cancellable(
                 &self,
                 _request: ProviderRequest,

@@ -415,6 +415,7 @@ fn grapheme_boundary_at_or_before(text: &str, byte_index: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::render::test_support::find_text;
     use ratatui::backend::TestBackend;
 
     #[test]
@@ -1345,20 +1346,6 @@ mod tests {
                 {
                     return Some((x, y));
                 }
-            }
-        }
-        None
-    }
-
-    fn find_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
-        let width = buffer.area.width;
-        let height = buffer.area.height;
-        for y in 0..height {
-            let row = (0..width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>();
-            if let Some(index) = row.find(needle) {
-                return Some((row[..index].chars().count() as u16, y));
             }
         }
         None

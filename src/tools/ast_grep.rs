@@ -5,22 +5,14 @@ use super::{
     },
     contract::{metadata_key as meta, tool_name},
     fs::ExistingPathPolicy,
-    process::{
-        combine_cleanup_warning, recv_pipe_reader_with_timeout, spawn_bounded_pipe_reader,
-        terminate_child_tree_and_wait,
-    },
+    process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
 use crate::agent::cancellation::AgentCancellation;
 use serde_json::json;
 use std::{
     path::Path,
     process::{Command, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[cfg(unix)]
@@ -76,7 +68,7 @@ impl ToolRuntime {
             command.process_group(0);
         }
 
-        let mut child = match command.spawn() {
+        let child = match command.spawn() {
             Ok(child) => child,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(ast_grep_failure_result(AST_GREP_MISSING));
@@ -84,73 +76,24 @@ impl ToolRuntime {
             Err(error) => return Err(error.into()),
         };
 
-        let stdout = child.stdout.take().expect("stdout piped");
-        let stderr = child.stderr.take().expect("stderr piped");
-        let stdout_truncated = Arc::new(AtomicBool::new(false));
-        let stdout_truncated_for_reader = Arc::clone(&stdout_truncated);
-        let stdout_receiver = spawn_bounded_pipe_reader(
-            stdout,
-            AST_GREP_STDOUT_MAX_BYTES,
-            stdout_truncated_for_reader,
-        );
-        let stderr_truncated = Arc::new(AtomicBool::new(false));
-        let stderr_truncated_for_reader = Arc::clone(&stderr_truncated);
-        let stderr_receiver = spawn_bounded_pipe_reader(
-            stderr,
-            AST_GREP_STDERR_MAX_BYTES,
-            stderr_truncated_for_reader,
-        );
+        let output = run_bounded_child_process(
+            child,
+            BoundedChildProcessLimits {
+                stdout_max_bytes: AST_GREP_STDOUT_MAX_BYTES,
+                stderr_max_bytes: AST_GREP_STDERR_MAX_BYTES,
+                timeout: AST_GREP_TIMEOUT,
+                poll_interval: Duration::from_millis(20),
+            },
+            cancellation,
+        )?;
+        let stdout = output.stdout;
+        let stderr = output.stderr;
+        let cleanup_warning = output.cleanup_warning;
 
-        let start = Instant::now();
-        let mut timed_out = false;
-        let cleanup = loop {
-            if cancellation.is_canceled() {
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            if child.try_wait()?.is_some() {
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed)
-            {
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            if start.elapsed() >= AST_GREP_TIMEOUT {
-                timed_out = true;
-                break terminate_child_tree_and_wait(&mut child)?;
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
+        let stdout_locally_truncated = output.stdout_truncated;
+        let stderr_locally_truncated = output.stderr_truncated;
 
-        if cancellation.is_canceled() {
-            let _ = terminate_child_tree_and_wait(&mut child);
-            cancellation.check()?;
-        }
-
-        let stdout_result = recv_pipe_reader_with_timeout(stdout_receiver);
-        let stderr_result = recv_pipe_reader_with_timeout(stderr_receiver);
-        let stdout = stdout_result.output;
-        let stderr = stderr_result.output;
-
-        let mut reader_warnings = Vec::new();
-        if stdout_result.timed_out {
-            reader_warnings.push("stdout reader still blocked after cleanup");
-        }
-        if stderr_result.timed_out {
-            reader_warnings.push("stderr reader still blocked after cleanup");
-        }
-        if stdout_result.join_timed_out {
-            reader_warnings.push("stdout pipe reader thread did not exit within grace period");
-        }
-        if stderr_result.join_timed_out {
-            reader_warnings.push("stderr pipe reader thread did not exit within grace period");
-        }
-        let cleanup_warning =
-            combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
-
-        let stdout_locally_truncated = stdout_truncated.load(Ordering::Relaxed);
-        let stderr_locally_truncated = stderr_truncated.load(Ordering::Relaxed);
-
-        let exit_code = cleanup
+        let exit_code = output
             .status
             .as_ref()
             .and_then(|status| status.code())
@@ -167,11 +110,7 @@ impl ToolRuntime {
         let truncated =
             total_lines > returned_lines || stdout_locally_truncated || stderr_locally_truncated;
 
-        let stdout_reader_timed_out = stdout_result.timed_out || stdout_result.join_timed_out;
-        let stderr_reader_timed_out = stderr_result.timed_out || stderr_result.join_timed_out;
-        let success = !timed_out
-            && !stdout_reader_timed_out
-            && !stderr_reader_timed_out
+        let success = !output.timed_out
             && !has_cleanup_warning
             && !cancellation.is_canceled()
             && (exit_code == 0 || no_matches);
@@ -179,7 +118,7 @@ impl ToolRuntime {
         let mut metadata = json!({
             meta::ENGINE: "ast-grep",
             meta::EXIT_CODE: exit_code,
-            meta::TIMED_OUT: timed_out,
+            meta::TIMED_OUT: output.timed_out,
             meta::MATCHES_RETURNED: returned_lines,
             meta::TRUNCATED: truncated,
         });

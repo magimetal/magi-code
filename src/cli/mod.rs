@@ -292,7 +292,7 @@ fn print_summary(
 mod tests {
     use super::*;
     use crate::{
-        agent::AgentSession,
+        agent::{AgentSession, cancellation::AgentCancellation},
         providers::{Provider, ProviderEvent, ProviderRequest, ToolCall},
         shell::{ShellState, run_repl},
     };
@@ -313,9 +313,10 @@ mod tests {
     }
 
     impl Provider for ScriptedProvider {
-        fn stream(
+        fn stream_cancellable(
             &self,
             _request: ProviderRequest,
+            _cancellation: &AgentCancellation,
             on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             let events = self.responses.lock().unwrap().pop().unwrap_or_default();

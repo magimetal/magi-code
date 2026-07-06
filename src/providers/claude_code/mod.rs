@@ -10,10 +10,7 @@ use crate::{
     config::AnthropicCacheTtl,
     providers::{
         HttpRequest, HttpTransport, Provider, ProviderEvent, ProviderRequest,
-        anthropic::AnthropicStreamParser,
-        openai_stream::{
-            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport_parser,
-        },
+        anthropic::AnthropicStreamParser, openai_stream::stream_with_transport_parser,
     },
 };
 use auth::ClaudeCodeAuth;
@@ -83,14 +80,6 @@ impl<T: HttpTransport + Send + Sync> Provider for ClaudeCodeProvider<T> {
         self.cache_ttl
     }
 
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
-    }
-
     fn stream_cancellable(
         &self,
         request: ProviderRequest,
@@ -110,9 +99,7 @@ impl<T: HttpTransport + Send + Sync> Provider for ClaudeCodeProvider<T> {
             }
         }
         cancellation.check()?;
-        let semantic_progress_timeout = request
-            .semantic_progress_timeout()
-            .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
+        let semantic_progress_timeout = request.semantic_progress_timeout_or_default();
         stream_with_transport_parser(
             &self.transport,
             self.build_http_request(&request)?,

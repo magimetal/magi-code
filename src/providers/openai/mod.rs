@@ -42,19 +42,19 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    #[allow(dead_code)]
     fn stream(
         &self,
         request: ProviderRequest,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()>;
+    ) -> anyhow::Result<()> {
+        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
+    }
 
     fn stream_cancellable(
         &self,
         request: ProviderRequest,
         cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        cancellation.check()?;
-        self.stream(request, on_event)
-    }
+    ) -> anyhow::Result<()>;
 }

@@ -6,6 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added automated duplicate code detection tooling: `cargo-dupes` (Rust AST structural clone detection) and `jscpd` (token-based copy-paste detection) with repo-root config files (`dupes.toml`, `.jscpd.json`) and maintainer documentation in `docs/features/duplicate-detection.md`.
+- Added shared `run_bounded_child_process` helper in `src/tools/process.rs` consolidating duplicated subprocess lifecycle logic (pipe readers, truncation flags, cancellation polling, timeout, process-tree cleanup) previously duplicated across bash, grep, ast_grep, and browser tools.
+- Added shared `ReplayDropTrace` helper in `src/providers/replay_trace.rs` consolidating replay-drop counting and debug logging previously duplicated between OpenAI chat-completions and Anthropic body builders.
+- Added shared TUI render test helpers (`find_text`, `find_text_in_area`) in `src/tui/render/test_support.rs` consolidating duplicated buffer-scanning code across four render test modules.
+
+### Changed
+
+- Changed provider `Provider` trait to provide a default `stream` implementation delegating to the required `stream_cancellable` method, eliminating identical `stream` boilerplate across four provider implementations.
+- Changed OpenAI response body builder to use a single generic `append_response_conversation_item` method parameterized by sanitizer function, replacing near-identical `append_codex_conversation_item` and `append_custom_conversation_item` implementations.
+
 ### Fixed
 
 - Fixed secret leakage in provider error responses by redacting error bodies before truncation, preventing credential tokens split at the display boundary from surviving into user/session output.

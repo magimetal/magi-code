@@ -3,7 +3,9 @@ use crate::tui::{
     state::{MissionControlState, PrimaryAgentEntry},
     theme::MATRIX_GREEN,
 };
-use ratatui::{backend::TestBackend, buffer::Buffer, style::Modifier};
+use ratatui::{backend::TestBackend, style::Modifier};
+
+use super::test_support::find_text;
 
 fn rendered(state: &MissionControlState) -> String {
     let backend = TestBackend::new(100, 20);
@@ -16,24 +18,6 @@ fn rendered(state: &MissionControlState) -> String {
         .iter()
         .map(|cell| cell.symbol())
         .collect::<String>()
-}
-
-fn find_text(buffer: &Buffer, needle: &str) -> Option<(u16, u16)> {
-    let needle = needle
-        .chars()
-        .map(|character| character.to_string())
-        .collect::<Vec<_>>();
-    for y in buffer.area.y..buffer.area.y + buffer.area.height {
-        for x in buffer.area.x..buffer.area.x + buffer.area.width {
-            if needle.iter().enumerate().all(|(offset, symbol)| {
-                let x = x + offset as u16;
-                x < buffer.area.x + buffer.area.width && buffer[(x, y)].symbol() == symbol
-            }) {
-                return Some((x, y));
-            }
-        }
-    }
-    None
 }
 
 #[test]

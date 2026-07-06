@@ -239,9 +239,10 @@ impl ScriptedProvider {
 }
 
 impl Provider for ScriptedProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         self.requests
@@ -271,9 +272,10 @@ impl CancelingProvider {
 }
 
 impl Provider for CancelingProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         self.requests
@@ -308,9 +310,10 @@ impl ActiveCancelingProvider {
 }
 
 impl Provider for ActiveCancelingProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         _request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         for index in 0..self.total_events {
@@ -447,9 +450,10 @@ impl AutoContinueProvider {
 }
 
 impl Provider for AutoContinueProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         self.requests
@@ -509,9 +513,10 @@ impl PostToolContinuationFailingProvider {
 }
 
 impl Provider for PostToolContinuationFailingProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let is_continuation = !request.tool_results().is_empty();
@@ -539,9 +544,10 @@ impl ParentSubagentProvider {
 }
 
 impl Provider for ParentSubagentProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let is_tool_continuation = !request.tool_results().is_empty();
@@ -580,9 +586,10 @@ impl ParentSubagentMixedToolProvider {
 }
 
 impl Provider for ParentSubagentMixedToolProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let tool_results = request.tool_results();
@@ -634,9 +641,10 @@ impl ParentSubagentHookFailureProvider {
 }
 
 impl Provider for ParentSubagentHookFailureProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let is_tool_continuation = !request.tool_results().is_empty();
@@ -673,9 +681,10 @@ struct SessionBreakingProvider {
 }
 
 impl Provider for SessionBreakingProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let _ = request;
@@ -690,9 +699,10 @@ impl Provider for SessionBreakingProvider {
 }
 
 impl Provider for FailingProvider {
-    fn stream(
+    fn stream_cancellable(
         &self,
         _request: ProviderRequest,
+        _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         for event in self.events.clone() {
