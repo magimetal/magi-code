@@ -44,6 +44,31 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.50.0`
+
+`v0.50.0` is a minor release adding automated duplicate code detection tooling, consolidating duplicated runtime/test code across providers, tools, TUI, and eval harness, and shipping reliability fixes across cancellation, redaction, caching, resource management, and persistence.
+
+Before tagging `v0.50.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.50.0"` and README badges or version references match.
+2. Confirm the `v0.50.0` changelog calls out:
+   - Added `cargo-dupes` and `jscpd` automated duplicate detection with repo config (`dupes.toml`, `.jscpd.json`) and maintainer docs.
+   - Extracted `run_bounded_child_process` helper consolidating subprocess lifecycle logic across bash, grep, ast_grep, browser tools.
+   - Extracted `ReplayDropTrace` helper consolidating replay-drop diagnostics between OpenAI and Anthropic providers.
+   - Extracted shared TUI render test helpers (`find_text`, `find_text_in_area`).
+   - Added default `Provider::stream` trait method eliminating boilerplate across four providers.
+   - Deduped OpenAI response append methods into one generic sanitizer-parameterized helper.
+   - Extracted eval provider common helpers (`bounded_text`, `sse_data_events`, `blocking_client`, auth path, artifact assembly, Anthropic body builders).
+   - Consolidated agent test fixture helpers (event types, request builders, recorded requests, ProviderEvent shorthand, hook config builders).
+   - Reliability fixes for secret leakage, subagent scheduler cancellation, bounded channels, pipe reader cleanup, atomic write errors, cross-process locks, OAuth body bounds, context cache fingerprinting, prompt construction caching, and update check thread ownership.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.50.0`.
+5. Commit with subject `release: v0.50.0`.
+6. Create and push the immutable annotated tag `v0.50.0`.
+7. Publish a GitHub Release for `v0.50.0` using the changelog notes.
+
+Do not tag `v0.50.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.49.9`
 
 `v0.49.9` is a patch release reducing avoidable allocations and redundant computation on hot runtime paths across provider request assembly, tool dispatch, TUI selection rendering, session persistence, and duplicate tool-call detection.

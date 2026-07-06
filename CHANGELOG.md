@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-07-06
+
 ### Added
 
 - Added automated duplicate code detection tooling: `cargo-dupes` (Rust AST structural clone detection) and `jscpd` (token-based copy-paste detection) with repo-root config files (`dupes.toml`, `.jscpd.json`) and maintainer documentation in `docs/features/duplicate-detection.md`.
