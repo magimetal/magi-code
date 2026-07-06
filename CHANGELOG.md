@@ -17,6 +17,24 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed `atomic_write` returning a generic error after the target file was already replaced: callers now receive a typed `AtomicWriteCommittedButUndurable` error distinguishing committed-but-undurable from not-committed.
 - Fixed cross-process file lock cleanup removing replacement lock files: lock drop now validates an ownership snapshot before removal, preserving newer locks created at the same path.
 - Fixed unsound Rust 2024 `set_var`/`remove_var` in parallel tests by unifying all test env mutation through `test_support::env`, eliminating local env mutexes in MCP and TUI test modules.
+- Fixed stalled subagent shutdown blocking indefinitely after stall detection: the shutdown wait now applies a bounded grace deadline, returning partial failed results and a cleanup warning if the worker remains blocked.
+- Fixed blocking `send()` on the bounded scheduler event channel for session, task-start, task-finish, and worker-failure events: all scheduler event sends now use `try_send()`, preventing backpressure from delaying cancellation observation.
+- Fixed `update_raw_from_settings` silently dropping `no_color`, `file_autocomplete_respects_gitignore`, and `context` fields when persisting settings changes through the public update API.
+- Fixed Claude Code OAuth token refresh reading the response body unbounded: the body is now capped at 64 KiB on both success and error paths via a bounded `Read::take`.
+- Fixed inline Gemma tool-call parsing being globally enabled for all chat content: the parser is now default-off and only enabled for known Gemma/vLLM provider profiles.
+- Fixed unbounded accumulation of detached `provider-header-wait` threads: a bounded worker slot limit (32) prevents unbounded thread growth from repeated canceled requests.
+- Fixed OpenAI Codex `auth_refresh` callback not being cancellation-aware: the callback signature now receives `&AgentCancellation` so refresh can observe user cancellation.
+- Fixed TUI render/projection mutating state via interior mutability: the plain-first transition was moved from the render path to the event/update layer, making render functions side-effect-free.
+- Fixed `view_image` cancellation returning before worker threads stop: HTTP and body-reader `JoinHandle`s are now stored and joined with a 500ms grace on all exit paths.
+- Fixed `web_fetch` not observing cancellation during blocking HTTP send/read: send and body read now run in a cancellable worker thread with the caller polling cancellation.
+- Fixed pipe reader thread leak after repeated join timeout: subprocess pipe FDs are now closed before join, and detached reader threads are tracked and logged.
+- Fixed failed partial JSONL append leaving a corrupt tail that breaks strict session reads: the append path now captures pre-append length and rolls back via `set_len` on write/flush/sync failure.
+- Fixed context cache file fingerprint reading entire files into memory: fingerprinting now streams 64 KiB chunks into the hasher instead of allocating the full file.
+- Fixed context cache key depending on caller-provided file order: fingerprints are now sorted by canonical path before key construction.
+- Fixed runtime prompt building spawning external `rg --version` on every prompt construction: detection is now cached via `OnceLock` and runs at most once per process.
+- Fixed provider body builders silently dropping malformed replay items for OpenAI chat completions and Anthropic: dropped items are now counted and emitted as debug diagnostics when `MC_PROVIDER_REPLAY_DEBUG` is set.
+- Fixed startup update check thread being fire-and-forget: the handle is now stored in app lifecycle state and joined with a bounded timeout on shutdown.
+- Fixed `--update` writing progress and status to stdout: diagnostics now go to stderr, preserving stdout for primary output.
 
 ## [0.49.9] - 2026-07-06
 

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -27,12 +28,21 @@ impl FileFingerprint {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let content = fs::read(path)?;
+        let mut file = fs::File::open(path)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let bytes_read = file.read(&mut buffer)?;
+            if bytes_read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..bytes_read]);
+        }
         Ok(Self {
             path: path.to_path_buf(),
             len: metadata.len(),
             modified_nanos,
-            content_hash: lower_hex(Sha256::digest(&content)),
+            content_hash: lower_hex(hasher.finalize()),
         })
     }
 }
@@ -89,7 +99,9 @@ impl ContextCache {
             return digest_material(input_material);
         }
         let mut data = String::from(input_material);
-        for file in files {
+        let mut sorted_files = files.iter().collect::<Vec<_>>();
+        sorted_files.sort_by(|left, right| left.path.cmp(&right.path));
+        for file in sorted_files {
             push_material_field(&mut data, "file.path", &file.path.display().to_string());
             push_material_field(&mut data, "file.len", &file.len.to_string());
             push_material_field(
@@ -207,4 +219,43 @@ fn push_material_field(data: &mut String, key: &str, value: &str) {
     data.push(':');
     data.push_str(value);
     data.push('\n');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_fingerprint_hashes_file_content() {
+        let temp_dir = tempfile::tempdir().expect("temp dir");
+        let path = temp_dir.path().join("input.txt");
+        let content = b"context cache fingerprint content";
+        fs::write(&path, content).expect("write file");
+
+        let fingerprint = FileFingerprint::from_path(&path).expect("fingerprint");
+
+        assert_eq!(fingerprint.len, content.len() as u64);
+        assert_eq!(fingerprint.content_hash, lower_hex(Sha256::digest(content)));
+    }
+
+    #[test]
+    fn key_for_material_is_independent_of_file_order() {
+        let first = FileFingerprint {
+            path: PathBuf::from("b.txt"),
+            len: 10,
+            modified_nanos: 1,
+            content_hash: "b".repeat(64),
+        };
+        let second = FileFingerprint {
+            path: PathBuf::from("a.txt"),
+            len: 20,
+            modified_nanos: 2,
+            content_hash: "a".repeat(64),
+        };
+
+        let forward = ContextCache::key_for_material("material", &[first.clone(), second.clone()]);
+        let reverse = ContextCache::key_for_material("material", &[second, first]);
+
+        assert_eq!(forward, reverse);
+    }
 }

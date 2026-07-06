@@ -5,6 +5,8 @@ use crate::providers::{
 use crate::tools::mvp_tool_definitions_json_with_subagents;
 use serde_json::{Value, json};
 use std::collections::HashSet;
+
+const REPLAY_DROP_DEBUG_LOG_LIMIT: usize = 8;
 #[cfg(test)]
 use std::sync::OnceLock;
 
@@ -16,6 +18,7 @@ pub(crate) fn openai_compatible_chat_completions_body(
     for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
     }
+    state.trace_dropped_replay_items("openai_chat_completions");
     let mut body = json!({
         "model": model,
         "stream": request.stream,
@@ -72,6 +75,7 @@ struct ChatBodyBuildState {
     messages: Vec<Value>,
     seen_tool_calls: HashSet<String>,
     seen_tool_results: HashSet<String>,
+    dropped_replay_items: usize,
 }
 
 impl ChatBodyBuildState {
@@ -101,9 +105,11 @@ impl ChatBodyBuildState {
     fn append_response_item(&mut self, item: &Value) {
         if item.get("type").and_then(Value::as_str) == Some("function_call") {
             let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                self.drop_replay_item("function_call_missing_call_id");
                 return;
             };
             let Some(name) = item.get("name").and_then(Value::as_str) else {
+                self.drop_replay_item("function_call_missing_name");
                 return;
             };
             if !self.seen_tool_calls.insert(call_id.to_string()) {
@@ -126,6 +132,7 @@ impl ChatBodyBuildState {
 
         if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
             let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                self.drop_replay_item("function_call_output_missing_call_id");
                 return;
             };
             if !self.seen_tool_results.insert(call_id.to_string()) {
@@ -140,9 +147,11 @@ impl ChatBodyBuildState {
         }
 
         let Some(role) = item.get("role").and_then(Value::as_str) else {
+            self.drop_replay_item("message_missing_role");
             return;
         };
         if !matches!(role, "system" | "user" | "assistant" | "tool") {
+            self.drop_replay_item("message_unsupported_role");
             return;
         }
         let mut message = json!({
@@ -161,6 +170,27 @@ impl ChatBodyBuildState {
             self.seen_tool_results.insert(tool_call_id.to_string());
         }
         self.messages.push(message);
+    }
+
+    fn drop_replay_item(&mut self, reason: &str) {
+        self.dropped_replay_items += 1;
+        if std::env::var_os("MC_PROVIDER_REPLAY_DEBUG").is_some()
+            && self.dropped_replay_items <= REPLAY_DROP_DEBUG_LOG_LIMIT
+        {
+            eprintln!(
+                "provider_replay_drop provider=openai_chat_completions reason={reason} count={}",
+                self.dropped_replay_items
+            );
+        }
+    }
+
+    fn trace_dropped_replay_items(&self, provider: &str) {
+        if self.dropped_replay_items > 0 && std::env::var_os("MC_PROVIDER_REPLAY_DEBUG").is_some() {
+            eprintln!(
+                "provider_replay_drop_summary provider={provider} dropped_replay_items={}",
+                self.dropped_replay_items
+            );
+        }
     }
 }
 

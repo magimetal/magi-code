@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::process::{self as proc_mod, Output, Stdio};
 use std::{
     fmt, fs,
+    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -22,6 +23,7 @@ const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const PRIMARY_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 const FALLBACK_TOKEN_URL: &str = "https://console.anthropic.com/v1/oauth/token";
 const OAUTH_REFRESH_SKEW_SECS: i64 = 300;
+const OAUTH_REFRESH_RESPONSE_BODY_MAX_BYTES: u64 = 64 * 1024;
 #[cfg(target_os = "macos")]
 const KEYCHAIN_READ_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const CLAUDE_CODE_CREDENTIALS_PATH_ENV: &str = "MC_CLAUDE_CODE_CREDENTIALS_PATH";
@@ -300,7 +302,22 @@ fn post_refresh_token(
         .send()
         .map_err(|error| anyhow::anyhow!("Claude Code OAuth refresh request failed: {error}"))?;
     let status = response.status();
-    handle_refresh_response_text(status, response.text().map_err(|error| error.to_string()))
+    let body = read_limited_refresh_response_body(response, OAUTH_REFRESH_RESPONSE_BODY_MAX_BYTES)
+        .map_err(|error| error.to_string());
+    handle_refresh_response_text(status, body)
+}
+
+fn read_limited_refresh_response_body<R: Read>(
+    reader: R,
+    max_bytes: u64,
+) -> anyhow::Result<String> {
+    let mut reader = reader.take(max_bytes + 1);
+    let mut text = String::new();
+    reader.read_to_string(&mut text)?;
+    if text.len() as u64 > max_bytes {
+        anyhow::bail!("Claude Code OAuth refresh response body exceeded {max_bytes} bytes");
+    }
+    Ok(text)
 }
 
 fn handle_refresh_response_text(
@@ -947,6 +964,19 @@ mod tests {
         assert!(error.contains("status 200 OK"), "{error}");
         assert!(!error.contains("sk-secret-refresh-token"), "{error}");
         assert!(error.contains("<redacted>"), "{error}");
+    }
+
+    #[test]
+    fn claude_code_oauth_refresh_body_read_rejects_oversized_body() {
+        let body = vec![b'a'; OAUTH_REFRESH_RESPONSE_BODY_MAX_BYTES as usize + 1];
+        let error = read_limited_refresh_response_body(
+            std::io::Cursor::new(body),
+            OAUTH_REFRESH_RESPONSE_BODY_MAX_BYTES,
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("response body exceeded"), "{error}");
     }
 
     #[cfg(target_os = "macos")]

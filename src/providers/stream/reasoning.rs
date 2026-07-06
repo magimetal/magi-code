@@ -100,7 +100,9 @@ impl StreamParser {
         // Gemma 4 / vLLM diffusion models sometimes emit tool calls inline in content
         // using the Hermes-style format: <|tool_call>call:NAME{ARGS}<tool_call|>
         // where <|"|> is an escaped double quote. Parse these before emitting as text.
-        if let Some(tool_calls) = self.parse_gemma_inline_tool_calls(&text) {
+        if self.gemma_inline_tool_calls_enabled
+            && let Some(tool_calls) = self.parse_gemma_inline_tool_calls(&text)
+        {
             events.push(ProviderEvent::ResponseItem(chat_tool_call_response_item(
                 &tool_calls,
             )));

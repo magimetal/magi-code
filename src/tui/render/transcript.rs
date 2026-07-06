@@ -16,13 +16,6 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     let text_area = super::transcript_text_area_for_pane(area);
     let visible_rows = text_area.height;
     let wrap_width = text_area.width.max(1);
-    if !state
-        .selection
-        .as_ref()
-        .is_some_and(|selection| selection.pane == TuiPane::Transcript)
-    {
-        state.enable_final_assistant_plain_first_for_next_paint();
-    }
     let visible = state.visible_transcript_lines(wrap_width, visible_rows);
     if area.height > 0 && area.width > 0 {
         frame.render_widget(

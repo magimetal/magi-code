@@ -9,6 +9,7 @@ use std::{
     env, fs,
     path::Path,
     process::{Command, Stdio},
+    sync::OnceLock,
     thread,
     time::{Duration, Instant},
 };
@@ -320,8 +321,11 @@ fn has_ripgrep_value(available: bool) -> String {
     }
 }
 
+static RIPGREP_AVAILABLE: OnceLock<bool> = OnceLock::new();
+
 fn detect_ripgrep_available() -> bool {
-    command_available_with_timeout("rg", Duration::from_millis(500))
+    *RIPGREP_AVAILABLE
+        .get_or_init(|| command_available_with_timeout("rg", Duration::from_millis(500)))
 }
 
 fn command_available_with_timeout(bin: &str, timeout: Duration) -> bool {

@@ -3,7 +3,7 @@ use std::{
     process::{Child, Command, ExitStatus},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread::{self, JoinHandle},
@@ -16,6 +16,7 @@ const TERM_GRACE: Duration = Duration::from_millis(50);
 const KILL_GRACE: Duration = Duration::from_millis(1000);
 pub(crate) const PIPE_READER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 const PIPE_READER_JOIN_RETRY_TIMEOUT: Duration = Duration::from_millis(500);
+static DETACHED_PIPE_READERS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone)]
 pub(crate) struct CleanupOutcome {
@@ -311,7 +312,11 @@ pub(crate) fn recv_pipe_reader_with_timeout(handle: PipeReaderHandle) -> PipeRea
                     false
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    // ponytail: Rust JoinHandle has no timeout; repeated timeout is surfaced so callers can report blocked pipe-reader cleanup.
+                    let detached_count = DETACHED_PIPE_READERS.fetch_add(1, Ordering::Relaxed) + 1;
+                    eprintln!(
+                        "magi-code warning: pipe reader thread did not exit after cleanup; detaching reader (detached pipe readers: {detached_count})"
+                    );
+                    // ponytail: Rust JoinHandle has no timeout; caller already attempted process cleanup to close pipe FDs before this last-resort detach.
                     true
                 }
             }

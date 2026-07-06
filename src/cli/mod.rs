@@ -116,8 +116,8 @@ pub fn run(args: CliArgs) -> Result<()> {
 
     if args.update {
         validate_update_launch(&args)?;
-        let mut stdout = io::stdout();
-        return crate::self_update::run(&mut stdout);
+        let mut stderr = io::stderr();
+        return crate::self_update::run(&mut stderr);
     }
 
     let cwd = env::current_dir()?;

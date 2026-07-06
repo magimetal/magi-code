@@ -35,6 +35,7 @@ const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 const ANTHROPIC_STREAM_RECENT_EVENT_LIMIT: usize = 5;
 const ANTHROPIC_STREAM_TRACE_EVENT_LIMIT: usize = 16;
 const ANTHROPIC_STREAM_TRACE_PENDING_TOOL_LIMIT: usize = 16;
+const REPLAY_DROP_DEBUG_LOG_LIMIT: usize = 8;
 pub(crate) const ANTHROPIC_EXTENDED_CACHE_TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
 
 #[derive(Clone)]
@@ -204,6 +205,7 @@ fn anthropic_messages_body_with_system_prefix_inner(
     for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
     }
+    state.trace_dropped_replay_items("anthropic");
     let mut body = json!({
         "model": model,
         "max_tokens": DEFAULT_MAX_TOKENS,
@@ -247,6 +249,7 @@ struct AnthropicBodyBuildState {
     messages: Vec<Value>,
     seen_tool_calls: HashSet<String>,
     seen_tool_results: HashSet<String>,
+    dropped_replay_items: usize,
 }
 
 impl AnthropicBodyBuildState {
@@ -279,9 +282,11 @@ impl AnthropicBodyBuildState {
     fn append_response_item(&mut self, item: &Value) {
         if item.get("type").and_then(Value::as_str) == Some("function_call") {
             let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                self.drop_replay_item("function_call_missing_call_id");
                 return;
             };
             let Some(name) = item.get("name").and_then(Value::as_str) else {
+                self.drop_replay_item("function_call_missing_name");
                 return;
             };
             if !self.seen_tool_calls.insert(call_id.to_string()) {
@@ -300,6 +305,7 @@ impl AnthropicBodyBuildState {
         }
         if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
             let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                self.drop_replay_item("function_call_output_missing_call_id");
                 return;
             };
             if !self.seen_tool_results.insert(call_id.to_string()) {
@@ -316,9 +322,11 @@ impl AnthropicBodyBuildState {
             return;
         }
         let Some(role) = item.get("role").and_then(Value::as_str) else {
+            self.drop_replay_item("message_missing_role");
             return;
         };
         if !matches!(role, "user" | "assistant") {
+            self.drop_replay_item("message_unsupported_role");
             return;
         }
         self.push_message(
@@ -358,6 +366,27 @@ impl AnthropicBodyBuildState {
         }
         self.messages
             .push(json!({"role": role, "content": content}));
+    }
+
+    fn drop_replay_item(&mut self, reason: &str) {
+        self.dropped_replay_items += 1;
+        if std::env::var_os("MC_PROVIDER_REPLAY_DEBUG").is_some()
+            && self.dropped_replay_items <= REPLAY_DROP_DEBUG_LOG_LIMIT
+        {
+            eprintln!(
+                "provider_replay_drop provider=anthropic reason={reason} count={}",
+                self.dropped_replay_items
+            );
+        }
+    }
+
+    fn trace_dropped_replay_items(&self, provider: &str) {
+        if self.dropped_replay_items > 0 && std::env::var_os("MC_PROVIDER_REPLAY_DEBUG").is_some() {
+            eprintln!(
+                "provider_replay_drop_summary provider={provider} dropped_replay_items={}",
+                self.dropped_replay_items
+            );
+        }
     }
 }
 

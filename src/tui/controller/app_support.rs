@@ -42,7 +42,7 @@ pub(crate) fn spawn_startup_update_check<F>(sender: Sender<TuiEvent>, check_fn: 
 where
     F: FnOnce() -> UpdateCheckResult + Send + 'static,
 {
-    // fire-and-forget: startup update check sends only an optional notice and does not own TUI state.
+    // Startup update check reports through the TUI event channel; caller owns the join handle.
     thread::spawn(move || {
         let result = check_fn();
         if matches!(result, UpdateCheckResult::Available(_))

@@ -1484,6 +1484,7 @@ fn update_raw_from_settings(
     let mcp_servers = serde_json::to_value(&settings.mcp_servers)?;
     let session_titles = serde_json::to_value(&settings.session_titles)?;
     let compaction = serde_json::to_value(&settings.compaction)?;
+    let context = serde_json::to_value(&settings.context)?;
     let tools = tools_value_preserving_unknowns(raw, &settings.tools)?;
     let hooks = hooks_value_preserving_unknowns(raw, &settings.hooks)?;
     let preserve_default_hooks = settings.hooks.is_default() && hooks_has_unknown_fields(raw);
@@ -1513,6 +1514,20 @@ fn update_raw_from_settings(
     } else {
         object.insert("selected_model".to_string(), selected_model);
     }
+    if let Some(no_color) = settings.no_color {
+        object.insert("no_color".to_string(), serde_json::to_value(no_color)?);
+    } else {
+        object.remove("no_color");
+    }
+    if settings.file_autocomplete_respects_gitignore {
+        object.remove("file_autocomplete_respects_gitignore");
+    } else {
+        object.insert(
+            "file_autocomplete_respects_gitignore".to_string(),
+            serde_json::to_value(settings.file_autocomplete_respects_gitignore)?,
+        );
+    }
+    object.insert("context".to_string(), context);
     if settings.custom_providers.is_empty() {
         object.remove("custom_providers");
     } else {
@@ -2028,6 +2043,39 @@ mod tests {
         assert_eq!(value["future_setting"], true);
         assert_eq!(value["selected_model"]["provider"], "new-provider");
         assert_eq!(value["selected_model"]["model"], "new-model");
+    }
+
+    #[test]
+    fn settings_update_round_trips_top_level_scalar_context_fields() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.settings_file, r#"{"future_setting":true}"#).unwrap();
+
+        update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
+            settings.no_color = Some(true);
+            settings.file_autocomplete_respects_gitignore = false;
+            settings.context = serde_json::from_value(json!({"max_tokens": 128000})).unwrap();
+        })
+        .unwrap();
+
+        let value = read_settings_value(&paths);
+        assert_eq!(value["future_setting"], true);
+        assert_eq!(value["no_color"], true);
+        assert_eq!(value["file_autocomplete_respects_gitignore"], false);
+        assert_eq!(value["context"]["max_tokens"], 128000);
+
+        update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
+            settings.no_color = None;
+            settings.file_autocomplete_respects_gitignore = true;
+            settings.context = None;
+        })
+        .unwrap();
+
+        let value = read_settings_value(&paths);
+        assert!(value.get("no_color").is_none());
+        assert!(value.get("file_autocomplete_respects_gitignore").is_none());
+        assert_eq!(value["context"], serde_json::Value::Null);
     }
 
     #[test]

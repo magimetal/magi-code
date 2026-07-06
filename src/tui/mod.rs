@@ -171,6 +171,7 @@ pub(crate) struct TuiStartupLoaded {
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
 const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const FOOTER_GIT_BRANCH_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+const UPDATE_CHECK_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) const INLINE_SEPARATOR_CHAR: char = '•';
 pub(crate) const PADDED_INLINE_SEPARATOR: &str = " • ";

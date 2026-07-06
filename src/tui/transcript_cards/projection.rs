@@ -201,7 +201,7 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
                 body,
                 active_assistant,
                 !state.transcript_selection_active()
-                    && state.consume_final_assistant_plain_first(entry_index),
+                    && state.final_assistant_plain_first_marker(entry_index) == 1,
             ),
             "tool" => tool_card(state, id, link, body),
             "error" => basic_card(id, TranscriptCardRole::Error, "Error", body),

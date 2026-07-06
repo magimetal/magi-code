@@ -6,8 +6,8 @@ use super::{
     contract::{metadata_key as meta, tool_name},
     fs::ExistingPathPolicy,
     process::{
-        CleanupOutcome, combine_cleanup_warning, recv_pipe_reader_with_timeout,
-        spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
+        combine_cleanup_warning, recv_pipe_reader_with_timeout, spawn_bounded_pipe_reader,
+        terminate_child_tree_and_wait,
     },
 };
 use crate::agent::cancellation::AgentCancellation;
@@ -107,8 +107,8 @@ impl ToolRuntime {
             if cancellation.is_canceled() {
                 break terminate_child_tree_and_wait(&mut child)?;
             }
-            if let Some(status) = child.try_wait()? {
-                break CleanupOutcome::completed(Some(status));
+            if child.try_wait()?.is_some() {
+                break terminate_child_tree_and_wait(&mut child)?;
             }
             if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed)
             {

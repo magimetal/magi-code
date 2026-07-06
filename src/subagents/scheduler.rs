@@ -122,18 +122,24 @@ pub(super) struct SchedulerTaskReporter {
 
 impl SchedulerTaskReporter {
     pub(super) fn progress(&self) {
-        let _ = self.sender.try_send(WorkerEvent::TaskProgress {
-            index: self.index,
-            at: Instant::now(),
-        });
+        send_worker_event(
+            &self.sender,
+            WorkerEvent::TaskProgress {
+                index: self.index,
+                at: Instant::now(),
+            },
+        );
     }
 
     pub(super) fn session(&self, session_id: String, session_path: PathBuf) {
-        let _ = self.sender.send(WorkerEvent::TaskSession {
-            index: self.index,
-            session_id,
-            session_path,
-        });
+        send_worker_event(
+            &self.sender,
+            WorkerEvent::TaskSession {
+                index: self.index,
+                session_id,
+                session_path,
+            },
+        );
     }
 }
 
@@ -256,7 +262,12 @@ impl SubagentScheduler {
             self.wait_for_worker_completion(&mut workers, &receiver, &mut results, &mut remaining)?;
         }
         if observed_stall {
-            self.wait_for_worker_shutdown_blocking(&mut workers, &receiver, &mut results);
+            self.wait_for_worker_shutdown_blocking(
+                &mut workers,
+                &receiver,
+                &mut results,
+                Some(Instant::now() + DEFAULT_WORKER_SHUTDOWN_GRACE),
+            );
         }
         if let Some(error) = worker_error {
             return Err(error);
@@ -285,12 +296,13 @@ impl SubagentScheduler {
             match result {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
-                    let _ = sender.send(WorkerEvent::WorkerFailed(error.to_string()));
+                    send_worker_event(&sender, WorkerEvent::WorkerFailed(error.to_string()));
                 }
                 Err(_) => {
-                    let _ = sender.send(WorkerEvent::WorkerFailed(
-                        "subagent worker panicked".to_string(),
-                    ));
+                    send_worker_event(
+                        &sender,
+                        WorkerEvent::WorkerFailed("subagent worker panicked".to_string()),
+                    );
                 }
             }
         })
@@ -336,14 +348,28 @@ impl SubagentScheduler {
         workers: &mut Vec<thread::JoinHandle<()>>,
         receiver: &mpsc::Receiver<WorkerEvent>,
         results: &mut [Option<SubagentTaskResult>],
+        deadline: Option<Instant>,
+    ) {
+        self.wait_for_worker_shutdown_until(workers, receiver, results, deadline);
+        if !workers.is_empty() && deadline.is_some() {
+            append_shutdown_timeout_warning(results);
+        }
+    }
+
+    fn wait_for_worker_shutdown_until(
+        &mut self,
+        workers: &mut Vec<thread::JoinHandle<()>>,
+        receiver: &mpsc::Receiver<WorkerEvent>,
+        results: &mut [Option<SubagentTaskResult>],
+        deadline: Option<Instant>,
     ) {
         let mut remaining = usize::MAX;
-        while !workers.is_empty() {
+        loop {
             while let Ok(event) = receiver.try_recv() {
                 let _ = self.apply_worker_event(event, results, &mut remaining);
             }
             join_finished_workers(workers);
-            if workers.is_empty() {
+            if workers.is_empty() || deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 break;
             }
             thread::sleep(self.wait.poll_interval.min(Duration::from_millis(10)));
@@ -360,7 +386,7 @@ impl SubagentScheduler {
         results: &mut [Option<SubagentTaskResult>],
     ) -> bool {
         self.cancel_unfinished_tasks();
-        self.wait_for_worker_shutdown_blocking(workers, receiver, results);
+        self.wait_for_worker_shutdown_blocking(workers, receiver, results, None);
         true
     }
 
@@ -380,7 +406,7 @@ impl SubagentScheduler {
                 continue;
             }
             let index = prepared.index;
-            let _ = sender.send(WorkerEvent::TaskStarted { index });
+            send_worker_event(&sender, WorkerEvent::TaskStarted { index });
             let reporter = SchedulerTaskReporter {
                 index,
                 sender: sender.clone(),
@@ -395,10 +421,13 @@ impl SubagentScheduler {
                 reporter: Some(reporter),
                 finisher: finishers[index].clone(),
             });
-            let _ = sender.send(WorkerEvent::TaskFinished {
-                index,
-                result: Box::new(result),
-            });
+            send_worker_event(
+                &sender,
+                WorkerEvent::TaskFinished {
+                    index,
+                    result: Box::new(result),
+                },
+            );
             config.cancellation.check()?;
         }
         Ok(())
@@ -603,6 +632,25 @@ impl SubagentScheduler {
                 result.ok_or_else(|| anyhow::anyhow!("subagent result missing at index {index}"))
             })
             .collect()
+    }
+}
+
+fn send_worker_event(sender: &mpsc::SyncSender<WorkerEvent>, event: WorkerEvent) {
+    match sender.try_send(event) {
+        Ok(()) | Err(mpsc::TrySendError::Full(_)) | Err(mpsc::TrySendError::Disconnected(_)) => {}
+    }
+}
+
+fn append_shutdown_timeout_warning(results: &mut [Option<SubagentTaskResult>]) {
+    for result in results.iter_mut().flatten() {
+        if result.status != SubagentStatus::Failed {
+            continue;
+        }
+        let warning = "cleanup warning: subagent worker still running after shutdown grace; returning partial result";
+        result.error = Some(match result.error.take() {
+            Some(error) => format!("{error}; {warning}"),
+            None => warning.to_string(),
+        });
     }
 }
 

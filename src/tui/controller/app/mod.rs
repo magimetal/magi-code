@@ -156,6 +156,7 @@ pub(crate) struct MissionControlApp {
     pending_session_switch: Option<PendingSessionSwitch>,
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
+    update_check_handle: Option<JoinHandle<()>>,
     #[cfg(any(test, debug_assertions))]
     tui_perf_enabled: bool,
 }
@@ -221,6 +222,7 @@ impl MissionControlApp {
             pending_session_switch: None,
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
+            update_check_handle: None,
             #[cfg(any(test, debug_assertions))]
             tui_perf_enabled: crate::tui::perf::TuiPerfCounters::from_env().enabled(),
         }
@@ -512,10 +514,10 @@ impl MissionControlApp {
         draw_initial_frame(&mut terminal, &mut state)?;
         let startup_request_id = self.start_startup_loader();
         state.pending_startup_request_id = Some(startup_request_id);
-        let _update_check_handle = spawn_startup_update_check(
+        self.update_check_handle = Some(spawn_startup_update_check(
             self.events.clone(),
             crate::update_check::check_github_for_update,
-        );
+        ));
         let mut redraw_intent = RedrawIntent::Immediate;
         let mut pending_input_events = VecDeque::new();
         let mut last_area = ratatui::layout::Rect::default();
@@ -600,6 +602,7 @@ impl MissionControlApp {
                 redraw_intent.request_immediate();
             }
             if should_draw_frame(redraw_intent) {
+                state.begin_final_assistant_plain_first_paint();
                 #[cfg(any(test, debug_assertions))]
                 let draw_started = if state.perf.enabled() {
                     state.perf.set_backlog_before_draw(receiver.len());
@@ -619,7 +622,12 @@ impl MissionControlApp {
                         .record_draw_us(Instant::now().duration_since(started).as_micros() as u64);
                 }
                 redraw_intent.clear();
-                if drain_budget_state.after_draw() {
+                let continue_after_pending_draw = drain_budget_state.after_draw();
+                if state.finish_final_assistant_plain_first_paint() {
+                    redraw_intent.request_immediate();
+                    continue;
+                }
+                if continue_after_pending_draw {
                     continue;
                 }
             }
@@ -826,8 +834,10 @@ impl MissionControlApp {
         }
         self.cancel_active_worker(&mut state);
         if !self.join_worker_with_timeout(&mut state, WORKER_EXIT_JOIN_TIMEOUT) {
+            self.join_update_check_with_timeout(UPDATE_CHECK_JOIN_TIMEOUT);
             return Err(anyhow::anyhow!(state.status.clone()));
         }
+        self.join_update_check_with_timeout(UPDATE_CHECK_JOIN_TIMEOUT);
         Ok(())
     }
 }

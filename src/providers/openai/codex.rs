@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    agent::cancellation::{AgentCancellation, is_run_canceled},
     login::OPENAI_CODEX_RELOGIN_GUIDANCE,
     model_catalog::ModelCatalogEntry,
     providers::{
@@ -25,13 +25,16 @@ use super::{
     headers::{codex_model_catalog_headers, codex_sse_headers},
 };
 
+type CodexAuthRefresh =
+    dyn Fn(&AgentCancellation) -> anyhow::Result<CodexRefreshedAuth> + Send + Sync;
+
 #[derive(Clone)]
 pub struct OpenAiCodexProvider<T> {
     model: String,
     access_token: String,
     account_id: Option<String>,
     transport: T,
-    auth_refresh: Option<Arc<dyn Fn() -> anyhow::Result<CodexRefreshedAuth> + Send + Sync>>,
+    auth_refresh: Option<Arc<CodexAuthRefresh>>,
 }
 
 pub(crate) struct CodexRefreshedAuth {
@@ -73,7 +76,10 @@ impl<T> OpenAiCodexProvider<T> {
 
     pub(crate) fn with_auth_refresh(
         mut self,
-        refresh: impl Fn() -> anyhow::Result<CodexRefreshedAuth> + Send + Sync + 'static,
+        refresh: impl Fn(&AgentCancellation) -> anyhow::Result<CodexRefreshedAuth>
+        + Send
+        + Sync
+        + 'static,
     ) -> Self {
         self.auth_refresh = Some(Arc::new(refresh));
         self
@@ -206,7 +212,11 @@ impl<T: HttpTransport + Send + Sync> OpenAiCodexProvider<T> {
                 "openai-codex session expired and automatic refresh is unavailable; {OPENAI_CODEX_RELOGIN_GUIDANCE}"
             );
         };
-        let refreshed = refresh().map_err(|error| {
+        cancellation.check()?;
+        let refreshed = refresh(cancellation).map_err(|error| {
+            if is_run_canceled(&error) {
+                return error;
+            }
             anyhow::anyhow!(
                 "automatic openai-codex session refresh failed; {OPENAI_CODEX_RELOGIN_GUIDANCE}: {error}"
             )

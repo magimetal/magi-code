@@ -316,27 +316,34 @@ impl MissionControlState {
         }
     }
 
-    pub(crate) fn enable_final_assistant_plain_first_for_next_paint(&self) {
-        if !self.final_assistant_plain_first_entries.borrow().is_empty() {
-            self.final_assistant_plain_first_enabled.set(true);
-        }
-    }
-
-    pub(crate) fn consume_final_assistant_plain_first(&self, entry_index: usize) -> bool {
-        if !self.final_assistant_plain_first_enabled.get() {
-            return false;
-        }
-        if !self
-            .final_assistant_plain_first_entries
-            .borrow_mut()
-            .remove(&entry_index)
+    pub(crate) fn begin_final_assistant_plain_first_paint(&mut self) -> bool {
+        if self.transcript_selection_active()
+            || self.final_assistant_plain_first_enabled.get()
+            || self.final_assistant_plain_first_entries.borrow().is_empty()
         {
             return false;
         }
+        self.final_assistant_plain_first_enabled.set(true);
+        self.bump_transcript_visual_generation();
+        true
+    }
+
+    pub(crate) fn finish_final_assistant_plain_first_paint(&mut self) -> bool {
+        if !self.final_assistant_plain_first_enabled.get() {
+            return false;
+        }
+        let entries = self
+            .final_assistant_plain_first_entries
+            .borrow_mut()
+            .drain()
+            .collect::<Vec<_>>();
         self.final_assistant_plain_first_enabled.set(false);
+        if entries.is_empty() {
+            return false;
+        }
         self.final_assistant_rich_refresh_entries
             .borrow_mut()
-            .insert(entry_index);
+            .extend(entries);
         self.bump_transcript_visual_generation();
         true
     }

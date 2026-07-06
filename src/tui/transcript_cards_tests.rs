@@ -1155,11 +1155,12 @@ fn completed_assistant_projects_plain_first_then_rich_without_changing_body() {
         text: "**bold**".to_string(),
     });
 
-    state.enable_final_assistant_plain_first_for_next_paint();
+    state.begin_final_assistant_plain_first_paint();
     let first = project_cards(&state);
     assert_eq!(first[0].status, TranscriptCardStatus::Success);
     assert_eq!(first[0].body, "**bold**");
     assert_eq!(plain_projection(&first[0].assistant_lines), "**bold**");
+    state.finish_final_assistant_plain_first_paint();
 
     let second = project_cards(&state);
     assert_eq!(second[0].body, "**bold**");
@@ -1173,11 +1174,11 @@ fn completed_assistant_plain_first_waits_while_transcript_selection_active() {
         text: "**bold**".to_string(),
     });
 
-    state.enable_final_assistant_plain_first_for_next_paint();
     state.start_selection(
         crate::tui::layout::TuiPane::Transcript,
         crate::tui::input::selection::TextPosition::new(0, 0, 0),
     );
+    assert!(!state.begin_final_assistant_plain_first_paint());
     let selected_visible = state.visible_transcript_lines(CARD_LAYOUT_MIN_WIDTH, 10);
     let selected_render = selected_visible
         .lines
@@ -1189,9 +1190,11 @@ fn completed_assistant_plain_first_waits_while_transcript_selection_active() {
     assert!(!selected_render.contains("**bold**"), "{selected_render}");
 
     assert!(state.clear_selection());
+    state.begin_final_assistant_plain_first_paint();
     let first = project_cards(&state);
     assert_eq!(first[0].body, "**bold**");
     assert_eq!(plain_projection(&first[0].assistant_lines), "**bold**");
+    state.finish_final_assistant_plain_first_paint();
 
     let second = project_cards(&state);
     assert_eq!(second[0].body, "**bold**");

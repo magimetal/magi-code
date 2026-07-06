@@ -58,6 +58,24 @@ impl MissionControlApp {
         }
     }
 
+    pub(crate) fn join_update_check_with_timeout(&mut self, timeout: Duration) {
+        let Some(handle) = self.update_check_handle.take() else {
+            return;
+        };
+        let deadline = Instant::now() + timeout;
+        while !handle.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        if handle.is_finished() {
+            let _ = handle.join();
+        } else {
+            eprintln!(
+                "tui warning=update_check_join_timeout action=detached timeout_ms={}",
+                timeout.as_millis()
+            );
+        }
+    }
+
     pub(crate) fn reconcile_worker_outcome(
         &mut self,
         ui_state: &mut state::MissionControlState,

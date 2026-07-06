@@ -1260,7 +1260,7 @@ fn parent_cancellation_drains_worker_before_returning() {
 }
 
 #[test]
-fn stalled_child_scheduler_waits_for_worker_exit_before_returning() {
+fn stalled_child_scheduler_returns_after_shutdown_grace_when_worker_stays_blocked() {
     let temp = tempfile::TempDir::new().unwrap();
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
@@ -1300,11 +1300,10 @@ fn stalled_child_scheduler_waits_for_worker_exit_before_returning() {
         thread::sleep(Duration::from_millis(5));
     }
     assert!(provider.observed_child_cancellation.load(Ordering::SeqCst));
-    assert!(!returned.load(Ordering::SeqCst));
-    release_tx.send(()).unwrap();
 
     let output = handle.join().unwrap();
     assert!(returned.load(Ordering::SeqCst));
+    release_tx.send(()).unwrap();
     assert_eq!(output.summary.failed, 1);
     assert!(
         output.results[0]
@@ -1313,6 +1312,34 @@ fn stalled_child_scheduler_waits_for_worker_exit_before_returning() {
             .unwrap()
             .contains("stalled with no activity")
     );
+    assert!(
+        output.results[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("cleanup warning: subagent worker still running after shutdown grace")
+    );
+}
+
+#[test]
+fn scheduler_session_events_are_bounded_and_droppable() {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(SCHEDULER_EVENT_CHANNEL_BOUND);
+    let reporter = SchedulerTaskReporter { index: 0, sender };
+
+    for _ in 0..SCHEDULER_EVENT_CHANNEL_BOUND {
+        reporter.progress();
+    }
+
+    let handle = thread::spawn(move || {
+        reporter.session("session-id".to_string(), PathBuf::from("session.jsonl"));
+    });
+    handle.join().unwrap();
+
+    let mut event_count = 0;
+    while receiver.try_recv().is_ok() {
+        event_count += 1;
+    }
+    assert_eq!(event_count, SCHEDULER_EVENT_CHANNEL_BOUND);
 }
 
 #[test]

@@ -174,12 +174,14 @@ fn provider_from_selection_with_anthropic_cache_ttl(
                     account_id,
                     ReqwestHttpTransport,
                 )
-                .with_auth_refresh(move || {
+                .with_auth_refresh(move |cancellation| {
+                    cancellation.check()?;
                     let ProviderCredential::OAuth { access, account_id } =
                         crate::login::force_refresh_codex_credential_from_store(&paths)?
                     else {
                         unreachable!("openai-codex forced refresh returns OAuth credentials")
                     };
+                    cancellation.check()?;
                     Ok(CodexRefreshedAuth {
                         access_token: access,
                         account_id,

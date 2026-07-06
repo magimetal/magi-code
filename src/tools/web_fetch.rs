@@ -10,7 +10,9 @@ use serde_json::json;
 use std::{
     io::Read,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
-    time::Duration,
+    sync::mpsc,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 const WEB_FETCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -19,6 +21,8 @@ const WEB_FETCH_MAX_BYTES: usize = 512 * 1024;
 const WEB_FETCH_OUTPUT_MAX_BYTES: usize = 48 * 1024;
 const WEB_FETCH_READABILITY_MIN_LENGTH: usize = 200;
 const TRUNCATION_MARKER: &str = "\n[truncated]";
+const WEB_FETCH_CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const WEB_FETCH_WORKER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
 struct PinnedTarget {
@@ -79,13 +83,87 @@ fn build_pinned_client(target: &PinnedTarget) -> anyhow::Result<Client> {
         .map_err(|error| anyhow::anyhow!("web_fetch HTTP client setup failed: {error}"))
 }
 
-fn fetch_with_client(
-    args: WebFetchArgs,
+struct FetchHttpResponse {
+    status: StatusCode,
+    content_type: String,
+    bytes: Vec<u8>,
+}
+
+struct WebFetchWorkerHandle {
+    done_receiver: mpsc::Receiver<()>,
+    join_handle: JoinHandle<()>,
+}
+
+impl WebFetchWorkerHandle {
+    fn join_or_warn(self) {
+        match self
+            .done_receiver
+            .recv_timeout(WEB_FETCH_WORKER_JOIN_TIMEOUT)
+        {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if self.join_handle.join().is_err() {
+                    eprintln!("magi-code warning: web_fetch HTTP worker panicked");
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                eprintln!(
+                    "magi-code warning: web_fetch HTTP worker did not exit within cleanup grace period; detaching worker"
+                );
+            }
+        }
+    }
+}
+
+fn spawn_web_fetch_worker(
+    client: Client,
     url: Url,
-    client: &Client,
+) -> anyhow::Result<(
+    mpsc::Receiver<anyhow::Result<FetchHttpResponse>>,
+    WebFetchWorkerHandle,
+)> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let (done_sender, done_receiver) = mpsc::sync_channel(1);
+    let join_handle = thread::Builder::new()
+        .name("web-fetch-http".to_string())
+        .spawn(move || {
+            let _ = sender.send(blocking_fetch_response(client, url));
+            let _ = done_sender.send(());
+        })?;
+    Ok((
+        receiver,
+        WebFetchWorkerHandle {
+            done_receiver,
+            join_handle,
+        },
+    ))
+}
+
+fn recv_cancellable<T>(
+    receiver: &mpsc::Receiver<T>,
+    timeout_label: &str,
+    idle_timeout: Duration,
     cancellation: &AgentCancellation,
-) -> anyhow::Result<ToolResult> {
-    let response = client.get(url.clone()).send().map_err(|error| {
+) -> anyhow::Result<T> {
+    let start = Instant::now();
+    loop {
+        cancellation.check()?;
+        if start.elapsed() >= idle_timeout {
+            anyhow::bail!("{timeout_label} after {}s", idle_timeout.as_secs());
+        }
+        let remaining = idle_timeout.saturating_sub(start.elapsed());
+        match receiver.recv_timeout(remaining.min(WEB_FETCH_CANCEL_POLL_INTERVAL)) {
+            Ok(value) => return Ok(value),
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                cancellation.check()?;
+                anyhow::bail!("web_fetch HTTP worker disconnected");
+            }
+        }
+    }
+}
+
+fn blocking_fetch_response(client: Client, url: Url) -> anyhow::Result<FetchHttpResponse> {
+    let response = client.get(url).send().map_err(|error| {
         if error.is_timeout() {
             anyhow::anyhow!("web_fetch request timed out")
         } else {
@@ -106,9 +184,39 @@ fn fetch_with_client(
         anyhow::bail!("web_fetch response exceeded {WEB_FETCH_MAX_BYTES} byte limit");
     }
     let bytes = read_bounded_body(response)?;
+    Ok(FetchHttpResponse {
+        status,
+        content_type,
+        bytes,
+    })
+}
+
+fn fetch_with_client(
+    args: WebFetchArgs,
+    url: Url,
+    client: &Client,
+    cancellation: &AgentCancellation,
+) -> anyhow::Result<ToolResult> {
+    let (receiver, worker) = spawn_web_fetch_worker(client.clone(), url.clone())?;
+    let response = match recv_cancellable(
+        &receiver,
+        "web_fetch response timeout",
+        WEB_FETCH_REQUEST_TIMEOUT,
+        cancellation,
+    ) {
+        Ok(response) => response,
+        Err(error) => {
+            drop(receiver);
+            worker.join_or_warn();
+            return Err(error);
+        }
+    }?;
+    worker.join_or_warn();
     cancellation.check()?;
-    let byte_count = bytes.len();
-    let raw = String::from_utf8_lossy(&bytes).into_owned();
+    let status = response.status;
+    let content_type = response.content_type;
+    let byte_count = response.bytes.len();
+    let raw = String::from_utf8_lossy(&response.bytes).into_owned();
     if !status.is_success() {
         let (content, truncated) = sanitize_and_bound(&raw, args.max_tokens());
         return Ok(result(FetchResultParts {
@@ -624,6 +732,47 @@ mod tests {
         );
         assert!(!result.success);
         assert_eq!(result.content, "prompt canceled");
+    }
+
+    #[test]
+    fn canceled_during_blocking_body_read_returns_without_waiting_for_request_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 8192];
+            let _ = stream.read(&mut buf).unwrap();
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\n",
+            );
+            let _ = release_rx.recv();
+        });
+        let client = pinned_loopback_client(addr);
+        let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
+            AgentCancellation::default().child_token();
+        let canceler = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            handle.cancel();
+        });
+        let start = Instant::now();
+
+        let error = fetch_with_client(
+            WebFetchArgs {
+                url: "http://example.test/hang".to_string(),
+                max_tokens: None,
+            },
+            Url::parse("http://example.test/hang").unwrap(),
+            &client,
+            &cancellation,
+        )
+        .unwrap_err();
+
+        release_tx.send(()).unwrap();
+        canceler.join().unwrap();
+        server.join().unwrap();
+        assert_eq!(error.to_string(), "prompt canceled");
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

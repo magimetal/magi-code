@@ -28,7 +28,7 @@ use std::{
     io::{BufReader, Read},
     path::Path,
     sync::{OnceLock, mpsc},
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -42,6 +42,7 @@ const VISION_HTTP_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const VISION_ERROR_BODY_MAX_BYTES: usize = 4 * 1024;
 const VISION_SUCCESS_BODY_MAX_BYTES: usize = 1024 * 1024;
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const VISION_WORKER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
 struct VisionHttpRequest {
@@ -694,6 +695,56 @@ fn vision_http_client() -> anyhow::Result<&'static reqwest::blocking::Client> {
         .map_err(|error| anyhow::anyhow!(error.clone()))
 }
 
+struct VisionWorkerHandle {
+    name: &'static str,
+    done_receiver: mpsc::Receiver<()>,
+    join_handle: JoinHandle<()>,
+}
+
+impl VisionWorkerHandle {
+    fn join_or_warn(self) {
+        match self.done_receiver.recv_timeout(VISION_WORKER_JOIN_TIMEOUT) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if self.join_handle.join().is_err() {
+                    eprintln!("magi-code warning: {} worker panicked", self.name);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                eprintln!(
+                    "magi-code warning: {} worker did not exit within cleanup grace period; detaching worker",
+                    self.name
+                );
+            }
+        }
+    }
+}
+
+fn spawn_vision_worker<T, F>(
+    name: &'static str,
+    operation: F,
+) -> anyhow::Result<(mpsc::Receiver<anyhow::Result<T>>, VisionWorkerHandle)>
+where
+    T: Send + 'static,
+    F: FnOnce() -> anyhow::Result<T> + Send + 'static,
+{
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let (done_sender, done_receiver) = mpsc::sync_channel(1);
+    let join_handle = thread::Builder::new()
+        .name(name.to_string())
+        .spawn(move || {
+            let _ = sender.send(operation());
+            let _ = done_sender.send(());
+        })?;
+    Ok((
+        receiver,
+        VisionWorkerHandle {
+            name,
+            done_receiver,
+            join_handle,
+        },
+    ))
+}
+
 fn run_cancellable<T, F>(
     timeout_label: &'static str,
     idle_timeout: Duration,
@@ -704,13 +755,13 @@ where
     T: Send + 'static,
     F: FnOnce() -> anyhow::Result<T> + Send + 'static,
 {
-    let (sender, receiver) = mpsc::sync_channel(1);
-    thread::Builder::new()
-        .name("view-image-http".to_string())
-        .spawn(move || {
-            let _ = sender.send(operation());
-        })?;
-    recv_cancellable(&receiver, timeout_label, idle_timeout, cancellation)?
+    let (receiver, worker) = spawn_vision_worker("view-image-http", operation)?;
+    let result = recv_cancellable(&receiver, timeout_label, idle_timeout, cancellation);
+    if result.is_err() {
+        drop(receiver);
+    }
+    worker.join_or_warn();
+    result?
 }
 
 fn recv_cancellable<T>(
@@ -747,7 +798,8 @@ where
     R: Read + Send + 'static,
 {
     let (sender, receiver) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(1);
-    thread::Builder::new()
+    let (done_sender, done_receiver) = mpsc::sync_channel(1);
+    let join_handle = thread::Builder::new()
         .name("view-image-body".to_string())
         .spawn(move || {
             let mut buffer = [0_u8; 8192];
@@ -762,26 +814,48 @@ where
                     break;
                 }
             }
+            let _ = done_sender.send(());
         })?;
+    let worker = VisionWorkerHandle {
+        name: "view-image-body",
+        done_receiver,
+        join_handle,
+    };
 
     let mut body = Vec::with_capacity(max_bytes);
     loop {
-        match recv_cancellable(
+        let message = match recv_cancellable(
             &receiver,
             "vision provider response body timeout",
             idle_timeout,
             cancellation,
-        )? {
-            Ok(bytes) if bytes.is_empty() => return Ok(body),
+        ) {
+            Ok(message) => message,
+            Err(error) => {
+                drop(receiver);
+                worker.join_or_warn();
+                return Err(error);
+            }
+        };
+        match message {
+            Ok(bytes) if bytes.is_empty() => {
+                worker.join_or_warn();
+                return Ok(body);
+            }
             Ok(bytes) => {
                 let remaining = max_bytes.saturating_sub(body.len());
                 if bytes.len() > remaining {
                     body.extend_from_slice(&bytes[..remaining]);
+                    drop(receiver);
+                    worker.join_or_warn();
                     return Ok(body);
                 }
                 body.extend_from_slice(&bytes);
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                worker.join_or_warn();
+                return Err(error.into());
+            }
         }
     }
 }
@@ -1190,6 +1264,36 @@ mod tests {
         let (result, truncated) = truncate_utf8_response(&long);
         assert!(truncated);
         assert!(result.len() <= VIEW_IMAGE_RESPONSE_MAX_BYTES);
+    }
+
+    #[test]
+    fn read_bounded_body_cancellable_returns_prompt_canceled_without_waiting_for_blocked_reader() {
+        struct BlockingRead(mpsc::Receiver<()>);
+
+        impl Read for BlockingRead {
+            fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(0)
+            }
+        }
+
+        let (block_sender, block_receiver) = mpsc::channel();
+        let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
+            AgentCancellation::default().child_token();
+        handle.cancel();
+        let start = Instant::now();
+
+        let result = read_bounded_body_cancellable(
+            BlockingRead(block_receiver),
+            1024,
+            Duration::from_secs(30),
+            &cancellation,
+        );
+
+        drop(block_sender);
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().to_string(), "prompt canceled");
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

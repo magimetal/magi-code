@@ -70,6 +70,7 @@ pub(crate) struct StreamParser {
     next_tool_call_sequence: u64,
     content_buffer: String,
     thinking_complete: bool,
+    gemma_inline_tool_calls_enabled: bool,
     gemma_inline_tool_call_counter: u64,
 }
 
@@ -91,7 +92,27 @@ enum ToolCallSource {
     ChatCompletions,
 }
 
+fn gemma_inline_tool_calls_enabled(provider_id: &str, model: &str) -> bool {
+    let provider_id = provider_id.to_ascii_lowercase();
+    let model = model.to_ascii_lowercase();
+    let custom_vllm_profile = provider_id.contains("vllm") || provider_id.contains("foundry");
+    custom_vllm_profile && (model.contains("gemma") || model.contains("diffusiongemma"))
+}
+
 impl StreamParser {
+    pub(crate) fn for_provider_model(provider_id: &str, model: &str) -> Self {
+        Self {
+            gemma_inline_tool_calls_enabled: gemma_inline_tool_calls_enabled(provider_id, model),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_gemma_inline_tool_calls_enabled(mut self) -> Self {
+        self.gemma_inline_tool_calls_enabled = true;
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn push_chunk(&mut self, chunk: &str) -> anyhow::Result<Vec<ProviderEvent>> {
         Ok(self.push_chunk_outcome(chunk)?.events)
@@ -570,7 +591,7 @@ mod tests {
 
     #[test]
     fn stream_parser_accepts_crlf_framed_events() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk("data: {\"delta\":\"hello\"}\r\n\r\ndata: [DONE]\r\n\r\n")
             .unwrap();
@@ -587,7 +608,7 @@ mod tests {
 
     #[test]
     fn stream_parser_accepts_mixed_line_endings() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 "data: {\"delta\":\"one\"}\n\n",
@@ -611,7 +632,7 @@ mod tests {
 
     #[test]
     fn stream_parser_reports_malformed_json() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let error = parser
             .push_chunk("data: {bad}\n\n")
             .unwrap_err()
@@ -621,7 +642,7 @@ mod tests {
 
     #[test]
     fn stream_parser_reports_incomplete_event_buffer() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         parser.push_chunk("data: {\"type\"").unwrap();
         let error = parser.finish().unwrap_err().to_string();
         assert!(error.contains("incomplete event buffer"));
@@ -632,7 +653,7 @@ mod tests {
         assert_eq!(sse_data("data: {json}").as_deref(), Some("{json}"));
         assert_eq!(sse_data("data:  payload  ").as_deref(), Some(" payload  "));
 
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         assert_eq!(
             parser.push_chunk("data: [DONE]\n\n").unwrap(),
             vec![ProviderEvent::Done]
@@ -641,7 +662,7 @@ mod tests {
 
     #[test]
     fn stream_parser_accepts_done_event() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         assert_eq!(
             parser.push_chunk("data: [DONE]\n\n").unwrap(),
             vec![ProviderEvent::Done]
@@ -651,14 +672,14 @@ mod tests {
 
     #[test]
     fn stream_parser_errors_on_empty_eof_without_terminal_completion() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let error = parser.finish().unwrap_err().to_string();
         assert!(error.contains("missing provider stream completion"));
     }
 
     #[test]
     fn stream_parser_errors_on_clean_eof_after_partial_text_without_terminal_completion() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         assert_eq!(
             parser
                 .push_chunk("data: {\"delta\":\"partial\"}\n\n")
@@ -671,7 +692,7 @@ mod tests {
 
     #[test]
     fn stream_parser_emits_done_once_for_response_completed_and_done_sentinel() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 "data: {\"type\":\"response.completed\"}\n\n",
@@ -690,7 +711,7 @@ mod tests {
 
     #[test]
     fn stream_parser_parses_terminal_response_completed_payload_before_done() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 "data: {\"type\":\"response.completed\",",
@@ -728,7 +749,7 @@ mod tests {
 
     #[test]
     fn stream_parser_reports_unsafe_tool_call_progress_without_raw_arguments() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let outcome = parser
             .push_chunk_outcome(
                 r#"data: {"type":"response.function_call_arguments.delta","item_id":"call_1","delta":"{\"token\":\"SECRET"}
@@ -845,7 +866,7 @@ mod tests {
         assert_eq!(parsed.usage.input, 0);
         assert_eq!(parsed.reasoning_tokens, Some(2));
 
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 "data: {\"usage\":{\"output_tokens\":4,",
@@ -874,7 +895,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(parsed.input_tokens, Some(0));
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk("data: {\"usage\":{\"input_tokens\":0,\"output_tokens\":4}}\n\n")
             .unwrap();
@@ -890,7 +911,7 @@ mod tests {
 
     #[test]
     fn reasoning_summary_events_are_distinct_and_deduplicated() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"type":"response.reasoning_summary_text.delta","delta":"thinking"}"#,
@@ -932,7 +953,7 @@ mod tests {
 
     #[test]
     fn reasoning_summary_done_after_delta_completes_without_duplicate_delta() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"type":"response.reasoning_summary_text.delta","delta":"thinking"}"#,
@@ -953,7 +974,7 @@ mod tests {
 
     #[test]
     fn reasoning_summary_delta_without_done_completes_at_stream_done() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"type":"response.reasoning_summary_text.delta","delta":"thinking"}"#,
@@ -974,7 +995,7 @@ mod tests {
 
     #[test]
     fn multiple_reasoning_summary_deltas_build_one_coherent_summary() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"type":"response.reasoning_summary_text.delta","delta":"think"}"#,
@@ -1007,7 +1028,7 @@ mod tests {
 
     #[test]
     fn reasoning_item_without_summary_emits_no_visible_summary() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(
                 r#"data: {"type":"response.output_item.done","item":{"id":"rs_2","type":"reasoning","encrypted_content":"opaque"}}
@@ -1029,7 +1050,7 @@ mod tests {
 
     #[test]
     fn stream_parser_accepts_response_status_completed_as_terminal() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk("data: {\"response\":{\"status\":\"completed\"}}\n\n")
             .unwrap();
@@ -1039,7 +1060,7 @@ mod tests {
 
     #[test]
     fn stream_parser_rejects_item_level_done_as_terminal_completion() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         parser
             .push_chunk("data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"status\":\"completed\"}}\n\n")
             .unwrap();
@@ -1050,7 +1071,7 @@ mod tests {
     #[test]
     fn stream_parser_errors_on_failed_or_incomplete_response_events() {
         for event_type in ["response.failed", "response.incomplete"] {
-            let mut parser = StreamParser::default();
+            let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
             let error = parser
                 .push_chunk(&format!("data: {{\"type\":\"{event_type}\"}}\n\n"))
                 .unwrap_err()
@@ -1058,7 +1079,7 @@ mod tests {
             assert!(error.contains("failed or incomplete response"));
         }
 
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let error = parser
             .push_chunk("data: {\"response\":{\"status\":\"failed\"}}\n\n")
             .unwrap_err()
@@ -1068,7 +1089,7 @@ mod tests {
 
     #[test]
     fn stream_parser_reports_incomplete_tool_call_arguments() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         parser
             .push_chunk("data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"call_1\",\"delta\":\"{bad\"}\n\n")
             .unwrap();
@@ -1078,7 +1099,7 @@ mod tests {
 
     #[test]
     fn stream_parser_marks_chat_tool_argument_delta_unsafe_for_recovery() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let outcome = parser
             .push_chunk_outcome(concat!(
                 r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_hidden","function":{"name":"read","arguments":"{\"path\":"}}]}}]}"#,
@@ -1093,7 +1114,7 @@ mod tests {
 
     #[test]
     fn chat_completion_streamed_tool_calls_preserve_provider_index_order() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"tool_calls":["#,
@@ -1133,7 +1154,7 @@ mod tests {
 
     #[test]
     fn chat_completion_streamed_tool_calls_emit_on_stop_finish_reason() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_stop","function":{"name":"read","arguments":"{\"path\":\"stop.txt\"}"}}]}}]}"#,
@@ -1158,7 +1179,7 @@ mod tests {
 
     #[test]
     fn chat_completion_streamed_tool_calls_emit_on_done_without_finish_reason() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_done","function":{"name":"read","arguments":"{\"path\":\"done.txt\"}"}}]}}]}"#,
@@ -1182,7 +1203,7 @@ mod tests {
 
     #[test]
     fn chat_completion_streamed_tool_calls_error_on_done_with_malformed_arguments() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let error = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_bad","function":{"name":"read","arguments":"{bad"}}]}}]}"#,
@@ -1198,7 +1219,7 @@ mod tests {
     #[test]
     fn chat_completion_streamed_tool_calls_do_not_execute_on_unsafe_finish_reason_then_done() {
         for finish_reason in ["length", "content_filter", "unknown_finish"] {
-            let mut parser = StreamParser::default();
+            let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
             let events = parser
                 .push_chunk(&format!(
                     "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"call_truncated\",\"function\":{{\"name\":\"read\",\"arguments\":\"{{\\\"path\\\":\\\"truncated.txt\\\"}}\"}}}}]}}}}]}}\n\ndata: {{\"choices\":[{{\"finish_reason\":\"{finish_reason}\"}}]}}\n\ndata: [DONE]\n\n"
@@ -1218,7 +1239,7 @@ mod tests {
 
     #[test]
     fn chat_completion_legacy_function_call_stream_parses_tool_call() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"function_call":{"name":"read","arguments":"{\"path\":"}}}]}"#,
@@ -1239,7 +1260,7 @@ mod tests {
 
     #[test]
     fn chat_completion_reasoning_content_emits_reasoning_summary() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"reasoning_content":"think"}}]}"#,
@@ -1272,7 +1293,7 @@ mod tests {
 
     #[test]
     fn chat_completion_tool_call_with_vllm_id_prefix_emits_call() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-b5bc025ebe71fde9","type":"function","function":{"name":"read","arguments":""}}]}}]}"#,
@@ -1300,7 +1321,7 @@ mod tests {
 
     #[test]
     fn chat_completion_inline_think_tags_routed_to_reasoning_summary() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"content":"reason"}}]}"#,
@@ -1343,7 +1364,7 @@ mod tests {
 
     #[test]
     fn chat_completion_content_without_think_tags_passes_through_unchanged() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"content":"hello "}}]}"#,
@@ -1372,8 +1393,43 @@ mod tests {
     }
 
     #[test]
-    fn gemma_inline_tool_call_parsed_from_content_delta() {
+    fn gemma_inline_tool_call_parser_defaults_off() {
         let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:find{query:<|\"|>smoke_test<|\"|>}<tool_call|>"}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        assert!(events.iter().any(|event| match event {
+            ProviderEvent::TextDelta(text) => text.contains("<|tool_call>"),
+            _ => false,
+        }));
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, ProviderEvent::ToolCall(_)))
+        );
+    }
+
+    #[test]
+    fn gemma_inline_tool_call_capability_requires_vllm_gemma_profile() {
+        assert!(gemma_inline_tool_calls_enabled(
+            "foundry-vllm",
+            "nvidia/diffusiongemma-26B-A4B-it-NVFP4"
+        ));
+        assert!(!gemma_inline_tool_calls_enabled("openai", "gpt-4.1"));
+        assert!(!gemma_inline_tool_calls_enabled(
+            "foundry-vllm",
+            "qwen/qwen3"
+        ));
+    }
+
+    #[test]
+    fn gemma_inline_tool_call_parsed_from_content_delta() {
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:find{query:<|\"|>smoke_test<|\"|>}<tool_call|>"}}]}"#,
@@ -1401,7 +1457,7 @@ mod tests {
 
     #[test]
     fn gemma_inline_tool_call_multi_param_parsed() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:bash{command:<|\"|>ls -la<|\"|>,cwd:<|\"|>/tmp<|\"|>}<tool_call|>"}}]}"#,
@@ -1427,7 +1483,7 @@ mod tests {
 
     #[test]
     fn gemma_inline_tool_call_split_across_chunks() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"content":"<|tool_call>"}}]}"#,
@@ -1454,7 +1510,7 @@ mod tests {
 
     #[test]
     fn normal_text_without_gemma_markers_passes_through() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"content":"Here is my answer: 42"}}]}"#,
@@ -1482,7 +1538,7 @@ mod tests {
 
     #[test]
     fn gemma_inline_tool_call_with_double_quoted_array_value_parsed() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:read{paths:[<|\"|>\"smoke_test.log\"<|\"|>]}<tool_call|>"}}]}"#,
@@ -1505,7 +1561,7 @@ mod tests {
 
     #[test]
     fn structured_tool_call_extra_quoted_values_are_unwrapped() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-extra-quotes","type":"function","function":{"name":"write","arguments":"{\"path\":\"\\\"smoke_test.log\\\"\",\"content\":\"\\\"status: active\\\"\"}"}}]}}]}"#,
@@ -1533,7 +1589,7 @@ mod tests {
 
     #[test]
     fn structured_tool_call_ignores_trailing_empty_object_argument_chunk() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-trailing-empty","type":"function","function":{"name":"grep","arguments":"{\"query\": \"\\\"rust reqwest blocking example\\\"\"}"}}]}}]}"#,
@@ -1563,7 +1619,7 @@ mod tests {
 
     #[test]
     fn normal_text_with_quoted_gemma_marker_does_not_execute_tool() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let text =
             r#"The model format is <|tool_call>call:find{query:<|\"|>test<|\"|>}<tool_call|>."#;
         let event = format!(
@@ -1586,7 +1642,7 @@ mod tests {
 
     #[test]
     fn chat_completion_streamed_tool_call_chunks_merge_index_to_call_id() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\""}}]}}]}"#,
@@ -1614,7 +1670,7 @@ mod tests {
 
     #[test]
     fn chat_completion_streamed_tool_calls_tie_break_duplicate_indexes_by_first_seen() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_b","function":{"name":"read","arguments":"{}"}}]}}]}"#,
@@ -1639,7 +1695,7 @@ mod tests {
 
     #[test]
     fn stream_parser_rejects_malformed_non_empty_tool_arguments() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let error = parser
             .push_chunk(concat!(
                 "data: {\"type\":\"response.output_item.done\",",
@@ -1654,7 +1710,7 @@ mod tests {
 
     #[test]
     fn stream_parser_keeps_empty_tool_arguments_as_object() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let events = parser
             .push_chunk(concat!(
                 "data: {\"type\":\"response.output_item.done\",",
@@ -1682,7 +1738,7 @@ mod tests {
 
     #[test]
     fn stream_parser_rejects_oversized_incomplete_event_buffer() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let leak_marker = "plain-buffer-leak-marker";
         let chunk = format!(
             "data: {leak_marker}{}",
@@ -1698,7 +1754,7 @@ mod tests {
 
     #[test]
     fn stream_parser_rejects_oversized_tool_arguments_delta() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let leak_marker = "plain-tool-argument-leak-marker";
         let first_delta = format!(
             "{leak_marker}{}",
@@ -1732,7 +1788,7 @@ mod tests {
 
     #[test]
     fn stream_parser_rejects_oversized_complete_tool_arguments() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let arguments = format!(
             "{{\"payload\":\"{}\"}}",
             "x".repeat(MAX_TOOL_ARGUMENT_BYTES)
@@ -1758,7 +1814,7 @@ mod tests {
 
     #[test]
     fn stream_parser_rejects_conflicting_duplicate_call_ids() {
-        let mut parser = StreamParser::default();
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
         let error = parser
             .push_chunk(concat!(
                 "data: {\"type\":\"response.output_item.done\",",

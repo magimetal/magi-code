@@ -6,8 +6,11 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     io::Read,
-    sync::OnceLock,
-    sync::mpsc,
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -20,6 +23,35 @@ const PROVIDER_ERROR_BODY_REDACTION_SLACK_BYTES: usize = 4 * 1024;
 const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROVIDER_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 const PROVIDER_WORKER_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
+const PROVIDER_HEADER_WAIT_WORKER_LIMIT: usize = 32;
+
+static PROVIDER_HEADER_WAIT_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+struct ProviderHeaderWaitWorkerSlot;
+
+impl Drop for ProviderHeaderWaitWorkerSlot {
+    fn drop(&mut self) {
+        PROVIDER_HEADER_WAIT_WORKERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn reserve_provider_header_wait_worker_slot() -> Option<ProviderHeaderWaitWorkerSlot> {
+    let mut current = PROVIDER_HEADER_WAIT_WORKERS.load(Ordering::SeqCst);
+    loop {
+        if current >= PROVIDER_HEADER_WAIT_WORKER_LIMIT {
+            return None;
+        }
+        match PROVIDER_HEADER_WAIT_WORKERS.compare_exchange(
+            current,
+            current + 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => return Some(ProviderHeaderWaitWorkerSlot),
+            Err(next) => current = next,
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
@@ -171,9 +203,15 @@ where
     F: FnOnce() -> anyhow::Result<T> + Send + 'static,
 {
     let (sender, receiver) = mpsc::sync_channel(1);
+    let worker_slot = reserve_provider_header_wait_worker_slot().ok_or_else(|| {
+        ProviderError::transport(format!(
+            "provider response header wait worker limit reached ({PROVIDER_HEADER_WAIT_WORKER_LIMIT}); retry after stalled provider requests finish"
+        ))
+    })?;
     let worker = thread::Builder::new()
         .name("provider-header-wait".to_string())
         .spawn(move || {
+            let _worker_slot = worker_slot;
             let _ = sender.send(operation());
         })
         .map_err(|error| ProviderError::transport(error.to_string()))?;

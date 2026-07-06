@@ -206,6 +206,7 @@ trait DurableSessionWriter {
     fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()>;
     fn flush_durable(&mut self) -> std::io::Result<()>;
     fn sync_data_durable(&mut self) -> std::io::Result<()>;
+    fn set_len_durable(&mut self, len: u64) -> std::io::Result<()>;
 }
 
 impl DurableSessionWriter for fs::File {
@@ -220,6 +221,10 @@ impl DurableSessionWriter for fs::File {
     fn sync_data_durable(&mut self) -> std::io::Result<()> {
         self.sync_data()
     }
+
+    fn set_len_durable(&mut self, len: u64) -> std::io::Result<()> {
+        self.set_len(len)
+    }
 }
 
 fn serialize_session_event_line(event: &SessionEvent) -> anyhow::Result<Vec<u8>> {
@@ -228,19 +233,34 @@ fn serialize_session_event_line(event: &SessionEvent) -> anyhow::Result<Vec<u8>>
     Ok(line)
 }
 
+fn rollback_session_append(
+    writer: &mut dyn DurableSessionWriter,
+    pre_append_len: u64,
+    path: &Path,
+) {
+    if let Err(error) = writer.set_len_durable(pre_append_len) {
+        report_session_diagnostic("JSONL append rollback", path, error);
+    }
+}
+
 fn append_event_line_durably(
     writer: &mut dyn DurableSessionWriter,
     line: &[u8],
+    pre_append_len: u64,
+    path: &Path,
 ) -> anyhow::Result<()> {
-    writer
-        .write_all_durable(line)
-        .context("failed to write session JSONL event")?;
-    writer
-        .flush_durable()
-        .context("failed to flush session JSONL event")?;
-    writer
-        .sync_data_durable()
-        .context("failed to sync session JSONL event")?;
+    if let Err(error) = writer.write_all_durable(line) {
+        rollback_session_append(writer, pre_append_len, path);
+        return Err(error).context("failed to write session JSONL event");
+    }
+    if let Err(error) = writer.flush_durable() {
+        rollback_session_append(writer, pre_append_len, path);
+        return Err(error).context("failed to flush session JSONL event");
+    }
+    if let Err(error) = writer.sync_data_durable() {
+        rollback_session_append(writer, pre_append_len, path);
+        return Err(error).context("failed to sync session JSONL event");
+    }
     Ok(())
 }
 
@@ -320,9 +340,18 @@ impl Session {
                 .with_context(|| {
                     format!("failed to open session JSONL at {}", self.path.display())
                 })?;
-            append_event_line_durably(&mut file, &line).with_context(|| {
-                format!("failed to append session JSONL at {}", self.path.display())
-            })?;
+            let pre_append_len = file
+                .metadata()
+                .with_context(|| {
+                    format!(
+                        "failed to inspect session JSONL before append at {}",
+                        self.path.display()
+                    )
+                })?
+                .len();
+            append_event_line_durably(&mut file, &line, pre_append_len, &self.path).with_context(
+                || format!("failed to append session JSONL at {}", self.path.display()),
+            )?;
             if is_new_session_file && let Some(parent) = self.path.parent() {
                 sync_session_parent_dir(parent).with_context(|| {
                     format!(
@@ -576,6 +605,49 @@ mod tests {
     }
 
     #[test]
+    fn session_append_failure_rolls_back_partial_jsonl_tail() {
+        struct PartialFailWriter {
+            bytes: Vec<u8>,
+        }
+
+        impl DurableSessionWriter for PartialFailWriter {
+            fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+                self.bytes.extend_from_slice(&bytes[..bytes.len() / 2]);
+                Err(std::io::Error::other("simulated partial write"))
+            }
+
+            fn flush_durable(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+
+            fn sync_data_durable(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+
+            fn set_len_durable(&mut self, len: u64) -> std::io::Result<()> {
+                self.bytes.truncate(usize::try_from(len).unwrap());
+                Ok(())
+            }
+        }
+
+        let original = b"{\"event_type\":\"existing\"}\n".to_vec();
+        let mut writer = PartialFailWriter {
+            bytes: original.clone(),
+        };
+        let error = append_event_line_durably(
+            &mut writer,
+            b"{\"event_type\":\"new\",\"payload\":{}}\n",
+            original.len() as u64,
+            Path::new("session.jsonl"),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("failed to write session JSONL event"));
+        assert_eq!(writer.bytes, original);
+    }
+
+    #[test]
     fn session_append_flushes_and_syncs_event_line() {
         #[derive(Default)]
         struct RecordingWriter {
@@ -599,6 +671,11 @@ mod tests {
                 self.synced = true;
                 Ok(())
             }
+
+            fn set_len_durable(&mut self, len: u64) -> std::io::Result<()> {
+                self.bytes.truncate(usize::try_from(len).unwrap());
+                Ok(())
+            }
         }
 
         let temp = TempDir::new().unwrap();
@@ -611,7 +688,7 @@ mod tests {
         let mut writer = RecordingWriter::default();
 
         let line = serialize_session_event_line(&event).unwrap();
-        append_event_line_durably(&mut writer, &line).unwrap();
+        append_event_line_durably(&mut writer, &line, 0, temp.path()).unwrap();
 
         assert!(writer.flushed);
         assert!(writer.synced);

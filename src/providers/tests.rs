@@ -441,7 +441,7 @@ fn codex_session_expired_401_refreshes_and_retries_once() {
         Some("old-acct".to_string()),
         transport,
     )
-    .with_auth_refresh(move || {
+    .with_auth_refresh(move |_| {
         refreshes_for_callback.fetch_add(1, Ordering::SeqCst);
         Ok(CodexRefreshedAuth {
             access_token: "new-token".to_string(),
@@ -485,7 +485,7 @@ fn codex_session_expired_401_refresh_failure_returns_actionable_login_error() {
         Some("old-acct".to_string()),
         transport,
     )
-    .with_auth_refresh(move || {
+    .with_auth_refresh(move |_| {
         refreshes_for_callback.fetch_add(1, Ordering::SeqCst);
         anyhow::bail!("refresh token rejected")
     });
@@ -506,6 +506,45 @@ fn codex_session_expired_401_refresh_failure_returns_actionable_login_error() {
 }
 
 #[test]
+fn codex_session_expired_401_refresh_callback_preserves_cancellation_error() {
+    let transport = ScriptedTransport::new(vec![
+        ScriptStep::Error(codex_session_expired_401_error()),
+        ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+    ]);
+    let attempts = transport.attempts_handle();
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let refreshes_for_callback = Arc::clone(&refreshes);
+    let (cancellation, handle) = AgentCancellation::default().child_token();
+    let provider = OpenAiCodexProvider::new(
+        "codex-test",
+        "old-token",
+        Some("old-acct".to_string()),
+        transport,
+    )
+    .with_auth_refresh(move |cancellation| {
+        refreshes_for_callback.fetch_add(1, Ordering::SeqCst);
+        handle.cancel();
+        cancellation.check()?;
+        Ok(CodexRefreshedAuth {
+            access_token: "new-token".to_string(),
+            account_id: Some("new-acct".to_string()),
+        })
+    });
+
+    let error = provider
+        .stream_cancellable(
+            ProviderRequest::new("codex-test", vec![]),
+            &cancellation,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+
+    assert!(is_run_canceled(&error));
+    assert_eq!(*attempts.lock().unwrap(), 1);
+    assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn codex_session_expired_401_after_semantic_progress_does_not_refresh_or_retry() {
     let transport = ScriptedTransport::new(vec![
         ScriptStep::ChunksThenError(
@@ -523,7 +562,7 @@ fn codex_session_expired_401_after_semantic_progress_does_not_refresh_or_retry()
         Some("old-acct".to_string()),
         transport,
     )
-    .with_auth_refresh(move || {
+    .with_auth_refresh(move |_| {
         refreshes_for_callback.fetch_add(1, Ordering::SeqCst);
         Ok(CodexRefreshedAuth {
             access_token: "new-token".to_string(),
