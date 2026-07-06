@@ -75,11 +75,11 @@ impl ToolRuntime {
         arguments: Value,
         context: ToolDispatchContext,
     ) -> ToolDispatchOutcome {
-        let original_arguments = arguments.clone();
+        let explicit_path = explicit_path_for_dispatch(name, &arguments);
         match self.dispatch_inner(name, arguments, context) {
             Ok(result) => {
                 let touched_paths =
-                    self.touched_paths_for_dispatch(name, &original_arguments, &result);
+                    self.touched_paths_for_dispatch(name, explicit_path.as_deref(), &result);
                 ToolDispatchOutcome {
                     result,
                     touched_paths,
@@ -178,7 +178,7 @@ impl ToolRuntime {
     fn touched_paths_for_dispatch(
         &self,
         name: &str,
-        arguments: &Value,
+        explicit_path: Option<&str>,
         result: &ToolResult,
     ) -> Vec<TouchedPath> {
         let Some(tool) = ToolCapability::from_dispatch_name(name) else {
@@ -209,25 +209,25 @@ impl ToolRuntime {
                 .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Write, true))
                 .into_iter()
                 .collect(),
-            ToolCapability::Grep if result.success => explicit_argument_path(arguments)
+            ToolCapability::Grep if result.success => explicit_path
                 .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Grep, false))
                 .into_iter()
                 .collect(),
-            ToolCapability::Find if result.success => explicit_argument_path(arguments)
+            ToolCapability::Find if result.success => explicit_path
                 .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Find, false))
                 .into_iter()
                 .collect(),
-            ToolCapability::ListFiles if result.success => explicit_argument_path(arguments)
+            ToolCapability::ListFiles if result.success => explicit_path
                 .and_then(|path| {
                     self.touched_existing_path(path, TouchedPathKind::ListFiles, false)
                 })
                 .into_iter()
                 .collect(),
-            ToolCapability::RepoMap if result.success => explicit_argument_path(arguments)
+            ToolCapability::RepoMap if result.success => explicit_path
                 .and_then(|path| self.touched_existing_path(path, TouchedPathKind::RepoMap, false))
                 .into_iter()
                 .collect(),
-            ToolCapability::AstGrep if result.success => explicit_argument_path(arguments)
+            ToolCapability::AstGrep if result.success => explicit_path
                 .and_then(|path| self.touched_existing_path(path, TouchedPathKind::AstGrep, false))
                 .into_iter()
                 .collect(),
@@ -309,6 +309,18 @@ impl ToolRuntime {
                 display: ToolResultDisplay::default(),
             },
         })
+    }
+}
+
+fn explicit_path_for_dispatch(name: &str, arguments: &Value) -> Option<String> {
+    let tool = ToolCapability::from_dispatch_name(name)?;
+    match tool {
+        ToolCapability::Grep
+        | ToolCapability::Find
+        | ToolCapability::ListFiles
+        | ToolCapability::RepoMap
+        | ToolCapability::AstGrep => explicit_argument_path(arguments).map(str::to_owned),
+        _ => None,
     }
 }
 

@@ -217,8 +217,8 @@ fn anthropic_messages_body_with_system_prefix_inner(
     if !system.is_empty() {
         body["system"] = json!(system);
     }
-    if request.has_tool_definitions() {
-        body["tools"] = anthropic_tools_json(request.tool_definitions_json());
+    if let Some(tool_definitions) = request.tool_definitions_json_if_enabled() {
+        body["tools"] = anthropic_tools_json(tool_definitions);
     }
     body
 }

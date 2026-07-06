@@ -24,8 +24,8 @@ pub(crate) fn openai_compatible_chat_completions_body(
     if request.stream {
         body["stream_options"] = json!({"include_usage": true});
     }
-    if request.has_tool_definitions() {
-        body["tools"] = chat_completion_tools_for_request(request);
+    if let Some(tool_definitions) = request.tool_definitions_json_if_enabled() {
+        body["tools"] = chat_completion_tools_from_definitions(tool_definitions);
         body["tool_choice"] = json!("auto");
     }
     if request.send_default_reasoning_summary()
@@ -53,8 +53,8 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
     if let Some(prompt_cache_key) = request.prompt_cache_key() {
         body["prompt_cache_key"] = json!(prompt_cache_key);
     }
-    if request.has_tool_definitions() {
-        body["tools"] = request.tool_definitions_json();
+    if let Some(tool_definitions) = request.tool_definitions_json_if_enabled() {
+        body["tools"] = tool_definitions;
         body["tool_choice"] = json!("auto");
     }
     if request.send_default_reasoning_summary() {
@@ -192,10 +192,6 @@ pub(crate) fn build_chat_completion_tools_json(include_subagents: bool) -> Value
     ))
 }
 
-fn chat_completion_tools_for_request(request: &ProviderRequest) -> Value {
-    chat_completion_tools_from_definitions(request.tool_definitions_json())
-}
-
 fn chat_completion_tools_from_definitions(tool_definitions: Value) -> Value {
     let tools = tool_definitions
         .as_array()
@@ -289,8 +285,8 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
     if let Some(prompt_cache_key) = request.prompt_cache_key() {
         body["prompt_cache_key"] = json!(prompt_cache_key);
     }
-    if request.has_tool_definitions() {
-        body["tools"] = request.tool_definitions_json();
+    if let Some(tool_definitions) = request.tool_definitions_json_if_enabled() {
+        body["tools"] = tool_definitions;
         body["tool_choice"] = json!("auto");
         body["parallel_tool_calls"] = json!(true);
     }

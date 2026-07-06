@@ -381,12 +381,15 @@ impl ProviderRequest {
         self
     }
 
-    pub(crate) fn has_tool_definitions(&self) -> bool {
-        self.tools_enabled()
-            && self
-                .tool_definitions_json()
-                .as_array()
-                .is_some_and(|definitions| !definitions.is_empty())
+    pub(crate) fn tool_definitions_json_if_enabled(&self) -> Option<Value> {
+        if !self.tools_enabled() {
+            return None;
+        }
+        let definitions = self.tool_definitions_json();
+        definitions
+            .as_array()
+            .is_some_and(|definitions| !definitions.is_empty())
+            .then_some(definitions)
     }
 
     pub(crate) fn tool_definitions_json(&self) -> Value {

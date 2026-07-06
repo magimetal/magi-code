@@ -222,14 +222,18 @@ impl DurableSessionWriter for fs::File {
     }
 }
 
-fn append_event_line_durably(
-    writer: &mut dyn DurableSessionWriter,
-    event: &SessionEvent,
-) -> anyhow::Result<()> {
+fn serialize_session_event_line(event: &SessionEvent) -> anyhow::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(event).context("failed to serialize session event")?;
     line.push(b'\n');
+    Ok(line)
+}
+
+fn append_event_line_durably(
+    writer: &mut dyn DurableSessionWriter,
+    line: &[u8],
+) -> anyhow::Result<()> {
     writer
-        .write_all_durable(&line)
+        .write_all_durable(line)
         .context("failed to write session JSONL event")?;
     writer
         .flush_durable()
@@ -299,36 +303,43 @@ impl Session {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
+        event.payload = redact_json_value(event.payload);
+        let line = serialize_session_event_line(&event)?;
         let append_lock = session_append_lock(&self.path)?;
         let _append_guard = append_lock
             .lock()
             .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
-        let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
-        let previous_metadata = read_session_metadata_for_append(self).ok().flatten();
-        let is_new_session_file = !self.path.exists();
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .with_context(|| format!("failed to open session JSONL at {}", self.path.display()))?;
-        event.payload = redact_json_value(event.payload);
-        append_event_line_durably(&mut file, &event).with_context(|| {
-            format!("failed to append session JSONL at {}", self.path.display())
-        })?;
-        if is_new_session_file && let Some(parent) = self.path.parent() {
-            sync_session_parent_dir(parent).with_context(|| {
-                format!(
-                    "failed to sync session JSONL parent directory at {}",
-                    parent.display()
-                )
+        {
+            let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
+            let previous_metadata = read_session_metadata_for_append(self).ok().flatten();
+            let is_new_session_file = !self.path.exists();
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+                .with_context(|| {
+                    format!("failed to open session JSONL at {}", self.path.display())
+                })?;
+            append_event_line_durably(&mut file, &line).with_context(|| {
+                format!("failed to append session JSONL at {}", self.path.display())
             })?;
-        }
-        if let Err(error) = update_session_metadata_after_append(self, previous_metadata, &event) {
-            report_session_diagnostic(
-                "metadata sidecar update",
-                &metadata_path_for_session(self),
-                &error,
-            );
+            if is_new_session_file && let Some(parent) = self.path.parent() {
+                sync_session_parent_dir(parent).with_context(|| {
+                    format!(
+                        "failed to sync session JSONL parent directory at {}",
+                        parent.display()
+                    )
+                })?;
+            }
+            if let Err(error) =
+                update_session_metadata_after_append(self, previous_metadata, &event)
+            {
+                report_session_diagnostic(
+                    "metadata sidecar update",
+                    &metadata_path_for_session(self),
+                    &error,
+                );
+            }
         }
         Ok(())
     }
@@ -599,7 +610,8 @@ mod tests {
         );
         let mut writer = RecordingWriter::default();
 
-        append_event_line_durably(&mut writer, &event).unwrap();
+        let line = serialize_session_event_line(&event).unwrap();
+        append_event_line_durably(&mut writer, &line).unwrap();
 
         assert!(writer.flushed);
         assert!(writer.synced);

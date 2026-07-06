@@ -11,6 +11,7 @@ pub(super) struct AgentTurnState {
     current_assistant_replay_pending: String,
     seen_tool_calls: HashSet<ToolCallFingerprint>,
     seen_tool_call_ids: HashMap<String, ToolCallFingerprint>,
+    function_call_item_ids: HashSet<String>,
     pending_segment_separator: bool,
     iteration: usize,
 }
@@ -39,8 +40,7 @@ impl AgentTurnState {
 
     pub(super) fn push_response_item(&mut self, item: serde_json::Value) {
         self.flush_pending_assistant_replay();
-        self.current_turn_items
-            .push(ProviderConversationItem::ResponseItem(item));
+        self.push_conversation_item(ProviderConversationItem::ResponseItem(item));
     }
 
     pub(super) fn prepare_tool_turn(&mut self) {
@@ -69,24 +69,21 @@ impl AgentTurnState {
 
     pub(super) fn append_function_call_if_missing(&mut self, call: &ToolCall) {
         if !self.has_function_call_item(&call.id) {
-            self.current_turn_items
-                .push(ProviderConversationItem::ResponseItem(function_call_item(
-                    call,
-                )));
+            self.push_conversation_item(ProviderConversationItem::ResponseItem(
+                function_call_item(call),
+            ));
         }
     }
 
     pub(super) fn append_tool_result(&mut self, provider_result: ProviderToolResult) {
-        self.current_turn_items
-            .push(ProviderConversationItem::ToolResult(provider_result));
+        self.push_conversation_item(ProviderConversationItem::ToolResult(provider_result));
     }
 
     pub(super) fn append_auto_continue(&mut self) {
         self.flush_pending_assistant_replay();
-        self.current_turn_items
-            .push(ProviderConversationItem::Message(ChatMessage::user(
-                "Continue",
-            )));
+        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::user(
+            "Continue",
+        )));
     }
 
     pub(super) fn append_provider_context_items(
@@ -94,7 +91,11 @@ impl AgentTurnState {
         items: impl IntoIterator<Item = ProviderConversationItem>,
     ) {
         self.flush_pending_assistant_replay();
-        self.current_turn_items.extend(items);
+        let items = items.into_iter();
+        self.current_turn_items.reserve(items.size_hint().0);
+        for item in items {
+            self.push_conversation_item(item);
+        }
     }
 
     pub(super) fn finish_text_action_for_continuation(&mut self) {
@@ -118,20 +119,30 @@ impl AgentTurnState {
             return;
         }
         let text = std::mem::take(&mut self.current_assistant_replay_pending);
-        self.current_turn_items
-            .push(ProviderConversationItem::Message(ChatMessage::assistant(
-                text,
-            )));
+        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::assistant(
+            text,
+        )));
+    }
+
+    fn push_conversation_item(&mut self, item: ProviderConversationItem) {
+        self.track_function_call_item(&item);
+        self.current_turn_items.push(item);
+    }
+
+    fn track_function_call_item(&mut self, item: &ProviderConversationItem) {
+        let ProviderConversationItem::ResponseItem(value) = item else {
+            return;
+        };
+        if value.get("type").and_then(serde_json::Value::as_str) != Some("function_call") {
+            return;
+        }
+        if let Some(call_id) = value.get("call_id").and_then(serde_json::Value::as_str) {
+            self.function_call_item_ids.insert(call_id.to_string());
+        }
     }
 
     fn has_function_call_item(&self, call_id: &str) -> bool {
-        self.current_turn_items.iter().any(|item| match item {
-            ProviderConversationItem::ResponseItem(value) => {
-                value.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
-                    && value.get("call_id").and_then(serde_json::Value::as_str) == Some(call_id)
-            }
-            _ => false,
-        })
+        self.function_call_item_ids.contains(call_id)
     }
 }
 

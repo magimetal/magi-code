@@ -251,6 +251,8 @@ fn visual_line_with_active_selection(
     let last_row = (selection_end.row as isize).min(line_end_row - 1);
     let mut selected_copy_start = usize::MAX;
     let mut selected_copy_end = 0usize;
+    let column_offset = usize::from(visual_line.visual_copy_column_offset);
+    let copy_text_len = visual_line.copy_text.len();
     for row in first_row..=last_row {
         let row_usize = row as usize;
         let start_col = if row_usize == selection_start.row {
@@ -267,11 +269,24 @@ fn visual_line_with_active_selection(
             continue;
         }
         let row_in_line = (row - line_start_row) as usize;
-        let Some(start) = copy_byte_for_visual_cell(visual_line, row_in_line, start_col, width)
-        else {
+        let Some(start) = copy_byte_for_visual_cell(
+            &visual_line.copy_text,
+            column_offset,
+            copy_text_len,
+            row_in_line,
+            start_col,
+            width,
+        ) else {
             continue;
         };
-        let Some(end) = copy_byte_for_visual_cell(visual_line, row_in_line, end_col, width) else {
+        let Some(end) = copy_byte_for_visual_cell(
+            &visual_line.copy_text,
+            column_offset,
+            copy_text_len,
+            row_in_line,
+            end_col,
+            width,
+        ) else {
             continue;
         };
         if start < end {
@@ -288,29 +303,21 @@ fn visual_line_with_active_selection(
 }
 
 fn copy_byte_for_visual_cell(
-    visual_line: &crate::tui::transcript_cards::TranscriptVisualLine,
+    copy_text: &str,
+    column_offset: usize,
+    copy_text_len: usize,
     row: usize,
     column: usize,
     width: u16,
 ) -> Option<usize> {
-    let column_offset = usize::from(visual_line.visual_copy_column_offset);
-    let aligned_copy_text = if column_offset == 0 {
-        visual_line.copy_text.clone()
-    } else {
-        format!("{}{}", " ".repeat(column_offset), visual_line.copy_text)
-    };
-    let position = crate::tui::transcript::text_position_for_visual_cell(
-        &aligned_copy_text,
+    let position = crate::tui::transcript::text_position_for_visual_cell_with_leading_columns(
+        copy_text,
+        column_offset,
         row,
         column,
         width.max(1),
     )?;
-    Some(
-        position
-            .byte
-            .saturating_sub(column_offset)
-            .min(visual_line.copy_text.len()),
-    )
+    Some(position.byte.min(copy_text_len))
 }
 
 fn visual_line_with_selection(
