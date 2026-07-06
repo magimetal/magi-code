@@ -44,6 +44,24 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.50.1`
+
+`v0.50.1` is a patch release adding the `openai_codex_text_verbosity` setting for OpenAI Codex response verbosity control and fixing the Anthropic `max_tokens=4096` hard-coded cap that truncated long responses.
+
+Before tagging `v0.50.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.50.1"` and README badges or version references match.
+2. Confirm the `v0.50.1` changelog calls out:
+   - Added `openai_codex_text_verbosity` setting for OpenAI Codex responses, allowing `low`, `medium`, or `high` while preserving the existing `low` default.
+   - Fixed Anthropic `max_tokens=4096` hard-coded cap: Anthropic and Claude Code providers now use the cached model catalog `max_output_tokens` limit, falling back to 4096 only when catalog data is unavailable.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.50.1`.
+5. Commit with subject `release: v0.50.1`.
+6. Create and push the immutable annotated tag `v0.50.1`.
+7. Publish a GitHub Release for `v0.50.1` using the changelog notes.
+
+Do not tag `v0.50.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.50.0`
 
 `v0.50.0` is a minor release adding automated duplicate code detection tooling, consolidating duplicated runtime/test code across providers, tools, TUI, and eval harness, and shipping reliability fixes across cancellation, redaction, caching, resource management, and persistence.
