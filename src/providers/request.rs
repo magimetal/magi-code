@@ -1,5 +1,5 @@
 use crate::{
-    config::{ConfigError, EffectiveConfig},
+    config::{ConfigError, EffectiveConfig, TextVerbosity},
     providers::{
         ANTHROPIC_PROVIDER, CLAUDE_CODE_PROVIDER, DEFAULT_ANTHROPIC_MODEL,
         DEFAULT_CLAUDE_CODE_MODEL, DEFAULT_CODEX_MODEL, OPENAI_CODEX_PROVIDER,
@@ -163,6 +163,7 @@ pub struct ProviderRequest {
     pub stream: bool,
     pub tool_mode: ProviderToolMode,
     pub thinking_level: ThinkingLevel,
+    text_verbosity: TextVerbosity,
     send_default_reasoning_summary: bool,
     semantic_progress_timeout: Option<Duration>,
     prompt_cache_key: Option<String>,
@@ -234,6 +235,7 @@ impl ProviderRequest {
             self.tool_mode,
         )
         .with_thinking_level(self.thinking_level)
+        .with_text_verbosity(self.text_verbosity)
         .with_default_reasoning_summary(self.send_default_reasoning_summary)
         .with_subagents_tool_enabled(self.subagents_tool_enabled)
         .with_disabled_tool_names(self.disabled_tool_names.to_vec())
@@ -333,6 +335,15 @@ impl ProviderRequest {
     pub fn with_thinking_level(mut self, thinking_level: ThinkingLevel) -> Self {
         self.thinking_level = thinking_level;
         self
+    }
+
+    pub fn with_text_verbosity(mut self, text_verbosity: TextVerbosity) -> Self {
+        self.text_verbosity = text_verbosity;
+        self
+    }
+
+    pub fn text_verbosity(&self) -> TextVerbosity {
+        self.text_verbosity
     }
 
     pub(crate) fn with_default_reasoning_summary(mut self, supported: bool) -> Self {
@@ -447,6 +458,7 @@ impl ProviderRequest {
             stream: true,
             tool_mode,
             thinking_level: ThinkingLevel::Default,
+            text_verbosity: TextVerbosity::Low,
             send_default_reasoning_summary: false,
             semantic_progress_timeout: None,
             prompt_cache_key: None,
@@ -666,6 +678,17 @@ mod tests {
             request.semantic_progress_timeout(),
             Some(Duration::from_secs(7))
         );
+    }
+
+    #[test]
+    fn provider_request_text_verbosity_defaults_and_owned_clone_preserves_value() {
+        let default = ProviderRequest::new("model", vec![ChatMessage::user("hello")]);
+        assert_eq!(default.text_verbosity(), crate::config::TextVerbosity::Low);
+
+        let high = default
+            .with_text_verbosity(crate::config::TextVerbosity::High)
+            .to_owned_request();
+        assert_eq!(high.text_verbosity(), crate::config::TextVerbosity::High);
     }
 
     #[test]

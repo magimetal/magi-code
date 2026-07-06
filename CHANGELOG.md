@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `openai_codex_text_verbosity` setting for OpenAI Codex responses, allowing `low`, `medium`, or `high` while preserving the existing `low` default.
+
 ## [0.50.0] - 2026-07-06
 
 ### Added

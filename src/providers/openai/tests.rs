@@ -10,6 +10,7 @@ use super::headers::{
 };
 use super::*;
 use crate::agent::cancellation::{AgentCancellationHandle, is_run_canceled};
+use crate::config::TextVerbosity;
 use crate::providers::openai_stream::{
     PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, sleep_cancellable, stream_with_transport,
 };
@@ -946,6 +947,32 @@ fn default_requests_include_tool_fields_in_provider_bodies() {
     assert!(codex_body.get("tools").is_some());
     assert_eq!(codex_body["tool_choice"], "auto");
     assert_eq!(codex_body["parallel_tool_calls"], true);
+}
+
+#[test]
+fn openai_codex_text_verbosity_defaults_to_low_in_body() {
+    let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("hello")]);
+    let body = codex_responses_body("gpt-5", &request);
+
+    assert_eq!(body["text"]["verbosity"], "low");
+}
+
+#[test]
+fn openai_codex_text_verbosity_uses_configured_medium_in_body() {
+    let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("hello")])
+        .with_text_verbosity(TextVerbosity::Medium);
+    let body = codex_responses_body("gpt-5", &request);
+
+    assert_eq!(body["text"]["verbosity"], "medium");
+}
+
+#[test]
+fn openai_codex_text_verbosity_uses_configured_high_in_body() {
+    let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("hello")])
+        .with_text_verbosity(TextVerbosity::High);
+    let body = codex_responses_body("gpt-5", &request);
+
+    assert_eq!(body["text"]["verbosity"], "high");
 }
 
 #[test]

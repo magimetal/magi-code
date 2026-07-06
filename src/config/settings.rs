@@ -50,6 +50,37 @@ pub enum SettingsListKind {
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TextVerbosity {
+    #[default]
+    Low,
+    Medium,
+    High,
+}
+
+impl TextVerbosity {
+    pub fn as_api_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct OpenAiCodexSettings {
+    #[serde(default)]
+    pub text_verbosity: TextVerbosity,
+}
+
+impl OpenAiCodexSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub enum AnthropicCacheTtl {
     #[default]
     #[serde(rename = "5m")]
@@ -62,6 +93,8 @@ pub enum AnthropicCacheTtl {
 pub struct Settings {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
     pub selected_model: SelectedModelSettings,
+    #[serde(default, skip_serializing_if = "OpenAiCodexSettings::is_default")]
+    pub openai_codex: OpenAiCodexSettings,
     pub no_color: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anthropic_cache_ttl: Option<AnthropicCacheTtl>,
@@ -105,6 +138,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             selected_model: SelectedModelSettings::default(),
+            openai_codex: OpenAiCodexSettings::default(),
             no_color: None,
             anthropic_cache_ttl: None,
             file_autocomplete_respects_gitignore: true,
@@ -785,6 +819,8 @@ struct SettingsWire {
     #[serde(default)]
     selected_model: SelectedModelSettings,
     #[serde(default)]
+    openai_codex: OpenAiCodexSettings,
+    #[serde(default)]
     provider: Option<String>,
     #[serde(default)]
     model: Option<String>,
@@ -859,6 +895,7 @@ impl<'de> Deserialize<'de> for Settings {
 
         let settings = Self {
             selected_model: wire.selected_model,
+            openai_codex: wire.openai_codex,
             no_color: wire.no_color,
             anthropic_cache_ttl: wire.anthropic_cache_ttl,
             file_autocomplete_respects_gitignore: wire.file_autocomplete_respects_gitignore,
@@ -1479,6 +1516,7 @@ fn update_raw_from_settings(
     settings: &Settings,
     scope: SettingsScope,
 ) -> anyhow::Result<()> {
+    let openai_codex = serde_json::to_value(&settings.openai_codex)?;
     let selected_model = serde_json::to_value(&settings.selected_model)?;
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let mcp_servers = serde_json::to_value(&settings.mcp_servers)?;
@@ -1513,6 +1551,11 @@ fn update_raw_from_settings(
         object.remove("selected_model");
     } else {
         object.insert("selected_model".to_string(), selected_model);
+    }
+    if settings.openai_codex.is_default() {
+        object.remove("openai_codex");
+    } else {
+        object.insert("openai_codex".to_string(), openai_codex);
     }
     if let Some(no_color) = settings.no_color {
         object.insert("no_color".to_string(), serde_json::to_value(no_color)?);
@@ -1901,6 +1944,7 @@ mod tests {
             "subagents",
             "models",
             "instructions",
+            "openai_codex",
             "anthropic_cache_ttl",
         ] {
             assert!(schema_text.contains(key), "schema missing {key}");
@@ -1910,6 +1954,37 @@ mod tests {
             SETTINGS_SCHEMA_RELATIVE_REF
         );
         assert_eq!(read_settings(&paths).unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.openai_codex.text_verbosity, TextVerbosity::Low);
+        assert!(
+            serde_json::to_value(&absent)
+                .unwrap()
+                .get("openai_codex")
+                .is_none()
+        );
+
+        let medium: Settings =
+            serde_json::from_str(r#"{"openai_codex":{"text_verbosity":"medium"}}"#).unwrap();
+        assert_eq!(medium.openai_codex.text_verbosity, TextVerbosity::Medium);
+        assert_eq!(
+            serde_json::to_value(&medium).unwrap()["openai_codex"]["text_verbosity"],
+            "medium"
+        );
+
+        let error =
+            serde_json::from_str::<Settings>(r#"{"openai_codex":{"text_verbosity":"verbose"}}"#)
+                .unwrap_err()
+                .to_string();
+        assert!(error.contains("expected one of"), "{error}");
+
+        let schema = serde_json::to_string(&schemars::schema_for!(Settings)).unwrap();
+        for value in ["openai_codex", "text_verbosity", "low", "medium", "high"] {
+            assert!(schema.contains(value), "schema missing {value}: {schema}");
+        }
     }
 
     #[test]
