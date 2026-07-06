@@ -197,9 +197,15 @@ fn provider_from_selection_with_anthropic_cache_ttl(
         ),
         (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::ApiKey { key }) => {
             let cache_ttl = anthropic_cache_ttl.unwrap_or_default();
+            let max_output_tokens = crate::model_catalog::cached_model_max_output_tokens(
+                &config.paths,
+                &selection.provider,
+                &selection.model,
+            );
             Ok(Arc::new(
                 AnthropicProvider::new(selection.model.clone(), key, ReqwestHttpTransport)
-                    .with_cache_ttl(cache_ttl),
+                    .with_cache_ttl(cache_ttl)
+                    .with_max_output_tokens(max_output_tokens),
             ))
         }
         (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::OAuth { .. }) => {
@@ -208,22 +214,38 @@ fn provider_from_selection_with_anthropic_cache_ttl(
         (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'anthropic' requires Anthropic API-key auth; refusing no-auth configuration"
         ),
-        (CLAUDE_CODE_PROVIDER, ProviderCredential::OAuth { .. }) => Ok(Arc::new(
-            ClaudeCodeProvider::new(
-                selection.model.clone(),
-                ClaudeCodeAuth::resolve_oauth()?,
-                ReqwestHttpTransport,
-            )
-            .with_cache_ttl(anthropic_cache_ttl),
-        )),
-        (CLAUDE_CODE_PROVIDER, ProviderCredential::ApiKey { key }) => Ok(Arc::new(
-            ClaudeCodeProvider::new(
-                selection.model.clone(),
-                ClaudeCodeAuth::ApiKey { key },
-                ReqwestHttpTransport,
-            )
-            .with_cache_ttl(anthropic_cache_ttl),
-        )),
+        (CLAUDE_CODE_PROVIDER, ProviderCredential::OAuth { .. }) => {
+            let max_output_tokens = crate::model_catalog::cached_model_max_output_tokens(
+                &config.paths,
+                &selection.provider,
+                &selection.model,
+            );
+            Ok(Arc::new(
+                ClaudeCodeProvider::new(
+                    selection.model.clone(),
+                    ClaudeCodeAuth::resolve_oauth()?,
+                    ReqwestHttpTransport,
+                )
+                .with_cache_ttl(anthropic_cache_ttl)
+                .with_max_output_tokens(max_output_tokens),
+            ))
+        }
+        (CLAUDE_CODE_PROVIDER, ProviderCredential::ApiKey { key }) => {
+            let max_output_tokens = crate::model_catalog::cached_model_max_output_tokens(
+                &config.paths,
+                &selection.provider,
+                &selection.model,
+            );
+            Ok(Arc::new(
+                ClaudeCodeProvider::new(
+                    selection.model.clone(),
+                    ClaudeCodeAuth::ApiKey { key },
+                    ReqwestHttpTransport,
+                )
+                .with_cache_ttl(anthropic_cache_ttl)
+                .with_max_output_tokens(max_output_tokens),
+            ))
+        }
         (CLAUDE_CODE_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'claude-code' requires Claude Code OAuth credentials from Keychain/~/.claude or explicit provider-keyed API-key auth; API-key fallback bills Anthropic API credits"
         ),

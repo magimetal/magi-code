@@ -9,6 +9,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added `openai_codex_text_verbosity` setting for OpenAI Codex responses, allowing `low`, `medium`, or `high` while preserving the existing `low` default.
+### Fixed
+
+- Fixed Anthropic `max_tokens=4096` hard-coded cap that truncated long responses: Anthropic and Claude Code providers now use the cached model catalog `max_output_tokens` limit instead of the arbitrary 4096 constant, falling back to 4096 only when catalog data is unavailable.
 
 ## [0.50.0] - 2026-07-06
 

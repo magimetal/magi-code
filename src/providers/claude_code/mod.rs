@@ -28,6 +28,7 @@ pub struct ClaudeCodeProvider<T> {
     model: String,
     auth: Mutex<ClaudeCodeAuth>,
     cache_ttl: Option<AnthropicCacheTtl>,
+    max_output_tokens: Option<u64>,
     transport: T,
 }
 
@@ -39,6 +40,7 @@ impl<T: fmt::Debug> fmt::Debug for ClaudeCodeProvider<T> {
             .field("auth", &"<redacted>")
             .field("transport", &self.transport)
             .field("cache_ttl", &self.cache_ttl)
+            .field("max_output_tokens", &self.max_output_tokens)
             .finish()
     }
 }
@@ -49,12 +51,18 @@ impl<T> ClaudeCodeProvider<T> {
             model: model.into(),
             auth: Mutex::new(auth),
             cache_ttl: None,
+            max_output_tokens: None,
             transport,
         }
     }
 
     pub(crate) fn with_cache_ttl(mut self, cache_ttl: Option<AnthropicCacheTtl>) -> Self {
         self.cache_ttl = cache_ttl;
+        self
+    }
+
+    pub(crate) fn with_max_output_tokens(mut self, max: Option<u64>) -> Self {
+        self.max_output_tokens = max;
         self
     }
 
@@ -69,7 +77,13 @@ impl<T> ClaudeCodeProvider<T> {
             method: "POST".to_string(),
             url: body::messages_url(),
             headers: headers::claude_code_headers(access_mode, self.cache_ttl),
-            body: body::claude_code_messages_body(&self.model, request, is_oauth, self.cache_ttl),
+            body: body::claude_code_messages_body(
+                &self.model,
+                request,
+                is_oauth,
+                self.cache_ttl,
+                self.max_output_tokens,
+            ),
         })
     }
 }

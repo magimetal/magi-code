@@ -19,6 +19,7 @@ pub(crate) fn claude_code_messages_body(
     request: &ProviderRequest,
     is_oauth: bool,
     cache_ttl: Option<AnthropicCacheTtl>,
+    max_output_tokens: Option<u64>,
 ) -> Value {
     let resolved_model = resolve_claude_code_model_alias(model);
     let oauth_system_prefix;
@@ -35,11 +36,13 @@ pub(crate) fn claude_code_messages_body(
             request,
             Some(system_prefix),
             cache_ttl,
+            max_output_tokens,
         ),
         None => anthropic_messages_body_with_system_prefix_without_cache_control(
             &resolved_model,
             request,
             Some(system_prefix),
+            max_output_tokens,
         ),
     }
 }
