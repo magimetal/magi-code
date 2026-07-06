@@ -66,10 +66,7 @@ fn session_replay_read_diagnostics_emit_local_warning_without_provider_leak() {
         ),
     )
     .unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("done".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("done")]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
 
@@ -503,7 +500,7 @@ fn provider_error_after_text_records_failed_terminal_status_for_replay() {
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let provider = FailingProvider {
-        events: vec![ProviderEvent::TextDelta("partial before error".to_string())],
+        events: vec![text("partial before error")],
     };
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
@@ -546,10 +543,7 @@ fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), vec![done()]]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let hooks = HookRuntime::new(
         temp.path(),
@@ -641,13 +635,7 @@ fn after_hook_provider_context_reaches_next_request_and_session_replay() {
     .unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), text_done("done")]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let hooks = HookRuntime::new(
         temp.path(),
@@ -728,9 +716,9 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
     let provider = ScriptedProvider::new(vec![
         vec![
             write_call("call_write", "blocked.txt", "should-not-write"),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let hooks = HookRuntime::new(
@@ -862,8 +850,8 @@ fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
             "summary":[{"type":"summary_text","text":"provider summary"}],
             "encrypted_content":"opaque"
         })),
-        ProviderEvent::TextDelta("answer".to_string()),
-        ProviderEvent::Done,
+        text("answer"),
+        done(),
     ]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
@@ -905,10 +893,7 @@ fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
 #[test]
 fn assistant_delta_reaches_sink_before_best_effort_session_chunk_recording() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("hello".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("hello")]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -952,10 +937,7 @@ fn assistant_delta_reaches_sink_before_best_effort_session_chunk_recording() {
 #[test]
 fn assistant_delta_sink_failure_does_not_advance_output_or_session_state() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("not accepted".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("not accepted")]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -987,8 +969,8 @@ fn assistant_delta_sink_failure_does_not_advance_output_or_session_state() {
 fn agent_streaming_batches_assistant_chunk_persistence() {
     let temp = tempfile::TempDir::new().unwrap();
     let deltas = (0..100)
-        .map(|index| ProviderEvent::TextDelta(format!("{index},")))
-        .chain(std::iter::once(ProviderEvent::Done))
+        .map(|index| text(format!("{index},")))
+        .chain(std::iter::once(done()))
         .collect::<Vec<_>>();
     let provider = ScriptedProvider::new(vec![deltas]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
@@ -1040,10 +1022,7 @@ fn agent_streaming_batches_assistant_chunk_persistence() {
 #[test]
 fn agent_skips_whitespace_only_assistant_persistence() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("\n\n".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("\n\n")]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -1086,12 +1065,8 @@ fn streaming_tool_turn_preserves_session_event_order() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("read ".to_string()),
-            ProviderEvent::TextDelta("complete".to_string()),
-            ProviderEvent::Done,
-        ],
+        read_done("call_1"),
+        vec![text("read "), text("complete"), done()],
     ]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -1175,11 +1150,8 @@ fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchan
     let temp = tempfile::TempDir::new().unwrap();
     let target = temp.path().join("new.txt");
     let provider = ScriptedProvider::new(vec![
-        vec![
-            write_call("call_write", "new.txt", "hello"),
-            ProviderEvent::Done,
-        ],
-        vec![ProviderEvent::Done],
+        vec![write_call("call_write", "new.txt", "hello"), done()],
+        vec![done()],
     ]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -1262,13 +1234,7 @@ fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchan
 fn lifecycle_events_wrap_tool_result_without_persistence_or_provider_changes() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), text_done("done")]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let tools = ToolRuntime::new(temp.path()).unwrap();
@@ -1325,13 +1291,7 @@ fn lifecycle_events_wrap_tool_result_without_persistence_or_provider_changes() {
 fn agent_continues_after_one_tool_result_and_records_session_events() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("read complete".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), text_done("read complete")]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let tools = ToolRuntime::new(temp.path()).unwrap();
@@ -1384,10 +1344,7 @@ fn agent_continues_after_one_tool_result_and_records_session_events() {
 fn visible_tool_blocks_preserve_session_tool_result_content() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), vec![done()]]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let tools = ToolRuntime::new(temp.path()).unwrap();
@@ -1429,9 +1386,9 @@ fn provider_response_items_are_persisted_for_replay() {
         vec![
             ProviderEvent::ResponseItem(response_item.clone()),
             read_call("call_1"),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -1461,12 +1418,12 @@ fn current_turn_replay_preserves_text_response_item_tool_result_order() {
     });
     let provider = ScriptedProvider::new(vec![
         vec![
-            ProviderEvent::TextDelta("I'll read.".to_string()),
+            text("I'll read."),
             ProviderEvent::ResponseItem(response_item.clone()),
             read_call("call_1"),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());

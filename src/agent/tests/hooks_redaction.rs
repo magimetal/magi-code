@@ -9,14 +9,8 @@ fn agent_run_request_invocation_mode_reaches_hook_payload() {
     ] {
         let temp = tempfile::TempDir::new().unwrap();
         let provider = ScriptedProvider::new(vec![
-            vec![
-                write_call("write_1", "file.txt", "content"),
-                ProviderEvent::Done,
-            ],
-            vec![
-                ProviderEvent::TextDelta("done".to_string()),
-                ProviderEvent::Done,
-            ],
+            vec![write_call("write_1", "file.txt", "content"), done()],
+            text_done("done"),
         ]);
         let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
         let tools = ToolRuntime::new(temp.path()).unwrap();
@@ -43,19 +37,13 @@ fn agent_run_request_invocation_mode_reaches_hook_payload() {
             .run_print_with_tools_streaming_output_cancellable(
                 &provider,
                 AgentRunRequest {
-                    initial_instructions: &[],
-                    prompt: "write file",
                     tools: Some(&tools),
                     hooks: Some(&hooks),
                     session: Some(&session),
-                    cwd: temp.path(),
                     output_sink: Some(&mut sink),
-                    cancellation: AgentCancellation::default(),
-                    session_title_job: None,
-                    semantic_progress_timeout: None,
                     invocation_mode: mode,
                     agent_id: Some("agent-main".to_string()),
-                    herdr_reporter: None,
+                    ..run_request("write file", temp.path())
                 },
             )
             .unwrap();
@@ -114,9 +102,9 @@ fn visible_hook_lifecycle_activity_orders_around_target_dispatch() {
                 "call_bash",
                 "cat before_hook_started > dispatch_saw_before_event; printf done > tool_done",
             ),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let hooks = HookRuntime::new(

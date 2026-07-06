@@ -42,22 +42,28 @@ Generated `jscpd` JSON reports go under `target/duplicate-reports/jscpd/`; do no
 
 ## Cleanup metrics
 
-| Tool | Metric | Before cleanup | After cleanup | Change |
+### Round 1: P1-P5 core dedup
+
+| Tool | Metric | Before cleanup | After round 1 | Change |
 | --- | --- | ---: | ---: | ---: |
 | cargo-dupes | Exact groups | 1,753 | 172 | -1,581 |
-| cargo-dupes | Exact units | 5,730 | 419 | -5,311 |
-| cargo-dupes | Exact lines | 43,877 | 6,224 | -37,653 |
 | cargo-dupes | Exact percent | 11.48% | 4.88% | -6.60 pp |
 | cargo-dupes | Near groups | 462 | 100 | -362 |
-| cargo-dupes | Near units | 1,035 | 217 | -818 |
-| cargo-dupes | Near lines | 13,796 | 4,729 | -9,067 |
 | cargo-dupes | Near percent | 3.61% | 3.71% | +0.10 pp |
 | jscpd | Duplication | 10.00% | 9.08% | -0.92 pp |
 | jscpd | Cloned blocks | 1,499 | 1,508 | +9 |
-| jscpd | Duplicated lines | 15,586 | 15,553 | -33 |
-| jscpd | Duplicated tokens | 119,350 | 120,579 | +1,229 |
 
-After metrics were captured with final repo config. `jscpd` final config scans Rust, Markdown, JSON, and TOML, so cloned block/token counts are not one-to-one with provisional Rust-only baseline.
+### Round 2: eval providers + agent test fixtures
+
+| Tool | Metric | After round 1 | After round 2 | Change |
+| --- | --- | ---: | ---: | ---: |
+| cargo-dupes | Exact groups | 172 | 167 | -5 |
+| cargo-dupes | Exact percent | 4.88% | 4.64% | -0.24 pp |
+| cargo-dupes | Near groups | 100 | 101 | +1 |
+| cargo-dupes | Near percent | 3.71% | 3.75% | +0.04 pp |
+| jscpd | Duplication | 9.08% | 8.71% | -0.37 pp |
+| jscpd | Cloned blocks | 1,508 | 1,458 | -50 |
+| jscpd | Duplicated lines | 15,553 | 14,878 | -675 |
 
 ## Policy
 

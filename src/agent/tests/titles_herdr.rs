@@ -160,13 +160,7 @@ fn non_print_modes_join_already_finished_title_generation() {
 fn herdr_primary_lifecycle_reports_thinking_tool_done_in_order() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("herdr_read"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("herdr_read"), text_done("done")]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let (reporter, lines) = crate::herdr::HerdrReporter::new_for_test();
@@ -175,19 +169,9 @@ fn herdr_primary_lifecycle_reports_thinking_tool_done_in_order() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
-                initial_instructions: &[],
-                prompt: "read file",
                 tools: Some(&tools),
-                hooks: None,
-                session: None,
-                cwd: temp.path(),
-                output_sink: None,
-                cancellation: AgentCancellation::default(),
-                session_title_job: None,
-                semantic_progress_timeout: None,
-                invocation_mode: InvocationMode::Print,
-                agent_id: None,
                 herdr_reporter: Some(reporter),
+                ..run_request("read file", temp.path())
             },
         )
         .unwrap();
@@ -217,10 +201,7 @@ fn herdr_primary_lifecycle_reports_thinking_tool_done_in_order() {
 #[test]
 fn herdr_subagent_invocation_reports_nothing_even_with_parent_reporter() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("child done".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("child done")]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let (reporter, lines) = crate::herdr::HerdrReporter::new_for_test();
@@ -229,19 +210,10 @@ fn herdr_subagent_invocation_reports_nothing_even_with_parent_reporter() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
-                initial_instructions: &[],
-                prompt: "child task",
                 tools: Some(&tools),
-                hooks: None,
-                session: None,
-                cwd: temp.path(),
-                output_sink: None,
-                cancellation: AgentCancellation::default(),
-                session_title_job: None,
-                semantic_progress_timeout: None,
                 invocation_mode: InvocationMode::Subagent,
-                agent_id: None,
                 herdr_reporter: Some(reporter),
+                ..run_request("child task", temp.path())
             },
         )
         .unwrap();

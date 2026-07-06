@@ -1,7 +1,6 @@
 use std::env;
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use eval_core::{RunArtifacts, ToolCall};
 use reqwest::blocking::Client;
@@ -10,6 +9,10 @@ use serde_json::{Value, json};
 use crate::error::{EvalHarnessError, Result};
 use crate::fixture::PromptFixture;
 use crate::providers::anthropic::parse_anthropic_sse;
+use crate::providers::common::{
+    anthropic_messages_body, anthropic_messages_body_with_history, blocking_client, bounded_text,
+    magi_code_auth_file_path,
+};
 use crate::providers::transcript::provider_transcript;
 
 const ANTHROPIC_MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -94,7 +97,7 @@ impl ClaudeCodeConfig {
     }
 
     fn from_auth_store(model: String) -> Result<Self> {
-        let auth_path = auth_file_path()?;
+        let auth_path = magi_code_auth_file_path("Claude Code env credentials")?;
         let text = fs::read_to_string(&auth_path).map_err(|source| {
             EvalHarnessError::ProviderAuth(format!(
                 "failed to read Claude Code auth store {}: {source}",
@@ -135,10 +138,7 @@ pub struct ClaudeCodeProvider {
 
 impl ClaudeCodeProvider {
     pub fn new(config: ClaudeCodeConfig) -> Self {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(120))
-            .build()
-            .expect("reqwest client config is valid");
+        let client = blocking_client();
         Self { config, client }
     }
 
@@ -230,14 +230,14 @@ impl ClaudeCodeProvider {
     }
 
     fn request_body(&self, fixture: &PromptFixture, instruction: &str) -> Value {
-        json!({
-            "model": self.config.model,
-            "max_tokens": self.config.max_tokens,
-            "stream": true,
-            "system": effective_system_prompt(fixture),
-            "messages": [{"role": "user", "content": instruction}],
-            "tools": fixture.tool_schemas,
-        })
+        let system = effective_system_prompt(fixture);
+        anthropic_messages_body(
+            &self.config.model,
+            self.config.max_tokens,
+            &system,
+            instruction,
+            &fixture.tool_schemas,
+        )
     }
 
     fn request_body_with_history(
@@ -246,42 +246,15 @@ impl ClaudeCodeProvider {
         instruction: &str,
         prior_tool_calls: &[ToolCall],
     ) -> Value {
-        let tool_uses = prior_tool_calls
-            .iter()
-            .enumerate()
-            .map(|(index, call)| {
-                json!({
-                    "type": "tool_use",
-                    "id": format!("toolu_{index}"),
-                    "name": &call.name,
-                    "input": call.args.clone()
-                })
-            })
-            .collect::<Vec<_>>();
-        let tool_results = prior_tool_calls
-            .iter()
-            .enumerate()
-            .map(|(index, call)| {
-                json!({
-                    "type": "tool_result",
-                    "tool_use_id": format!("toolu_{index}"),
-                    "content": crate::providers::synthetic::synthetic_result(call)
-                })
-            })
-            .collect::<Vec<_>>();
-
-        json!({
-            "model": self.config.model,
-            "max_tokens": self.config.max_tokens,
-            "stream": true,
-            "system": effective_system_prompt(fixture),
-            "messages": [
-                {"role": "user", "content": instruction},
-                {"role": "assistant", "content": tool_uses},
-                {"role": "user", "content": tool_results}
-            ],
-            "tools": fixture.tool_schemas,
-        })
+        let system = effective_system_prompt(fixture);
+        anthropic_messages_body_with_history(
+            &self.config.model,
+            self.config.max_tokens,
+            &system,
+            instruction,
+            &fixture.tool_schemas,
+            prior_tool_calls,
+        )
     }
 }
 
@@ -300,35 +273,6 @@ fn claude_code_credentials_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("~"))
         .join(".claude")
         .join(".credentials.json")
-}
-
-fn auth_file_path() -> Result<PathBuf> {
-    if let Some(root) = env::var_os("MC_HOME") {
-        if root.is_empty() {
-            return Err(EvalHarnessError::ProviderAuth(
-                "MC_HOME must not be empty".to_owned(),
-            ));
-        }
-        return Ok(PathBuf::from(root).join("auth.json"));
-    }
-    let home = env::var_os("HOME").ok_or_else(|| {
-        EvalHarnessError::ProviderAuth(
-            "HOME is required to locate ~/.magi-code/auth.json; set MC_HOME or Claude Code env credentials"
-                .to_owned(),
-        )
-    })?;
-    Ok(PathBuf::from(home).join(".magi-code/auth.json"))
-}
-
-fn bounded_text(text: &str, limit: usize) -> String {
-    if text.len() <= limit {
-        return text.to_owned();
-    }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…[truncated]", &text[..end])
 }
 
 #[cfg(test)]

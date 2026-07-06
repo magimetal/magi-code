@@ -1,5 +1,6 @@
 pub mod anthropic;
 pub mod claude_code;
+pub(crate) mod common;
 pub mod openai_codex;
 pub mod openai_compatible;
 pub(crate) mod synthetic;

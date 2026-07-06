@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
-use std::time::Duration;
 
 use eval_core::{RunArtifacts, ToolCall};
 use reqwest::StatusCode;
@@ -11,11 +9,14 @@ use serde_json::{Value, json};
 
 use crate::error::{EvalHarnessError, Result};
 use crate::fixture::PromptFixture;
+use crate::providers::common::{
+    artifacts_from_parts, blocking_client, bounded_text, magi_code_auth_file_path,
+    push_limited_tool_arguments, sse_data_events,
+};
 use crate::providers::transcript::provider_transcript;
 
 const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
-const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 const CODEX_MAX_ATTEMPTS: usize = 2;
 
 #[derive(Clone, Debug)]
@@ -67,7 +68,7 @@ impl OpenAiCodexConfig {
     }
 
     fn from_auth_store(model: String) -> Result<Self> {
-        let auth_path = auth_file_path()?;
+        let auth_path = magi_code_auth_file_path("Codex env credentials")?;
         let text = fs::read_to_string(&auth_path).map_err(|source| {
             EvalHarnessError::ProviderAuth(format!(
                 "failed to read Codex auth store {}: {source}",
@@ -127,10 +128,7 @@ pub struct OpenAiCodexProvider {
 
 impl OpenAiCodexProvider {
     pub fn new(config: OpenAiCodexConfig) -> Self {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(120))
-            .build()
-            .expect("reqwest client config is valid");
+        let client = blocking_client();
         Self { config, client }
     }
 
@@ -188,15 +186,8 @@ impl OpenAiCodexProvider {
                 }
             }),
         );
-        let mut artifacts = RunArtifacts::new()
-            .with_tool_calls(parsed.tool_calls)
+        let artifacts = artifacts_from_parts(parsed.tool_calls, parsed.final_text, parsed.tokens)
             .with_transcript(transcript);
-        if let Some(final_text) = parsed.final_text.filter(|text| !text.is_empty()) {
-            artifacts = artifacts.with_final_text(final_text);
-        }
-        if let Some(tokens) = parsed.tokens {
-            artifacts = artifacts.with_tokens(tokens);
-        }
         Ok(artifacts)
     }
 
@@ -331,14 +322,11 @@ struct PendingToolCall {
 
 pub fn parse_openai_codex_sse(text: &str) -> Result<RunArtifacts> {
     let parsed = parse_stream(text)?;
-    let mut artifacts = RunArtifacts::new().with_tool_calls(parsed.tool_calls);
-    if let Some(final_text) = parsed.final_text.filter(|text| !text.is_empty()) {
-        artifacts = artifacts.with_final_text(final_text);
-    }
-    if let Some(tokens) = parsed.tokens {
-        artifacts = artifacts.with_tokens(tokens);
-    }
-    Ok(artifacts)
+    Ok(artifacts_from_parts(
+        parsed.tool_calls,
+        parsed.final_text,
+        parsed.tokens,
+    ))
 }
 
 fn add_tools_if_present(body: &mut Value, tool_schemas: &Value) {
@@ -381,7 +369,11 @@ fn parse_stream(text: &str) -> Result<ParsedCodexStream> {
                     && let Some(delta) = value.get("delta").and_then(Value::as_str)
                 {
                     let pending = pending_tools.entry(key).or_default();
-                    push_arguments_delta(pending, delta)?;
+                    push_limited_tool_arguments(
+                        &mut pending.arguments_text,
+                        delta,
+                        "OpenAI Codex",
+                    )?;
                 }
             }
             "response.output_item.added" => {
@@ -442,12 +434,10 @@ fn record_pending_tool(
         pending.name = Some(name.to_owned());
     }
     if let Some(arguments) = item.get("arguments") {
-        pending.arguments_text = arguments_as_text(arguments);
-        if pending.arguments_text.len() > MAX_TOOL_ARGUMENT_BYTES {
-            return Err(EvalHarnessError::ProviderSse(
-                "OpenAI Codex tool arguments exceeded maximum size".to_owned(),
-            ));
-        }
+        let arguments_text = arguments_as_text(arguments);
+        let mut checked = String::new();
+        push_limited_tool_arguments(&mut checked, &arguments_text, "OpenAI Codex")?;
+        pending.arguments_text = arguments_text;
     }
     Ok(())
 }
@@ -485,17 +475,6 @@ fn tool_key(value: &Value) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn push_arguments_delta(pending: &mut PendingToolCall, delta: &str) -> Result<()> {
-    let next_len = pending.arguments_text.len().saturating_add(delta.len());
-    if next_len > MAX_TOOL_ARGUMENT_BYTES {
-        return Err(EvalHarnessError::ProviderSse(
-            "OpenAI Codex tool arguments exceeded maximum size".to_owned(),
-        ));
-    }
-    pending.arguments_text.push_str(delta);
-    Ok(())
-}
-
 fn parse_arguments(text: &str) -> Result<Value> {
     if text.trim().is_empty() {
         return Ok(json!({}));
@@ -519,53 +498,6 @@ fn usage_u32(usage: &Value, key: &str) -> u32 {
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok())
         .unwrap_or_default()
-}
-
-fn sse_data_events(text: &str) -> Vec<String> {
-    text.split("\n\n")
-        .flat_map(|event| event.split("\r\n\r\n"))
-        .filter_map(|event| {
-            let mut data_lines = event
-                .lines()
-                .filter_map(|line| line.strip_prefix("data:").map(str::trim));
-            let first = data_lines.next()?;
-            let mut data = first.to_owned();
-            for line in data_lines {
-                data.push('\n');
-                data.push_str(line);
-            }
-            Some(data)
-        })
-        .collect()
-}
-
-fn bounded_text(text: &str, limit: usize) -> String {
-    if text.len() <= limit {
-        return text.to_owned();
-    }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…[truncated]", &text[..end])
-}
-
-fn auth_file_path() -> Result<PathBuf> {
-    if let Some(root) = env::var_os("MC_HOME") {
-        if root.is_empty() {
-            return Err(EvalHarnessError::ProviderAuth(
-                "MC_HOME must not be empty".to_owned(),
-            ));
-        }
-        return Ok(PathBuf::from(root).join("auth.json"));
-    }
-    let home = env::var_os("HOME").ok_or_else(|| {
-        EvalHarnessError::ProviderAuth(
-            "HOME is required to locate ~/.magi-code/auth.json; set MC_HOME or Codex env credentials"
-                .to_owned(),
-        )
-    })?;
-    Ok(PathBuf::from(home).join(".magi-code/auth.json"))
 }
 
 fn extract_account_id_from_jwt(access_token: &str) -> Result<String> {

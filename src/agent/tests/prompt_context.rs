@@ -6,13 +6,7 @@ fn agent_prompt_cache_key_session_requests_reuse_bounded_hash() {
     std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("cache_read"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("cache_read"), text_done("done")]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
@@ -43,11 +37,7 @@ fn subagent_prompt_cache_key_uses_identity_material_not_session_id() {
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session_a = manager.create().unwrap();
     let session_b = manager.create().unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![vec![done()], vec![done()], vec![done()]]);
     let agent = AgentSession::from_system_prompt(
         "system profile prompt".to_string(),
         AgentSessionConfig::for_model("model").with_context_budget(ContextBudget {
@@ -65,19 +55,10 @@ fn subagent_prompt_cache_key_uses_identity_material_not_session_id() {
             .run_print_with_tools_streaming_output_cancellable(
                 &provider,
                 AgentRunRequest {
-                    initial_instructions: &[],
-                    prompt: "child prompt",
-                    tools: None,
-                    hooks: None,
                     session: Some(session),
-                    cwd: temp.path(),
-                    output_sink: None,
-                    cancellation: AgentCancellation::default(),
-                    session_title_job: None,
-                    semantic_progress_timeout: None,
                     invocation_mode: crate::output::InvocationMode::Subagent,
                     agent_id: Some(agent_id.to_string()),
-                    herdr_reporter: None,
+                    ..run_request("child prompt", temp.path())
                 },
             )
             .unwrap();
@@ -103,10 +84,7 @@ fn subagent_prompt_cache_key_uses_identity_material_not_session_id() {
 #[test]
 fn agent_prompt_cache_key_sessionless_requests_omit_key() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("done".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("done")]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     agent
@@ -123,7 +101,7 @@ fn top_level_prompt_context_injections_reach_provider_and_session() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::from_system_prompt(
         String::new(),
@@ -137,19 +115,9 @@ fn top_level_prompt_context_injections_reach_provider_and_session() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
-                initial_instructions: &[],
-                prompt: "inspect #git-status",
                 tools: Some(&tools),
-                hooks: None,
                 session: Some(&session),
-                cwd: temp.path(),
-                output_sink: None,
-                cancellation: AgentCancellation::default(),
-                session_title_job: None,
-                semantic_progress_timeout: None,
-                invocation_mode: crate::output::InvocationMode::Print,
-                agent_id: None,
-                herdr_reporter: None,
+                ..run_request("inspect #git-status", temp.path())
             },
         )
         .unwrap();
@@ -169,7 +137,7 @@ fn top_level_prompt_context_injections_reach_provider_and_session() {
 #[test]
 fn subagent_invocation_does_not_expand_hash_context_tags() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::from_system_prompt(
         String::new(),
@@ -183,19 +151,9 @@ fn subagent_invocation_does_not_expand_hash_context_tags() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
-                initial_instructions: &[],
-                prompt: "child sees #git-status",
                 tools: Some(&tools),
-                hooks: None,
-                session: None,
-                cwd: temp.path(),
-                output_sink: None,
-                cancellation: AgentCancellation::default(),
-                session_title_job: None,
-                semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Subagent,
-                agent_id: None,
-                herdr_reporter: None,
+                ..run_request("child sees #git-status", temp.path())
             },
         )
         .unwrap();
@@ -210,7 +168,7 @@ fn subagent_invocation_does_not_expand_hash_context_tags() {
 #[test]
 fn context_budget_checks_effective_injected_prompt() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::from_system_prompt(
         String::new(),
@@ -227,19 +185,9 @@ fn context_budget_checks_effective_injected_prompt() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
-                initial_instructions: &[],
-                prompt: "#git-status",
                 tools: Some(&tools),
-                hooks: None,
-                session: None,
-                cwd: temp.path(),
-                output_sink: None,
-                cancellation: AgentCancellation::default(),
-                session_title_job: None,
-                semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Shell,
-                agent_id: None,
-                herdr_reporter: None,
+                ..run_request("#git-status", temp.path())
             },
         )
         .unwrap_err()
@@ -259,19 +207,8 @@ fn cancellation_during_provider_callback_stops_active_stream_promptly() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
-                initial_instructions: &[],
-                prompt: "stream forever",
-                tools: None,
-                hooks: None,
-                session: None,
-                cwd: Path::new("."),
-                output_sink: None,
                 cancellation: AgentCancellation::new(cancel),
-                session_title_job: None,
-                semantic_progress_timeout: None,
-                invocation_mode: crate::output::InvocationMode::Print,
-                agent_id: None,
-                herdr_reporter: None,
+                ..run_request("stream forever", Path::new("."))
             },
         )
         .unwrap_err();
@@ -285,10 +222,7 @@ fn cancellation_during_provider_callback_stops_active_stream_promptly() {
 
 #[test]
 fn context_usage_estimate_emits_before_first_provider_response_with_budget_max() {
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("hello".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("hello")]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
             max_tokens: 8_000,
@@ -327,10 +261,7 @@ fn context_usage_estimate_emits_before_first_provider_response_with_budget_max()
 #[test]
 fn streaming_context_usage_projection_updates_during_assistant_delta() {
     let long_delta = "tokenized streaming output ".repeat(80);
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta(long_delta.clone()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![vec![text(long_delta.clone()), done()]]);
     let agent = AgentSession::new("gpt-5.5", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
             max_tokens: 8_000,
@@ -379,8 +310,8 @@ fn streaming_context_usage_projection_updates_during_assistant_delta() {
 fn streaming_context_usage_projection_counts_pending_delta_batch() {
     let provider = ScriptedProvider::new(vec![
         (0..6)
-            .map(|_| ProviderEvent::TextDelta("x".repeat(100)))
-            .chain(std::iter::once(ProviderEvent::Done))
+            .map(|_| text("x".repeat(100)))
+            .chain(std::iter::once(done()))
             .collect(),
     ]);
     let agent =
@@ -422,8 +353,8 @@ fn streaming_context_usage_projection_counts_pending_delta_batch() {
 fn streaming_context_usage_projection_is_coalesced_for_small_deltas() {
     let provider = ScriptedProvider::new(vec![
         (0..10)
-            .map(|_| ProviderEvent::TextDelta("a".to_string()))
-            .chain(std::iter::once(ProviderEvent::Done))
+            .map(|_| text("a"))
+            .chain(std::iter::once(done()))
             .collect(),
     ]);
     let agent = AgentSession::new("gpt-5.5", &[], &SkillDiscovery::default());
@@ -460,13 +391,7 @@ fn streaming_context_usage_projection_is_coalesced_for_small_deltas() {
 fn context_usage_emits_again_before_tool_continuation_request() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), text_done("done")]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
@@ -530,7 +455,7 @@ fn context_usage_refreshes_from_provider_usage_input_tokens() {
             total: 9042,
             ..Usage::default()
         }),
-        ProviderEvent::Done,
+        done(),
     ]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
@@ -577,9 +502,9 @@ fn anthropic_context_projection_calibrates_next_request_from_provider_usage() {
                 ..Usage::default()
             }),
             read_call("call_1"),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("claude-test", &[], &SkillDiscovery::default())
@@ -633,12 +558,9 @@ fn agent_continues_past_former_provider_tool_budget() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let mut responses = (0..40)
-        .map(|index| vec![read_call(&format!("call_{index}")), ProviderEvent::Done])
+        .map(|index| vec![read_call(&format!("call_{index}")), done()])
         .collect::<Vec<_>>();
-    responses.push(vec![
-        ProviderEvent::TextDelta("done".to_string()),
-        ProviderEvent::Done,
-    ]);
+    responses.push(text_done("done"));
     let provider = ScriptedProvider::new(responses);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -698,7 +620,7 @@ fn resumed_session_replays_prior_history_before_current_prompt() {
             ))
             .unwrap();
     }
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     agent
@@ -756,7 +678,7 @@ fn prompt_context_replays_full_structured_session_events() {
             json!({"text":"recent line"}),
         ))
         .unwrap();
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     agent
@@ -821,7 +743,7 @@ fn context_cache_entry_reuses_material_for_key() {
             .unwrap();
     }
     let cache_dir = temp.path().join("cache");
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
         .with_provider_id("provider")
         .with_context_cache_dir(cache_dir.clone());
@@ -863,7 +785,7 @@ fn context_cache_records_write_error_status() {
     let session = manager.create().unwrap();
     let cache_file = temp.path().join("cache-file");
     std::fs::write(&cache_file, "not a directory").unwrap();
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
         .with_context_cache_dir(cache_file);
 
@@ -892,7 +814,7 @@ fn context_cache_records_read_error_status() {
     let session = manager.create().unwrap();
     let cache_dir = temp.path().join("cache");
     std::fs::create_dir(&cache_dir).unwrap();
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
         .with_context_cache_dir(cache_dir.clone());
     let conversation = agent
@@ -929,8 +851,8 @@ fn context_cache_records_provider_aware_keys() {
     let openai_session = manager.create().unwrap();
     let codex_session = manager.create().unwrap();
     let cache_dir = temp.path().join("cache");
-    let openai_provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
-    let codex_provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let openai_provider = ScriptedProvider::new(vec![vec![done()]]);
+    let codex_provider = ScriptedProvider::new(vec![vec![done()]]);
     let openai_agent = AgentSession::new("model", &[], &SkillDiscovery::default())
         .with_provider_id("openai")
         .with_context_cache_dir(cache_dir.clone());
@@ -993,7 +915,7 @@ fn extremely_small_context_budget_fails_before_provider() {
             json!({"text":"tiny"}),
         ))
         .unwrap();
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
             max_tokens: 1,

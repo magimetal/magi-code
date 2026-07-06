@@ -3,10 +3,7 @@ use super::*;
 #[test]
 fn no_tool_assistant_complete_precedes_chunk_flush_and_output_persistence() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("final".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("final")]);
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
@@ -25,25 +22,16 @@ fn no_tool_assistant_complete_precedes_chunk_flush_and_output_persistence() {
         .unwrap();
 
     assert_eq!(sink.events_at_assistant_complete, vec!["user_input"]);
-    let event_types = session
-        .read_events()
-        .unwrap()
-        .into_iter()
-        .map(|event| event.event_type)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        event_types,
-        vec!["user_input", "assistant_chunk", "assistant_output"]
+    assert_event_types(
+        &session,
+        &["user_input", "assistant_chunk", "assistant_output"],
     );
 }
 
 #[test]
 fn assistant_complete_sink_error_still_flushes_and_persists_replay() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("persist me".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("persist me")]);
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
@@ -64,7 +52,7 @@ fn assistant_complete_sink_error_still_flushes_and_persists_replay() {
 
     assert_eq!(error, "sink assistant complete broke");
     let events = session.read_events().unwrap();
-    assert_eq!(assistant_chunk_text(&events), "persist me");
+    assert_assistant_chunk(&session, "persist me");
     let assistant_output = events
         .iter()
         .find(|event| event.event_type == "assistant_output")
@@ -129,7 +117,7 @@ fn provider_reasoning_tokens_reach_output_usage_event() {
             total: 43,
             reasoning_tokens: Some(9),
         }),
-        ProviderEvent::Done,
+        done(),
     ]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         ContextBudget {
@@ -167,10 +155,7 @@ fn provider_reasoning_tokens_reach_output_usage_event() {
 
 #[test]
 fn text_only_run_does_not_continue() {
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("hello".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("hello")]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     let output = agent
@@ -183,11 +168,7 @@ fn text_only_run_does_not_continue() {
 
 #[test]
 fn text_only_run_streams_deltas_and_preserves_output() {
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("hel".to_string()),
-        ProviderEvent::TextDelta("lo".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![vec![text("hel"), text("lo"), done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut streamed = Vec::new();
     let mut sink = |delta: &str| {
@@ -216,11 +197,11 @@ fn streaming_sink_error_returns_after_provider_callback_without_final_output() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("ok".to_string()),
-        ProviderEvent::TextDelta("fail".to_string()),
+        text("ok"),
+        text("fail"),
         read_call("call_after_error"),
-        ProviderEvent::TextDelta("after".to_string()),
-        ProviderEvent::Done,
+        text("after"),
+        done(),
     ]]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -269,7 +250,7 @@ fn streaming_sink_error_returns_after_provider_callback_without_final_output() {
 #[test]
 fn streaming_preserves_usage_accounting() {
     let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("hello".to_string()),
+        text("hello"),
         ProviderEvent::Usage(Usage {
             input: 1,
             output: 2,
@@ -278,7 +259,7 @@ fn streaming_preserves_usage_accounting() {
             total: 10,
             reasoning_tokens: None,
         }),
-        ProviderEvent::Done,
+        done(),
     ]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut streamed = String::new();
@@ -330,7 +311,7 @@ fn streaming_aggregates_exact_usage_total_tokens_only() {
             total: 50,
             reasoning_tokens: None,
         }),
-        ProviderEvent::Done,
+        done(),
     ]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
@@ -344,11 +325,7 @@ fn streaming_aggregates_exact_usage_total_tokens_only() {
 #[test]
 fn agent_preserves_assistant_text_when_batch_contains_visible_content() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("\n\n".to_string()),
-        ProviderEvent::TextDelta("visible".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![vec![text("\n\n"), text("visible"), done()]]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -378,7 +355,7 @@ fn agent_preserves_assistant_text_when_batch_contains_visible_content() {
 fn provider_error_flushes_pending_assistant_chunk() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = FailingProvider {
-        events: vec![ProviderEvent::TextDelta("partial".to_string())],
+        events: vec![text("partial")],
     };
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -403,7 +380,7 @@ fn provider_error_flushes_pending_assistant_chunk() {
 fn provider_error_does_not_emit_assistant_complete_for_partial_output() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = FailingProvider {
-        events: vec![ProviderEvent::TextDelta("partial".to_string())],
+        events: vec![text("partial")],
     };
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -447,10 +424,7 @@ fn provider_error_does_not_emit_assistant_complete_for_partial_output() {
 fn sink_error_during_activity_started_stops_before_dispatch() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), vec![done()]]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let tools = ToolRuntime::new(temp.path()).unwrap();
@@ -471,13 +445,7 @@ fn sink_error_during_activity_started_stops_before_dispatch() {
 
     assert_eq!(error, "sink activity broke");
     assert_eq!(provider.requests().len(), 1);
-    let event_types = session
-        .read_events()
-        .unwrap()
-        .into_iter()
-        .map(|event| event.event_type)
-        .collect::<Vec<_>>();
-    assert_eq!(event_types, vec!["user_input", "tool_call"]);
+    assert_event_types(&session, &["user_input", "tool_call"]);
 }
 
 #[test]
@@ -493,7 +461,7 @@ fn required_user_input_append_failure_blocks_provider_run() {
     }
     #[cfg(not(unix))]
     std::fs::create_dir_all(session.path()).unwrap();
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     let error = agent
@@ -534,7 +502,7 @@ fn old_plan_before_recent_slice_remains_provider_visible() {
             ))
             .unwrap();
     }
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
             enabled: false,
@@ -571,12 +539,12 @@ fn durable_response_item_order_flushes_assistant_chunk_before_provider_item() {
     });
     let provider = ScriptedProvider::new(vec![
         vec![
-            ProviderEvent::TextDelta("I'll read.".to_string()),
+            text("I'll read."),
             ProviderEvent::ResponseItem(response_item.clone()),
             read_call("call_1"),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -697,7 +665,7 @@ fn over_window_full_history_fails_before_provider_dispatch() {
             json!({"text":"x".repeat(1200)}),
         ))
         .unwrap();
-    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
             max_tokens: 220,

@@ -220,21 +220,39 @@ impl AgentOutputSink for SessionOrderProbeSink<'_> {
     }
 }
 
+struct RecordedRequests(Mutex<Vec<ProviderRequest>>);
+
+impl RecordedRequests {
+    fn push(&self, request: &ProviderRequest) {
+        self.0.lock().unwrap().push(request.to_owned_request());
+    }
+
+    fn snapshot(&self) -> Vec<ProviderRequest> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Default for RecordedRequests {
+    fn default() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+}
+
 struct ScriptedProvider {
     responses: Mutex<Vec<Vec<ProviderEvent>>>,
-    requests: Mutex<Vec<ProviderRequest>>,
+    requests: RecordedRequests,
 }
 
 impl ScriptedProvider {
     fn new(responses: Vec<Vec<ProviderEvent>>) -> Self {
         Self {
             responses: Mutex::new(responses.into_iter().rev().collect()),
-            requests: Mutex::new(Vec::new()),
+            requests: RecordedRequests::default(),
         }
     }
 
     fn requests(&self) -> Vec<ProviderRequest> {
-        self.requests.lock().unwrap().clone()
+        self.requests.snapshot()
     }
 }
 
@@ -245,10 +263,7 @@ impl Provider for ScriptedProvider {
         _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        self.requests
-            .lock()
-            .unwrap()
-            .push(request.to_owned_request());
+        self.requests.push(&request);
         let events = self.responses.lock().unwrap().pop().unwrap_or_default();
         for event in events {
             on_event(event)?;
@@ -259,14 +274,14 @@ impl Provider for ScriptedProvider {
 
 struct CancelingProvider {
     cancel: Arc<AtomicBool>,
-    requests: Mutex<Vec<ProviderRequest>>,
+    requests: RecordedRequests,
 }
 
 impl CancelingProvider {
     fn new(cancel: Arc<AtomicBool>) -> Self {
         Self {
             cancel,
-            requests: Mutex::new(Vec::new()),
+            requests: RecordedRequests::default(),
         }
     }
 }
@@ -278,13 +293,10 @@ impl Provider for CancelingProvider {
         _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        self.requests
-            .lock()
-            .unwrap()
-            .push(request.to_owned_request());
+        self.requests.push(&request);
         on_event(read_call("cancel_read"))?;
         self.cancel.store(true, Ordering::SeqCst);
-        on_event(ProviderEvent::TextDelta("ignored".to_string()))?;
+        on_event(text("ignored"))?;
         Ok(())
     }
 }
@@ -318,7 +330,7 @@ impl Provider for ActiveCancelingProvider {
     ) -> anyhow::Result<()> {
         for index in 0..self.total_events {
             *self.sent_events.lock().unwrap() += 1;
-            on_event(ProviderEvent::TextDelta(format!("chunk-{index}")))?;
+            on_event(text(format!("chunk-{index}")))?;
             if index == 0 {
                 self.cancel.store(true, Ordering::SeqCst);
             }
@@ -333,7 +345,7 @@ struct FailingProvider {
 
 struct AutoContinueProvider {
     steps: Mutex<Vec<AutoContinueStep>>,
-    requests: Mutex<Vec<ProviderRequest>>,
+    requests: RecordedRequests,
 }
 
 struct AnthropicPendingToolMessageStopTransport {
@@ -440,12 +452,12 @@ impl AutoContinueProvider {
     fn new(steps: Vec<AutoContinueStep>) -> Self {
         Self {
             steps: Mutex::new(steps.into_iter().rev().collect()),
-            requests: Mutex::new(Vec::new()),
+            requests: RecordedRequests::default(),
         }
     }
 
     fn requests(&self) -> Vec<ProviderRequest> {
-        self.requests.lock().unwrap().clone()
+        self.requests.snapshot()
     }
 }
 
@@ -456,20 +468,17 @@ impl Provider for AutoContinueProvider {
         _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        self.requests
-            .lock()
-            .unwrap()
-            .push(request.to_owned_request());
+        self.requests.push(&request);
         match self.steps.lock().unwrap().pop().unwrap() {
             AutoContinueStep::TextThenEligibleTimeout(text) => {
-                on_event(ProviderEvent::TextDelta(text.to_string()))?;
+                on_event(crate::providers::ProviderEvent::TextDelta(text.to_string()))?;
                 Err(crate::providers::ProviderError::stream_failed_incomplete(
                     "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout",
                 )
                 .into())
             }
             AutoContinueStep::TextThenToolThenEligibleTimeout => {
-                on_event(ProviderEvent::TextDelta("partial".to_string()))?;
+                on_event(text("partial"))?;
                 on_event(read_call("auto_continue_blocked_tool"))?;
                 Err(crate::providers::ProviderError::stream_failed_incomplete(
                     "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout",
@@ -477,7 +486,7 @@ impl Provider for AutoContinueProvider {
                 .into())
             }
             AutoContinueStep::TextThenFunctionItemThenEligibleTimeout => {
-                on_event(ProviderEvent::TextDelta("partial".to_string()))?;
+                on_event(text("partial"))?;
                 on_event(ProviderEvent::ResponseItem(response_function_call_item(
                     "auto_continue_blocked_item",
                     "read",
@@ -488,27 +497,27 @@ impl Provider for AutoContinueProvider {
                 .into())
             }
             AutoContinueStep::TextThenHiddenToolProgressTimeout => {
-                on_event(ProviderEvent::TextDelta("partial".to_string()))?;
+                on_event(text("partial"))?;
                 Err(crate::providers::ProviderError::stream_failed_incomplete(
                     "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout; unsafe tool-call progress observed",
                 )
                 .into())
             }
             AutoContinueStep::TextThenDone(text) => {
-                on_event(ProviderEvent::TextDelta(text.to_string()))?;
-                on_event(ProviderEvent::Done)
+                on_event(crate::providers::ProviderEvent::TextDelta(text.to_string()))?;
+                on_event(done())
             }
         }
     }
 }
 
 struct PostToolContinuationFailingProvider {
-    requests: Mutex<Vec<ProviderRequest>>,
+    requests: RecordedRequests,
 }
 
 impl PostToolContinuationFailingProvider {
     fn requests(&self) -> Vec<ProviderRequest> {
-        self.requests.lock().unwrap().clone()
+        self.requests.snapshot()
     }
 }
 
@@ -520,26 +529,23 @@ impl Provider for PostToolContinuationFailingProvider {
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let is_continuation = !request.tool_results().is_empty();
-        self.requests
-            .lock()
-            .unwrap()
-            .push(request.to_owned_request());
+        self.requests.push(&request);
         if is_continuation {
             anyhow::bail!("provider stream no semantic progress before timeout");
         }
         on_event(read_call("call_final"))?;
-        on_event(ProviderEvent::Done)?;
+        on_event(done())?;
         Ok(())
     }
 }
 
 struct ParentSubagentProvider {
-    requests: Mutex<Vec<ProviderRequest>>,
+    requests: RecordedRequests,
 }
 
 impl ParentSubagentProvider {
     fn requests(&self) -> Vec<ProviderRequest> {
-        self.requests.lock().unwrap().clone()
+        self.requests.snapshot()
     }
 }
 
@@ -555,14 +561,11 @@ impl Provider for ParentSubagentProvider {
             .messages()
             .last()
             .is_some_and(|message| message.content.contains("Subagent g1 task intent"));
-        self.requests
-            .lock()
-            .unwrap()
-            .push(request.to_owned_request());
+        self.requests.push(&request);
         if is_tool_continuation {
-            on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
+            on_event(text("parent done"))?;
         } else if is_child {
-            on_event(ProviderEvent::TextDelta("child raw output".to_string()))?;
+            on_event(text("child raw output"))?;
         } else {
             on_event(ProviderEvent::ToolCall(ToolCall {
                 id: "parent_subagents".to_string(),
@@ -570,18 +573,18 @@ impl Provider for ParentSubagentProvider {
                 arguments: json!({"tasks":[{"intent":"child intent"}],"concurrency":1}),
             }))?;
         }
-        on_event(ProviderEvent::Done)?;
+        on_event(done())?;
         Ok(())
     }
 }
 
 struct ParentSubagentMixedToolProvider {
-    requests: Mutex<Vec<ProviderRequest>>,
+    requests: RecordedRequests,
 }
 
 impl ParentSubagentMixedToolProvider {
     fn requests(&self) -> Vec<ProviderRequest> {
-        self.requests.lock().unwrap().clone()
+        self.requests.snapshot()
     }
 }
 
@@ -597,22 +600,19 @@ impl Provider for ParentSubagentMixedToolProvider {
             .messages()
             .iter()
             .any(|message| message.content.contains("Subagent g1 task intent"));
-        self.requests
-            .lock()
-            .unwrap()
-            .push(request.to_owned_request());
+        self.requests.push(&request);
         if tool_results
             .iter()
             .any(|result| result.call_id == "parent_subagents")
         {
-            on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
+            on_event(text("parent done"))?;
         } else if tool_results
             .iter()
             .any(|result| result.call_id == "child_read")
         {
-            on_event(ProviderEvent::TextDelta(" child done".to_string()))?;
+            on_event(text(" child done"))?;
         } else if is_child_prompt {
-            on_event(ProviderEvent::TextDelta("child will read".to_string()))?;
+            on_event(text("child will read"))?;
             on_event(ProviderEvent::ToolCall(ToolCall {
                 id: "child_read".to_string(),
                 name: "read".to_string(),
@@ -625,18 +625,18 @@ impl Provider for ParentSubagentMixedToolProvider {
                 arguments: json!({"tasks":[{"intent":"child intent"}],"concurrency":1}),
             }))?;
         }
-        on_event(ProviderEvent::Done)?;
+        on_event(done())?;
         Ok(())
     }
 }
 
 struct ParentSubagentHookFailureProvider {
-    requests: Mutex<Vec<ProviderRequest>>,
+    requests: RecordedRequests,
 }
 
 impl ParentSubagentHookFailureProvider {
     fn requests(&self) -> Vec<ProviderRequest> {
-        self.requests.lock().unwrap().clone()
+        self.requests.snapshot()
     }
 }
 
@@ -652,12 +652,9 @@ impl Provider for ParentSubagentHookFailureProvider {
             .messages()
             .last()
             .is_some_and(|message| message.content.contains("Subagent g1 task intent"));
-        self.requests
-            .lock()
-            .unwrap()
-            .push(request.to_owned_request());
+        self.requests.push(&request);
         if is_tool_continuation {
-            on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
+            on_event(text("parent done"))?;
         } else if is_child {
             on_event(ProviderEvent::ToolCall(ToolCall {
                 id: "child_write".to_string(),
@@ -671,7 +668,7 @@ impl Provider for ParentSubagentHookFailureProvider {
                 arguments: json!({"tasks":[{"intent":"child hook fail"}],"concurrency":1}),
             }))?;
         }
-        on_event(ProviderEvent::Done)?;
+        on_event(done())?;
         Ok(())
     }
 }
@@ -692,8 +689,8 @@ impl Provider for SessionBreakingProvider {
             std::fs::remove_file(&self.session_path)?;
         }
         std::fs::create_dir(&self.session_path)?;
-        on_event(ProviderEvent::TextDelta("still runs".to_string()))?;
-        on_event(ProviderEvent::Done)?;
+        on_event(text("still runs"))?;
+        on_event(done())?;
         Ok(())
     }
 }
@@ -712,12 +709,122 @@ impl Provider for FailingProvider {
     }
 }
 
+fn event_types(session: &crate::sessions::Session) -> Vec<String> {
+    session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect()
+}
+
+fn assert_event_types(session: &crate::sessions::Session, expected: &[&str]) {
+    assert_eq!(event_types(session), expected);
+}
+
+fn assert_assistant_chunk(session: &crate::sessions::Session, expected: &str) {
+    assert_eq!(
+        assistant_chunk_text(&session.read_events().unwrap()),
+        expected
+    );
+}
+
 fn assistant_chunk_text(events: &[SessionEvent]) -> String {
     events
         .iter()
         .filter(|event| event.event_type == "assistant_chunk")
         .filter_map(|event| event.payload["text"].as_str())
         .collect::<String>()
+}
+
+fn text(s: impl Into<String>) -> ProviderEvent {
+    ProviderEvent::TextDelta(s.into())
+}
+
+fn done() -> ProviderEvent {
+    ProviderEvent::Done
+}
+
+fn text_done(s: &str) -> Vec<ProviderEvent> {
+    vec![text(s), done()]
+}
+
+fn read_done(id: &str) -> Vec<ProviderEvent> {
+    vec![read_call(id), done()]
+}
+
+fn tool_call(id: &str, name: &str, arguments: serde_json::Value) -> ProviderEvent {
+    ProviderEvent::ToolCall(ToolCall {
+        id: id.to_string(),
+        name: name.to_string(),
+        arguments,
+    })
+}
+
+fn run_request<'a, 'sink>(prompt: &'a str, cwd: &'a std::path::Path) -> AgentRunRequest<'a, 'sink> {
+    AgentRunRequest {
+        initial_instructions: &[],
+        prompt,
+        tools: None,
+        hooks: None,
+        session: None,
+        cwd,
+        output_sink: None,
+        cancellation: AgentCancellation::default(),
+        session_title_job: None,
+        semantic_progress_timeout: None,
+        invocation_mode: crate::output::InvocationMode::Print,
+        agent_id: None,
+        herdr_reporter: None,
+    }
+}
+
+fn hook_settings_with(
+    phase: fn(&mut crate::config::HookSettings) -> &mut Vec<crate::config::HookDefinition>,
+    label: &str,
+    command: &str,
+    policy: Option<crate::config::HookFailurePolicy>,
+) -> crate::config::HookSettings {
+    let mut settings = crate::config::HookSettings {
+        enabled: true,
+        ..crate::config::HookSettings::default()
+    };
+    phase(&mut settings).push(crate::config::HookDefinition {
+        label: Some(label.into()),
+        command: command.into(),
+        failure_policy: policy,
+        ..crate::config::HookDefinition::default()
+    });
+    settings
+}
+
+fn before_tool_hook(
+    label: &str,
+    command: &str,
+    policy: Option<crate::config::HookFailurePolicy>,
+) -> crate::config::HookSettings {
+    hook_settings_with(|settings| &mut settings.before_tool, label, command, policy)
+}
+
+fn after_tool_hook(
+    label: &str,
+    command: &str,
+    policy: Option<crate::config::HookFailurePolicy>,
+) -> crate::config::HookSettings {
+    hook_settings_with(|settings| &mut settings.after_tool, label, command, policy)
+}
+
+fn after_assistant_hook(
+    label: &str,
+    command: &str,
+    policy: Option<crate::config::HookFailurePolicy>,
+) -> crate::config::HookSettings {
+    hook_settings_with(
+        |settings| &mut settings.after_assistant,
+        label,
+        command,
+        policy,
+    )
 }
 
 fn response_function_call_item(call_id: &str, name: &str) -> serde_json::Value {
@@ -731,11 +838,7 @@ fn response_function_call_item(call_id: &str, name: &str) -> serde_json::Value {
 }
 
 fn read_call(id: &str) -> ProviderEvent {
-    ProviderEvent::ToolCall(ToolCall {
-        id: id.to_string(),
-        name: "read".to_string(),
-        arguments: json!({"path":"file.txt"}),
-    })
+    tool_call(id, "read", json!({"path":"file.txt"}))
 }
 
 fn herdr_statuses(lines: &Arc<Mutex<Vec<String>>>) -> Vec<(String, String, String)> {
@@ -783,27 +886,19 @@ fn expected_prompt_cache_key_for_subagent(
 }
 
 fn write_call(id: &str, path: &str, content: &str) -> ProviderEvent {
-    ProviderEvent::ToolCall(ToolCall {
-        id: id.to_string(),
-        name: "write".to_string(),
-        arguments: json!({"path": path, "content": content}),
-    })
+    tool_call(id, "write", json!({"path": path, "content": content}))
 }
 
 fn bash_call(id: &str, command: &str) -> ProviderEvent {
-    ProviderEvent::ToolCall(ToolCall {
-        id: id.to_string(),
-        name: "bash".to_string(),
-        arguments: json!({"command": command}),
-    })
+    tool_call(id, "bash", json!({"command": command}))
 }
 
 fn edit_call(id: &str, path: &str, old_text: &str, new_text: &str) -> ProviderEvent {
-    ProviderEvent::ToolCall(ToolCall {
-        id: id.to_string(),
-        name: "edit".to_string(),
-        arguments: json!({"path": path, "edits": [{"oldText": old_text, "newText": new_text}]}),
-    })
+    tool_call(
+        id,
+        "edit",
+        json!({"path": path, "edits": [{"oldText": old_text, "newText": new_text}]}),
+    )
 }
 
 mod cancellation;

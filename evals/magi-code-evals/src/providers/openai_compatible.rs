@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::env;
-use std::time::Duration;
 
 use eval_core::{RunArtifacts, ToolCall};
 use reqwest::blocking::Client;
@@ -8,11 +7,14 @@ use serde_json::{Value, json};
 
 use crate::error::{EvalHarnessError, Result};
 use crate::fixture::PromptFixture;
+use crate::providers::common::{
+    artifacts_from_parts, blocking_client, bounded_text, push_limited_tool_arguments,
+    sse_data_events,
+};
 use crate::providers::transcript::provider_transcript;
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
-const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct OpenAiCompatibleConfig {
@@ -78,10 +80,7 @@ pub struct OpenAiCompatibleProvider {
 
 impl OpenAiCompatibleProvider {
     pub fn new(config: OpenAiCompatibleConfig) -> Self {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(120))
-            .build()
-            .expect("reqwest client config is valid");
+        let client = blocking_client();
         Self { config, client }
     }
 
@@ -178,15 +177,8 @@ impl OpenAiCompatibleProvider {
                 }
             }),
         );
-        let mut artifacts = RunArtifacts::new()
-            .with_tool_calls(parsed.tool_calls)
+        let artifacts = artifacts_from_parts(parsed.tool_calls, parsed.final_text, parsed.tokens)
             .with_transcript(transcript);
-        if let Some(final_text) = parsed.final_text.filter(|text| !text.is_empty()) {
-            artifacts = artifacts.with_final_text(final_text);
-        }
-        if let Some(tokens) = parsed.tokens {
-            artifacts = artifacts.with_tokens(tokens);
-        }
         Ok(artifacts)
     }
 
@@ -263,14 +255,11 @@ struct PendingToolCall {
 
 pub fn parse_openai_compatible_sse(text: &str) -> Result<RunArtifacts> {
     let parsed = parse_stream(text)?;
-    let mut artifacts = RunArtifacts::new().with_tool_calls(parsed.tool_calls);
-    if let Some(final_text) = parsed.final_text.filter(|text| !text.is_empty()) {
-        artifacts = artifacts.with_final_text(final_text);
-    }
-    if let Some(tokens) = parsed.tokens {
-        artifacts = artifacts.with_tokens(tokens);
-    }
-    Ok(artifacts)
+    Ok(artifacts_from_parts(
+        parsed.tool_calls,
+        parsed.final_text,
+        parsed.tokens,
+    ))
 }
 
 fn parse_stream(text: &str) -> Result<ParsedChatStream> {
@@ -373,13 +362,7 @@ fn record_tool_delta(
         .pointer("/function/arguments")
         .and_then(Value::as_str)
     {
-        let next_len = pending.arguments_text.len().saturating_add(arguments.len());
-        if next_len > MAX_TOOL_ARGUMENT_BYTES {
-            return Err(EvalHarnessError::ProviderSse(
-                "OpenAI-compatible tool arguments exceeded maximum size".to_owned(),
-            ));
-        }
-        pending.arguments_text.push_str(arguments);
+        push_limited_tool_arguments(&mut pending.arguments_text, arguments, "OpenAI-compatible")?;
     }
     Ok(())
 }
@@ -515,35 +498,6 @@ fn raw_sse_data_lines(text: &str) -> String {
         .filter(|line| line.trim_start().starts_with("data:"))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn sse_data_events(text: &str) -> Vec<String> {
-    text.split("\n\n")
-        .flat_map(|event| event.split("\r\n\r\n"))
-        .filter_map(|event| {
-            let mut data_lines = event
-                .lines()
-                .filter_map(|line| line.strip_prefix("data:").map(str::trim));
-            let first = data_lines.next()?;
-            let mut data = first.to_owned();
-            for line in data_lines {
-                data.push('\n');
-                data.push_str(line);
-            }
-            Some(data)
-        })
-        .collect()
-}
-
-fn bounded_text(text: &str, limit: usize) -> String {
-    if text.len() <= limit {
-        return text.to_owned();
-    }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…[truncated]", &text[..end])
 }
 
 #[cfg(test)]

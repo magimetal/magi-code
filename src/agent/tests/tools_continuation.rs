@@ -9,12 +9,9 @@ fn reasoning_only_turn_auto_continues_once() {
     let provider = ScriptedProvider::new(vec![
         vec![
             ProviderEvent::ReasoningSummaryComplete("thinking only".to_string()),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
+        text_done("done"),
     ]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
@@ -60,15 +57,9 @@ fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() 
     let tool_call_count = 128;
     let first_turn = (0..tool_call_count)
         .map(|index| read_call(&format!("call_{index}")))
-        .chain(std::iter::once(ProviderEvent::Done))
+        .chain(std::iter::once(done()))
         .collect::<Vec<_>>();
-    let provider = ScriptedProvider::new(vec![
-        first_turn,
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![first_turn, text_done("done")]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
@@ -103,13 +94,7 @@ fn steering_update_injects_after_tool_result_and_persists_as_user_input() {
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_steer"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_steer"), text_done("done")]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let steering = AgentSteering::new();
@@ -123,19 +108,10 @@ fn steering_update_injects_after_tool_result_and_persists_as_user_input() {
         .run_print_with_tools_streaming_output_cancellable_with_steering(
             &provider,
             AgentRunRequest {
-                initial_instructions: &[],
-                prompt: "read file",
                 tools: Some(&tools),
-                hooks: None,
                 session: Some(&session),
-                cwd: temp.path(),
                 output_sink: Some(&mut sink),
-                cancellation: AgentCancellation::default(),
-                session_title_job: None,
-                semantic_progress_timeout: None,
-                invocation_mode: InvocationMode::Print,
-                agent_id: None,
-                herdr_reporter: None,
+                ..run_request("read file", temp.path())
             },
             steering,
         )
@@ -216,13 +192,7 @@ fn empty_steering_queue_does_not_inject_or_persist_mid_turn_input() {
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_empty_steer"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_empty_steer"), text_done("done")]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
@@ -230,19 +200,9 @@ fn empty_steering_queue_does_not_inject_or_persist_mid_turn_input() {
         .run_print_with_tools_streaming_output_cancellable_with_steering(
             &provider,
             AgentRunRequest {
-                initial_instructions: &[],
-                prompt: "read file",
                 tools: Some(&tools),
-                hooks: None,
                 session: Some(&session),
-                cwd: temp.path(),
-                output_sink: None,
-                cancellation: AgentCancellation::default(),
-                session_title_job: None,
-                semantic_progress_timeout: None,
-                invocation_mode: InvocationMode::Print,
-                agent_id: None,
-                herdr_reporter: None,
+                ..run_request("read file", temp.path())
             },
             AgentSteering::new(),
         )
@@ -268,13 +228,7 @@ fn empty_steering_queue_does_not_inject_or_persist_mid_turn_input() {
 fn absent_steering_handle_does_not_inject_and_continuation_still_runs() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_no_steer"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_no_steer"), text_done("done")]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
@@ -306,16 +260,7 @@ fn text_only_steering_continues_after_assistant_action() {
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![
-            ProviderEvent::TextDelta("first".to_string()),
-            ProviderEvent::Done,
-        ],
-        vec![
-            ProviderEvent::TextDelta("second".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![text_done("first"), text_done("second")]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let steering = AgentSteering::new();
     steering
@@ -328,19 +273,10 @@ fn text_only_steering_continues_after_assistant_action() {
         .run_print_with_tools_streaming_output_cancellable_with_steering(
             &provider,
             AgentRunRequest {
-                initial_instructions: &[],
-                prompt: "answer directly",
-                tools: None,
-                hooks: None,
                 session: Some(&session),
-                cwd: temp.path(),
                 output_sink: Some(&mut sink),
-                cancellation: AgentCancellation::default(),
-                session_title_job: None,
-                semantic_progress_timeout: None,
                 invocation_mode: InvocationMode::MissionControl,
-                agent_id: None,
-                herdr_reporter: None,
+                ..run_request("answer directly", temp.path())
             },
             steering,
         )
@@ -400,31 +336,14 @@ fn text_only_steering_continues_after_assistant_action() {
 #[test]
 fn after_assistant_hook_context_follows_text_before_steering_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![
-            ProviderEvent::TextDelta("first".to_string()),
-            ProviderEvent::Done,
-        ],
-        vec![
-            ProviderEvent::TextDelta("second".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
-    let hooks = HookRuntime::new(
-        temp.path(),
-        crate::config::HookSettings {
-            enabled: true,
-            after_assistant: vec![crate::config::HookDefinition {
-                label: Some("memory".into()),
-                command: "printf '%s' '{\"context_items\":[{\"role\":\"user\",\"content\":\"HOOK_CONTEXT\"}]}'".into(),
-                provider_context_injection: Some(true),
-                ..crate::config::HookDefinition::default()
-            }],
-            ..crate::config::HookSettings::default()
-        },
-        true,
-    )
-    .unwrap();
+    let provider = ScriptedProvider::new(vec![text_done("first"), text_done("second")]);
+    let mut hook_settings = after_assistant_hook(
+        "memory",
+        "printf '%s' '{\"context_items\":[{\"role\":\"user\",\"content\":\"HOOK_CONTEXT\"}]}'",
+        None,
+    );
+    hook_settings.after_assistant[0].provider_context_injection = Some(true);
+    let hooks = HookRuntime::new(temp.path(), hook_settings, true).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let steering = AgentSteering::new();
     steering
@@ -472,10 +391,7 @@ fn final_assistant_boundary_without_pending_steering_emits_no_diagnostic() {
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("done".to_string()),
-        ProviderEvent::Done,
-    ]]);
+    let provider = ScriptedProvider::new(vec![text_done("done")]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
 
@@ -518,12 +434,8 @@ fn tool_turn_assistant_complete_precedes_chunk_flush_and_tool_lifecycle() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "tool text").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![
-            ProviderEvent::TextDelta("I will inspect.".to_string()),
-            read_call("call_order"),
-            ProviderEvent::Done,
-        ],
-        vec![ProviderEvent::Done],
+        vec![text("I will inspect."), read_call("call_order"), done()],
+        vec![done()],
     ]);
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
@@ -570,15 +482,8 @@ fn mixed_text_tool_turn_emits_assistant_complete_before_tools() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "tool text").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![
-            ProviderEvent::TextDelta("I will inspect.".to_string()),
-            read_call("call_mixed"),
-            ProviderEvent::Done,
-        ],
-        vec![
-            ProviderEvent::TextDelta(" done".to_string()),
-            ProviderEvent::Done,
-        ],
+        vec![text("I will inspect."), read_call("call_mixed"), done()],
+        text_done(" done"),
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -627,7 +532,7 @@ fn post_tool_continuation_no_progress_error_preserves_tool_result_output() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "final tool text").unwrap();
     let provider = PostToolContinuationFailingProvider {
-        requests: Mutex::new(Vec::new()),
+        requests: RecordedRequests::default(),
     };
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -667,7 +572,7 @@ fn post_tool_continuation_no_progress_error_preserves_tool_result_output() {
 fn subagents_final_result_is_sent_to_parent_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(ParentSubagentProvider {
-        requests: Mutex::new(Vec::new()),
+        requests: RecordedRequests::default(),
     });
     let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let base_tools = ToolRuntime::new(temp.path()).unwrap();
@@ -739,7 +644,7 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "child file text").unwrap();
     let provider = Arc::new(ParentSubagentMixedToolProvider {
-        requests: Mutex::new(Vec::new()),
+        requests: RecordedRequests::default(),
     });
     let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let base_tools = ToolRuntime::new(temp.path()).unwrap();
@@ -824,7 +729,7 @@ fn inherited_child_hook_context_stays_child_local() {
     )
     .unwrap();
     let provider = Arc::new(ParentSubagentMixedToolProvider {
-        requests: Mutex::new(Vec::new()),
+        requests: RecordedRequests::default(),
     });
     let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let session_root = temp.path().join("sessions");
@@ -948,7 +853,7 @@ fn inherited_child_hook_context_stays_child_local() {
 fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(ParentSubagentHookFailureProvider {
-        requests: Mutex::new(Vec::new()),
+        requests: RecordedRequests::default(),
     });
     let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let base_tools = ToolRuntime::new(temp.path()).unwrap();
@@ -1053,7 +958,7 @@ fn tool_output_compression_changes_provider_output_only() {
             "call_diff",
             "git --no-pager diff --no-index before.txt after.txt",
         )],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let tools = ToolRuntime::new_with_settings(
         temp.path(),
@@ -1164,10 +1069,7 @@ fn cancellation_during_provider_callback_stops_before_tool_dispatch() {
 fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), vec![done()]]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let hooks = HookRuntime::new(
         temp.path(),
@@ -1225,23 +1127,18 @@ fn before_hook_block_prevents_target_tool_dispatch() {
     let provider = ScriptedProvider::new(vec![
         vec![
             write_call("call_write", "blocked.txt", "should-not-write"),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let hooks = HookRuntime::new(
         temp.path(),
-        crate::config::HookSettings {
-            enabled: true,
-            before_tool: vec![crate::config::HookDefinition {
-                label: Some("gate".into()),
-                command: "exit 9".into(),
-                failure_policy: Some(crate::config::HookFailurePolicy::Block),
-                ..crate::config::HookDefinition::default()
-            }],
-            ..crate::config::HookSettings::default()
-        },
+        before_tool_hook(
+            "gate",
+            "exit 9",
+            Some(crate::config::HookFailurePolicy::Block),
+        ),
         true,
     )
     .unwrap();
@@ -1283,25 +1180,17 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("should-not-continue".into()),
-            ProviderEvent::Done,
-        ],
+        read_done("call_1"),
+        vec![text("should-not-continue"), done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let hooks = HookRuntime::new(
         temp.path(),
-        crate::config::HookSettings {
-            enabled: true,
-            after_tool: vec![crate::config::HookDefinition {
-                label: Some("strict".into()),
-                command: "printf after-secret; exit 4".into(),
-                failure_policy: Some(crate::config::HookFailurePolicy::Fail),
-                ..crate::config::HookDefinition::default()
-            }],
-            ..crate::config::HookSettings::default()
-        },
+        after_tool_hook(
+            "strict",
+            "printf after-secret; exit 4",
+            Some(crate::config::HookFailurePolicy::Fail),
+        ),
         true,
     )
     .unwrap();
@@ -1339,11 +1228,8 @@ fn after_hook_block_action_stops_before_provider_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("should-not-continue".into()),
-            ProviderEvent::Done,
-        ],
+        read_done("call_1"),
+        vec![text("should-not-continue"), done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let hooks = HookRuntime::new(
@@ -1393,10 +1279,7 @@ fn after_hook_block_action_stops_before_provider_continuation() {
 fn thinking_level_is_attached_to_initial_and_continuation_requests() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), vec![done()]]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("gpt-5", &[], &SkillDiscovery::default())
         .with_thinking_level(crate::thinking::ThinkingLevel::High);
@@ -1419,13 +1302,8 @@ fn text_then_tool_flushes_assistant_chunk_before_tool_call() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![
-            ProviderEvent::TextDelta("before ".to_string()),
-            ProviderEvent::TextDelta("tool".to_string()),
-            read_call("call_1"),
-            ProviderEvent::Done,
-        ],
-        vec![ProviderEvent::Done],
+        vec![text("before "), text("tool"), read_call("call_1"), done()],
+        vec![done()],
     ]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -1450,10 +1328,7 @@ fn text_then_tool_flushes_assistant_chunk_before_tool_call() {
 fn sink_error_during_activity_finished_stops_without_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), vec![done()]]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let tools = ToolRuntime::new(temp.path()).unwrap();
@@ -1487,10 +1362,7 @@ fn sink_error_during_activity_finished_stops_without_continuation() {
 fn sink_error_during_tool_result_stops_without_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), vec![done()]]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let tools = ToolRuntime::new(temp.path()).unwrap();
@@ -1524,11 +1396,8 @@ fn sink_error_during_tool_result_stops_without_continuation() {
 fn sink_error_during_tool_turn_assistant_complete_flushes_assistant_chunk() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::TextDelta("before tool".to_string()),
-        read_call("call_1"),
-        ProviderEvent::Done,
-    ]]);
+    let provider =
+        ScriptedProvider::new(vec![vec![text("before tool"), read_call("call_1"), done()]]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let tools = ToolRuntime::new(temp.path()).unwrap();
@@ -1565,15 +1434,8 @@ fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "file contents").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![
-            ProviderEvent::TextDelta("I'll read.".to_string()),
-            read_call("call_1"),
-            ProviderEvent::Done,
-        ],
-        vec![
-            ProviderEvent::TextDelta("Done.".to_string()),
-            ProviderEvent::Done,
-        ],
+        vec![text("I'll read."), read_call("call_1"), done()],
+        text_done("Done."),
     ]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -1639,15 +1501,8 @@ fn assistant_complete_emitted_after_tool_result_for_pre_tool_segment_recovery() 
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "file contents").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![
-            ProviderEvent::TextDelta("I'll read.".to_string()),
-            read_call("call_1"),
-            ProviderEvent::Done,
-        ],
-        vec![
-            ProviderEvent::TextDelta("Done.".to_string()),
-            ProviderEvent::Done,
-        ],
+        vec![text("I'll read."), read_call("call_1"), done()],
+        text_done("Done."),
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -1692,9 +1547,9 @@ fn write_tool_start_event_precedes_result_and_provider_gets_raw_output() {
     let provider = ScriptedProvider::new(vec![
         vec![
             write_call("call_write", "new.txt", "secret payload"),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -1736,9 +1591,9 @@ fn edit_tool_start_event_precedes_failure_result_and_provider_gets_raw_error() {
     let provider = ScriptedProvider::new(vec![
         vec![
             edit_call("call_edit", "file.txt", "missing", "secret replacement"),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -1785,10 +1640,7 @@ fn edit_tool_start_event_precedes_failure_result_and_provider_gets_raw_error() {
 fn tool_result_reconciliation_does_not_emit_redundant_final_activity_delta() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), vec![done()]]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
@@ -1820,10 +1672,7 @@ fn tool_result_reconciliation_does_not_emit_redundant_final_activity_delta() {
 fn fallback_tool_result_uses_display_activity_id_without_provider_continuation_change() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call(""), ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![vec![read_call(""), done()], vec![done()]]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
@@ -1851,13 +1700,7 @@ fn fallback_tool_result_uses_display_activity_id_without_provider_continuation_c
 fn visible_tool_blocks_do_not_change_provider_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), text_done("done")]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
@@ -1890,19 +1733,16 @@ fn visible_tool_blocks_capture_two_iterations_in_order() {
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     std::fs::write(temp.path().join("other.txt"), "world").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
+        read_done("call_1"),
         vec![
             ProviderEvent::ToolCall(ToolCall {
                 id: "call_2".to_string(),
                 name: "read".to_string(),
                 arguments: json!({"path":"other.txt"}),
             }),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
+        text_done("done"),
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -1936,12 +1776,9 @@ fn visible_tool_blocks_display_failures_and_preserve_raw_failure_content() {
                 name: "read".to_string(),
                 arguments: json!({"path":"missing.txt"}),
             }),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![
-            ProviderEvent::TextDelta("handled".to_string()),
-            ProviderEvent::Done,
-        ],
+        vec![text("handled"), done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -1980,12 +1817,9 @@ fn agent_executes_subagents_tool_call_and_continues() {
                 name: "subagents".to_string(),
                 arguments: json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
             }),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![
-            ProviderEvent::TextDelta("aggregated".to_string()),
-            ProviderEvent::Done,
-        ],
+        vec![text("aggregated"), done()],
     ]);
     let captured_args = Arc::new(Mutex::new(Vec::new()));
     let captured_args_for_runner = Arc::clone(&captured_args);
@@ -2024,12 +1858,9 @@ fn duplicate_tool_call_is_blocked_before_second_dispatch() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("unreachable".to_string()),
-            ProviderEvent::Done,
-        ],
+        read_done("call_1"),
+        read_done("call_1"),
+        vec![text("unreachable"), done()],
     ]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -2076,11 +1907,8 @@ fn duplicate_tool_call_is_blocked_before_second_dispatch() {
 fn same_turn_duplicate_tool_call_is_blocked() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        read_call("call_1"),
-        read_call("call_1"),
-        ProviderEvent::Done,
-    ]]);
+    let provider =
+        ScriptedProvider::new(vec![vec![read_call("call_1"), read_call("call_1"), done()]]);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
     let tools = ToolRuntime::new(temp.path()).unwrap();
@@ -2130,7 +1958,7 @@ fn tool_calls_with_different_ids_are_not_duplicates() {
                 name: "read".to_string(),
                 arguments: json!({"path":"file.txt","offset":0}),
             }),
-            ProviderEvent::Done,
+            done(),
         ],
         vec![
             ProviderEvent::ToolCall(ToolCall {
@@ -2138,9 +1966,9 @@ fn tool_calls_with_different_ids_are_not_duplicates() {
                 name: "read".to_string(),
                 arguments: json!({"path":"file.txt","offset":1}),
             }),
-            ProviderEvent::Done,
+            done(),
         ],
-        vec![ProviderEvent::Done],
+        vec![done()],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -2164,7 +1992,7 @@ fn conflicting_duplicate_tool_call_id_stops_before_second_dispatch() {
                 name: "read".to_string(),
                 arguments: json!({"path":"file.txt","offset":0}),
             }),
-            ProviderEvent::Done,
+            done(),
         ],
         vec![
             ProviderEvent::ToolCall(ToolCall {
@@ -2172,7 +2000,7 @@ fn conflicting_duplicate_tool_call_id_stops_before_second_dispatch() {
                 name: "read".to_string(),
                 arguments: json!({"path":"file.txt","offset":1}),
             }),
-            ProviderEvent::Done,
+            done(),
         ],
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
@@ -2192,12 +2020,9 @@ fn agent_supports_multiple_tool_iterations() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![read_call("call_2"), ProviderEvent::Done],
-        vec![
-            ProviderEvent::TextDelta("done".to_string()),
-            ProviderEvent::Done,
-        ],
+        read_done("call_1"),
+        read_done("call_2"),
+        text_done("done"),
     ]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
@@ -2216,12 +2041,9 @@ fn agent_continues_past_eight_tool_iterations() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let mut responses = (0..9)
-        .map(|index| vec![read_call(&format!("call_{index}")), ProviderEvent::Done])
+        .map(|index| vec![read_call(&format!("call_{index}")), done()])
         .collect::<Vec<_>>();
-    responses.push(vec![
-        ProviderEvent::TextDelta("done".to_string()),
-        ProviderEvent::Done,
-    ]);
+    responses.push(text_done("done"));
     let provider = ScriptedProvider::new(responses);
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -2243,10 +2065,7 @@ fn agent_continues_past_eight_tool_iterations() {
 fn continuation_over_window_fails_before_provider_dispatch() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "x".repeat(60_000)).unwrap();
-    let provider = ScriptedProvider::new(vec![
-        vec![read_call("call_1"), ProviderEvent::Done],
-        vec![ProviderEvent::Done],
-    ]);
+    let provider = ScriptedProvider::new(vec![read_done("call_1"), vec![done()]]);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {

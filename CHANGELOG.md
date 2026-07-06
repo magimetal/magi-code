@@ -12,6 +12,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added shared `run_bounded_child_process` helper in `src/tools/process.rs` consolidating duplicated subprocess lifecycle logic (pipe readers, truncation flags, cancellation polling, timeout, process-tree cleanup) previously duplicated across bash, grep, ast_grep, and browser tools.
 - Added shared `ReplayDropTrace` helper in `src/providers/replay_trace.rs` consolidating replay-drop counting and debug logging previously duplicated between OpenAI chat-completions and Anthropic body builders.
 - Added shared TUI render test helpers (`find_text`, `find_text_in_area`) in `src/tui/render/test_support.rs` consolidating duplicated buffer-scanning code across four render test modules.
+- Added shared `evals/magi-code-evals/src/providers/common.rs` module consolidating duplicated eval provider helpers (`bounded_text`, `sse_data_events`, `blocking_client`, `push_limited_tool_arguments`, `magi_code_auth_file_path`, `artifacts_from_parts`, `anthropic_messages_body`) across four eval provider implementations.
+- Added shared agent test fixture helpers (`event_types`, `assert_event_types`, `run_request`, `RecordedRequests`, ProviderEvent shorthand constructors, hook config builders) in `src/agent/tests/mod.rs` consolidating ~290 LOC of duplicated test ceremony.
 
 ### Changed
 
