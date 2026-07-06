@@ -94,6 +94,9 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
     "thinking_level": "default"
   },
   "no_color": false,
+  "openai_codex": {
+    "text_verbosity": "low"
+  },
   "anthropic_cache_ttl": "5m",
   "file_autocomplete_respects_gitignore": true,
   "integrations": {
@@ -231,6 +234,7 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
 Notes:
 
 - Startup generates `~/.magi-code/state/settings.schema.json` from Rust settings structs and adds `$schema: "./state/settings.schema.json"` to `settings.json` when the file is missing or already valid. Existing custom `$schema` values and unknown top-level fields are preserved. Malformed JSON, non-object JSON, serde-invalid settings, or custom-provider-invalid settings are not rewritten; runtime validation remains authoritative.
+- `openai_codex.text_verbosity` is optional and non-secret. Accepted values are `low`, `medium`, and `high`; default is `low`. It applies only to OpenAI Codex Responses API request `text.verbosity` as a provider output-style hint. It does not control reasoning effort, expose chain-of-thought, reveal encrypted reasoning, or guarantee exact output length.
 - `anthropic_cache_ttl` is optional and non-secret. Accepted values are `"5m"` and `"1h"`; it applies only to the Anthropic Messages provider and direct Claude Code provider. When absent, Claude Code sends no `cache_control`. Cache writes can increase cost, and savings depend on provider cache eligibility, minimum cacheable length, and repeated prompt shape; savings are not guaranteed.
 - `$schema` is editor metadata ignored by the settings parser. It does not validate `auth.json`, replace runtime validation, or allow credential fields in settings.
 - Legacy flat settings keys `provider`, `model`, `thinking_level`, `herdr`, and `disabled_skills` are still read for existing files. Canonical writes use `selected_model`, `integrations.herdr`, and `skills.disabled` and do not re-emit those legacy flat keys.
@@ -272,6 +276,7 @@ Notes:
 | `MC_MODEL` | `selected_model.model` | None | Non-secret runtime option. |
 | `NO_COLOR` | `no_color` | None | Non-secret styling option; env presence overrides settings. |
 | `MC_HOME` | None | None | Bootstrap path selector for config/state location. |
+| OpenAI Codex text verbosity | `openai_codex.text_verbosity` (`"low"`, `"medium"`, or `"high"`) | None | Optional non-secret Codex response text verbosity hint. Defaults `low`; does not control reasoning effort or hidden chain-of-thought. |
 | Anthropic prompt-cache TTL | `anthropic_cache_ttl` (`"5m"` or `"1h"`) | None | Optional non-secret request-cache setting for `anthropic` and direct `claude-code` providers only. Claude Code sends no cache control when absent; cache writes can increase cost and savings are not guaranteed. |
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
 | Custom provider metadata namespace | `custom_providers.<id>.models_dev_provider` | `custom_providers.<id>` | Optional non-secret exact `models.dev` provider namespace for catalog enrichment; explicit values override provider-id fallback; never a credential. |

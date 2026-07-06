@@ -523,6 +523,7 @@ fn run_provider_once_streaming_inner(
         };
     let agent_config = AgentSessionConfig::new(selection.provider.clone(), model.clone())
         .with_thinking_level(thinking_level)
+        .with_text_verbosity(settings.openai_codex.text_verbosity)
         .with_thinking_levels(thinking_levels)
         .with_default_reasoning_summary(send_default_reasoning_summary)
         .with_context_budget(context_budget)

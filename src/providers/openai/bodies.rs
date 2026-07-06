@@ -307,7 +307,7 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
         "stream": true,
         "instructions": instructions,
         "input": state.input,
-        "text": {"verbosity": "low"},
+        "text": {"verbosity": request.text_verbosity().as_api_str()},
         "include": ["reasoning.encrypted_content"],
     });
     if let Some(prompt_cache_key) = request.prompt_cache_key() {

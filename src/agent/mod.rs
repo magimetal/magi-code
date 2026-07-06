@@ -33,6 +33,7 @@ use self::{
 };
 use crate::{
     agent::cancellation::{AgentCancellation, is_run_canceled},
+    config::TextVerbosity,
     context::{
         ContextBudget, ContextCache, ContextCacheEntry, ContextTokenCount,
         build_conversation_replay, conversation_cache_material,
@@ -162,6 +163,7 @@ pub struct AgentSession {
     system_prompt: String,
     context_budget: ContextBudget,
     thinking_level: crate::thinking::ThinkingLevel,
+    text_verbosity: TextVerbosity,
     thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     send_default_reasoning_summary: bool,
     context_cache_dir: Option<PathBuf>,
@@ -173,6 +175,7 @@ pub(crate) struct AgentSessionConfig {
     model: String,
     context_budget: ContextBudget,
     thinking_level: crate::thinking::ThinkingLevel,
+    text_verbosity: TextVerbosity,
     thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     send_default_reasoning_summary: bool,
     context_cache_dir: Option<PathBuf>,
@@ -185,6 +188,7 @@ impl AgentSessionConfig {
             model: normalize_agent_identifier(model.into(), "model"),
             context_budget: ContextBudget::default(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
+            text_verbosity: TextVerbosity::Low,
             thinking_levels: crate::thinking::default_thinking_levels(),
             send_default_reasoning_summary: false,
             context_cache_dir: None,
@@ -210,6 +214,11 @@ impl AgentSessionConfig {
         thinking_level: crate::thinking::ThinkingLevel,
     ) -> Self {
         self.thinking_level = thinking_level;
+        self
+    }
+
+    pub(crate) fn with_text_verbosity(mut self, text_verbosity: TextVerbosity) -> Self {
+        self.text_verbosity = text_verbosity;
         self
     }
 
@@ -568,6 +577,7 @@ impl AgentSession {
             system_prompt,
             context_budget: config.context_budget,
             thinking_level: config.thinking_level,
+            text_verbosity: config.text_verbosity,
             thinking_levels: config.thinking_levels,
             send_default_reasoning_summary: config.send_default_reasoning_summary,
             context_cache_dir: config.context_cache_dir,
@@ -580,6 +590,7 @@ impl AgentSession {
         let mut agent = self
             .with_provider_id(config.provider_id)
             .with_thinking_level(config.thinking_level)
+            .with_text_verbosity(config.text_verbosity)
             .with_thinking_levels(config.thinking_levels)
             .with_default_reasoning_summary(config.send_default_reasoning_summary)
             .with_context_budget(config.context_budget);
@@ -628,6 +639,11 @@ impl AgentSession {
         thinking_level: crate::thinking::ThinkingLevel,
     ) -> Self {
         self.thinking_level = thinking_level;
+        self
+    }
+
+    pub(crate) fn with_text_verbosity(mut self, text_verbosity: TextVerbosity) -> Self {
+        self.text_verbosity = text_verbosity;
         self
     }
 
@@ -1455,6 +1471,7 @@ impl AgentSession {
             .unwrap_or(true);
         let mut request = ProviderRequest::from_conversation(self.model.clone(), conversation)
             .with_thinking_level(self.thinking_level)
+            .with_text_verbosity(self.text_verbosity)
             .with_default_reasoning_summary(self.send_default_reasoning_summary)
             .with_subagents_tool_enabled(subagents_tool_enabled)
             .with_disabled_tool_names(disabled_tool_names.into_iter().collect())
@@ -1490,6 +1507,7 @@ impl AgentSession {
             turn_items,
         )
         .with_thinking_level(self.thinking_level)
+        .with_text_verbosity(self.text_verbosity)
         .with_default_reasoning_summary(self.send_default_reasoning_summary)
         .with_subagents_tool_enabled(subagents_tool_enabled)
         .with_disabled_tool_names(disabled_tool_names.into_iter().collect())
