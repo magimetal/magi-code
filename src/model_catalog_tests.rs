@@ -1437,6 +1437,24 @@ fn cached_model_context_window_reads_selected_catalog_entry() {
 }
 
 #[test]
+fn cached_model_max_output_tokens_reads_selected_catalog_entry() {
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    let mut entry = ModelCatalogEntry::new(providers::ANTHROPIC_PROVIDER, "claude-test");
+    entry.max_output_tokens = Some(8192);
+    write_catalog_cache(&paths, providers::ANTHROPIC_PROVIDER, &[entry]).unwrap();
+
+    assert_eq!(
+        cached_model_max_output_tokens(&paths, providers::ANTHROPIC_PROVIDER, "claude-test"),
+        Some(8192)
+    );
+    assert_eq!(
+        cached_model_max_output_tokens(&paths, providers::ANTHROPIC_PROVIDER, "missing"),
+        None
+    );
+}
+
+#[test]
 fn model_catalog_cache_rejects_bad_provider_path_corrupt_json_and_old_schema() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));

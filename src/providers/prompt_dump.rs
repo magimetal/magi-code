@@ -51,11 +51,12 @@ pub(crate) fn provider_prompt_dump(
         ],
     );
     match target {
-        PromptDumpProviderTarget::Anthropic => {
-            dump_from_anthropic_body(anthropic_messages_body(&request.model, &request), "system")
-        }
+        PromptDumpProviderTarget::Anthropic => dump_from_anthropic_body(
+            anthropic_messages_body(&request.model, &request, None),
+            "system",
+        ),
         PromptDumpProviderTarget::ClaudeCode => dump_from_anthropic_body(
-            claude_code_messages_body(&request.model, &request, false, None),
+            claude_code_messages_body(&request.model, &request, false, None, None),
             "system",
         ),
         PromptDumpProviderTarget::OpenAi | PromptDumpProviderTarget::OpenAiCompatible => {
@@ -165,7 +166,7 @@ mod tests {
     #[test]
     fn dump_prompt_provider_payload_parity_anthropic() {
         let request = request_with_system_prompt("runtime prompt");
-        let body = anthropic_messages_body(&request.model, &request);
+        let body = anthropic_messages_body(&request.model, &request, None);
         let dump = provider_prompt_dump(
             PromptDumpProviderTarget::Anthropic,
             "runtime prompt".to_string(),

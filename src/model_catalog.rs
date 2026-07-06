@@ -869,6 +869,15 @@ pub fn cached_model_context_window(paths: &McPaths, provider: &str, model: &str)
     usize::try_from(context_window).ok()
 }
 
+pub fn cached_model_max_output_tokens(paths: &McPaths, provider: &str, model: &str) -> Option<u64> {
+    let cached = read_catalog_cache_for_configured_provider(paths, provider)?;
+    cached
+        .entries
+        .iter()
+        .find(|entry| entry.provider == provider && entry.model == model)
+        .and_then(|entry| entry.max_output_tokens)
+}
+
 pub(crate) fn cached_model_thinking_levels(
     paths: &McPaths,
     provider: &str,
