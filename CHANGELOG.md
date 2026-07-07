@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-07-06
+
 ### Added
 
 - Added local `/changes` and `/rewind [--to <turn>] [--dry-run]` commands backed by per-session file-tool checkpoints. Shell and Mission Control handle them locally without provider routing; rewind previews are hash-gated, confirmation-protected, secret-safe, and checkpoint storage is pruned with deleted sessions.

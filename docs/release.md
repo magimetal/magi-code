@@ -44,6 +44,24 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.51.0`
+
+`v0.51.0` is a minor release adding local `/changes` and `/rewind` commands for range-based filesystem restore via per-session checkpoints, and fixing the Claude Code `/login` unsupported-provider error.
+
+Before tagging `v0.51.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.51.0"` and README badges or version references match.
+2. Confirm the `v0.51.0` changelog calls out:
+   - Added local `/changes` and `/rewind [--to <turn>] [--dry-run]` commands backed by per-session file-tool checkpoints, handled locally in Shell and Mission Control without provider routing.
+   - Fixed Claude Code `/login` showing an `unsupported login provider` error: selecting `claude-code` now shows accurate setup guidance without spawning an OpenAI Codex login worker.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.51.0`.
+5. Commit with subject `release: v0.51.0`.
+6. Create and push the immutable annotated tag `v0.51.0`.
+7. Publish a GitHub Release for `v0.51.0` using the changelog notes.
+
+Do not tag `v0.51.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.50.1`
 
 `v0.50.1` is a patch release adding the `openai_codex_text_verbosity` setting for OpenAI Codex response verbosity control and fixing the Anthropic `max_tokens=4096` hard-coded cap that truncated long responses.
