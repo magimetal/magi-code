@@ -24,6 +24,7 @@ pub(crate) enum SessionEventKind {
     SessionTitle,
     Compaction,
     Diagnostic,
+    Rewind,
     SubdirInstructionLoad,
 }
 
@@ -48,6 +49,7 @@ impl SessionEventKind {
             Self::SessionTitle => "session_title",
             Self::Compaction => "compaction",
             Self::Diagnostic => "diagnostic",
+            Self::Rewind => "rewind",
             Self::SubdirInstructionLoad => "subdir_instruction_load",
         }
     }
@@ -72,6 +74,7 @@ impl SessionEventKind {
             "session_title" => Some(Self::SessionTitle),
             "compaction" => Some(Self::Compaction),
             "diagnostic" => Some(Self::Diagnostic),
+            "rewind" => Some(Self::Rewind),
             "subdir_instruction_load" => Some(Self::SubdirInstructionLoad),
             _ => None,
         }
@@ -89,6 +92,7 @@ impl SessionEventKind {
                 | Self::ContextCache
                 | Self::SessionTitle
                 | Self::Diagnostic
+                | Self::Rewind
                 | Self::SubdirInstructionLoad
         )
     }
@@ -148,6 +152,29 @@ mod tests {
     use crate::sessions::SessionManager;
     use serde_json::json;
     use tempfile::TempDir;
+
+    #[test]
+    fn rewind_event_round_trips_without_bytes() {
+        let temp = TempDir::new().unwrap();
+        let event = SessionEvent::new_kind(
+            SessionEventKind::Rewind,
+            "session".to_string(),
+            temp.path().to_path_buf(),
+            json!({
+                "target_turn": 2,
+                "latest_turn": 4,
+                "paths": [{"path":"src/lib.rs", "status":"restored"}],
+                "counts": {"Restored": 1}
+            }),
+        );
+
+        let serialized = serde_json::to_string(&event).unwrap();
+        assert!(!serialized.contains("old bytes"));
+        assert!(!serialized.contains("new bytes"));
+        let parsed: SessionEvent = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(parsed.kind(), Some(SessionEventKind::Rewind));
+        assert_eq!(parsed.payload["target_turn"], 2);
+    }
 
     #[test]
     fn session_event_kind_preserves_jsonl_event_type_strings() {

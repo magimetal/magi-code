@@ -1,3 +1,4 @@
+pub(crate) mod rewind;
 pub(crate) mod runtime;
 
 use std::collections::BTreeMap;
@@ -9,6 +10,8 @@ pub enum BuiltInCommand {
     Logout,
     Compact,
     New,
+    Changes,
+    Rewind,
     Model,
     Models,
     Mcp,
@@ -22,12 +25,14 @@ pub enum BuiltInCommand {
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Help,
         Self::Login,
         Self::Logout,
         Self::Compact,
         Self::New,
+        Self::Changes,
+        Self::Rewind,
         Self::Model,
         Self::Models,
         Self::Mcp,
@@ -47,6 +52,8 @@ impl BuiltInCommand {
             Self::Logout => "logout",
             Self::Compact => "compact",
             Self::New => "new",
+            Self::Changes => "changes",
+            Self::Rewind => "rewind",
             Self::Model => "setmodel",
             Self::Models => "models",
             Self::Mcp => "mcp",
@@ -67,6 +74,8 @@ impl BuiltInCommand {
             Self::Logout => "remove provider auth or custom provider metadata",
             Self::Compact => "summarize earlier session turns into a replay boundary",
             Self::New => "start a new session",
+            Self::Changes => "show rewindable local filesystem changes for this session",
+            Self::Rewind => "preview or restore local filesystem changes from prior turns",
             Self::Model => "select a provider-qualified model",
             Self::Models => "manage model availability",
             Self::Mcp => "manage MCP server availability",
@@ -261,6 +270,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                "changes",
                 "compact",
                 "help",
                 "login",
@@ -270,6 +280,7 @@ mod tests {
                 "new",
                 "prune-sessions",
                 "quit",
+                "rewind",
                 "sessions",
                 "setmodel",
                 "skills",
@@ -297,6 +308,14 @@ mod tests {
         assert_eq!(
             registry.get("/new").map(|command| command.command),
             Some(BuiltInCommand::New)
+        );
+        assert_eq!(
+            registry.get("/changes").map(|command| command.command),
+            Some(BuiltInCommand::Changes)
+        );
+        assert_eq!(
+            registry.get("/rewind").map(|command| command.command),
+            Some(BuiltInCommand::Rewind)
         );
         assert_eq!(
             registry.get("/models").map(|command| command.command),

@@ -2305,6 +2305,7 @@ mod tests {
             cache: temp.path().join("mc/cache"),
             state: temp.path().join("mc/state"),
             sessions: temp.path().join("mc/sessions"),
+            checkpoints: temp.path().join("mc/checkpoints"),
             skills: temp.path().join("mc/skills"),
             prompts: temp.path().join("mc/prompts"),
             subagents: temp.path().join("mc/subagents"),

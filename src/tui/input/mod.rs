@@ -185,6 +185,8 @@ pub(crate) enum InputAction {
     CancelLogout,
     ConfirmCustomProviderReplacement,
     CancelCustomProviderReplacement,
+    ConfirmRewind,
+    CancelRewind,
     CancelRunningPrompt,
     OpenSetModel,
     RefreshGitPane(GitRefreshReason),
@@ -220,6 +222,7 @@ pub(crate) struct KeyViewports {
     pub(crate) activity_tree: Option<ActivityTreeViewport>,
     pub(crate) detail: Option<DetailViewport>,
     pub(crate) system_prompt: Option<SystemPromptViewport>,
+    pub(crate) rewind_modal: Option<SystemPromptViewport>,
     pub(crate) login_picker: Option<PickerViewport>,
     pub(crate) model_picker: Option<PickerViewport>,
     pub(crate) sessions_modal: Option<SessionPickerViewport>,
@@ -357,6 +360,10 @@ fn handle_key_inner_at(
         .system_prompt
         .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
         .safe();
+    let rewind_modal_viewport = viewports
+        .rewind_modal
+        .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
+        .safe();
     let login_picker_viewport = viewports
         .login_picker
         .unwrap_or(DEFAULT_PICKER_VIEWPORT)
@@ -397,6 +404,7 @@ fn handle_key_inner_at(
 
     let modal_viewports = modal::ModalKeyViewports {
         system_prompt: system_prompt_viewport,
+        rewind_modal: rewind_modal_viewport,
         login_picker: login_picker_viewport,
         model_picker: model_picker_viewport,
         sessions_modal: sessions_modal_viewport,

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added local `/changes` and `/rewind [--to <turn>] [--dry-run]` commands backed by per-session file-tool checkpoints. Shell and Mission Control handle them locally without provider routing; rewind previews are hash-gated, confirmation-protected, secret-safe, and checkpoint storage is pruned with deleted sessions.
+
 ### Fixed
 
 - Fixed Claude Code `/login` showing an `unsupported login provider` error in the TUI, interactive shell, and non-interactive shell: selecting `claude-code` now shows accurate setup guidance (`claude auth login`, credential sources, provider-keyed API key fallback) without spawning an OpenAI Codex login worker. Claude Code login picker status now reflects actual `claude-code` auth readiness instead of OpenAI-style OAuth account fields.

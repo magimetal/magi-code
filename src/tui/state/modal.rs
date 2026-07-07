@@ -319,6 +319,16 @@ pub(crate) struct SystemPromptModalState {
     pub(crate) scroll: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RewindModalState {
+    pub(crate) content: String,
+    pub(crate) plan: Option<crate::checkpoints::RestorePlan>,
+    pub(crate) plans: Vec<crate::checkpoints::RestorePlan>,
+    pub(crate) selected: usize,
+    pub(crate) dry_run: bool,
+    pub(crate) scroll: usize,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ModalState {
     pub(crate) model_picker: Option<ModelPickerState>,
@@ -329,6 +339,7 @@ pub(crate) struct ModalState {
     pub(crate) custom_provider_replacement_confirmation:
         Option<CustomProviderReplacementConfirmationState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
+    pub(crate) rewind_modal: Option<RewindModalState>,
     pub(crate) skills_modal: Option<SkillsModalState>,
     pub(crate) mcp_modal: Option<McpModalState>,
     pub(crate) tools_modal: Option<ToolsModalState>,
@@ -346,6 +357,7 @@ impl ModalState {
             || self.logout_confirmation.is_some()
             || self.custom_provider_replacement_confirmation.is_some()
             || self.system_prompt_modal.is_some()
+            || self.rewind_modal.is_some()
             || self.skills_modal.is_some()
             || self.mcp_modal.is_some()
             || self.tools_modal.is_some()
@@ -1152,6 +1164,133 @@ impl MissionControlState {
         wrap_width: u16,
     ) -> usize {
         let Some(modal) = &self.modals.system_prompt_modal else {
+            return 0;
+        };
+        transcript::ratatui_wrapped_visual_rows(&modal.content, wrap_width.max(1))
+            .saturating_sub(visible_rows.max(1) as usize)
+    }
+
+    pub(crate) fn open_rewind_modal(
+        &mut self,
+        content: String,
+        plan: Option<crate::checkpoints::RestorePlan>,
+        dry_run: bool,
+    ) {
+        self.modals.rewind_modal = Some(RewindModalState {
+            content,
+            plan,
+            plans: Vec::new(),
+            selected: 0,
+            dry_run,
+            scroll: 0,
+        });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn open_rewind_picker(&mut self, plans: Vec<crate::checkpoints::RestorePlan>) {
+        let content = plans
+            .first()
+            .map(crate::shell::format_rewind_plan_for_tui)
+            .unwrap_or_else(|| "no rewindable file changes".to_string());
+        self.modals.rewind_modal = Some(RewindModalState {
+            content,
+            plan: None,
+            plans,
+            selected: 0,
+            dry_run: false,
+            scroll: 0,
+        });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn rewind_picker_up(&mut self) -> bool {
+        let Some(modal) = &mut self.modals.rewind_modal else {
+            return false;
+        };
+        if modal.plans.is_empty() {
+            return false;
+        }
+        let before = modal.selected;
+        modal.selected = modal.selected.saturating_sub(1);
+        modal.content = crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
+        modal.scroll = 0;
+        before != modal.selected
+    }
+
+    pub(crate) fn rewind_picker_down(&mut self) -> bool {
+        let Some(modal) = &mut self.modals.rewind_modal else {
+            return false;
+        };
+        if modal.plans.is_empty() {
+            return false;
+        }
+        let before = modal.selected;
+        modal.selected = modal.selected.saturating_add(1).min(modal.plans.len() - 1);
+        modal.content = crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
+        modal.scroll = 0;
+        before != modal.selected
+    }
+
+    pub(crate) fn close_rewind_modal(&mut self) -> bool {
+        self.modals.rewind_modal.take().is_some()
+    }
+
+    pub(crate) fn rewind_modal_visible(&self) -> bool {
+        self.modals.rewind_modal.is_some()
+    }
+
+    pub(crate) fn take_rewind_plan(&mut self) -> Option<crate::checkpoints::RestorePlan> {
+        self.modals.rewind_modal.take().and_then(|modal| {
+            modal
+                .plan
+                .or_else(|| modal.plans.get(modal.selected).cloned())
+        })
+    }
+
+    pub(crate) fn scroll_rewind_up_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.rewind_render_scroll(visible_rows, wrap_width);
+        let overflow = self.rewind_scroll_overflow(visible_rows, wrap_width);
+        if let Some(modal) = &mut self.modals.rewind_modal {
+            modal.scroll = modal.scroll.saturating_sub(usize::from(rows)).min(overflow);
+        }
+        self.rewind_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn scroll_rewind_down_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.rewind_render_scroll(visible_rows, wrap_width);
+        let overflow = self.rewind_scroll_overflow(visible_rows, wrap_width);
+        if let Some(modal) = &mut self.modals.rewind_modal {
+            modal.scroll = modal.scroll.saturating_add(usize::from(rows)).min(overflow);
+        }
+        self.rewind_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn rewind_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        self.modals
+            .rewind_modal
+            .as_ref()
+            .map(|modal| {
+                transcript::usize_to_u16_saturating(
+                    modal
+                        .scroll
+                        .min(self.rewind_scroll_overflow(visible_rows, wrap_width)),
+                )
+            })
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn rewind_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
+        let Some(modal) = &self.modals.rewind_modal else {
             return 0;
         };
         transcript::ratatui_wrapped_visual_rows(&modal.content, wrap_width.max(1))

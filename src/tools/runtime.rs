@@ -20,6 +20,7 @@ pub struct ToolRuntime {
     pub(super) view_image_vision_model: Option<crate::config::ViewImageVisionModelSettings>,
     pub(super) view_image_custom_providers: BTreeMap<String, crate::config::CustomProviderConfig>,
     pub(super) view_image_paths: Option<crate::config::McPaths>,
+    pub(super) checkpoint_context: Arc<Mutex<Option<crate::checkpoints::SnapshotContext>>>,
     pub(super) edit_absolute_paths: bool,
     pub(super) write_absolute_paths: bool,
     pub(super) grep_absolute_paths: bool,
@@ -117,6 +118,7 @@ impl ToolRuntime {
             view_image_vision_model: settings.view_image.vision_model.clone(),
             view_image_custom_providers: BTreeMap::new(),
             view_image_paths: None,
+            checkpoint_context: Arc::new(Mutex::new(None)),
             edit_absolute_paths: settings.edit.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
             grep_absolute_paths: settings.grep.absolute_paths,
@@ -253,6 +255,7 @@ impl ToolRuntime {
             view_image_vision_model: self.view_image_vision_model.clone(),
             view_image_custom_providers: self.view_image_custom_providers.clone(),
             view_image_paths: self.view_image_paths.clone(),
+            checkpoint_context: Arc::clone(&self.checkpoint_context),
             edit_absolute_paths: self.edit_absolute_paths,
             write_absolute_paths: self.write_absolute_paths,
             grep_absolute_paths: self.grep_absolute_paths,
@@ -299,6 +302,29 @@ impl ToolRuntime {
 
     pub(crate) fn subdir_discovery_enabled(&self) -> bool {
         self.subdir_discovery
+    }
+
+    pub(crate) fn checkpoint_paths(&self) -> Option<crate::config::McPaths> {
+        self.view_image_paths.clone()
+    }
+
+    pub(crate) fn set_checkpoint_context(
+        &self,
+        context: Option<crate::checkpoints::SnapshotContext>,
+    ) -> anyhow::Result<()> {
+        let mut slot = self
+            .checkpoint_context
+            .lock()
+            .map_err(|_| anyhow::anyhow!("checkpoint context lock poisoned"))?;
+        *slot = context;
+        Ok(())
+    }
+
+    pub(crate) fn checkpoint_context(&self) -> Option<crate::checkpoints::SnapshotContext> {
+        self.checkpoint_context
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
     }
 
     pub(crate) fn cwd_canonical(&self) -> &Path {

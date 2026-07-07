@@ -989,7 +989,29 @@ impl AgentSession {
             )
             .map_err(|error| {
                 anyhow::anyhow!("failed to persist user input before provider run: {error}")
-            })
+            })?;
+        self.update_tool_checkpoint_context(run)
+    }
+
+    fn update_tool_checkpoint_context(&self, run: &AgentRunRequest<'_, '_>) -> anyhow::Result<()> {
+        let Some(tools) = run.tools else {
+            return Ok(());
+        };
+        let Some(session) = run.session else {
+            tools.set_checkpoint_context(None)?;
+            return Ok(());
+        };
+        let Some(paths) = tools.checkpoint_paths() else {
+            tools.set_checkpoint_context(None)?;
+            return Ok(());
+        };
+        let user_turn = crate::sessions::session_user_input_count(session)? as u64;
+        tools.set_checkpoint_context(Some(crate::checkpoints::SnapshotContext {
+            store: crate::checkpoints::CheckpointStore::from_paths(&paths),
+            paths,
+            session_id: session.id().to_string(),
+            user_turn,
+        }))
     }
 
     fn start_title_generation_guard(

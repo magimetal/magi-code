@@ -867,6 +867,7 @@ mod tests {
             cache: root.join("mc/cache"),
             state: root.join("mc/state"),
             sessions: root.join("mc/sessions"),
+            checkpoints: root.join("mc/checkpoints"),
             skills: root.join("mc/skills"),
             prompts: root.join("mc/prompts"),
             subagents: root.join("mc/subagents"),

@@ -1,5 +1,6 @@
 mod agent;
 mod bash_mode;
+mod checkpoints;
 mod cli;
 mod commands;
 mod compaction;

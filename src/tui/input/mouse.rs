@@ -50,6 +50,7 @@ pub(crate) enum MouseScrollTarget {
     SessionList,
     SessionPreview,
     SystemPrompt,
+    RewindModal,
     Transcript,
     ActivityTree,
     GitFiles,
@@ -103,6 +104,15 @@ pub(crate) fn mouse_scroll_batch(
             .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
             .map(|_| MouseScrollBatch {
                 target: MouseScrollTarget::SystemPrompt,
+                kind: mouse.kind,
+            });
+    }
+
+    if state.rewind_modal_visible() {
+        return render::rewind_modal_text_area(terminal_area)
+            .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
+            .map(|_| MouseScrollBatch {
+                target: MouseScrollTarget::RewindModal,
                 kind: mouse.kind,
             });
     }
@@ -224,6 +234,31 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                         area.width.max(1),
                     ),
                     MouseEventKind::ScrollDown => state.scroll_system_prompt_down_by(
+                        scroll_rows,
+                        area.height.max(1),
+                        area.width.max(1),
+                    ),
+                    _ => false,
+                }
+        });
+        return MouseHandlingResult::changed(changed);
+    }
+
+    if state.rewind_modal_visible()
+        && matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        )
+    {
+        let changed = render::rewind_modal_text_area(terminal_area).is_some_and(|area| {
+            point_in_rect(mouse.column, mouse.row, area)
+                && match mouse.kind {
+                    MouseEventKind::ScrollUp => state.scroll_rewind_up_by(
+                        scroll_rows,
+                        area.height.max(1),
+                        area.width.max(1),
+                    ),
+                    MouseEventKind::ScrollDown => state.scroll_rewind_down_by(
                         scroll_rows,
                         area.height.max(1),
                         area.width.max(1),
