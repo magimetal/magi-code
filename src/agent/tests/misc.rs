@@ -107,6 +107,28 @@ fn request_token_projection_cache_projects_only_appended_turn_items() {
 }
 
 #[test]
+fn request_token_projection_cache_uses_openai_codex_tokenizer_source() {
+    let base_items = vec![ProviderConversationItem::Message(ChatMessage::user(
+        "お誕生日おめでとう",
+    ))];
+    let turn_items = vec![ProviderConversationItem::Message(ChatMessage::assistant(
+        "<|endoftext|>",
+    ))];
+    let mut cache = RequestTokenProjectionCache::new(
+        crate::providers::OPENAI_CODEX_PROVIDER,
+        "gpt-4o",
+        &base_items,
+    );
+
+    let initial = cache.initial_projection();
+    let projected = cache.project_turn_items(&turn_items);
+
+    assert_eq!(initial.source, ContextUsageSource::TokenizerEstimate);
+    assert_eq!(projected.source, ContextUsageSource::TokenizerEstimate);
+    assert!(projected.tokens > initial.tokens);
+}
+
+#[test]
 fn provider_reasoning_tokens_reach_output_usage_event() {
     let provider = ScriptedProvider::new(vec![vec![
         ProviderEvent::Usage(Usage {
