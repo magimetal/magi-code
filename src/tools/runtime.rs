@@ -1,7 +1,7 @@
 use crate::{
     output::ToolDispatchContext,
     skills::SkillDiscovery,
-    tools::{ToolResult, browser, find},
+    tools::{ToolResult, browser, find, fs_cache, workspace},
 };
 use serde_json::Value;
 use std::{
@@ -37,6 +37,8 @@ pub struct ToolRuntime {
     pub(super) subagent_depth: usize,
     pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     pub(super) path_search: Arc<find::FindSearchService>,
+    pub(super) fs_cache: Arc<fs_cache::FsCache>,
+    pub(super) workspace_walker: Arc<workspace::WorkspaceWalker>,
     pub(super) skills: Arc<BTreeMap<String, crate::skills::Skill>>,
     pub(super) subagents:
         Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
@@ -85,6 +87,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("subdir_discovery", &self.subdir_discovery)
             .field("subagent_depth", &self.subagent_depth)
             .field("path_index_count", &self.path_search.index_count())
+            .field("fs_cache_entries", &self.fs_cache.len().ok())
             .field("skills_count", &self.skills.len())
             .field("has_subagents", &self.subagents.is_some())
             .field("has_mcp", &self.mcp.is_some())
@@ -137,6 +140,8 @@ impl ToolRuntime {
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
             path_search: Arc::new(find::FindSearchService),
+            fs_cache: Arc::new(fs_cache::FsCache::default()),
+            workspace_walker: Arc::new(workspace::WorkspaceWalker),
             skills: Arc::new(BTreeMap::new()),
             subagents: None,
             browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
@@ -272,6 +277,8 @@ impl ToolRuntime {
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
             path_search: Arc::clone(&self.path_search),
+            fs_cache: Arc::clone(&self.fs_cache),
+            workspace_walker: Arc::clone(&self.workspace_walker),
             skills: Arc::clone(&self.skills),
             subagents: None,
             browser_state: Arc::clone(&self.browser_state),
@@ -417,6 +424,21 @@ mod disabled_tool_tests {
 
         assert!(runtime.mcp.is_some());
         assert_eq!(fs::read_to_string(marker).unwrap(), "spawned");
+    }
+
+    #[test]
+    fn runtime_clones_share_workspace_services() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let cloned = runtime
+            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
+            .unwrap();
+
+        assert!(Arc::ptr_eq(&runtime.fs_cache, &cloned.fs_cache));
+        assert!(Arc::ptr_eq(
+            &runtime.workspace_walker,
+            &cloned.workspace_walker
+        ));
     }
 
     #[test]

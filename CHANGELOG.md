@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added a shared workspace walker and directory-listing cache (`FsCache`) consumed by `find`, fallback `grep`, `repo_map`, and `list_files`. The walker performs single-pass gitignore-aware traversal with `AGENTS.md` discovery; the cache is listings-only, keyed by directory path and mtime with TTL expiry. Eliminates redundant independent directory walks across tool calls.
+
 ## [0.51.1] - 2026-07-07
 
 ### Fixed

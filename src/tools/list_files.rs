@@ -1,4 +1,3 @@
-use anyhow::Context;
 use serde_json::json;
 
 use super::{
@@ -20,30 +19,23 @@ impl ToolRuntime {
             anyhow::bail!("list_files path must be a directory");
         }
 
+        let listing = self.fs_cache.read_dir_listing(&path)?;
         let mut entries = Vec::new();
         let mut file_count = 0usize;
         let mut directory_count = 0usize;
         let mut truncated = false;
-        for entry in std::fs::read_dir(&path)
-            .with_context(|| format!("failed to read directory '{}'", path.display()))?
-        {
-            let entry = entry.with_context(|| {
-                format!("failed to read entry in directory '{}'", path.display())
-            })?;
-            let file_type = entry.file_type().with_context(|| {
-                format!("failed to read file type for '{}'", entry.path().display())
-            })?;
-            if file_type.is_file() || (args.include_directories && file_type.is_dir()) {
+        for entry in listing.entries {
+            if entry.file_type.is_file() || (args.include_directories && entry.file_type.is_dir()) {
                 if entries.len() == MAX_FILES {
                     truncated = true;
                     break;
                 }
-                if file_type.is_dir() {
+                if entry.file_type.is_dir() {
                     directory_count += 1;
                 } else {
                     file_count += 1;
                 }
-                entries.push(entry.file_name().to_string_lossy().into_owned());
+                entries.push(entry.name);
             }
         }
         entries.sort();
@@ -68,6 +60,32 @@ mod tests {
     use super::*;
     use crate::tools::ToolRuntime;
     use std::fs;
+
+    #[test]
+    fn list_files_repeated_call_uses_cache_without_output_change() {
+        let cwd = tempfile::TempDir::new().unwrap();
+        fs::write(cwd.path().join("b.txt"), "content").unwrap();
+        let runtime = ToolRuntime::new(cwd.path()).unwrap();
+
+        let first = runtime
+            .list_files(ListFilesArgs {
+                path: ".".to_string(),
+                include_directories: false,
+            })
+            .unwrap();
+        let second = runtime
+            .list_files(ListFilesArgs {
+                path: ".".to_string(),
+                include_directories: false,
+            })
+            .unwrap();
+        let listing = runtime.fs_cache.read_dir_listing(cwd.path()).unwrap();
+
+        assert_eq!(first.content, "b.txt");
+        assert_eq!(first.content, second.content);
+        assert_eq!(first.metadata, second.metadata);
+        assert!(listing.cache_hit);
+    }
 
     #[test]
     fn list_files_includes_directories_when_enabled() {

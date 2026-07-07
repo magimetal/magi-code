@@ -15,7 +15,6 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use walkdir::WalkDir;
 
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -173,15 +172,19 @@ impl ToolRuntime {
                 &mut scan,
             )?;
         } else {
-            for entry in WalkDir::new(path).into_iter().filter_entry(|entry| {
-                let name = entry.file_name().to_string_lossy();
-                !(entry.file_type().is_dir() && (name == ".git" || name == "target"))
-            }) {
+            let walk = self.workspace_walker.walk(
+                super::workspace::WorkspaceWalkOptions {
+                    root: path,
+                    include_files: true,
+                    include_dirs: false,
+                    skip_dirs: &[".git", "target"],
+                    cancel_interval: 32,
+                },
+                Some(cancellation),
+            )?;
+            for entry in walk.entries {
                 if scan.truncated || scan.timed_out {
                     break;
-                }
-                if cancellation.is_canceled() {
-                    cancellation.check()?;
                 }
                 if start.elapsed() >= limits.max_elapsed {
                     scan.timed_out = true;
@@ -189,15 +192,12 @@ impl ToolRuntime {
                     scan.limit_reason = Some("elapsed");
                     break;
                 }
-                let Ok(entry) = entry else {
-                    continue;
-                };
-                if entry.file_type().is_file() {
+                if entry.file_type.is_file() {
                     process_grep_fallback_file(
                         GrepFallbackFileRequest {
                             regex: &regex,
                             cwd: &self.cwd_canonical,
-                            file: entry.into_path(),
+                            file: entry.path,
                             limit,
                             context,
                             limits,
@@ -434,7 +434,43 @@ fn push_grep_match(matches: &mut Vec<String>, cwd: &Path, file: &Path, line_no: 
 
 #[cfg(test)]
 mod tests {
-    use super::grep_rg_success;
+    use super::{grep_rg_success, *};
+    use crate::{
+        agent::cancellation::AgentCancellation,
+        tools::{ToolRuntime, args::ListFilesArgs},
+    };
+    use std::fs;
+
+    #[test]
+    fn fallback_grep_excludes_gitignored_files_without_contaminating_list_files_cache() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir(temp.path().join(".git")).unwrap();
+        fs::write(temp.path().join(".gitignore"), "ignored.txt\n").unwrap();
+        fs::write(temp.path().join("ignored.txt"), "needle").unwrap();
+        fs::write(temp.path().join("visible.txt"), "needle").unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let result = runtime
+            .grep_fallback_with_limits(
+                "needle",
+                temp.path(),
+                10,
+                0,
+                DEFAULT_GREP_FALLBACK_LIMITS,
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+        let list_result = runtime
+            .list_files(ListFilesArgs {
+                path: ".".to_string(),
+                include_directories: false,
+            })
+            .unwrap();
+
+        assert!(result.content.contains("visible.txt:1:needle"));
+        assert!(!result.content.contains("ignored.txt"));
+        assert!(list_result.content.contains("ignored.txt"));
+    }
 
     #[test]
     fn rg_cleanup_warning_fails_even_when_local_truncation_intentional() {
