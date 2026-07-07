@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 pub(crate) const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 pub(crate) const OPENAI_CODEX_RELOGIN_GUIDANCE: &str =
     "openai-codex OAuth credentials need re-login; run /login openai-codex";
+pub(crate) const CLAUDE_CODE_LOGIN_STATUS: &str = "setup via Claude Code CLI";
+const CLAUDE_CODE_READY_STATUS: &str = "ready via Claude Code auth";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
 const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
@@ -81,10 +83,29 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
     ]
 }
 
+pub(crate) fn claude_code_login_instructions() -> &'static str {
+    "Claude Code setup: run `claude auth login` in your shell, then use `claude-code/<model>` in magi-code. magi-code reads Claude Code OAuth credentials from macOS Keychain service `Claude Code-credentials` or `~/.claude/.credentials.json`. You can also configure a provider-keyed API key for `claude-code` in magi-code auth.json; API-key fallback bills Anthropic API credits."
+}
+
+pub(crate) fn claude_code_provider_status(paths: &McPaths) -> anyhow::Result<LoginProviderStatus> {
+    let auth = config::read_auth(paths)
+        .map_err(|error| anyhow::anyhow!("could not read auth store: {error}"))?;
+    Ok(match auth.providers.get(CLAUDE_CODE_PROVIDER) {
+        Some(AuthProviderRecord::ApiKey { key }) if !key.is_empty() => {
+            LoginProviderStatus::Configured
+        }
+        Some(_) => LoginProviderStatus::NeedsRelogin,
+        None => LoginProviderStatus::Missing,
+    })
+}
+
 pub(crate) fn provider_status(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LoginProviderStatus> {
+    if provider_id == CLAUDE_CODE_PROVIDER {
+        return claude_code_provider_status(paths);
+    }
     if provider_id == ANTHROPIC_PROVIDER {
         if std::env::var("ANTHROPIC_API_KEY")
             .ok()
@@ -150,7 +171,14 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
                 }
             }
         } else if provider.id == CLAUDE_CODE_PROVIDER {
-            "setup via Claude Code CLI".to_string()
+            match claude_code_provider_status(paths) {
+                Ok(LoginProviderStatus::Configured) => CLAUDE_CODE_READY_STATUS.to_string(),
+                Ok(_) => CLAUDE_CODE_LOGIN_STATUS.to_string(),
+                Err(error) => {
+                    auth_error.get_or_insert_with(|| error.to_string());
+                    "auth store error".to_string()
+                }
+            }
         } else {
             match provider_status(paths, provider.id) {
                 Ok(status) => status.label().to_string(),
@@ -184,7 +212,7 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
         out.push_str(&format!("auth store error: {error}\n"));
     }
     out.push_str(
-        "usage: /login openai-codex or /login custom-provider; for anthropic set ANTHROPIC_API_KEY; for claude-code run claude auth login externally",
+        "usage: /login openai-codex, /login claude-code, or /login custom-provider; for anthropic set ANTHROPIC_API_KEY; /login claude-code shows setup for `claude auth login`",
     );
     out
 }
@@ -815,6 +843,58 @@ mod tests {
         assert_eq!(list[2].label, "Claude Code");
         assert_eq!(list[3].id, CUSTOM_PROVIDER_LOGIN_ID);
         assert_eq!(list[3].label, "Custom Provider");
+    }
+
+    #[test]
+    fn claude_code_login_instructions_names_external_setup_and_credential_sources() {
+        let instructions = claude_code_login_instructions();
+
+        for marker in [
+            "claude auth login",
+            "Claude Code-credentials",
+            "~/.claude/.credentials.json",
+            "provider-keyed API key",
+            "Anthropic API credits",
+        ] {
+            assert!(instructions.contains(marker), "{instructions}");
+        }
+    }
+
+    #[test]
+    fn provider_list_mentions_login_claude_code() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+
+        let list = provider_list_text(&paths);
+
+        assert!(list.contains("/login claude-code"), "{list}");
+        assert!(list.contains("claude auth login"), "{list}");
+    }
+
+    #[test]
+    fn claude_code_provider_status_uses_provider_keyed_api_key() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        assert_eq!(
+            claude_code_provider_status(&paths).unwrap(),
+            LoginProviderStatus::Missing
+        );
+
+        let mut auth = config::Auth::default();
+        auth.providers.insert(
+            CLAUDE_CODE_PROVIDER.to_string(),
+            AuthProviderRecord::ApiKey {
+                key: "sk-ant-api-test".into(),
+            },
+        );
+        config::write_auth(&paths, &auth).unwrap();
+
+        assert_eq!(
+            claude_code_provider_status(&paths).unwrap(),
+            LoginProviderStatus::Configured
+        );
+        let list = provider_list_text(&paths);
+        assert!(list.contains("Claude Code (claude-code) [ready via Claude Code auth]"));
     }
 
     #[test]

@@ -310,9 +310,12 @@ pub fn handle_builtin(
             if provider == crate::login::CUSTOM_PROVIDER_LOGIN_ID || provider == "custom" {
                 anyhow::bail!("/login custom-provider requires interactive shell prompts")
             }
+            if provider == crate::providers::CLAUDE_CODE_PROVIDER {
+                return Ok(crate::login::claude_code_login_instructions().to_string());
+            }
             if provider != crate::providers::OPENAI_CODEX_PROVIDER {
                 anyhow::bail!(
-                    "unsupported login provider '{provider}'; supported providers: openai-codex, custom-provider"
+                    "unsupported login provider '{provider}'; supported providers: openai-codex, claude-code, custom-provider"
                 );
             }
             let result = crate::login::login_openai_codex(&config.paths)?;
@@ -853,6 +856,47 @@ mod tests {
             assert!(state.auth_state.is_ready());
             assert!(state.config.as_ref().unwrap().auth.is_some());
         }
+    }
+
+    #[test]
+    fn non_interactive_login_claude_code_returns_setup_instructions() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let mut state = test_state(&temp).with_config(missing_codex_config(paths));
+
+        let output = handle_builtin(
+            BuiltInCommand::Login,
+            Some(crate::providers::CLAUDE_CODE_PROVIDER),
+            &mut state,
+        )
+        .unwrap();
+
+        assert!(output.contains("claude auth login"), "{output}");
+        assert!(output.contains("Claude Code-credentials"), "{output}");
+        assert!(output.contains("~/.claude/.credentials.json"), "{output}");
+        assert!(output.contains("provider-keyed API key"), "{output}");
+        assert!(output.contains("Anthropic API credits"), "{output}");
+    }
+
+    #[test]
+    fn interactive_login_claude_code_returns_setup_instructions_without_oauth_prompt() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let mut state = test_state(&temp).with_config(missing_codex_config(paths));
+        let mut reader = ScriptedLineReader::new(vec![LineRead::Line("unexpected".into())]);
+        let mut writer = Vec::new();
+
+        let output = handle_login_builtin_interactive(
+            Some(crate::providers::CLAUDE_CODE_PROVIDER),
+            &mut state,
+            &mut reader,
+            &mut writer,
+        )
+        .unwrap();
+
+        assert!(output.contains("claude auth login"), "{output}");
+        assert!(output.contains("provider-keyed API key"), "{output}");
+        assert!(String::from_utf8(writer).unwrap().is_empty());
     }
 
     #[test]

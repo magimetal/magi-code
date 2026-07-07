@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Claude Code `/login` showing an `unsupported login provider` error in the TUI, interactive shell, and non-interactive shell: selecting `claude-code` now shows accurate setup guidance (`claude auth login`, credential sources, provider-keyed API key fallback) without spawning an OpenAI Codex login worker. Claude Code login picker status now reflects actual `claude-code` auth readiness instead of OpenAI-style OAuth account fields.
+
 ## [0.50.1] - 2026-07-06
 
 ### Added

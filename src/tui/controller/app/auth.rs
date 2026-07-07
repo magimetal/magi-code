@@ -13,6 +13,17 @@ impl MissionControlApp {
             .map(|provider| {
                 let status = if provider.id == crate::login::CUSTOM_PROVIDER_LOGIN_ID {
                     "configure with prompts".to_string()
+                } else if provider.id == crate::providers::CLAUDE_CODE_PROVIDER {
+                    match crate::login::claude_code_provider_status(&self.config.paths) {
+                        Ok(crate::login::LoginProviderStatus::Configured) => {
+                            "ready via Claude Code auth".to_string()
+                        }
+                        Ok(_) => crate::login::CLAUDE_CODE_LOGIN_STATUS.to_string(),
+                        Err(error) => {
+                            auth_error.get_or_insert_with(|| error.to_string());
+                            "auth store error".to_string()
+                        }
+                    }
                 } else {
                     match crate::login::provider_status(&self.config.paths, provider.id) {
                         Ok(status) => status.label().to_string(),
@@ -176,9 +187,20 @@ impl MissionControlApp {
             ui_state.status = "custom provider setup: enter provider label".to_string();
             return;
         }
+        if provider_id == crate::providers::CLAUDE_CODE_PROVIDER {
+            if self.active_run || self.worker.is_some() {
+                let _ = send_critical(
+                    &self.events,
+                    TuiEvent::Error("cannot start login while a prompt is running".to_string()),
+                );
+                return;
+            }
+            ui_state.status = crate::login::claude_code_login_instructions().to_string();
+            return;
+        }
         if provider_id != crate::providers::OPENAI_CODEX_PROVIDER {
             let message = format!(
-                "unsupported login provider '{provider_id}'; supported providers: openai-codex, custom-provider"
+                "unsupported login provider '{provider_id}'; supported providers: openai-codex, claude-code, custom-provider"
             );
             let _ = send_critical(&self.events, TuiEvent::Error(message));
             return;

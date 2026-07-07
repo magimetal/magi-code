@@ -39,9 +39,12 @@ pub(super) fn handle_login_builtin_interactive(
     if provider == crate::login::CUSTOM_PROVIDER_LOGIN_ID || provider == "custom" {
         return prompt_custom_provider_login(&config.paths, line_reader, writer);
     }
+    if provider == crate::providers::CLAUDE_CODE_PROVIDER {
+        return Ok(crate::login::claude_code_login_instructions().to_string());
+    }
     if provider != crate::providers::OPENAI_CODEX_PROVIDER {
         anyhow::bail!(
-            "unsupported login provider '{provider}'; supported providers: openai-codex, custom-provider"
+            "unsupported login provider '{provider}'; supported providers: openai-codex, claude-code, custom-provider"
         );
     }
 

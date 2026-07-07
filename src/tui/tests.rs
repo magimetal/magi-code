@@ -2615,6 +2615,54 @@ fn submit_model_picker_rejects_fresh_codex_cache_when_active_provider_is_openai(
 }
 
 #[test]
+fn tui_claude_code_login_shows_setup_instructions_without_worker() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let mut ui_state = state::MissionControlState::default();
+
+    app.start_login(crate::providers::CLAUDE_CODE_PROVIDER, &mut ui_state);
+
+    assert!(
+        ui_state.status.contains("claude auth login"),
+        "{}",
+        ui_state.status
+    );
+    assert!(
+        ui_state.status.contains("Claude Code-credentials"),
+        "{}",
+        ui_state.status
+    );
+    assert!(
+        ui_state.status.contains("provider-keyed API key"),
+        "{}",
+        ui_state.status
+    );
+    assert!(app.worker.is_none());
+    assert!(!app.active_run);
+    assert!(receiver.try_recv().is_err());
+}
+
+#[test]
+fn tui_login_picker_claude_code_uses_setup_status_without_oauth_error() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let mut ui_state = state::MissionControlState::default();
+
+    app.open_login_picker(&mut ui_state, test_area());
+
+    let picker = ui_state.modals.login_picker.as_ref().unwrap();
+    let claude = picker
+        .entries
+        .iter()
+        .find(|entry| entry.id == crate::providers::CLAUDE_CODE_PROVIDER)
+        .unwrap();
+    assert_eq!(claude.status, crate::login::CLAUDE_CODE_LOGIN_STATUS);
+    assert_eq!(ui_state.status, "select login provider");
+}
+
+#[test]
 fn tui_custom_provider_login_setup_persists_metadata_without_worker() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
