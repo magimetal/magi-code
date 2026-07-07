@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use crate::{
     output::ContextUsageSource,
@@ -6,6 +6,12 @@ use crate::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use tiktoken_rs::{CoreBPE, cl100k_base, o200k_base};
+
+static O200K_BASE: LazyLock<CoreBPE> =
+    LazyLock::new(|| o200k_base().expect("embedded o200k_base tokenizer table must load"));
+static CL100K_BASE: LazyLock<CoreBPE> =
+    LazyLock::new(|| cl100k_base().expect("embedded cl100k_base tokenizer table must load"));
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ContextBudget {
@@ -157,7 +163,7 @@ fn project_provider_conversation_item_tokens<'a>(
 pub(crate) fn project_text_tokens(provider_id: &str, model: &str, text: &str) -> ContextTokenCount {
     if let Some(bpe) = tokenizer_for_provider_model(provider_id, model) {
         return ContextTokenCount {
-            tokens: bpe.encode_with_special_tokens(text).len().max(1),
+            tokens: tokenizer_count_text_tokens(bpe, text),
             source: ContextUsageSource::TokenizerProjection,
         };
     }
@@ -167,34 +173,47 @@ pub(crate) fn project_text_tokens(provider_id: &str, model: &str, text: &str) ->
     }
 }
 
-fn tokenizer_for_provider_model(
-    provider_id: &str,
-    model: &str,
-) -> Option<&'static tiktoken_rs::CoreBPE> {
-    (provider_id == crate::providers::OPENAI_CODEX_PROVIDER)
-        .then_some(())
-        .and_then(|()| {
-            tiktoken_rs::bpe_for_model(model)
-                .ok()
-                .or_else(|| openai_codex_fallback_tokenizer(model))
-        })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TokenEncodingFamily {
+    O200KBase,
+    Cl100KBase,
 }
 
-fn openai_codex_fallback_tokenizer(model: &str) -> Option<&'static tiktoken_rs::CoreBPE> {
+fn tokenizer_for_provider_model(provider_id: &str, model: &str) -> Option<&'static CoreBPE> {
+    if provider_id != crate::providers::OPENAI_CODEX_PROVIDER {
+        return None;
+    }
+    match token_encoding_family_for_model(model)? {
+        TokenEncodingFamily::O200KBase => Some(&O200K_BASE),
+        TokenEncodingFamily::Cl100KBase => Some(&CL100K_BASE),
+    }
+}
+
+pub(crate) fn token_encoding_family_for_model(model: &str) -> Option<TokenEncodingFamily> {
     let model = model.to_ascii_lowercase();
-    let o200k = model.starts_with("gpt-5")
+    if model.starts_with("gpt-5")
         || model.starts_with("gpt-4.1")
         || model.starts_with("gpt-4o")
         || model.starts_with("gpt-4.5")
         || model.starts_with("o1")
         || model.starts_with("o3")
         || model.starts_with("o4")
-        || model.starts_with("codex-");
-    o200k.then(tiktoken_rs::o200k_base_singleton)
+        || model.starts_with("codex-")
+    {
+        return Some(TokenEncodingFamily::O200KBase);
+    }
+    if model.starts_with("gpt-4")
+        || model.starts_with("gpt-3.5-turbo")
+        || model.starts_with("text-embedding-3")
+        || model == "text-embedding-ada-002"
+    {
+        return Some(TokenEncodingFamily::Cl100KBase);
+    }
+    None
 }
 
-fn tokenizer_count_text_tokens(bpe: &tiktoken_rs::CoreBPE, text: &str) -> usize {
-    bpe.encode_with_special_tokens(text).len().max(1)
+fn tokenizer_count_text_tokens(bpe: &CoreBPE, text: &str) -> usize {
+    bpe.encode_ordinary(text).len()
 }
 
 trait TokenCounter {
@@ -206,7 +225,7 @@ trait TokenCounter {
 }
 
 struct BpeCounter<'a> {
-    bpe: &'a tiktoken_rs::CoreBPE,
+    bpe: &'a CoreBPE,
 }
 
 impl TokenCounter for BpeCounter<'_> {
@@ -340,7 +359,7 @@ fn count_conversation_item_tokens(
 }
 
 fn tokenizer_count_conversation_item_tokens(
-    bpe: &tiktoken_rs::CoreBPE,
+    bpe: &CoreBPE,
     item: &ProviderConversationItem,
 ) -> usize {
     count_conversation_item_tokens(&BpeCounter { bpe }, item)

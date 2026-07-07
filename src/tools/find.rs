@@ -2,8 +2,8 @@ use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{FIND_DEFAULT_LIMIT, FindArgs, FindKindArg},
     contract::{metadata_key as meta, tool_name},
+    workspace,
 };
-use ignore::WalkBuilder;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,7 @@ pub(super) struct FindSearchService;
 impl FindSearchService {
     pub(super) fn path_search(
         &self,
+        walker: &workspace::WorkspaceWalker,
         request: FindPathSearchRequest,
     ) -> anyhow::Result<FindPathSearchResult> {
         let cwd = request.cwd.canonicalize()?;
@@ -38,6 +39,7 @@ impl FindSearchService {
                 .unwrap_or_else(|| request.query.clone())
         };
         let mut matches = collect_path_matches(
+            walker,
             &cwd,
             &search_root,
             &output_prefix,
@@ -141,14 +143,17 @@ impl ToolRuntime {
             .map(|path| self.find_path_filter(path))
             .transpose()?;
 
-        let result = self.path_search.path_search(FindPathSearchRequest {
-            cwd: self.cwd_canonical.clone(),
-            query: args.query.clone(),
-            path_filter,
-            kind,
-            offset,
-            limit,
-        })?;
+        let result = self.path_search.path_search(
+            &self.workspace_walker,
+            FindPathSearchRequest {
+                cwd: self.cwd_canonical.clone(),
+                query: args.query.clone(),
+                path_filter,
+                kind,
+                offset,
+                limit,
+            },
+        )?;
         let output = result
             .items
             .iter()
@@ -198,6 +203,7 @@ impl ToolRuntime {
 }
 
 fn collect_path_matches(
+    walker: &workspace::WorkspaceWalker,
     cwd: &Path,
     search_root: &Path,
     output_prefix: &str,
@@ -205,25 +211,20 @@ fn collect_path_matches(
     kind: FindKind,
 ) -> anyhow::Result<Vec<ScoredPathMatch>> {
     let mut matches = Vec::new();
-    let walker = WalkBuilder::new(search_root)
-        .standard_filters(true)
-        .filter_entry(|entry| {
-            let name = entry.file_name().to_string_lossy();
-            !(entry
-                .file_type()
-                .is_some_and(|file_type| file_type.is_dir())
-                && (name == ".git" || name == "target"))
-        })
-        .build();
+    let walk = walker.walk(
+        workspace::WorkspaceWalkOptions {
+            root: search_root,
+            include_files: true,
+            include_dirs: true,
+            skip_dirs: &[".git", "target"],
+            cancel_interval: 32,
+        },
+        None,
+    )?;
 
-    for entry in walker.filter_map(Result::ok) {
-        let Some(file_type) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if path == search_root {
-            continue;
-        }
+    for entry in walk.entries {
+        let file_type = entry.file_type;
+        let path = entry.path.as_path();
         let item_kind = if file_type.is_file() {
             FindPathKind::File
         } else if file_type.is_dir() {
@@ -361,7 +362,46 @@ fn query_without_filter_prefix(query: &str, prefix: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::args::ListFilesArgs;
     use std::fs;
+
+    #[test]
+    fn find_does_not_contaminate_list_files_cache_with_gitignored_entries() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir(temp.path().join(".git")).unwrap();
+        fs::write(temp.path().join(".gitignore"), "ignored.txt\n").unwrap();
+        fs::write(temp.path().join("ignored.txt"), "target").unwrap();
+        fs::write(temp.path().join("visible.txt"), "target").unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let result = runtime
+            .find(FindArgs {
+                query: "txt".to_string(),
+                path: None,
+                kind: Some(FindKindArg::Files),
+                limit: Some(10),
+                offset: Some(0),
+            })
+            .unwrap();
+        let list_result = runtime
+            .list_files(ListFilesArgs {
+                path: ".".to_string(),
+                include_directories: false,
+            })
+            .unwrap();
+
+        assert!(result.content.contains("visible.txt"), "{}", result.content);
+        assert!(
+            !result.content.contains("ignored.txt"),
+            "{}",
+            result.content
+        );
+        assert!(
+            list_result.content.contains("ignored.txt"),
+            "{}",
+            list_result.content
+        );
+    }
 
     #[test]
     fn find_path_filter_allows_absolute_outside_cwd_when_setting_true() {
@@ -403,14 +443,17 @@ mod tests {
         let service = FindSearchService;
 
         let result = service
-            .path_search(FindPathSearchRequest {
-                cwd,
-                query: "outside".to_string(),
-                path_filter: Some(outside.canonicalize().unwrap()),
-                kind: FindKind::Files,
-                offset: 0,
-                limit: 10,
-            })
+            .path_search(
+                &workspace::WorkspaceWalker,
+                FindPathSearchRequest {
+                    cwd,
+                    query: "outside".to_string(),
+                    path_filter: Some(outside.canonicalize().unwrap()),
+                    kind: FindKind::Files,
+                    offset: 0,
+                    limit: 10,
+                },
+            )
             .unwrap();
 
         assert_eq!(result.items.len(), 1);
@@ -436,14 +479,17 @@ mod tests {
         let service = FindSearchService;
 
         let result = service
-            .path_search(FindPathSearchRequest {
-                cwd,
-                query: "target".to_string(),
-                path_filter: Some(outside.canonicalize().unwrap()),
-                kind: FindKind::Files,
-                offset: 0,
-                limit: 10,
-            })
+            .path_search(
+                &workspace::WorkspaceWalker,
+                FindPathSearchRequest {
+                    cwd,
+                    query: "target".to_string(),
+                    path_filter: Some(outside.canonicalize().unwrap()),
+                    kind: FindKind::Files,
+                    offset: 0,
+                    limit: 10,
+                },
+            )
             .unwrap();
 
         assert_eq!(result.items.len(), 1);
@@ -470,14 +516,17 @@ mod tests {
         let service = FindSearchService;
 
         let scoped = service
-            .path_search(FindPathSearchRequest {
-                cwd: temp.path().to_path_buf(),
-                query: "target".to_string(),
-                path_filter: Some(PathBuf::from("aaa_scoped")),
-                kind: FindKind::Files,
-                offset: 0,
-                limit: 2,
-            })
+            .path_search(
+                &workspace::WorkspaceWalker,
+                FindPathSearchRequest {
+                    cwd: temp.path().to_path_buf(),
+                    query: "target".to_string(),
+                    path_filter: Some(PathBuf::from("aaa_scoped")),
+                    kind: FindKind::Files,
+                    offset: 0,
+                    limit: 2,
+                },
+            )
             .unwrap();
 
         assert_eq!(
@@ -499,14 +548,17 @@ mod tests {
         let service = FindSearchService;
 
         let result = service
-            .path_search(FindPathSearchRequest {
-                cwd: temp.path().to_path_buf(),
-                query: "src target_file".to_string(),
-                path_filter: Some(PathBuf::from("src")),
-                kind: FindKind::Files,
-                offset: 0,
-                limit: 10,
-            })
+            .path_search(
+                &workspace::WorkspaceWalker,
+                FindPathSearchRequest {
+                    cwd: temp.path().to_path_buf(),
+                    query: "src target_file".to_string(),
+                    path_filter: Some(PathBuf::from("src")),
+                    kind: FindKind::Files,
+                    offset: 0,
+                    limit: 10,
+                },
+            )
             .unwrap();
 
         assert_eq!(result.items[0].relative_path, "src/target_file.txt");
