@@ -146,6 +146,7 @@ fn visible_hook_lifecycle_activity_orders_around_target_dispatch() {
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap();

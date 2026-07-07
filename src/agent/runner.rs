@@ -658,6 +658,7 @@ fn run_provider_once_streaming_inner(
         semantic_progress_timeout: settings
             .provider_stream
             .subagent_semantic_progress_timeout(),
+        schema_validation_max_retries: settings.subagents.schema_validation_max_retries(),
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -681,6 +682,7 @@ fn run_provider_once_streaming_inner(
             .as_ref()
             .map(|profile| profile.id.clone()),
         initial_instructions: instructions,
+        ttsr: settings.ttsr.clone(),
         herdr_reporter,
     };
     match steering {

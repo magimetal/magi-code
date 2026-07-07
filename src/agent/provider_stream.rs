@@ -3,7 +3,10 @@ use super::{
     turn_state::AgentTurnState, util::AssistantChunkBatch,
 };
 use crate::{
-    agent::cancellation::{AgentCancellation, AgentRunCanceled, is_run_canceled},
+    agent::cancellation::{
+        AgentCancellation, AgentCancellationHandle, AgentRunCanceled, is_run_canceled,
+    },
+    agent::ttsr::{TtsrInterrupted, TtsrMatch, TtsrRuleSet},
     context::{project_text_tokens, usage_input_tokens},
     output::{ContextUsageSource, OutputEvent, redact_sensitive_text},
     providers::{
@@ -29,6 +32,8 @@ pub(super) struct ProviderEventCollector<'a, 'sink, 'run> {
     pub(super) model: &'a str,
     pub(super) request_sequence: u64,
     pub(super) request_input_tokens: usize,
+    pub(super) ttsr: Option<&'a mut TtsrRuleSet>,
+    pub(super) ttsr_cancel_handle: Option<&'a AgentCancellationHandle>,
 }
 
 pub(super) struct ProviderStreamResult {
@@ -48,6 +53,7 @@ pub(super) struct ProviderStreamFailure {
     pub(super) partial_tool_call_summary: Option<String>,
     pub(super) provider_stream_trace: Option<Box<ProviderStreamTrace>>,
     pub(super) cancelled: bool,
+    pub(super) ttsr_match: Option<Box<TtsrMatch>>,
 }
 
 impl ProviderStreamFailure {
@@ -121,6 +127,7 @@ impl From<anyhow::Error> for ProviderStreamFailure {
     fn from(error: anyhow::Error) -> Self {
         let cancelled = is_run_canceled(&error);
         let provider_stream_trace = provider_stream_trace_from_error(&error).map(Box::new);
+        let ttsr_match = ttsr_match_from_error(&error);
         Self {
             error,
             partial_assistant_text: false,
@@ -132,6 +139,7 @@ impl From<anyhow::Error> for ProviderStreamFailure {
             partial_tool_call_summary: None,
             provider_stream_trace,
             cancelled,
+            ttsr_match,
         }
     }
 }
@@ -139,7 +147,7 @@ impl From<anyhow::Error> for ProviderStreamFailure {
 pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     provider: &P,
     request: ProviderRequest,
-    collector: ProviderEventCollector<'_, '_, '_>,
+    mut collector: ProviderEventCollector<'_, '_, '_>,
 ) -> Result<ProviderStreamResult, ProviderStreamFailure> {
     let mut tool_calls = Vec::new();
     let mut reasoning_summaries = Vec::new();
@@ -195,6 +203,25 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         }
                         Ok(())
                     };
+                    if let Some(ttsr) = collector.ttsr.as_deref_mut() {
+                        let candidate = if should_emit_separator {
+                            format!("\n\n{delta}")
+                        } else {
+                            delta.clone()
+                        };
+                        if let Some(ttsr_match) = ttsr.check_text(&candidate) {
+                            if let Some(handle) = collector.ttsr_cancel_handle {
+                                handle.cancel();
+                            }
+                            if let Err(persistence_error) = collector.assistant_chunk_batch.flush()
+                            {
+                                collector
+                                    .session_persistence
+                                    .warn_once(collector.output_sink, &persistence_error)?;
+                            }
+                            return Err(TtsrInterrupted { ttsr_match }.into());
+                        }
+                    }
                     if should_emit_separator {
                         emit_delta("\n\n", false)?;
                     }
@@ -296,6 +323,23 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         }
                         return Err(error);
                     }
+                    // ponytail: ProviderEvent exposes only completed tool calls; v1 checks completed arguments before tool lifecycle. Upgrade path: add provider parser events for partial tool-call argument deltas.
+                    if let Some(ttsr) = collector.ttsr.as_deref_mut() {
+                        let candidate =
+                            json!({"name": call.name, "arguments": call.arguments}).to_string();
+                        if let Some(ttsr_match) = ttsr.check_standalone(&candidate) {
+                            if let Some(handle) = collector.ttsr_cancel_handle {
+                                handle.cancel();
+                            }
+                            if let Err(persistence_error) = collector.assistant_chunk_batch.flush()
+                            {
+                                collector
+                                    .session_persistence
+                                    .warn_once(collector.output_sink, &persistence_error)?;
+                            }
+                            return Err(TtsrInterrupted { ttsr_match }.into());
+                        }
+                    }
                     tool_calls.push(call);
                 }
                 ProviderEvent::ResponseItem(item) => {
@@ -335,6 +379,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
         let cancelled = is_run_canceled(&error);
         let unsafe_tool_call_progress = unsafe_tool_call_progress_from_error(&error);
         let provider_stream_trace = provider_stream_trace_from_error(&error).map(Box::new);
+        let ttsr_match = ttsr_match_from_error(&error);
         return Err(ProviderStreamFailure {
             error,
             partial_assistant_text: !collector.output.text.trim().is_empty(),
@@ -348,6 +393,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             }),
             provider_stream_trace,
             cancelled,
+            ttsr_match,
         });
     }
     if let Err(error) = collector.cancellation.check() {
@@ -368,6 +414,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             partial_tool_call_summary: None,
             provider_stream_trace: None,
             cancelled: true,
+            ttsr_match: None,
         });
     }
     Ok(ProviderStreamResult {
@@ -533,6 +580,13 @@ fn unsafe_tool_call_progress_from_error(error: &anyhow::Error) -> bool {
     })
 }
 
+fn ttsr_match_from_error(error: &anyhow::Error) -> Option<Box<TtsrMatch>> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<TtsrInterrupted>())
+        .map(|interrupted| Box::new(interrupted.ttsr_match.clone()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -554,6 +608,7 @@ mod tests {
             partial_tool_call_summary: Some("partial provider tool-call progress observed; raw arguments omitted".to_string()),
             provider_stream_trace: None,
             cancelled: false,
+            ttsr_match: None,
         };
 
         assert!(!failure.eligible_for_auto_continue());

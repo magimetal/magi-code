@@ -1,3 +1,4 @@
+use super::output_schema::{SubagentOutputPhase, SubagentOutputSchemaRef};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -26,6 +27,8 @@ pub struct SubagentProfile {
     pub model: Option<SubagentModelOverride>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<crate::thinking::ThinkingLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<SubagentOutputSchemaRef>,
     pub path: PathBuf,
     pub prompt: String,
 }
@@ -176,6 +179,7 @@ pub fn load_subagent_profile(path: &Path) -> anyhow::Result<SubagentProfile> {
     let description = required_string(&frontmatter, "description")?;
     let model = optional_model_override(&frontmatter)?;
     let reasoning = optional_reasoning(&frontmatter)?;
+    let output_schema = optional_output_schema(&frontmatter)?;
     let prompt = body.trim().to_string();
     if prompt.is_empty() {
         anyhow::bail!("profile body must not be empty");
@@ -186,6 +190,7 @@ pub fn load_subagent_profile(path: &Path) -> anyhow::Result<SubagentProfile> {
         description,
         model,
         reasoning,
+        output_schema,
         path: path.to_path_buf(),
         prompt,
     })
@@ -341,7 +346,10 @@ fn parse_profile_markdown(text: &str) -> anyhow::Result<(BTreeMap<String, String
             anyhow::bail!("malformed frontmatter line: {line}");
         };
         let key = key.trim();
-        if matches!(key, "name" | "description" | "model" | "reasoning") {
+        if matches!(
+            key,
+            "name" | "description" | "model" | "reasoning" | "output_schema"
+        ) {
             frontmatter.insert(key.to_string(), value.trim().trim_matches('"').to_string());
         }
     }
@@ -372,6 +380,31 @@ fn optional_reasoning(
         .map_err(|error| anyhow::anyhow!(error.replace("thinking_level", "reasoning")))
 }
 
+fn optional_output_schema(
+    frontmatter: &BTreeMap<String, String>,
+) -> anyhow::Result<Option<SubagentOutputSchemaRef>> {
+    let Some(value) = optional_string(frontmatter, "output_schema") else {
+        return Ok(None);
+    };
+    if value == "none" {
+        return Ok(Some(SubagentOutputSchemaRef::None));
+    }
+    if let Some(phase) = SubagentOutputPhase::from_schema_ref(&value) {
+        return Ok(Some(SubagentOutputSchemaRef::Builtin(phase)));
+    }
+    if let Some(raw_schema) = value.strip_prefix("inline:") {
+        let schema: serde_json::Value = serde_json::from_str(raw_schema).map_err(|error| {
+            anyhow::anyhow!("invalid output_schema inline JSON object: {error}")
+        })?;
+        if !schema.is_object() {
+            anyhow::bail!("output_schema inline value must be a JSON object");
+        }
+        return Ok(Some(SubagentOutputSchemaRef::Inline(schema)));
+    }
+    anyhow::bail!(
+        "invalid output_schema '{value}'; expected none, plan, research, implement, review, document, or inline:<json object>"
+    )
+}
 fn optional_string(frontmatter: &BTreeMap<String, String>, key: &str) -> Option<String> {
     frontmatter
         .get(key)
@@ -444,6 +477,59 @@ mod tests {
         let profile = &discovery.profiles["frontend-dev"];
         assert_eq!(profile.description, "UI work");
         assert_eq!(profile.prompt, "Prompt body");
+    }
+
+    #[test]
+    fn subagent_profile_output_schema_loads_builtin_and_inline() {
+        let temp = TempDir::new().unwrap();
+        write_profile(
+            temp.path(),
+            "planner.md",
+            "---\nname: Planner\ndescription: Plan work\noutput_schema: plan\n---\nPrompt body\n",
+        );
+        write_profile(
+            temp.path(),
+            "custom.md",
+            "---\nname: Custom\ndescription: Custom schema\noutput_schema: inline:{\"type\":\"object\"}\n---\nPrompt body\n",
+        );
+
+        let discovery = discover_subagent_profiles(temp.path());
+
+        assert!(
+            discovery.diagnostics.is_empty(),
+            "{:?}",
+            discovery.diagnostics
+        );
+        assert_eq!(
+            discovery.profiles["planner"].output_schema,
+            Some(SubagentOutputSchemaRef::Builtin(SubagentOutputPhase::Plan))
+        );
+        assert!(matches!(
+            discovery.profiles["custom"].output_schema,
+            Some(SubagentOutputSchemaRef::Inline(_))
+        ));
+    }
+
+    #[test]
+    fn subagent_profile_output_schema_invalid_value_diagnostic() {
+        let temp = TempDir::new().unwrap();
+        write_profile(
+            temp.path(),
+            "bad-schema.md",
+            "---\nname: Bad\ndescription: Bad schema\noutput_schema: banana\n---\nPrompt body\n",
+        );
+
+        let discovery = discover_subagent_profiles(temp.path());
+
+        assert!(discovery.profiles.is_empty());
+        assert_eq!(discovery.diagnostics.len(), 1);
+        assert!(
+            discovery.diagnostics[0]
+                .message
+                .contains("invalid output_schema"),
+            "{}",
+            discovery.diagnostics[0].message
+        );
     }
 
     #[test]

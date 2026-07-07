@@ -5,6 +5,7 @@ use crate::{
     thinking::ThinkingLevel,
 };
 use anyhow::Context;
+use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de};
 use std::{
@@ -130,6 +131,8 @@ pub struct Settings {
     pub tui: TuiSettings,
     #[serde(default, skip_serializing_if = "ProviderStreamSettings::is_default")]
     pub provider_stream: ProviderStreamSettings,
+    #[serde(default, skip_serializing_if = "TtsrSettings::is_default")]
+    pub ttsr: TtsrSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_primary_agent: Option<String>,
 }
@@ -156,6 +159,7 @@ impl Default for Settings {
             integrations: IntegrationsSettings::default(),
             tui: TuiSettings::default(),
             provider_stream: ProviderStreamSettings::default(),
+            ttsr: TtsrSettings::default(),
             selected_primary_agent: None,
         }
     }
@@ -294,6 +298,8 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_context_model_overrides(settings.context.as_ref())?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
     settings.provider_stream.validate()?;
+    settings.subagents.validate()?;
+    settings.ttsr.validate()?;
     Ok(())
 }
 
@@ -530,6 +536,53 @@ fn validate_provider_stream_timeout(field: &str, value: Option<u64>) -> anyhow::
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct TtsrSettings {
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<TtsrRuleSetting>,
+}
+
+impl Default for TtsrSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            rules: Vec::new(),
+        }
+    }
+}
+
+impl TtsrSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        if self.rules.len() > 128 {
+            anyhow::bail!("ttsr.rules must contain at most 128 rules");
+        }
+        for (index, rule) in self.rules.iter().enumerate() {
+            if rule.pattern.trim().is_empty() {
+                anyhow::bail!("ttsr.rules[{index}].pattern must not be empty");
+            }
+            Regex::new(&rule.pattern).map_err(|_| {
+                anyhow::anyhow!("ttsr.rules[{index}].pattern must be a valid regex")
+            })?;
+            if rule.reminder.trim().is_empty() {
+                anyhow::bail!("ttsr.rules[{index}].reminder must not be empty");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct TtsrRuleSetting {
+    pub pattern: String,
+    pub reminder: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SelectedModelSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -611,10 +664,15 @@ impl ToolSettings {
     }
 }
 
+pub const DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES: u64 = 2;
+pub const MAX_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES: u64 = 5;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SubagentsSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_validation_max_retries: Option<u64>,
     #[serde(default, flatten)]
     pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }
@@ -622,6 +680,22 @@ pub struct SubagentsSettings {
 impl SubagentsSettings {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
+    }
+
+    pub(crate) fn schema_validation_max_retries(&self) -> u64 {
+        self.schema_validation_max_retries
+            .unwrap_or(DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES)
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        if let Some(retries) = self.schema_validation_max_retries
+            && retries > MAX_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES
+        {
+            anyhow::bail!(
+                "subagents.schema_validation_max_retries must be between 0 and {MAX_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES}"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -861,6 +935,8 @@ struct SettingsWire {
     #[serde(default)]
     provider_stream: ProviderStreamSettings,
     #[serde(default)]
+    ttsr: TtsrSettings,
+    #[serde(default)]
     thinking_level: Option<ThinkingLevel>,
     #[serde(default)]
     selected_primary_agent: Option<String>,
@@ -913,6 +989,7 @@ impl<'de> Deserialize<'de> for Settings {
             integrations: wire.integrations,
             tui: wire.tui,
             provider_stream: wire.provider_stream,
+            ttsr: wire.ttsr,
             selected_primary_agent: wire.selected_primary_agent,
         };
         Ok(settings)
@@ -1533,6 +1610,7 @@ fn update_raw_from_settings(
     let integrations = serde_json::to_value(&settings.integrations)?;
     let tui = serde_json::to_value(&settings.tui)?;
     let provider_stream = serde_json::to_value(&settings.provider_stream)?;
+    let ttsr = serde_json::to_value(&settings.ttsr)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
     let preserve_tools = raw_group_has_unknown_fields(raw, "tools", KNOWN_TOOL_KEYS);
     let preserve_subagents = raw_group_has_unknown_fields(raw, "subagents", KNOWN_SUBAGENTS_KEYS);
@@ -1635,6 +1713,11 @@ fn update_raw_from_settings(
         object.remove("provider_stream");
     } else {
         object.insert("provider_stream".to_string(), provider_stream);
+    }
+    if settings.ttsr.is_default() {
+        object.remove("ttsr");
+    } else {
+        object.insert("ttsr".to_string(), ttsr);
     }
     if settings.selected_primary_agent.is_some() || object.contains_key("selected_primary_agent") {
         object.insert("selected_primary_agent".to_string(), selected_primary_agent);
@@ -1739,7 +1822,7 @@ const KNOWN_TOOL_KEYS: &[&str] = &[
     "output_compression",
     "disabled",
 ];
-const KNOWN_SUBAGENTS_KEYS: &[&str] = &["disabled"];
+const KNOWN_SUBAGENTS_KEYS: &[&str] = &["disabled", "schema_validation_max_retries"];
 const KNOWN_MODELS_KEYS: &[&str] = &["disabled"];
 
 fn tools_value_preserving_unknowns(
@@ -1867,6 +1950,64 @@ mod tests {
     }
 
     #[test]
+    fn subagents_schema_retry_settings_default_bounds_and_update_preservation() {
+        let default_settings: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            default_settings.subagents.schema_validation_max_retries(),
+            DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES
+        );
+
+        let too_high =
+            parse_validated_settings(r#"{"subagents":{"schema_validation_max_retries":6}}"#)
+                .unwrap_err()
+                .to_string();
+        assert!(too_high.contains("subagents.schema_validation_max_retries"));
+
+        let mut raw = json!({
+            "subagents": {"schema_validation_max_retries": 5},
+            "selected_primary_agent": "old"
+        });
+        let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+        settings.selected_primary_agent = Some("new".to_string());
+
+        update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+
+        assert_eq!(raw["subagents"]["schema_validation_max_retries"], 5);
+        assert!(KNOWN_SUBAGENTS_KEYS.contains(&"schema_validation_max_retries"));
+    }
+
+    #[test]
+    fn settings_ttsr_rejects_invalid_regex_and_empty_reminder() {
+        let invalid_regex =
+            parse_validated_settings(r#"{"ttsr":{"rules":[{"pattern":"(","reminder":"stop"}]}}"#)
+                .unwrap_err()
+                .to_string();
+        assert!(invalid_regex.contains("ttsr.rules[0].pattern"));
+
+        let empty_reminder = parse_validated_settings(
+            r#"{"ttsr":{"rules":[{"pattern":"danger","reminder":"  "}]}}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(empty_reminder.contains("ttsr.rules[0].reminder"));
+    }
+
+    #[test]
+    fn ttsr_settings_survive_update_raw_from_settings() {
+        let mut raw = json!({
+            "ttsr": {"rules": [{"pattern": "danger", "reminder": "stop"}]},
+            "selected_primary_agent": "old"
+        });
+        let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+        settings.selected_primary_agent = Some("new".to_string());
+
+        update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+
+        assert_eq!(raw["ttsr"]["rules"][0]["pattern"], "danger");
+        assert_eq!(raw["selected_primary_agent"], "new");
+    }
+
+    #[test]
     fn provider_stream_settings_defaults_parse_validate_and_resolve() {
         let absent: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(absent.provider_stream, ProviderStreamSettings::default());
@@ -1946,6 +2087,7 @@ mod tests {
             "instructions",
             "openai_codex",
             "anthropic_cache_ttl",
+            "ttsr",
         ] {
             assert!(schema_text.contains(key), "schema missing {key}");
         }

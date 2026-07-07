@@ -11,6 +11,7 @@ mod tests;
 mod tool_continuation;
 mod tool_lifecycle;
 mod tool_output_compression;
+mod ttsr;
 mod turn_state;
 mod util;
 
@@ -153,6 +154,7 @@ pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) invocation_mode: InvocationMode,
     pub(crate) agent_id: Option<String>,
     pub(crate) initial_instructions: &'a [InstructionFile],
+    pub(crate) ttsr: crate::config::TtsrSettings,
     pub(crate) herdr_reporter: Option<HerdrReporter>,
 }
 
@@ -778,6 +780,7 @@ impl AgentSession {
                 invocation_mode: InvocationMode::Print,
                 agent_id: None,
                 initial_instructions: &[],
+                ttsr: crate::config::TtsrSettings::default(),
                 herdr_reporter: None,
             },
             None,
@@ -799,22 +802,49 @@ impl AgentSession {
         self.emit_initial_user_prompt_and_replay_diagnostics(&mut run, &prepared)?;
 
         let mut state = self.start_print_turn_state(prepared, &run, title_guard);
+        let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
+        let mut ttsr_retry_count = 0_u8;
         let mut auto_continue_used = false;
         loop {
             cancellation.check()?;
             let (request, request_sequence, request_input_tokens, request_turn_item_count) =
                 self.build_turn_request_and_emit_context_usage(&mut state, &mut run)?;
 
+            let (request_cancellation, request_cancel_handle) = cancellation.child_token();
             let stream_result = match self.collect_provider_turn(
                 provider,
                 request,
                 &mut state,
                 &mut run,
-                &cancellation,
+                &request_cancellation,
                 request_sequence,
                 request_input_tokens,
+                ttsr_rules.as_mut(),
+                &request_cancel_handle,
             ) {
-                Ok(stream_result) => stream_result,
+                Ok(stream_result) => {
+                    ttsr_retry_count = 0;
+                    stream_result
+                }
+                Err(failure) if failure.ttsr_match.is_some() && ttsr_retry_count < 3 => {
+                    cancellation.check()?;
+                    ttsr_retry_count = ttsr_retry_count.saturating_add(1);
+                    self.record_ttsr_injection_and_retry(
+                        &failure,
+                        &mut state,
+                        &mut run,
+                        request_sequence,
+                    )?;
+                    if let Some(ttsr_rules) = ttsr_rules.as_mut() {
+                        ttsr_rules.reset_stream_buffer();
+                    }
+                    continue;
+                }
+                Err(failure) if failure.ttsr_match.is_some() => {
+                    self.record_ttsr_retry_exhaustion(&failure, &mut state, &mut run)?;
+                    self.record_provider_stream_failure(&failure, &mut state, &mut run)?;
+                    return Err(failure.error);
+                }
                 Err(failure) if !auto_continue_used && failure.eligible_for_auto_continue() => {
                     self.record_auto_continue_decision(
                         &failure,
@@ -1140,6 +1170,8 @@ impl AgentSession {
         cancellation: &AgentCancellation,
         request_sequence: u64,
         request_input_tokens: usize,
+        ttsr: Option<&mut ttsr::TtsrRuleSet>,
+        ttsr_cancel_handle: &crate::agent::cancellation::AgentCancellationHandle,
     ) -> Result<ProviderStreamResult, ProviderStreamFailure> {
         collect_provider_events(
             provider,
@@ -1156,6 +1188,8 @@ impl AgentSession {
                 model: &self.model,
                 request_sequence,
                 request_input_tokens,
+                ttsr,
+                ttsr_cancel_handle: Some(ttsr_cancel_handle),
             },
         )
     }
@@ -1193,6 +1227,55 @@ impl AgentSession {
             })?;
         }
         Ok(())
+    }
+
+    fn record_ttsr_injection_and_retry(
+        &self,
+        failure: &ProviderStreamFailure,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+        request_sequence: u64,
+    ) -> anyhow::Result<()> {
+        let Some(ttsr_match) = failure.ttsr_match.as_ref() else {
+            return Ok(());
+        };
+        state.session_persistence.try_record(
+            SessionEventKind::TtsrInjection,
+            json!({
+                "schema_version": 1,
+                "turn_index": state.turn_state.iteration(),
+                "request_sequence": request_sequence,
+                "rule_source": ttsr_match.source.as_str(),
+                "rule_pattern": ttsr_match.pattern,
+                "matched_text_redacted": ttsr_match.matched_text_redacted,
+                "reminder": ttsr_match.reminder,
+                "aborted_turn": state.turn_state.iteration(),
+            }),
+            &mut run.output_sink,
+        )?;
+        state
+            .turn_state
+            .append_ttsr_system_reminder(ttsr_match.reminder.clone());
+        Ok(())
+    }
+
+    fn record_ttsr_retry_exhaustion(
+        &self,
+        failure: &ProviderStreamFailure,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<()> {
+        let Some(ttsr_match) = failure.ttsr_match.as_ref() else {
+            return Ok(());
+        };
+        state.session_persistence.try_record(
+            SessionEventKind::Diagnostic,
+            json!({
+                "level": "warning",
+                "message": format!("TTSR retry cap exhausted for rule_source={} matched_text={}", ttsr_match.source.as_str(), ttsr_match.matched_text_redacted)
+            }),
+            &mut run.output_sink,
+        )
     }
 
     fn record_provider_stream_failure(

@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Time-Traveling Stream Rules for streaming assistant output: regex rules can abort unsafe streams mid-turn, inject durable `ttsr_injection` reminders, retry safely, and replay without re-triggering stale partial output.
+- Added schema-validated subagent output: profiles can declare JSON Schema contracts, subagent completions validate into structured output, and validation failures retry with redacted diagnostics.
+
 ## [0.51.1] - 2026-07-07
 
 ### Fixed

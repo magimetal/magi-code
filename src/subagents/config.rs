@@ -51,4 +51,5 @@ pub struct SubagentRunConfig {
     pub activity_sender: Option<ActivitySender>,
     pub inherited_hooks: Option<HookRuntime>,
     pub semantic_progress_timeout: Duration,
+    pub schema_validation_max_retries: u64,
 }

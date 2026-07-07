@@ -404,6 +404,58 @@ impl Provider for LargeOutputProvider {
 
 struct PartialThenFailProvider;
 
+struct SchemaRetryProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+    always_invalid: bool,
+    invalid_output: String,
+}
+
+impl SchemaRetryProvider {
+    fn new(always_invalid: bool) -> Self {
+        Self::new_with_invalid_output(always_invalid, "not json")
+    }
+
+    fn new_with_invalid_output(always_invalid: bool, invalid_output: &str) -> Self {
+        Self {
+            requests: Mutex::new(Vec::new()),
+            always_invalid,
+            invalid_output: invalid_output.to_string(),
+        }
+    }
+}
+
+impl Provider for SchemaRetryProvider {
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        _cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let attempt = self.requests.lock().unwrap().len();
+        self.requests.lock().unwrap().push(request);
+        if self.always_invalid || attempt == 0 {
+            on_event(ProviderEvent::TextDelta(self.invalid_output.clone()))?;
+        } else {
+            on_event(ProviderEvent::TextDelta(
+                json!({
+                    "phase": "IMPLEMENT",
+                    "status": "COMPLETE",
+                    "summary": "implemented",
+                    "artifacts": [],
+                    "verification": ["cargo test"],
+                    "risks": [],
+                    "changed_files": ["src/lib.rs"],
+                    "tests_run": ["cargo test"],
+                    "implementation_notes": ["fixed"]
+                })
+                .to_string(),
+            ))?;
+        }
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
 impl Provider for PartialThenFailProvider {
     fn stream_cancellable(
         &self,
@@ -455,6 +507,7 @@ fn config(provider: Arc<dyn Provider>, cwd: &Path) -> SubagentRunConfig {
         activity_sender: None,
         inherited_hooks: None,
         semantic_progress_timeout: SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+        schema_validation_max_retries: 2,
     }
 }
 
@@ -471,6 +524,7 @@ fn completed_result(id: &str, total_tokens: Option<u64>) -> SubagentTaskResult {
         total_tokens,
         changed_files: Vec::new(),
         output: "done".to_string(),
+        structured_output: None,
         output_truncated: false,
         error: None,
     }
@@ -555,7 +609,205 @@ fn profile(id: &str, prompt: &str) -> profiles::SubagentProfile {
         reasoning: None,
         path: PathBuf::from(format!("{id}.md")),
         prompt: prompt.to_string(),
+        output_schema: None,
     }
+}
+
+#[test]
+fn subagent_schema_valid_output_sets_structured_output() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(SchemaRetryProvider::new(false));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.profiles.insert(
+        "tars-code-writing-execution".to_string(),
+        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+    );
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "implement".into(),
+                agent: None,
+                identity: Some("tars-code-writing-execution".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert_eq!(
+        result.structured_output.as_ref().unwrap()["phase"],
+        "IMPLEMENT"
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subagent_schema_invalid_output_retries_with_feedback() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(SchemaRetryProvider::new(false));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.profiles.insert(
+        "tars-code-writing-execution".to_string(),
+        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+    );
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "implement".into(),
+                agent: None,
+                identity: Some("tars-code-writing-execution".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    assert_eq!(output.summary.completed, 1);
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let first_prompt = requests[0].messages().last().unwrap().content.clone();
+    assert!(
+        first_prompt.contains("Output schema contract"),
+        "{first_prompt}"
+    );
+    let retry_prompt = requests[1].messages().last().unwrap().content.clone();
+    assert!(
+        retry_prompt.contains("schema_validation_error"),
+        "{retry_prompt}"
+    );
+    assert!(
+        retry_prompt.contains("Return only a JSON object"),
+        "{retry_prompt}"
+    );
+}
+
+#[test]
+fn subagent_schema_max_retry_exhaustion_fails() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(SchemaRetryProvider::new(true));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.schema_validation_max_retries = 1;
+    cfg.profiles.insert(
+        "tars-code-writing-execution".to_string(),
+        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+    );
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "implement".into(),
+                agent: None,
+                identity: Some("tars-code-writing-execution".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Failed);
+    assert!(
+        result
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("schema_validation_error")
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subagent_schema_exhaustion_does_not_return_raw_session_snapshot() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let secret_output = "token=leak123";
+    let provider = Arc::new(SchemaRetryProvider::new_with_invalid_output(
+        true,
+        secret_output,
+    ));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+    cfg.schema_validation_max_retries = 1;
+    cfg.profiles.insert(
+        "tars-code-writing-execution".to_string(),
+        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+    );
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "implement".into(),
+                agent: None,
+                identity: Some("tars-code-writing-execution".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Failed);
+    let error = result.error.as_deref().unwrap();
+    assert!(error.contains("schema_validation_error"), "{error}");
+    assert!(result.output.is_empty(), "{}", result.output);
+    assert!(!result.output.contains(secret_output), "{}", result.output);
+    assert!(!result.output.contains("leak123"), "{}", result.output);
+    assert!(
+        result
+            .session_path
+            .as_ref()
+            .is_some_and(|path| path.exists())
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subagents_schema_retry_reuses_child_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(SchemaRetryProvider::new(false));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+    cfg.profiles.insert(
+        "tars-code-writing-execution".to_string(),
+        profile("tars-code-writing-execution", "IMPLEMENT PROFILE"),
+    );
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "implement".into(),
+                agent: None,
+                identity: Some("tars-code-writing-execution".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    let session_path = result.session_path.as_ref().expect("session path");
+    let jsonl = std::fs::read_to_string(session_path).unwrap();
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert!(jsonl.contains("schema_validation_error"), "{jsonl}");
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
 }
 
 #[test]
@@ -1531,6 +1783,7 @@ fn child_prompt_reuses_parent_agents_filtered_skills_and_tools() {
         activity_sender: None,
         inherited_hooks: None,
         semantic_progress_timeout: SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+        schema_validation_max_retries: 2,
     };
     run_subagents(
         SubagentsArgs {
@@ -2066,6 +2319,7 @@ fn dispatch_truncates_large_result_fields_without_changing_json_schema() {
                 total_tokens: None,
                 changed_files: vec![PathBuf::from("src/lib.rs")],
                 output: "x".repeat(SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT + 100),
+                structured_output: None,
                 output_truncated: false,
                 error: None,
             },
@@ -2081,6 +2335,7 @@ fn dispatch_truncates_large_result_fields_without_changing_json_schema() {
                 total_tokens: None,
                 changed_files: vec![PathBuf::from("src/main.rs")],
                 output: String::new(),
+                structured_output: None,
                 output_truncated: false,
                 error: Some("e".repeat(SUBAGENT_RESULT_ERROR_CHAR_LIMIT + 100)),
             },
@@ -2124,6 +2379,42 @@ fn dispatch_truncates_large_result_fields_without_changing_json_schema() {
     );
 }
 
+#[test]
+fn subagents_structured_output_serializes() {
+    let output = SubagentsOutput {
+        summary: SubagentsSummary {
+            total: 1,
+            completed: 1,
+            failed: 0,
+            total_tokens: None,
+        },
+        results: vec![SubagentTaskResult {
+            id: "g1".to_string(),
+            status: SubagentStatus::Completed,
+            intent: "structured".to_string(),
+            agent: None,
+            identity: Some("tars-code-writing-execution".to_string()),
+            cwd: PathBuf::from("."),
+            session_id: None,
+            session_path: None,
+            total_tokens: None,
+            changed_files: Vec::new(),
+            output: "{}".to_string(),
+            structured_output: Some(json!({"phase": "IMPLEMENT"})),
+            output_truncated: false,
+            error: None,
+        }],
+    };
+
+    let json = serde_json::to_string_pretty(&SerializableSubagentsOutput::from(&output)).unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+
+    assert_eq!(
+        value["results"][0]["structured_output"]["phase"],
+        "IMPLEMENT"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn subagents_output_serializes_non_utf8_paths_lossily() {
@@ -2150,6 +2441,7 @@ fn subagents_output_serializes_non_utf8_paths_lossily() {
             total_tokens: None,
             changed_files: vec![non_utf8],
             output: "done".to_string(),
+            structured_output: None,
             output_truncated: false,
             error: None,
         }],
@@ -2542,7 +2834,7 @@ fn subagent_task_activity_metadata_includes_prompt_detail() {
     };
 
     let metadata = subagent_task_activity_metadata("g1", &task, 2);
-    let expected_prompt = subagent_prompt("g1", &task);
+    let expected_prompt = subagent_prompt("g1", &task, None);
 
     assert_eq!(
         metadata.label,

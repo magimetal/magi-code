@@ -1,5 +1,6 @@
 use super::profiles;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::PathBuf;
 
 pub const MAX_SUBAGENT_TASKS: usize = 10;
@@ -75,6 +76,8 @@ pub struct SubagentTaskResult {
     pub total_tokens: Option<u64>,
     pub changed_files: Vec<PathBuf>,
     pub output: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub structured_output: Option<Value>,
     pub output_truncated: bool,
     pub error: Option<String>,
 }

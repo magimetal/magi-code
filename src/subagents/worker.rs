@@ -3,19 +3,20 @@ use super::{
     config::SubagentRunConfig,
     dispatch_subagents,
     dto::{SubagentStatus, SubagentTask, SubagentTaskResult, SubagentsOutput},
+    output_schema::{self, SchemaValidationError, SubagentOutputSchemaRef},
     profiles,
     scheduler::{SchedulerTaskReporter, TaskActivityFinisher},
 };
 use crate::{
     agent::cancellation::AgentCancellation,
-    agent::{AgentRunRequest, AgentSession},
+    agent::{AgentRunOutput, AgentRunRequest, AgentSession},
     hooks::HookPolicyError,
     output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus, redact_sensitive_text},
     providers::{Provider, ProviderSelection},
     sessions::{SessionEventKind, SessionManager},
     tools::ToolResult,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -101,7 +102,8 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         reporter.session(session.id().to_string(), session.path().to_path_buf());
         reporter.progress();
     }
-    let prompt = subagent_prompt(&id, &task);
+    let output_schema = resolve_output_schema_for_task(&task, config);
+    let prompt = subagent_prompt(&id, &task, output_schema.as_ref());
     let mut tools = match config
         .parent_tools
         .clone_for_cwd_with_subagent_depth(&cwd, config.depth + 1)
@@ -148,6 +150,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         activity_sender: config.activity_sender.clone(),
         inherited_hooks: config.inherited_hooks.clone(),
         semantic_progress_timeout: config.semantic_progress_timeout,
+        schema_validation_max_retries: config.schema_validation_max_retries,
     };
     tools = tools.with_subagents(move |arguments, context| {
         let mut config = child_config.clone();
@@ -184,63 +187,90 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             .map(|reporter| Arc::new(move || reporter.progress()) as Arc<dyn Fn() + Send + Sync>),
         cancellation: cancellation.clone(),
     };
-    let run_result = request_agent.run_print_with_tools_streaming_output_cancellable(
-        child_run.provider.as_ref(),
-        AgentRunRequest {
-            prompt: &prompt,
-            tools: Some(&tools),
-            hooks: child_hooks.as_ref(),
-            session: session.as_ref(),
-            cwd: &cwd,
-            output_sink: Some(&mut child_sink),
-            cancellation,
-            session_title_job: None,
-            semantic_progress_timeout: Some(config.semantic_progress_timeout),
-            invocation_mode: crate::output::InvocationMode::Subagent,
-            agent_id: task.identity.clone().or_else(|| task.agent.clone()),
-            herdr_reporter: None,
-            initial_instructions: &[],
-        },
-    );
-    match run_result {
-        Ok(output) => {
-            child_sink.finish_assistant(ActivityStatus::Success);
-            finisher.finish(config, task_activity_id, ActivityStatus::Success);
-            let mut output_text = output.text;
-            let output_truncated =
-                truncate_string_field(&mut output_text, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
-            SubagentTaskResult {
-                id,
-                status: SubagentStatus::Completed,
-                intent: task.intent,
-                agent: task.agent,
-                identity: task.identity,
-                cwd,
-                session_id: session.as_ref().map(|session| session.id().to_string()),
-                session_path: session.as_ref().map(|session| session.path().to_path_buf()),
-                total_tokens: output.total_tokens,
-                changed_files: changed_files_from_tool_results(&output.tool_results),
-                output: output_text,
-                output_truncated,
-                error: None,
-            }
-        }
-        Err(error) => {
-            child_sink.finish_assistant(ActivityStatus::Failed);
-            let error = error.downcast_ref::<HookPolicyError>().map_or_else(
-                || error.to_string(),
-                |hook_error| hook_error.parent_safe_summary().to_string(),
-            );
-            finish_failed_subagent(FailedSubagentInput {
-                config,
-                task_activity_id,
-                id,
-                task,
-                cwd,
-                error: error.to_string(),
-                finisher: &finisher,
+    let max_schema_retries = config.schema_validation_max_retries.min(5);
+    let mut attempt = 0_u64;
+    let mut prompt = prompt;
+    loop {
+        let run_result = request_agent.run_print_with_tools_streaming_output_cancellable(
+            child_run.provider.as_ref(),
+            AgentRunRequest {
+                prompt: &prompt,
+                tools: Some(&tools),
+                hooks: child_hooks.as_ref(),
                 session: session.as_ref(),
-            })
+                cwd: &cwd,
+                output_sink: Some(&mut child_sink),
+                cancellation: cancellation.clone(),
+                session_title_job: None,
+                semantic_progress_timeout: Some(config.semantic_progress_timeout),
+                invocation_mode: crate::output::InvocationMode::Subagent,
+                agent_id: task.identity.clone().or_else(|| task.agent.clone()),
+                herdr_reporter: None,
+                initial_instructions: &[],
+                ttsr: crate::config::TtsrSettings::default(),
+            },
+        );
+        match run_result {
+            Ok(output) => {
+                if let Some(schema) = &output_schema {
+                    match validate_schema_bound_output(schema, &output.text) {
+                        Ok(structured_output) => {
+                            child_sink.finish_assistant(ActivityStatus::Success);
+                            finisher.finish(config, task_activity_id, ActivityStatus::Success);
+                            return completed_subagent_result(
+                                id,
+                                task,
+                                cwd,
+                                session.as_ref(),
+                                output,
+                                Some(structured_output),
+                            );
+                        }
+                        Err(errors) if attempt < max_schema_retries => {
+                            attempt = attempt.saturating_add(1);
+                            prompt = schema_validation_feedback_prompt(
+                                attempt,
+                                max_schema_retries,
+                                &errors,
+                            );
+                            continue;
+                        }
+                        Err(errors) => {
+                            child_sink.finish_assistant(ActivityStatus::Failed);
+                            let result = failed_result_with_session(
+                                id,
+                                task,
+                                cwd,
+                                session.as_ref().map(|session| session.id().to_string()),
+                                session.as_ref().map(|session| session.path().to_path_buf()),
+                                schema_validation_exhausted_error(&errors),
+                            );
+                            finisher.finish(config, task_activity_id, ActivityStatus::Failed);
+                            return result;
+                        }
+                    }
+                }
+                child_sink.finish_assistant(ActivityStatus::Success);
+                finisher.finish(config, task_activity_id, ActivityStatus::Success);
+                return completed_subagent_result(id, task, cwd, session.as_ref(), output, None);
+            }
+            Err(error) => {
+                child_sink.finish_assistant(ActivityStatus::Failed);
+                let error = error.downcast_ref::<HookPolicyError>().map_or_else(
+                    || error.to_string(),
+                    |hook_error| hook_error.parent_safe_summary().to_string(),
+                );
+                return finish_failed_subagent(FailedSubagentInput {
+                    config,
+                    task_activity_id,
+                    id,
+                    task,
+                    cwd,
+                    error: error.to_string(),
+                    finisher: &finisher,
+                    session: session.as_ref(),
+                });
+            }
         }
     }
 }
@@ -317,7 +347,11 @@ pub(super) fn subagent_model_thinking_levels(
     crate::thinking::available_thinking_levels(provider, model, cached.as_deref())
 }
 
-pub(super) fn subagent_prompt(id: &str, task: &SubagentTask) -> String {
+pub(super) fn subagent_prompt(
+    id: &str,
+    task: &SubagentTask,
+    output_schema: Option<&Value>,
+) -> String {
     let mut prompt = format!("Subagent {id} task intent:\n{}\n", task.intent);
     if let Some(agent) = &task.agent {
         prompt.push_str(&format!("\nAgent label/persona: {agent}\n"));
@@ -327,7 +361,119 @@ pub(super) fn subagent_prompt(id: &str, task: &SubagentTask) -> String {
         prompt.push_str(context);
         prompt.push('\n');
     }
+    if let Some(schema) = output_schema {
+        let schema_text = serde_json::to_string(schema).unwrap_or_else(|_| "{}".to_string());
+        prompt.push_str("\nOutput schema contract:\nReturn only a raw JSON object matching this JSON Schema. Do not include markdown, code fences, or prose before or after the JSON object.\n");
+        prompt.push_str(&schema_text);
+        prompt.push('\n');
+    }
     prompt
+}
+
+fn resolve_output_schema_for_task(
+    task: &SubagentTask,
+    config: &SubagentRunConfig,
+) -> Option<Value> {
+    let identity = task.identity.as_deref()?;
+    let schema_ref = config
+        .profiles
+        .get(identity)
+        .and_then(|profile| profile.output_schema.as_ref())
+        .cloned()
+        .or_else(|| {
+            output_schema::default_phase_for_identity(identity)
+                .map(SubagentOutputSchemaRef::Builtin)
+        })?;
+    output_schema::schema_for_ref(&schema_ref)
+}
+
+fn validate_schema_bound_output(
+    schema: &Value,
+    output_text: &str,
+) -> Result<Value, Vec<SchemaValidationError>> {
+    // ponytail: final-message isolation is unavailable here; schema-bound children must emit no assistant prose before final raw JSON. Upgrade path: expose final assistant message segments from AgentRunOutput.
+    let trimmed = output_text.trim();
+    let instance = serde_json::from_str::<Value>(trimmed).map_err(|error| {
+        vec![SchemaValidationError {
+            instance_path: String::new(),
+            schema_path: String::new(),
+            message: format!("output must be one JSON object: {error}"),
+        }]
+    })?;
+    if !instance.is_object() {
+        return Err(vec![SchemaValidationError {
+            instance_path: String::new(),
+            schema_path: String::new(),
+            message: "output must be one JSON object".to_string(),
+        }]);
+    }
+    output_schema::validate_instance(schema, &instance)?;
+    Ok(instance)
+}
+
+fn schema_validation_feedback_prompt(
+    attempt: u64,
+    max_retries: u64,
+    errors: &[SchemaValidationError],
+) -> String {
+    json!({
+        "schema_validation_error": true,
+        "attempt": attempt,
+        "max_retries": max_retries,
+        "errors": redact_schema_validation_errors(errors),
+        "instruction": "Return only a JSON object matching the required output_schema. Do not include markdown or prose."
+    })
+    .to_string()
+}
+
+fn schema_validation_exhausted_error(errors: &[SchemaValidationError]) -> String {
+    json!({
+        "schema_validation_error": true,
+        "exhausted": true,
+        "errors": redact_schema_validation_errors(errors),
+        "instruction": "Subagent did not return JSON matching the required output_schema before retry exhaustion."
+    })
+    .to_string()
+}
+
+fn redact_schema_validation_errors(errors: &[SchemaValidationError]) -> Vec<SchemaValidationError> {
+    errors
+        .iter()
+        .map(|error| SchemaValidationError {
+            instance_path: redact_sensitive_text(&error.instance_path),
+            schema_path: redact_sensitive_text(&error.schema_path),
+            message: redact_sensitive_text(&error.message),
+        })
+        .collect()
+}
+
+fn completed_subagent_result(
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    session: Option<&crate::sessions::Session>,
+    output: AgentRunOutput,
+    structured_output: Option<Value>,
+) -> SubagentTaskResult {
+    let mut output_text = output.text;
+    let output_truncated =
+        truncate_string_field(&mut output_text, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
+    SubagentTaskResult {
+        id,
+        status: SubagentStatus::Completed,
+        intent: task.intent,
+        agent: task.agent,
+        identity: task.identity,
+        cwd,
+        session_id: session.map(|session| session.id().to_string()),
+        session_path: session.map(|session| session.path().to_path_buf()),
+        total_tokens: output.total_tokens,
+        changed_files: changed_files_from_tool_results(&output.tool_results),
+        output: output_text,
+        structured_output,
+        output_truncated,
+        error: None,
+    }
 }
 
 pub(super) struct FailedSubagentInput<'a> {
@@ -399,6 +545,7 @@ pub(super) fn failed_result_with_session_and_output(
         total_tokens: None,
         changed_files: Vec::new(),
         output: output.unwrap_or_default(),
+        structured_output: None,
         output_truncated: false,
         error: Some(redact_sensitive_text(&error)),
     }
