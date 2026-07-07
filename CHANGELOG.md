@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Replaced the grep tool's external ripgrep process path with an in-process `grep-regex`/`grep-searcher` engine using shared workspace walking, native strategy selection, bounded file reading, regex sanitization, and special-file safety.
+
 - Switched BPE text counting from `encode_with_special_tokens` to `encode_ordinary`; empty strings now count as `0` tokens instead of `1`. Removed `bpe_for_model` and `*_singleton` usage in favor of explicit embedded `LazyLock<CoreBPE>` statics.
 
 ## [0.51.1] - 2026-07-07

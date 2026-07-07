@@ -1,6 +1,6 @@
 use crate::subagents::{SubagentTask, profiles::validate_subagent_identity_id};
 use serde::Deserialize;
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 pub(crate) const WEB_SEARCH_MAX_QUERIES: usize = 5;
 pub(crate) const WEB_SEARCH_DEFAULT_RESULTS: u64 = 5;
@@ -737,18 +737,3 @@ mod tests {
         );
     }
 }
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct GrepFallbackLimits {
-    pub(crate) max_elapsed: Duration,
-    pub(crate) max_files: usize,
-    pub(crate) max_bytes: u64,
-    pub(crate) max_line_bytes: usize,
-}
-
-pub(crate) const DEFAULT_GREP_FALLBACK_LIMITS: GrepFallbackLimits = GrepFallbackLimits {
-    max_elapsed: Duration::from_secs(5),
-    max_files: 10_000,
-    max_bytes: 64 * 1024 * 1024,
-    max_line_bytes: 1024 * 1024,
-};

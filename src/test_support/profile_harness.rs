@@ -902,8 +902,8 @@ fn content_search_summary_value(
         "scenario_lines": scenario_count,
         "fastest_warm_p50_engine_by_mode": fastest_p50_by_mode,
         "fastest_warm_p95_engine_by_mode": fastest_p95_by_mode,
-        "candidate_plain_speedup_vs_ffgrep_rg_p95": plain_speedup,
-        "candidate_regex_speedup_vs_ffgrep_rg_p95": regex_speedup,
+        "candidate_plain_speedup_vs_ffgrep_native_p95": plain_speedup,
+        "candidate_regex_speedup_vs_ffgrep_native_p95": regex_speedup,
         "paired_p95_speedup_vs_ffgrep_by_mode": {
             "plain": plain_paired,
             "regex": regex_paired,
@@ -1359,7 +1359,7 @@ fn run_grep_content_observation(
     let mut limit_truncation_observed = false;
     let mut pipe_output_truncation_observed = false;
     let mut failure_kind_counts = BTreeMap::new();
-    let mut diagnostic_kind_counts = BTreeMap::new();
+    let diagnostic_kind_counts = BTreeMap::new();
 
     for _ in 0..iterations {
         let arguments = match path {
@@ -1371,16 +1371,7 @@ fn run_grep_content_observation(
         let started = Instant::now();
         let result = runtime.dispatch("grep", arguments);
         elapsed.push(started.elapsed());
-        let cleanup_warning_after_successful_rg =
-            grep_cleanup_warning_after_successful_rg(&result.metadata);
-        if cleanup_warning_after_successful_rg {
-            increment_failure_kind(
-                &mut diagnostic_kind_counts,
-                "cleanup_warning_after_successful_rg",
-            );
-        }
-        let benchmark_success = result.success || cleanup_warning_after_successful_rg;
-        if benchmark_success {
+        if result.success {
             successes += 1;
         } else {
             failures += 1;
@@ -1390,8 +1381,6 @@ fn run_grep_content_observation(
             );
         }
         engine = match result.metadata.get("engine").and_then(Value::as_str) {
-            Some("rg") => "ffgrep_rg".to_string(),
-            Some("rust") => "ffgrep_rust_fallback".to_string(),
             Some(other) => format!("ffgrep_{other}"),
             None => "ffgrep_unknown".to_string(),
         };
@@ -1402,9 +1391,9 @@ fn run_grep_content_observation(
         timed_out |= metadata_bool(&result.metadata, "timed_out");
         exit_code = result.metadata.get("exit_code").and_then(Value::as_i64);
         limit_truncation_observed |=
-            current_truncated && benchmark_success && matches_returned >= limit as u64;
+            current_truncated && result.success && matches_returned >= limit as u64;
         pipe_output_truncation_observed |=
-            grep_pipe_output_truncation_observed(&result.metadata, benchmark_success);
+            grep_pipe_output_truncation_observed(&result.metadata, result.success);
     }
 
     ContentSearchObservation {
@@ -1463,17 +1452,6 @@ fn classify_grep_failure(metadata: &Value) -> &'static str {
         None => "missing_exit_status",
         _ => "unknown_failure",
     }
-}
-
-fn grep_cleanup_warning_after_successful_rg(metadata: &Value) -> bool {
-    metadata.get("engine").and_then(Value::as_str) == Some("rg")
-        && metadata.get("exit_code").and_then(Value::as_i64) == Some(0)
-        && !metadata_bool(metadata, "timed_out")
-        && metadata_u64(metadata, "matches_returned") > 0
-        && metadata
-            .get("cleanup_warning")
-            .and_then(Value::as_str)
-            .is_some_and(|warning| !warning.is_empty())
 }
 
 fn grep_pipe_output_truncation_observed(metadata: &Value, success: bool) -> bool {
@@ -1659,27 +1637,6 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
     assert_eq!(sanitize_content_benchmark_path("./src")?, "src");
     assert!(sanitize_content_benchmark_path("/tmp").is_err());
     assert!(sanitize_content_benchmark_path("../outside").is_err());
-    assert!(grep_cleanup_warning_after_successful_rg(&json!({
-        "engine": "rg",
-        "exit_code": 0,
-        "timed_out": false,
-        "matches_returned": 1,
-        "cleanup_warning": "redacted diagnostic",
-    })));
-    assert!(!grep_cleanup_warning_after_successful_rg(&json!({
-        "engine": "rg",
-        "exit_code": 2,
-        "timed_out": false,
-        "matches_returned": 1,
-        "cleanup_warning": "redacted diagnostic",
-    })));
-    assert!(!grep_cleanup_warning_after_successful_rg(&json!({
-        "engine": "rg",
-        "exit_code": 0,
-        "timed_out": false,
-        "matches_returned": 0,
-        "cleanup_warning": "redacted diagnostic",
-    })));
 
     let temp = TempDir::new()?;
     fs::create_dir_all(temp.path().join("src"))?;
@@ -1868,7 +1825,7 @@ fn run_content_search_engine_pair(
 
 #[test]
 #[ignore = "diagnostic-only content-search benchmark; run explicitly with --ignored --nocapture"]
-fn content_search_benchmark_compares_ffgrep_rg_and_candidate_engine() {
+fn content_search_benchmark_compares_ffgrep_native_and_candidate_engine() {
     run_content_search_benchmark_sentinel().expect("content search benchmark sentinel");
 
     let cfg = ContentSearchBenchConfig::from_env().expect("content search benchmark config");
