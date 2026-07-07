@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added embedded BPE token counting using `tiktoken-rs` with explicit `LazyLock<CoreBPE>` statics for both `o200k_base` and `cl100k_base` encodings. Token counting is now model-family aware (o200k for `gpt-5*`, `gpt-4o*`, `gpt-4.1*`, `gpt-4.5*`, `o1*`, `o3*`, `o4*`, `codex-*`; cl100k for `gpt-4*`, `gpt-3.5-turbo*`, `text-embedding-3*`, `text-embedding-ada-002`), uses `encode_ordinary` (no special tokens), and requires no provider round-trip.
+
+### Changed
+
+- Switched BPE text counting from `encode_with_special_tokens` to `encode_ordinary`; empty strings now count as `0` tokens instead of `1`. Removed `bpe_for_model` and `*_singleton` usage in favor of explicit embedded `LazyLock<CoreBPE>` statics.
+
 ## [0.51.1] - 2026-07-07
 
 ### Fixed
