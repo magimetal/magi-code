@@ -839,7 +839,7 @@ fn response_function_call_item(call_id: &str, name: &str) -> serde_json::Value {
 }
 
 fn read_call(id: &str) -> ProviderEvent {
-    tool_call(id, "read", json!({"path":"file.txt"}))
+    tool_call(id, "read", json!({"path":"file.txt:raw"}))
 }
 
 fn herdr_statuses(lines: &Arc<Mutex<Vec<String>>>) -> Vec<(String, String, String)> {

@@ -259,6 +259,22 @@ pub(crate) struct TextEdit {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct HashEditArgs {
+    pub(crate) input: String,
+}
+
+impl HashEditArgs {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        self.input = self.input.trim().to_string();
+        if self.input.is_empty() {
+            anyhow::bail!("input must not be empty");
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GrepArgs {
     pub(crate) pattern: String,
     pub(crate) path: Option<String>,

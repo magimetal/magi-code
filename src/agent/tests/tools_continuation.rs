@@ -1750,7 +1750,7 @@ fn visible_tool_blocks_capture_two_iterations_in_order() {
             ProviderEvent::ToolCall(ToolCall {
                 id: "call_2".to_string(),
                 name: "read".to_string(),
-                arguments: json!({"path":"other.txt"}),
+                arguments: json!({"path":"other.txt:raw"}),
             }),
             done(),
         ],

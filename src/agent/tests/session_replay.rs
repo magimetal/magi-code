@@ -1383,7 +1383,7 @@ fn provider_response_items_are_persisted_for_replay() {
         "type": "function_call",
         "call_id": "call_1",
         "name": "read",
-        "arguments": "{\"path\":\"file.txt\"}",
+        "arguments": "{\"path\":\"file.txt:raw\"}",
         "status": "completed"
     });
     let provider = ScriptedProvider::new(vec![
@@ -1417,7 +1417,7 @@ fn current_turn_replay_preserves_text_response_item_tool_result_order() {
         "type": "function_call",
         "call_id": "call_1",
         "name": "read",
-        "arguments": "{\"path\":\"file.txt\"}",
+        "arguments": "{\"path\":\"file.txt:raw\"}",
         "status": "completed"
     });
     let provider = ScriptedProvider::new(vec![
