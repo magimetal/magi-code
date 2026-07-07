@@ -11,7 +11,34 @@ use std::{
 };
 
 impl ToolRuntime {
+    pub(super) fn load_skill_markdown(&self, name: &str) -> anyhow::Result<ToolResult> {
+        let skill = self.skills.get(name).ok_or_else(|| {
+            anyhow::anyhow!(
+                "unknown skill '{}'; use one of the skills listed in the system prompt",
+                name
+            )
+        })?;
+        let skill_dir = skill
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("selected skill has no directory"))?;
+        let canonical_skill_dir = canonical_skill_dir(skill_dir)?;
+        if skill.path.file_name().and_then(|name| name.to_str()) != Some("SKILL.md") {
+            anyhow::bail!("selected skill file must be named SKILL.md");
+        }
+        load_skill_file(
+            name,
+            "skill",
+            None,
+            &canonical_skill_dir,
+            skill.path.clone(),
+        )
+    }
+
     pub(super) fn skill(&self, args: SkillArgs) -> anyhow::Result<ToolResult> {
+        if args.reference.is_none() {
+            return self.load_skill_markdown(&args.name);
+        }
         let skill = self.skills.get(&args.name).ok_or_else(|| {
             anyhow::anyhow!(
                 "unknown skill '{}'; use one of the skills listed in the system prompt",
@@ -24,27 +51,14 @@ impl ToolRuntime {
             .ok_or_else(|| anyhow::anyhow!("selected skill has no directory"))?;
         let canonical_skill_dir = canonical_skill_dir(skill_dir)?;
 
-        match args.reference.as_deref() {
-            Some(reference) => load_skill_file(
-                &args.name,
-                "reference",
-                Some(reference),
-                &canonical_skill_dir,
-                resolve_reference_path(skill_dir, reference)?,
-            ),
-            None => {
-                if skill.path.file_name().and_then(|name| name.to_str()) != Some("SKILL.md") {
-                    anyhow::bail!("selected skill file must be named SKILL.md");
-                }
-                load_skill_file(
-                    &args.name,
-                    "skill",
-                    None,
-                    &canonical_skill_dir,
-                    skill.path.clone(),
-                )
-            }
-        }
+        let reference = args.reference.as_deref().expect("reference checked above");
+        load_skill_file(
+            &args.name,
+            "reference",
+            Some(reference),
+            &canonical_skill_dir,
+            resolve_reference_path(skill_dir, reference)?,
+        )
     }
 }
 

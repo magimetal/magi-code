@@ -829,7 +829,7 @@ fn request_construction_targets_custom_chat_completions_streaming() {
 
 fn assert_tool_schema_contract(tools: &Value) {
     let tools = tools.as_array().unwrap();
-    assert_eq!(tools.len(), 16);
+    assert_eq!(tools.len(), 15);
     assert_eq!(
         tools
             .iter()
@@ -848,7 +848,6 @@ fn assert_tool_schema_contract(tools: &Value) {
             "repo_map",
             "skill",
             "subagents",
-            "web_fetch",
             "web_search",
             "code_search",
             "ast_grep"
@@ -950,22 +949,17 @@ fn assert_tool_schema_contract(tools: &Value) {
         tools[11]["parameters"]["properties"]["concurrency"]["maximum"],
         4
     );
-    assert_eq!(tools[12]["parameters"]["required"], json!(["url"]));
     assert_eq!(
-        tools[12]["parameters"]["properties"]["maxTokens"]["maximum"],
-        10_000
-    );
-    assert_eq!(
-        tools[13]["parameters"]["properties"]["queries"]["maxItems"],
+        tools[12]["parameters"]["properties"]["queries"]["maxItems"],
         5
     );
     assert_eq!(
-        tools[13]["parameters"]["properties"]["numResults"]["maximum"],
+        tools[12]["parameters"]["properties"]["numResults"]["maximum"],
         10
     );
-    assert_eq!(tools[14]["parameters"]["required"], json!(["query"]));
+    assert_eq!(tools[13]["parameters"]["required"], json!(["query"]));
     assert_eq!(
-        tools[14]["parameters"]["properties"]["maxTokens"]["maximum"],
+        tools[13]["parameters"]["properties"]["maxTokens"]["maximum"],
         10_000
     );
 }

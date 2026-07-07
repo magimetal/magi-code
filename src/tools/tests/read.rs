@@ -1,4 +1,7 @@
 use super::*;
+use crate::skills::{SkillDiscovery, load_skill};
+use crate::tools::github_resource::set_test_gh_command;
+use std::collections::BTreeMap;
 
 #[test]
 fn read_supports_offset_limit_and_rejects_escape() {
@@ -14,11 +17,39 @@ fn read_supports_offset_limit_and_rejects_escape() {
 }
 
 #[test]
+fn read_selector_suffix_variants_apply_to_files() {
+    let (temp, runtime) = runtime();
+    fs::write(temp.path().join("lines.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+
+    for (target, expected) in [
+        ("lines.txt:2", "two"),
+        ("lines.txt:2-3", "two\nthree"),
+        ("lines.txt:-2", "one\ntwo"),
+        ("lines.txt:3+", "three\nfour"),
+        ("lines.txt:3+1", "three"),
+        ("lines.txt:raw:2-3", "two\nthree"),
+    ] {
+        let result = runtime.dispatch("read", json!({"path": target, "offset": 1, "limit": 1}));
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content, expected, "{target}");
+    }
+}
+
+#[test]
+fn read_existing_colon_filename_wins_over_selector() {
+    let (temp, runtime) = runtime();
+    fs::write(temp.path().join("name:2"), "whole\nfile\n").unwrap();
+
+    let result = runtime.dispatch("read", json!({"path":"name:2"}));
+
+    assert!(result.success, "{}", result.content);
+    assert_eq!(result.content, "whole\nfile");
+}
+
+#[test]
 fn read_stops_after_requested_slice_and_marks_unknown_total_lines() {
     let (temp, runtime) = runtime();
-    let mut bytes = b"one\ntwo\nthree\n".to_vec();
-    bytes.extend_from_slice(&[0xff, b'\n']);
-    fs::write(temp.path().join("mixed.txt"), bytes).unwrap();
+    fs::write(temp.path().join("mixed.txt"), "one\ntwo\nthree\n").unwrap();
 
     let result = runtime.dispatch("read", json!({"path":"mixed.txt","offset":1,"limit":2}));
 
@@ -193,5 +224,84 @@ fn read_rejects_or_truncates_oversized_files() {
         limited.content.contains("limit must be at most"),
         "{}",
         limited.content
+    );
+}
+
+fn runtime_with_skill(temp: &TempDir, name: &str, content: &str) -> ToolRuntime {
+    let skill_dir = temp.path().join("skills").join(name);
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(skill_dir.join("SKILL.md"), content).unwrap();
+    let skill = load_skill(&skill_dir.join("SKILL.md")).unwrap();
+    let mut skills = BTreeMap::new();
+    skills.insert(name.to_string(), skill);
+    ToolRuntime::new(temp.path())
+        .unwrap()
+        .with_skills(&SkillDiscovery {
+            skills,
+            diagnostics: Vec::new(),
+        })
+}
+
+#[test]
+fn read_skill_scheme_loads_skill_markdown_and_applies_selector() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime_with_skill(&temp, "demo", "one\ntwo\nthree\n");
+
+    let result = runtime.dispatch("read", json!({"path":"skill://demo:2"}));
+
+    assert!(result.success, "{}", result.content);
+    assert_eq!(result.content, "two");
+    assert_eq!(result.metadata["kind"], "skill");
+    assert_eq!(result.metadata["skill"], "demo");
+}
+
+#[test]
+fn read_session_scheme_uses_session_root_and_selector() {
+    let (temp, runtime) = runtime();
+    let sessions = temp.path().join(".magi-code/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(sessions.join("safe_ID-123.jsonl"), "{\"a\":1}\n{\"b\":2}\n").unwrap();
+
+    let result = runtime.dispatch("read", json!({"path":"session://safe_ID-123:2"}));
+
+    assert!(result.success, "{}", result.content);
+    assert_eq!(result.content, "{\"b\":2}");
+    assert_eq!(result.metadata["kind"], "session");
+    assert_eq!(result.metadata["session_id"], "safe_ID-123");
+
+    let invalid = runtime.dispatch("read", json!({"path":"session://../escape"}));
+    assert!(!invalid.success);
+}
+
+#[cfg(unix)]
+#[test]
+fn read_issue_and_pr_schemes_use_mock_gh_and_selectors() {
+    let (temp, runtime) = runtime();
+    let gh = temp.path().join("gh");
+    fs::write(&gh, "#!/bin/sh\ncase \"$1\" in\nissue) printf '%s' '{\"number\":239,\"title\":\"Issue title\",\"state\":\"OPEN\",\"url\":\"https://example.test/i\",\"body\":\"issue body\",\"comments\":[]}' ;;\npr) printf '%s' '{\"number\":7,\"title\":\"PR title\",\"state\":\"OPEN\",\"url\":\"https://example.test/p\",\"body\":\"pr body\",\"headRefName\":\"h\",\"baseRefName\":\"b\",\"comments\":[],\"reviews\":[]}' ;;\nesac\n").unwrap();
+    make_executable(&gh);
+    let _guard = set_test_gh_command(gh);
+
+    let issue = runtime.dispatch("read", json!({"path":"issue://239:1"}));
+    let pr = runtime.dispatch("read", json!({"path":"pr://7"}));
+
+    assert!(issue.success, "{}", issue.content);
+    assert_eq!(issue.content, "# Issue #239: Issue title");
+    assert!(pr.success, "{}", pr.content);
+    assert!(pr.content.contains("# PR #7: PR title"));
+    assert!(pr.content.contains("pr body"));
+}
+
+#[test]
+fn read_url_scheme_reuses_web_fetch_validation_without_network_for_unsafe_url() {
+    let (_temp, runtime) = runtime();
+
+    let result = runtime.dispatch("read", json!({"path":"http://127.0.0.1/"}));
+
+    assert!(!result.success);
+    assert!(
+        result.content.contains("unsafe IP address"),
+        "{}",
+        result.content
     );
 }

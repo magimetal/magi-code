@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added unified `read` resources for issue #239: selector suffixes, direct URLs, and `skill://`, `session://`, `issue://`, and `pr://` internal schemes.
 - Added Time-Traveling Stream Rules for streaming assistant output: regex rules can abort unsafe streams mid-turn, inject durable `ttsr_injection` reminders, retry safely, and replay without re-triggering stale partial output.
 - Added schema-validated subagent output: profiles can declare JSON Schema contracts, subagent completions validate into structured output, and validation failures retry with redacted diagnostics.
 - Added a shared workspace walker and directory-listing cache (`FsCache`) consumed by `find`, fallback `grep`, `repo_map`, and `list_files`. The walker performs single-pass gitignore-aware traversal with `AGENTS.md` discovery; the cache is listings-only, keyed by directory path and mtime with TTL expiry. Eliminates redundant independent directory walks across tool calls.
@@ -15,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Removed `web_fetch` from the default active tool set; it remains dispatchable for compatibility while URL reads flow through `read`.
 - Replaced the grep tool's external ripgrep process path with an in-process `grep-regex`/`grep-searcher` engine using shared workspace walking, native strategy selection, bounded file reading, regex sanitization, and special-file safety.
 
 - Switched BPE text counting from `encode_with_special_tokens` to `encode_ordinary`; empty strings now count as `0` tokens instead of `1`. Removed `bpe_for_model` and `*_singleton` usage in favor of explicit embedded `LazyLock<CoreBPE>` statics.
