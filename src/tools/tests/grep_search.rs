@@ -1,96 +1,25 @@
 use super::*;
 
-#[cfg(unix)]
 #[test]
-fn grep_rg_with_fake_binary_reports_cleanup_warning_as_failure() {
-    let success = super::grep::grep_rg_success(
-        false,
-        false,
-        false,
-        Some("process cleanup incomplete: process group still present after cleanup grace period"),
-        false,
-        None,
-        true,
-    );
-
-    assert!(!success, "cleanup warning must make rg result fail");
-}
-
-#[cfg(unix)]
-#[test]
-fn grep_rg_with_fake_binary_times_out() {
-    let (temp, runtime) = runtime();
-    let fake = temp.path().join("fake-rg-sleep");
-    fs::write(&fake, "#!/bin/sh\necho file:1:match\nsleep 10\n").unwrap();
-    make_executable(&fake);
-    let result = runtime
-        .grep_rg_with_bin(
-            "match",
-            temp.path(),
-            Some(10),
-            None,
-            &fake,
-            &AgentCancellation::default(),
-        )
-        .unwrap()
-        .unwrap();
-    assert!(!result.success);
-    assert_eq!(result.metadata["timed_out"], true);
-    assert!(result.content.lines().count() <= 10);
-}
-
-#[test]
-fn grep_fallback_preserves_context_output() {
+fn grep_preserves_context_output() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("a.txt"), "one\nmatch\nthree\n").unwrap();
-    let result = runtime
-        .grep_fallback("match", temp.path(), 10, 1, &AgentCancellation::default())
-        .unwrap();
+    let result = runtime.dispatch(
+        "grep",
+        json!({"pattern":"match","path":".","limit":10,"context":1}),
+    );
     assert!(result.content.contains("a.txt:1:one"));
     assert!(result.content.contains("a.txt:2:match"));
     assert!(result.content.contains("a.txt:3:three"));
 }
 
 #[test]
-fn grep_fallback_caps_single_line_before_allocating_full_line() {
+fn grep_stops_at_limit_without_scanning_all_matches() {
     let (temp, runtime) = runtime();
-    fs::write(
-        temp.path().join("huge-line.txt"),
-        format!("{}match\n", "x".repeat(128 * 1024)),
-    )
-    .unwrap();
-
-    let result = runtime
-        .grep_fallback_with_limits(
-            "match",
-            &temp.path().join("huge-line.txt"),
-            100,
-            0,
-            GrepFallbackLimits {
-                max_elapsed: Duration::from_secs(5),
-                max_files: 100,
-                max_bytes: 1024 * 1024,
-                max_line_bytes: 64,
-            },
-            &AgentCancellation::default(),
-        )
-        .unwrap();
-
-    assert!(result.content.is_empty(), "{}", result.content);
-    assert_eq!(result.metadata["truncated"], true);
-    assert_eq!(result.metadata["limit_reason"], "line_bytes");
-    assert!(result.metadata["bytes_scanned"].as_u64().unwrap() <= 8192);
-}
-
-#[test]
-fn grep_fallback_stops_at_limit_without_scanning_all_matches() {
-    let (temp, runtime) = runtime();
-    fs::write(temp.path().join("a.txt"), b"match\nmatch\n\0later match\n").unwrap();
-    let result = runtime
-        .grep_fallback("match", temp.path(), 2, 0, &AgentCancellation::default())
-        .unwrap();
+    fs::write(temp.path().join("a.txt"), "match\nmatch\nlater match\n").unwrap();
+    let result = runtime.dispatch("grep", json!({"pattern":"match","path":".","limit":2}));
     assert_eq!(result.content.lines().count(), 2);
-    assert_eq!(result.metadata["engine"], "rust");
+    assert_eq!(result.metadata["engine"], "native");
     assert_eq!(result.metadata["matches_returned"], 2);
     assert_eq!(result.metadata["truncated"], true);
     assert_eq!(result.metadata["timed_out"], false);
@@ -102,118 +31,25 @@ fn grep_fallback_stops_at_limit_without_scanning_all_matches() {
 }
 
 #[test]
-fn grep_fallback_reports_file_byte_and_elapsed_bounds() {
-    let (temp, runtime) = runtime();
-    fs::write(temp.path().join("a.txt"), "match a\n").unwrap();
-    fs::write(temp.path().join("b.txt"), "match b\n").unwrap();
-
-    let file_bound = runtime
-        .grep_fallback_with_limits(
-            "match",
-            temp.path(),
-            100,
-            0,
-            GrepFallbackLimits {
-                max_elapsed: Duration::from_secs(5),
-                max_files: 1,
-                max_bytes: 1024,
-                max_line_bytes: 1024,
-            },
-            &AgentCancellation::default(),
-        )
-        .unwrap();
-    assert_eq!(file_bound.metadata["truncated"], true);
-    assert_eq!(file_bound.metadata["timed_out"], false);
-    assert_eq!(file_bound.metadata["files_scanned"], 1);
-    assert_eq!(file_bound.metadata["limit_reason"], "files");
-
-    let byte_bound = runtime
-        .grep_fallback_with_limits(
-            "match",
-            temp.path(),
-            100,
-            0,
-            GrepFallbackLimits {
-                max_elapsed: Duration::from_secs(5),
-                max_files: 100,
-                max_bytes: 1,
-                max_line_bytes: 1024,
-            },
-            &AgentCancellation::default(),
-        )
-        .unwrap();
-    assert_eq!(byte_bound.metadata["truncated"], true);
-    assert_eq!(byte_bound.metadata["limit_reason"], "bytes");
-    assert!(byte_bound.metadata["bytes_scanned"].as_u64().unwrap() > 1);
-
-    let elapsed_bound = runtime
-        .grep_fallback_with_limits(
-            "match",
-            temp.path(),
-            100,
-            0,
-            GrepFallbackLimits {
-                max_elapsed: Duration::ZERO,
-                max_files: 100,
-                max_bytes: 1024,
-                max_line_bytes: 1024,
-            },
-            &AgentCancellation::default(),
-        )
-        .unwrap();
-    assert!(!elapsed_bound.success);
-    assert_eq!(elapsed_bound.metadata["truncated"], true);
-    assert_eq!(elapsed_bound.metadata["timed_out"], true);
-    assert_eq!(elapsed_bound.metadata["limit_reason"], "elapsed");
-
-    fs::write(
-        temp.path().join("long.txt"),
-        format!("{} match\n", "x".repeat(128)),
-    )
-    .unwrap();
-    let line_bound = runtime
-        .grep_fallback_with_limits(
-            "match",
-            &temp.path().join("long.txt"),
-            100,
-            0,
-            GrepFallbackLimits {
-                max_elapsed: Duration::from_secs(5),
-                max_files: 100,
-                max_bytes: 1024,
-                max_line_bytes: 16,
-            },
-            &AgentCancellation::default(),
-        )
-        .unwrap();
-    assert_eq!(line_bound.metadata["truncated"], true);
-    assert_eq!(line_bound.metadata["limit_reason"], "line_bytes");
-}
-
-#[test]
-fn grep_fallback_skips_binary_and_unreadable_files() {
+fn grep_skips_binary_files() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("bin.dat"), b"early match\n\0hidden").unwrap();
     fs::write(temp.path().join("a.txt"), "visible match\n").unwrap();
-    let result = runtime
-        .grep_fallback("match", temp.path(), 10, 0, &AgentCancellation::default())
-        .unwrap();
+    let result = runtime.dispatch("grep", json!({"pattern":"match","path":".","limit":10}));
     assert!(result.content.contains("visible match"));
     assert!(!result.content.contains("early match"));
     assert!(!result.content.contains("hidden"));
 }
 
 #[test]
-fn grep_finds_matching_lines_without_legacy_search() {
+fn grep_finds_matching_lines_with_native_engine() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("a.txt"), "alpha\nbeta\n").unwrap();
     let result = runtime.dispatch("grep", json!({"pattern":"beta","path":".","limit":10}));
     assert!(result.success, "{}", result.content);
-    assert!(result.content.contains("beta"));
-    assert!(matches!(
-        result.metadata["engine"].as_str(),
-        Some("rg" | "rust")
-    ));
+    assert!(result.content.contains("a.txt:2:beta"));
+    assert_eq!(result.metadata["engine"], "native");
+    assert!(result.metadata.get("exit_code").is_none());
 }
 
 #[test]

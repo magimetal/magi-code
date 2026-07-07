@@ -435,32 +435,3 @@ fn bash_allows_safe_relative_commands() {
     let cd_current = runtime.dispatch("bash", json!({"command":"cd . && pwd"}));
     assert!(cd_current.success, "{}", cd_current.content);
 }
-
-#[cfg(unix)]
-#[test]
-fn grep_rg_with_fake_binary_stderr_flood_is_bounded_and_fails() {
-    let (temp, runtime) = runtime();
-    let fake = temp.path().join("fake-rg-stderr");
-    fs::write(
-        &fake,
-        "#!/bin/sh\nprintf 'file:1:match\\n'\ni=0\nwhile [ $i -lt 20000 ]; do\n  printf 'stderr-line-%s\\n' \"$i\" >&2 || true\n  i=$((i + 1))\ndone\nsleep 3\n",
-    )
-    .unwrap();
-    make_executable(&fake);
-
-    let result = runtime
-        .grep_rg_with_bin(
-            "match",
-            temp.path(),
-            Some(10),
-            None,
-            &fake,
-            &AgentCancellation::default(),
-        )
-        .unwrap()
-        .unwrap();
-
-    assert!(!result.success, "{}", result.content);
-    assert_eq!(result.metadata["stderr_truncated"], true);
-    assert!(result.metadata["stderr"].as_str().unwrap().len() <= 16 * 1024);
-}
