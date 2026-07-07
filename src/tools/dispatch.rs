@@ -114,9 +114,10 @@ impl ToolRuntime {
             anyhow::bail!("tool disabled for this session: {name}");
         }
         match tool {
-            ToolCapability::Read => {
-                self.read(serde_json::from_value::<ReadArgs>(arguments)?.validate()?)
-            }
+            ToolCapability::Read => self.read(
+                serde_json::from_value::<ReadArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            ),
             ToolCapability::ViewImage => self.view_image(
                 serde_json::from_value::<ViewImageArgs>(arguments)?.validate()?,
                 &context.cancellation,
@@ -569,6 +570,24 @@ mod tests {
         );
         assert_eq!(edit.touched_paths[0].kind, TouchedPathKind::Edit);
         assert!(edit.touched_paths[0].self_authored_agents_md);
+    }
+
+    #[test]
+    fn touched_path_outcome_skips_successful_scheme_reads() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let sessions = temp.path().join(".magi-code/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("safe_ID-123.jsonl"), "{}\n").unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let outcome = runtime.dispatch_with_context_outcome(
+            "read",
+            json!({"path":"session://safe_ID-123"}),
+            ToolDispatchContext::new(None, None),
+        );
+
+        assert!(outcome.result.success, "{}", outcome.result.content);
+        assert!(outcome.touched_paths.is_empty());
     }
 
     #[test]

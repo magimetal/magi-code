@@ -39,7 +39,7 @@ pub enum ToolCapability {
     AstGrep,
 }
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 16] = [
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 16] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -53,6 +53,24 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 16] = [
     ToolCapability::Skill,
     ToolCapability::Subagents,
     ToolCapability::WebFetch,
+    ToolCapability::WebSearch,
+    ToolCapability::CodeSearch,
+    ToolCapability::AstGrep,
+];
+
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 15] = [
+    ToolCapability::Read,
+    ToolCapability::ViewImage,
+    ToolCapability::Bash,
+    ToolCapability::Browser,
+    ToolCapability::Edit,
+    ToolCapability::Write,
+    ToolCapability::Grep,
+    ToolCapability::Find,
+    ToolCapability::ListFiles,
+    ToolCapability::RepoMap,
+    ToolCapability::Skill,
+    ToolCapability::Subagents,
     ToolCapability::WebSearch,
     ToolCapability::CodeSearch,
     ToolCapability::AstGrep,
@@ -90,7 +108,7 @@ impl ToolCapability {
     }
 
     pub fn from_dispatch_name(name: &str) -> Option<Self> {
-        MVP_TOOL_CAPABILITIES
+        ALL_TOOL_CAPABILITIES
             .iter()
             .copied()
             .find(|tool| tool.canonical_name() == name || tool.aliases().contains(&name))
@@ -424,7 +442,7 @@ mod tests {
 
     #[test]
     fn descriptions_match_bundled_markdown_sources() {
-        for tool in MVP_TOOL_CAPABILITIES {
+        for tool in ALL_TOOL_CAPABILITIES {
             assert_eq!(tool.description(), expected_markdown_description(tool));
         }
     }
@@ -517,18 +535,20 @@ mod tests {
     }
 
     #[test]
-    fn web_fetch_dispatch_name_and_schema_are_registered() {
+    fn web_fetch_dispatch_name_and_schema_are_registered_but_not_default_active() {
         assert_eq!(
             ToolCapability::from_dispatch_name("web_fetch"),
             Some(ToolCapability::WebFetch)
         );
         let definitions = mvp_tool_definitions_json();
-        let web_fetch = definitions
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|definition| definition["name"] == "web_fetch")
-            .expect("web_fetch definition");
+        assert!(
+            definitions
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|definition| definition["name"] != "web_fetch")
+        );
+        let web_fetch = ToolCapability::WebFetch.provider_definition_json();
         let parameters = &web_fetch["parameters"];
         assert_eq!(parameters["required"], json!(["url"]));
         assert_eq!(parameters["additionalProperties"], false);

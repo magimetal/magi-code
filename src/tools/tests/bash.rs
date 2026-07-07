@@ -93,7 +93,6 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
             "repo_map",
             "skill",
             "subagents",
-            "web_fetch",
             "web_search",
             "code_search",
             "ast_grep"
@@ -106,7 +105,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
     let definitions = mvp_tool_definitions_json();
     let definitions = definitions.as_array().unwrap();
-    assert_eq!(definitions.len(), 16);
+    assert_eq!(definitions.len(), 15);
     assert!(
         !definitions
             .iter()
@@ -139,7 +138,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     assert_eq!(read["parameters"]["x-maxLines"], FILE_READ_MAX_LINES);
     assert_eq!(read["parameters"]["x-maxFiles"], FILE_READ_MAX_FILES);
     let read_description = read["description"].as_str().unwrap();
-    assert!(read_description.contains("files"));
+    assert!(read_description.contains("resources"));
     assert!(read_description.contains("paths"));
     assert!(read_description.contains("**Tool Name**: `read`"));
     assert!(read_description.contains("**Tool Arguments**"));

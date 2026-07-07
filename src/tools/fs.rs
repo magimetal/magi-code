@@ -3,20 +3,22 @@ use super::{
     args::{
         EditArgs, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES,
         FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
-        ReadArgs, WriteArgs,
+        ReadArgs, WebFetchArgs, WriteArgs,
     },
     contract::{metadata_key as meta, tool_name},
+    github_resource::{GitHubResourceKind, fetch_github_resource},
+    read_selector::{ReadSelector, split_selector_suffix},
 };
 use crate::{
+    agent::cancellation::AgentCancellation,
     checkpoints::{
         SnapshotEligibility, SnapshotTool, capture_file_snapshot, classify_snapshot_eligibility,
     },
     persistence::{CrossProcessFileLock, atomic_write},
 };
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use std::{
     fs,
-    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -197,7 +199,11 @@ impl ToolRuntime {
             .clone())
     }
 
-    pub(super) fn read(&self, args: ReadArgs) -> anyhow::Result<ToolResult> {
+    pub(super) fn read(
+        &self,
+        args: ReadArgs,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
         let offset = args.offset.unwrap_or(1);
         let limit = args.limit.unwrap_or(FILE_READ_MAX_LINES);
         if !args.is_multi_file() {
@@ -205,12 +211,17 @@ impl ToolRuntime {
                 .requested_paths()
                 .first()
                 .ok_or_else(|| anyhow::anyhow!("read requires paths"))?;
-            let file = self.read_one_file(requested_path, offset, limit)?;
+            let resource = self.read_one_resource(requested_path, offset, limit, cancellation)?;
+            let mut metadata = resource.metadata;
+            metadata.insert(meta::OFFSET.to_string(), json!(offset));
+            metadata.insert(meta::LIMIT.to_string(), json!(limit));
+            metadata.insert(meta::BYTE_LIMIT.to_string(), json!(FILE_READ_MAX_BYTES));
+            metadata.insert(meta::LINE_LIMIT.to_string(), json!(FILE_READ_MAX_LINES));
             return Ok(ToolResult {
                 tool_name: tool_name::READ.to_string(),
                 success: true,
-                content: file.content,
-                metadata: json!({(meta::PATH): file.path, (meta::OFFSET): offset, (meta::LIMIT): limit, (meta::TRUNCATED): file.truncated, (meta::TOTAL_LINES): file.total_lines, (meta::BYTES): file.byte_len, (meta::BYTE_LIMIT): FILE_READ_MAX_BYTES, (meta::LINE_LIMIT): FILE_READ_MAX_LINES}),
+                content: resource.content,
+                metadata: Value::Object(metadata),
                 display: ToolResultDisplay::default(),
             });
         }
@@ -224,20 +235,16 @@ impl ToolRuntime {
         let mut aggregate_truncated = false;
 
         for requested_path in requested_paths {
-            match self.read_one_file(requested_path, offset, limit) {
-                Ok(file) => {
-                    let body = file.content;
+            match self.read_one_resource(requested_path, offset, limit, cancellation) {
+                Ok(resource) => {
+                    let body = resource.content;
                     if append_multi_read_section(&mut output, requested_path, &body) {
                         succeeded += 1;
-                        truncated |= file.truncated;
-                        summaries.push(json!({
-                            (meta::PATH): file.path,
-                            "requested_path": requested_path,
-                            "success": true,
-                            (meta::BYTES): file.byte_len,
-                            (meta::TOTAL_LINES): file.total_lines,
-                            (meta::TRUNCATED): file.truncated,
-                        }));
+                        truncated |= resource.truncated;
+                        let mut summary = resource.metadata;
+                        summary.insert("requested_path".to_string(), json!(requested_path));
+                        summary.insert("success".to_string(), json!(true));
+                        summaries.push(Value::Object(summary));
                     } else {
                         failed += 1;
                         aggregate_truncated = true;
@@ -295,42 +302,202 @@ impl ToolRuntime {
         })
     }
 
-    fn read_one_file(
+    fn read_one_resource(
         &self,
-        requested_path: &str,
+        requested: &str,
         offset: usize,
         limit: usize,
-    ) -> anyhow::Result<ReadFile> {
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ReadResourceOutput> {
+        cancellation.check()?;
+        let (target, selector) = self.split_read_target(requested)?;
+        let mut text = self.resolve_read_text(target, cancellation)?;
+        let selector_used = !selector.is_empty();
+        let (content, total_lines, selector_truncated) = if selector_used {
+            selector.apply(&text.content)
+        } else if text.kind == "file" {
+            apply_legacy_slice(&text.content, offset, limit)
+        } else {
+            selector.apply(&text.content)
+        };
+        text.metadata
+            .insert(meta::TOTAL_LINES.to_string(), json!(total_lines));
+        text.metadata.insert(
+            meta::TRUNCATED.to_string(),
+            json!(text.truncated || selector_truncated),
+        );
+        text.metadata
+            .insert("source".to_string(), json!(text.source));
+        text.metadata
+            .insert(meta::KIND.to_string(), json!(text.kind));
+        text.metadata
+            .insert("selector".to_string(), selector.metadata());
+        text.metadata.insert("raw".to_string(), json!(selector.raw));
+        if selector_used && (offset != 1 || limit != FILE_READ_MAX_LINES) {
+            text.metadata
+                .insert("legacy_slice_ignored".to_string(), json!(true));
+        }
+        Ok(ReadResourceOutput {
+            content,
+            metadata: text.metadata,
+            truncated: text.truncated || selector_truncated,
+        })
+    }
+
+    fn split_read_target<'a>(&self, requested: &'a str) -> anyhow::Result<(&'a str, ReadSelector)> {
+        if requested.starts_with("http://") || requested.starts_with("https://") {
+            if let Ok(parsed) = reqwest::Url::parse(requested)
+                && parsed.port().is_some()
+                && parsed.path() == "/"
+                && parsed.query().is_none()
+            {
+                return Ok((requested, ReadSelector::default()));
+            }
+            let split = split_selector_suffix(requested)?;
+            return Ok((split.target, split.selector));
+        }
+        if is_url_or_scheme(requested) {
+            let split = split_selector_suffix(requested)?;
+            return Ok((split.target, split.selector));
+        }
+        if self.resolve_existing_for_read(requested).is_ok() {
+            return Ok((requested, ReadSelector::default()));
+        }
+        let split = split_selector_suffix(requested)?;
+        if split.selector.is_empty() {
+            return Ok((requested, ReadSelector::default()));
+        }
+        Ok((split.target, split.selector))
+    }
+
+    fn resolve_read_text(
+        &self,
+        target: &str,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ReadText> {
+        if target.starts_with("http://") || target.starts_with("https://") {
+            return self.read_url(target, cancellation);
+        }
+        if let Some(name) = target.strip_prefix("skill://") {
+            if name.is_empty() {
+                anyhow::bail!("skill:// resource requires a skill name");
+            }
+            let result = self.load_skill_markdown(name)?;
+            let mut metadata = Map::new();
+            metadata.insert(meta::SKILL.to_string(), json!(name));
+            metadata.insert(meta::BYTES.to_string(), json!(result.content.len()));
+            return Ok(ReadText {
+                source: format!("skill://{name}"),
+                kind: "skill",
+                content: result.content,
+                metadata,
+                truncated: false,
+            });
+        }
+        if let Some(id) = target.strip_prefix("session://") {
+            return self.read_session(id);
+        }
+        if let Some(id) = target.strip_prefix("issue://") {
+            let content = fetch_github_resource(GitHubResourceKind::Issue, id, cancellation)?;
+            let mut metadata = Map::new();
+            metadata.insert("issue".to_string(), json!(id));
+            metadata.insert(meta::BYTES.to_string(), json!(content.len()));
+            return Ok(ReadText {
+                source: format!("issue://{id}"),
+                kind: "issue",
+                content,
+                metadata,
+                truncated: false,
+            });
+        }
+        if let Some(id) = target.strip_prefix("pr://") {
+            let content = fetch_github_resource(GitHubResourceKind::Pr, id, cancellation)?;
+            let mut metadata = Map::new();
+            metadata.insert("pr".to_string(), json!(id));
+            metadata.insert(meta::BYTES.to_string(), json!(content.len()));
+            return Ok(ReadText {
+                source: format!("pr://{id}"),
+                kind: "pr",
+                content,
+                metadata,
+                truncated: false,
+            });
+        }
+        if target.contains("://") {
+            anyhow::bail!("unsupported read resource scheme");
+        }
+        self.read_file_text(target)
+    }
+
+    fn read_file_text(&self, requested_path: &str) -> anyhow::Result<ReadText> {
         let path = self.resolve_existing_for_read(requested_path)?;
         let byte_len = fs::metadata(&path)?.len();
         if byte_len > FILE_READ_MAX_BYTES {
             anyhow::bail!("file is {byte_len} bytes; read limit is {FILE_READ_MAX_BYTES} bytes");
         }
-        let file = fs::File::open(&path)?;
-        let reader = BufReader::new(file);
-        let start = offset.saturating_sub(1);
-        let end = start.saturating_add(limit);
-        let mut selected = Vec::new();
-        let mut total_lines = Some(0usize);
-        let mut truncated = false;
-        for (index, line) in reader.lines().enumerate() {
-            let line = line?;
-            if index >= end {
-                truncated = true;
-                total_lines = None;
-                break;
-            }
-            if index >= start {
-                selected.push(line);
-            }
-            total_lines = Some(index + 1);
+        let content = fs::read_to_string(&path)?;
+        let mut metadata = Map::new();
+        metadata.insert(meta::PATH.to_string(), json!(path));
+        metadata.insert(meta::BYTES.to_string(), json!(byte_len));
+        Ok(ReadText {
+            source: requested_path.to_string(),
+            kind: "file",
+            content,
+            metadata,
+            truncated: false,
+        })
+    }
+
+    fn read_session(&self, id: &str) -> anyhow::Result<ReadText> {
+        if id.is_empty() {
+            anyhow::bail!("session:// resource requires a session id");
         }
-        Ok(ReadFile {
-            path,
-            content: selected.join("\n"),
-            byte_len,
-            total_lines,
-            truncated,
+        let session = self.session_manager.open(id.to_string())?;
+        let path = session.path();
+        let byte_len = fs::metadata(path)?.len();
+        if byte_len > FILE_READ_MAX_BYTES {
+            anyhow::bail!("session is {byte_len} bytes; read limit is {FILE_READ_MAX_BYTES} bytes");
+        }
+        let content = fs::read_to_string(path)?;
+        let mut metadata = Map::new();
+        metadata.insert("session_id".to_string(), json!(session.id()));
+        metadata.insert(meta::BYTES.to_string(), json!(byte_len));
+        metadata.insert("records".to_string(), json!(content.lines().count()));
+        Ok(ReadText {
+            source: format!("session://{}", session.id()),
+            kind: "session",
+            content,
+            metadata,
+            truncated: false,
+        })
+    }
+
+    fn read_url(&self, url: &str, cancellation: &AgentCancellation) -> anyhow::Result<ReadText> {
+        let result = self.web_fetch(
+            WebFetchArgs {
+                url: url.to_string(),
+                max_tokens: None,
+            }
+            .validate()?,
+            cancellation,
+        )?;
+        if !result.success {
+            anyhow::bail!(result.content);
+        }
+        let mut metadata = Map::new();
+        if let Some(object) = result.metadata.as_object() {
+            metadata.extend(object.clone());
+        }
+        Ok(ReadText {
+            source: url.to_string(),
+            kind: "url",
+            content: result.content,
+            truncated: result
+                .metadata
+                .get(meta::TRUNCATED)
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            metadata,
         })
     }
 
@@ -568,12 +735,48 @@ impl ToolRuntime {
 }
 
 #[derive(Debug, Clone)]
-struct ReadFile {
-    path: PathBuf,
+struct ReadText {
+    source: String,
+    kind: &'static str,
     content: String,
-    byte_len: u64,
-    total_lines: Option<usize>,
+    metadata: Map<String, Value>,
     truncated: bool,
+}
+
+#[derive(Debug, Clone)]
+struct ReadResourceOutput {
+    content: String,
+    metadata: Map<String, Value>,
+    truncated: bool,
+}
+
+fn is_url_or_scheme(target: &str) -> bool {
+    target.starts_with("http://")
+        || target.starts_with("https://")
+        || target.starts_with("skill://")
+        || target.starts_with("session://")
+        || target.starts_with("issue://")
+        || target.starts_with("pr://")
+}
+
+fn apply_legacy_slice(text: &str, offset: usize, limit: usize) -> (String, Option<usize>, bool) {
+    let start = offset.saturating_sub(1);
+    let end = start.saturating_add(limit);
+    let mut selected = Vec::new();
+    let mut total_lines = Some(0usize);
+    let mut truncated = false;
+    for (index, line) in text.lines().enumerate() {
+        if index >= end {
+            truncated = true;
+            total_lines = None;
+            break;
+        }
+        if index >= start {
+            selected.push(line.to_string());
+        }
+        total_lines = Some(index + 1);
+    }
+    (selected.join("\n"), total_lines, truncated)
 }
 
 fn append_multi_read_section(output: &mut String, requested_path: &str, body: &str) -> bool {

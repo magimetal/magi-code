@@ -1,5 +1,6 @@
 use crate::{
     output::ToolDispatchContext,
+    sessions::SessionManager,
     skills::SkillDiscovery,
     tools::{ToolResult, browser, find, fs_cache, workspace},
 };
@@ -20,6 +21,7 @@ pub struct ToolRuntime {
     pub(super) view_image_vision_model: Option<crate::config::ViewImageVisionModelSettings>,
     pub(super) view_image_custom_providers: BTreeMap<String, crate::config::CustomProviderConfig>,
     pub(super) view_image_paths: Option<crate::config::McPaths>,
+    pub(super) session_manager: Arc<SessionManager>,
     pub(super) checkpoint_context: Arc<Mutex<Option<crate::checkpoints::SnapshotContext>>>,
     pub(super) edit_absolute_paths: bool,
     pub(super) write_absolute_paths: bool,
@@ -72,6 +74,7 @@ impl std::fmt::Debug for ToolRuntime {
                 &self.view_image_custom_providers.keys().collect::<Vec<_>>(),
             )
             .field("view_image_has_paths", &self.view_image_paths.is_some())
+            .field("session_root", &"<configured>")
             .field("edit_absolute_paths", &self.edit_absolute_paths)
             .field("write_absolute_paths", &self.write_absolute_paths)
             .field("grep_absolute_paths", &self.grep_absolute_paths)
@@ -114,13 +117,16 @@ impl ToolRuntime {
         let cwd_canonical = cwd.canonicalize()?;
         Ok(Self {
             cwd: cwd_canonical.clone(),
-            cwd_canonical,
+            cwd_canonical: cwd_canonical.clone(),
             read_absolute_paths: settings.read.absolute_paths,
             view_image_absolute_paths: settings.view_image.absolute_paths,
             view_image_max_image_bytes: settings.view_image.max_image_bytes,
             view_image_vision_model: settings.view_image.vision_model.clone(),
             view_image_custom_providers: BTreeMap::new(),
             view_image_paths: None,
+            session_manager: Arc::new(SessionManager::new(
+                cwd_canonical.join(".magi-code/sessions"),
+            )),
             checkpoint_context: Arc::new(Mutex::new(None)),
             edit_absolute_paths: settings.edit.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
@@ -171,6 +177,7 @@ impl ToolRuntime {
             )));
         }
         runtime.view_image_custom_providers = custom_providers;
+        runtime.session_manager = Arc::new(SessionManager::new(paths.sessions.clone()));
         runtime.view_image_paths = Some(paths);
         runtime.subdir_discovery = settings.instructions.subdir_discovery;
         Ok(runtime)
@@ -260,6 +267,7 @@ impl ToolRuntime {
             view_image_vision_model: self.view_image_vision_model.clone(),
             view_image_custom_providers: self.view_image_custom_providers.clone(),
             view_image_paths: self.view_image_paths.clone(),
+            session_manager: Arc::clone(&self.session_manager),
             checkpoint_context: Arc::clone(&self.checkpoint_context),
             edit_absolute_paths: self.edit_absolute_paths,
             write_absolute_paths: self.write_absolute_paths,
