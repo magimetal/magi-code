@@ -8,7 +8,7 @@ Understand persisted JSONL sessions, full structured history replay, context bud
 
 ## Details
 
-Sessions are JSONL files under `~/.magi-code/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, and subagent summaries where applicable. Slash-command errors are recorded as diagnostics when a session is active. `/prune-sessions [days]` is opt-in destructive cleanup for this directory: no argument means older than 30 days, one positive integer sets a custom threshold, and invalid forms delete nothing.
+Sessions are JSONL files under `~/.magi-code/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, rewind events, and subagent summaries where applicable. Slash-command errors are recorded as diagnostics when a session is active. `/changes` reads per-session checkpoint ledgers under `~/.magi-code/checkpoints` and reports only sanitized file-tool snapshot metadata. `/rewind` appends a sanitized local rewind event with target turn, relative paths, statuses, and counts; file bytes, diffs, blob hashes, secret-looking paths, and denied paths are omitted. Existing sessions without checkpoint dirs show empty `/changes` and need no migration. `/prune-sessions [days]` is opt-in destructive cleanup for this directory: no argument means older than 30 days, one positive integer sets a custom threshold, and invalid forms delete nothing. Pruning a session also removes that session checkpoint ledger plus blobs no remaining ledger references.
 
 Default context budget:
 

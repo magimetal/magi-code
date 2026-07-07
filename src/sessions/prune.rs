@@ -121,6 +121,18 @@ impl SessionManager {
             match remove_file(candidate.session.path()) {
                 Ok(()) => {
                     let _ = fs::remove_file(metadata_path_for_session(&candidate.session));
+                    if let Some(parent) = self.root.parent() {
+                        let store =
+                            crate::checkpoints::CheckpointStore::new(parent.join("checkpoints"));
+                        if store.prune_session(candidate.session.id()).is_err() {
+                            push_session_diagnostic(
+                                &mut report.diagnostics,
+                                Some(candidate.session.id().to_string()),
+                                "failed to prune checkpoint storage for deleted session"
+                                    .to_string(),
+                            );
+                        }
+                    }
                     report.deleted_ids.push(candidate.session.id().to_string());
                 }
                 Err(_) => report.failed_ids.push(candidate.session.id().to_string()),

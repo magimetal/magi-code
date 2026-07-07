@@ -168,6 +168,29 @@ impl MissionControlApp {
                     "custom provider replacement cancelled; existing provider unchanged"
                         .to_string();
             }
+            input::InputAction::ConfirmRewind => {
+                if let Some(plan) = ui_state.take_rewind_plan() {
+                    let store = crate::checkpoints::CheckpointStore::from_paths(&self.config.paths);
+                    let execution = store.execute_plan(&plan, &self.state.cwd);
+                    let _ = record_session_event(
+                        self.state.current_session.as_ref(),
+                        &self.state.cwd,
+                        SessionEventKind::Rewind,
+                        crate::checkpoints::rewind_event_payload(&plan, &execution),
+                    );
+                    ui_state.status =
+                        format!("rewind complete: {} operation(s)", execution.results.len());
+                    ui_state.open_rewind_modal(
+                        crate::shell::format_rewind_execution_for_tui(&execution),
+                        None,
+                        true,
+                    );
+                    self.refresh_git_pane(ui_state, git::GitRefreshReason::StatusAndSelectedDiff);
+                }
+            }
+            input::InputAction::CancelRewind => {
+                ui_state.status = "rewind cancelled".to_string();
+            }
             input::InputAction::CancelRunningPrompt => {
                 self.cancel_running_prompt(ui_state);
             }

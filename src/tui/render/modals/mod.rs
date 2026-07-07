@@ -5,6 +5,7 @@ pub(super) mod auth;
 pub(super) mod mcp;
 pub(super) mod model;
 pub(super) mod models;
+pub(super) mod rewind;
 pub(super) mod sessions;
 pub(super) mod skills;
 pub(super) mod subagents;
@@ -22,6 +23,8 @@ pub(super) use model::draw_model_picker;
 pub(crate) use model::model_picker_list_area;
 pub(super) use models::draw_models_modal;
 pub(crate) use models::models_modal_list_area;
+pub(super) use rewind::draw_rewind_modal;
+pub(crate) use rewind::rewind_modal_text_area;
 pub(super) use sessions::draw_sessions_modal;
 pub(crate) use sessions::{
     sessions_modal_areas, sessions_modal_list_area, sessions_modal_preview_area,

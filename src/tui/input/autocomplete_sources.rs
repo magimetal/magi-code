@@ -233,6 +233,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                "changes",
                 "compact",
                 "help",
                 "login",
@@ -242,6 +243,7 @@ mod tests {
                 "new",
                 "prune-sessions",
                 "quit",
+                "rewind",
                 "sessions",
                 "setmodel",
                 "skills",
@@ -252,6 +254,8 @@ mod tests {
                 "git-status"
             ]
         );
+        assert!(names.contains(&"changes"));
+        assert!(names.contains(&"rewind"));
         assert!(names.contains(&"setmodel"));
         assert!(names.contains(&"mcp"));
         assert!(names.contains(&"login"));

@@ -8,6 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ModalKeyViewports {
     pub(super) system_prompt: SystemPromptViewport,
+    pub(super) rewind_modal: SystemPromptViewport,
     pub(super) login_picker: PickerViewport,
     pub(super) model_picker: PickerViewport,
     pub(super) sessions_modal: SessionPickerViewport,
@@ -61,6 +62,10 @@ pub(super) fn handle_modal_key(
             state,
             viewports.system_prompt,
         ));
+    }
+
+    if state.rewind_modal_visible() {
+        return Some(handle_rewind_modal_key(key, state, viewports.rewind_modal));
     }
 
     if state.modals.logout_confirmation.is_some() {
@@ -392,6 +397,57 @@ fn handle_system_prompt_modal_key(
         _ => {}
     }
     InputAction::None
+}
+
+fn handle_rewind_modal_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewport: SystemPromptViewport,
+) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Enter, KeyModifiers::NONE) => {
+            if state.modals.rewind_modal.as_ref().is_some_and(|modal| {
+                (modal.plan.is_some() && !modal.dry_run) || !modal.plans.is_empty()
+            }) {
+                InputAction::ConfirmRewind
+            } else {
+                InputAction::None
+            }
+        }
+        (KeyCode::Esc, KeyModifiers::NONE) => {
+            state.close_rewind_modal();
+            InputAction::CancelRewind
+        }
+        (KeyCode::Up, KeyModifiers::NONE | KeyModifiers::ALT) => {
+            if !state.rewind_picker_up() {
+                state.scroll_rewind_up_by(1, viewport.visible_rows, viewport.wrap_width);
+            }
+            InputAction::None
+        }
+        (KeyCode::Down, KeyModifiers::NONE | KeyModifiers::ALT) => {
+            if !state.rewind_picker_down() {
+                state.scroll_rewind_down_by(1, viewport.visible_rows, viewport.wrap_width);
+            }
+            InputAction::None
+        }
+        (KeyCode::PageUp, KeyModifiers::NONE) => {
+            state.scroll_rewind_up_by(
+                viewport.visible_rows,
+                viewport.visible_rows,
+                viewport.wrap_width,
+            );
+            InputAction::None
+        }
+        (KeyCode::PageDown, KeyModifiers::NONE) => {
+            state.scroll_rewind_down_by(
+                viewport.visible_rows,
+                viewport.visible_rows,
+                viewport.wrap_width,
+            );
+            InputAction::None
+        }
+        _ => InputAction::None,
+    }
 }
 
 fn handle_logout_confirmation_key(key: KeyEvent, state: &mut MissionControlState) -> InputAction {

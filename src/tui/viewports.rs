@@ -60,6 +60,12 @@ pub(crate) fn key_viewports(
         activity_tree: activity_tree_viewport,
         detail: detail_viewport,
         system_prompt: system_prompt_viewport,
+        rewind_modal: render::rewind_modal_text_area(terminal_area).map(|area| {
+            input::SystemPromptViewport {
+                visible_rows: area.height.max(1),
+                wrap_width: area.width.max(1),
+            }
+        }),
         login_picker: login_picker_viewport,
         model_picker: model_picker_viewport,
         sessions_modal: session_picker_viewport(terminal_area),

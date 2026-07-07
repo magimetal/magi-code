@@ -10,6 +10,8 @@ pub(in crate::tui) enum SubmitDecision {
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Compact(Option<&'a str>),
+    Changes,
+    Rewind(Option<&'a str>),
     Help,
     Login(Option<&'a str>),
     Logout(Option<&'a str>),
@@ -33,6 +35,7 @@ impl TuiSubmitCommand<'_> {
         matches!(
             self,
             Self::Compact(_)
+                | Self::Rewind(_)
                 | Self::Login(_)
                 | Self::Logout(_)
                 | Self::Model(_)
@@ -50,6 +53,7 @@ impl TuiSubmitCommand<'_> {
     pub(in crate::tui) fn active_run_error(&self) -> Option<&'static str> {
         match self {
             Self::Compact(_) => Some("cannot compact while a prompt is running"),
+            Self::Rewind(_) => Some("cannot rewind while a prompt is running"),
             Self::Login(_) => Some("cannot start login while a prompt is running"),
             Self::Logout(_) => Some("cannot logout while a prompt is running"),
             Self::Model(_) => Some("cannot change model while a prompt is running"),
@@ -61,9 +65,12 @@ impl TuiSubmitCommand<'_> {
             Self::Sessions(_) => Some("cannot switch sessions while a prompt is running"),
             Self::PruneSessions(_) => Some("cannot prune sessions while a prompt is running"),
             Self::New => Some("cannot start a new session while a prompt is running"),
-            Self::SystemPrompt | Self::Help | Self::Quit | Self::Unsupported(_) | Self::None => {
-                None
-            }
+            Self::SystemPrompt
+            | Self::Changes
+            | Self::Help
+            | Self::Quit
+            | Self::Unsupported(_)
+            | Self::None => None,
         }
     }
 }
@@ -80,6 +87,8 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::Login => TuiSubmitCommand::Login(arg),
             BuiltInCommand::Logout => TuiSubmitCommand::Logout(arg),
             BuiltInCommand::Compact => TuiSubmitCommand::Compact(arg),
+            BuiltInCommand::Changes => TuiSubmitCommand::Changes,
+            BuiltInCommand::Rewind => TuiSubmitCommand::Rewind(arg),
             BuiltInCommand::New => TuiSubmitCommand::New,
             BuiltInCommand::Model => TuiSubmitCommand::Model(arg),
             BuiltInCommand::Models => TuiSubmitCommand::Models(arg),
@@ -113,6 +122,8 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::Login => "/login",
             BuiltInCommand::Logout => "/logout",
             BuiltInCommand::Compact => "/compact",
+            BuiltInCommand::Changes => "/changes",
+            BuiltInCommand::Rewind => "/rewind",
             BuiltInCommand::New => "/new",
             BuiltInCommand::Model => "/setmodel",
             BuiltInCommand::Models => "/models",
@@ -151,6 +162,8 @@ pub(in crate::tui) fn unsupported_slash_command(prompt: &str) -> Option<&str> {
     match tui_submit_command(prompt, &CommandRegistry::mvp()) {
         TuiSubmitCommand::Unsupported(command) => Some(command),
         TuiSubmitCommand::Compact(_)
+        | TuiSubmitCommand::Changes
+        | TuiSubmitCommand::Rewind(_)
         | TuiSubmitCommand::Help
         | TuiSubmitCommand::Login(_)
         | TuiSubmitCommand::Logout(_)

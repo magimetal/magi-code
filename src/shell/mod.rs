@@ -10,6 +10,10 @@ use self::{
     compact::handle_compact_builtin,
 };
 use crate::{
+    checkpoints::{
+        ChangeClassification, ChangesReadModel, CheckpointStore, ParsedRewindTarget, RestorePlan,
+        RestoreStatus, parse_rewind_target, redacted_path_for_display, rewind_event_payload,
+    },
     commands::{BuiltInCommand, CommandRegistry, ParsedSlashCommand, parse_slash_command},
     config::{AuthState, EffectiveConfig},
     sessions::{
@@ -281,6 +285,9 @@ fn handle_builtin_interactive(
     if command == BuiltInCommand::Compact {
         writeln!(writer, "compacting session…")?;
     }
+    if command == BuiltInCommand::Rewind {
+        return handle_rewind_builtin_interactive(arg, state, line_reader, writer);
+    }
     handle_builtin(command, arg, state)
 }
 
@@ -291,6 +298,8 @@ pub fn handle_builtin(
 ) -> anyhow::Result<String> {
     match command {
         BuiltInCommand::Compact => handle_compact_builtin(arg, state),
+        BuiltInCommand::Changes => handle_changes_builtin(state),
+        BuiltInCommand::Rewind => handle_rewind_builtin_noninteractive(arg, state),
         BuiltInCommand::New => {
             let session = state.session_manager.create()?;
             state.current_session = Some(session);
@@ -386,6 +395,202 @@ pub fn handle_builtin(
         }
         BuiltInCommand::Quit => Ok("bye".to_string()),
     }
+}
+
+fn handle_changes_builtin(state: &ShellState) -> anyhow::Result<String> {
+    let (store, session_id) = checkpoint_store_and_session(state)?;
+    Ok(format_changes_for_tui(&store.changes(&session_id)))
+}
+
+fn handle_rewind_builtin_noninteractive(
+    arg: Option<&str>,
+    state: &mut ShellState,
+) -> anyhow::Result<String> {
+    match parse_rewind_target(arg).map_err(|usage| anyhow::anyhow!(rewind_usage(&usage)))? {
+        ParsedRewindTarget::NeedsSelection => {
+            anyhow::bail!("usage: /rewind --to <turn> [--dry-run]")
+        }
+        ParsedRewindTarget::Target {
+            target_turn,
+            dry_run,
+        } => {
+            let (store, session_id) = checkpoint_store_and_session(state)?;
+            let plan = store.plan_rewind(&session_id, &state.cwd, target_turn);
+            let preview = format_rewind_plan_for_tui(&plan);
+            if dry_run {
+                Ok(preview)
+            } else {
+                anyhow::bail!("/rewind requires interactive confirmation; use --dry-run to preview")
+            }
+        }
+    }
+}
+
+fn handle_rewind_builtin_interactive(
+    arg: Option<&str>,
+    state: &mut ShellState,
+    line_reader: &mut dyn LineReader,
+    writer: &mut dyn Write,
+) -> anyhow::Result<String> {
+    let (store, session_id) = checkpoint_store_and_session(state)?;
+    let target_turn = match parse_rewind_target(arg)
+        .map_err(|usage| anyhow::anyhow!(rewind_usage(&usage)))?
+    {
+        ParsedRewindTarget::NeedsSelection => {
+            let changes = store.changes(&session_id);
+            writeln!(writer, "{}", format_changes_for_tui(&changes))?;
+            let turns = changes
+                .turns
+                .iter()
+                .filter(|turn| turn.changes.iter().any(|change| change.rewindable))
+                .map(|turn| turn.user_turn)
+                .collect::<Vec<_>>();
+            if turns.is_empty() {
+                return Ok("no rewindable file changes".to_string());
+            }
+            match line_reader.read_line("rewind to turn (empty cancels): ", writer)? {
+                LineRead::Line(line) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        return Ok("rewind cancelled".to_string());
+                    }
+                    trimmed.parse::<u64>().map_err(|_| {
+                        anyhow::anyhow!("rewind target must be a positive turn number")
+                    })?
+                }
+                LineRead::Eof | LineRead::Interrupted => return Ok("rewind cancelled".to_string()),
+            }
+        }
+        ParsedRewindTarget::Target {
+            target_turn,
+            dry_run,
+        } => {
+            let plan = store.plan_rewind(&session_id, &state.cwd, target_turn);
+            if dry_run {
+                return Ok(format_rewind_plan_for_tui(&plan));
+            }
+            target_turn
+        }
+    };
+    let plan = store.plan_rewind(&session_id, &state.cwd, target_turn);
+    writeln!(writer, "{}", format_rewind_plan_for_tui(&plan))?;
+    match line_reader.read_line("Apply rewind? [y/N] ", writer)? {
+        LineRead::Line(line) if line.trim().eq_ignore_ascii_case("y") => {
+            let execution = store.execute_plan(&plan, &state.cwd);
+            record_session_event(
+                state.current_session.as_ref(),
+                &state.cwd,
+                SessionEventKind::Rewind,
+                rewind_event_payload(&plan, &execution),
+            )?;
+            Ok(format_rewind_execution_for_tui(&execution))
+        }
+        LineRead::Line(_) | LineRead::Eof | LineRead::Interrupted => {
+            Ok("rewind cancelled".to_string())
+        }
+    }
+}
+
+fn checkpoint_store_and_session(state: &ShellState) -> anyhow::Result<(CheckpointStore, String)> {
+    let config = state
+        .config
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("checkpoint commands require loaded runtime config"))?;
+    let session_id = state
+        .active_session_id()
+        .ok_or_else(|| anyhow::anyhow!("checkpoint commands require an active persisted session"))?
+        .to_string();
+    Ok((CheckpointStore::from_paths(&config.paths), session_id))
+}
+
+fn rewind_usage(reason: &str) -> String {
+    format!("usage: /rewind [--dry-run] --to <turn>; {reason}")
+}
+
+pub(crate) fn format_changes_for_tui(changes: &ChangesReadModel) -> String {
+    if changes.turns.is_empty() {
+        return "no rewindable file changes".to_string();
+    }
+    let mut lines = vec!["rewindable file changes:".to_string()];
+    for turn in &changes.turns {
+        lines.push(format!("turn {}", turn.user_turn));
+        for change in &turn.changes {
+            let status = if change.rewindable {
+                format!("{:?}", change.classification).to_lowercase()
+            } else {
+                format!(
+                    "non-rewindable ({})",
+                    change
+                        .unavailable_reason
+                        .as_deref()
+                        .unwrap_or("unavailable")
+                )
+            };
+            let kind = match change.classification {
+                ChangeClassification::Created => "created",
+                ChangeClassification::Modified => "modified",
+                ChangeClassification::Deleted => "deleted",
+                ChangeClassification::NonRewindable => "non-rewindable",
+            };
+            lines.push(format!(
+                "  - {kind}: {} [{status}]",
+                redacted_path_for_display(&change.relative_path)
+            ));
+        }
+    }
+    lines.extend(
+        changes
+            .diagnostics
+            .iter()
+            .map(|diagnostic| format!("warning: {diagnostic}")),
+    );
+    lines.join("\n")
+}
+
+pub(crate) fn format_rewind_plan_for_tui(plan: &RestorePlan) -> String {
+    if plan.operations.is_empty() {
+        return format!("no rewind operations for turn {}", plan.target_turn);
+    }
+    let latest = plan.latest_turn.unwrap_or(plan.target_turn);
+    let mut lines = vec![format!(
+        "rewind preview: turns {}..{} ({} operations)",
+        plan.target_turn,
+        latest,
+        plan.operations.len()
+    )];
+    for operation in &plan.operations {
+        lines.push(format!(
+            "  - {}: {}",
+            redacted_path_for_display(&operation.relative_path),
+            operation.kind.label()
+        ));
+    }
+    lines.extend(
+        plan.diagnostics
+            .iter()
+            .map(|diagnostic| format!("warning: {diagnostic}")),
+    );
+    lines.join("\n")
+}
+
+pub(crate) fn format_rewind_execution_for_tui(
+    execution: &crate::checkpoints::RewindExecution,
+) -> String {
+    let mut lines = vec!["rewind result:".to_string()];
+    for result in &execution.results {
+        let status = match result.status {
+            RestoreStatus::Restored => "restored",
+            RestoreStatus::DeletedCreated => "deleted-created",
+            RestoreStatus::ResurrectedDeleted => "resurrected-deleted",
+            RestoreStatus::SkipConflict => "skip-conflict",
+            RestoreStatus::SkipUnavailable => "skip-unavailable",
+        };
+        lines.push(format!(
+            "  - {}: {status}",
+            redacted_path_for_display(&result.relative_path)
+        ));
+    }
+    lines.join("\n")
 }
 
 fn handle_prune_sessions_builtin(
@@ -519,6 +724,56 @@ mod tests {
             paths: paths.clone(),
         };
         test_state(temp).with_config(config)
+    }
+
+    fn assert_no_secret_path(text: &str) {
+        assert!(!text.contains("auth.json"), "leaked auth.json: {text}");
+        assert!(!text.contains(".env"), "leaked .env: {text}");
+        assert!(!text.contains("id_rsa"), "leaked id_rsa: {text}");
+    }
+
+    #[test]
+    fn rewind_formatters_redact_secret_paths() {
+        use crate::checkpoints::{
+            ChangeEntry, ChangeTurn, RestoreOperation, RestoreOperationKind,
+            RestoreOperationResult, RewindExecution,
+        };
+
+        let changes = ChangesReadModel {
+            turns: vec![ChangeTurn {
+                user_turn: 1,
+                changes: vec![ChangeEntry {
+                    tool: crate::checkpoints::SnapshotTool::Edit,
+                    relative_path: "auth.json".into(),
+                    classification: ChangeClassification::NonRewindable,
+                    rewindable: false,
+                    unavailable_reason: Some("excluded".to_string()),
+                }],
+            }],
+            diagnostics: Vec::new(),
+        };
+        let plan = RestorePlan {
+            session_id: "session".to_string(),
+            target_turn: 1,
+            latest_turn: Some(1),
+            diagnostics: Vec::new(),
+            operations: vec![RestoreOperation {
+                relative_path: ".env".into(),
+                kind: RestoreOperationKind::SkipUnavailable {
+                    reason: "denied".to_string(),
+                },
+            }],
+        };
+        let execution = RewindExecution {
+            results: vec![RestoreOperationResult {
+                relative_path: "id_rsa".into(),
+                status: RestoreStatus::SkipUnavailable,
+            }],
+        };
+
+        assert_no_secret_path(&format_changes_for_tui(&changes));
+        assert_no_secret_path(&format_rewind_plan_for_tui(&plan));
+        assert_no_secret_path(&format_rewind_execution_for_tui(&execution));
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub struct McPaths {
     pub cache: PathBuf,
     pub state: PathBuf,
     pub sessions: PathBuf,
+    pub checkpoints: PathBuf,
     pub skills: PathBuf,
     pub prompts: PathBuf,
     pub subagents: PathBuf,
@@ -70,6 +71,7 @@ impl McPaths {
             cache: root.join("cache"),
             state: root.join("state"),
             sessions: root.join("sessions"),
+            checkpoints: root.join("checkpoints"),
             skills: root.join("skills"),
             prompts: root.join("prompts"),
             subagents: root.join("subagents"),
@@ -90,6 +92,7 @@ impl McPaths {
         fs::create_dir_all(&self.cache)?;
         fs::create_dir_all(&self.state)?;
         fs::create_dir_all(&self.sessions)?;
+        fs::create_dir_all(&self.checkpoints)?;
         Ok(())
     }
 }
@@ -243,6 +246,25 @@ mod tests {
         fn drop(&mut self) {
             env::set_current_dir(&self.original).unwrap();
         }
+    }
+
+    #[test]
+    fn from_root_sets_checkpoint_path_under_mc_home() {
+        let temp = TempDir::new().unwrap();
+
+        let paths = McPaths::from_root(temp.path().join("mc"));
+
+        assert_eq!(paths.checkpoints, temp.path().join("mc/checkpoints"));
+    }
+
+    #[test]
+    fn ensure_runtime_dirs_creates_checkpoints_dir() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+
+        paths.ensure_runtime_dirs().unwrap();
+
+        assert!(paths.checkpoints.is_dir());
     }
 
     #[test]

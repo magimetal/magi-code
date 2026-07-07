@@ -244,6 +244,14 @@ impl ConversationReplayBuilder {
                 self.flush_assistant_chunks();
                 self.push_provider_context_item(event);
             }
+            Some(SessionEventKind::Rewind) => {
+                self.flush_assistant_chunks();
+                if let Some(content) = crate::checkpoints::replay_rewind_context(&event.payload) {
+                    self.push_message(ChatMessage::user(content));
+                } else {
+                    self.push_legacy_note(event);
+                }
+            }
             Some(SessionEventKind::Compaction | SessionEventKind::ReasoningSummary) => {}
             Some(SessionEventKind::AbortRecovery) => {
                 if let Some(turn) = self.active_turn.as_mut() {
@@ -1110,6 +1118,47 @@ mod tests {
             session_path: Some(PathBuf::from("/tmp/replay-test")),
             payload,
         }
+    }
+
+    #[test]
+    fn rewind_events_add_sanitized_context_only() {
+        let replay = build_conversation_replay_from_events(
+            "session",
+            &[
+                event(SessionEventKind::UserInput, json!({"text":"change files"})),
+                event(SessionEventKind::AssistantOutput, json!({"text":"done"})),
+                event(
+                    SessionEventKind::Rewind,
+                    json!({
+                        "target_turn": 1,
+                        "latest_turn": 1,
+                        "paths": [
+                            {"path":"src/lib.rs", "status":"restored"},
+                            {"path":"../auth.json", "status":"skip_unavailable"}
+                        ],
+                        "counts": {"Restored": 1}
+                    }),
+                ),
+            ],
+        );
+
+        let summary = replay
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ProviderConversationItem::Message(message)
+                    if message.content.contains("Local filesystem rewind applied") =>
+                {
+                    Some(message.content.as_str())
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(summary.contains("src/lib.rs"), "{summary}");
+        assert!(summary.contains("<redacted>"), "{summary}");
+        assert!(!summary.contains("auth.json"), "{summary}");
+        assert!(!summary.contains("old bytes"), "{summary}");
+        assert!(!summary.contains("@@"), "{summary}");
     }
 
     #[test]

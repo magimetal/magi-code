@@ -7,7 +7,12 @@ use super::{
     },
     contract::{metadata_key as meta, tool_name},
 };
-use crate::persistence::{CrossProcessFileLock, atomic_write};
+use crate::{
+    checkpoints::{
+        SnapshotEligibility, SnapshotTool, capture_file_snapshot, classify_snapshot_eligibility,
+    },
+    persistence::{CrossProcessFileLock, atomic_write},
+};
 use serde_json::json;
 use std::{
     fs,
@@ -342,6 +347,7 @@ impl ToolRuntime {
             .lock()
             .map_err(|_| anyhow::anyhow!("file mutation lock poisoned for '{}'", path.display()))?;
         let _cross_process_guard = CrossProcessFileLock::acquire(&path)?;
+        let pre_snapshot = self.pre_snapshot_bytes(&path)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
             self.ensure_parent_inside_after_creation(
@@ -350,6 +356,12 @@ impl ToolRuntime {
             )?;
         }
         atomic_write(&path, args.content.as_bytes())?;
+        self.record_file_snapshot(
+            SnapshotTool::WriteFile,
+            &path,
+            pre_snapshot.as_deref(),
+            Some(args.content.as_bytes()),
+        );
         Ok(ToolResult {
             tool_name: tool_name::WRITE.to_string(),
             success: true,
@@ -414,6 +426,9 @@ impl ToolRuntime {
             );
         }
         let original = fs::read_to_string(&path)?;
+        let pre_snapshot = self
+            .snapshot_eligible(&path)
+            .then(|| original.as_bytes().to_vec());
         let missing_edits = args
             .edits
             .iter()
@@ -498,6 +513,12 @@ impl ToolRuntime {
         }
         let edit_diff = edit_unified_diff(&path, &original, &next, &applied_edits);
         atomic_write(&path, next.as_bytes())?;
+        self.record_file_snapshot(
+            SnapshotTool::Edit,
+            &path,
+            pre_snapshot.as_deref(),
+            Some(next.as_bytes()),
+        );
         Ok(ToolResult {
             tool_name: tool_name::EDIT.to_string(),
             success: true,
@@ -507,6 +528,42 @@ impl ToolRuntime {
                 edit_diff: Some(edit_diff),
             },
         })
+    }
+    fn snapshot_eligible(&self, path: &Path) -> bool {
+        let Some(context) = self.checkpoint_context() else {
+            return false;
+        };
+        matches!(
+            classify_snapshot_eligibility(path, &self.cwd_canonical, &context.paths),
+            SnapshotEligibility::Eligible
+        )
+    }
+
+    fn pre_snapshot_bytes(&self, path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+        if !path.exists() || !self.snapshot_eligible(path) {
+            return Ok(None);
+        }
+        Ok(Some(fs::read(path)?))
+    }
+
+    fn record_file_snapshot(
+        &self,
+        tool: SnapshotTool,
+        path: &Path,
+        pre: Option<&[u8]>,
+        post: Option<&[u8]>,
+    ) {
+        let Some(context) = self.checkpoint_context() else {
+            return;
+        };
+        if let Err(error) =
+            capture_file_snapshot(&context, &self.cwd_canonical, tool, path, pre, post)
+        {
+            eprintln!(
+                "warning: checkpoint snapshot failed: {}",
+                crate::output::redact_sensitive_text(&error.to_string())
+            );
+        }
     }
 }
 
@@ -761,8 +818,168 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::args::{TextEdit, WriteArgs};
-    use std::{thread, time::Duration};
+    use crate::{
+        checkpoints::{CheckpointStore, SnapshotContext},
+        config::McPaths,
+        tools::args::{TextEdit, WriteArgs},
+    };
+    use std::{path::Path, thread, time::Duration};
+
+    fn runtime_with_checkpoints(dir: &Path, mc_root: &Path) -> ToolRuntime {
+        let runtime = ToolRuntime::new(dir).expect("runtime");
+        let paths = McPaths::from_root(mc_root.to_path_buf());
+        runtime
+            .set_checkpoint_context(Some(SnapshotContext {
+                store: CheckpointStore::from_paths(&paths),
+                paths,
+                session_id: "session".to_string(),
+                user_turn: 1,
+            }))
+            .unwrap();
+        runtime
+    }
+
+    #[test]
+    fn write_file_records_snapshot_for_existing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mc = tempfile::tempdir().expect("mc");
+        fs::write(dir.path().join("file.txt"), "old").unwrap();
+        let runtime = runtime_with_checkpoints(dir.path(), mc.path());
+
+        runtime
+            .write_file(WriteArgs {
+                path: "file.txt".to_string(),
+                content: "new".to_string(),
+            })
+            .unwrap();
+
+        let store = runtime.checkpoint_context().unwrap().store;
+        let records = store.read_records("session").records;
+        assert_eq!(records.len(), 1);
+        assert!(records[0].event.pre.is_some());
+        assert!(records[0].event.post.is_some());
+    }
+
+    #[test]
+    fn write_file_records_created_file_snapshot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mc = tempfile::tempdir().expect("mc");
+        let runtime = runtime_with_checkpoints(dir.path(), mc.path());
+
+        runtime
+            .write_file(WriteArgs {
+                path: "file.txt".to_string(),
+                content: "new".to_string(),
+            })
+            .unwrap();
+
+        let records = runtime
+            .checkpoint_context()
+            .unwrap()
+            .store
+            .read_records("session")
+            .records;
+        assert_eq!(records.len(), 1);
+        assert!(records[0].event.pre.is_none());
+        assert!(records[0].event.post.is_some());
+    }
+
+    #[test]
+    fn write_file_does_not_snapshot_auth_json() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mc = tempfile::tempdir().expect("mc");
+        let runtime = runtime_with_checkpoints(dir.path(), dir.path());
+
+        runtime
+            .write_file(WriteArgs {
+                path: "auth.json".to_string(),
+                content: "topsecret-marker".to_string(),
+            })
+            .unwrap();
+
+        let records = runtime
+            .checkpoint_context()
+            .unwrap()
+            .store
+            .read_records("session")
+            .records;
+        assert_eq!(records.len(), 1);
+        assert!(records[0].event.pre.is_none());
+        assert!(records[0].event.post.is_none());
+        assert!(
+            !fs::read_to_string(
+                runtime
+                    .checkpoint_context()
+                    .unwrap()
+                    .paths
+                    .checkpoints
+                    .join("ledgers/session.jsonl")
+            )
+            .unwrap()
+            .contains("topsecret-marker")
+        );
+        drop(mc);
+    }
+
+    #[test]
+    fn edit_records_pre_and_post_snapshot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mc = tempfile::tempdir().expect("mc");
+        fs::write(dir.path().join("file.txt"), "old").unwrap();
+        let runtime = runtime_with_checkpoints(dir.path(), mc.path());
+
+        runtime
+            .edit(EditArgs {
+                path: "file.txt".to_string(),
+                allow_multiple_matches: false,
+                edits: vec![TextEdit {
+                    old_text: "old".to_string(),
+                    new_text: "new".to_string(),
+                }],
+            })
+            .unwrap();
+
+        let records = runtime
+            .checkpoint_context()
+            .unwrap()
+            .store
+            .read_records("session")
+            .records;
+        assert_eq!(records.len(), 1);
+        assert!(records[0].event.pre.is_some());
+        assert!(records[0].event.post.is_some());
+    }
+
+    #[test]
+    fn failed_edit_does_not_record_snapshot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mc = tempfile::tempdir().expect("mc");
+        fs::write(dir.path().join("file.txt"), "old").unwrap();
+        let runtime = runtime_with_checkpoints(dir.path(), mc.path());
+
+        assert!(
+            runtime
+                .edit(EditArgs {
+                    path: "file.txt".to_string(),
+                    allow_multiple_matches: false,
+                    edits: vec![TextEdit {
+                        old_text: "missing".to_string(),
+                        new_text: "new".to_string(),
+                    }],
+                })
+                .is_err()
+        );
+
+        assert!(
+            runtime
+                .checkpoint_context()
+                .unwrap()
+                .store
+                .read_records("session")
+                .records
+                .is_empty()
+        );
+    }
 
     #[test]
     fn write_waits_for_cross_process_file_lock() {
