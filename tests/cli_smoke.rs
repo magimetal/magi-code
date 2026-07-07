@@ -109,12 +109,13 @@ fn print_mode_streams_and_persists_session_with_local_provider() {
     assert!(stdout.contains("STATUS: success"), "stdout: {stdout}");
     assert!(stdout.contains("PATHS: fixture.txt"), "stdout: {stdout}");
     assert!(
-        stdout.contains("OUTPUT:\n--- FILE: fixture.txt ---\nfixture contents"),
+        stdout.contains("OUTPUT:\n--- FILE: fixture.txt ---\n["),
         "stdout: {stdout}"
     );
+    assert!(stdout.contains("\n1:fixture contents"), "stdout: {stdout}");
     assert!(stdout.contains("SMOKE_DONE"), "stdout: {stdout}");
     let tool_index = stdout
-        .find("OUTPUT:\n--- FILE: fixture.txt ---\nfixture contents")
+        .find("OUTPUT:\n--- FILE: fixture.txt ---\n[")
         .unwrap();
     let assistant_index = stdout.find("SMOKE_DONE").unwrap();
     assert!(tool_index < assistant_index, "stdout: {stdout}");

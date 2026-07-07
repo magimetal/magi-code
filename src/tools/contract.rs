@@ -12,6 +12,7 @@ pub(crate) mod arg_key {
     pub(crate) const EDITS: &str = "edits";
     pub(crate) const ALLOW_MULTIPLE_MATCHES: &str = "allow_multiple_matches";
     pub(crate) const CONTENT: &str = "content";
+    pub(crate) const INPUT: &str = "input";
     pub(crate) const PATTERN: &str = "pattern";
     pub(crate) const LANGUAGE: &str = "language";
     pub(crate) const REWRITE: &str = "rewrite";
@@ -187,6 +188,7 @@ pub(crate) mod tool_name {
     pub(crate) const VIEW_IMAGE: &str = "view_image";
     pub(crate) const BASH: &str = "bash";
     pub(crate) const EDIT: &str = "edit";
+    pub(crate) const HASH_EDIT: &str = "hash_edit";
     pub(crate) const WRITE: &str = "write";
     pub(crate) const GREP: &str = "grep";
     pub(crate) const FIND: &str = "find";

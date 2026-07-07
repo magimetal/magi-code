@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added `hash_edit` tool: hash-anchored line-patch edit format (issue #238). Model references line numbers + whole-file content hash instead of retyping old text. Supports 11 ops (SWAP, SWAP.BLK, DEL, DEL.BLK, INS.PRE/POST/BLK.POST/HEAD/TAIL, MV, REM), session-scoped snapshot store populated by `read`, xxHash32 tag validation, staleness recovery cascade (3-way merge, anchor remap, session-chain fallback), seen-line guard, tree-sitter block resolution, and parser tolerance. `read` emits `[path#TAG]` header + numbered lines in hashline mode; `:raw` selector bypasses.
+
 - Added unified `read` resources for issue #239: selector suffixes, direct URLs, and `skill://`, `session://`, `issue://`, and `pr://` internal schemes.
 - Added Time-Traveling Stream Rules for streaming assistant output: regex rules can abort unsafe streams mid-turn, inject durable `ttsr_injection` reminders, retry safely, and replay without re-triggering stale partial output.
 - Added schema-validated subagent output: profiles can declare JSON Schema contracts, subagent completions validate into structured output, and validation failures retry with redacted diagnostics.
