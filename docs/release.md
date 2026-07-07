@@ -44,6 +44,23 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.51.1`
+
+`v0.51.1` is a patch release fixing Claude Code OAuth `invalid_grant` races when Claude Code CLI and magi-code refresh concurrently. The provider now re-reads the credential source (file or Keychain) before refreshing and before committing, preferring externally rotated credentials over stale in-memory refresh results.
+
+Before tagging `v0.51.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.51.1"` and README badges or version references match.
+2. Confirm the `v0.51.1` changelog calls out:
+   - Fixed Claude Code OAuth `invalid_grant` races when Claude Code CLI and magi-code refresh concurrently: the provider now re-reads the credential source (file or Keychain) before refreshing and before committing, preferring externally rotated credentials over stale in-memory refresh results. Keychain stays read-only; file writes remain atomic with `0600` permissions.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.51.1`.
+5. Commit with subject `release: v0.51.1`.
+6. Create and push the immutable annotated tag `v0.51.1`.
+7. Publish a GitHub Release for `v0.51.1` using the changelog notes.
+
+Do not tag `v0.51.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.51.0`
 
 `v0.51.0` is a minor release adding local `/changes` and `/rewind` commands for range-based filesystem restore via per-session checkpoints, and fixing the Claude Code `/login` unsupported-provider error.
