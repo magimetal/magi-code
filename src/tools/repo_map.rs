@@ -8,7 +8,6 @@ use super::{
     fs::ExistingPathPolicy,
 };
 use crate::agent::cancellation::AgentCancellation;
-use ignore::WalkBuilder;
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
@@ -170,7 +169,13 @@ impl ToolRuntime {
         )?;
         let max_tokens = args.max_tokens();
         let mut stats = RepoMapStats::default();
-        let files = collect_files(&root, &self.cwd_canonical, cancellation, &mut stats)?;
+        let files = collect_files(
+            &self.workspace_walker,
+            &root,
+            &self.cwd_canonical,
+            cancellation,
+            &mut stats,
+        )?;
 
         let mut parsed = Vec::new();
         let mut languages = HashSet::new();
@@ -227,6 +232,7 @@ impl ToolRuntime {
 }
 
 fn collect_files(
+    walker: &super::workspace::WorkspaceWalker,
     root: &Path,
     cwd: &Path,
     cancellation: &AgentCancellation,
@@ -252,36 +258,26 @@ fn collect_files(
     }
 
     let mut files = Vec::new();
-    let walker = WalkBuilder::new(root)
-        .standard_filters(true)
-        .filter_entry(|entry| {
-            let name = entry.file_name().to_string_lossy();
-            !(entry
-                .file_type()
-                .is_some_and(|file_type| file_type.is_dir())
-                && matches!(
-                    name.as_ref(),
-                    ".git" | "target" | "node_modules" | ".venv" | "dist" | "build"
-                ))
-        })
-        .build();
+    let walk = walker.walk(
+        super::workspace::WorkspaceWalkOptions {
+            root,
+            include_files: true,
+            include_dirs: false,
+            skip_dirs: &[".git", "target", "node_modules", ".venv", "dist", "build"],
+            cancel_interval: WALK_CANCEL_INTERVAL,
+        },
+        Some(cancellation),
+    )?;
 
-    for (entry_index, entry) in walker.enumerate() {
-        if entry_index % WALK_CANCEL_INTERVAL == 0 {
-            cancellation.check()?;
-        }
-        let Ok(entry) = entry else { continue };
-        let Some(file_type) = entry.file_type() else {
-            continue;
-        };
-        if !file_type.is_file() {
+    for entry in walk.entries {
+        if !entry.file_type.is_file() {
             continue;
         }
-        let path = entry.path();
+        let path = entry.path.as_path();
         let Some(language) = LanguageKind::from_path(path) else {
             continue;
         };
-        let Ok(metadata) = entry.metadata() else {
+        let Ok(metadata) = fs::metadata(path) else {
             continue;
         };
         if metadata.len() > REPO_MAP_MAX_FILE_BYTES as u64 {
@@ -551,6 +547,29 @@ mod tests {
             relative: path.to_string(),
             language,
         }
+    }
+
+    #[test]
+    fn repo_map_collect_files_excludes_gitignored_sources() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir(temp.path().join(".git")).unwrap();
+        fs::write(temp.path().join(".gitignore"), "ignored.rs\n").unwrap();
+        fs::write(temp.path().join("ignored.rs"), "fn ignored() {}").unwrap();
+        fs::write(temp.path().join("visible.rs"), "fn visible() {}").unwrap();
+        let walker = super::super::workspace::WorkspaceWalker;
+        let mut stats = RepoMapStats::default();
+
+        let files = collect_files(
+            &walker,
+            temp.path(),
+            temp.path(),
+            &AgentCancellation::default(),
+            &mut stats,
+        )
+        .unwrap();
+
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].relative, "visible.rs");
     }
 
     #[test]

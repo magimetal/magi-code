@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added a shared workspace walker and directory-listing cache (`FsCache`) consumed by `find`, fallback `grep`, `repo_map`, and `list_files`. The walker performs single-pass gitignore-aware traversal with `AGENTS.md` discovery; the cache is listings-only, keyed by directory path and mtime with TTL expiry. Eliminates redundant independent directory walks across tool calls.
 - Added embedded BPE token counting using `tiktoken-rs` with explicit `LazyLock<CoreBPE>` statics for both `o200k_base` and `cl100k_base` encodings. Token counting is now model-family aware (o200k for `gpt-5*`, `gpt-4o*`, `gpt-4.1*`, `gpt-4.5*`, `o1*`, `o3*`, `o4*`, `codex-*`; cl100k for `gpt-4*`, `gpt-3.5-turbo*`, `text-embedding-3*`, `text-embedding-ada-002`), uses `encode_ordinary` (no special tokens), and requires no provider round-trip.
 
 ### Changed

@@ -16,6 +16,7 @@ pub(crate) mod dispatch;
 mod exa;
 mod find;
 mod fs;
+mod fs_cache;
 mod grep;
 mod list_files;
 pub(crate) mod process;
@@ -25,6 +26,7 @@ mod runtime;
 mod skill;
 mod view_image;
 mod web_fetch;
+mod workspace;
 
 pub(crate) use capability::MVP_TOOL_CAPABILITIES;
 pub use capability::ToolCapability;
