@@ -8,23 +8,24 @@ Review built-in tool contracts, visibility, path boundaries, mutation limits, se
 
 ## Details
 
-The model can request these built-in tools:
+Built-in tool contracts:
 
 | Tool | Contract |
 | --- | --- |
-| `read` | Read 1 to 8 scoped UTF-8 text files with `paths`, each up to 1 MiB, with optional 1-based line offset and maximum line limit of 2,000. Local file output defaults to hashline mode (`[path#TAG]` plus `LINE:TEXT`) for `hash_edit`; `:raw` returns plain text while preserving safety limits. Output is aggregate-capped at 1 MiB including file headers and errors. |
+| `read` | Read 1 to 8 scoped UTF-8 local files or internal resources with `paths`, each up to 1 MiB, with optional 1-based line offset and maximum line limit of 2,000. Local file output defaults to hashline mode (`[path#TAG]` plus `LINE:TEXT`) for `hash_edit`; selector suffixes support line windows and `:raw`. `skill://`, `session://`, `issue://`, `pr://`, and direct `http`/`https` URLs route through bounded internal readers. Output is aggregate-capped at 1 MiB including file headers and errors. |
 | `bash` / `shell` | Run a non-interactive command in the active working directory with configurable cwd preflight, timeout, and bounded captured output. Unix-like hosts use `/bin/bash -lc`; native Windows hosts use PowerShell. |
 | `browser` | Control a browser through external `dev-browser` CLI with strict commands, serialized session state, and bounded stdout/stderr. Supports headless/headed managed Chromium and connect mode. |
 | `edit` | Apply up to 64 exact text replacements to a UTF-8 file up to 1 MiB. Multiple matches for the same `oldText` fail by default; `allow_multiple_matches: true` explicitly replaces every non-overlapping occurrence. |
 | `hash_edit` | Apply hashline patches to existing UTF-8 files using latest current-session `read` tags, line anchors, stale-tag recovery, optional block ops, whole-file `MV`, and regular-file-only `REM`. Coexists with legacy `edit`; use `edit` for exact replacements and `hash_edit` for tag-anchored multi-hunk edits. |
 | `write` | Create/overwrite a file and create parent directories as needed, with content limited to 1 MiB. |
-| `ffgrep` | Search file contents with ripgrep (`rg`) first, falling back to a bounded Rust regex walker when `rg` is unavailable or cannot run. |
-| `fffind` | Search cwd-relative file and directory paths with local bounded Rust fuzzy matching and bounded output. |
+| `ffgrep` | Search file contents with fully in-process Rust engine using `grep-regex`, `grep-searcher`, and `ignore`; no external `rg` process. Chooses parallel, sequential, or windowed search strategy by limit/workset, rejects FIFOs/sockets/devices, bounds output, sanitizes common regex mistakes, and falls back to literal matching when needed. |
+| `fffind` | Search cwd-relative file and directory paths through the shared gitignore-aware workspace walker, backed by listings-only `fs_cache`, fuzzy matching, pagination, and bounded output. |
+| `list_files` | List direct child files/directories through the same workspace/listing cache path used by `fffind`, `ffgrep`, and `repo_map`; never reads file contents. |
 | `repo_map` | Return compact ranked structural map of Rust/Python/TypeScript/TSX/Go symbols. Accepts optional `path`, `query`, and `maxTokens` 512–20,000 (default 4,096). Respects `.gitignore`, skips generated/vendor dirs, caps files/bytes/symbols/references, mutates nothing, and ranking is approximate. |
 | `view_image` | Inspect one local image through a configured vision model. Requires absolute `path` and `prompt`; supports `png`, `jpg`, `jpeg`, `gif`, and `webp`; enforces `max_image_bytes`; sends image bytes only to configured `tools.view_image.vision_model` (`openai-codex`/`openai` Responses API, Anthropic, Claude Code direct Anthropic Messages API, or OpenAI-compatible custom provider). Never falls back to active chat model. |
 | `skill` | Load a discovered skill's full `SKILL.md` or one relative reference file from that skill directory, up to 1 MiB. |
 | `parallel_subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
-| `web_fetch` | Fetch one public `http`/`https` URL with GET, no redirects, no auth/custom headers/body/cookies, max 512 KiB download, and 48 KiB redacted output cap. HTML uses readability Markdown extraction then HTML-to-Markdown fallback; JSON/XML/plain text returns raw text. Blocks private/loopback/link-local/unspecified/multicast DNS targets and pins validated addresses into the request. Accepts required `url` and optional `maxTokens` 1,000–10,000 (default 5,000). |
+| `web_fetch` | Dispatchable direct URL fetch tool for one public `http`/`https` URL with GET, no redirects, no auth/custom headers/body/cookies, max 512 KiB download, and 48 KiB redacted output cap. Removed from the default active tool set; normal URL reads are folded into `read` through direct `http`/`https` paths. HTML uses readability Markdown extraction then HTML-to-Markdown fallback; JSON/XML/plain text returns raw text. Blocks private/loopback/link-local/unspecified/multicast DNS targets and pins validated addresses into the request. Accepts required `url` and optional `maxTokens` 1,000–10,000 (default 5,000). |
 | `web_search` | Search current public web information through EXA REST `/search`. Accepts `query` or up to 5 `queries`, `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare-domain include/exclude filters (`-domain.com` excludes). Requires `EXA_API_KEY`. |
 | `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and `maxTokens` 1,000–10,000 (default 5,000); query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
 
@@ -45,7 +46,7 @@ OUTPUT:
 summary: total=2 completed=2 failed=0
 ```
 
-`read` accepts a bounded list of known file paths:
+`read` accepts a bounded list of known file paths/resources:
 
 ```json
 { "paths": ["README.md"], "offset": 1, "limit": 2000 }
@@ -59,10 +60,12 @@ Rules:
 
 - Provider-facing schema requires `paths`, accepting 1 to 8 entries; runtime validation rejects missing, empty, blank, unknown-file, or both `paths` and legacy `path` inputs.
 - Legacy single-file `path` remains accepted only by runtime/session replay; new tool calls should use `paths`.
-- Each file remains limited to 1 MiB and UTF-8 text. `offset` and `limit` apply uniformly to every requested path; `limit` is at most 2,000 lines per file.
+- Recognized read targets: local files, `skill://<name>` skill definitions, `session://<id>` session records, `issue://<n>` GitHub issues via `gh`, `pr://<n>` GitHub PRs via `gh`, and direct `http`/`https` URLs through the bounded web-fetch path.
+- String selector suffixes: `:N`, `:N-M`, `:N+`, `:N+K`, `:raw`, and compounds such as `:raw:50-100`. Selectors apply to the single target string they suffix; global `offset`/`limit` still apply uniformly when provided.
+- Each local file remains limited to 1 MiB and UTF-8 text. `offset` and `limit` apply uniformly to every requested path; `limit` is at most 2,000 lines per file.
 - Multi-file output uses `--- FILE: <requested path> ---` sections. File-specific errors appear as `ERROR:` sections, and successful file sections remain visible when another requested file fails.
 - Complete multi-file `ToolResult.content` is capped at 1 MiB measured as UTF-8 bytes, including file headers, separators, file content, and `ERROR:` text.
-- `read` does not search, expand globs, or discover files. Use `fffind` for fuzzy path discovery or `ffgrep` for content search, then `read` known paths.
+- `read` does not search, expand globs, or discover files. Use `fffind` for fuzzy path discovery or `ffgrep` for content search, then `read` known paths/resources.
 - Local file reads default to hashline output: `[path#TAG]` header plus 1-indexed `LINE:TEXT` rows.
 - `:raw` bypasses hashline formatting for plain text (`path:raw`, `path:raw:20-40`); it does not bypass file caps or URL/resource protections.
 - `hash_edit` anchors must use the newest tag and visible line numbers from the most recent `read` or successful `hash_edit` response for that file. Stale-tag failures mean re-read first, then retry with fresh anchors.
@@ -137,7 +140,9 @@ Rules:
 - `kind` defaults to `files`; `directories` results end with `/` in output, and `mixed` can return both files and directories.
 - `limit` defaults to 50 and is capped at 200; `offset` supports pagination.
 - `path` is optional and must resolve to an existing directory under cwd. Output stays cwd-relative and slash-normalized.
-- `fffind` is read-only, implemented as local bounded Rust path search, and does not replace `ffgrep` content search.
+- `fffind` is read-only, uses the shared workspace walker, and does not replace `ffgrep` content search.
+- Workspace walking is gitignore-aware, performs single-pass traversal for shared consumers, discovers applicable `AGENTS.md`, and feeds `fffind`, `ffgrep`, `repo_map`, and `list_files`.
+- `fs_cache` stores directory listings only, keyed by path plus directory mtime with TTL expiry. It does not cache file bytes or provider-visible tool output.
 
 `ffgrep` searches file contents:
 
@@ -145,10 +150,15 @@ Rules:
 { "pattern": "fn run", "path": "src", "limit": 20, "context": 2 }
 ```
 
-- `ffgrep` tries `rg` first. If `rg` cannot spawn or run, it uses the bounded Rust regex walker.
+- `ffgrep` is fully in-process Rust search. It does not spawn `rg`.
+- Engine uses `grep-regex` + `grep-searcher` + `ignore`; path traversal shares the workspace walker and gitignore behavior with `fffind`/`repo_map`/`list_files`.
+- Strategy selection: parallel for no/small limits, sequential for `limit <= 64`, and 512-file windowed search for larger bounded worksets.
+- File reading uses an in-memory `Vec` for small files under 128 KiB, memory maps large files, and prefix-only reads for oversized files over 4 MiB.
+- Regex input is sanitized for common brace and unescaped-parenthesis mistakes (`sanitize_braces`, `escape_unescaped_parentheses`); if regex compilation/search still fails, literal fallback is used.
+- FIFOs, sockets, and device files are rejected.
 - Output remains newline-separated `path:line:content`, with cwd-relative slash-normalized paths when results are under runtime cwd, a hard visible `limit` after context expansion, and a 64 KiB provider-visible output byte cap.
-- Result ordering follows the active backend (`rg` or Rust fallback) and should not be treated as a stable API across backends.
-- Metadata includes `engine`; success reports `rg` or `rust`.
+- Result ordering depends on selected in-process strategy and should not be treated as stable API.
+- Metadata includes `engine`; success reports the Rust in-process engine.
 
 `edit` replaces exact UTF-8 text and stays ambiguity-safe by default:
 
@@ -223,6 +233,12 @@ Safety boundaries:
 - Search and browser outputs are bounded: `ffgrep` content output is capped at 64 KiB, browser stdout is capped at 64 KiB, browser stderr at 16 KiB with a 60s timeout, EXA connect timeout 5s, request timeout 20s, web inline content 2,000 chars/source and 8,000 chars/query, code context up to `maxTokens * 4` chars (clamped 4,000–40,000), and EXA provider-visible tool output 48 KiB with explicit `[truncated]` markers.
 - Visible tool output generally follows tool result content, except successful `skill` calls omit loaded bodies, `parallel_subagents` display only safe aggregate summaries, and opt-in provider-visible tool output compression can summarize recognized `bash` outputs only for the next provider request. Local/session raw `ToolResult` preservation remains unchanged. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
+
+## Token-triggered streaming reminders
+
+TTSR rules inspect assistant streaming deltas and completed tool-call arguments mid-turn. Regex rules stay dormant until a match; on match, magi-code aborts the current stream, records hidden local `ttsr_injection` JSONL event, injects the configured system reminder, and retries the turn.
+
+Built-in rules cover destructive commands, secret exfiltration, credential routing, cwd widening, and force push patterns. User rules live in `ttsr.rules` settings as `{ "pattern": "...", "reminder": "..." }` objects. TTSR is separate from hooks: hooks run at phase boundaries around tool/assistant events, while TTSR can interrupt provider streaming before a tool executes or assistant text completes.
 
 ## Provider-visible tool output compression
 
