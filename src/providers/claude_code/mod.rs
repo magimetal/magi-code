@@ -102,8 +102,8 @@ impl<T: HttpTransport + Send + Sync> Provider for ClaudeCodeProvider<T> {
     ) -> anyhow::Result<()> {
         cancellation.check()?;
         let refresh = {
-            let auth = lock_auth(&self.auth)?;
-            auth.refresh_snapshot_if_needed()
+            let mut auth = lock_auth(&self.auth)?;
+            auth.resync_and_refresh_snapshot_if_needed()?
         };
         if let Some(refresh) = refresh {
             let refreshed = refresh.refresh(cancellation)?;

@@ -91,11 +91,16 @@ impl ClaudeCodeAuth {
         }
     }
 
-    pub(crate) fn refresh_snapshot_if_needed(&self) -> Option<ClaudeOAuthRefreshSnapshot> {
+    pub(crate) fn resync_and_refresh_snapshot_if_needed(
+        &mut self,
+    ) -> anyhow::Result<Option<ClaudeOAuthRefreshSnapshot>> {
         let Self::OAuth(oauth) = self else {
-            return None;
+            return Ok(None);
         };
-        oauth.refresh_snapshot_if_needed()
+        if let Some(current) = oauth.read_current_source_credential()? {
+            *oauth = current;
+        }
+        Ok(oauth.refresh_snapshot_if_needed())
     }
 
     pub(crate) fn commit_refreshed_snapshot_if_current(
@@ -113,7 +118,7 @@ impl ClaudeCodeAuth {
         &mut self,
         cancellation: &crate::agent::cancellation::AgentCancellation,
     ) -> anyhow::Result<()> {
-        let Some(snapshot) = self.refresh_snapshot_if_needed() else {
+        let Some(snapshot) = self.resync_and_refresh_snapshot_if_needed()? else {
             return Ok(());
         };
         let refreshed = snapshot.refresh(cancellation)?;
@@ -188,12 +193,30 @@ impl ClaudeOAuthCredential {
         })
     }
 
+    fn read_current_source_credential(&self) -> anyhow::Result<Option<ClaudeOAuthCredential>> {
+        let current = match &self.source {
+            ClaudeCredentialSource::File(path) => self
+                .store
+                .read_file_oauth_credential_at(path)?
+                .filter(|credential| matches!(credential.source, ClaudeCredentialSource::File(_))),
+            ClaudeCredentialSource::Keychain => self
+                .store
+                .read_oauth_credential()?
+                .filter(|credential| matches!(credential.source, ClaudeCredentialSource::Keychain)),
+        };
+        Ok(current.filter(|credential| credential != self))
+    }
+
     fn commit_refreshed_snapshot_if_current(
         &mut self,
         snapshot: &ClaudeOAuthRefreshSnapshot,
         refreshed: RefreshedClaudeToken,
     ) -> anyhow::Result<Option<ClaudeOAuthCredential>> {
         if *self != snapshot.credential {
+            return Ok(None);
+        }
+        if let Some(current) = snapshot.credential.read_current_source_credential()? {
+            *self = current;
             return Ok(None);
         }
         let mut updated = self.clone();
@@ -462,6 +485,24 @@ impl ClaudeCodeCredentialStore {
             Err(error) => Err(anyhow::anyhow!(
                 "failed reading Claude Code credentials at {}: {error}",
                 self.credentials_path.display()
+            )),
+        }
+    }
+
+    fn read_file_oauth_credential_at(
+        &self,
+        path: &Path,
+    ) -> anyhow::Result<Option<ClaudeOAuthCredential>> {
+        match fs::read_to_string(path) {
+            Ok(text) => parse_oauth_credential_json(
+                &text,
+                ClaudeCredentialSource::File(path.to_path_buf()),
+                Arc::new(self.clone()),
+            )
+            .map(Some),
+            Err(error) => Err(anyhow::anyhow!(
+                "failed reading Claude Code credentials at {}: {error}",
+                path.display()
             )),
         }
     }
@@ -745,6 +786,28 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
+    #[derive(Debug)]
+    struct ScriptedKeychainReader {
+        reads: Mutex<Vec<Option<String>>>,
+    }
+
+    impl ClaudeKeychainReader for ScriptedKeychainReader {
+        fn read(&self) -> anyhow::Result<Option<String>> {
+            let mut reads = self.reads.lock().unwrap();
+            if reads.len() > 1 {
+                Ok(reads.remove(0))
+            } else {
+                Ok(reads.first().cloned().unwrap_or(None))
+            }
+        }
+    }
+
+    fn credential_json(access: &str, refresh: &str, expires_at: i64) -> String {
+        format!(
+            r#"{{"claudeAiOauth":{{"accessToken":"{access}","refreshToken":"{refresh}","expiresAt":{expires_at}}}}}"#
+        )
+    }
+
     #[test]
     fn claude_code_secret_debug_output_redacts_token_values() {
         let refreshed = RefreshedClaudeToken {
@@ -795,6 +858,76 @@ mod tests {
         assert!(is_oauth_token("cc-fake"));
         assert!(is_api_key_token("sk-ant-api03-fake"));
         assert!(!is_oauth_token("sk-ant-api03-fake"));
+    }
+
+    #[test]
+    fn claude_code_file_source_resync_reads_exact_path() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join(".credentials.json");
+        fs::write(&path, credential_json("cc-old", "cc-refresh-old", 1)).unwrap();
+        let store = Arc::new(ClaudeCodeCredentialStore::with_credentials_path(
+            path.clone(),
+        ));
+        let credential = store.read_oauth_credential().unwrap().unwrap();
+        fs::write(&path, credential_json("cc-new", "cc-refresh-new", 2)).unwrap();
+
+        let current = credential
+            .read_current_source_credential()
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(current.access_token, "cc-new");
+        assert_eq!(current.refresh_token, "cc-refresh-new");
+        assert_eq!(current.expires_at_ms, Some(2));
+        assert_eq!(current.source, ClaudeCredentialSource::File(path));
+    }
+
+    #[test]
+    fn claude_code_keychain_source_resync_accepts_only_keychain_source() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join(".credentials.json");
+        fs::write(&path, credential_json("cc-file", "cc-refresh-file", 2)).unwrap();
+        let file_only_store = Arc::new(ClaudeCodeCredentialStore::with_readers(
+            path.clone(),
+            Arc::new(test_support::StaticKeychainReader(None)),
+            Arc::new(ReqwestClaudeTokenRefreshTransport),
+        ));
+        let credential = ClaudeOAuthCredential {
+            access_token: "cc-keychain-old".to_string(),
+            refresh_token: "cc-refresh-keychain-old".to_string(),
+            expires_at_ms: Some(1),
+            source: ClaudeCredentialSource::Keychain,
+            store: file_only_store,
+        };
+        assert!(
+            credential
+                .read_current_source_credential()
+                .unwrap()
+                .is_none()
+        );
+
+        let keychain_store = Arc::new(ClaudeCodeCredentialStore::with_readers(
+            path,
+            Arc::new(test_support::StaticKeychainReader(Some(credential_json(
+                "cc-keychain-new",
+                "cc-refresh-keychain-new",
+                3,
+            )))),
+            Arc::new(ReqwestClaudeTokenRefreshTransport),
+        ));
+        let credential = ClaudeOAuthCredential {
+            store: keychain_store,
+            ..credential
+        };
+
+        let current = credential
+            .read_current_source_credential()
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(current.access_token, "cc-keychain-new");
+        assert_eq!(current.refresh_token, "cc-refresh-keychain-new");
+        assert_eq!(current.source, ClaudeCredentialSource::Keychain);
     }
 
     #[test]
@@ -923,10 +1056,10 @@ mod tests {
             source: ClaudeCredentialSource::Keychain,
             store,
         });
-        let snapshot = auth.refresh_snapshot_if_needed().unwrap();
         let ClaudeCodeAuth::OAuth(oauth) = &mut auth else {
             unreachable!();
         };
+        let snapshot = oauth.refresh_snapshot_if_needed().unwrap();
         oauth.access_token = "cc-newer".to_string();
 
         let credential_to_write = auth
@@ -946,6 +1079,74 @@ mod tests {
         };
         assert_eq!(oauth.access_token, "cc-newer");
         assert_eq!(oauth.refresh_token, "cc-refresh");
+    }
+
+    #[test]
+    fn claude_code_keychain_rotation_before_refresh_uses_latest_credential() {
+        let calls = Arc::new(Mutex::new(0));
+        let store = ClaudeCodeCredentialStore::with_readers(
+            PathBuf::from("/tmp/unused"),
+            Arc::new(ScriptedKeychainReader {
+                reads: Mutex::new(vec![
+                    Some(credential_json("cc-old", "cc-refresh-old", 1)),
+                    Some(credential_json("cc-new", "cc-refresh-new", 4102444800000)),
+                ]),
+            }),
+            Arc::new(test_support::ScriptedRefreshTransport {
+                calls: Arc::clone(&calls),
+                response: RefreshedClaudeToken {
+                    access_token: "cc-should-not-refresh".to_string(),
+                    refresh_token: None,
+                    expires_at_ms: None,
+                },
+            }),
+        );
+        let mut auth = ClaudeCodeAuth::OAuth(store.read_oauth_credential().unwrap().unwrap());
+
+        let snapshot = auth.resync_and_refresh_snapshot_if_needed().unwrap();
+
+        assert!(snapshot.is_none());
+        assert_eq!(*calls.lock().unwrap(), 0);
+        let ClaudeCodeAuth::OAuth(oauth) = auth else {
+            unreachable!();
+        };
+        assert_eq!(oauth.access_token, "cc-new");
+        assert_eq!(oauth.refresh_token, "cc-refresh-new");
+    }
+
+    #[test]
+    fn claude_code_keychain_rotation_during_refresh_keeps_external_credential() {
+        let store = Arc::new(ClaudeCodeCredentialStore::with_readers(
+            PathBuf::from("/tmp/unused"),
+            Arc::new(ScriptedKeychainReader {
+                reads: Mutex::new(vec![
+                    Some(credential_json("cc-old", "cc-refresh-old", 1)),
+                    Some(credential_json(
+                        "cc-external",
+                        "cc-refresh-external",
+                        4102444800000,
+                    )),
+                ]),
+            }),
+            Arc::new(ReqwestClaudeTokenRefreshTransport),
+        ));
+        let mut oauth = store.read_oauth_credential().unwrap().unwrap();
+        let snapshot = oauth.refresh_snapshot_if_needed().unwrap();
+
+        let committed = oauth
+            .commit_refreshed_snapshot_if_current(
+                &snapshot,
+                RefreshedClaudeToken {
+                    access_token: "cc-stale-refresh-result".to_string(),
+                    refresh_token: Some("cc-refresh-stale-result".to_string()),
+                    expires_at_ms: Some(4102444800000),
+                },
+            )
+            .unwrap();
+
+        assert!(committed.is_none());
+        assert_eq!(oauth.access_token, "cc-external");
+        assert_eq!(oauth.refresh_token, "cc-refresh-external");
     }
 
     #[test]

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Claude Code OAuth `invalid_grant` races when Claude Code CLI and magi-code refresh concurrently: the provider now re-reads the credential source (file or Keychain) before refreshing and before committing, preferring externally rotated credentials over stale in-memory refresh results. Keychain stays read-only; file writes remain atomic with `0600` permissions.
+
 ## [0.51.0] - 2026-07-06
 
 ### Added

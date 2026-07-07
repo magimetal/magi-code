@@ -68,6 +68,39 @@ impl auth::ClaudeTokenRefreshTransport for BlockingRefreshTransport {
     }
 }
 
+struct RecordingRefreshTransport {
+    tokens_seen: Arc<Mutex<Vec<String>>>,
+    response: auth::RefreshedClaudeToken,
+    before_response: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl std::fmt::Debug for RecordingRefreshTransport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RecordingRefreshTransport")
+            .field("tokens_seen", &"<redacted>")
+            .field("response", &self.response)
+            .finish_non_exhaustive()
+    }
+}
+
+impl auth::ClaudeTokenRefreshTransport for RecordingRefreshTransport {
+    fn refresh(
+        &self,
+        refresh_token: &str,
+        _cancellation: &AgentCancellation,
+    ) -> anyhow::Result<auth::RefreshedClaudeToken> {
+        self.tokens_seen
+            .lock()
+            .unwrap()
+            .push(refresh_token.to_string());
+        if let Some(before_response) = self.before_response.lock().unwrap().take() {
+            before_response();
+        }
+        Ok(self.response.clone())
+    }
+}
+
 impl HttpTransport for CapturingTransport {
     fn stream_json(
         &self,
@@ -96,6 +129,12 @@ impl HttpTransport for CapturingTransport {
 
 fn beta_tokens(http: &HttpRequest) -> Vec<&str> {
     http.headers["anthropic-beta"].split(',').collect()
+}
+
+fn credential_json(access: &str, refresh: &str, expires_at: i64) -> String {
+    format!(
+        r#"{{"claudeAiOauth":{{"accessToken":"{access}","refreshToken":"{refresh}","expiresAt":{expires_at}}}}}"#
+    )
 }
 
 #[test]
@@ -337,6 +376,92 @@ fn claude_code_concurrent_file_refresh_keeps_newer_persisted_credential() {
     assert!(text.contains("cc-refresh-newer"), "{text}");
     assert!(!text.contains("cc-older"), "{text}");
     assert!(!text.contains("cc-refresh-older"), "{text}");
+}
+
+#[test]
+fn claude_code_file_rotation_before_refresh_uses_latest_refresh_token() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let path = temp.path().join(".credentials.json");
+    std::fs::write(&path, credential_json("cc-old", "cc-refresh-old", 1)).unwrap();
+    let tokens_seen = Arc::new(Mutex::new(Vec::new()));
+    let store = auth::ClaudeCodeCredentialStore::with_readers(
+        path.clone(),
+        Arc::new(auth::test_support::StaticKeychainReader(None)),
+        Arc::new(RecordingRefreshTransport {
+            tokens_seen: Arc::clone(&tokens_seen),
+            response: auth::RefreshedClaudeToken {
+                access_token: "cc-refreshed".to_string(),
+                refresh_token: Some("cc-refresh-refreshed".to_string()),
+                expires_at_ms: Some(4102444800000),
+            },
+            before_response: Mutex::new(None),
+        }),
+    );
+    let provider = ClaudeCodeProvider::new(
+        "sonnet",
+        ClaudeCodeAuth::OAuth(store.read_oauth_credential().unwrap().unwrap()),
+        CapturingTransport::with_chunks(vec!["data: {\"type\":\"message_stop\"}\n\n".to_string()]),
+    );
+    std::fs::write(&path, credential_json("cc-newer", "cc-refresh-newer", 1)).unwrap();
+
+    provider
+        .stream(
+            ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+
+    assert_eq!(*tokens_seen.lock().unwrap(), vec!["cc-refresh-newer"]);
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("cc-refreshed"), "{text}");
+    assert!(text.contains("cc-refresh-refreshed"), "{text}");
+}
+
+#[test]
+fn claude_code_file_rotation_during_refresh_keeps_external_credential() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let path = temp.path().join(".credentials.json");
+    std::fs::write(&path, credential_json("cc-old", "cc-refresh-old", 1)).unwrap();
+    let tokens_seen = Arc::new(Mutex::new(Vec::new()));
+    let mutation_path = path.clone();
+    let store = auth::ClaudeCodeCredentialStore::with_readers(
+        path.clone(),
+        Arc::new(auth::test_support::StaticKeychainReader(None)),
+        Arc::new(RecordingRefreshTransport {
+            tokens_seen: Arc::clone(&tokens_seen),
+            response: auth::RefreshedClaudeToken {
+                access_token: "cc-stale-refresh-result".to_string(),
+                refresh_token: Some("cc-refresh-stale-result".to_string()),
+                expires_at_ms: Some(4102444800000),
+            },
+            before_response: Mutex::new(Some(Box::new(move || {
+                std::fs::write(
+                    &mutation_path,
+                    credential_json("cc-external", "cc-refresh-external", 4102444800000),
+                )
+                .unwrap();
+            }))),
+        }),
+    );
+    let provider = ClaudeCodeProvider::new(
+        "sonnet",
+        ClaudeCodeAuth::OAuth(store.read_oauth_credential().unwrap().unwrap()),
+        CapturingTransport::with_chunks(vec!["data: {\"type\":\"message_stop\"}\n\n".to_string()]),
+    );
+
+    provider
+        .stream(
+            ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+
+    assert_eq!(*tokens_seen.lock().unwrap(), vec!["cc-refresh-old"]);
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("cc-external"), "{text}");
+    assert!(text.contains("cc-refresh-external"), "{text}");
+    assert!(!text.contains("cc-stale-refresh-result"), "{text}");
+    assert!(!text.contains("cc-refresh-stale-result"), "{text}");
 }
 
 #[test]
