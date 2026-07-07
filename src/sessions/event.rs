@@ -26,6 +26,7 @@ pub(crate) enum SessionEventKind {
     Diagnostic,
     Rewind,
     SubdirInstructionLoad,
+    TtsrInjection,
 }
 
 impl SessionEventKind {
@@ -51,6 +52,7 @@ impl SessionEventKind {
             Self::Diagnostic => "diagnostic",
             Self::Rewind => "rewind",
             Self::SubdirInstructionLoad => "subdir_instruction_load",
+            Self::TtsrInjection => "ttsr_injection",
         }
     }
 
@@ -76,6 +78,7 @@ impl SessionEventKind {
             "diagnostic" => Some(Self::Diagnostic),
             "rewind" => Some(Self::Rewind),
             "subdir_instruction_load" => Some(Self::SubdirInstructionLoad),
+            "ttsr_injection" => Some(Self::TtsrInjection),
             _ => None,
         }
     }
@@ -94,6 +97,7 @@ impl SessionEventKind {
                 | Self::Diagnostic
                 | Self::Rewind
                 | Self::SubdirInstructionLoad
+                | Self::TtsrInjection
         )
     }
 }
@@ -152,6 +156,36 @@ mod tests {
     use crate::sessions::SessionManager;
     use serde_json::json;
     use tempfile::TempDir;
+
+    #[test]
+    fn ttsr_injection_event_round_trips_local_only() {
+        assert_eq!(SessionEventKind::TtsrInjection.as_str(), "ttsr_injection");
+        assert_eq!(
+            SessionEventKind::parse("ttsr_injection"),
+            Some(SessionEventKind::TtsrInjection)
+        );
+        assert!(SessionEventKind::TtsrInjection.is_local_only());
+        let temp = TempDir::new().unwrap();
+        let event = SessionEvent::new_kind(
+            SessionEventKind::TtsrInjection,
+            "session".to_string(),
+            temp.path().to_path_buf(),
+            json!({
+                "schema_version": 1,
+                "turn_index": 3,
+                "request_sequence": 2,
+                "rule_source": "builtin",
+                "rule_pattern": "danger",
+                "matched_text_redacted": "[REDACTED]",
+                "reminder": "stop",
+                "aborted_turn": 3
+            }),
+        );
+        let parsed: SessionEvent =
+            serde_json::from_str(&serde_json::to_string(&event).unwrap()).unwrap();
+        assert_eq!(parsed.kind(), Some(SessionEventKind::TtsrInjection));
+        assert_eq!(parsed.payload["reminder"], "stop");
+    }
 
     #[test]
     fn rewind_event_round_trips_without_bytes() {

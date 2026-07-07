@@ -127,6 +127,7 @@ struct ReplayTurn {
     provider_visible_chars: usize,
     original_provider_visible_chars: usize,
     provider_activity_after_user: bool,
+    has_ttsr_retry_context: bool,
     cwd: Option<PathBuf>,
     tool_call_ids: std::collections::HashSet<String>,
 }
@@ -259,6 +260,17 @@ impl ConversationReplayBuilder {
                         .push(abort_recovery_from_payload(&event.payload));
                 }
             }
+            Some(SessionEventKind::TtsrInjection) => {
+                if self.active_turn.is_some()
+                    && let Some(reminder) = event.payload.get("reminder").and_then(Value::as_str)
+                    && !reminder.trim().is_empty()
+                {
+                    if let Some(turn) = self.active_turn.as_mut() {
+                        turn.has_ttsr_retry_context = true;
+                    }
+                    self.push_message(ChatMessage::system(reminder));
+                }
+            }
             Some(SessionEventKind::TurnStatus) => {
                 if let Some(turn) = self.active_turn.as_mut() {
                     match event.payload.get("status").and_then(Value::as_str) {
@@ -349,7 +361,7 @@ impl ConversationReplayBuilder {
             || turn.saw_turn_complete_marker;
         let oversized =
             turn.original_provider_visible_chars > UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT;
-        if committed {
+        if committed || (eof && turn.has_ttsr_retry_context) {
             self.items.extend(turn.items);
         } else if turn.provider_activity_after_user {
             if turn_partial_terminal && !oversized {
@@ -1118,6 +1130,41 @@ mod tests {
             session_path: Some(PathBuf::from("/tmp/replay-test")),
             payload,
         }
+    }
+
+    #[test]
+    fn ttsr_injection_replays_hidden_system_reminder() {
+        let replay = build_conversation_replay_from_events(
+            "session",
+            &[
+                event(SessionEventKind::UserInput, json!({"text":"do safe thing"})),
+                event(
+                    SessionEventKind::TtsrInjection,
+                    json!({
+                        "schema_version": 1,
+                        "turn_index": 0,
+                        "request_sequence": 0,
+                        "rule_source": "builtin",
+                        "rule_pattern": "danger",
+                        "matched_text_redacted": "[REDACTED]",
+                        "reminder": "System TTSR reminder",
+                        "aborted_turn": 0
+                    }),
+                ),
+            ],
+        );
+
+        assert!(replay.legacy_lossy_events.is_empty());
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::System
+                    && message.content == "System TTSR reminder"
+        )));
+        assert!(!replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::LegacyReplayNote { event_type, .. } if event_type == "ttsr_injection"
+        )));
     }
 
     #[test]

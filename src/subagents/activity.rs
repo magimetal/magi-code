@@ -16,7 +16,7 @@ pub(super) fn subagent_task_activity_metadata(
     depth: usize,
 ) -> ActivityMetadata {
     let mut metadata = ActivityMetadata::new(format!("{} · depth {} · {}", id, depth, task.intent));
-    metadata.detail = Some(subagent_prompt(id, task));
+    metadata.detail = Some(subagent_prompt(id, task, None));
     metadata
         .fields
         .push(("depth".to_string(), depth.to_string()));

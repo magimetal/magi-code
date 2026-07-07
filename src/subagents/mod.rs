@@ -2,6 +2,7 @@ pub(super) mod activity;
 pub(super) mod config;
 pub(super) mod cwd;
 pub(super) mod dto;
+pub(super) mod output_schema;
 pub(crate) mod profiles;
 pub(super) mod scheduler;
 pub(super) mod worker;
@@ -87,6 +88,8 @@ struct SerializableSubagentTaskResult<'a> {
     output: &'a str,
     output_truncated: bool,
     error: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structured_output: &'a Option<Value>,
 }
 
 impl<'a> From<&'a SubagentsOutput> for SerializableSubagentsOutput<'a> {
@@ -125,6 +128,7 @@ impl<'a> From<&'a SubagentTaskResult> for SerializableSubagentTaskResult<'a> {
             output: &result.output,
             output_truncated: result.output_truncated,
             error: &result.error,
+            structured_output: &result.structured_output,
         }
     }
 }

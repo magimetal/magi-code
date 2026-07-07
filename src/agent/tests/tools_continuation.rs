@@ -367,6 +367,7 @@ fn after_assistant_hook_context_follows_text_before_steering_continuation() {
                 invocation_mode: InvocationMode::MissionControl,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
             steering,
         )
@@ -412,6 +413,7 @@ fn final_assistant_boundary_without_pending_steering_emits_no_diagnostic() {
                 invocation_mode: InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
             AgentSteering::new(),
         )
@@ -591,6 +593,7 @@ fn subagents_final_result_is_sent_to_parent_continuation() {
         activity_sender: None,
         inherited_hooks: None,
         semantic_progress_timeout: std::time::Duration::from_millis(40),
+        schema_validation_max_retries: 2,
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -663,6 +666,7 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
         activity_sender: None,
         inherited_hooks: None,
         semantic_progress_timeout: std::time::Duration::from_millis(40),
+        schema_validation_max_retries: 2,
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -768,6 +772,7 @@ fn inherited_child_hook_context_stays_child_local() {
         activity_sender: None,
         inherited_hooks: Some(hooks),
         semantic_progress_timeout: std::time::Duration::from_millis(40),
+        schema_validation_max_retries: 2,
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -888,6 +893,7 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
         activity_sender: None,
         inherited_hooks: Some(hooks),
         semantic_progress_timeout: std::time::Duration::from_millis(40),
+        schema_validation_max_retries: 2,
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -991,6 +997,7 @@ fn tool_output_compression_changes_provider_output_only() {
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap();
@@ -1053,6 +1060,7 @@ fn cancellation_during_provider_callback_stops_before_tool_dispatch() {
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap_err();
@@ -1106,6 +1114,7 @@ fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap();
@@ -1161,6 +1170,7 @@ fn before_hook_block_prevents_target_tool_dispatch() {
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap();
@@ -1213,6 +1223,7 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap_err()
@@ -1266,6 +1277,7 @@ fn after_hook_block_action_stops_before_provider_continuation() {
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap_err()

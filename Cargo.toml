@@ -34,6 +34,7 @@ fast_html2md = { version = "0.0.62", default-features = false, features = ["rewr
 serde = { version = "1.0", features = ["derive"] }
 schemars = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+jsonschema = "0.46"
 # reqwest 0.13's `rustls` feature selects aws-lc-rs. `rustls-no-provider`
 # avoids that native chain, but requires installing a rustls CryptoProvider before
 # any Client construction; keep built-in provider to avoid runtime TLS panics.

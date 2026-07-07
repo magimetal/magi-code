@@ -86,6 +86,13 @@ impl AgentTurnState {
         )));
     }
 
+    pub(super) fn append_ttsr_system_reminder(&mut self, reminder: String) {
+        self.flush_pending_assistant_replay();
+        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::system(
+            reminder,
+        )));
+    }
+
     pub(super) fn append_provider_context_items(
         &mut self,
         items: impl IntoIterator<Item = ProviderConversationItem>,

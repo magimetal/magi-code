@@ -142,6 +142,7 @@ fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap_err();
@@ -580,6 +581,7 @@ fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap();
@@ -671,6 +673,7 @@ fn after_hook_provider_context_reaches_next_request_and_session_replay() {
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap();
@@ -756,6 +759,7 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
                 herdr_reporter: None,
+                ttsr: crate::config::TtsrSettings::default(),
             },
         )
         .unwrap_err()

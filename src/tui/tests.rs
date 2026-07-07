@@ -3769,6 +3769,7 @@ fn submit_subagents_opens_modal_and_toggle_is_session_scoped() {
             description: "Code review".to_string(),
             model: None,
             reasoning: None,
+            output_schema: None,
             path: temp.path().join("review.md"),
             prompt: "Review code".to_string(),
         },
