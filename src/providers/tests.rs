@@ -829,7 +829,7 @@ fn request_construction_targets_custom_chat_completions_streaming() {
 
 fn assert_tool_schema_contract(tools: &Value) {
     let tools = tools.as_array().unwrap();
-    assert_eq!(tools.len(), 15);
+    assert_eq!(tools.len(), 16);
     assert_eq!(
         tools
             .iter()
@@ -841,6 +841,7 @@ fn assert_tool_schema_contract(tools: &Value) {
             "bash",
             "browser",
             "edit",
+            "hash_edit",
             "write",
             "grep",
             "find",
@@ -903,63 +904,69 @@ fn assert_tool_schema_contract(tools: &Value) {
         64
     );
     assert_eq!(tools[4]["parameters"]["x-editTextMaxBytes"], 256 * 1024);
+    assert_eq!(tools[5]["parameters"]["required"], json!(["input"]));
     assert_eq!(
-        tools[5]["parameters"]["required"],
+        tools[5]["parameters"]["properties"]["input"]["type"],
+        "string"
+    );
+    assert_eq!(tools[5]["parameters"]["x-editTextMaxBytes"], 256 * 1024);
+    assert_eq!(
+        tools[6]["parameters"]["required"],
         json!(["path", "content"])
     );
     assert_eq!(
-        tools[5]["parameters"]["properties"]["content"]["maxLength"],
+        tools[6]["parameters"]["properties"]["content"]["maxLength"],
         1024 * 1024
     );
-    assert_eq!(tools[6]["parameters"]["required"], json!(["pattern"]));
+    assert_eq!(tools[7]["parameters"]["required"], json!(["pattern"]));
     assert_eq!(
-        tools[6]["parameters"]["properties"]["context"]["minimum"],
+        tools[7]["parameters"]["properties"]["context"]["minimum"],
         0
     );
-    assert_eq!(tools[7]["parameters"]["required"], json!(["query"]));
-    assert_eq!(tools[7]["parameters"]["x-defaultLimit"], 50);
+    assert_eq!(tools[8]["parameters"]["required"], json!(["query"]));
+    assert_eq!(tools[8]["parameters"]["x-defaultLimit"], 50);
     assert_eq!(
-        tools[7]["parameters"]["properties"]["limit"]["maximum"],
+        tools[8]["parameters"]["properties"]["limit"]["maximum"],
         200
     );
-    assert_eq!(tools[8]["parameters"]["required"], json!(["path"]));
-    assert_eq!(tools[8]["parameters"]["properties"]["path"]["minLength"], 1);
-    assert_eq!(tools[9]["parameters"]["additionalProperties"], false);
+    assert_eq!(tools[9]["parameters"]["required"], json!(["path"]));
+    assert_eq!(tools[9]["parameters"]["properties"]["path"]["minLength"], 1);
+    assert_eq!(tools[10]["parameters"]["additionalProperties"], false);
     assert_eq!(
-        tools[9]["parameters"]["properties"]["query"]["maxLength"],
+        tools[10]["parameters"]["properties"]["query"]["maxLength"],
         512
     );
     assert_eq!(
-        tools[9]["parameters"]["properties"]["maxTokens"]["minimum"],
+        tools[10]["parameters"]["properties"]["maxTokens"]["minimum"],
         512
     );
     assert_eq!(
-        tools[9]["parameters"]["properties"]["maxTokens"]["maximum"],
+        tools[10]["parameters"]["properties"]["maxTokens"]["maximum"],
         20_000
     );
-    assert_eq!(tools[9]["parameters"]["x-defaultMaxTokens"], 4096);
-    assert_eq!(tools[10]["parameters"]["required"], json!(["name"]));
-    assert_eq!(tools[10]["parameters"]["x-maxBytes"], 1024 * 1024);
-    assert_eq!(tools[11]["parameters"]["required"], json!(["tasks"]));
+    assert_eq!(tools[10]["parameters"]["x-defaultMaxTokens"], 4096);
+    assert_eq!(tools[11]["parameters"]["required"], json!(["name"]));
+    assert_eq!(tools[11]["parameters"]["x-maxBytes"], 1024 * 1024);
+    assert_eq!(tools[12]["parameters"]["required"], json!(["tasks"]));
     assert_eq!(
-        tools[11]["parameters"]["properties"]["tasks"]["maxItems"],
+        tools[12]["parameters"]["properties"]["tasks"]["maxItems"],
         10
     );
     assert_eq!(
-        tools[11]["parameters"]["properties"]["concurrency"]["maximum"],
+        tools[12]["parameters"]["properties"]["concurrency"]["maximum"],
         4
     );
     assert_eq!(
-        tools[12]["parameters"]["properties"]["queries"]["maxItems"],
+        tools[13]["parameters"]["properties"]["queries"]["maxItems"],
         5
     );
     assert_eq!(
-        tools[12]["parameters"]["properties"]["numResults"]["maximum"],
+        tools[13]["parameters"]["properties"]["numResults"]["maximum"],
         10
     );
-    assert_eq!(tools[13]["parameters"]["required"], json!(["query"]));
+    assert_eq!(tools[14]["parameters"]["required"], json!(["query"]));
     assert_eq!(
-        tools[13]["parameters"]["properties"]["maxTokens"]["maximum"],
+        tools[14]["parameters"]["properties"]["maxTokens"]["maximum"],
         10_000
     );
 }

@@ -7,7 +7,11 @@ use super::{
     },
     contract::{metadata_key as meta, tool_name},
     github_resource::{GitHubResourceKind, fetch_github_resource},
-    read_selector::{ReadSelector, split_selector_suffix},
+    hash_edit::{
+        format::{compute_file_hash, format_hashline_header, format_numbered_lines},
+        normalize::normalize_for_snapshot_storage,
+    },
+    read_selector::{LineSelector, ReadSelector, split_selector_suffix},
 };
 use crate::{
     agent::cancellation::AgentCancellation,
@@ -313,13 +317,38 @@ impl ToolRuntime {
         let (target, selector) = self.split_read_target(requested)?;
         let mut text = self.resolve_read_text(target, cancellation)?;
         let selector_used = !selector.is_empty();
-        let (content, total_lines, selector_truncated) = if selector_used {
+        let mut hashline_seen_lines = None;
+        let (content, total_lines, selector_truncated) = if text.kind == "file" && !selector.raw {
+            let normalized = normalize_for_snapshot_storage(&text.content);
+            let selection = select_file_lines(&normalized, offset, limit, selector);
+            let path = metadata_path(&text.metadata)?;
+            let formatted = format_hashline_read(&path, &normalized, &selection.lines)?;
+            hashline_seen_lines = Some(formatted.seen_lines);
+            (
+                formatted.content,
+                selection.total_lines,
+                selection.truncated || formatted.truncated,
+            )
+        } else if selector_used {
             selector.apply(&text.content)
         } else if text.kind == "file" {
             apply_legacy_slice(&text.content, offset, limit)
         } else {
             selector.apply(&text.content)
         };
+        if text.kind == "file" && !selector.raw {
+            let normalized = normalize_for_snapshot_storage(&text.content);
+            let path = metadata_path(&text.metadata)?;
+            let seen_lines = hashline_seen_lines.unwrap_or_default();
+            let tag = self
+                .hashline_snapshots
+                .lock()
+                .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?
+                .record(&path, normalized, seen_lines.clone());
+            text.metadata.insert("hashline_tag".to_string(), json!(tag));
+            text.metadata
+                .insert("hashline_seen_lines".to_string(), json!(seen_lines));
+        }
         text.metadata
             .insert(meta::TOTAL_LINES.to_string(), json!(total_lines));
         text.metadata.insert(
@@ -706,14 +735,14 @@ impl ToolRuntime {
         )
     }
 
-    fn pre_snapshot_bytes(&self, path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    pub(super) fn pre_snapshot_bytes(&self, path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
         if !path.exists() || !self.snapshot_eligible(path) {
             return Ok(None);
         }
         Ok(Some(fs::read(path)?))
     }
 
-    fn record_file_snapshot(
+    pub(super) fn record_file_snapshot(
         &self,
         tool: SnapshotTool,
         path: &Path,
@@ -748,6 +777,116 @@ struct ReadResourceOutput {
     content: String,
     metadata: Map<String, Value>,
     truncated: bool,
+}
+
+#[derive(Debug, Clone)]
+struct FileLineSelection {
+    lines: Vec<(usize, String)>,
+    total_lines: Option<usize>,
+    truncated: bool,
+}
+
+#[derive(Debug, Clone)]
+struct FormattedHashlineRead {
+    content: String,
+    seen_lines: Vec<usize>,
+    truncated: bool,
+}
+
+fn metadata_path(metadata: &Map<String, Value>) -> anyhow::Result<PathBuf> {
+    let value = metadata
+        .get(meta::PATH)
+        .ok_or_else(|| anyhow::anyhow!("file read metadata missing path"))?;
+    let path = serde_json::from_value::<PathBuf>(value.clone())?;
+    Ok(path)
+}
+
+fn select_file_lines(
+    normalized_text: &str,
+    offset: usize,
+    limit: usize,
+    selector: ReadSelector,
+) -> FileLineSelection {
+    let all = split_lines_lossless(normalized_text);
+    let total = all.len();
+    let (start, end_limit) = match selector.lines {
+        Some(LineSelector::Single(line)) => (line.saturating_sub(1), line),
+        Some(LineSelector::Range { start, end }) => (start.saturating_sub(1), end),
+        Some(LineSelector::FromStart { end }) => (0, end),
+        Some(LineSelector::FromLine { start }) => (start.saturating_sub(1), total),
+        Some(LineSelector::Count { start, count }) => {
+            let zero = start.saturating_sub(1);
+            (zero, zero.saturating_add(count))
+        }
+        None => {
+            let start = offset.saturating_sub(1);
+            (start, start.saturating_add(limit))
+        }
+    };
+    let end = end_limit.min(total);
+    let lines = if start >= total || start >= end {
+        Vec::new()
+    } else {
+        all[start..end]
+            .iter()
+            .enumerate()
+            .map(|(index, line)| (start + index + 1, line.clone()))
+            .collect()
+    };
+    let truncated = end < total;
+    let total_lines = if selector.lines.is_some() || !truncated {
+        Some(total)
+    } else {
+        None
+    };
+    FileLineSelection {
+        lines,
+        total_lines,
+        truncated,
+    }
+}
+
+fn format_hashline_read(
+    path: &Path,
+    normalized_text: &str,
+    lines: &[(usize, String)],
+) -> anyhow::Result<FormattedHashlineRead> {
+    let tag = compute_file_hash(normalized_text);
+    let path_text = path.to_string_lossy();
+    let header = format_hashline_header(&path_text, &tag);
+    let capacity = FILE_READ_MAX_BYTES as usize;
+    if header.len() > capacity {
+        anyhow::bail!("hashline read header exceeds {FILE_READ_MAX_BYTES} byte output limit");
+    }
+
+    let rows = format_numbered_lines(lines);
+    let mut content = header;
+    let mut seen_lines = Vec::new();
+    let mut truncated = false;
+    for ((line_number, _), row) in lines.iter().zip(rows) {
+        let addition_len = 1 + row.len();
+        if content.len() + addition_len > capacity {
+            truncated = true;
+            break;
+        }
+        content.push('\n');
+        content.push_str(&row);
+        seen_lines.push(*line_number);
+    }
+    Ok(FormattedHashlineRead {
+        content,
+        seen_lines,
+        truncated,
+    })
+}
+
+fn split_lines_lossless(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.split_inclusive('\n')
+        .map(|line| line.strip_suffix('\n').unwrap_or(line).to_string())
+        .collect()
 }
 
 fn is_url_or_scheme(target: &str) -> bool {
@@ -1024,7 +1163,10 @@ mod tests {
     use crate::{
         checkpoints::{CheckpointStore, SnapshotContext},
         config::McPaths,
-        tools::args::{TextEdit, WriteArgs},
+        tools::{
+            args::{ReadArgs, TextEdit, WriteArgs},
+            hash_edit::format::compute_file_hash,
+        },
     };
     use std::{path::Path, thread, time::Duration};
 
@@ -1040,6 +1182,93 @@ mod tests {
             }))
             .unwrap();
         runtime
+    }
+
+    #[test]
+    fn read_file_emits_hashline_header_numbered_rows_and_snapshot_seen_lines() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("file.txt");
+        fs::write(&path, "one\ntwo  \nthree\n").unwrap();
+        let path = path.canonicalize().unwrap();
+        let runtime = ToolRuntime::new(dir.path()).expect("runtime");
+
+        let result = runtime
+            .read(
+                ReadArgs {
+                    path: Some("file.txt".to_string()),
+                    paths: None,
+                    offset: None,
+                    limit: None,
+                },
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+
+        let tag = compute_file_hash("one\ntwo  \nthree\n");
+        assert_eq!(
+            result.content,
+            format!("[{}#{}]\n1:one\n2:two  \n3:three", path.display(), tag)
+        );
+        let store = runtime.hashline_snapshots.lock().unwrap();
+        let snapshot = store.find_by_hash(&path, &tag).unwrap();
+        assert_eq!(snapshot.text, "one\ntwo  \nthree\n");
+        assert_eq!(
+            snapshot.seen_lines,
+            std::collections::HashSet::from([1, 2, 3])
+        );
+    }
+
+    #[test]
+    fn read_file_partial_hashline_records_only_displayed_lines_for_full_file_tag() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("file.txt");
+        fs::write(&path, "one\ntwo\nthree\nfour\n").unwrap();
+        let path = path.canonicalize().unwrap();
+        let runtime = ToolRuntime::new(dir.path()).expect("runtime");
+
+        let result = runtime
+            .read(
+                ReadArgs {
+                    path: Some("file.txt:2-3".to_string()),
+                    paths: None,
+                    offset: None,
+                    limit: None,
+                },
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+
+        let tag = compute_file_hash("one\ntwo\nthree\nfour\n");
+        assert_eq!(
+            result.content,
+            format!("[{}#{}]\n2:two\n3:three", path.display(), tag)
+        );
+        let store = runtime.hashline_snapshots.lock().unwrap();
+        let snapshot = store.find_by_hash(&path, &tag).unwrap();
+        assert_eq!(snapshot.text, "one\ntwo\nthree\nfour\n");
+        assert_eq!(snapshot.seen_lines, std::collections::HashSet::from([2, 3]));
+    }
+
+    #[test]
+    fn read_file_raw_selector_bypasses_hashline_and_snapshots() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(dir.path().join("file.txt"), "one\ntwo\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).expect("runtime");
+
+        let result = runtime
+            .read(
+                ReadArgs {
+                    path: Some("file.txt:raw".to_string()),
+                    paths: None,
+                    offset: None,
+                    limit: None,
+                },
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+
+        assert_eq!(result.content, "one\ntwo\n");
+        assert_eq!(runtime.hashline_snapshots.lock().unwrap().len(), 0);
     }
 
     #[test]

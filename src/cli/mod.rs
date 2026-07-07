@@ -497,7 +497,7 @@ mod tests {
                 ProviderEvent::ToolCall(ToolCall {
                     id: "call_1".to_string(),
                     name: "read".to_string(),
-                    arguments: json!({"path":"file.txt"}),
+                    arguments: json!({"path":"file.txt:raw"}),
                 }),
                 ProviderEvent::Done,
             ],
@@ -547,7 +547,7 @@ mod tests {
                 ProviderEvent::ToolCall(ToolCall {
                     id: "call_1".to_string(),
                     name: "read".to_string(),
-                    arguments: json!({"path":"file.txt"}),
+                    arguments: json!({"path":"file.txt:raw"}),
                 }),
                 ProviderEvent::Done,
             ],
@@ -593,7 +593,7 @@ mod tests {
                 ProviderEvent::ToolCall(ToolCall {
                     id: "call_1".to_string(),
                     name: "read".to_string(),
-                    arguments: json!({"path":"file.txt"}),
+                    arguments: json!({"path":"file.txt:raw"}),
                 }),
                 ProviderEvent::Done,
             ],
@@ -648,7 +648,7 @@ mod tests {
                     ProviderEvent::ToolCall(ToolCall {
                         id: format!("call_{index}"),
                         name: "read".to_string(),
-                        arguments: json!({"path":"file.txt"}),
+                        arguments: json!({"path":"file.txt:raw"}),
                     }),
                     ProviderEvent::Done,
                 ]
@@ -721,7 +721,7 @@ mod tests {
                 ProviderEvent::ToolCall(ToolCall {
                     id: "call_1".to_string(),
                     name: "read".to_string(),
-                    arguments: json!({"path":"file.txt"}),
+                    arguments: json!({"path":"file.txt:raw"}),
                 }),
                 ProviderEvent::Done,
             ],

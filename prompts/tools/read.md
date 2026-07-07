@@ -15,4 +15,13 @@
 - `:raw`: bypass read-level headings/formatting; resource safety limits still apply
 - `:raw:N-M`: raw mode plus line range
 
+`read` defaults local file output to hashline mode:
+```text
+[/absolute/path/to/file.rs#A1B2]
+1:first line
+2:second line
+```
+The `#TAG` is whole-file content hash for current session `hash_edit`; line prefixes are 1-indexed anchors. Partial file reads keep same whole-file tag but only shown line numbers are marked as seen. Use the newest tag from the most recent `read` or successful `hash_edit` response for that file; stale-tag failure means re-read the file and retry with fresh anchors. Use `:raw` (for example `file.rs:raw` or `file.rs:raw:20-40`) to bypass hashline formatting and return plain text. Raw reads do not provide hash_edit anchors. Non-file resources never use hashline formatting.
+
 `skill://` reads configured skill `SKILL.md` only. `session://` reads current MC_HOME session JSONL by validated id. `issue://` and `pr://` use bounded `gh` subprocess calls with numeric ids only. URL reads reuse `web_fetch` SSRF guards, redaction, byte caps, and current extraction behavior; `:raw` does not bypass those URL protections.
+

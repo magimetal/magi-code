@@ -9,7 +9,16 @@ fn read_supports_offset_limit_and_rejects_escape() {
     fs::write(temp.path().join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
     let result = runtime.dispatch("read", json!({"paths":["a.txt"],"offset":2,"limit":2}));
     assert!(result.success);
-    assert!(result.content.contains("--- FILE: a.txt ---\ntwo\nthree"));
+    assert!(
+        result.content.contains("--- FILE: a.txt ---\n["),
+        "{}",
+        result.content
+    );
+    assert!(
+        result.content.contains("\n2:two\n3:three"),
+        "{}",
+        result.content
+    );
     assert_eq!(result.metadata["truncated"], true);
 
     let escaped = runtime.dispatch("read", json!({"paths":["../nope"]}));
@@ -22,17 +31,31 @@ fn read_selector_suffix_variants_apply_to_files() {
     fs::write(temp.path().join("lines.txt"), "one\ntwo\nthree\nfour\n").unwrap();
 
     for (target, expected) in [
-        ("lines.txt:2", "two"),
-        ("lines.txt:2-3", "two\nthree"),
-        ("lines.txt:-2", "one\ntwo"),
-        ("lines.txt:3+", "three\nfour"),
-        ("lines.txt:3+1", "three"),
-        ("lines.txt:raw:2-3", "two\nthree"),
+        ("lines.txt:2", "\n2:two"),
+        ("lines.txt:2-3", "\n2:two\n3:three"),
+        ("lines.txt:-2", "\n1:one\n2:two"),
+        ("lines.txt:3+", "\n3:three\n4:four"),
+        ("lines.txt:3+1", "\n3:three"),
     ] {
         let result = runtime.dispatch("read", json!({"path": target, "offset": 1, "limit": 1}));
         assert!(result.success, "{}", result.content);
-        assert_eq!(result.content, expected, "{target}");
+        assert!(
+            result.content.starts_with("["),
+            "{target}: {}",
+            result.content
+        );
+        assert!(
+            result.content.contains(expected),
+            "{target}: {}",
+            result.content
+        );
     }
+    let raw = runtime.dispatch(
+        "read",
+        json!({"path": "lines.txt:raw:2-3", "offset": 1, "limit": 1}),
+    );
+    assert!(raw.success, "{}", raw.content);
+    assert_eq!(raw.content, "two\nthree");
 }
 
 #[test]
@@ -43,7 +66,12 @@ fn read_existing_colon_filename_wins_over_selector() {
     let result = runtime.dispatch("read", json!({"path":"name:2"}));
 
     assert!(result.success, "{}", result.content);
-    assert_eq!(result.content, "whole\nfile");
+    assert!(result.content.starts_with("["), "{}", result.content);
+    assert!(
+        result.content.contains("\n1:whole\n2:file"),
+        "{}",
+        result.content
+    );
 }
 
 #[test]
@@ -54,7 +82,12 @@ fn read_stops_after_requested_slice_and_marks_unknown_total_lines() {
     let result = runtime.dispatch("read", json!({"path":"mixed.txt","offset":1,"limit":2}));
 
     assert!(result.success, "{}", result.content);
-    assert_eq!(result.content, "one\ntwo");
+    assert!(result.content.starts_with("["), "{}", result.content);
+    assert!(
+        result.content.contains("\n1:one\n2:two"),
+        "{}",
+        result.content
+    );
     assert!(!result.content.contains("three"));
     assert_eq!(result.metadata["truncated"], true);
     assert!(result.metadata["total_lines"].is_null());
@@ -84,8 +117,18 @@ fn read_supports_multiple_paths_in_order_and_shared_range() {
     );
 
     assert!(result.success, "{}", result.content);
-    assert!(result.content.contains("--- FILE: a.txt ---\na2"));
-    assert!(result.content.contains("--- FILE: b.txt ---\nb2"));
+    assert!(
+        result.content.contains("--- FILE: a.txt ---\n["),
+        "{}",
+        result.content
+    );
+    assert!(result.content.contains("\n2:a2"), "{}", result.content);
+    assert!(
+        result.content.contains("--- FILE: b.txt ---\n["),
+        "{}",
+        result.content
+    );
+    assert!(result.content.contains("\n2:b2"), "{}", result.content);
     assert!(result.content.find("a.txt").unwrap() < result.content.find("b.txt").unwrap());
     assert_eq!(result.metadata["files"], 2);
     assert_eq!(result.metadata["succeeded"], 2);
@@ -102,7 +145,12 @@ fn read_multi_file_preserves_successes_and_reports_file_errors() {
     let result = runtime.dispatch("read", json!({"paths":["ok.txt", "missing.txt"]}));
 
     assert!(!result.success);
-    assert!(result.content.contains("--- FILE: ok.txt ---\nok"));
+    assert!(
+        result.content.contains("--- FILE: ok.txt ---\n["),
+        "{}",
+        result.content
+    );
+    assert!(result.content.contains("\n1:ok"), "{}", result.content);
     assert!(result.content.contains("--- FILE: missing.txt ---\nERROR:"));
     assert_eq!(result.metadata["succeeded"], 1);
     assert_eq!(result.metadata["failed"], 1);
@@ -145,7 +193,12 @@ fn read_multi_file_reports_oversized_file_without_hiding_other_files() {
     let result = runtime.dispatch("read", json!({"paths":["ok.txt", "big.txt"]}));
 
     assert!(!result.success);
-    assert!(result.content.contains("--- FILE: ok.txt ---\nok"));
+    assert!(
+        result.content.contains("--- FILE: ok.txt ---\n["),
+        "{}",
+        result.content
+    );
+    assert!(result.content.contains("\n1:ok"), "{}", result.content);
     assert!(result.content.contains("--- FILE: big.txt ---\nERROR:"));
     assert!(result.content.contains("read limit"));
 }
@@ -155,17 +208,19 @@ fn read_multi_file_aggregate_output_includes_headers_in_byte_cap() {
     let (temp, runtime) = runtime();
     fs::write(
         temp.path().join("big.txt"),
-        "x".repeat(FILE_READ_MAX_BYTES as usize),
+        "x\n".repeat(FILE_READ_MAX_BYTES as usize / 2),
     )
     .unwrap();
     fs::write(temp.path().join("small.txt"), "small").unwrap();
 
     let result = runtime.dispatch("read", json!({"paths":["big.txt", "small.txt"]}));
 
-    assert!(!result.success);
+    assert!(result.success, "{}", result.content);
     assert!(result.content.len() <= FILE_READ_MAX_BYTES as usize);
-    assert!(result.content.contains("aggregate read output limit"));
-    assert_eq!(result.metadata["aggregate_truncated"], true);
+    assert!(result.content.contains("--- FILE: big.txt ---\n["));
+    assert!(result.content.contains("--- FILE: small.txt ---\n["));
+    assert_eq!(result.metadata["truncated"], true);
+    assert_eq!(result.metadata["aggregate_truncated"], false);
 }
 
 #[test]

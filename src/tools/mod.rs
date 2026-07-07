@@ -19,6 +19,7 @@ mod fs;
 mod fs_cache;
 pub(crate) mod github_resource;
 mod grep;
+mod hash_edit;
 mod list_files;
 pub(crate) mod process;
 mod read_selector;

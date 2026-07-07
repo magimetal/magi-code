@@ -25,6 +25,7 @@ pub enum ToolCapability {
     ViewImage,
     Bash,
     Edit,
+    HashEdit,
     Write,
     Grep,
     Find,
@@ -39,12 +40,13 @@ pub enum ToolCapability {
     AstGrep,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 16] = [
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 17] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
     ToolCapability::Browser,
     ToolCapability::Edit,
+    ToolCapability::HashEdit,
     ToolCapability::Write,
     ToolCapability::Grep,
     ToolCapability::Find,
@@ -58,12 +60,13 @@ pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 16] = [
     ToolCapability::AstGrep,
 ];
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 15] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 16] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
     ToolCapability::Browser,
     ToolCapability::Edit,
+    ToolCapability::HashEdit,
     ToolCapability::Write,
     ToolCapability::Grep,
     ToolCapability::Find,
@@ -84,6 +87,7 @@ impl ToolCapability {
             Self::Bash => tool_name::BASH,
             Self::Browser => tool_name::BROWSER,
             Self::Edit => tool_name::EDIT,
+            Self::HashEdit => tool_name::HASH_EDIT,
             Self::Write => tool_name::WRITE,
             Self::Grep => tool_name::GREP,
             Self::Find => tool_name::FIND,
@@ -196,6 +200,17 @@ impl ToolCapability {
                     }
                 },
                 "required": [arg_key::PATH, arg_key::EDITS],
+                "additionalProperties": false,
+                "x-targetMaxBytes": FILE_EDIT_TARGET_MAX_BYTES,
+                "x-editTextMaxBytes": FILE_EDIT_TEXT_MAX_BYTES,
+                "x-writeMaxBytes": FILE_WRITE_MAX_BYTES
+            }),
+            Self::HashEdit => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::INPUT): {"type": "string", "minLength": 1}
+                },
+                "required": [arg_key::INPUT],
                 "additionalProperties": false,
                 "x-targetMaxBytes": FILE_EDIT_TARGET_MAX_BYTES,
                 "x-editTextMaxBytes": FILE_EDIT_TEXT_MAX_BYTES,
@@ -426,6 +441,7 @@ mod tests {
             ToolCapability::Bash => include_str!("../../prompts/tools/bash.md").trim(),
             ToolCapability::Browser => include_str!("../../prompts/tools/browser.md").trim(),
             ToolCapability::Edit => include_str!("../../prompts/tools/edit.md").trim(),
+            ToolCapability::HashEdit => include_str!("../../prompts/tools/hash_edit.md").trim(),
             ToolCapability::Write => include_str!("../../prompts/tools/write.md").trim(),
             ToolCapability::Grep => include_str!("../../prompts/tools/grep.md").trim(),
             ToolCapability::Find => include_str!("../../prompts/tools/find.md").trim(),
@@ -532,6 +548,25 @@ mod tests {
         );
         assert!(parameters["properties"].get("connectUrl").is_some());
         assert!(parameters["properties"].get("ignoreHttpsErrors").is_some());
+    }
+
+    #[test]
+    fn hash_edit_dispatch_name_and_schema_are_registered() {
+        assert_eq!(
+            ToolCapability::from_dispatch_name("hash_edit"),
+            Some(ToolCapability::HashEdit)
+        );
+        let definitions = mvp_tool_definitions_json();
+        let hash_edit = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == "hash_edit")
+            .expect("hash_edit definition");
+        let parameters = &hash_edit["parameters"];
+        assert_eq!(parameters["required"], json!(["input"]));
+        assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(parameters["properties"]["input"]["type"], "string");
     }
 
     #[test]

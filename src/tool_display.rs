@@ -97,7 +97,10 @@ fn format_tool_activity_block(
         }
     }
     if result.success
-        && is_tool(&call.name, ToolCapability::Edit)
+        && matches!(
+            ToolCapability::from_dispatch_name(&call.name),
+            Some(ToolCapability::Edit | ToolCapability::HashEdit)
+        )
         && let Some(diff) = result.display.edit_diff.as_deref()
     {
         block.push_str("\nDiff preview\n");
@@ -283,9 +286,13 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 meta::CLEANUP_WARNING,
             );
         }
-        Some(ToolCapability::Edit) => {
+        Some(ToolCapability::Edit | ToolCapability::HashEdit) => {
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
-            if let Some(count) = call
+            if is_tool(&call.name, ToolCapability::HashEdit) {
+                if let Some(input) = call.arguments.get(arg_key::INPUT).and_then(Value::as_str) {
+                    lines.push(format!("{}: {}", label::CONTENT_BYTES, input.len()));
+                }
+            } else if let Some(count) = call
                 .arguments
                 .get(arg_key::EDITS)
                 .and_then(Value::as_array)
@@ -682,7 +689,7 @@ fn tool_label(call: &ToolCall) -> String {
         Some(ToolCapability::Browser) => string_arg(&call.arguments, arg_key::COMMAND)
             .map(|command| format!("browser {command}"))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::Edit | ToolCapability::Write) => {
+        Some(ToolCapability::Edit | ToolCapability::HashEdit | ToolCapability::Write) => {
             string_arg(&call.arguments, arg_key::PATH)
                 .map(|path| format!("{} {path}", call.name))
                 .unwrap_or_else(|| call.name.clone())
@@ -751,6 +758,7 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
         Some(
             ToolCapability::Write
             | ToolCapability::Edit
+            | ToolCapability::HashEdit
             | ToolCapability::ViewImage
             | ToolCapability::Find
             | ToolCapability::RepoMap
@@ -783,8 +791,12 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
                 metadata.push((summary_label::BYTES.to_string(), content.len().to_string()));
             }
         }
-        Some(ToolCapability::Edit) => {
-            if let Some(count) = call
+        Some(ToolCapability::Edit | ToolCapability::HashEdit) => {
+            if is_tool(&call.name, ToolCapability::HashEdit) {
+                if let Some(input) = call.arguments.get(arg_key::INPUT).and_then(Value::as_str) {
+                    metadata.push((summary_label::BYTES.to_string(), input.len().to_string()));
+                }
+            } else if let Some(count) = call
                 .arguments
                 .get(arg_key::EDITS)
                 .and_then(Value::as_array)
@@ -870,8 +882,15 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 line_count(&result.content).to_string(),
             ));
         }
-        Some(ToolCapability::Edit) => {
-            if let Some(count) = call
+        Some(ToolCapability::Edit | ToolCapability::HashEdit) => {
+            if is_tool(&call.name, ToolCapability::HashEdit) {
+                push_summary_meta(
+                    &mut metadata,
+                    summary_label::BYTES,
+                    &result.metadata,
+                    "input_bytes",
+                );
+            } else if let Some(count) = call
                 .arguments
                 .get(arg_key::EDITS)
                 .and_then(Value::as_array)
@@ -1290,6 +1309,38 @@ mod tests {
                 edit_diff: Some(diff.to_string()),
             },
         }
+    }
+
+    #[test]
+    fn hash_edit_display_label_pending_summary_and_diff_match_edit_shape() {
+        let hash_call = call("hash_edit", json!({"input":"[a.txt#ABCD]\nSWAP 1:\n1:new"}));
+        assert!(should_show_pending_tool(&hash_call));
+        assert_eq!(tool_display_label(&hash_call), "hash_edit");
+        assert_eq!(pending_tool_status(&hash_call), ToolStatus::Running);
+        assert_eq!(
+            pending_tool_summary_metadata(&hash_call),
+            vec![("bytes".to_string(), "26".to_string())]
+        );
+
+        let diff = "diff --git a/a.txt b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new";
+        let result = result_with_diff(
+            "hash_edit",
+            true,
+            "applied hash edit",
+            json!({"path":"a.txt","input_bytes":26}),
+            diff,
+        );
+        let summary = tool_summary_metadata(&hash_call, &result);
+        assert_eq!(summary, vec![("bytes".to_string(), "26".to_string())]);
+        let block = format_tool_activity_detail_block(&hash_call, &result);
+        assert!(
+            block.contains("Output preview\napplied hash edit"),
+            "{block}"
+        );
+        assert!(
+            block.contains("Diff preview\ndiff --git a/a.txt b/a.txt"),
+            "{block}"
+        );
     }
 
     #[test]

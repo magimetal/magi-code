@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Configure local runtime state, settings precedence, non-secret options, selected-model defaults, compaction model overrides, context limits, autocomplete, session titles, skill discovery roots, and auth-record boundaries.
+Configure local runtime state, settings precedence, non-secret options, selected-model defaults, compaction model overrides, context limits, autocomplete, session titles, skill discovery roots, token-triggered streaming reminder rules, and auth-record boundaries.
 
 ## Details
 
@@ -18,7 +18,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.magi-code/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, model availability, MCP stdio/HTTP server, session-title, custom-provider, instruction discovery, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
+| `~/.magi-code/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, model availability, MCP stdio/HTTP server, session-title, TTSR, custom-provider, instruction discovery, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
 | `.magi-code/settings.json` | Cwd-local project settings. Same schema as global `settings.json`; overrides global settings for current cwd only. Hand-edit or commit per project. |
 | `~/.magi-code/state/settings.schema.json` | Generated JSON Schema for `settings.json`, produced from Rust settings structs during startup. Non-secret and safe to regenerate. |
 | `~/.magi-code/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
@@ -62,7 +62,7 @@ Global `~/.magi-code/settings.json`:
   "mcp_servers": { "global_docs": { "type": "stdio", "command": "docs-mcp" } },
   "custom_providers": { "local-ai": { "label": "Local AI", "base_url": "http://localhost:11434/v1" } },
   "skills": { "disabled": ["slow-skill"] },
-  "subagents": { "disabled": ["reviewer"] }
+  "subagents": { "disabled": ["reviewer"], "schema_validation_max_retries": 2 }
 }
 ```
 
@@ -75,7 +75,7 @@ Local `<cwd>/.magi-code/settings.json`:
   "mcp_servers": { "repo_docs": { "type": "stdio", "command": "repo-mcp" } },
   "custom_providers": { "local-ai": { "label": "Repo Local AI", "base_url": "http://127.0.0.1:11434/v1" } },
   "skills": { "disabled": [] },
-  "subagents": { "disabled": [] }
+  "subagents": { "disabled": [], "schema_validation_max_retries": 2 }
 }
 ```
 
@@ -125,6 +125,12 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
         "reserve_tokens": 32768
       }
     }
+  },
+  "ttsr": {
+    "enabled": true,
+    "rules": [
+      { "pattern": "(?i)force push", "reminder": "Do not force-push unless explicitly requested in the current turn." }
+    ]
   },
   "tools": {
     "read": { "absolute_paths": true },
@@ -255,9 +261,11 @@ Notes:
 - TachyonFX Mission Control effects and the supported `tui.effects` setting were removed by issue #128 / ADR-0040. `settings.json` currently has no documented Mission Control effects setting; any leftover nested `tui.effects` value from older files is historical and has no active user-facing behavior.
 - `context.model_overrides` is optional and non-secret. Keys must exactly match the active `provider/model` string, for example `openai-codex/gpt-5.5` or `zai/glm-5.2`; magi-code does not trim, normalize, infer, or validate model existence from these keys. Matching overrides apply after global context settings and cached catalog context-window metadata, so explicit local settings win when upstream metadata is missing, stale, or wrong. Overrides can set `max_tokens`, `reserve_tokens`, and `keep_recent_tokens`; oversizing `max_tokens` only changes local budgeting and can still be rejected by the provider.
 - `context.keep_recent_tokens` is legacy compatibility config. Active provider requests replay full structured session history and fail over budget instead of recent-slicing history.
+- `ttsr.rules` is optional and non-secret. It accepts up to 128 `{ "pattern", "reminder" }` objects. `pattern` must be non-empty valid regex; `reminder` must be non-empty. Rules inspect assistant text deltas and completed tool-call arguments during streaming; a match aborts the stream, records hidden local `ttsr_injection`, injects the reminder, and retries the turn. Built-in defaults cover destructive commands, secret exfiltration, credential routing, cwd widening, and force push. TTSR is mid-stream control, separate from hook phase-boundary execution.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
 - `tools.view_image.vision_model` selects the explicit provider/model used by the `view_image` vision tool; it does not fall back to the active chat model. `tools.view_image.max_image_bytes` bounds image payload size. See [Tools and safety model](tools-and-safety.md).
 - `tools.parallel_subagents.max_depth` defaults to `2`, allowing one nested subagent batch from a child and hiding the `parallel_subagents` provider schema at the limit. Accepted settings are bounded to `1` through `4`; set `1` to restore top-level-only subagents. Mission Control subagent task activity includes depth metadata for nested visibility.
+- `subagents.schema_validation_max_retries` defaults to `2` and is bounded `0` through `5`. It controls retries after a child profile `output_schema` validation failure; validation details are returned to the child for repair, and valid output returns structured data to the parent.
 - `tools.output_compression.enabled` defaults to `false`. Set it to `true` to send curated provider-visible summaries for recognized `bash` outputs (`git status`, `git diff`, `cargo check`, `cargo test`) while preserving raw local/session tool results. See [Tool output compression](tool-output-compression.md).
 - `tools.bash.shell_expansion` defaults to `true`, so the `bash` / `shell` tool permits normal shell expansion such as `$VAR`, `~`, command substitution, and brace expansion. Set it to `false` to restore the stricter cwd preflight that rejects `$`, `~`, backticks, `{`, and `}` before execution.
 - `bash` / `shell` still runs through the host shell with configurable preflight and is not an OS sandbox; `tools.bash.absolute_paths` and `tools.bash.shell_expansion` only control pre-execution checks, not OS-level isolation.
@@ -296,8 +304,10 @@ Notes:
 | Disabled skill names | `skills.disabled` | None | Optional non-secret skill-name list maintained by `/skills`; skill files are not edited or deleted. |
 | Disabled model ids | `models.disabled` | None | Optional non-secret `provider/model` list maintained by `/models`; `/setmodel` marks and blocks these rows; CLI `--model` bypasses. |
 | Per-model context budget overrides | `context.model_overrides.<provider/model>.max_tokens`, `reserve_tokens`, `keep_recent_tokens` | None | Optional non-secret local budget overrides. Exact `provider/model` key matches only; applied after cached catalog metadata; does not change provider-side model capability. |
+| Token-triggered streaming reminders | `ttsr.enabled`, `ttsr.rules[]` | None | Optional non-secret mid-stream safety reminders. Up to 128 regex/reminder objects; matching assistant deltas or completed tool-call arguments aborts current stream, records hidden local `ttsr_injection`, injects reminder, and retries. |
 | Bash shell expansion policy | `tools.bash.shell_expansion` | None | Optional non-secret tool setting. Defaults `true`; set `false` to reject `$`, `~`, backticks, `{`, and `}` in `bash` / `shell` commands before execution. |
 | Parallel subagent max depth | `tools.parallel_subagents.max_depth` | None | Optional non-secret tool limit. Defaults `2`, bounded `1`–`4`; set `1` for top-level-only subagents. |
+| Parallel subagent schema retries | `subagents.schema_validation_max_retries` | None | Optional non-secret retry limit for `output_schema` validation failures. Defaults `2`, bounded `0`–`5`; invalid child output receives validation details and retries until limit. |
 | Tool output compression | `tools.output_compression.enabled` | None | Optional non-secret provider-visible compression flag. Defaults off; when true, recognized `bash` commands send curated summaries to provider while raw local/session tool results stay preserved. |
 | Hook TUI visibility | `hooks.show_in_tui` | None | Optional non-secret display flag. Defaults off; only shows already-enabled hook lifecycle activity in Mission Control. Does not control provider context injection visibility. |
 | Provider context injection UI visibility | `hooks.injected_content.show_in_transcript`, `hooks.injected_content.show_in_activity_tree`, `hooks.injected_content.style` | None | Optional non-secret Mission Control display settings. Surface gates default off; style defaults `content`, or `metadata` to hide injected content text. Does not enable provider context injection itself. |

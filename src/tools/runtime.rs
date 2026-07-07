@@ -2,7 +2,7 @@ use crate::{
     output::ToolDispatchContext,
     sessions::SessionManager,
     skills::SkillDiscovery,
-    tools::{ToolResult, browser, find, fs_cache, workspace},
+    tools::{ToolResult, browser, find, fs_cache, hash_edit::HashlineSnapshotStore, workspace},
 };
 use serde_json::Value;
 use std::{
@@ -40,6 +40,7 @@ pub struct ToolRuntime {
     pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     pub(super) path_search: Arc<find::FindSearchService>,
     pub(super) fs_cache: Arc<fs_cache::FsCache>,
+    pub(super) hashline_snapshots: Arc<Mutex<HashlineSnapshotStore>>,
     pub(super) workspace_walker: Arc<workspace::WorkspaceWalker>,
     pub(super) skills: Arc<BTreeMap<String, crate::skills::Skill>>,
     pub(super) subagents:
@@ -91,6 +92,10 @@ impl std::fmt::Debug for ToolRuntime {
             .field("subagent_depth", &self.subagent_depth)
             .field("path_index_count", &self.path_search.index_count())
             .field("fs_cache_entries", &self.fs_cache.len().ok())
+            .field(
+                "hashline_snapshot_count",
+                &self.hashline_snapshots.lock().map(|store| store.len()).ok(),
+            )
             .field("skills_count", &self.skills.len())
             .field("has_subagents", &self.subagents.is_some())
             .field("has_mcp", &self.mcp.is_some())
@@ -147,6 +152,7 @@ impl ToolRuntime {
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
             path_search: Arc::new(find::FindSearchService),
             fs_cache: Arc::new(fs_cache::FsCache::default()),
+            hashline_snapshots: Arc::new(Mutex::new(HashlineSnapshotStore::default())),
             workspace_walker: Arc::new(workspace::WorkspaceWalker),
             skills: Arc::new(BTreeMap::new()),
             subagents: None,
@@ -286,6 +292,7 @@ impl ToolRuntime {
             mutation_locks: Arc::clone(&self.mutation_locks),
             path_search: Arc::clone(&self.path_search),
             fs_cache: Arc::clone(&self.fs_cache),
+            hashline_snapshots: Arc::clone(&self.hashline_snapshots),
             workspace_walker: Arc::clone(&self.workspace_walker),
             skills: Arc::clone(&self.skills),
             subagents: None,
@@ -443,6 +450,10 @@ mod disabled_tool_tests {
             .unwrap();
 
         assert!(Arc::ptr_eq(&runtime.fs_cache, &cloned.fs_cache));
+        assert!(Arc::ptr_eq(
+            &runtime.hashline_snapshots,
+            &cloned.hashline_snapshots
+        ));
         assert!(Arc::ptr_eq(
             &runtime.workspace_walker,
             &cloned.workspace_walker

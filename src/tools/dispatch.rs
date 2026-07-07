@@ -1,8 +1,9 @@
 use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, ListFilesArgs, ReadArgs,
-        RepoMapArgs, SkillArgs, SubagentsArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
+        AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, HashEditArgs, ListFilesArgs,
+        ReadArgs, RepoMapArgs, SkillArgs, SubagentsArgs, ViewImageArgs, WebFetchArgs,
+        WebSearchArgs,
     },
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext, output::redact_sensitive_text};
@@ -18,6 +19,7 @@ pub(crate) enum TouchedPathKind {
     Read,
     ViewImage,
     Edit,
+    HashEdit,
     Write,
     Grep,
     Find,
@@ -130,6 +132,9 @@ impl ToolRuntime {
                 &context.cancellation,
             ),
             ToolCapability::Edit => self.edit(serde_json::from_value(arguments)?),
+            ToolCapability::HashEdit => {
+                Ok(self.hash_edit(serde_json::from_value::<HashEditArgs>(arguments)?.validate()?))
+            }
             ToolCapability::Write => self.write_file(serde_json::from_value(arguments)?),
             ToolCapability::Grep => self.grep(
                 serde_json::from_value::<GrepArgs>(arguments)?.validate()?,
@@ -196,11 +201,18 @@ impl ToolRuntime {
                 })
                 .into_iter()
                 .collect(),
-            ToolCapability::Edit if result.success => result
+            ToolCapability::Edit | ToolCapability::HashEdit if result.success => result
                 .metadata
                 .get("path")
                 .and_then(Value::as_str)
-                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Edit, true))
+                .and_then(|path| {
+                    let kind = if tool == ToolCapability::HashEdit {
+                        TouchedPathKind::HashEdit
+                    } else {
+                        TouchedPathKind::Edit
+                    };
+                    self.touched_existing_path(path, kind, true)
+                })
                 .into_iter()
                 .collect(),
             ToolCapability::Write if result.success => result
@@ -402,6 +414,49 @@ mod tests {
         collections::HashSet,
         sync::{Arc, Mutex},
     };
+
+    #[test]
+    fn hash_edit_dispatch_reaches_implementation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let file = temp.path().join("a.txt");
+        std::fs::write(&file, "old\n").unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let tag = runtime.hashline_snapshots.lock().unwrap().record(
+            file.canonicalize().unwrap(),
+            "old\n",
+            [1],
+        );
+
+        let result = runtime.dispatch(
+            "hash_edit",
+            json!({"input": format!("[a.txt#{tag}]\nSWAP 1.=1:\n+new")}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.tool_name, "hash_edit");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "new\n");
+    }
+
+    #[test]
+    fn successful_hash_edit_result_tracks_hash_edit_touched_path_kind() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let file = temp.path().join("a.txt");
+        std::fs::write(&file, "old\n").unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let result = ToolResult {
+            tool_name: "hash_edit".to_string(),
+            success: true,
+            content: "applied".to_string(),
+            metadata: json!({"path":"a.txt"}),
+            display: ToolResultDisplay::default(),
+        };
+
+        let touched = runtime.touched_paths_for_dispatch("hash_edit", None, &result);
+
+        assert_eq!(touched.len(), 1);
+        assert_eq!(touched[0].canonical, file.canonicalize().unwrap());
+        assert_eq!(touched[0].kind, TouchedPathKind::HashEdit);
+    }
 
     #[test]
     fn touched_path_outcome_tracks_successful_read_paths_from_partial_multi_read() {
