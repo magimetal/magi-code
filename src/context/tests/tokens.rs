@@ -1,3 +1,4 @@
+use super::super::tokens::{TokenEncodingFamily, token_encoding_family_for_model};
 use super::*;
 
 #[test]
@@ -11,6 +12,50 @@ fn token_estimator_uses_usage_or_chars_fallback() {
         }),
         42
     );
+}
+
+#[test]
+fn embedded_tokenizers_count_known_strings_with_ordinary_encoding() {
+    let cases = [
+        ("gpt-4o", "hello world", 2),
+        ("gpt-4", "hello world", 2),
+        ("gpt-4o", "お誕生日おめでとう", 8),
+        ("gpt-4", "お誕生日おめでとう", 9),
+        ("gpt-4o", "<|endoftext|>", 7),
+        ("gpt-4", "<|endoftext|>", 7),
+    ];
+
+    for (model, text, expected_tokens) in cases {
+        let projected = project_text_tokens(crate::providers::OPENAI_CODEX_PROVIDER, model, text);
+        assert_eq!(projected.source, ContextUsageSource::TokenizerProjection);
+        assert_eq!(projected.tokens, expected_tokens, "{model} {text:?}");
+    }
+}
+
+#[test]
+fn embedded_tokenizers_count_empty_string_as_zero_tokens() {
+    for model in ["gpt-4o", "gpt-4"] {
+        let projected = project_text_tokens(crate::providers::OPENAI_CODEX_PROVIDER, model, "");
+        assert_eq!(projected.source, ContextUsageSource::TokenizerProjection);
+        assert_eq!(projected.tokens, 0, "{model}");
+    }
+}
+
+#[test]
+fn token_family_mapping_uses_o200k_precedence_before_cl100k() {
+    assert_eq!(
+        token_encoding_family_for_model("gpt-4o"),
+        Some(TokenEncodingFamily::O200KBase)
+    );
+    assert_eq!(
+        token_encoding_family_for_model("gpt-4"),
+        Some(TokenEncodingFamily::Cl100KBase)
+    );
+    assert_eq!(
+        token_encoding_family_for_model("GPT-5.5"),
+        Some(TokenEncodingFamily::O200KBase)
+    );
+    assert_eq!(token_encoding_family_for_model("unknown-model"), None);
 }
 
 #[test]
