@@ -1716,12 +1716,13 @@ mod tests {
                 "grep",
                 true,
                 "src/main.rs:1:fn main",
-                json!({"engine":"rg","exit_code":0}),
+                json!({"engine":"native"}),
             ),
         );
         assert!(grep.contains("PATTERN: fn main"));
         assert!(grep.contains("CONTEXT: 2"));
-        assert!(grep.contains("ENGINE: rg"));
+        assert!(grep.contains("ENGINE: native"));
+        assert!(!grep.contains("EXIT_CODE"));
         let find = format_tool_block(
             &call(
                 "find",
