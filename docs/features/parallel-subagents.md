@@ -35,11 +35,25 @@ name: frontend-dev
 description: Use for focused browser-facing UI implementation, DOM behavior, and accessibility.
 model: openai-codex/gpt-5.5
 reasoning: high
+output_schema:
+  type: object
+  required: [summary]
+  properties:
+    summary:
+      type: string
 ---
 You are a frontend development specialist. Prioritize user-visible behavior, accessibility, small components, and browser validation when UI behavior changes.
 ```
 
-Optional `model` uses provider-qualified `provider/model-name` syntax, including configured custom provider ids such as `local-ai/gpt-test`. Optional `reasoning` accepts `default`, `low`, `medium`, or `high`; unsupported models fall back to default reasoning behavior. Profile overrides change only the selected child agent run. Tools, auth source, permissions, skills, cwd, concurrency, and nesting limits stay inherited from the parent runtime. Set `tools.parallel_subagents.max_depth` in `~/.magi-code/settings.json` to control nesting depth; default is `2`, and `1` restores top-level-only subagents.
+Optional `model` uses provider-qualified `provider/model-name` syntax, including configured custom provider ids such as `local-ai/gpt-test`. Optional `reasoning` accepts `default`, `low`, `medium`, or `high`; unsupported models fall back to default reasoning behavior. Optional `output_schema` declares a JSON Schema contract for the child response. Profile overrides change only the selected child agent run. Tools, auth source, permissions, skills, cwd, concurrency, and nesting limits stay inherited from the parent runtime. Set `tools.parallel_subagents.max_depth` in `~/.magi-code/settings.json` to control nesting depth; default is `2`, and `1` restores top-level-only subagents.
+
+Schema-validated output:
+
+- Profiles can declare `output_schema` in frontmatter. The schema is validated when the child completes.
+- Valid output returns a structured object to the parent instead of untyped text.
+- Invalid output returns a structured validation error with details to the same child, then retries.
+- Retry count is controlled by `subagents.schema_validation_max_retries`; default `2`, valid range `0` to `5`.
+- Custodian delegation phases have built-in schemas for Plan, Research, Implement, Review, and Document outputs.
 
 ---
 

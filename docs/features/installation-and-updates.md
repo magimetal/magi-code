@@ -13,7 +13,7 @@ Install, run, update, and alias the `magi-code` binary from a source checkout, C
 - Credentials for at least one provider:
   - ChatGPT/Codex OAuth for `openai-codex`;
   - or a configured OpenAI-compatible custom provider.
-- Optional: `rg`/ripgrep on `PATH` for fastest `ffgrep` searches. The runtime falls back to a Rust regex walker when `rg` is unavailable.
+- Content search is in-process; external `rg`/ripgrep is not required for `ffgrep`.
 
 Check your local tools:
 
