@@ -1,14 +1,11 @@
-use super::{
-    BASH_MODE_RESPONSE_TITLE, CHILD_PREVIEW_LINES, PREVIEW_LINE_MAX_DISPLAY_WIDTH,
-    TOOL_PREVIEW_LINES,
-};
+use super::{BASH_MODE_RESPONSE_TITLE, PREVIEW_LINE_MAX_DISPLAY_WIDTH, TOOL_PREVIEW_LINES};
 use crate::{
     hash::stable_hash,
     output::{ActivityId, ActivityStatus, redact_sensitive_text},
     rendering::{DisplayLine, RenderInputKind, render},
     tui::{
         INLINE_SEPARATOR_CHAR, normalize_inline_separators, rsplit_once_inline_separator,
-        state::{MissionControlState, compact_activity_metadata},
+        state::MissionControlState,
         transcript::{self},
     },
 };
@@ -78,6 +75,7 @@ pub(crate) struct TranscriptCard {
     pub(crate) body: String,
     pub(crate) assistant_lines: Vec<DisplayLine>,
     pub(crate) children: Vec<TranscriptCardChild>,
+    pub(crate) squad: Option<SquadSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +84,17 @@ pub(crate) struct TranscriptCardChild {
     pub(crate) status: TranscriptCardStatus,
     pub(crate) metadata: Vec<String>,
     pub(crate) body: String,
+    pub(crate) task_id: String,
+    pub(crate) intent: String,
+    pub(crate) identity: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SquadSummary {
+    pub(crate) total: usize,
+    pub(crate) done: usize,
+    pub(crate) failed: usize,
+    pub(crate) running: usize,
 }
 
 pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> {
@@ -102,6 +111,7 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
             body: "Transcript will appear here. Type a prompt below.".to_string(),
             assistant_lines: Vec::new(),
             children: Vec::new(),
+            squad: None,
         }];
     }
 
@@ -217,6 +227,7 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
     if let Some(body) = entry.strip_prefix("canceled: ") {
         return TranscriptCard {
             status: TranscriptCardStatus::Canceled,
+            squad: None,
             ..basic_card(id, TranscriptCardRole::Diagnostic, "Canceled", body)
         };
     }
@@ -256,6 +267,7 @@ fn basic_card(
         body,
         assistant_lines: Vec::new(),
         children: Vec::new(),
+        squad: None,
     }
 }
 
@@ -291,6 +303,7 @@ fn assistant_card(
         body,
         assistant_lines,
         children: Vec::new(),
+        squad: None,
     }
 }
 
@@ -324,31 +337,45 @@ fn tool_card(
         )
     };
     let mut status = status_from_tool_body(body);
-    let mut metadata = Vec::new();
+    let metadata = Vec::new();
     let mut preview = String::new();
+    let children = if role == TranscriptCardRole::SubagentBatch {
+        let normalized =
+            normalize_inline_separators(&transcript::sanitize_preview(body.trim_end_matches('\n')));
+        subagent_children(
+            state,
+            link.as_ref().map(|link| &link.activity_id),
+            &normalized,
+        )
+    } else {
+        Vec::new()
+    };
     if let Some((_, node)) = activity {
         status = transcript_status_from_activity(node.status);
-        if role == TranscriptCardRole::SubagentBatch {
-            let compact = compact_activity_metadata(&node.metadata.fields, 4);
-            if !compact.is_empty() {
-                metadata.push(compact);
-            }
-        }
+        // Squad panel: aggregate progress lives in `squad`, per-agent intent in
+        // `children`. The raw tool-output metadata/preview is dropped for
+        // SubagentBatch; Tool cards keep their preview but never carry a
+        // metadata line (unchanged behavior).
         preview = if bash_mode_response {
             full_activity_preview(&node.preview)
-        } else {
+        } else if role != TranscriptCardRole::SubagentBatch {
             bounded_lines(&node.preview, TOOL_PREVIEW_LINES)
+        } else {
+            String::new()
         };
     }
     let body =
         normalize_inline_separators(&transcript::sanitize_preview(body.trim_end_matches('\n')));
-    if preview.is_empty() {
+    if preview.is_empty() && role != TranscriptCardRole::SubagentBatch {
         preview = body.clone();
     }
-    let children = if role == TranscriptCardRole::SubagentBatch {
-        subagent_children(state, link.as_ref().map(|link| &link.activity_id), &body)
+    let squad = if role == TranscriptCardRole::SubagentBatch {
+        Some(squad_summary_from_children(
+            &children,
+            activity.map(|(_, node)| node),
+        ))
     } else {
-        Vec::new()
+        None
     };
     TranscriptCard {
         id,
@@ -359,6 +386,7 @@ fn tool_card(
         body: preview,
         assistant_lines: Vec::new(),
         children,
+        squad,
     }
 }
 
@@ -436,14 +464,31 @@ fn subagent_children(
                 .iter()
                 .filter_map(|child_id| {
                     let node = state.nodes.get(child_id)?;
+                    let label = normalize_inline_separators(&node.metadata.label);
+                    let (task_id, intent) = parse_subagent_intent(&label);
+                    let identity = identity_from_fields(&node.metadata.fields);
+                    let status = transcript_status_from_activity(node.status);
+                    // Failed children surface a one-line reason inline.
+                    let body = if status == TranscriptCardStatus::Failed {
+                        first_non_empty_line(&node.preview)
+                            .or_else(|| {
+                                node.metadata
+                                    .detail
+                                    .as_deref()
+                                    .and_then(first_non_empty_line)
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
                     Some(TranscriptCardChild {
-                        label: normalize_inline_separators(&node.metadata.label),
-                        status: transcript_status_from_activity(node.status),
-                        metadata: vec![compact_activity_metadata(&node.metadata.fields, 3)]
-                            .into_iter()
-                            .filter(|value| !value.is_empty())
-                            .collect(),
-                        body: bounded_lines(&node.preview, CHILD_PREVIEW_LINES),
+                        label,
+                        status,
+                        metadata: Vec::new(),
+                        body,
+                        task_id,
+                        intent,
+                        identity,
                     })
                 })
                 .collect::<Vec<_>>()
@@ -462,14 +507,107 @@ fn subagent_children(
             let (label, status) = rsplit_once_inline_separator(rest)
                 .map(|(label, status)| (label, status_from_text(status)))
                 .unwrap_or((rest, TranscriptCardStatus::None));
+            let sanitized = transcript::sanitize_preview(label);
+            let (task_id, intent) = parse_subagent_intent(&sanitized);
             Some(TranscriptCardChild {
-                label: transcript::sanitize_preview(label),
+                label: sanitized,
                 status,
                 metadata: Vec::new(),
                 body: String::new(),
+                task_id,
+                intent,
+                identity: None,
             })
         })
         .collect()
+}
+
+/// Splits a subagent activity label into `(task_id, intent)`, dropping
+/// `depth N` plumbing. Handles two shapes:
+///  - `"g1 • depth 2 • implement the card"` (inline-separator) -> ("g1", "implement the card")
+///  - `"g1 inspect"` (whitespace, fallback path) -> ("g1", "inspect")
+///
+/// Falls back to `("", full_label)` when the label doesn't match the shape.
+fn parse_subagent_intent(label: &str) -> (String, String) {
+    let (task_id, rest) = extract_task_id(label);
+    if task_id.is_empty() {
+        return (String::new(), label.trim().to_string());
+    }
+    let intent = rest
+        .split([INLINE_SEPARATOR_CHAR, '·'])
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty() && !segment.starts_with("depth"))
+        .collect::<Vec<_>>()
+        .join(" • ");
+    (task_id, intent)
+}
+
+/// Pulls a leading `gN` task id off the label, returning `(task_id, rest)`.
+/// Handles both `"gN • ..."` (separator) and `"gN ..."` (whitespace) shapes.
+fn extract_task_id(label: &str) -> (String, &str) {
+    let trimmed = label.trim();
+    let Some(rest_after_g) = trimmed.strip_prefix('g') else {
+        return (String::new(), trimmed);
+    };
+    let digits_end = rest_after_g
+        .bytes()
+        .position(|byte| !byte.is_ascii_digit())
+        .unwrap_or(rest_after_g.len());
+    if digits_end == 0 {
+        return (String::new(), trimmed);
+    }
+    let task_id = format!("g{}", &rest_after_g[..digits_end]);
+    let remainder = rest_after_g[digits_end..].trim_start_matches(['•', '·', ' ', '\t']);
+    (task_id, remainder)
+}
+
+fn identity_from_fields(fields: &[(String, String)]) -> Option<String> {
+    fields
+        .iter()
+        .find_map(|(key, value)| (key == "identity").then(|| normalize_inline_separators(value)))
+}
+
+/// Returns the first non-empty, trimmed line of a preview block, redacted.
+/// Used to surface a one-line failure reason for failed subagent children.
+fn first_non_empty_line(preview: &str) -> Option<String> {
+    preview
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| normalize_inline_separators(&redact_sensitive_text(line)))
+}
+
+fn squad_summary_from_children(
+    children: &[TranscriptCardChild],
+    node: Option<&crate::tui::activity::ActivityNode>,
+) -> SquadSummary {
+    let (done, failed, running) = children.iter().fold(
+        (0usize, 0usize, 0usize),
+        |(done, failed, running), child| match child.status {
+            TranscriptCardStatus::Success => (done + 1, failed, running),
+            TranscriptCardStatus::Failed => (done, failed + 1, running),
+            TranscriptCardStatus::Running => (done, failed, running + 1),
+            TranscriptCardStatus::Canceled => (done + 1, failed, running),
+            TranscriptCardStatus::None => (done, failed, running),
+        },
+    );
+    let total = children
+        .len()
+        .max(node.and_then(squad_total_from_fields).unwrap_or(0));
+    SquadSummary {
+        total: total.max(done + failed + running),
+        done,
+        failed,
+        running,
+    }
+}
+
+fn squad_total_from_fields(node: &crate::tui::activity::ActivityNode) -> Option<usize> {
+    node.metadata.fields.iter().find_map(|(key, value)| {
+        (key == "tasks")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    })
 }
 
 fn legacy_diagnostic_card(id: TranscriptCardId, entry: &str) -> TranscriptCard {

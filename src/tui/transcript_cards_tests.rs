@@ -262,6 +262,159 @@ fn detects_subagents_and_child_rows_from_activity() {
 }
 
 #[test]
+fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
+    let mut state = MissionControlState::default();
+    let parent = ActivityId::new("call_parallel");
+    state
+        .transcript
+        .push("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: parent.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata {
+            label: "subagents • 3 tasks".to_string(),
+            detail: None,
+            fields: vec![("tasks".to_string(), "3".to_string())],
+        },
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("call_parallel/g1"),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata {
+            label: "g1 • depth 2 • implement the squad card".to_string(),
+            detail: None,
+            fields: vec![("identity".to_string(), "rust-dev".to_string())],
+        },
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("call_parallel/g2"),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata {
+            label: "g2 • depth 2 • investigate theme colors".to_string(),
+            detail: None,
+            fields: vec![],
+        },
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("call_parallel/g3"),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Failed,
+        metadata: ActivityMetadata {
+            label: "g3 • depth 2 • audit cache invalidation".to_string(),
+            detail: None,
+            fields: vec![],
+        },
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("call_parallel/g3"),
+        preview: "provider timeout after 30s".to_string(),
+    });
+
+    let cards = project_cards(&state);
+    let card = &cards[0];
+    assert_eq!(card.children.len(), 3);
+
+    // intent parsed, depth stripped, identity surfaced
+    assert_eq!(card.children[0].task_id, "g1");
+    assert_eq!(card.children[0].intent, "implement the squad card");
+    assert_eq!(card.children[0].identity.as_deref(), Some("rust-dev"));
+
+    assert_eq!(card.children[1].task_id, "g2");
+    assert_eq!(card.children[1].intent, "investigate theme colors");
+    assert!(card.children[1].identity.is_none());
+
+    // aggregate progress derived from children + tasks field
+    let squad = card.squad.as_ref().expect("squad summary");
+    assert_eq!(squad.total, 3);
+    assert_eq!(squad.done, 1);
+    assert_eq!(squad.failed, 1);
+    assert_eq!(squad.running, 1);
+
+    // header carries the bar + tally; body is free of raw tool noise
+    let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
+    let rendered = wide_lines
+        .iter()
+        .map(|line| line_text(&line.line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("🛰 Squad"), "{rendered}");
+    assert!(rendered.contains("1/3"), "{rendered}");
+    assert!(rendered.contains("⟳1"), "{rendered}");
+    assert!(rendered.contains("✗1"), "{rendered}");
+    assert!(rendered.contains("implement the squad card"), "{rendered}");
+    assert!(rendered.contains("investigate theme colors"), "{rendered}");
+    assert!(rendered.contains("audit cache invalidation"), "{rendered}");
+    // failed child surfaces its reason inline
+    assert!(
+        rendered.contains("provider timeout after 30s"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("depth"), "{rendered}");
+    assert!(!rendered.contains("TASK_COUNT"), "{rendered}");
+}
+
+#[test]
+fn squad_card_handles_no_separator_label_shape() {
+    let mut state = MissionControlState::default();
+    let parent = ActivityId::new("call_parallel");
+    state
+        .transcript
+        .push("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: parent.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("subagents • 1 tasks"),
+    });
+    // Fallback activity-state path emits labels without inline separators:
+    // `"g1 inspect"` not `"g1 • depth 2 • inspect"`.
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("call_parallel/g1"),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 inspect"),
+    });
+
+    let cards = project_cards(&state);
+    let card = &cards[0];
+    assert_eq!(card.children.len(), 1);
+    assert_eq!(card.children[0].task_id, "g1");
+    assert_eq!(card.children[0].intent, "inspect");
+
+    let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
+    let rendered = wide_lines
+        .iter()
+        .map(|line| line_text(&line.line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("g1"), "{rendered}");
+    assert!(rendered.contains("inspect"), "{rendered}");
+}
+
+#[test]
 fn tool_card_headers_show_tool_label_while_body_keeps_metadata() {
     let mut state = linked_tool_state(
         "call_read",
@@ -394,22 +547,23 @@ fn subagents_card_header_uses_dispatch_name_without_task_metadata() {
 
     let cards = project_cards(&state);
     assert_eq!(cards[0].role, TranscriptCardRole::SubagentBatch);
-    assert_eq!(cards[0].title, "subagents");
-    assert!(
-        cards[0]
-            .metadata
-            .iter()
-            .any(|value| value.contains("tasks 2"))
-    );
+    // Squad panel carries aggregate progress, not raw tool-output metadata.
+    assert!(cards[0].metadata.is_empty());
+    let squad = cards[0]
+        .squad
+        .as_ref()
+        .expect("subagent batch carries squad summary");
+    assert_eq!(squad.total, 2);
+    assert_eq!(squad.done, 0);
+    assert_eq!(squad.failed, 0);
 
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
     let wide_header = line_text(&wide_lines[0].line);
-    assert!(
-        wide_header.starts_with("┌─ 🔧Tool: subagents"),
-        "{wide_header}"
-    );
-    assert!(!wide_header.contains("2 tasks"), "{wide_header}");
-    assert!(!wide_header.contains('⟳'), "{wide_header}");
+    assert!(wide_header.starts_with("┌─ 🛰 Squad ──"), "{wide_header}");
+    assert!(wide_header.contains("0/2"), "{wide_header}");
+    // Raw tool-output noise stays out of the card.
+    assert!(!wide_header.contains("TASK_COUNT"), "{wide_header}");
+    assert!(!wide_header.contains('🔧'), "{wide_header}");
 
     let rendered = wide_lines
         .iter()
@@ -417,7 +571,8 @@ fn subagents_card_header_uses_dispatch_name_without_task_metadata() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(rendered.contains(ACTIVITY_BUTTON_LABEL), "{rendered}");
-    assert!(rendered.contains("TASK_COUNT: 2"), "{rendered}");
+    assert!(!rendered.contains("TASK_COUNT"), "{rendered}");
+    assert!(!rendered.contains("TASK_IDS"), "{rendered}");
 }
 
 #[test]

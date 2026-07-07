@@ -1,8 +1,8 @@
 use super::{
     ACTIVITY_BUTTON_LABEL, CARD_LAYOUT_MIN_WIDTH, TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
     projection::{
-        TranscriptCard, TranscriptCardRole, TranscriptCardStatus, cached_project_entry,
-        project_cards,
+        SquadSummary, TranscriptCard, TranscriptCardRole, TranscriptCardStatus,
+        cached_project_entry, project_cards,
     },
 };
 use crate::{
@@ -449,10 +449,10 @@ pub(crate) fn visual_line_rows(line: &TranscriptVisualLine, width: u16) -> usize
 }
 
 fn card_header_title(card: &TranscriptCard) -> String {
-    if matches!(
-        card.role,
-        TranscriptCardRole::Tool | TranscriptCardRole::SubagentBatch
-    ) {
+    if card.role == TranscriptCardRole::SubagentBatch {
+        return squad_header_text(card);
+    }
+    if matches!(card.role, TranscriptCardRole::Tool) {
         return format!("🔧Tool: {}", card.title);
     }
 
@@ -462,6 +462,52 @@ fn card_header_title(card: &TranscriptCard) -> String {
     } else {
         format!("{status} {}", card.title)
     }
+}
+
+fn squad_header_text(card: &TranscriptCard) -> String {
+    let Some(squad) = &card.squad else {
+        return "🛰 Squad".to_string();
+    };
+    let progress = squad_progress_bar(squad, 8);
+    let tally = squad_tally(squad);
+    if tally.is_empty() {
+        format!("🛰 Squad ── {progress} {}/{}", squad.done, squad.total)
+    } else {
+        format!(
+            "🛰 Squad ── {progress} {}/{} ── {}",
+            squad.done, squad.total, tally
+        )
+    }
+}
+
+fn squad_progress_bar(squad: &SquadSummary, cells: usize) -> String {
+    let total = squad.total.max(1);
+    let completed = squad.done.saturating_add(squad.failed);
+    let mut filled = completed.saturating_mul(cells) / total;
+    let running_cell = if squad.running > 0 && filled < cells {
+        1
+    } else {
+        0
+    };
+    filled = filled.saturating_sub(running_cell);
+    let empty = cells.saturating_sub(filled).saturating_sub(running_cell);
+    format!(
+        "{}{}{}",
+        "█".repeat(filled),
+        "▒".repeat(running_cell),
+        "░".repeat(empty)
+    )
+}
+
+fn squad_tally(squad: &SquadSummary) -> String {
+    let mut parts = Vec::new();
+    if squad.running > 0 {
+        parts.push(format!("⟳{}", squad.running));
+    }
+    if squad.failed > 0 {
+        parts.push(format!("✗{}", squad.failed));
+    }
+    parts.join(" ")
 }
 
 fn append_compact_card_lines(
@@ -520,6 +566,11 @@ fn append_card_body_lines(
     wide_width: Option<u16>,
     border_style: Style,
 ) {
+    if card.role == TranscriptCardRole::SubagentBatch {
+        append_squad_body_lines(lines, card, active, wide_width, border_style);
+        return;
+    }
+
     for metadata in &card.metadata {
         push_text_line(
             lines,
@@ -614,6 +665,108 @@ fn append_card_body_lines(
                 border_style,
             );
         }
+    }
+}
+
+/// Squad panel body: one intent-led row per child.
+/// Row shape: `  <status> <task_id>  <identity>  <intent>`.
+/// Failing children append a dimmed detail line.
+fn append_squad_body_lines(
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    _active: bool,
+    wide_width: Option<u16>,
+    border_style: Style,
+) {
+    if wide_width.is_none() {
+        // compact: button is emitted after children below
+    }
+    for child in &card.children {
+        let status_glyph = status_mark(child.status);
+        let status_style = child_status_style(child.status);
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        spans.push(Span::styled("  ", border_style));
+        spans.push(Span::styled(format!("{status_glyph:>2} "), status_style));
+        if !child.task_id.is_empty() {
+            spans.push(Span::styled(
+                format!("{} ", child.task_id),
+                MATRIX_GREEN.accent(_active),
+            ));
+        }
+        if let Some(identity) = &child.identity {
+            spans.push(Span::styled(
+                format!("{identity}  "),
+                MATRIX_GREEN.dim(_active),
+            ));
+        }
+        let intent = if child.intent.is_empty() {
+            child.label.clone()
+        } else {
+            child.intent.clone()
+        };
+        spans.push(Span::styled(
+            intent.clone(),
+            MATRIX_GREEN.transcript_tool_body(),
+        ));
+        let copy_text = format!(
+            "  {} {} {} {}",
+            status_glyph,
+            child.task_id,
+            child.identity.as_deref().unwrap_or(""),
+            intent
+        );
+        if let Some(width) = wide_width {
+            for (index, row_spans) in wrap_spans_to_width(spans, wide_content_width(width))
+                .into_iter()
+                .enumerate()
+            {
+                lines.push(TranscriptVisualLine {
+                    line: wide_body_line(row_spans, width, border_style),
+                    copy_text: copy_text.clone(),
+                    copy_byte_range: None,
+                    copyable: true,
+                    copy_continuation: index > 0,
+                    visual_copy_column_offset: 2,
+                    activity_button: None,
+                });
+            }
+        } else {
+            lines.push(TranscriptVisualLine {
+                line: Line::from(spans),
+                copy_text,
+                copy_byte_range: None,
+                copyable: true,
+                copy_continuation: false,
+                visual_copy_column_offset: 0,
+                activity_button: None,
+            });
+        }
+        if child.status == TranscriptCardStatus::Failed && !child.body.is_empty() {
+            for body_line in child.body.lines() {
+                push_text_line(
+                    lines,
+                    card,
+                    format!("      └ {body_line}"),
+                    MATRIX_GREEN.dim(false),
+                    true,
+                    wide_width,
+                    border_style,
+                );
+            }
+        }
+    }
+    if wide_width.is_none() {
+        push_activity_button_line(lines, card, _active);
+    }
+}
+
+fn child_status_style(status: TranscriptCardStatus) -> Style {
+    match status {
+        TranscriptCardStatus::Success => MATRIX_GREEN.accent(false),
+        TranscriptCardStatus::Failed => MATRIX_GREEN.transcript_error_label(),
+        TranscriptCardStatus::Running => MATRIX_GREEN.transcript_tool_body(),
+        TranscriptCardStatus::Canceled => MATRIX_GREEN.muted(false),
+        TranscriptCardStatus::None => MATRIX_GREEN.muted(false),
     }
 }
 

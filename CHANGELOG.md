@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added a dedicated **Squad** transcript card for subagent batches, replacing the generic tool-card rendering. The card shows a distinct `🛰 Squad` header with an inline progress bar (`████▒░░░`) and tally (`done/total ── ⟳running ✗failed`), one intent-led row per agent (`<status> <task id> <identity badge> <intent>`), and inline failure reasons for failed children. Depth/task plumbing and raw tool-output noise (`STATUS`/`TASK_COUNT`/`TASK_IDS`) are dropped from the card; full detail remains behind `[view-activity]`. Intent parsing handles both `•`-separated and whitespace-separated activity label shapes.
 - Added unified `read` resources for issue #239: selector suffixes, direct URLs, and `skill://`, `session://`, `issue://`, and `pr://` internal schemes.
 - Added Time-Traveling Stream Rules for streaming assistant output: regex rules can abort unsafe streams mid-turn, inject durable `ttsr_injection` reminders, retry safely, and replay without re-triggering stale partial output.
 - Added schema-validated subagent output: profiles can declare JSON Schema contracts, subagent completions validate into structured output, and validation failures retry with redacted diagnostics.
