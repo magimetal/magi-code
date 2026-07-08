@@ -15,6 +15,8 @@ const WEB_FETCH: &str = include_str!("../../prompts/tools/web_fetch.md");
 const WEB_SEARCH: &str = include_str!("../../prompts/tools/web_search.md");
 const CODE_SEARCH: &str = include_str!("../../prompts/tools/code_search.md");
 const AST_GREP: &str = include_str!("../../prompts/tools/ast_grep.md");
+const DIAGNOSTICS: &str = include_str!("../../prompts/tools/diagnostics.md");
+const REFERENCES: &str = include_str!("../../prompts/tools/references.md");
 
 pub(super) fn get(tool: ToolCapability) -> &'static str {
     match tool {
@@ -33,5 +35,7 @@ pub(super) fn get(tool: ToolCapability) -> &'static str {
         ToolCapability::WebSearch => WEB_SEARCH.trim(),
         ToolCapability::CodeSearch => CODE_SEARCH.trim(),
         ToolCapability::AstGrep => AST_GREP.trim(),
+        ToolCapability::Diagnostics => DIAGNOSTICS.trim(),
+        ToolCapability::References => REFERENCES.trim(),
     }
 }

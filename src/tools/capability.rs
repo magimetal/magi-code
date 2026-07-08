@@ -4,12 +4,13 @@ use super::{
         AST_GREP_STDOUT_MAX_BYTES, AST_GREP_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES,
         BASH_STDOUT_MAX_BYTES, BROWSER_STDERR_MAX_BYTES, BROWSER_STDOUT_MAX_BYTES,
         BROWSER_TIMEOUT_SECS, CODE_SEARCH_DEFAULT_MAX_TOKENS, CODE_SEARCH_MAX_MAX_TOKENS,
-        CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES,
-        FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
-        FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, REPO_MAP_DEFAULT_MAX_TOKENS, REPO_MAP_MAX_FILES,
-        REPO_MAP_MAX_MAX_TOKENS, REPO_MAP_MAX_SYMBOLS_PER_FILE, REPO_MAP_MIN_MAX_TOKENS,
-        VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
-        WEB_SEARCH_MAX_RESULTS,
+        CODE_SEARCH_MIN_MAX_TOKENS, DIAGNOSTICS_DEFAULT_LIMIT, DIAGNOSTICS_MAX_LIMIT,
+        FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES,
+        FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT,
+        FIND_MAX_LIMIT, REFERENCES_DEFAULT_LIMIT, REFERENCES_MAX_LIMIT,
+        REPO_MAP_DEFAULT_MAX_TOKENS, REPO_MAP_MAX_FILES, REPO_MAP_MAX_MAX_TOKENS,
+        REPO_MAP_MAX_SYMBOLS_PER_FILE, REPO_MAP_MIN_MAX_TOKENS, VIEW_IMAGE_RESPONSE_MAX_BYTES,
+        WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS,
     },
     contract::{
         BASH_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
@@ -36,9 +37,11 @@ pub enum ToolCapability {
     WebSearch,
     CodeSearch,
     AstGrep,
+    Diagnostics,
+    References,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 15] = [
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 17] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -54,6 +57,8 @@ pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 15] = [
     ToolCapability::WebSearch,
     ToolCapability::CodeSearch,
     ToolCapability::AstGrep,
+    ToolCapability::Diagnostics,
+    ToolCapability::References,
 ];
 
 pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 14] = [
@@ -91,6 +96,8 @@ impl ToolCapability {
             Self::WebSearch => tool_name::WEB_SEARCH,
             Self::CodeSearch => tool_name::CODE_SEARCH,
             Self::AstGrep => tool_name::AST_GREP,
+            Self::Diagnostics => tool_name::DIAGNOSTICS,
+            Self::References => tool_name::REFERENCES,
         }
     }
 
@@ -314,10 +321,32 @@ impl ToolCapability {
                 "x-stdoutMaxBytes": AST_GREP_STDOUT_MAX_BYTES,
                 "x-stderrMaxBytes": AST_GREP_STDERR_MAX_BYTES
             }),
+            Self::Diagnostics => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::PATH): {"type": "string", "minLength": 1},
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": DIAGNOSTICS_MAX_LIMIT}
+                },
+                "additionalProperties": false,
+                "x-defaultLimit": DIAGNOSTICS_DEFAULT_LIMIT
+            }),
+            Self::References => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::PATH): {"type": "string", "minLength": 1},
+                    (arg_key::LINE): {"type": "integer", "minimum": 1},
+                    (arg_key::COLUMN): {"type": "integer", "minimum": 1},
+                    (arg_key::INCLUDE_DECLARATION): {"type": "boolean"},
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": REFERENCES_MAX_LIMIT}
+                },
+                "required": [arg_key::PATH, arg_key::LINE, arg_key::COLUMN],
+                "additionalProperties": false,
+                "x-defaultLimit": REFERENCES_DEFAULT_LIMIT
+            }),
         }
     }
 
-    fn provider_definition_json(self) -> Value {
+    pub(crate) fn provider_definition_json(self) -> Value {
         json!({
             "type": "function",
             "name": self.canonical_name(),
@@ -386,6 +415,13 @@ pub(crate) fn tool_definitions_json_with_dynamic(
     Value::Array(definitions)
 }
 
+pub(crate) fn lsp_tool_provider_definitions() -> Vec<Value> {
+    [ToolCapability::Diagnostics, ToolCapability::References]
+        .into_iter()
+        .map(ToolCapability::provider_definition_json)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,6 +443,10 @@ mod tests {
             ToolCapability::WebSearch => include_str!("../../prompts/tools/web_search.md").trim(),
             ToolCapability::CodeSearch => include_str!("../../prompts/tools/code_search.md").trim(),
             ToolCapability::AstGrep => include_str!("../../prompts/tools/ast_grep.md").trim(),
+            ToolCapability::Diagnostics => {
+                include_str!("../../prompts/tools/diagnostics.md").trim()
+            }
+            ToolCapability::References => include_str!("../../prompts/tools/references.md").trim(),
         }
     }
 
@@ -602,5 +642,13 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing definition for {}", tool.canonical_name()));
             assert_eq!(definition["description"], tool.description());
         }
+    }
+
+    #[test]
+    fn references_schema_limit_matches_lsp_cap() {
+        let definition = ToolCapability::References.provider_definition_json();
+        let parameters = &definition["parameters"];
+        assert_eq!(parameters["properties"]["limit"]["maximum"], json!(100));
+        assert_eq!(REFERENCES_MAX_LIMIT, crate::lsp::MAX_REFERENCES);
     }
 }

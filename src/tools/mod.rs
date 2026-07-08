@@ -21,6 +21,7 @@ pub(crate) mod github_resource;
 mod grep;
 mod hash_edit;
 mod list_files;
+mod lsp_tools;
 pub(crate) mod process;
 mod read_selector;
 mod repo_map;
@@ -31,13 +32,13 @@ mod view_image;
 mod web_fetch;
 mod workspace;
 
-pub(crate) use capability::MVP_TOOL_CAPABILITIES;
 pub use capability::ToolCapability;
 #[cfg(test)]
 pub(crate) use capability::mvp_tool_definitions_json;
 #[cfg(test)]
 pub(crate) use capability::mvp_tool_definitions_json_with_subagents;
 pub(crate) use capability::tool_definitions_json_with_dynamic;
+pub(crate) use capability::{MVP_TOOL_CAPABILITIES, lsp_tool_provider_definitions};
 pub use result::{ToolResult, ToolResultDisplay};
 pub use runtime::ToolRuntime;
 

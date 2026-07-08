@@ -1131,7 +1131,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         for iteration in 0..32 {
-            let session = manager.open(&format!("rebuild-race-{iteration}")).unwrap();
+            let session = manager.open(format!("rebuild-race-{iteration}")).unwrap();
             record_session_event(
                 Some(&session),
                 temp.path(),

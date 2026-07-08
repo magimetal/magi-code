@@ -13,6 +13,7 @@ mod hooks;
 mod http_body;
 mod instructions;
 mod login;
+mod lsp;
 mod mcp;
 mod model_catalog;
 mod output;

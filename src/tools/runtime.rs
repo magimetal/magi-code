@@ -1,4 +1,5 @@
 use crate::{
+    lsp::LspManager,
     output::ToolDispatchContext,
     sessions::SessionManager,
     skills::SkillDiscovery,
@@ -48,6 +49,7 @@ pub struct ToolRuntime {
     pub(super) browser_state: Arc<Mutex<browser::BrowserRuntimeState>>,
     pub(super) browser_operation_lock: Arc<Mutex<()>>,
     pub(super) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
+    lsp_manager: Option<Arc<LspManager>>,
     disabled_tools: Arc<Mutex<HashSet<String>>>,
 }
 
@@ -99,6 +101,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("skills_count", &self.skills.len())
             .field("has_subagents", &self.subagents.is_some())
             .field("has_mcp", &self.mcp.is_some())
+            .field("has_lsp", &self.lsp_manager.is_some())
             .field("disabled_tools", &self.disabled_tool_names().ok())
             .field("browser_state", &self.browser_state)
             .finish_non_exhaustive()
@@ -160,6 +163,7 @@ impl ToolRuntime {
             browser_operation_lock: Arc::new(Mutex::new(())),
             mcp: None,
             disabled_tools: Arc::new(Mutex::new(HashSet::new())),
+            lsp_manager: None,
         })
     }
 
@@ -171,7 +175,14 @@ impl ToolRuntime {
     ) -> anyhow::Result<Self> {
         let mcp_servers = settings.mcp_servers.clone();
         let custom_providers = settings.custom_providers.clone();
+        let lsp_settings = settings.lsp.clone();
         let mut runtime = Self::new_with_settings(cwd, settings.tools)?;
+        if lsp_settings.enabled {
+            runtime.lsp_manager = Some(Arc::new(LspManager::new(
+                lsp_settings,
+                runtime.cwd_canonical.clone(),
+            )));
+        }
         if let Some(mcp) = mcp {
             runtime.mcp = Some(mcp);
         } else if !mcp_servers.is_empty() {
@@ -264,6 +275,11 @@ impl ToolRuntime {
         depth: usize,
     ) -> anyhow::Result<Self> {
         let cwd_canonical = cwd.canonicalize()?;
+        let lsp_manager = if cwd_canonical == self.cwd_canonical {
+            self.lsp_manager.clone()
+        } else {
+            None
+        };
         Ok(Self {
             cwd: cwd_canonical.clone(),
             cwd_canonical,
@@ -300,6 +316,7 @@ impl ToolRuntime {
             browser_operation_lock: Arc::clone(&self.browser_operation_lock),
             mcp: self.mcp.clone(),
             disabled_tools: Arc::clone(&self.disabled_tools),
+            lsp_manager,
         })
     }
 
@@ -353,24 +370,35 @@ impl ToolRuntime {
         &self.cwd_canonical
     }
 
+    pub(crate) fn lsp_manager(&self) -> Option<&LspManager> {
+        self.lsp_manager.as_deref()
+    }
+
     pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {
-        self.mcp
-            .as_ref()
-            .and_then(|manager| {
-                manager.lock().ok().map(|manager| {
-                    manager
-                        .provider_tool_definitions()
-                        .into_iter()
-                        .filter(|definition| {
-                            definition
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .is_some_and(|name| !self.is_tool_disabled(name))
-                        })
-                        .collect()
+        let mut definitions = Vec::new();
+        if self.lsp_manager.is_some() {
+            definitions.extend(crate::tools::lsp_tool_provider_definitions());
+        }
+        definitions.extend(
+            self.mcp
+                .as_ref()
+                .and_then(|manager| {
+                    manager.lock().ok().map(|manager| {
+                        manager
+                            .provider_tool_definitions()
+                            .into_iter()
+                            .filter(|definition| {
+                                definition
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|name| !self.is_tool_disabled(name))
+                            })
+                            .collect::<Vec<_>>()
+                    })
                 })
-            })
-            .unwrap_or_default()
+                .unwrap_or_default(),
+        );
+        definitions
     }
 }
 
@@ -439,6 +467,82 @@ mod disabled_tool_tests {
 
         assert!(runtime.mcp.is_some());
         assert_eq!(fs::read_to_string(marker).unwrap(), "spawned");
+    }
+
+    #[test]
+    fn full_settings_constructs_lsp_manager_only_when_enabled() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc-home"));
+
+        let disabled = ToolRuntime::new_with_full_settings_and_mcp(
+            temp.path(),
+            paths.clone(),
+            crate::config::Settings::default(),
+            None,
+        )
+        .unwrap();
+        assert!(disabled.lsp_manager().is_none());
+
+        let mut settings = crate::config::Settings::default();
+        settings.lsp.enabled = true;
+        let enabled =
+            ToolRuntime::new_with_full_settings_and_mcp(temp.path(), paths, settings, None)
+                .unwrap();
+        assert!(enabled.lsp_manager().is_some());
+    }
+
+    #[test]
+    fn dynamic_provider_tools_include_lsp_tools_only_when_enabled() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc-home"));
+
+        let disabled = ToolRuntime::new_with_full_settings_and_mcp(
+            temp.path(),
+            paths.clone(),
+            crate::config::Settings::default(),
+            None,
+        )
+        .unwrap();
+        assert!(disabled.dynamic_provider_tool_definitions().is_empty());
+
+        let mut settings = crate::config::Settings::default();
+        settings.lsp.enabled = true;
+        let enabled =
+            ToolRuntime::new_with_full_settings_and_mcp(temp.path(), paths, settings, None)
+                .unwrap();
+        let names = enabled
+            .dynamic_provider_tool_definitions()
+            .into_iter()
+            .filter_map(|definition| definition.get("name")?.as_str().map(str::to_string))
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["diagnostics", "references"]);
+    }
+
+    #[test]
+    fn runtime_clones_share_lsp_manager_only_for_same_cwd_root() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut settings = crate::config::Settings::default();
+        settings.lsp.enabled = true;
+        let runtime = ToolRuntime::new_with_full_settings_and_mcp(
+            temp.path(),
+            crate::config::McPaths::from_root(temp.path().join("mc-home")),
+            settings,
+            None,
+        )
+        .unwrap();
+        let cloned = runtime
+            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
+            .unwrap();
+
+        let original = runtime.lsp_manager.as_ref().unwrap();
+        let cloned = cloned.lsp_manager.as_ref().unwrap();
+        assert!(Arc::ptr_eq(original, cloned));
+
+        let other = tempfile::TempDir::new().unwrap();
+        let other_clone = runtime
+            .clone_for_cwd_with_subagent_depth(other.path(), 1)
+            .unwrap();
+        assert!(other_clone.lsp_manager.is_none());
     }
 
     #[test]

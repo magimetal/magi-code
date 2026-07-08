@@ -6,6 +6,9 @@ pub(crate) mod arg_key {
     pub(crate) const PATHS: &str = "paths";
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const LIMIT: &str = "limit";
+    pub(crate) const LINE: &str = "line";
+    pub(crate) const COLUMN: &str = "column";
+    pub(crate) const INCLUDE_DECLARATION: &str = "include_declaration";
     pub(crate) const COMMAND: &str = "command";
     pub(crate) const CMD: &str = "cmd";
     pub(crate) const TIMEOUT: &str = "timeout";
@@ -80,6 +83,7 @@ pub(crate) mod display_label {
     pub(crate) const FILES_PARSED: &str = "FILES_PARSED";
     pub(crate) const SYMBOLS: &str = "SYMBOLS";
     pub(crate) const REFERENCES: &str = "REFERENCES";
+    pub(crate) const DIAGNOSTICS: &str = "DIAGNOSTICS";
 }
 
 pub(crate) mod metadata_key {
@@ -150,6 +154,8 @@ pub(crate) mod metadata_key {
     pub(crate) const SYMBOLS: &str = "symbols";
     pub(crate) const REFERENCES: &str = "references";
     pub(crate) const LANGUAGES: &str = "languages";
+    pub(crate) const DIAGNOSTIC_COUNT: &str = "diagnostic_count";
+    pub(crate) const LSP_ENABLED: &str = "lsp_enabled";
 }
 
 pub(crate) mod summary_metadata_label {
@@ -188,6 +194,8 @@ pub(crate) mod tool_name {
     pub(crate) const CODE_SEARCH: &str = "code_search";
     pub(crate) const AST_GREP: &str = "ast_grep";
     pub(crate) const BROWSER: &str = "browser";
+    pub(crate) const DIAGNOSTICS: &str = "diagnostics";
+    pub(crate) const REFERENCES: &str = "references";
 }
 
 pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];

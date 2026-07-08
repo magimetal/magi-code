@@ -88,6 +88,13 @@ impl ExistingPathPolicy {
             setting_name: "tools.ast_grep.absolute_paths",
         }
     }
+
+    pub(super) fn lsp() -> Self {
+        Self {
+            allow_absolute_paths: false,
+            setting_name: "lsp.workspace_root",
+        }
+    }
 }
 
 impl ToolRuntime {

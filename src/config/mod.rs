@@ -31,12 +31,13 @@ pub(crate) use settings::set_selected_model;
 pub use settings::{
     AnthropicCacheTtl, BashToolSettings, CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS,
     FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings, InstructionsSettings,
-    IntegrationsSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,
-    McpStdioServerConfig, OpenAiCodexSettings, ProviderStreamSettings, ReadToolSettings,
-    RepoMapToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SettingsListKind,
-    SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
-    ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
-    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
+    IntegrationsSettings, LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig,
+    McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig, OpenAiCodexSettings,
+    ProviderStreamSettings, ReadToolSettings, RepoMapToolSettings, SelectedModelSettings,
+    SessionTitleSettings, Settings, SettingsListKind, SettingsScope, SkillsSettings,
+    SubagentsSettings, SubagentsToolSettings, TextVerbosity, ToolOutputCompressionSettings,
+    ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
+    ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth,
@@ -2252,10 +2253,12 @@ mod tests {
 
     #[test]
     fn color_resolution_precedence_decouples_unicode_from_no_color() {
-        let _lock = crate::test_support::env::env_lock();
         let _env = isolate_env();
-        let mut settings = Settings::default();
-        settings.no_color = Some(true);
+        let env = crate::test_support::env::env_lock();
+        let mut settings = Settings {
+            no_color: Some(true),
+            ..Settings::default()
+        };
 
         assert_eq!(
             resolve_output_style_for_stdout(&settings, Some(ColorChoice::Always), false),
@@ -2270,7 +2273,7 @@ mod tests {
             (true, true)
         );
         settings.no_color = Some(false);
-        crate::test_support::env::set_env_var("NO_COLOR", "1");
+        env.set_var("NO_COLOR", "1");
         assert_eq!(
             resolve_output_style_for_stdout(&settings, None, true),
             (false, true)
@@ -2279,7 +2282,7 @@ mod tests {
             resolve_output_style_for_stdout(&settings, Some(ColorChoice::Auto), true),
             (true, true)
         );
-        crate::test_support::env::remove_env_var("NO_COLOR");
+        env.remove_var("NO_COLOR");
         assert_eq!(
             resolve_output_style_for_stdout(&settings, None, true),
             (true, true)

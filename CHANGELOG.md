@@ -5,20 +5,21 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+
 ### Added
+
+- Added **LSP-backed live diagnostics** (PRD-0071): opt-in `lsp.enabled=false` by default, post-`write`/`hash_edit` diagnostics injection, `diagnostics` and `references` tools, and settings for diagnostic wait, idle shutdown, injection, and per-server command/args overrides.
 - Added `--color <auto|always|never>` CLI flag for explicit ANSI color control. Precedence: `--color` flag > `settings.no_color` > `NO_COLOR` env > auto TTY detection (issue #264).
 - Added exit-code taxonomy: `0` success, `1` runtime/provider/tool/general failure, `2` usage/config/launch-validation failure (issue #264).
 
 ### Changed
+
 - Config error messages now reference resolved `MC_HOME` paths instead of hard-coded `~/.magi-code` defaults (issue #264).
 - `NO_COLOR` now disables ANSI color only; it no longer disables unicode glyphs or the interactive line editor. Unicode and line-editor availability are gated on TTY capability alone (issue #264).
 - Added `repo_map` to `KNOWN_TOOL_KEYS` so it is no longer misclassified as an unknown settings field during update serialization (issue #264).
 - Narrowed config module public export surface: mutators and helpers (`write_auth`, `write_settings`, `set_*`, `update_settings_*`, `read_settings`, `read_settings_for_scope`, custom-provider helpers) are now `pub(crate)`. `McPaths`, `Settings`, `Auth` types, and `resolve_provider_credential` remain public (issue #264).
 - Property tests for session id/path normalization (issue #266): `proptest`-based coverage for `validate_session_id` and `SessionManager` path containment, guarding the session JSONL root boundary against traversal regressions.
 - Typed `EnvGuard` test helper (issue #266): process-env mutation in tests is now type-enforced through an RAII `EnvGuard` whose methods are the only path to `set_var`/`remove_var`; `SavedEnvVar` now borrows the guard for capture/restore, eliminating the prior self-deadlock risk from re-locking the global env mutex.
-
-### Changed
-
 - `recent_events_context` now uses a bounded tail read (`Session::read_recent_events_tolerant_tail`, `pub(crate)`) capping IO for large sessions, and surfaces JSONL diagnostics via the new `recent_events_context_report`/`RecentEventsContext` API instead of dropping them; `recent_events_context` remains as a text-only wrapper (issue #266).
 
 ### Documentation
@@ -26,6 +27,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Documented limitation of syntect highlight role mapping (issue #266): `role_for_style` maps theme foreground RGB to display color buckets, not syntax scopes; tests now assert non-fallback bucket behavior and explicitly document the current mismatch instead of pinning wrong semantic roles (`fn`→`String`, string→`Comment`, comment→`Operator`).
 
 ### Fixed
+
 - Subagent scheduler terminal events (`TaskFinished`/`WorkerFailed`) now use a durable blocking send instead of `try_send`, so completed/failed children can no longer be silently dropped under channel backpressure. Parent cancellation drain now bounds worker shutdown with a grace deadline and detaches stuck workers instead of hanging forever. Added byte caps on subagent task `intent` (32 KiB) and `context` (256 KiB) fields. Closes #260.
 - Hardened MCP OAuth token storage: reject path-traversal server names at the storage boundary (`token_file_path` now validates) and reject symlinked/non-0600 token files on read (mirrors auth-store validation). Closes #258.
 - Bounded response-body parsing on network success paths (MCP OAuth metadata/token/registration, Codex login, models.dev catalog, local catalog cache) with a shared 2 MiB limit, and switched Codex + Claude Code token-refresh expiry math to checked/saturating arithmetic that errors on overflow instead of wrapping. Closes #262.
@@ -33,24 +35,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
   - Context cache durable JSON writes now redact secrets from `messages` and `input_material` before persistence, preserving cache key and token estimates.
   - Replay child-session recovery no longer trusts persisted `session_path` from tool output; it derives the trusted path from `sessions_root/subagents/{id}.jsonl` and requires canonical-path equivalence before opening.
   - Mission Control transcript insertion now sanitizes session header, user prompt, and bash command text before `push_transcript` so control characters and secrets never enter `state.transcript`.
-
-
+- Fixed session metadata rebuild race: rebuild now compares initial/final JSONL markers and refuses `complete=true` when a concurrent append changed the file, preventing stale sidecar publication (issue #256).
+- Fixed session prune data-loss race: prune now acquires `CrossProcessFileLock` before deleting JSONL, metadata sidecar, and checkpoints, re-checking session activity under lock to avoid unlinking files mid-append (issue #256).
+- Fixed cross-process file lock stealing a live lock on non-Unix targets: a background lease renewer now refreshes the held lock's mtime every second so a slow-but-live holder is never recovered by the stale-age threshold, and only a holder that stopped renewing (crash/kill) lets the lease expire. Also hardened the Unix `kill(2)` FFI signature to use `std::os::raw::c_int` with documented POSIX errno assumptions.
 
 ### Security
+
 - Hardened internal helper subprocess bridges against ambient credential inheritance (issue #263). Hooks shell, ast-grep, and dev-browser bridges now clear the inherited environment and re-add only documented allowlists (deny-by-default), so provider credentials such as `OPENAI_API_KEY` and `MC_API_KEY` are no longer leaked into helper processes. The user-facing `bash` tool intentionally keeps the ambient environment. Hook payload temp-root fallback now rejects symlinked roots/dirs and, on Unix, requires owner-uid match, closing path-injection and ownership-spoofing gaps.
-### Security
-
 - Hardened self-update against supply-chain and credential-leak risks (issue #259). The updater now resolves the newest stable release tag to an authenticated immutable git commit SHA and installs with `cargo install --git ... --rev <sha> --locked --force` instead of `--tag`, so the build target cannot be moved between discovery and install. Install subprocesses (Unix and Windows) call `env_clear` and re-add only a minimal toolchain allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `CARGO_HOME`, `RUSTUP_HOME`, `SSH_AUTH_SOCK`, `TMPDIR`, `LANG`, `LC_*`); provider credentials such as `OPENAI_API_KEY` and `MC_API_KEY` are no longer inherited by the remote build. `update_check`'s `git ls-remote` helper no longer uses `wait_with_output()` and now uses bounded pipe readers with a hard deadline and process-tree cleanup, closing a pipe hang when a descendant SSH/git helper holds the pipe after the parent exits.
 - Supply-chain hygiene (issue #265): revalidated the `deny.toml` duplicate-version skip list against the current lock graph (removed stale `getrandom` 0.2 / `r-efi` / `wit-bindgen` entries; added missing `cssparser`, `cssparser-macros`, `phf`/`phf_*`, `selectors`, and `fancy-regex` 0.17 skips), patched `anyhow` and `crossbeam-epoch` to clear RUSTSEC-2026-0190/0204, allowed the `MIT-0` license, annotated the RUSTSEC-2025-0141 exception with owner and revisit date, and added a generated build-script/proc-macro dependency inventory surfaced in CI.
 
-### Fixed
-
-- Fixed session metadata rebuild race: rebuild now compares initial/final JSONL markers and refuses `complete=true` when a concurrent append changed the file, preventing stale sidecar publication (issue #256).
-- Fixed session prune data-loss race: prune now acquires `CrossProcessFileLock` before deleting JSONL, metadata sidecar, and checkpoints, re-checking session activity under lock to avoid unlinking files mid-append (issue #256).
-
-### Fixed
-
-- Fixed cross-process file lock stealing a live lock on non-Unix targets: a background lease renewer now refreshes the held lock's mtime every second so a slow-but-live holder is never recovered by the stale-age threshold, and only a holder that stopped renewing (crash/kill) lets the lease expire. Also hardened the Unix `kill(2)` FFI signature to use `std::os::raw::c_int` with documented POSIX errno assumptions.
 
 ## [0.52.0] - 2026-07-08
 

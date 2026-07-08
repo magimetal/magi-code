@@ -28,6 +28,8 @@ magi-code --tui                   # opt-in Mission Control TUI; requires TTY std
 
 Use `magi-code --print "Prompt"` or `magi-code "Prompt"` for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output by default, but `--color=always` forces ANSI color even when stdout is not a TTY and `--color=never` suppresses it.
 
+Provider-callable built-in tools include `read`, `write`, `hash_edit`, `fffind`, `ffgrep`, `list_files`, `repo_map`, `bash`/`shell`, `browser`, `view_image`, `parallel_subagents`, `web_search`, `code_search`, and opt-in LSP `diagnostics` / `references`. LSP tools appear only when LSP support is enabled and configured; see [LSP diagnostics](lsp-diagnostics.md).
+
 Top-level prompt context tags expand after submission in `--print`, classic shell, and Mission Control before provider request construction and context-budget checks. Supported tags are exact standalone `#tree` for bounded `tree` output and `#git-status` for bounded `git status` output. Commands run from the active working directory through the existing guarded bash execution path; failures such as missing `tree` or a non-Git directory are included as bounded context blocks. Unknown tags, issue references such as `#40`, Markdown headings, and embedded forms such as `abc#tree` remain ordinary prompt text.
 
 Classic interactive shell output uses terminal styling only when stdout is a TTY unless `--color=always` forces ANSI color. Color precedence is `--color` > `settings.no_color` > `NO_COLOR` > auto TTY detection. `NO_COLOR` disables ANSI color only; Unicode marks and line editor stay gated by stdin/stdout TTY, not color settings.

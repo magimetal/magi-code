@@ -113,3 +113,4 @@ Maintain in `docs/adr/README.md`:
 | 0044 | View Image Tool Uses Tool-Internal Vision HTTP Requests | Accepted | 2026-06-20 |
 | 0045 | MCP Stdio Client Tools | Accepted | 2026-06-21 |
 | 0046 | MCP OAuth Token Authentication | Accepted | 2026-06-21 |
+| 0047 | Embedded Blocking LSP Client Runtime | Accepted | 2026-07-08 |
