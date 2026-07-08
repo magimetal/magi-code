@@ -8,6 +8,7 @@ pub(super) struct CliOutputSink<'a, W: Write> {
 }
 
 impl<'a, W: Write> CliOutputSink<'a, W> {
+    #[cfg(test)]
     pub(super) fn new(writer: &'a mut W) -> Self {
         Self::with_mode(writer, OutputMode::Plain)
     }

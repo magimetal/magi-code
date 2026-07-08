@@ -278,20 +278,26 @@ mod tests {
 
     #[test]
     fn output_mode_uses_rich_only_for_tty() {
-        assert_eq!(output_mode(false, false), OutputMode::Plain);
-        assert_eq!(output_mode(false, true), OutputMode::Plain);
+        assert_eq!(output_mode(false, false, false), OutputMode::Plain);
         assert_eq!(
-            output_mode(true, false),
+            output_mode(false, true, false),
+            OutputMode::Rich(RichStyle {
+                color: true,
+                unicode: false,
+            })
+        );
+        assert_eq!(
+            output_mode(true, true, true),
             OutputMode::Rich(RichStyle {
                 color: true,
                 unicode: true,
             })
         );
         assert_eq!(
-            output_mode(true, true),
+            output_mode(true, false, true),
             OutputMode::Rich(RichStyle {
                 color: false,
-                unicode: false,
+                unicode: true,
             })
         );
     }

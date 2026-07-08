@@ -190,6 +190,7 @@ impl ToolRuntime {
                 crate::config::ConfigError::missing_auth_for_custom_providers(
                     ANTHROPIC_PROVIDER,
                     &self.view_image_custom_providers,
+                    &paths.auth_file,
                 )
             })?;
             let ProviderCredential::ApiKey { key } = credential else {
@@ -257,6 +258,10 @@ impl ToolRuntime {
                     crate::config::ConfigError::missing_auth_for_custom_providers(
                         &provider,
                         &self.view_image_custom_providers,
+                        self.view_image_paths
+                            .as_ref()
+                            .map(|paths| paths.auth_file.as_path())
+                            .unwrap_or_else(|| std::path::Path::new("~/.magi-code/auth.json")),
                     )
                 })?,
             None => ProviderCredential::NoAuth,
@@ -308,6 +313,10 @@ impl ToolRuntime {
             crate::config::ConfigError::missing_auth_for_custom_providers(
                 "openai",
                 &self.view_image_custom_providers,
+                self.view_image_paths
+                    .as_ref()
+                    .map(|paths| paths.auth_file.as_path())
+                    .unwrap_or_else(|| std::path::Path::new("~/.magi-code/auth.json")),
             )
             .into(),
         )

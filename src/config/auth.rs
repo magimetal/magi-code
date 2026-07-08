@@ -412,7 +412,8 @@ fn o_no_follow() -> i32 {
     0x100
 }
 
-pub fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
     fs::create_dir_all(&paths.root)?;
     let auth_lock = auth_file_lock(&paths.auth_file)?;
     let _auth_guard = auth_lock

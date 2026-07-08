@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Added
+- Added `--color <auto|always|never>` CLI flag for explicit ANSI color control. Precedence: `--color` flag > `settings.no_color` > `NO_COLOR` env > auto TTY detection (issue #264).
+- Added exit-code taxonomy: `0` success, `1` runtime/provider/tool/general failure, `2` usage/config/launch-validation failure (issue #264).
+
+### Changed
+- Config error messages now reference resolved `MC_HOME` paths instead of hard-coded `~/.magi-code` defaults (issue #264).
+- `NO_COLOR` now disables ANSI color only; it no longer disables unicode glyphs or the interactive line editor. Unicode and line-editor availability are gated on TTY capability alone (issue #264).
+- Added `repo_map` to `KNOWN_TOOL_KEYS` so it is no longer misclassified as an unknown settings field during update serialization (issue #264).
+- Narrowed config module public export surface: mutators and helpers (`write_auth`, `write_settings`, `set_*`, `update_settings_*`, `read_settings`, `read_settings_for_scope`, custom-provider helpers) are now `pub(crate)`. `McPaths`, `Settings`, `Auth` types, and `resolve_provider_credential` remain public (issue #264).
+
 ### Fixed
 - Hardened MCP OAuth token storage: reject path-traversal server names at the storage boundary (`token_file_path` now validates) and reject symlinked/non-0600 token files on read (mirrors auth-store validation). Closes #258.
 
