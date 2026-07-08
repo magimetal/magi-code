@@ -214,6 +214,7 @@ mod tests {
 
     impl EnvVarSnapshot {
         fn capture(key: &'static str) -> Self {
+            let _guard = crate::test_support::env::env_lock();
             Self {
                 key,
                 value: env::var_os(key),
@@ -223,9 +224,10 @@ mod tests {
 
     impl Drop for EnvVarSnapshot {
         fn drop(&mut self) {
+            let env = crate::test_support::env::env_lock();
             match &self.value {
-                Some(value) => crate::test_support::env::set_env_var(self.key, value),
-                None => crate::test_support::env::remove_env_var(self.key),
+                Some(value) => env.set_var(self.key, value),
+                None => env.remove_var(self.key),
             }
         }
     }
@@ -278,9 +280,9 @@ mod tests {
 
     #[test]
     fn resolve_uses_cwd_local_settings_file_when_present() {
-        let _lock = crate::test_support::env::env_lock();
         let _cwd = CurrentDirSnapshot::capture();
         let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let env_guard = crate::test_support::env::env_lock();
         let temp = TempDir::new().unwrap();
         let mc_home = temp.path().join("global");
         let cwd = temp.path().join("project");
@@ -288,7 +290,7 @@ mod tests {
         let local_settings = local_dir.join("settings.json");
         fs::create_dir_all(&local_dir).unwrap();
         fs::write(&local_settings, "{}").unwrap();
-        crate::test_support::env::set_env_var("MC_HOME", &mc_home);
+        env_guard.set_var("MC_HOME", &mc_home);
         env::set_current_dir(&cwd).unwrap();
 
         let expected_local_settings = env::current_dir()
@@ -307,13 +309,13 @@ mod tests {
 
     #[test]
     fn resolve_stores_project_settings_target_when_file_missing() {
-        let _lock = crate::test_support::env::env_lock();
         let _cwd = CurrentDirSnapshot::capture();
         let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let env_guard = crate::test_support::env::env_lock();
         let temp = TempDir::new().unwrap();
         let cwd = temp.path().join("project");
         fs::create_dir_all(&cwd).unwrap();
-        crate::test_support::env::set_env_var("MC_HOME", temp.path().join("global"));
+        env_guard.set_var("MC_HOME", temp.path().join("global"));
         env::set_current_dir(&cwd).unwrap();
 
         let expected = env::current_dir().unwrap().join(".magi-code/settings.json");
@@ -325,15 +327,15 @@ mod tests {
 
     #[test]
     fn resolved_project_settings_target_is_stable_after_cwd_changes() {
-        let _lock = crate::test_support::env::env_lock();
         let _cwd = CurrentDirSnapshot::capture();
         let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let env_guard = crate::test_support::env::env_lock();
         let temp = TempDir::new().unwrap();
         let first = temp.path().join("first");
         let second = temp.path().join("second");
         fs::create_dir_all(&first).unwrap();
         fs::create_dir_all(&second).unwrap();
-        crate::test_support::env::set_env_var("MC_HOME", temp.path().join("global"));
+        env_guard.set_var("MC_HOME", temp.path().join("global"));
         env::set_current_dir(&first).unwrap();
         let expected = env::current_dir().unwrap().join(".magi-code/settings.json");
         let paths = McPaths::resolve().unwrap();
@@ -344,9 +346,9 @@ mod tests {
 
     #[test]
     fn resolve_does_not_search_parent_for_local_settings_file() {
-        let _lock = crate::test_support::env::env_lock();
         let _cwd = CurrentDirSnapshot::capture();
         let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let env_guard = crate::test_support::env::env_lock();
         let temp = TempDir::new().unwrap();
         let mc_home = temp.path().join("global");
         let parent = temp.path().join("parent");
@@ -354,7 +356,7 @@ mod tests {
         fs::create_dir_all(parent.join(".magi-code")).unwrap();
         fs::create_dir_all(&child).unwrap();
         fs::write(parent.join(".magi-code").join("settings.json"), "{}").unwrap();
-        crate::test_support::env::set_env_var("MC_HOME", &mc_home);
+        env_guard.set_var("MC_HOME", &mc_home);
         env::set_current_dir(&child).unwrap();
 
         let paths = McPaths::resolve().unwrap();
@@ -434,14 +436,14 @@ mod tests {
 
     #[test]
     fn resolve_respects_mc_home_without_migration() {
-        let _lock = crate::test_support::env::env_lock();
         let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let env_guard = crate::test_support::env::env_lock();
         let temp = TempDir::new().unwrap();
         let legacy = temp.path().join(".mc");
         let override_root = temp.path().join("override");
         fs::create_dir_all(&legacy).unwrap();
         fs::write(legacy.join("settings.json"), "legacy").unwrap();
-        crate::test_support::env::set_env_var("MC_HOME", &override_root);
+        env_guard.set_var("MC_HOME", &override_root);
 
         let paths = McPaths::resolve().unwrap();
 

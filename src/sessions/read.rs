@@ -3,7 +3,7 @@ use super::manager::Session;
 use std::{
     collections::VecDeque,
     fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::PathBuf,
     time::SystemTime,
 };
@@ -250,13 +250,82 @@ impl Session {
             });
         }
         let file = fs::File::open(&self.path)?;
+        let lines = BufReader::new(file)
+            .lines()
+            .enumerate()
+            .map(|(index, line)| (index + 1, line));
+        self.collect_recent_events_tolerant_lines(lines, max_events, max_bytes)
+    }
+
+    pub(crate) fn read_recent_events_tolerant_tail(
+        &self,
+        max_events: usize,
+        max_retained_bytes: usize,
+        max_read_bytes: usize,
+    ) -> anyhow::Result<TolerantSessionEvents> {
+        validate_session_id(self.id.clone())?;
+        if max_events == 0 || max_retained_bytes == 0 || max_read_bytes == 0 {
+            anyhow::bail!(
+                "session JSONL tolerant tail read limits must be non-zero: max_events={max_events}, max_retained_bytes={max_retained_bytes}, max_read_bytes={max_read_bytes}"
+            );
+        }
+        if !self.path.exists() {
+            return Ok(TolerantSessionEvents {
+                events: Vec::new(),
+                diagnostics: Vec::new(),
+            });
+        }
+        let metadata = fs::File::open(&self.path)?.metadata()?;
+        let file_len = metadata.len();
+        let max_read_bytes_u64 = u64::try_from(max_read_bytes).unwrap_or(u64::MAX);
+        if file_len <= max_read_bytes_u64 {
+            return self.read_recent_events_tolerant(max_events, max_retained_bytes);
+        }
+
+        let start = file_len - max_read_bytes_u64;
+        let mut file = fs::File::open(&self.path)?;
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = Vec::with_capacity(max_read_bytes);
+        file.take(max_read_bytes_u64).read_to_end(&mut tail)?;
+
+        let first_complete_line = tail
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(tail.len(), |index| index + 1);
+        let tail = String::from_utf8_lossy(&tail[first_complete_line..]);
+        let lines = tail
+            .lines()
+            .enumerate()
+            .map(|(index, line)| (index + 1, Ok(line.to_string())));
+        let mut result =
+            self.collect_recent_events_tolerant_lines(lines, max_events, max_retained_bytes)?;
+        result.diagnostics.insert(
+            0,
+            SessionReadDiagnostic {
+                line: 0,
+                message: format!(
+                    "omitted older session JSONL lines before bounded tail window at {}; read final {} of {} bytes",
+                    self.path.display(),
+                    max_read_bytes,
+                    file_len
+                ),
+            },
+        );
+        Ok(result)
+    }
+
+    fn collect_recent_events_tolerant_lines(
+        &self,
+        lines: impl IntoIterator<Item = (usize, Result<String, std::io::Error>)>,
+        max_events: usize,
+        max_bytes: usize,
+    ) -> anyhow::Result<TolerantSessionEvents> {
         let mut retained = VecDeque::new();
         let mut retained_bytes = 0usize;
         let mut malformed_bytes = 0usize;
         let mut diagnostics = Vec::new();
         let mut omitted_diagnostics = 0usize;
-        for (index, line) in BufReader::new(file).lines().enumerate() {
-            let line_number = index + 1;
+        for (line_number, line) in lines {
             match line {
                 Ok(line) => {
                     let line_bytes = line.len() + 1;
@@ -364,8 +433,43 @@ impl Session {
 mod tests {
     use super::super::manager::SessionManager;
     use super::*;
+    use proptest::prelude::*;
     use serde_json::json;
     use tempfile::TempDir;
+
+    fn valid_session_id_strategy() -> impl Strategy<Value = String> {
+        proptest::string::string_regex("[A-Za-z0-9_-]{1,64}").unwrap()
+    }
+
+    fn invalid_session_id_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just(String::new()),
+            Just(".".to_string()),
+            any::<String>().prop_map(|value| format!("{value}..")),
+            any::<String>().prop_map(|value| format!("{value}/{value}")),
+            any::<String>().prop_map(|value| format!("{value}\\{value}")),
+            any::<String>().prop_map(|value| format!("{value}.jsonl")),
+            any::<String>().prop_map(|value| format!("{value}é")),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn validate_session_id_accepts_only_non_empty_safe_ascii_ids(id in valid_session_id_strategy()) {
+            let validated = validate_session_id(id.clone()).unwrap();
+
+            prop_assert_eq!(&validated, &id);
+            prop_assert!(!validated.is_empty());
+            prop_assert!(validated
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_' || character == '-'));
+        }
+
+        #[test]
+        fn validate_session_id_rejects_generated_unsafe_ids(id in invalid_session_id_strategy()) {
+            prop_assert!(validate_session_id(id).is_err());
+        }
+    }
 
     #[test]
     fn recent_and_latest_session_reads_are_bounded_streaming_paths() {

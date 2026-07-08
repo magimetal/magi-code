@@ -753,9 +753,9 @@ mod tests {
 
     #[test]
     fn missing_env_var_reports_exa_api_key_without_secret() {
-        let _guard = crate::test_support::env::env_lock();
-        let _saved_env = crate::test_support::env::SavedEnvVar::capture("EXA_API_KEY");
-        crate::test_support::env::remove_env_var("EXA_API_KEY");
+        let env = crate::test_support::env::env_lock();
+        let _saved_env = env.save("EXA_API_KEY");
+        env.remove_var("EXA_API_KEY");
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
         let result = runtime.dispatch("web_search", json!({"query":"rust"}));

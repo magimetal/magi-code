@@ -79,8 +79,8 @@ mod tests {
     use super::*;
     #[test]
     fn resolves_literal_and_env_headers() {
-        let _guard = crate::test_support::env::env_lock();
-        crate::test_support::env::set_env_var("MCP_HEADER_TEST_TOKEN", "secret-token");
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MCP_HEADER_TEST_TOKEN", "secret-token");
         let mut headers = BTreeMap::new();
         headers.insert(
             "Authorization".to_string(),
@@ -92,13 +92,13 @@ mod tests {
 
         assert_eq!(resolved.get("authorization").unwrap(), "secret-token");
         assert_eq!(resolved.get("x-team").unwrap(), "platform");
-        crate::test_support::env::remove_env_var("MCP_HEADER_TEST_TOKEN");
+        env.remove_var("MCP_HEADER_TEST_TOKEN");
     }
 
     #[test]
     fn missing_env_error_does_not_echo_value() {
-        let _guard = crate::test_support::env::env_lock();
-        crate::test_support::env::remove_env_var("MCP_HEADER_TEST_MISSING");
+        let env = crate::test_support::env::env_lock();
+        env.remove_var("MCP_HEADER_TEST_MISSING");
         let mut headers = BTreeMap::new();
         headers.insert(
             "Authorization".to_string(),

@@ -894,15 +894,15 @@ fn recent_events_context_tolerates_malformed_legacy_line() {
     )
     .unwrap();
 
-    let recent =
-        recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
-    let tolerant = session.read_recent_events_tolerant(10, 4096).unwrap();
+    let report =
+        recent_events_context_report(&session, ContextBudget::default().keep_recent_tokens)
+            .unwrap();
 
-    assert!(recent.contains("before"));
-    assert!(recent.contains("after"));
-    assert_eq!(tolerant.diagnostics[0].line, 2);
+    assert!(report.text.contains("before"));
+    assert!(report.text.contains("after"));
+    assert_eq!(report.diagnostics[0].line, 2);
     assert!(
-        !tolerant.diagnostics[0]
+        !report.diagnostics[0]
             .message
             .contains("legacy damaged line")
     );
@@ -926,6 +926,106 @@ fn bounded_context_reads_keep_recent_events() {
     let recent = recent_events_context(&session, 8).unwrap();
     assert!(recent.contains("event-49"));
     assert!(!recent.contains("event-0"));
+}
+
+#[test]
+fn recent_events_context_tail_omits_older_large_session_and_reports_diagnostic() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.open("safe").unwrap();
+    let early = SessionEvent::new(
+        "user_input",
+        session.id().to_string(),
+        temp.path().to_path_buf(),
+        json!({"text":"EARLY_SHOULD_BE_OMITTED"}),
+    );
+    let recent = SessionEvent::new(
+        "user_input",
+        session.id().to_string(),
+        temp.path().to_path_buf(),
+        json!({"text":"TAIL_SHOULD_SURVIVE"}),
+    );
+    fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+    fs::write(
+        session.path(),
+        format!(
+            "{}\n{}\n{}\n",
+            serde_json::to_string(&early).unwrap(),
+            "x".repeat(2 * 1024 * 1024),
+            serde_json::to_string(&recent).unwrap()
+        ),
+    )
+    .unwrap();
+
+    let report = recent_events_context_report(&session, usize::MAX).unwrap();
+
+    assert!(report.text.contains("TAIL_SHOULD_SURVIVE"));
+    assert!(!report.text.contains("EARLY_SHOULD_BE_OMITTED"));
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("bounded tail window"))
+    );
+}
+
+#[test]
+fn recent_events_context_report_surfaces_malformed_tail_diagnostics_without_text_leak() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.open("safe").unwrap();
+    let visible = SessionEvent::new(
+        "user_input",
+        session.id().to_string(),
+        temp.path().to_path_buf(),
+        json!({"text":"visible after malformed tail"}),
+    );
+    fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+    fs::write(
+        session.path(),
+        format!(
+            "{}\nmalformed tail secret-token-should-not-leak\n{}\n",
+            "x".repeat(2 * 1024 * 1024),
+            serde_json::to_string(&visible).unwrap()
+        ),
+    )
+    .unwrap();
+
+    let report = recent_events_context_report(&session, usize::MAX).unwrap();
+
+    assert!(report.text.contains("visible after malformed tail"));
+    assert!(!report.text.contains("secret-token-should-not-leak"));
+    assert!(report.diagnostics.iter().any(|diagnostic| {
+        diagnostic.message.contains("failed to parse session JSONL")
+            && !diagnostic.message.contains("secret-token-should-not-leak")
+    }));
+}
+
+#[test]
+fn recent_events_context_report_matches_text_wrapper_for_small_valid_session() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"small one"}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "assistant_output",
+        json!({"text":"small two"}),
+    );
+
+    let text = recent_events_context(&session, usize::MAX).unwrap();
+    let report = recent_events_context_report(&session, usize::MAX).unwrap();
+
+    assert_eq!(report.text, text);
+    assert!(report.text.contains("small one"));
+    assert!(report.text.contains("small two"));
+    assert!(report.diagnostics.is_empty());
 }
 
 #[test]
