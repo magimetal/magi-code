@@ -392,16 +392,46 @@ fn parse_refresh_response(text: &str) -> anyhow::Result<RefreshedClaudeToken> {
         .and_then(Value::as_str)
         .filter(|token| !token.is_empty())
         .map(str::to_string);
-    let expires_at_ms = value
+    let expires_at_ms = if let Some(expires_at) = value
         .get("expires_at")
         .or_else(|| value.get("expiresAt"))
         .and_then(Value::as_i64)
-        .or_else(|| {
-            value
-                .get("expires_in")
-                .and_then(Value::as_i64)
-                .map(|seconds| (Utc::now().timestamp() + seconds) * 1000)
-        });
+    {
+        Some(expires_at)
+    } else {
+        value
+            .get("expires_in")
+            .map(|expires_in| {
+                if !expires_in.is_number() {
+                    return Ok(None);
+                }
+                let seconds = if let Some(seconds) = expires_in.as_i64() {
+                    seconds
+                } else if let Some(seconds) = expires_in.as_u64() {
+                    i64::try_from(seconds).map_err(|_| {
+                        anyhow::anyhow!(
+                            "Claude Code OAuth refresh response expires_in is too large"
+                        )
+                    })?
+                } else {
+                    return Err(anyhow::anyhow!(
+                        "Claude Code OAuth refresh response expires_in is too large"
+                    ));
+                };
+                Utc::now()
+                    .timestamp()
+                    .checked_add(seconds)
+                    .and_then(|expires_at| expires_at.checked_mul(1000))
+                    .map(Some)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Claude Code OAuth refresh response expires_in is too large"
+                        )
+                    })
+            })
+            .transpose()?
+            .flatten()
+    };
     Ok(RefreshedClaudeToken {
         access_token,
         refresh_token,
@@ -1165,6 +1195,35 @@ mod tests {
         assert!(error.contains("status 200 OK"), "{error}");
         assert!(!error.contains("sk-secret-refresh-token"), "{error}");
         assert!(error.contains("<redacted>"), "{error}");
+    }
+
+    #[test]
+    fn claude_code_oauth_refresh_rejects_expires_in_overflow() {
+        let error = parse_refresh_response(&format!(
+            r#"{{"access_token":"cc-access","expires_in":{}}}"#,
+            i64::MAX
+        ))
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.contains("Claude Code OAuth refresh response expires_in is too large"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn claude_code_oauth_refresh_parse_rejects_expires_in_above_i64_max() {
+        let error = parse_refresh_response(
+            r#"{"access_token":"cc-access","expires_in":9223372036854775808}"#,
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.contains("Claude Code OAuth refresh response expires_in is too large"),
+            "{error}"
+        );
     }
 
     #[test]

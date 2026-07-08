@@ -10,6 +10,7 @@ mod hash;
 mod herdr;
 mod hex;
 mod hooks;
+mod http_body;
 mod instructions;
 mod login;
 mod mcp;

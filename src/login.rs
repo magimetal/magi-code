@@ -1,4 +1,5 @@
 use crate::config::{self, AuthProviderRecord, AuthState, McPaths, ProviderCredential};
+use crate::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
 use crate::providers::{ANTHROPIC_PROVIDER, CLAUDE_CODE_PROVIDER, OPENAI_CODEX_PROVIDER};
 use anyhow::Context;
 use base64::Engine;
@@ -714,7 +715,10 @@ fn post_token_form(body: &[(&str, &str)]) -> anyhow::Result<NormalizedToken> {
     if !status.is_success() {
         anyhow::bail!("OpenAI Codex OAuth token exchange failed with status {status}")
     }
-    normalize_token_response(response.json::<TokenResponse>()?)
+    let text = read_bounded_response_text(response, DEFAULT_BOUNDED_BODY_MAX_BYTES)
+        .with_context(|| "OpenAI Codex OAuth token response body read failed")?;
+    let response = serde_json::from_str::<TokenResponse>(&text)?;
+    normalize_token_response(response)
 }
 
 fn normalize_token_response(response: TokenResponse) -> anyhow::Result<NormalizedToken> {
@@ -734,12 +738,19 @@ fn normalize_token_response(response: TokenResponse) -> anyhow::Result<Normalize
         })
         .filter(|value| !value.is_empty())
         .ok_or_else(|| anyhow::anyhow!("OAuth token response missing ChatGPT account id"))?;
+    let expires = response
+        .expires_in
+        .map(|seconds| {
+            Utc::now()
+                .timestamp()
+                .checked_add(seconds)
+                .ok_or_else(|| anyhow::anyhow!("OAuth token response expires_in is too large"))
+        })
+        .transpose()?;
     Ok(NormalizedToken {
         access,
         refresh: response.refresh_token.filter(|value| !value.is_empty()),
-        expires: response
-            .expires_in
-            .map(|seconds| Utc::now().timestamp() + seconds),
+        expires,
         account_id,
     })
 }
@@ -1086,6 +1097,27 @@ mod tests {
         .unwrap();
 
         assert_eq!(token.account_id, "acct_pi");
+    }
+
+    #[test]
+    fn token_response_rejects_expiry_overflow() {
+        let error = normalize_token_response(TokenResponse {
+            access_token: Some(fake_jwt(
+                r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"acct_pi"}}"#,
+            )),
+            refresh_token: None,
+            expires_in: Some(i64::MAX),
+            account_id_camel: None,
+            account_id: None,
+            id_token: None,
+        })
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.contains("OAuth token response expires_in is too large"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use crate::{
     agent::cancellation::AgentCancellation,
+    http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text},
     model_catalog::ModelCatalogEntry,
     providers::{
         HttpRequest,
@@ -10,11 +11,11 @@ use crate::{
     },
 };
 use serde_json::Value;
-use std::{io::Read, sync::mpsc, thread, time::Duration};
+use std::{sync::mpsc, thread, time::Duration};
 
 const MODEL_CATALOG_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 
-pub(crate) const MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES: u64 = DEFAULT_BOUNDED_BODY_MAX_BYTES;
 
 pub(crate) fn fetch_model_catalog_response_text_cancellable(
     request: HttpRequest,
@@ -87,15 +88,16 @@ fn fetch_model_catalog_response_text_blocking(
             "{provider_id} model discovery failed for {endpoint} with status {status}: {body}"
         );
     }
-    let mut bounded = response.take(MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES + 1);
-    let mut text = String::new();
-    bounded.read_to_string(&mut text)?;
-    if text.len() as u64 > MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES {
-        anyhow::bail!(
-            "{provider_id} model discovery response exceeded {MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES} bytes"
-        );
-    }
-    Ok(text)
+    read_bounded_response_text(response, MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES).map_err(|error| {
+        let error = error.to_string();
+        if error.contains("response exceeded") {
+            anyhow::anyhow!(
+                "{provider_id} model discovery response exceeded {MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES} bytes"
+            )
+        } else {
+            anyhow::anyhow!("{provider_id} model discovery response read failed: {error}")
+        }
+    })
 }
 
 pub(crate) fn parse_openai_compatible_model_catalog_response(
