@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed cross-process file lock stealing a live lock on non-Unix targets: a background lease renewer now refreshes the held lock's mtime every second so a slow-but-live holder is never recovered by the stale-age threshold, and only a holder that stopped renewing (crash/kill) lets the lease expire. Also hardened the Unix `kill(2)` FFI signature to use `std::os::raw::c_int` with documented POSIX errno assumptions.
+
 ## [0.52.0] - 2026-07-08
 
 ### Added

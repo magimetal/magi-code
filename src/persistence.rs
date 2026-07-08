@@ -1,10 +1,15 @@
+#[cfg(unix)]
+use std::os::raw::c_int;
 use std::{
     collections::HashMap,
     error::Error,
     fmt, fs,
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -12,6 +17,10 @@ use std::{
 const LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const STALE_LOCK_MAX_AGE: Duration = Duration::from_secs(5);
+/// How often a live lock holder refreshes its lease by touching the lock file mtime. A holder that
+/// stops renewing (crash/kill) lets the lease age past `STALE_LOCK_MAX_AGE`, after which a
+/// contender may safely recover it. Kept well under the lease window so renewal survives jitter.
+const LEASE_RENEWAL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Best-effort cross-process file lock using atomic lock-file creation.
 ///
@@ -21,6 +30,7 @@ const STALE_LOCK_MAX_AGE: Duration = Duration::from_secs(5);
 pub(crate) struct CrossProcessFileLock {
     path: PathBuf,
     owner: LockSnapshot,
+    renewer: Option<LeaseRenewer>,
 }
 
 impl CrossProcessFileLock {
@@ -47,7 +57,12 @@ impl CrossProcessFileLock {
                             path.display()
                         )
                     })?;
-                    return Ok(Self { path, owner });
+                    let renewer = LeaseRenewer::spawn(path.clone(), owner.clone());
+                    return Ok(Self {
+                        path,
+                        owner,
+                        renewer: Some(renewer),
+                    });
                 }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                     if recover_stale_lock(&path)? {
@@ -85,10 +100,24 @@ fn recover_stale_lock(path: &Path) -> anyhow::Result<bool> {
     let Some(observed) = LockSnapshot::read(path)? else {
         return Ok(true);
     };
-    if !observed.is_older_than(STALE_LOCK_MAX_AGE) {
+    recover_lock_if_lease_expired(path, &observed, STALE_LOCK_MAX_AGE)
+}
+
+/// Lease-based stale recovery: a lock is recoverable only if its holder stopped renewing the lease
+/// (lock mtime older than `max_age`). On non-Unix there is no portable PID-liveness probe, so a
+/// renewed lease is the liveness signal: a live holder refreshes the mtime via [`LeaseRenewer`],
+/// and only a holder that stopped renewing (crash/kill) lets the lease expire. Gated so the
+/// non-Unix semantics can be exercised by tests on Unix hosts.
+#[cfg(any(not(unix), test))]
+fn recover_lock_if_lease_expired(
+    path: &Path,
+    observed: &LockSnapshot,
+    max_age: Duration,
+) -> anyhow::Result<bool> {
+    if !observed.is_older_than(max_age) {
         return Ok(false);
     }
-    remove_lock_file_if_unchanged(path, &observed)
+    remove_lock_file_if_unchanged(path, observed)
 }
 
 #[cfg(unix)]
@@ -258,7 +287,7 @@ fn parse_lock_pid(line: &str) -> Option<u32> {
 
 #[cfg(unix)]
 fn pid_liveness(pid: u32) -> LockPid {
-    let Ok(pid) = i32::try_from(pid) else {
+    let Ok(pid) = c_int::try_from(pid) else {
         return LockPid::MissingOrCorrupt;
     };
     if pid <= 0 {
@@ -277,18 +306,81 @@ fn pid_liveness(pid: u32) -> LockPid {
     }
 }
 
+/// POSIX errno returned by `kill(2)` when `pid` does not exist. The numeric value `3` (ESRCH) is
+/// stable across all supported Unix targets (Linux, macOS, FreeBSD, NetBSD, OpenBSD).
 #[cfg(unix)]
-const ESRCH: i32 = 3;
+const ESRCH: c_int = 3;
+/// POSIX errno returned by `kill(2)` when `pid` exists but this process may not signal it; treated
+/// as alive. The numeric value `1` (EPERM) is stable across supported Unix targets.
 #[cfg(unix)]
-const EPERM: i32 = 1;
+const EPERM: c_int = 1;
 
+// `kill(2)` per POSIX: `int kill(pid_t pid, int sig)`. `pid_t` is `c_int` on all supported Unix
+// targets, so the FFI uses `c_int` rather than a hand-assumed fixed-width `i32`.
 #[cfg(unix)]
 unsafe extern "C" {
-    fn kill(pid: i32, sig: i32) -> i32;
+    fn kill(pid: c_int, sig: c_int) -> c_int;
+}
+
+struct LeaseRenewer {
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::Thread>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl LeaseRenewer {
+    fn spawn(path: PathBuf, owner: LockSnapshot) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_for_thread = stop.clone();
+        let handle = thread::spawn(move || renew_loop(path, owner, stop_for_thread));
+        let thread = handle.thread().clone();
+        Self {
+            stop,
+            thread: Some(thread),
+            handle: Some(handle),
+        }
+    }
+}
+
+/// Refreshes the held lock's mtime on [`LEASE_RENEWAL_INTERVAL`] so a contender's lease-expiry
+/// check only recovers locks whose holder stopped renewing. Stops as soon as ownership changes or
+/// the renewer is signaled to stop.
+fn renew_loop(path: PathBuf, owner: LockSnapshot, stop: Arc<AtomicBool>) {
+    loop {
+        thread::park_timeout(LEASE_RENEWAL_INTERVAL);
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        // Only renew while we still own this exact lock file; stop silently if replaced.
+        let Ok(Some(current)) = LockSnapshot::read(&path) else {
+            break;
+        };
+        if !current.same_file_and_contents(&owner) {
+            break;
+        }
+        if let Ok(file) = fs::OpenOptions::new().write(true).open(&path) {
+            let _ = file.set_modified(SystemTime::now());
+        }
+    }
+}
+
+impl Drop for LeaseRenewer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            thread.unpark();
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 impl Drop for CrossProcessFileLock {
     fn drop(&mut self) {
+        // Stop the lease renewer before removing the file so it never touches the file during or
+        // after the ownership-checked removal.
+        self.renewer.take();
         if let Err(error) = remove_owned_lock_file(&self.path, &self.owner) {
             eprintln!(
                 "warning: failed to clean up file lock {}: {error:#}",
@@ -723,5 +815,64 @@ mod tests {
             fs::metadata(&path).expect("metadata").permissions().mode() & 0o777,
             0o600
         );
+    }
+    #[test]
+    fn lease_renewer_refreshes_lock_mtime_while_held() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("state.json");
+        let lock_path = lock_path(&target);
+        let guard = CrossProcessFileLock::acquire(&target).expect("acquire lock");
+        let before = fs::metadata(&lock_path)
+            .and_then(|m| m.modified())
+            .expect("initial mtime");
+        // Renewer runs every LEASE_RENEWAL_INTERVAL; wait past one renewal cycle.
+        thread::sleep(LEASE_RENEWAL_INTERVAL * 2);
+        let after = fs::metadata(&lock_path)
+            .and_then(|m| m.modified())
+            .expect("renewed mtime");
+        assert!(
+            after > before,
+            "lease renewer did not refresh lock mtime while held"
+        );
+        drop(guard);
+        assert!(!lock_path.exists(), "lock removed on drop");
+    }
+
+    #[test]
+    fn recover_lock_if_lease_expired_keeps_recent_lock() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock = dir.path().join("state.lock");
+        fs::write(&lock, "pid=1\ntoken=abc\n").expect("write lock");
+        let observed = LockSnapshot::read(&lock)
+            .expect("read snapshot")
+            .expect("snapshot exists");
+
+        assert!(
+            !recover_lock_if_lease_expired(&lock, &observed, Duration::from_secs(5))
+                .expect("recover")
+        );
+        assert!(lock.exists(), "recent lock must not be stolen");
+    }
+
+    #[test]
+    fn recover_lock_if_lease_expired_removes_unrenewed_lock() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock = dir.path().join("state.lock");
+        fs::write(&lock, "pid=1\ntoken=abc\n").expect("write lock");
+        // Force the lock to look abandoned: mtime older than the lease window.
+        let stale = SystemTime::now() - Duration::from_secs(60);
+        fs::File::open(&lock)
+            .expect("open lock")
+            .set_modified(stale)
+            .expect("age lock");
+        let observed = LockSnapshot::read(&lock)
+            .expect("read snapshot")
+            .expect("snapshot exists");
+
+        assert!(
+            recover_lock_if_lease_expired(&lock, &observed, Duration::from_secs(5))
+                .expect("recover")
+        );
+        assert!(!lock.exists(), "unrenewed lock must be recovered");
     }
 }
