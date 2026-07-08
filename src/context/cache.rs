@@ -1,7 +1,9 @@
 use super::canonical_json;
 use crate::{
-    hex::lower_hex, persistence::atomic_write, providers::ChatMessage,
-    providers::ProviderConversationItem,
+    hex::lower_hex,
+    output::redact_sensitive_text,
+    persistence::atomic_write,
+    providers::{ChatMessage, ProviderConversationItem},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -55,6 +57,24 @@ pub struct ContextCacheEntry {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub input_material: String,
+}
+
+impl ContextCacheEntry {
+    fn redacted_for_persistence(&self) -> Self {
+        Self {
+            key: self.key.clone(),
+            token_estimate: self.token_estimate,
+            messages: self
+                .messages
+                .iter()
+                .map(|message| ChatMessage {
+                    role: message.role.clone(),
+                    content: redact_sensitive_text(&message.content),
+                })
+                .collect(),
+            input_material: redact_sensitive_text(&self.input_material),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,7 +145,8 @@ impl ContextCache {
     pub fn write(&self, entry: &ContextCacheEntry) -> anyhow::Result<()> {
         fs::create_dir_all(&self.root)?;
         let path = self.path_for_key(&entry.key)?;
-        atomic_write(&path, serde_json::to_string_pretty(entry)?.as_bytes())?;
+        let sanitized = entry.redacted_for_persistence();
+        atomic_write(&path, serde_json::to_string_pretty(&sanitized)?.as_bytes())?;
         Ok(())
     }
 
@@ -257,5 +278,48 @@ mod tests {
         let reverse = ContextCache::key_for_material("material", &[second, first]);
 
         assert_eq!(forward, reverse);
+    }
+
+    #[test]
+    fn write_redacts_persisted_messages_and_input_material_without_changing_key_metadata() {
+        let temp_dir = tempfile::tempdir().expect("temp dir");
+        let cache = ContextCache::new(temp_dir.path().to_path_buf());
+        let entry = ContextCacheEntry {
+            key: "a".repeat(64),
+            token_estimate: 42,
+            messages: vec![
+                ChatMessage::user("api_key='message-secret' Bearer messageBearerSecret"),
+                ChatMessage::assistant("provider token sk-messageSecret123456789"),
+            ],
+            input_material:
+                "input api_key=input-secret Bearer inputBearerSecret sk-inputSecret123456789"
+                    .to_string(),
+        };
+
+        cache.write(&entry).expect("write cache entry");
+
+        let persisted_path = temp_dir.path().join(format!("{}.json", entry.key));
+        let persisted = fs::read_to_string(persisted_path).expect("persisted cache json");
+        assert!(
+            persisted.contains(&format!("\"key\": \"{}\"", entry.key)),
+            "{persisted}"
+        );
+        assert!(persisted.contains("\"token_estimate\": 42"), "{persisted}");
+        assert!(!persisted.contains("message-secret"), "{persisted}");
+        assert!(!persisted.contains("messageBearerSecret"), "{persisted}");
+        assert!(
+            !persisted.contains("sk-messageSecret123456789"),
+            "{persisted}"
+        );
+        assert!(!persisted.contains("input-secret"), "{persisted}");
+        assert!(!persisted.contains("inputBearerSecret"), "{persisted}");
+        assert!(
+            !persisted.contains("sk-inputSecret123456789"),
+            "{persisted}"
+        );
+        assert!(
+            persisted.contains("<redacted>") || persisted.contains("[REDACTED]"),
+            "{persisted}"
+        );
     }
 }

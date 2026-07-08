@@ -7,6 +7,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ## [Unreleased]
 ### Fixed
 - Hardened MCP OAuth token storage: reject path-traversal server names at the storage boundary (`token_file_path` now validates) and reject symlinked/non-0600 token files on read (mirrors auth-store validation). Closes #258.
+- Closed three redaction gaps where untrusted or unredacted material crossed durability/provider boundaries (issue #261):
+  - Context cache durable JSON writes now redact secrets from `messages` and `input_material` before persistence, preserving cache key and token estimates.
+  - Replay child-session recovery no longer trusts persisted `session_path` from tool output; it derives the trusted path from `sessions_root/subagents/{id}.jsonl` and requires canonical-path equivalence before opening.
+  - Mission Control transcript insertion now sanitizes session header, user prompt, and bash command text before `push_transcript` so control characters and secrets never enter `state.transcript`.
+
 
 
 ### Security
