@@ -29,6 +29,8 @@ jobs:
           CARGO_DENY_VERSION: 0.19.8
         run: cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
       - run: cargo deny check --hide-inclusion-graph
+      - name: Build/proc-macro dependency inventory
+        run: sh scripts/build-deps-inventory.sh
 
   semver:
     name: Public API SemVer
