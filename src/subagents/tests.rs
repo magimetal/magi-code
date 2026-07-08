@@ -291,14 +291,11 @@ fn subagent_activity_sink_edit_tool_result_final_preview_includes_diff() {
     };
     let call = ToolCall {
         id: "child_edit".to_string(),
-        name: "edit".to_string(),
-        arguments: json!({
-            "path":"src/lib.rs",
-            "edits":[{"oldText":"old line\n","newText":"new line\n"}]
-        }),
+        name: "hash_edit".to_string(),
+        arguments: json!({"input":"[src/lib.rs#ABCD]\nSWAP 1.=1:\n+new line"}),
     };
     let result = ToolResult {
-            tool_name: "edit".to_string(),
+            tool_name: "hash_edit".to_string(),
             success: true,
             content: "applied 1 edits".to_string(),
             metadata: json!({"path":"src/lib.rs","edits":1}),
@@ -3020,7 +3017,7 @@ fn child_session_creation_failure_is_reported() {
 }
 
 #[test]
-fn changed_files_reports_successful_write_and_edit_only_sorted_unique() {
+fn changed_files_reports_successful_write_and_hash_edit_only_sorted_unique() {
     let results = vec![
         ToolResult {
             tool_name: "bash".into(),
@@ -3044,7 +3041,7 @@ fn changed_files_reports_successful_write_and_edit_only_sorted_unique() {
             display: crate::tools::ToolResultDisplay::default(),
         },
         ToolResult {
-            tool_name: "edit".into(),
+            tool_name: "hash_edit".into(),
             success: true,
             content: String::new(),
             metadata: json!({"path":"a.txt"}),

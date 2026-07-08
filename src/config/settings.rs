@@ -619,8 +619,8 @@ pub struct ToolSettings {
     pub read: ReadToolSettings,
     #[serde(default, skip_serializing_if = "ViewImageToolSettings::is_default")]
     pub view_image: ViewImageToolSettings,
-    #[serde(default, skip_serializing_if = "EditToolSettings::is_default")]
-    pub edit: EditToolSettings,
+    #[serde(default, skip_serializing_if = "HashEditToolSettings::is_default")]
+    pub hash_edit: HashEditToolSettings,
     #[serde(default, skip_serializing_if = "WriteToolSettings::is_default")]
     pub write: WriteToolSettings,
     #[serde(
@@ -740,7 +740,7 @@ macro_rules! absolute_path_tool_settings {
 
 absolute_path_tool_settings!(
     ReadToolSettings,
-    EditToolSettings,
+    HashEditToolSettings,
     WriteToolSettings,
     GrepToolSettings,
     FindToolSettings,
@@ -1808,7 +1808,7 @@ fn preserve_explicit_empty_disabled_list(
 const KNOWN_TOOL_KEYS: &[&str] = &[
     "read",
     "view_image",
-    "edit",
+    "hash_edit",
     "write",
     "grep",
     "ffgrep",
@@ -2644,6 +2644,22 @@ mod tests {
                 "legacy key survived: {legacy_key}"
             );
         }
+    }
+
+    #[test]
+    fn settings_update_preserves_stale_removed_edit_tool_key_as_unknown() {
+        let mut raw = json!({
+            "tools": {"edit": {"absolute_paths": false}},
+            "selected_primary_agent": "old"
+        });
+        let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+        settings.selected_primary_agent = Some("new".to_string());
+
+        update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+
+        assert_eq!(raw["tools"]["edit"]["absolute_paths"], false);
+        assert_eq!(raw["selected_primary_agent"], "new");
+        assert!(!KNOWN_TOOL_KEYS.contains(&"edit"));
     }
 
     #[test]

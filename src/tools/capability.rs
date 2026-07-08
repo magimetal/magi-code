@@ -4,12 +4,12 @@ use super::{
         AST_GREP_STDOUT_MAX_BYTES, AST_GREP_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES,
         BASH_STDOUT_MAX_BYTES, BROWSER_STDERR_MAX_BYTES, BROWSER_STDOUT_MAX_BYTES,
         BROWSER_TIMEOUT_SECS, CODE_SEARCH_DEFAULT_MAX_TOKENS, CODE_SEARCH_MAX_MAX_TOKENS,
-        CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
-        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
-        FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, REPO_MAP_DEFAULT_MAX_TOKENS,
-        REPO_MAP_MAX_FILES, REPO_MAP_MAX_MAX_TOKENS, REPO_MAP_MAX_SYMBOLS_PER_FILE,
-        REPO_MAP_MIN_MAX_TOKENS, VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS,
-        WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS,
+        CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES,
+        FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+        FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, REPO_MAP_DEFAULT_MAX_TOKENS, REPO_MAP_MAX_FILES,
+        REPO_MAP_MAX_MAX_TOKENS, REPO_MAP_MAX_SYMBOLS_PER_FILE, REPO_MAP_MIN_MAX_TOKENS,
+        VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
+        WEB_SEARCH_MAX_RESULTS,
     },
     contract::{
         BASH_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
@@ -24,7 +24,6 @@ pub enum ToolCapability {
     Read,
     ViewImage,
     Bash,
-    Edit,
     HashEdit,
     Write,
     Grep,
@@ -39,12 +38,11 @@ pub enum ToolCapability {
     AstGrep,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 16] = [
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 15] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
     ToolCapability::Browser,
-    ToolCapability::Edit,
     ToolCapability::HashEdit,
     ToolCapability::Write,
     ToolCapability::Grep,
@@ -58,12 +56,11 @@ pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 16] = [
     ToolCapability::AstGrep,
 ];
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 15] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 14] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
     ToolCapability::Browser,
-    ToolCapability::Edit,
     ToolCapability::HashEdit,
     ToolCapability::Write,
     ToolCapability::Grep,
@@ -83,7 +80,6 @@ impl ToolCapability {
             Self::ViewImage => tool_name::VIEW_IMAGE,
             Self::Bash => tool_name::BASH,
             Self::Browser => tool_name::BROWSER,
-            Self::Edit => tool_name::EDIT,
             Self::HashEdit => tool_name::HASH_EDIT,
             Self::Write => tool_name::WRITE,
             Self::Grep => tool_name::GREP,
@@ -174,32 +170,6 @@ impl ToolCapability {
                 "x-timeoutSeconds": BROWSER_TIMEOUT_SECS,
                 "x-stdoutMaxBytes": BROWSER_STDOUT_MAX_BYTES,
                 "x-stderrMaxBytes": BROWSER_STDERR_MAX_BYTES
-            }),
-            Self::Edit => json!({
-                "type": "object",
-                "properties": {
-                    (arg_key::PATH): {"type": "string"},
-                    (arg_key::ALLOW_MULTIPLE_MATCHES): {"type": "boolean"},
-                    (arg_key::EDITS): {
-                        "type": "array",
-                        "minItems": 1,
-                        "maxItems": FILE_EDIT_MAX_COUNT,
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "oldText": {"type": "string"},
-                                "newText": {"type": "string"}
-                            },
-                            "required": ["oldText", "newText"],
-                            "additionalProperties": false
-                        }
-                    }
-                },
-                "required": [arg_key::PATH, arg_key::EDITS],
-                "additionalProperties": false,
-                "x-targetMaxBytes": FILE_EDIT_TARGET_MAX_BYTES,
-                "x-editTextMaxBytes": FILE_EDIT_TEXT_MAX_BYTES,
-                "x-writeMaxBytes": FILE_WRITE_MAX_BYTES
             }),
             Self::HashEdit => json!({
                 "type": "object",
@@ -426,7 +396,6 @@ mod tests {
             ToolCapability::ViewImage => include_str!("../../prompts/tools/view_image.md").trim(),
             ToolCapability::Bash => include_str!("../../prompts/tools/bash.md").trim(),
             ToolCapability::Browser => include_str!("../../prompts/tools/browser.md").trim(),
-            ToolCapability::Edit => include_str!("../../prompts/tools/edit.md").trim(),
             ToolCapability::HashEdit => include_str!("../../prompts/tools/hash_edit.md").trim(),
             ToolCapability::Write => include_str!("../../prompts/tools/write.md").trim(),
             ToolCapability::Grep => include_str!("../../prompts/tools/grep.md").trim(),
@@ -537,6 +506,7 @@ mod tests {
 
     #[test]
     fn hash_edit_dispatch_name_and_schema_are_registered() {
+        assert_eq!(ToolCapability::from_dispatch_name("edit"), None);
         assert_eq!(
             ToolCapability::from_dispatch_name("hash_edit"),
             Some(ToolCapability::HashEdit)

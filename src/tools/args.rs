@@ -22,7 +22,6 @@ pub(crate) const FILE_READ_MAX_FILES: usize = 8;
 pub(crate) const FILE_WRITE_MAX_BYTES: usize = 1024 * 1024;
 pub(crate) const FILE_EDIT_TARGET_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_EDIT_TEXT_MAX_BYTES: usize = 256 * 1024;
-pub(crate) const FILE_EDIT_MAX_COUNT: usize = 64;
 pub(crate) const FIND_DEFAULT_LIMIT: usize = 50;
 pub(crate) const FIND_MAX_LIMIT: usize = 200;
 pub(crate) const REPO_MAP_DEFAULT_MAX_TOKENS: usize = 4096;
@@ -237,24 +236,6 @@ fn validate_browser_connect_url(url: &str) -> anyhow::Result<()> {
 pub(crate) struct WriteArgs {
     pub(crate) path: String,
     pub(crate) content: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EditArgs {
-    pub(crate) path: String,
-    #[serde(default)]
-    pub(crate) allow_multiple_matches: bool,
-    pub(crate) edits: Vec<TextEdit>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct TextEdit {
-    #[serde(rename = "oldText")]
-    pub(crate) old_text: String,
-    #[serde(rename = "newText")]
-    pub(crate) new_text: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

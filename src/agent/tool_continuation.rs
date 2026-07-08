@@ -118,23 +118,22 @@ mod tests {
     }
 
     #[test]
-    fn running_edit_activity_metadata_includes_edit_count_without_payloads() {
+    fn running_hash_edit_activity_metadata_includes_bytes_without_payloads() {
         let call = ToolCall {
-            id: "call_edit".to_string(),
-            name: "edit".to_string(),
-            arguments: json!({"path":"file.txt","edits":[{"oldText":"secret","newText":"other"}]}),
+            id: "call_hash_edit".to_string(),
+            name: "hash_edit".to_string(),
+            arguments: json!({"input":"[file.txt#ABCD]\nSWAP 1.=1:\n+other"}),
         };
 
         let metadata = tool_activity_metadata(&call, None);
 
-        assert_eq!(metadata.label, "edit file.txt");
+        assert_eq!(metadata.label, "hash_edit");
         assert_eq!(
             metadata.fields,
-            vec![("edit_count".to_string(), "1".to_string())]
+            vec![("bytes".to_string(), "33".to_string())]
         );
         let debug = format!("{metadata:?}");
-        assert!(!debug.contains("oldText"));
-        assert!(!debug.contains("newText"));
+        assert!(!debug.contains("SWAP"));
         assert!(!debug.contains("secret"));
     }
 }

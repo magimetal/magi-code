@@ -894,11 +894,11 @@ fn bash_call(id: &str, command: &str) -> ProviderEvent {
     tool_call(id, "bash", json!({"command": command}))
 }
 
-fn edit_call(id: &str, path: &str, old_text: &str, new_text: &str) -> ProviderEvent {
+fn edit_call(id: &str, path: &str, _old_text: &str, new_text: &str) -> ProviderEvent {
     tool_call(
         id,
-        "edit",
-        json!({"path": path, "edits": [{"oldText": old_text, "newText": new_text}]}),
+        "hash_edit",
+        json!({"input": format!("[{path}#ABCD]\nSWAP 1.=1:\n+{new_text}")}),
     )
 }
 

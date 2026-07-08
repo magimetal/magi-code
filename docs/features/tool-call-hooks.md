@@ -15,7 +15,7 @@ Hook facts:
 - Disabled by default. No hook process starts unless `hooks.enabled` is `true` and at least one matching hook is configured.
 - Successful hook visibility in Mission Control is separate and off by default. Set `hooks.show_in_tui: true` to show running/success/failure hook rows in the TUI activity tree; this does not enable hooks by itself.
 - Provider context injection visibility in Mission Control uses separate `hooks.injected_content.*` settings. `hooks.show_in_tui` does not control injected-content transcript or activity-tree rows.
-- Hooks wrap built-in tools only: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, and `code_search`.
+- Hooks wrap built-in tools only: `read`, `bash`/`shell`, `hash_edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, and `code_search`.
 - Each hook receives one JSON payload on stdin and runs in the active agent cwd. For subagent child tool calls, inherited hooks run in the child task cwd, not the parent cwd.
 - Hook stdout/stderr is local diagnostic material by default. It is not sent to providers and cannot rewrite tool arguments or results. Exception: successful `after_tool`, `after_assistant`, and `after_reasoning` hooks can opt in to provider-visible context injection with `provider_context_injection: true` and a bounded `context_items` JSON stdout contract.
 - `before_tool` hooks never inject provider-visible context, even if injection fields are present for config symmetry.
@@ -119,7 +119,7 @@ Hook definition fields inside `before_tool` or `after_tool`:
 | `stderr_max_bytes` | integer | global `hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
 | `provider_context_injection` | boolean | global `hooks.provider_context_injection` | Per-hook override for `after_tool` provider context injection. Has no runtime effect for `before_tool`. |
 | `provider_context_max_bytes` | integer | global `hooks.provider_context_max_bytes` | Per-hook context byte limit, `1` to `16384`. |
-| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, `code_search`. Has no effect for `after_assistant` / `after_reasoning`. |
+| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `hash_edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, `code_search`. Has no effect for `after_assistant` / `after_reasoning`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. Has no effect for `after_assistant` / `after_reasoning`. |
 
 Hard runtime limit: hook stdin JSON stays capped at 1 MiB. Redacted payloads are summarized before spawn. Trusted `payload: "full"` bodies that would exceed the cap are moved to an ephemeral local `payload_ref` file when possible; otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded legacy summaries.
@@ -145,7 +145,7 @@ Complete example:
       {
         "label": "audit-before",
         "command": "./scripts/magi-hooks/audit-jsonl.sh",
-        "include_tools": ["bash", "write", "edit"]
+        "include_tools": ["bash", "write", "hash_edit"]
       },
       {
         "label": "block-dangerous-bash",
@@ -340,12 +340,12 @@ Context metadata availability:
 | `subagent` | `true` only for child subagent runs. |
 | `timestamp` | Hook payload construction time in UTC. |
 
-`affected_paths` is a bounded allowlisted array. `read.path` and `ffgrep.path` use `kind: "read_target"`; `write.path` uses `kind: "write_target"`; `edit.path` uses `kind: "edit_target"`. `source` names the structured field, currently `request.path`. Unsafe traversal, cwd/root escapes, overlong paths, and symlink-resolved escapes are omitted. Bash command text, stdout/stderr, model prose, and arbitrary strings are never parsed for paths.
+`affected_paths` is a bounded allowlisted array. `read.path` and `ffgrep.path` use `kind: "read_target"`; `write.path` uses `kind: "write_target"`. `source` names the structured field, currently `request.path`. Unsafe traversal, cwd/root escapes, overlong paths, and symlink-resolved escapes are omitted. Bash command text, stdout/stderr, model prose, and arbitrary strings are never parsed for paths.
 
 `payload: "redacted"` summarizes or removes sensitive material before the hook sees it:
 
 - command bodies: `command`, `cmd`
-- file/edit contents: `content`, `oldText`, `old_text`, `newText`, `new_text`
+- file contents: `content`; hash-edit patch text: `input`
 - captured output: `stdout`, `stderr`, `output`
 - credential-shaped keys: API keys, tokens, bearer/OAuth values, auth codes, account ids, and similar fields
 - credential-shaped substrings inside strings
@@ -664,7 +664,7 @@ Include/exclude tools example:
       {
         "label": "mutating-tools-only",
         "command": "./scripts/magi-hooks/mutation-gate.sh",
-        "include_tools": ["write", "edit", "bash"]
+        "include_tools": ["write", "hash_edit", "bash"]
       }
     ],
     "after_tool": [

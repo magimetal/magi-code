@@ -715,13 +715,6 @@ fn affected_path_source(tool_name: &str, policies: HookPathPolicies) -> Option<A
                 allow_absolute_paths: policies.write_absolute_paths,
             },
         }),
-        "edit" => Some(AffectedPathSource {
-            kind: "edit_target",
-            source: "request.path",
-            resolution: AffectedPathResolution::Existing {
-                allow_absolute_paths: policies.edit_absolute_paths,
-            },
-        }),
         _ => None,
     }
 }

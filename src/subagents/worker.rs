@@ -606,7 +606,9 @@ fn failed_subagent_session_snapshot(session: Option<&crate::sessions::Session>) 
 pub(super) fn changed_files_from_tool_results(tool_results: &[ToolResult]) -> Vec<PathBuf> {
     tool_results
         .iter()
-        .filter(|result| result.success && matches!(result.tool_name.as_str(), "write" | "edit"))
+        .filter(|result| {
+            result.success && matches!(result.tool_name.as_str(), "write" | "hash_edit")
+        })
         .filter_map(|result| result.metadata.get("path").and_then(Value::as_str))
         .map(PathBuf::from)
         .collect::<BTreeSet<_>>()

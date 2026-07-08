@@ -331,7 +331,7 @@ fn later_budgeted_drain_resumes_and_applies_run_finished() {
 fn budgeted_drain_merges_strongest_git_refresh_within_chunk() {
     let (sender, receiver) = bounded::<TuiEvent>(4);
     send_tool_result(&sender, "write", true);
-    send_tool_result(&sender, "edit", true);
+    send_tool_result(&sender, "hash_edit", true);
     let mut ui_state = state::MissionControlState::default();
     ui_state.set_right_column_tab(state::RightColumnTab::Git);
 
@@ -354,7 +354,7 @@ fn budgeted_drain_merges_strongest_git_refresh_within_chunk() {
 #[test]
 fn active_git_tab_tool_result_requests_status_and_selected_diff() {
     let (sender, receiver) = bounded::<TuiEvent>(1);
-    send_tool_result(&sender, "edit", true);
+    send_tool_result(&sender, "hash_edit", true);
     let mut state = state::MissionControlState::default();
     state.set_right_column_tab(state::RightColumnTab::Git);
 

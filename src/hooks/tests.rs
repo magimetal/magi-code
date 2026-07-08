@@ -638,9 +638,7 @@ fn affected_paths_include_allowed_absolute_tool_paths() {
     fs::create_dir_all(&cwd).unwrap();
     fs::create_dir_all(&outside).unwrap();
     let read_target = outside.join("read.txt");
-    let edit_target = outside.join("edit.txt");
     fs::write(&read_target, "read").unwrap();
-    fs::write(&edit_target, "old").unwrap();
 
     let policies = HookPathPolicies::default();
     let read_paths = affected_path_values(&cwd, "read", &read_target, policies);
@@ -648,7 +646,6 @@ fn affected_paths_include_allowed_absolute_tool_paths() {
     let fffind_paths = affected_path_values(&cwd, "fffind", &outside, policies);
     let list_files_paths = affected_path_values(&cwd, "list_files", &outside, policies);
     let write_paths = affected_path_values(&cwd, "write", &outside.join("new.txt"), policies);
-    let edit_paths = affected_path_values(&cwd, "edit", &edit_target, policies);
 
     assert_eq!(
         read_paths[0]["path"],
@@ -672,12 +669,7 @@ fn affected_paths_include_allowed_absolute_tool_paths() {
         write_paths[0]["path"],
         outside.join("new.txt").display().to_string()
     );
-    assert_eq!(
-        edit_paths[0]["path"],
-        edit_target.canonicalize().unwrap().display().to_string()
-    );
     assert_eq!(write_paths[0]["kind"], "write_target");
-    assert_eq!(edit_paths[0]["kind"], "edit_target");
 }
 
 #[test]
@@ -688,12 +680,9 @@ fn affected_paths_omit_disallowed_absolute_tool_paths() {
     fs::create_dir_all(&cwd).unwrap();
     fs::create_dir_all(&outside).unwrap();
     let read_target = outside.join("read.txt");
-    let edit_target = outside.join("edit.txt");
     fs::write(&read_target, "read").unwrap();
-    fs::write(&edit_target, "old").unwrap();
     let policies = HookPathPolicies {
         read_absolute_paths: false,
-        edit_absolute_paths: false,
         write_absolute_paths: false,
         grep_absolute_paths: false,
         find_absolute_paths: false,
@@ -705,7 +694,6 @@ fn affected_paths_omit_disallowed_absolute_tool_paths() {
     assert!(affected_path_values(&cwd, "fffind", &outside, policies)[0].is_null());
     assert!(affected_path_values(&cwd, "list_files", &outside, policies)[0].is_null());
     assert!(affected_path_values(&cwd, "write", &outside.join("new.txt"), policies)[0].is_null());
-    assert!(affected_path_values(&cwd, "edit", &edit_target, policies)[0].is_null());
 }
 
 #[cfg(unix)]
@@ -718,35 +706,14 @@ fn affected_paths_omit_targets_under_symlink_parent_escape() {
     let outside = temp.path().join("outside");
     fs::create_dir_all(&cwd).unwrap();
     fs::create_dir_all(&outside).unwrap();
-    fs::write(outside.join("edit.txt"), "old").unwrap();
     symlink(&outside, cwd.join("link")).unwrap();
     let policies = HookPathPolicies {
-        edit_absolute_paths: false,
         write_absolute_paths: false,
         ..HookPathPolicies::default()
     };
 
     let write_paths = affected_path_values(&cwd, "write", Path::new("link/new.txt"), policies);
-    let edit_paths = affected_path_values(&cwd, "edit", Path::new("link/edit.txt"), policies);
-
     assert!(write_paths.as_array().unwrap().is_empty());
-    assert!(edit_paths.as_array().unwrap().is_empty());
-}
-
-#[test]
-fn affected_paths_omit_non_existing_edit_targets() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let cwd = temp.path().join("cwd");
-    fs::create_dir_all(&cwd).unwrap();
-
-    let paths = affected_path_values(
-        &cwd,
-        "edit",
-        Path::new("missing.txt"),
-        HookPathPolicies::default(),
-    );
-
-    assert!(paths.as_array().unwrap().is_empty());
 }
 
 #[test]

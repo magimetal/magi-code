@@ -1,7 +1,6 @@
 use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        EditArgs, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES,
         FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
         ReadArgs, WebFetchArgs, WriteArgs,
     },
@@ -48,10 +47,10 @@ impl ExistingPathPolicy {
         }
     }
 
-    pub(super) fn edit(allow_absolute_paths: bool) -> Self {
+    pub(super) fn hash_edit(allow_absolute_paths: bool) -> Self {
         Self {
             allow_absolute_paths,
-            setting_name: "tools.edit.absolute_paths",
+            setting_name: "tools.hash_edit.absolute_paths",
         }
     }
 
@@ -581,164 +580,6 @@ impl ToolRuntime {
         })
     }
 
-    pub(super) fn edit(&self, args: EditArgs) -> anyhow::Result<ToolResult> {
-        if args.edits.is_empty() {
-            anyhow::bail!("edits must not be empty");
-        }
-        if args.edits.len() > FILE_EDIT_MAX_COUNT {
-            anyhow::bail!(
-                "edit count is {}; limit is {FILE_EDIT_MAX_COUNT}",
-                args.edits.len()
-            );
-        }
-        for (index, edit) in args.edits.iter().enumerate() {
-            if edit.old_text.len() > FILE_EDIT_TEXT_MAX_BYTES {
-                anyhow::bail!(
-                    "edit {index} old_text is {} bytes; limit is {FILE_EDIT_TEXT_MAX_BYTES} bytes",
-                    edit.old_text.len()
-                );
-            }
-            if edit.new_text.len() > FILE_EDIT_TEXT_MAX_BYTES {
-                anyhow::bail!(
-                    "edit {index} new_text is {} bytes; limit is {FILE_EDIT_TEXT_MAX_BYTES} bytes",
-                    edit.new_text.len()
-                );
-            }
-        }
-        let user_path = PathBuf::from(&args.path);
-        let candidate = if user_path.is_absolute() {
-            user_path.clone()
-        } else {
-            self.cwd.join(&user_path)
-        };
-        if fs::symlink_metadata(&candidate)
-            .map(|metadata| metadata.file_type().is_symlink())
-            .unwrap_or(false)
-        {
-            anyhow::bail!(
-                "edit target '{}' must not be a symlink",
-                candidate.display()
-            );
-        }
-        let path = self.resolve_existing_path(
-            &args.path,
-            ExistingPathPolicy::edit(self.edit_absolute_paths),
-        )?;
-        let lock = self.file_lock(&path)?;
-        let _guard = lock
-            .lock()
-            .map_err(|_| anyhow::anyhow!("file mutation lock poisoned for '{}'", path.display()))?;
-        let _cross_process_guard = CrossProcessFileLock::acquire(&path)?;
-        let target_bytes = fs::metadata(&path)?.len();
-        if target_bytes > FILE_EDIT_TARGET_MAX_BYTES {
-            anyhow::bail!(
-                "edit target is {target_bytes} bytes; limit is {FILE_EDIT_TARGET_MAX_BYTES} bytes"
-            );
-        }
-        let original = fs::read_to_string(&path)?;
-        let pre_snapshot = self
-            .snapshot_eligible(&path)
-            .then(|| original.as_bytes().to_vec());
-        let missing_edits = args
-            .edits
-            .iter()
-            .enumerate()
-            .filter(|(_, edit)| !edit.old_text.is_empty() && !original.contains(&edit.old_text))
-            .map(|(index, edit)| (index, edit.old_text.as_str()))
-            .collect::<Vec<_>>();
-        if !missing_edits.is_empty() {
-            let details = missing_edits
-                .iter()
-                .map(|(index, old_text)| {
-                    format!(
-                        "edit {index}: \"{}\"",
-                        truncate_old_text_preview(old_text, 80)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("; ");
-            anyhow::bail!(
-                "{} edit(s) old_text not found: {details}",
-                missing_edits.len()
-            );
-        }
-        let mut ranges = Vec::new();
-        for (index, edit) in args.edits.iter().enumerate() {
-            if edit.old_text.is_empty() {
-                anyhow::bail!("edit {index} old_text must not be empty");
-            }
-            let matches = original.match_indices(&edit.old_text).collect::<Vec<_>>();
-            if !args.allow_multiple_matches && matches.len() > 1 {
-                anyhow::bail!(
-                    "edit {index} old_text is ambiguous ({} matches)",
-                    matches.len()
-                );
-            }
-            let selected_matches = if args.allow_multiple_matches {
-                matches.as_slice()
-            } else {
-                &matches[..1]
-            };
-            for (start, _) in selected_matches {
-                let start = *start;
-                let end = start + edit.old_text.len();
-                ranges.push((start, end, index));
-            }
-        }
-        let replacement_count = ranges.len();
-        ranges.sort_by_key(|range| range.0);
-        for pair in ranges.windows(2) {
-            if pair[0].1 > pair[1].0 {
-                anyhow::bail!("edits {} and {} overlap", pair[0].2, pair[1].2);
-            }
-        }
-        let mut next = String::with_capacity(original.len());
-        let mut cursor = 0;
-        let mut applied_edits = Vec::new();
-        for (start, end, index) in ranges {
-            next.push_str(&original[cursor..start]);
-            let new_start = next.len();
-            next.push_str(&args.edits[index].new_text);
-            let new_end = next.len();
-            applied_edits.push(AppliedEdit {
-                old_start: start,
-                old_end: end,
-                new_start,
-                new_end,
-            });
-            cursor = end;
-        }
-        next.push_str(&original[cursor..]);
-        if next.len() > FILE_WRITE_MAX_BYTES {
-            anyhow::bail!(
-                "edited content is {} bytes; write limit is {FILE_WRITE_MAX_BYTES} bytes",
-                next.len()
-            );
-        }
-        if let Some(parent) = path.parent() {
-            self.ensure_parent_inside_after_creation(
-                parent,
-                self.edit_absolute_paths && PathBuf::from(&args.path).is_absolute(),
-            )?;
-        }
-        let edit_diff = edit_unified_diff(&path, &original, &next, &applied_edits);
-        atomic_write(&path, next.as_bytes())?;
-        self.record_file_snapshot(
-            SnapshotTool::Edit,
-            &path,
-            pre_snapshot.as_deref(),
-            Some(next.as_bytes()),
-        );
-        Ok(ToolResult {
-            tool_name: tool_name::EDIT.to_string(),
-            success: true,
-            content: edit_success_content(args.edits.len(), replacement_count),
-            metadata: json!({(meta::PATH): path, (meta::EDITS): args.edits.len(), (meta::REPLACEMENTS): replacement_count}),
-            display: ToolResultDisplay {
-                edit_diff: Some(edit_diff),
-            },
-        })
-    }
     fn snapshot_eligible(&self, path: &Path) -> bool {
         let Some(context) = self.checkpoint_context() else {
             return false;
@@ -964,187 +805,6 @@ fn append_notice_with_cap(output: &mut String, notice: &str) {
     output.push_str(&notice[..end]);
 }
 
-fn truncate_old_text_preview(text: &str, max_chars: usize) -> String {
-    text.chars().take(max_chars).collect()
-}
-
-fn edit_success_content(edit_count: usize, replacement_count: usize) -> String {
-    if edit_count == replacement_count {
-        return format!("applied {edit_count} edits");
-    }
-    let edit_unit = if edit_count == 1 { "edit" } else { "edits" };
-    format!("applied {replacement_count} replacements across {edit_count} {edit_unit}")
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct AppliedEdit {
-    old_start: usize,
-    old_end: usize,
-    new_start: usize,
-    new_end: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct DiffRegion {
-    old_start: usize,
-    old_end: usize,
-    new_start: usize,
-    new_end: usize,
-}
-
-fn edit_unified_diff(path: &Path, original: &str, next: &str, edits: &[AppliedEdit]) -> String {
-    const CONTEXT_LINES: usize = 3;
-    let old_lines = diff_lines(original);
-    let new_lines = diff_lines(next);
-    let mut regions = edits
-        .iter()
-        .map(|edit| diff_region_for_edit(original, next, edit, old_lines.len(), new_lines.len()))
-        .collect::<Vec<_>>();
-    coalesce_diff_regions(&mut regions);
-
-    let mut hunks: Vec<DiffRegion> = Vec::new();
-    for region in regions.iter().copied() {
-        let window = DiffRegion {
-            old_start: region.old_start.saturating_sub(CONTEXT_LINES),
-            old_end: (region.old_end + CONTEXT_LINES).min(old_lines.len()),
-            new_start: region.new_start.saturating_sub(CONTEXT_LINES),
-            new_end: (region.new_end + CONTEXT_LINES).min(new_lines.len()),
-        };
-        if let Some(previous) = hunks.last_mut()
-            && (window.old_start <= previous.old_end || window.new_start <= previous.new_end)
-        {
-            previous.old_end = previous.old_end.max(window.old_end);
-            previous.new_end = previous.new_end.max(window.new_end);
-            continue;
-        }
-        hunks.push(window);
-    }
-
-    let display_path = path.display();
-    let mut output = format!(
-        "diff --git a/{display_path} b/{display_path}\n--- a/{display_path}\n+++ b/{display_path}"
-    );
-    for hunk in hunks {
-        output.push('\n');
-        output.push_str(&format!(
-            "@@ -{},{} +{},{} @@",
-            hunk.old_start + 1,
-            hunk.old_end.saturating_sub(hunk.old_start),
-            hunk.new_start + 1,
-            hunk.new_end.saturating_sub(hunk.new_start)
-        ));
-        let changed = regions
-            .iter()
-            .copied()
-            .filter(|region| region.old_start < hunk.old_end && region.old_end > hunk.old_start)
-            .collect::<Vec<_>>();
-        let mut old_cursor = hunk.old_start;
-        for region in changed {
-            for line in &old_lines[old_cursor..region.old_start] {
-                output.push('\n');
-                output.push(' ');
-                output.push_str(line);
-            }
-            for line in &old_lines[region.old_start..region.old_end] {
-                output.push('\n');
-                output.push('-');
-                output.push_str(line);
-            }
-            for line in &new_lines[region.new_start..region.new_end] {
-                output.push('\n');
-                output.push('+');
-                output.push_str(line);
-            }
-            old_cursor = region.old_end;
-        }
-        for line in &old_lines[old_cursor..hunk.old_end] {
-            output.push('\n');
-            output.push(' ');
-            output.push_str(line);
-        }
-    }
-    output
-}
-
-fn coalesce_diff_regions(regions: &mut Vec<DiffRegion>) {
-    regions.sort_by_key(|region| (region.old_start, region.new_start));
-    let mut merged: Vec<DiffRegion> = Vec::with_capacity(regions.len());
-    for region in regions.drain(..) {
-        if let Some(previous) = merged.last_mut()
-            && (region.old_start <= previous.old_end || region.new_start <= previous.new_end)
-        {
-            previous.old_end = previous.old_end.max(region.old_end);
-            previous.new_end = previous.new_end.max(region.new_end);
-            continue;
-        }
-        merged.push(region);
-    }
-    *regions = merged;
-}
-fn diff_region_for_edit(
-    original: &str,
-    next: &str,
-    edit: &AppliedEdit,
-    old_line_count: usize,
-    new_line_count: usize,
-) -> DiffRegion {
-    let old_start = line_index_at_byte(original, edit.old_start);
-    let old_end = line_exclusive_at_byte(original, edit.old_end, old_line_count);
-    let new_start = line_index_at_byte(next, edit.new_start);
-    let mut new_end = line_exclusive_at_byte(next, edit.new_end, new_line_count);
-    if edit.new_start == edit.new_end
-        && !deletion_removed_complete_lines(original, edit.old_start, edit.old_end)
-        && new_start < new_line_count
-    {
-        new_end = (new_start + 1).min(new_line_count);
-    }
-    DiffRegion {
-        old_start,
-        old_end,
-        new_start,
-        new_end,
-    }
-}
-
-fn deletion_removed_complete_lines(original: &str, old_start: usize, old_end: usize) -> bool {
-    is_line_start(original, old_start)
-        && (old_end == original.len() || original[..old_end].ends_with('\n'))
-}
-
-fn is_line_start(text: &str, byte: usize) -> bool {
-    byte == 0 || text[..byte].ends_with('\n')
-}
-
-fn diff_lines(text: &str) -> Vec<String> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    text.split_inclusive('\n')
-        .map(|line| {
-            let line = line.strip_suffix('\n').unwrap_or(line);
-            line.strip_suffix('\r').unwrap_or(line).to_string()
-        })
-        .collect()
-}
-
-fn line_index_at_byte(text: &str, byte: usize) -> usize {
-    text[..byte].bytes().filter(|byte| *byte == b'\n').count()
-}
-
-fn line_exclusive_at_byte(text: &str, byte: usize, total_lines: usize) -> usize {
-    if byte == 0 {
-        return 0;
-    }
-    let before = &text[..byte];
-    let newlines = before.bytes().filter(|byte| *byte == b'\n').count();
-    let exclusive = if before.ends_with('\n') {
-        newlines
-    } else {
-        newlines + 1
-    };
-    exclusive.min(total_lines)
-}
-
 fn nearest_existing_ancestor(path: &Path) -> anyhow::Result<PathBuf> {
     let mut cursor = path;
     loop {
@@ -1178,7 +838,7 @@ mod tests {
         checkpoints::{CheckpointStore, SnapshotContext},
         config::McPaths,
         tools::{
-            args::{ReadArgs, TextEdit, WriteArgs},
+            args::{ReadArgs, WriteArgs},
             hash_edit::format::compute_file_hash,
         },
     };
@@ -1368,66 +1028,6 @@ mod tests {
     }
 
     #[test]
-    fn edit_records_pre_and_post_snapshot() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mc = tempfile::tempdir().expect("mc");
-        fs::write(dir.path().join("file.txt"), "old").unwrap();
-        let runtime = runtime_with_checkpoints(dir.path(), mc.path());
-
-        runtime
-            .edit(EditArgs {
-                path: "file.txt".to_string(),
-                allow_multiple_matches: false,
-                edits: vec![TextEdit {
-                    old_text: "old".to_string(),
-                    new_text: "new".to_string(),
-                }],
-            })
-            .unwrap();
-
-        let records = runtime
-            .checkpoint_context()
-            .unwrap()
-            .store
-            .read_records("session")
-            .records;
-        assert_eq!(records.len(), 1);
-        assert!(records[0].event.pre.is_some());
-        assert!(records[0].event.post.is_some());
-    }
-
-    #[test]
-    fn failed_edit_does_not_record_snapshot() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mc = tempfile::tempdir().expect("mc");
-        fs::write(dir.path().join("file.txt"), "old").unwrap();
-        let runtime = runtime_with_checkpoints(dir.path(), mc.path());
-
-        assert!(
-            runtime
-                .edit(EditArgs {
-                    path: "file.txt".to_string(),
-                    allow_multiple_matches: false,
-                    edits: vec![TextEdit {
-                        old_text: "missing".to_string(),
-                        new_text: "new".to_string(),
-                    }],
-                })
-                .is_err()
-        );
-
-        assert!(
-            runtime
-                .checkpoint_context()
-                .unwrap()
-                .store
-                .read_records("session")
-                .records
-                .is_empty()
-        );
-    }
-
-    #[test]
     fn write_waits_for_cross_process_file_lock() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("file.txt");
@@ -1453,39 +1053,5 @@ mod tests {
             .expect("writer thread")
             .expect("write succeeds");
         assert_eq!(fs::read_to_string(&path).expect("read written file"), "new");
-    }
-
-    #[test]
-    fn edit_waits_for_cross_process_file_lock() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("file.txt");
-        fs::write(&path, "old").expect("write original");
-        let held_lock = CrossProcessFileLock::acquire(&path).expect("hold lock");
-        let runtime = ToolRuntime::new(dir.path()).expect("runtime");
-
-        let editor = thread::spawn(move || {
-            runtime.edit(EditArgs {
-                path: "file.txt".to_string(),
-                allow_multiple_matches: false,
-                edits: vec![TextEdit {
-                    old_text: "old".to_string(),
-                    new_text: "new".to_string(),
-                }],
-            })
-        });
-
-        thread::sleep(Duration::from_millis(100));
-        assert_eq!(
-            fs::read_to_string(&path).expect("read unchanged file"),
-            "old",
-            "edit ran while cross-process lock was held"
-        );
-        drop(held_lock);
-
-        editor
-            .join()
-            .expect("editor thread")
-            .expect("edit succeeds");
-        assert_eq!(fs::read_to_string(&path).expect("read edited file"), "new");
     }
 }

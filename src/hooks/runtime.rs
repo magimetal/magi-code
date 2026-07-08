@@ -53,7 +53,6 @@ pub(crate) struct HookRuntime {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct HookPathPolicies {
     pub(super) read_absolute_paths: bool,
-    pub(super) edit_absolute_paths: bool,
     pub(super) write_absolute_paths: bool,
     pub(super) grep_absolute_paths: bool,
     pub(super) find_absolute_paths: bool,
@@ -64,7 +63,6 @@ impl HookPathPolicies {
     fn from_tool_settings(settings: &ToolSettings) -> Self {
         Self {
             read_absolute_paths: settings.read.absolute_paths,
-            edit_absolute_paths: settings.edit.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
             grep_absolute_paths: settings.grep.absolute_paths,
             find_absolute_paths: settings.find.absolute_paths,
@@ -77,7 +75,6 @@ impl Default for HookPathPolicies {
     fn default() -> Self {
         Self {
             read_absolute_paths: true,
-            edit_absolute_paths: true,
             write_absolute_paths: true,
             grep_absolute_paths: true,
             find_absolute_paths: true,

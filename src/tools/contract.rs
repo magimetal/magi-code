@@ -9,8 +9,6 @@ pub(crate) mod arg_key {
     pub(crate) const COMMAND: &str = "command";
     pub(crate) const CMD: &str = "cmd";
     pub(crate) const TIMEOUT: &str = "timeout";
-    pub(crate) const EDITS: &str = "edits";
-    pub(crate) const ALLOW_MULTIPLE_MATCHES: &str = "allow_multiple_matches";
     pub(crate) const CONTENT: &str = "content";
     pub(crate) const INPUT: &str = "input";
     pub(crate) const PATTERN: &str = "pattern";
@@ -48,8 +46,6 @@ pub(crate) mod display_label {
     pub(crate) const EXIT_CODE: &str = "EXIT_CODE";
     pub(crate) const TIMED_OUT: &str = "TIMED_OUT";
     pub(crate) const CLEANUP_WARNING: &str = "CLEANUP_WARNING";
-    pub(crate) const EDIT_COUNT: &str = "EDIT_COUNT";
-    pub(crate) const REPLACEMENTS: &str = "REPLACEMENTS";
     pub(crate) const CONTENT_BYTES: &str = "CONTENT_BYTES";
     pub(crate) const PATTERN: &str = "PATTERN";
     pub(crate) const LANGUAGE: &str = "LANGUAGE";
@@ -104,8 +100,6 @@ pub(crate) mod metadata_key {
     pub(crate) const BYTES: &str = "bytes";
     pub(crate) const BYTE_LIMIT: &str = "byte_limit";
     pub(crate) const LINE_LIMIT: &str = "line_limit";
-    pub(crate) const EDITS: &str = "edits";
-    pub(crate) const REPLACEMENTS: &str = "replacements";
     pub(crate) const EXIT_CODE: &str = "exit_code";
     pub(crate) const TIMED_OUT: &str = "timed_out";
     pub(crate) const STDOUT: &str = "stdout";
@@ -182,7 +176,6 @@ pub(crate) mod tool_name {
     pub(crate) const READ: &str = "read";
     pub(crate) const VIEW_IMAGE: &str = "view_image";
     pub(crate) const BASH: &str = "bash";
-    pub(crate) const EDIT: &str = "edit";
     pub(crate) const HASH_EDIT: &str = "hash_edit";
     pub(crate) const WRITE: &str = "write";
     pub(crate) const GREP: &str = "grep";

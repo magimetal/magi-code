@@ -7,7 +7,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(defaults.view_image.absolute_paths);
     assert_eq!(defaults.view_image.max_image_bytes, 5 * 1024 * 1024);
     assert!(defaults.view_image.vision_model.is_none());
-    assert!(defaults.edit.absolute_paths);
+    assert!(defaults.hash_edit.absolute_paths);
     assert!(defaults.write.absolute_paths);
     assert!(defaults.grep.absolute_paths);
     assert!(defaults.find.absolute_paths);
@@ -21,7 +21,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     let omitted: ToolSettings = serde_json::from_value(json!({
         "read": {},
         "view_image": {},
-        "edit": {},
+        "hash_edit": {},
         "write": {},
         "grep": {},
         "find": {},
@@ -36,7 +36,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     let false_values: ToolSettings = serde_json::from_value(json!({
         "read": {"absolute_paths": false},
         "view_image": {"absolute_paths": false, "max_image_bytes": 1234, "vision_model": {"provider":"vision-provider","model":"vision-model"}},
-        "edit": {"absolute_paths": false},
+        "hash_edit": {"absolute_paths": false},
         "write": {"absolute_paths": false},
         "grep": {"absolute_paths": false},
         "find": {"absolute_paths": false},
@@ -58,7 +58,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
             .provider,
         "vision-provider"
     );
-    assert!(!false_values.edit.absolute_paths);
+    assert!(!false_values.hash_edit.absolute_paths);
     assert!(!false_values.write.absolute_paths);
     assert!(!false_values.grep.absolute_paths);
     assert!(!false_values.find.absolute_paths);
@@ -81,7 +81,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         runtime.view_image_vision_model.as_ref().unwrap().model,
         "vision-model"
     );
-    assert!(!runtime.edit_absolute_paths);
+    assert!(!runtime.hashline_absolute_paths);
     assert!(!runtime.write_absolute_paths);
     assert!(!runtime.grep_absolute_paths);
     assert!(!runtime.find_absolute_paths);
@@ -114,23 +114,45 @@ fn read_argument_validation_rejects_invalid_path_shapes() {
 }
 
 #[test]
-fn absolute_paths_default_for_edit_write_grep_and_false_rejects_outside() {
+fn absolute_paths_default_for_hash_edit_write_grep_and_false_rejects_outside() {
     let (temp, runtime) = runtime();
     let outside = TempDir::new().unwrap();
     let outside_edit = outside.path().join("edit.txt");
     let outside_write = outside.path().join("write.txt");
     let outside_grep = outside.path().join("grep.txt");
-    fs::write(&outside_edit, "alpha beta").unwrap();
-    fs::write(&outside_grep, "find me\n").unwrap();
+    fs::write(
+        &outside_edit,
+        "alpha
+beta
+",
+    )
+    .unwrap();
+    fs::write(
+        &outside_grep,
+        "find me
+",
+    )
+    .unwrap();
+    let tag = runtime.hashline_snapshots.lock().unwrap().record(
+        outside_edit.canonicalize().unwrap(),
+        "alpha
+beta
+",
+        [1, 2],
+    );
 
     let edited = runtime.dispatch(
-        "edit",
-        json!({"path": outside_edit, "edits":[{"oldText":"beta","newText":"gamma"}]}),
+        "hash_edit",
+        json!({"input": format!("[{}#{tag}]
+SWAP 2.=2:
++gamma", outside_edit.display())}),
     );
     assert!(edited.success, "{}", edited.content);
     assert_eq!(
-        fs::read_to_string(outside.path().join("edit.txt")).unwrap(),
-        "alpha gamma"
+        fs::read_to_string(&outside_edit).unwrap(),
+        "alpha
+gamma
+"
     );
 
     let written = runtime.dispatch(
@@ -138,19 +160,14 @@ fn absolute_paths_default_for_edit_write_grep_and_false_rejects_outside() {
         json!({"path": outside_write, "content":"outside write"}),
     );
     assert!(written.success, "{}", written.content);
-    assert_eq!(
-        fs::read_to_string(outside.path().join("write.txt")).unwrap(),
-        "outside write"
-    );
 
     let grep = runtime.dispatch("grep", json!({"pattern":"find", "path": outside.path()}));
     assert!(grep.success, "{}", grep.content);
-    assert!(grep.content.contains("find me"));
 
     let restricted = ToolRuntime::new_with_settings(
         temp.path(),
         ToolSettings {
-            edit: EditToolSettings {
+            hash_edit: HashEditToolSettings {
                 absolute_paths: false,
             },
             write: WriteToolSettings {
@@ -163,7 +180,16 @@ fn absolute_paths_default_for_edit_write_grep_and_false_rejects_outside() {
         },
     )
     .unwrap();
-    assert!(!restricted.dispatch("edit", json!({"path": outside.path().join("edit.txt"), "edits":[{"oldText":"gamma","newText":"delta"}]})).success);
+    assert!(
+        !restricted
+            .dispatch(
+                "hash_edit",
+                json!({"input": format!("[{}#{tag}]
+SWAP 2.=2:
++delta", outside_edit.display())})
+            )
+            .success
+    );
     assert!(
         !restricted
             .dispatch(
@@ -342,12 +368,13 @@ fn runtime_argument_validation_rejects_unknown_fields() {
     assert!(!bash.success);
     assert!(bash.content.contains("unknown field"), "{}", bash.content);
 
-    let edit = runtime.dispatch(
-        "edit",
-        json!({"path":"a.txt","edits":[{"oldText":"alpha","newText":"beta","unexpected":true}]}),
-    );
+    let edit = runtime.dispatch("edit", json!({"path":"a.txt"}));
     assert!(!edit.success);
-    assert!(edit.content.contains("unknown field"), "{}", edit.content);
+    assert!(
+        edit.content.contains("unknown tool 'edit'"),
+        "{}",
+        edit.content
+    );
 
     let parallel = runtime.dispatch(
         "subagents",

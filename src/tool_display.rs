@@ -99,7 +99,7 @@ fn format_tool_activity_block(
     if result.success
         && matches!(
             ToolCapability::from_dispatch_name(&call.name),
-            Some(ToolCapability::Edit | ToolCapability::HashEdit)
+            Some(ToolCapability::HashEdit)
         )
         && let Some(diff) = result.display.edit_diff.as_deref()
     {
@@ -280,28 +280,12 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 meta::CLEANUP_WARNING,
             );
         }
-        Some(ToolCapability::Edit | ToolCapability::HashEdit) => {
-            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
-            if is_tool(&call.name, ToolCapability::HashEdit) {
-                if let Some(input) = call.arguments.get(arg_key::INPUT).and_then(Value::as_str) {
-                    lines.push(format!("{}: {}", label::CONTENT_BYTES, input.len()));
-                }
-            } else if let Some(count) = call
-                .arguments
-                .get(arg_key::EDITS)
-                .and_then(Value::as_array)
-                .map(Vec::len)
-            {
-                lines.push(format!("{}: {count}", label::EDIT_COUNT));
+        Some(ToolCapability::HashEdit) => {
+            if let Some(input) = call.arguments.get(arg_key::INPUT).and_then(Value::as_str) {
+                lines.push(format!("{}: {}", label::CONTENT_BYTES, input.len()));
             } else {
-                push_meta_value(lines, label::EDIT_COUNT, &result.metadata, meta::EDITS);
+                push_meta_value(lines, label::CONTENT_BYTES, &result.metadata, "input_bytes");
             }
-            push_meta_value(
-                lines,
-                label::REPLACEMENTS,
-                &result.metadata,
-                meta::REPLACEMENTS,
-            );
         }
         Some(ToolCapability::Write) => {
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
@@ -679,7 +663,7 @@ fn tool_label(call: &ToolCall) -> String {
         Some(ToolCapability::Browser) => string_arg(&call.arguments, arg_key::COMMAND)
             .map(|command| format!("browser {command}"))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::Edit | ToolCapability::HashEdit | ToolCapability::Write) => {
+        Some(ToolCapability::HashEdit | ToolCapability::Write) => {
             string_arg(&call.arguments, arg_key::PATH)
                 .map(|path| format!("{} {path}", call.name))
                 .unwrap_or_else(|| call.name.clone())
@@ -744,7 +728,6 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
     match ToolCapability::from_dispatch_name(&call.name) {
         Some(
             ToolCapability::Write
-            | ToolCapability::Edit
             | ToolCapability::HashEdit
             | ToolCapability::ViewImage
             | ToolCapability::Find
@@ -777,18 +760,9 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
                 metadata.push((summary_label::BYTES.to_string(), content.len().to_string()));
             }
         }
-        Some(ToolCapability::Edit | ToolCapability::HashEdit) => {
-            if is_tool(&call.name, ToolCapability::HashEdit) {
-                if let Some(input) = call.arguments.get(arg_key::INPUT).and_then(Value::as_str) {
-                    metadata.push((summary_label::BYTES.to_string(), input.len().to_string()));
-                }
-            } else if let Some(count) = call
-                .arguments
-                .get(arg_key::EDITS)
-                .and_then(Value::as_array)
-                .map(Vec::len)
-            {
-                metadata.push((summary_label::EDIT_COUNT.to_string(), count.to_string()));
+        Some(ToolCapability::HashEdit) => {
+            if let Some(input) = call.arguments.get(arg_key::INPUT).and_then(Value::as_str) {
+                metadata.push((summary_label::BYTES.to_string(), input.len().to_string()));
             }
         }
         Some(ToolCapability::WebFetch) => {
@@ -863,29 +837,13 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 line_count(&result.content).to_string(),
             ));
         }
-        Some(ToolCapability::Edit | ToolCapability::HashEdit) => {
-            if is_tool(&call.name, ToolCapability::HashEdit) {
-                push_summary_meta(
-                    &mut metadata,
-                    summary_label::BYTES,
-                    &result.metadata,
-                    "input_bytes",
-                );
-            } else if let Some(count) = call
-                .arguments
-                .get(arg_key::EDITS)
-                .and_then(Value::as_array)
-                .map(Vec::len)
-            {
-                metadata.push((summary_label::EDIT_COUNT.to_string(), count.to_string()));
-            } else {
-                push_summary_meta(
-                    &mut metadata,
-                    summary_label::EDIT_COUNT,
-                    &result.metadata,
-                    meta::EDITS,
-                );
-            }
+        Some(ToolCapability::HashEdit) => {
+            push_summary_meta(
+                &mut metadata,
+                summary_label::BYTES,
+                &result.metadata,
+                "input_bytes",
+            );
         }
         Some(ToolCapability::Write) => {
             push_summary_meta(
@@ -1455,73 +1413,6 @@ mod tests {
     }
 
     #[test]
-    fn edit_tool_activity_detail_includes_success_diff() {
-        let diff =
-            "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new";
-        let block = format_tool_activity_detail_block(
-            &call(
-                "edit",
-                json!({"path":"a.txt","edits":[{"oldText":"old","newText":"new"}]}),
-            ),
-            &result_with_diff("edit", true, "applied 1 edits", json!({}), diff),
-        );
-
-        assert!(block.contains("Edit Count: 1"));
-        assert!(block.contains("Output preview\napplied 1 edits"));
-        assert!(block.contains("Diff preview\ndiff --git a/a.txt b/a.txt"));
-        assert!(block.contains("-old"));
-        assert!(block.contains("+new"));
-    }
-
-    #[test]
-    fn edit_tool_block_omits_activity_diff_for_plain_output() {
-        let diff = "diff --git a/a.txt b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new";
-        let block = format_tool_block(
-            &call(
-                "edit",
-                json!({"path":"a.txt","edits":[{"oldText":"old","newText":"new"}]}),
-            ),
-            &result_with_diff("edit", true, "applied 1 edits", json!({}), diff),
-        );
-
-        assert!(block.contains("OUTPUT:\napplied 1 edits"));
-        assert!(!block.contains("DIFF:"), "{block}");
-        assert!(!block.contains("@@ -1"), "{block}");
-    }
-
-    #[test]
-    fn failed_edit_activity_detail_omits_diff() {
-        let diff = "diff --git a/a.txt b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new";
-        let block = format_tool_activity_detail_block(
-            &call(
-                "edit",
-                json!({"path":"a.txt","edits":[{"oldText":"old","newText":"new"}]}),
-            ),
-            &result_with_diff("edit", false, "edit 0 old_text not found", json!({}), diff),
-        );
-
-        assert!(block.contains("Status: failure"));
-        assert!(!block.contains("Diff preview"), "{block}");
-        assert!(!block.contains("@@ -1"), "{block}");
-    }
-
-    #[test]
-    fn edit_activity_detail_redacts_secret_like_diff_text() {
-        let secret = "sk-editSecret123456";
-        let diff = format!("diff --git a/a.txt b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+{secret}");
-        let block = format_tool_activity_detail_block(
-            &call(
-                "edit",
-                json!({"path":"a.txt","edits":[{"oldText":"old","newText":"new"}]}),
-            ),
-            &result_with_diff("edit", true, "applied 1 edits", json!({}), &diff),
-        );
-
-        assert!(block.contains("<redacted>"));
-        assert!(!block.contains(secret));
-    }
-
-    #[test]
     fn formats_read_tool_block_with_paths_offset_limit_and_output() {
         let block = format_tool_block(
             &call("read", json!({"paths":["file.txt"],"offset":2,"limit":3})),
@@ -1622,29 +1513,13 @@ mod tests {
     }
 
     #[test]
-    fn formats_write_and_edit_without_argument_payloads() {
+    fn formats_write_without_argument_payloads() {
         let write = format_tool_block(
             &call("write", json!({"path":"a.txt","content":"secret payload"})),
             &result("write", true, "wrote 14 bytes", json!({})),
         );
         assert!(write.contains("CONTENT_BYTES: 14"));
         assert!(!write.contains("secret payload"));
-        let edit = format_tool_block(
-            &call(
-                "edit",
-                json!({"path":"a.txt","edits":[{"oldText":"secret","newText":"other"}]}),
-            ),
-            &result(
-                "edit",
-                true,
-                "applied 3 replacements across 1 edit",
-                json!({"replacements":3}),
-            ),
-        );
-        assert!(edit.contains("EDIT_COUNT: 1"));
-        assert!(edit.contains("REPLACEMENTS: 3"));
-        assert!(!edit.contains("oldText"));
-        assert!(!edit.contains("secret"));
     }
 
     #[test]

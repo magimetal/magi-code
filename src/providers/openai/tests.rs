@@ -91,39 +91,39 @@ fn chat_completion_tools_cache_matches_uncached_transform_and_preserves_order() 
 }
 
 #[test]
-fn edit_tool_schema_exposes_optional_allow_multiple_matches() {
+fn hash_edit_tool_schema_is_present_and_edit_is_absent() {
     let definitions = mvp_tool_definitions_json();
-    let edit = definitions
-        .as_array()
-        .unwrap()
+    let definitions = definitions.as_array().unwrap();
+    assert!(
+        definitions
+            .iter()
+            .all(|definition| definition["name"] != "edit")
+    );
+    let hash_edit = definitions
         .iter()
-        .find(|definition| definition["name"] == "edit")
-        .expect("edit tool definition");
-    let parameters = &edit["parameters"];
+        .find(|definition| definition["name"] == "hash_edit")
+        .expect("hash_edit tool definition");
+    let parameters = &hash_edit["parameters"];
 
-    assert_eq!(
-        parameters["properties"]["allow_multiple_matches"]["type"],
-        "boolean"
-    );
-    assert_eq!(parameters["required"], json!(["path", "edits"]));
+    assert_eq!(parameters["required"], json!(["input"]));
     assert_eq!(parameters["additionalProperties"], false);
-    assert_eq!(
-        parameters["properties"]["edits"]["items"]["required"],
-        json!(["oldText", "newText"])
-    );
-    assert_eq!(
-        parameters["properties"]["edits"]["items"]["additionalProperties"],
-        false
-    );
+    assert_eq!(parameters["properties"]["input"]["type"], "string");
 
     let chat_tools = chat_completion_tools_json(true);
-    let chat_edit = chat_tools
+    assert!(
+        chat_tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|tool| tool["function"]["name"] != "edit")
+    );
+    let chat_hash_edit = chat_tools
         .as_array()
         .unwrap()
         .iter()
-        .find(|tool| tool["function"]["name"] == "edit")
-        .expect("chat edit tool definition");
-    assert_eq!(chat_edit["function"]["parameters"], *parameters);
+        .find(|tool| tool["function"]["name"] == "hash_edit")
+        .expect("chat hash_edit tool definition");
+    assert_eq!(chat_hash_edit["function"]["parameters"], *parameters);
 }
 
 #[test]

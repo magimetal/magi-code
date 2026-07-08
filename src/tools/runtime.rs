@@ -23,7 +23,7 @@ pub struct ToolRuntime {
     pub(super) view_image_paths: Option<crate::config::McPaths>,
     pub(super) session_manager: Arc<SessionManager>,
     pub(super) checkpoint_context: Arc<Mutex<Option<crate::checkpoints::SnapshotContext>>>,
-    pub(super) edit_absolute_paths: bool,
+    pub(super) hashline_absolute_paths: bool,
     pub(super) write_absolute_paths: bool,
     pub(super) grep_absolute_paths: bool,
     pub(super) find_absolute_paths: bool,
@@ -76,7 +76,7 @@ impl std::fmt::Debug for ToolRuntime {
             )
             .field("view_image_has_paths", &self.view_image_paths.is_some())
             .field("session_root", &"<configured>")
-            .field("edit_absolute_paths", &self.edit_absolute_paths)
+            .field("hashline_absolute_paths", &self.hashline_absolute_paths)
             .field("write_absolute_paths", &self.write_absolute_paths)
             .field("grep_absolute_paths", &self.grep_absolute_paths)
             .field("find_absolute_paths", &self.find_absolute_paths)
@@ -133,7 +133,7 @@ impl ToolRuntime {
                 cwd_canonical.join(".magi-code/sessions"),
             )),
             checkpoint_context: Arc::new(Mutex::new(None)),
-            edit_absolute_paths: settings.edit.absolute_paths,
+            hashline_absolute_paths: settings.hash_edit.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
             grep_absolute_paths: settings.grep.absolute_paths,
             find_absolute_paths: settings.find.absolute_paths,
@@ -275,7 +275,7 @@ impl ToolRuntime {
             view_image_paths: self.view_image_paths.clone(),
             session_manager: Arc::clone(&self.session_manager),
             checkpoint_context: Arc::clone(&self.checkpoint_context),
-            edit_absolute_paths: self.edit_absolute_paths,
+            hashline_absolute_paths: self.hashline_absolute_paths,
             write_absolute_paths: self.write_absolute_paths,
             grep_absolute_paths: self.grep_absolute_paths,
             find_absolute_paths: self.find_absolute_paths,

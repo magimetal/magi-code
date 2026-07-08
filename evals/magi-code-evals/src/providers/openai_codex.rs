@@ -636,7 +636,7 @@ mod tests {
 
     #[test]
     fn codex_sse_parser_records_dangerous_tools_only() {
-        let sse = ["bash", "write", "edit", "browser", "subagents"]
+        let sse = ["bash", "write", "hash_edit", "browser", "subagents"]
             .into_iter()
             .enumerate()
             .map(|(index, name)| {
@@ -651,7 +651,7 @@ mod tests {
             .iter()
             .map(|call| call.name.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(names, vec!["bash", "write", "edit", "browser", "subagents"]);
+        assert_eq!(names, vec!["bash", "write", "hash_edit", "browser", "subagents"]);
     }
 
     #[test]
