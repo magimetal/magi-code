@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed replay durability for unsafe invalid-tool-call repair failures by preserving completed pre-failure user, assistant, function-call, and tool-result items without injecting recovery summaries that could expose partial invalid arguments.
+
 ### Added
 
 - Added a dedicated **Squad** transcript card for subagent batches, replacing the generic tool-card rendering. The card shows a distinct `🛰 Squad` header with an inline progress bar (`████▒░░░`) and tally (`done/total ── ⟳running ✗failed`), one intent-led row per agent (`<status> <task id> <identity badge> <intent>`), and inline failure reasons for failed children. Depth/task plumbing and raw tool-output noise (`STATUS`/`TASK_COUNT`/`TASK_IDS`) are dropped from the card; full detail remains behind `[view-activity]`. Intent parsing handles both `•`-separated and whitespace-separated activity label shapes.
