@@ -18,6 +18,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed session metadata rebuild race: rebuild now compares initial/final JSONL markers and refuses `complete=true` when a concurrent append changed the file, preventing stale sidecar publication (issue #256).
 - Fixed session prune data-loss race: prune now acquires `CrossProcessFileLock` before deleting JSONL, metadata sidecar, and checkpoints, re-checking session activity under lock to avoid unlinking files mid-append (issue #256).
 
+### Fixed
+
+- Fixed cross-process file lock stealing a live lock on non-Unix targets: a background lease renewer now refreshes the held lock's mtime every second so a slow-but-live holder is never recovered by the stale-age threshold, and only a holder that stopped renewing (crash/kill) lets the lease expire. Also hardened the Unix `kill(2)` FFI signature to use `std::os::raw::c_int` with documented POSIX errno assumptions.
+
 ## [0.52.0] - 2026-07-08
 
 ### Added
