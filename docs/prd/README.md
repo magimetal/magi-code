@@ -156,3 +156,4 @@ Maintain in `docs/prd/README.md`:
 | 0068 | MCP OAuth HTTP Client Support | Completed | 2026-06-21 | Phase 3 OAuth 2.1 authentication implemented and verified: Authorization Code + PKCE, metadata discovery, dynamic registration, locked token storage/refresh, 401 retry, login/logout/list/test CLI; links PRD-0066, PRD-0067, ADR-0045, and ADR-0046 |
 | 0069 | Cascading AGENTS.md Subdirectory Discovery | Active | 2026-06-27 | Opt-in `instructions.subdir_discovery` loads nearest-first subdirectory `AGENTS.md` files from tool-touched paths, bounded by cwd/root and deduped per session |
 | 0070 | Project Settings Scopes in Mission Control Modals | Active | 2026-06-30 | `/tools`, `/skills`, and `/subagents` modals can target global or exact-cwd project `settings.json` with Tab scope toggle |
+| 0071 | LSP-Backed Live Diagnostics | Completed | 2026-07-08 | Opt-in post-edit LSP diagnostics injection plus diagnostics/references tools; linked ADR-0047 |

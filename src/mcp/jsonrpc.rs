@@ -147,6 +147,23 @@ mod tests {
     }
 
     #[test]
+    fn mcp_jsonrpc_serialization_fixture_remains_newline_framing_agnostic() {
+        let request = JsonRpcRequest::new(
+            RequestId::Number(42),
+            "tools/call",
+            Some(json!({"name":"echo","arguments":{"text":"hi"}})),
+        );
+        let encoded = serde_json::to_string(&request).unwrap();
+
+        assert_eq!(
+            encoded,
+            r#"{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"arguments":{"text":"hi"},"name":"echo"}}"#
+        );
+        assert!(!encoded.contains("Content-Length"));
+        assert!(!encoded.contains('\n'));
+    }
+
+    #[test]
     fn jsonrpc_error_deserializes() {
         let error: JsonRpcMessage = serde_json::from_value(json!({
             "jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"missing"}

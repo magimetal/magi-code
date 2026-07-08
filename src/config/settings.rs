@@ -125,6 +125,8 @@ pub struct Settings {
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_servers: McpServersSettings,
+    #[serde(default, skip_serializing_if = "LspSettings::is_default")]
+    pub lsp: LspSettings,
     #[serde(default, skip_serializing_if = "IntegrationsSettings::is_default")]
     pub integrations: IntegrationsSettings,
     #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
@@ -156,6 +158,7 @@ impl Default for Settings {
             skills: SkillsSettings::default(),
             custom_providers: BTreeMap::new(),
             mcp_servers: BTreeMap::new(),
+            lsp: LspSettings::default(),
             integrations: IntegrationsSettings::default(),
             tui: TuiSettings::default(),
             provider_stream: ProviderStreamSettings::default(),
@@ -178,6 +181,61 @@ fn is_false(value: &bool) -> bool {
 }
 
 pub type McpServersSettings = BTreeMap<String, McpServerConfig>;
+pub type LspServersSettings = BTreeMap<String, LspServerConfig>;
+
+pub const DEFAULT_LSP_DIAGNOSTICS_WAIT_MS: u64 = 2_000;
+pub const DEFAULT_LSP_IDLE_SHUTDOWN_MINUTES: u64 = 10;
+pub const MAX_LSP_DIAGNOSTICS_WAIT_MS: u64 = 30_000;
+pub const MAX_LSP_IDLE_SHUTDOWN_MINUTES: u64 = 240;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct LspSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub inject_diagnostics_on_edit: bool,
+    #[serde(default = "default_lsp_diagnostics_wait_ms")]
+    pub diagnostics_wait_ms: u64,
+    #[serde(default = "default_lsp_idle_shutdown_minutes")]
+    pub idle_shutdown_minutes: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub servers: LspServersSettings,
+}
+
+impl Default for LspSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            inject_diagnostics_on_edit: true,
+            diagnostics_wait_ms: default_lsp_diagnostics_wait_ms(),
+            idle_shutdown_minutes: default_lsp_idle_shutdown_minutes(),
+            servers: BTreeMap::new(),
+        }
+    }
+}
+
+impl LspSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct LspServerConfig {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+pub fn default_lsp_diagnostics_wait_ms() -> u64 {
+    DEFAULT_LSP_DIAGNOSTICS_WAIT_MS
+}
+
+pub fn default_lsp_idle_shutdown_minutes() -> u64 {
+    DEFAULT_LSP_IDLE_SHUTDOWN_MINUTES
+}
 
 pub const DEFAULT_MCP_TIMEOUT_SECONDS: u64 = 30;
 pub const MAX_MCP_TIMEOUT_SECONDS: u64 = 300;
@@ -297,6 +355,7 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_custom_provider_settings(settings)?;
     validate_context_model_overrides(settings.context.as_ref())?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
+    validate_lsp_settings(&settings.lsp)?;
     settings.provider_stream.validate()?;
     settings.subagents.validate()?;
     settings.ttsr.validate()?;
@@ -329,6 +388,36 @@ fn validate_context_model_overrides(
                 "context.model_overrides.{key} must set at least one of max_tokens, reserve_tokens, or keep_recent_tokens"
             );
         }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_lsp_settings(settings: &LspSettings) -> anyhow::Result<()> {
+    if !(1..=MAX_LSP_DIAGNOSTICS_WAIT_MS).contains(&settings.diagnostics_wait_ms) {
+        anyhow::bail!(
+            "lsp.diagnostics_wait_ms must be between 1 and {MAX_LSP_DIAGNOSTICS_WAIT_MS} milliseconds"
+        );
+    }
+    if !(1..=MAX_LSP_IDLE_SHUTDOWN_MINUTES).contains(&settings.idle_shutdown_minutes) {
+        anyhow::bail!(
+            "lsp.idle_shutdown_minutes must be between 1 and {MAX_LSP_IDLE_SHUTDOWN_MINUTES} minutes"
+        );
+    }
+    for (name, config) in &settings.servers {
+        validate_lsp_server_name(name)?;
+        if config.command.trim().is_empty() {
+            anyhow::bail!("lsp.servers.{name}.command must not be empty");
+        }
+    }
+    Ok(())
+}
+
+fn validate_lsp_server_name(name: &str) -> anyhow::Result<()> {
+    if name.trim().is_empty() {
+        anyhow::bail!("lsp server name must not be empty");
+    }
+    if name.contains("__") {
+        anyhow::bail!("lsp server name '{name}' must not contain '__'");
     }
     Ok(())
 }
@@ -918,6 +1007,8 @@ struct SettingsWire {
     #[serde(default)]
     mcp_servers: McpServersSettings,
     #[serde(default)]
+    lsp: LspSettings,
+    #[serde(default)]
     integrations: IntegrationsSettings,
     #[serde(default)]
     herdr: HerdrSettings,
@@ -977,6 +1068,7 @@ impl<'de> Deserialize<'de> for Settings {
             skills: wire.skills,
             custom_providers: wire.custom_providers,
             mcp_servers: wire.mcp_servers,
+            lsp: wire.lsp,
             integrations: wire.integrations,
             tui: wire.tui,
             provider_stream: wire.provider_stream,
@@ -1588,6 +1680,7 @@ fn update_raw_from_settings(
     let selected_model = serde_json::to_value(&settings.selected_model)?;
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let mcp_servers = serde_json::to_value(&settings.mcp_servers)?;
+    let lsp = serde_json::to_value(&settings.lsp)?;
     let session_titles = serde_json::to_value(&settings.session_titles)?;
     let compaction = serde_json::to_value(&settings.compaction)?;
     let context = serde_json::to_value(&settings.context)?;
@@ -1649,6 +1742,11 @@ fn update_raw_from_settings(
         object.remove("mcp_servers");
     } else {
         object.insert("mcp_servers".to_string(), mcp_servers);
+    }
+    if settings.lsp.is_default() {
+        object.remove("lsp");
+    } else {
+        object.insert("lsp".to_string(), lsp);
     }
     if settings.session_titles.is_default() {
         object.remove("session_titles");
@@ -2088,6 +2186,7 @@ mod tests {
             "instructions",
             "openai_codex",
             "anthropic_cache_ttl",
+            "lsp",
             "ttsr",
         ] {
             assert!(schema_text.contains(key), "schema missing {key}");
@@ -3197,6 +3296,85 @@ mod tests {
         ] {
             assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
+    }
+
+    #[test]
+    fn lsp_settings_parse_defaults_validate_and_serialize() {
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.lsp, LspSettings::default());
+        assert!(!absent.lsp.enabled);
+        assert!(absent.lsp.inject_diagnostics_on_edit);
+        assert_eq!(
+            absent.lsp.diagnostics_wait_ms,
+            DEFAULT_LSP_DIAGNOSTICS_WAIT_MS
+        );
+        assert_eq!(
+            absent.lsp.idle_shutdown_minutes,
+            DEFAULT_LSP_IDLE_SHUTDOWN_MINUTES
+        );
+        assert!(serde_json::to_value(&absent).unwrap().get("lsp").is_none());
+
+        let settings: Settings = serde_json::from_str(
+            r#"{"lsp":{"enabled":true,"inject_diagnostics_on_edit":false,"diagnostics_wait_ms":1500,"idle_shutdown_minutes":30,"servers":{"rust-analyzer":{"command":"rust-analyzer","args":["--log-file","ra.log"],"enabled":false}}}}"#,
+        )
+        .unwrap();
+        validate_settings(&settings).unwrap();
+        assert!(settings.lsp.enabled);
+        assert!(!settings.lsp.inject_diagnostics_on_edit);
+        assert_eq!(settings.lsp.diagnostics_wait_ms, 1500);
+        assert_eq!(settings.lsp.idle_shutdown_minutes, 30);
+        let rust_analyzer = settings.lsp.servers.get("rust-analyzer").unwrap();
+        assert_eq!(rust_analyzer.command, "rust-analyzer");
+        assert_eq!(rust_analyzer.args, vec!["--log-file", "ra.log"]);
+        assert!(!rust_analyzer.enabled);
+
+        let serialized = serde_json::to_value(settings).unwrap();
+        assert_eq!(serialized["lsp"]["enabled"], true);
+        assert_eq!(
+            serialized["lsp"]["servers"]["rust-analyzer"]["command"],
+            "rust-analyzer"
+        );
+    }
+
+    #[test]
+    fn lsp_settings_reject_invalid_values() {
+        for raw in [
+            r#"{"lsp":{"diagnostics_wait_ms":0}}"#,
+            r#"{"lsp":{"diagnostics_wait_ms":30001}}"#,
+            r#"{"lsp":{"idle_shutdown_minutes":0}}"#,
+            r#"{"lsp":{"idle_shutdown_minutes":241}}"#,
+            r#"{"lsp":{"servers":{"":{"command":"rust-analyzer"}}}}"#,
+            r#"{"lsp":{"servers":{"bad__name":{"command":"rust-analyzer"}}}}"#,
+            r#"{"lsp":{"servers":{"rust-analyzer":{"command":" "}}}}"#,
+        ] {
+            assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
+        }
+    }
+
+    #[test]
+    fn lsp_settings_preserved_and_removed_by_settings_update() {
+        let mut raw = json!({
+            "lsp": {
+                "enabled": true,
+                "servers": {"rust-analyzer": {"command": "rust-analyzer"}}
+            },
+            "selected_primary_agent": "old"
+        });
+        let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+        settings.selected_primary_agent = Some("new".to_string());
+
+        update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+
+        assert_eq!(raw["lsp"]["enabled"], true);
+        assert_eq!(
+            raw["lsp"]["servers"]["rust-analyzer"]["command"],
+            "rust-analyzer"
+        );
+        assert_eq!(raw["selected_primary_agent"], "new");
+
+        settings.lsp = LspSettings::default();
+        update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+        assert!(raw.get("lsp").is_none());
     }
 
     #[test]

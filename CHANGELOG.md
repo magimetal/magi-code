@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Added
+
+- Added **LSP-backed live diagnostics** (PRD-0071): opt-in `lsp.enabled=false` by default, post-`write`/`hash_edit` diagnostics injection, `diagnostics` and `references` tools, and settings for diagnostic wait, idle shutdown, injection, and per-server command/args overrides.
+
 ### Fixed
 - Hardened MCP OAuth token storage: reject path-traversal server names at the storage boundary (`token_file_path` now validates) and reject symlinked/non-0600 token files on read (mirrors auth-store validation). Closes #258.
 

@@ -21,13 +21,15 @@ Built-in tool contracts:
 | `fffind` | Search cwd-relative file and directory paths through the shared gitignore-aware workspace walker, backed by listings-only `fs_cache`, fuzzy matching, pagination, and bounded output. |
 | `list_files` | List direct child files/directories through the same workspace/listing cache path used by `fffind`, `ffgrep`, and `repo_map`; never reads file contents. |
 | `repo_map` | Return compact ranked structural map of Rust/Python/TypeScript/TSX/Go symbols. Accepts optional `path`, `query`, and `maxTokens` 512–20,000 (default 4,096). Respects `.gitignore`, skips generated/vendor dirs, caps files/bytes/symbols/references, mutates nothing, and ranking is approximate. |
+| `diagnostics` | Return latest cached LSP diagnostics for one safe file path or a bounded workspace summary. Available when LSP is enabled; output is capped, redacted, and not a replacement for project checks. |
+| `references` | Query LSP references for a safe file path and 1-based line/column position, returning bounded `path:line:column` locations. Use for dead-code verification where text search can match comments or strings. |
 | `view_image` | Inspect one local image through a configured vision model. Requires absolute `path` and `prompt`; supports `png`, `jpg`, `jpeg`, `gif`, and `webp`; enforces `max_image_bytes`; sends image bytes only to configured `tools.view_image.vision_model` (`openai-codex`/`openai` Responses API, Anthropic, Claude Code direct Anthropic Messages API, or OpenAI-compatible custom provider). Never falls back to active chat model. |
 | `parallel_subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
 | `web_fetch` | Dispatchable direct URL fetch tool for one public `http`/`https` URL with GET, no redirects, no auth/custom headers/body/cookies, max 512 KiB download, and 48 KiB redacted output cap. Removed from the default active tool set; normal URL reads are folded into `read` through direct `http`/`https` paths. HTML uses readability Markdown extraction then HTML-to-Markdown fallback; JSON/XML/plain text returns raw text. Blocks private/loopback/link-local/unspecified/multicast DNS targets and pins validated addresses into the request. Accepts required `url` and optional `maxTokens` 1,000–10,000 (default 5,000). |
 | `web_search` | Search current public web information through EXA REST `/search`. Accepts `query` or up to 5 `queries`, `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare-domain include/exclude filters (`-domain.com` excludes). Requires `EXA_API_KEY`. |
 | `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and `maxTokens` 1,000–10,000 (default 5,000); query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes and use concise `STATUS`, metadata, and optional `OUTPUT` lines without `--- TOOL START/END` wrappers. Mutating `write` calls appear as soon as they start with `STATUS: writing`, safe path/size metadata, and then resolve with the final success/failure block. Mutating `hash_edit` calls appear as soon as they start with `STATUS: running`, safe input-byte metadata, and then resolve with the final success/failure block. `browser` calls appear while running and show safe command/mode/action/exit/truncation metadata without generated JavaScript or binary screenshot data. `read` calls show requested path values instead of path counts. `repo_map` calls show path/query/files/symbol/truncation metadata without duplicating symbol lists in summary metadata. `web_fetch` calls show URL/status/content-type/byte/title/truncation metadata without full fetched content in summaries. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `parallel_subagents` calls show safe aggregate summary output and never raw child output. Pending `write`/`hash_edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `hash_edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes and use concise `STATUS`, metadata, and optional `OUTPUT` lines without `--- TOOL START/END` wrappers. Mutating `write` calls appear as soon as they start with `STATUS: writing`, safe path/size metadata, and then resolve with the final success/failure block. Mutating `hash_edit` calls appear as soon as they start with `STATUS: running`, safe input-byte metadata, and then resolve with the final success/failure block. When opt-in LSP edit injection has fresh diagnostics, the diagnostics text is appended to the same successful `write`/`hash_edit` tool result. `browser` calls appear while running and show safe command/mode/action/exit/truncation metadata without generated JavaScript or binary screenshot data. `read` calls show requested path values instead of path counts. `repo_map` calls show path/query/files/symbol/truncation metadata without duplicating symbol lists in summary metadata. `diagnostics` and `references` show safe path/server/count/truncation metadata without raw language-server streams. `web_fetch` calls show URL/status/content-type/byte/title/truncation metadata without full fetched content in summaries. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `parallel_subagents` calls show safe aggregate summary output and never raw child output. Pending `write`/`hash_edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `hash_edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
 
 ```text
 STATUS: success
@@ -198,6 +200,27 @@ Rules:
 - Image bytes go to configured vision model only; active chat model is not reused as fallback.
 - `tools.view_image.max_image_bytes` bounds payload size.
 
+
+`diagnostics` and `references` use opt-in LSP state:
+
+```json
+{ "path": "src/example.rs", "limit": 50 }
+```
+
+```json
+{ "path": "src/example.rs", "line": 42, "column": 13, "include_declaration": false, "limit": 50 }
+```
+
+Rules:
+
+- LSP is disabled by default; enable `lsp.enabled` and install matching language servers on `PATH` before expecting useful output.
+- `diagnostics` accepts optional `path`; with no path it returns a bounded workspace summary from cached diagnostics.
+- `references` requires an existing safe file path plus 1-based `line` and `column`; `include_declaration` defaults to `false`.
+- Both tools validate paths through existing cwd/root boundaries before querying a server.
+- Outputs are redacted and capped. Raw LSP stdout/stderr is never returned in tool content, metadata, sessions, or provider context.
+- LSP failures never make `write` or `hash_edit` fail; missing, slow, crashed, stale, or indexing servers skip edit injection or return concise query guidance.
+- LSP diagnostics complement project checks. They do not replace `cargo check`, tests, linters, or repository-specific verification.
+
 Safety boundaries:
 
 - Tool calls and effects are represented in the session transcript.
@@ -229,6 +252,7 @@ Built-in rules cover destructive commands, secret exfiltration, credential routi
 - [Tool output compression](tool-output-compression.md)
 - [Tool-call bash hooks](tool-call-hooks.md)
 - [Parallel subagents](parallel-subagents.md)
+- [LSP diagnostics](lsp-diagnostics.md)
 
 ---
 

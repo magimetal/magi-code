@@ -14,6 +14,7 @@ use crate::{
         HookLifecycleRecord, HookPhase, HookPolicyError, HookRuntime,
     },
     instructions::subdir::discover_subdir_instructions,
+    lsp::EditDiagnosticsRequest,
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         HookContextMetadata, OutputEvent, ProviderContextInjectionDisplay, ToolDispatchContext,
@@ -22,12 +23,16 @@ use crate::{
     providers::{ChatMessage, ProviderConversationItem, ProviderToolResult, ToolCall},
     sessions::SessionEventKind,
     tools::{
-        ToolResult, ToolResultDisplay, ToolRuntime, dispatch::ToolDispatchOutcome,
-        dispatch::TouchedPath,
+        ToolResult, ToolResultDisplay, ToolRuntime,
+        contract::tool_name,
+        dispatch::{ToolDispatchOutcome, TouchedPath, TouchedPathKind},
     },
 };
 use serde_json::json;
-use std::hash::{Hash, Hasher};
+use std::{
+    hash::{Hash, Hasher},
+    time::Instant,
+};
 
 pub(crate) struct StartedToolActivity {
     pub(crate) activity_id: ActivityId,
@@ -211,8 +216,15 @@ pub(crate) fn execute_tool_call(
             tools.dispatch_with_context_outcome(&call.name, call.arguments.clone(), context.clone())
         },
     );
-    let result = dispatch_outcome.result;
+    let mut result = dispatch_outcome.result;
     let touched_paths = dispatch_outcome.touched_paths;
+    maybe_append_lsp_diagnostics(
+        tools,
+        &call.name,
+        &mut result,
+        &touched_paths,
+        &context.cancellation,
+    );
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::ToolResult {
             summary: Box::new(tool_display_summary(&call, &result)),
@@ -285,6 +297,51 @@ pub(crate) fn execute_tool_call(
         subdir_context_items,
         after_hook_context_items,
     })
+}
+
+fn maybe_append_lsp_diagnostics(
+    tools: Option<&ToolRuntime>,
+    tool_name: &str,
+    result: &mut ToolResult,
+    touched_paths: &[TouchedPath],
+    cancellation: &AgentCancellation,
+) {
+    if !result.success {
+        return;
+    }
+    if tool_name != tool_name::WRITE && tool_name != tool_name::HASH_EDIT {
+        return;
+    }
+    let Some(manager) = tools.and_then(ToolRuntime::lsp_manager) else {
+        return;
+    };
+    if !manager.is_enabled() || !manager.inject_diagnostics_on_edit() {
+        return;
+    }
+
+    let deadline = Instant::now() + manager.edit_budget();
+    for touched in touched_paths.iter().filter(|path| {
+        matches!(
+            path.kind,
+            TouchedPathKind::Write | TouchedPathKind::HashEdit
+        ) && path.success
+            && path.inside_root
+            && !path.is_dir
+    }) {
+        let path = &touched.canonical;
+        let Ok(content) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        if let Some(block) = manager.sync_and_wait_diagnostics(
+            EditDiagnosticsRequest { path, content },
+            deadline,
+            cancellation,
+        ) && !block.trim().is_empty()
+        {
+            result.content.push_str("\n\n");
+            result.content.push_str(&block);
+        }
+    }
 }
 
 pub(super) fn emit_hook_lifecycle_records(
@@ -838,7 +895,7 @@ mod tests {
     use crate::{
         config::{
             HookDefinition, HookFailurePolicy, HookSettings, InjectedContentSettings,
-            InjectedContentStyle,
+            InjectedContentStyle, LspServerConfig, LspSettings,
         },
         hooks::HookRuntime,
         output::ActivitySender,
@@ -848,6 +905,7 @@ mod tests {
     use serde_json::Value;
     use std::{
         fs,
+        path::Path,
         sync::{Arc, Mutex},
     };
 
@@ -857,6 +915,267 @@ mod tests {
             name: name.to_string(),
             arguments: json!({}),
         }
+    }
+    fn fake_lsp_server_script(mode: &str) -> String {
+        format!(
+            r#"
+import json, sys, time
+mode = {mode:?}
+
+def read_msg():
+    header = b''
+    while not header.endswith(b'\r\n\r\n'):
+        chunk = sys.stdin.buffer.readline()
+        if not chunk:
+            return None
+        header += chunk
+    length = 0
+    for line in header.decode().splitlines():
+        if line.lower().startswith('content-length:'):
+            length = int(line.split(':', 1)[1].strip())
+    return json.loads(sys.stdin.buffer.read(length).decode())
+
+def send(value):
+    body = json.dumps(value, separators=(',', ':')).encode()
+    sys.stdout.buffer.write(b'Content-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+    sys.stdout.buffer.flush()
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
+    method = msg.get('method')
+    if method == 'initialize':
+        if mode == 'crash':
+            sys.exit(7)
+        send({{'jsonrpc':'2.0','id':msg['id'],'result':{{'capabilities':{{'textDocumentSync':1}}}}}})
+    elif method == 'initialized':
+        pass
+    elif method in ('textDocument/didOpen','textDocument/didChange'):
+        if mode == 'none':
+            continue
+        if mode == 'delay':
+            time.sleep(0.25)
+        td = msg['params'].get('textDocument', {{}})
+        uri = td.get('uri')
+        version = td.get('version')
+        if mode == 'stale' and version is not None:
+            version -= 1
+        send({{'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{{'uri':uri,'version':version,'diagnostics':[{{'range':{{'start':{{'line':0,'character':0}},'end':{{'line':0,'character':1}}}},'severity':1,'source':'fake','message':'boom from lifecycle'}}]}}}})
+    elif method == 'shutdown':
+        send({{'jsonrpc':'2.0','id':msg['id'],'result':None}})
+    elif method == 'exit':
+        break
+"#
+        )
+    }
+
+    fn lsp_settings(mode: &str, wait_ms: u64) -> LspSettings {
+        let mut settings = LspSettings {
+            enabled: true,
+            diagnostics_wait_ms: wait_ms,
+            ..LspSettings::default()
+        };
+        settings.servers.insert(
+            "rust-analyzer".to_string(),
+            LspServerConfig {
+                command: "python3".to_string(),
+                args: vec![
+                    "-u".to_string(),
+                    "-c".to_string(),
+                    fake_lsp_server_script(mode),
+                ],
+                enabled: true,
+            },
+        );
+        settings
+    }
+
+    fn tool_runtime_with_lsp(root: &Path, mode: &str, wait_ms: u64) -> ToolRuntime {
+        let mut settings = crate::config::Settings::default();
+        settings.lsp = lsp_settings(mode, wait_ms);
+        ToolRuntime::new_with_full_settings_and_mcp(
+            root,
+            crate::config::McPaths::from_root(root.join("mc")),
+            settings,
+            None,
+        )
+        .unwrap()
+    }
+
+    fn execute_write_for_lsp_test(
+        tools: &ToolRuntime,
+        root: &Path,
+        path: impl AsRef<Path>,
+    ) -> ToolExecutionOutcome {
+        let mut session_persistence = SessionPersistence::new(None, root);
+        let mut output_sink = None;
+        execute_tool_call(
+            Some(tools),
+            None,
+            &mut session_persistence,
+            &mut output_sink,
+            None,
+            ToolCall {
+                id: "call_lsp".to_string(),
+                name: tool_name::WRITE.to_string(),
+                arguments: json!({"path": path.as_ref(), "content": "fn main() { missing; }\n"}),
+            },
+            ToolDispatchContext::new(Some(ActivityId::new("call_lsp")), None),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn lsp_diagnostics_injection_reaches_output_session_and_provider_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let tools = tool_runtime_with_lsp(temp.path(), "normal", 1_000);
+        let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
+        let mut capture = CaptureSink::default();
+        let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut capture);
+
+        let outcome = execute_tool_call(
+            Some(&tools),
+            None,
+            &mut session_persistence,
+            &mut output_sink,
+            None,
+            ToolCall {
+                id: "call_lsp".to_string(),
+                name: tool_name::WRITE.to_string(),
+                arguments: json!({"path": "lib.rs", "content": "fn main() { missing; }\n"}),
+            },
+            ToolDispatchContext::new(Some(ActivityId::new("call_lsp")), None),
+        )
+        .unwrap();
+
+        let ToolExecutionOutcome::Dispatched {
+            provider_result,
+            tool_result,
+            ..
+        } = outcome
+        else {
+            panic!("expected dispatched outcome");
+        };
+        assert!(tool_result.content.contains("DIAGNOSTICS"));
+        assert!(tool_result.content.contains("boom from lifecycle"));
+        assert!(provider_result.output.contains("boom from lifecycle"));
+        assert!(session.read_events().unwrap().iter().any(|event| {
+            event.event_type == "tool_result"
+                && event.payload["result"]["content"]
+                    .as_str()
+                    .is_some_and(|content| content.contains("boom from lifecycle"))
+        }));
+        assert!(capture.outputs.iter().any(|event| matches!(event, OutputEvent::ToolResult { result, .. } if result.content.contains("boom from lifecycle"))));
+    }
+
+    #[test]
+    fn hash_edit_success_appends_lsp_diagnostics() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::write(temp.path().join("lib.rs"), "fn main() {}\n").unwrap();
+        let tools = tool_runtime_with_lsp(temp.path(), "normal", 1_000);
+        let read = tools.dispatch("read", json!({"path":"lib.rs"}));
+        let tag = read
+            .content
+            .split("#")
+            .nth(1)
+            .and_then(|rest| rest.split(']').next())
+            .expect("hashline tag");
+        let mut session_persistence = SessionPersistence::new(None, temp.path());
+        let mut output_sink = None;
+
+        let outcome = execute_tool_call(
+            Some(&tools),
+            None,
+            &mut session_persistence,
+            &mut output_sink,
+            None,
+            ToolCall {
+                id: "call_hash_lsp".to_string(),
+                name: tool_name::HASH_EDIT.to_string(),
+                arguments: json!({"input": format!("[lib.rs#{tag}]\nSWAP 1.=1:\n+fn main() {{ missing; }}")}),
+            },
+            ToolDispatchContext::new(Some(ActivityId::new("call_hash_lsp")), None),
+        )
+        .unwrap();
+
+        let ToolExecutionOutcome::Dispatched { tool_result, .. } = outcome else {
+            panic!("expected dispatched outcome");
+        };
+        assert!(tool_result.success, "{}", tool_result.content);
+        assert!(tool_result.content.contains("DIAGNOSTICS"));
+        assert!(tool_result.content.contains("boom from lifecycle"));
+    }
+
+    #[test]
+    fn lsp_injection_leaves_result_unchanged_without_fresh_diagnostics_or_disabled_manager() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let no_diag_tools = tool_runtime_with_lsp(temp.path(), "none", 100);
+        let outcome = execute_write_for_lsp_test(&no_diag_tools, temp.path(), "lib.rs");
+        let ToolExecutionOutcome::Dispatched { tool_result, .. } = outcome else {
+            panic!("expected dispatched outcome");
+        };
+        assert!(!tool_result.content.contains("DIAGNOSTICS"));
+
+        let disabled_tools = ToolRuntime::new_with_full_settings_and_mcp(
+            temp.path(),
+            crate::config::McPaths::from_root(temp.path().join("mc-disabled")),
+            crate::config::Settings::default(),
+            None,
+        )
+        .unwrap();
+        assert!(disabled_tools.lsp_manager().is_none());
+        let outcome = execute_write_for_lsp_test(&disabled_tools, temp.path(), "disabled.rs");
+        let ToolExecutionOutcome::Dispatched { tool_result, .. } = outcome else {
+            panic!("expected dispatched outcome");
+        };
+        assert!(!tool_result.content.contains("DIAGNOSTICS"));
+    }
+
+    #[test]
+    fn lsp_injection_degrades_without_changing_success_for_slow_stale_or_crashed_servers() {
+        for mode in ["delay", "stale", "crash"] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let tools = tool_runtime_with_lsp(temp.path(), mode, 50);
+            let outcome = execute_write_for_lsp_test(&tools, temp.path(), "lib.rs");
+            let ToolExecutionOutcome::Dispatched { tool_result, .. } = outcome else {
+                panic!("expected dispatched outcome");
+            };
+            assert!(tool_result.success, "{mode}: {}", tool_result.content);
+            assert!(
+                !tool_result.content.contains("DIAGNOSTICS"),
+                "{mode}: {}",
+                tool_result.content
+            );
+        }
+    }
+
+    #[test]
+    fn lsp_injection_skips_absolute_writes_outside_workspace_root() {
+        let root = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        let outside_file = outside.path().join("lib.rs");
+        let mut settings = crate::config::Settings::default();
+        settings.tools.write.absolute_paths = true;
+        settings.lsp = lsp_settings("normal", 1_000);
+        let tools = ToolRuntime::new_with_full_settings_and_mcp(
+            root.path(),
+            crate::config::McPaths::from_root(root.path().join("mc")),
+            settings,
+            None,
+        )
+        .unwrap();
+
+        let outcome = execute_write_for_lsp_test(&tools, root.path(), &outside_file);
+        let ToolExecutionOutcome::Dispatched { tool_result, .. } = outcome else {
+            panic!("expected dispatched outcome");
+        };
+        assert!(tool_result.success, "{}", tool_result.content);
+        assert!(!tool_result.content.contains("DIAGNOSTICS"));
+        assert!(outside_file.exists());
     }
 
     fn event_types(session: &crate::sessions::Session) -> Vec<String> {
