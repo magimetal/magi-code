@@ -711,41 +711,153 @@ pub(crate) fn register_client(
     Ok(registered)
 }
 
-pub(crate) fn token_file_path(mc_home: &Path, server_name: &str) -> PathBuf {
-    mc_home
+fn validate_token_server_name(server_name: &str) -> McpResult<()> {
+    if server_name.is_empty()
+        || server_name.contains("__")
+        || !server_name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        return Err(McpError::Config(format!(
+            "MCP server name '{server_name}' is not a valid token store name"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn token_file_path(mc_home: &Path, server_name: &str) -> McpResult<PathBuf> {
+    validate_token_server_name(server_name)?;
+    Ok(mc_home
         .join("mcp-tokens")
-        .join(format!("{server_name}.json"))
+        .join(format!("{server_name}.json")))
 }
 
 pub(crate) fn read_token(mc_home: &Path, server_name: &str) -> McpResult<Option<StoredToken>> {
-    let path = token_file_path(mc_home, server_name);
+    let path = token_file_path(mc_home, server_name)?;
     let _lock = CrossProcessFileLock::acquire(&path).map_err(lock_error)?;
     read_token_unlocked(mc_home, server_name)
 }
 
 fn read_token_unlocked(mc_home: &Path, server_name: &str) -> McpResult<Option<StoredToken>> {
-    let path = token_file_path(mc_home, server_name);
-    match fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text).map(Some).map_err(|_| {
+    let path = token_file_path(mc_home, server_name)?;
+    match read_token_file_text(&path, server_name)? {
+        Some(text) => serde_json::from_str(&text).map(Some).map_err(|_| {
             McpError::Config(format!(
                 "MCP OAuth token file for server '{server_name}' is corrupt"
             ))
         }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        None => Ok(None),
+    }
+}
+
+#[cfg(windows)]
+fn validate_token_file_path_before_open(path: &Path) -> McpResult<()> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 => {
+            Err(McpError::Config(
+                "MCP OAuth token file must be a regular private file; reparse-point token files are not allowed".to_string(),
+            ))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(McpError::Transport(format!(
-            "failed to read MCP OAuth token file for server '{server_name}': {error}"
+            "failed to stat MCP OAuth token file: {error}"
         ))),
     }
 }
 
+#[cfg(not(windows))]
+fn validate_token_file_path_before_open(_path: &Path) -> McpResult<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn path_is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+#[cfg(all(unix, target_os = "linux"))]
+fn o_no_follow() -> i32 {
+    0x20000
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn o_no_follow() -> i32 {
+    0x100
+}
+
+#[cfg(unix)]
+fn validate_open_token_file(file: &fs::File) -> McpResult<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = file.metadata().map_err(|error| {
+        McpError::Transport(format!("failed to stat MCP OAuth token file: {error}"))
+    })?;
+    if !metadata.is_file() {
+        return Err(McpError::Config(
+            "MCP OAuth token file must be a regular private file".to_string(),
+        ));
+    }
+    if metadata.permissions().mode() & 0o077 != 0 {
+        return Err(McpError::Config(
+            "MCP OAuth token file permissions must be private/owner-only (0600 or stricter)"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn validate_open_token_file(_file: &fs::File) -> McpResult<()> {
+    Ok(())
+}
+
+fn read_token_file_text(path: &Path, server_name: &str) -> McpResult<Option<String>> {
+    validate_token_file_path_before_open(path)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(o_no_follow());
+    }
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(error) if path_is_symlink(path) => {
+            let _ = error;
+            return Err(McpError::Config(
+                "MCP OAuth token file must be a regular private file; symlinked token files are not allowed".to_string(),
+            ));
+        }
+        Err(error) => {
+            return Err(McpError::Transport(format!(
+                "failed to read MCP OAuth token file for server '{server_name}': {error}"
+            )));
+        }
+    };
+    validate_open_token_file(&file)?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(|error| {
+        McpError::Transport(format!(
+            "failed to read MCP OAuth token file for server '{server_name}': {error}"
+        ))
+    })?;
+    Ok(Some(text))
+}
+
 pub(crate) fn write_token(mc_home: &Path, server_name: &str, token: &StoredToken) -> McpResult<()> {
-    let path = token_file_path(mc_home, server_name);
+    let path = token_file_path(mc_home, server_name)?;
     let _lock = CrossProcessFileLock::acquire(&path).map_err(lock_error)?;
     write_token_unlocked(mc_home, server_name, token)
 }
 
 fn write_token_unlocked(mc_home: &Path, server_name: &str, token: &StoredToken) -> McpResult<()> {
-    let path = token_file_path(mc_home, server_name);
+    let path = token_file_path(mc_home, server_name)?;
     let bytes = serde_json::to_vec_pretty(token).map_err(|_| {
         McpError::Config(format!(
             "failed to serialize MCP OAuth token for server '{server_name}'"
@@ -759,7 +871,7 @@ fn write_token_unlocked(mc_home: &Path, server_name: &str, token: &StoredToken) 
 }
 
 pub(crate) fn delete_token(mc_home: &Path, server_name: &str) -> McpResult<()> {
-    let path = token_file_path(mc_home, server_name);
+    let path = token_file_path(mc_home, server_name)?;
     let _lock = CrossProcessFileLock::acquire(&path).map_err(lock_error)?;
     match fs::remove_file(&path) {
         Ok(()) => sync_parent_after_token_delete(&path, server_name),
@@ -810,7 +922,7 @@ fn with_token_lock<T>(
     server_name: &str,
     f: impl FnOnce() -> McpResult<T>,
 ) -> McpResult<T> {
-    let path = token_file_path(mc_home, server_name);
+    let path = token_file_path(mc_home, server_name)?;
     let _lock = CrossProcessFileLock::acquire(&path).map_err(lock_error)?;
     f()
 }
@@ -1612,7 +1724,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let token = stored_token();
         write_token(temp.path(), "remote", &token).unwrap();
-        let path = token_file_path(temp.path(), "remote");
+        let path = token_file_path(temp.path(), "remote").unwrap();
         assert!(path.exists());
         #[cfg(unix)]
         {
@@ -1633,11 +1745,60 @@ mod tests {
     fn token_storage_nonexistent_and_corrupt_file() {
         let temp = tempfile::TempDir::new().unwrap();
         assert!(read_token(temp.path(), "missing").unwrap().is_none());
-        let path = token_file_path(temp.path(), "bad");
+        let path = token_file_path(temp.path(), "bad").unwrap();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "not json").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            permissions.set_mode(0o600);
+            fs::set_permissions(&path, permissions).unwrap();
+        }
         let error = read_token(temp.path(), "bad").unwrap_err().to_string();
         assert!(error.contains("corrupt"), "{error}");
+    }
+
+    #[test]
+    fn token_storage_rejects_path_traversal_server_names() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let token = stored_token();
+        for malicious in ["../auth", "..", ".", "a/b", "a\\b", "a:b", "a b"] {
+            let err = write_token(temp.path(), malicious, &token)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("not a valid token store name"),
+                "{malicious}: {err}"
+            );
+            assert!(read_token(temp.path(), malicious).is_err());
+            assert!(delete_token(temp.path(), malicious).is_err());
+        }
+        assert!(!temp.path().join("auth.json").exists());
+        write_token(temp.path(), "my-server_1", &token).unwrap();
+        assert!(read_token(temp.path(), "my-server_1").unwrap().is_some());
+    }
+
+    #[test]
+    fn token_read_rejects_symlinked_token_file() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let token = stored_token();
+        write_token(temp.path(), "remote", &token).unwrap();
+        let real_path = token_file_path(temp.path(), "remote").unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link_path = token_file_path(temp.path(), "linked").unwrap();
+            fs::create_dir_all(link_path.parent().unwrap()).unwrap();
+            symlink(&real_path, &link_path).unwrap();
+            let err = read_token(temp.path(), "linked").unwrap_err().to_string();
+            assert!(
+                err.contains("symlink") || err.contains("regular private file"),
+                "{err}"
+            );
+            assert!(!err.contains("fake-access-token"), "{err}");
+        }
     }
 
     #[test]
@@ -1981,7 +2142,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(2))
             .unwrap();
 
-        let token_path = token_file_path(temp.path(), "remote");
+        let token_path = token_file_path(temp.path(), "remote").unwrap();
         let (lock_acquired_tx, lock_acquired_rx) = mpsc::channel();
         let lock = thread::spawn(move || {
             let lock = CrossProcessFileLock::acquire(&token_path).unwrap();
