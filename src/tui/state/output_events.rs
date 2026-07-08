@@ -6,19 +6,23 @@ impl MissionControlState {
         match event {
             OutputEvent::SessionHeader { model, cwd, .. } => {
                 self.finish_hard_stream_boundary();
+                let model = transcript::sanitize_preview(model);
+                let cwd = transcript::sanitize_preview(&cwd.display().to_string());
                 self.push_transcript(format!(
                     "session: {model}{PADDED_INLINE_SEPARATOR}{}",
-                    cwd.display()
+                    crate::tui::normalize_inline_separators(&cwd)
                 ))
             }
             OutputEvent::UserPrompt { text } => {
                 self.finish_hard_stream_boundary();
                 self.context_usage = None;
+                let text = transcript::sanitize_preview(text);
                 self.push_transcript(format!("you: {text}"));
             }
             OutputEvent::BashCommand { command } => {
                 self.finish_hard_stream_boundary();
                 self.context_usage = None;
+                let command = transcript::sanitize_preview(command);
                 self.push_transcript(format!("bash: {command}"));
             }
             OutputEvent::ContextUsage {

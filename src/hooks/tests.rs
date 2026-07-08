@@ -93,6 +93,54 @@ fn write_stdout_hook(temp: &tempfile::TempDir, stdout: &str) {
 
 #[cfg(unix)]
 #[test]
+fn hook_shell_does_not_inherit_credential_env() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let key = "MAGI_CODE_TEST_ENV_PROBE_HOOK";
+    unsafe { std::env::set_var(key, "leaked") };
+    let runtime = HookRuntime::new(
+        temp.path(),
+        HookSettings {
+            enabled: true,
+            before_tool: vec![HookDefinition {
+                command: format!("test \"${key}\" = leaked && exit 9 || exit 0"),
+                failure_policy: Some(HookFailurePolicy::Fail),
+                ..HookDefinition::default()
+            }],
+            ..HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+
+    let outcome = runtime.run_before(&call("read", json!({})));
+    unsafe { std::env::remove_var(key) };
+
+    assert!(matches!(outcome.action, HookAction::Continue));
+    assert!(outcome.diagnostics.is_empty(), "{:?}", outcome.diagnostics);
+}
+
+#[cfg(unix)]
+#[test]
+fn payload_ref_rejects_symlink_root() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let target = temp.path().join("target");
+    fs::create_dir(&target).unwrap();
+    let root = temp.path().join("magi-code-hook-payloads");
+    symlink(&target, &root).unwrap();
+    let runtime = HookRuntime::new(temp.path(), HookSettings::default(), true).unwrap();
+
+    let error = runtime
+        .write_payload_ref_for_test("{}", root)
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("symlink"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
 fn provider_context_injection_parses_enabled_after_hook_stdout() {
     let temp = tempfile::TempDir::new().unwrap();
     write_stdout_hook(

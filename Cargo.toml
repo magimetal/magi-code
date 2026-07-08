@@ -32,6 +32,7 @@ grep-searcher = "0.1.16"
 memmap2 = "0.9.11"
 crossterm = "0.29"
 dirs = "6.0"
+libc = "0.2"
 dom_smoothie = "0.18"
 # ponytail: ignore_cookies required for fast_html2md v0.0.62 compilation, cannot omit.
 fast_html2md = { version = "0.0.62", default-features = false, features = ["rewriter", "ignore_cookies"] }
@@ -69,3 +70,4 @@ tiktoken-rs = "0.12"
 
 [dev-dependencies]
 tempfile = "3.10"
+proptest = "1"

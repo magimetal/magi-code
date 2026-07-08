@@ -25,6 +25,35 @@ const PAGE_NAME: &str = "main";
 const DEFAULT_BROWSER_MODE: BrowserModeArg = BrowserModeArg::Headless;
 const DEV_BROWSER_MISSING: &str = "dev-browser is not installed. Install manually with: npm install -g dev-browser && dev-browser install";
 
+// dev-browser helper env is deny-by-default. Keep browser/display essentials only:
+// PATH, HOME, USER, TMPDIR, LANG, LC_*, DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR, XAUTHORITY.
+fn apply_dev_browser_env_allowlist(command: &mut Command) {
+    command.env_clear();
+    for (key, value) in std::env::vars_os() {
+        if allowed_dev_browser_env(&key) {
+            command.env(key, value);
+        }
+    }
+}
+
+fn allowed_dev_browser_env(key: &std::ffi::OsStr) -> bool {
+    let Some(key) = key.to_str() else {
+        return false;
+    };
+    matches!(
+        key,
+        "PATH"
+            | "HOME"
+            | "USER"
+            | "TMPDIR"
+            | "LANG"
+            | "DISPLAY"
+            | "WAYLAND_DISPLAY"
+            | "XDG_RUNTIME_DIR"
+            | "XAUTHORITY"
+    ) || key.starts_with("LC_")
+}
+
 #[derive(Debug)]
 pub(crate) struct BrowserRuntimeState {
     name: String,
@@ -171,6 +200,7 @@ impl ToolRuntime {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        apply_dev_browser_env_allowlist(&mut command);
         #[cfg(unix)]
         {
             command.process_group(0);
@@ -976,11 +1006,44 @@ mod tests {
         assert_eq!(result.content, "Screenshot saved: /tmp/screen.png");
         let args = fs::read_to_string(&log).unwrap();
         assert!(args.contains("--browser\n"));
+
         assert!(args.contains("--timeout\n60\n"));
         assert!(args.contains("--ignore-https-errors\n"));
         assert!(args.contains("run\n"));
         let script_path = fs::read_to_string(temp.path().join("script-path.log")).unwrap();
         assert!(!Path::new(script_path.trim()).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_fake_dev_browser_does_not_inherit_credential_env() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let fake = temp.path().join("dev-browser");
+        fs::write(
+            &fake,
+            "#!/bin/sh\nprintf '%s' \"$MAGI_CODE_TEST_ENV_PROBE_BROWSER\"\n",
+        )
+        .unwrap();
+        make_executable(&fake);
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        unsafe { std::env::set_var("MAGI_CODE_TEST_ENV_PROBE_BROWSER", "leaked") };
+
+        let result = runtime
+            .browser_with_bin(
+                BrowserArgs {
+                    command: "snapshot".to_string(),
+                    mode: None,
+                    connect_url: None,
+                    ignore_https_errors: None,
+                },
+                &fake,
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+        unsafe { std::env::remove_var("MAGI_CODE_TEST_ENV_PROBE_BROWSER") };
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content, "(no output)");
     }
 
     #[cfg(unix)]

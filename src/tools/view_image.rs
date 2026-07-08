@@ -1550,9 +1550,9 @@ mod tests {
 
     #[test]
     fn unsupported_providers_reject_without_consuming_global_api_keys_or_selected_model() {
-        let _lock = crate::test_support::env::env_lock();
-        crate::test_support::env::set_env_var("MC_API_KEY", "mc-secret");
-        crate::test_support::env::set_env_var("OPENAI_API_KEY", "openai-secret");
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MC_API_KEY", "mc-secret");
+        env.set_var("OPENAI_API_KEY", "openai-secret");
         let temp = tempfile::TempDir::new().unwrap();
         let fake = FakeVisionHttpClient::with_response(responses_response("ok"));
         let image = write_image(&temp, "image.png", PNG_BYTES);
@@ -1576,8 +1576,8 @@ mod tests {
         let body = request_body_json(&requests[0]);
         assert_eq!(body["input"][0]["content"][1]["type"], "input_image");
         assert!(requests[0].headers["authorization"].contains("openai-secret"));
-        crate::test_support::env::remove_env_var("MC_API_KEY");
-        crate::test_support::env::remove_env_var("OPENAI_API_KEY");
+        env.remove_var("MC_API_KEY");
+        env.remove_var("OPENAI_API_KEY");
     }
 
     #[test]
@@ -1686,10 +1686,10 @@ mod tests {
 
     #[test]
     fn claude_code_provider_resolves_auth_and_parses_anthropic_response() {
-        let _lock = crate::test_support::env::env_lock();
-        crate::test_support::env::remove_env_var("MC_API_KEY");
-        crate::test_support::env::remove_env_var("OPENAI_API_KEY");
-        crate::test_support::env::set_env_var(
+        let env = crate::test_support::env::env_lock();
+        env.remove_var("MC_API_KEY");
+        env.remove_var("OPENAI_API_KEY");
+        env.set_var(
             "MC_CLAUDE_CODE_CREDENTIALS_PATH",
             "missing-claude-code-vision-credentials.json",
         );
@@ -1728,7 +1728,7 @@ mod tests {
         assert_eq!(requests[0].headers["x-api-key"], "claude-code-api-key");
         let body = request_body_json(&requests[0]);
         assert_eq!(body["messages"][0]["content"][0]["type"], "image");
-        crate::test_support::env::remove_env_var("MC_CLAUDE_CODE_CREDENTIALS_PATH");
+        env.remove_var("MC_CLAUDE_CODE_CREDENTIALS_PATH");
     }
 
     #[test]
@@ -1928,9 +1928,9 @@ mod tests {
 
     #[test]
     fn openai_codex_uses_codex_backend_with_provider_keyed_oauth() {
-        let _lock = crate::test_support::env::env_lock();
-        crate::test_support::env::remove_env_var("MC_API_KEY");
-        crate::test_support::env::remove_env_var("OPENAI_API_KEY");
+        let env = crate::test_support::env::env_lock();
+        env.remove_var("MC_API_KEY");
+        env.remove_var("OPENAI_API_KEY");
         let temp = tempfile::TempDir::new().unwrap();
         let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
         crate::config::write_auth(
@@ -1991,9 +1991,9 @@ mod tests {
 
     #[test]
     fn openai_codex_resolves_account_id_from_jwt_and_rejects_missing_account_before_http() {
-        let _lock = crate::test_support::env::env_lock();
-        crate::test_support::env::remove_env_var("MC_API_KEY");
-        crate::test_support::env::remove_env_var("OPENAI_API_KEY");
+        let env = crate::test_support::env::env_lock();
+        env.remove_var("MC_API_KEY");
+        env.remove_var("OPENAI_API_KEY");
         let temp = tempfile::TempDir::new().unwrap();
         let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
         crate::config::write_auth(

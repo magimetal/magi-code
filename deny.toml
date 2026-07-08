@@ -7,7 +7,7 @@ db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 ignore = [
-  { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 remains only through syntect embedded default syntax/theme packdump loading; replacing syntect would reduce highlighting coverage beyond this surgical dependency repair" },
+  { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 remains only through syntect's embedded default syntax/theme packdump loading; replacing syntect would reduce highlighting coverage beyond this surgical dependency repair. Owner: Magi Metal. Revisit: 2026-10-08 — recheck whether syntect dropped bincode 1.x or a patched bincode is reachable." },
 ]
 
 [licenses]
@@ -20,6 +20,7 @@ allow = [
   "CDLA-Permissive-2.0",
   "ISC",
   "MIT",
+  "MIT-0",
   "MPL-2.0",
   "Unicode-3.0",
   "Zlib",
@@ -55,11 +56,19 @@ highlight = "all"
 # `cargo tree -d --target all --locked`. Keep each entry narrow so new duplicates
 # fail CI until reviewed.
 skip = [
-  { name = "fancy-regex", version = "=0.16.2" }, # syntect 5.3.0 trails tiktoken-rs 0.12.0's fancy-regex 0.17 line.
-  { name = "getrandom", version = "=0.2.17" }, # redox_users (dirs) still requires getrandom 0.2 while uuid/tempfile use 0.4 and aws-lc-sys build chain uses 0.3.
-  { name = "getrandom", version = "=0.3.4" }, # aws-lc-sys build chain (cmake/cc/jobserver) carries getrandom 0.3 alongside 0.2 and 0.4.
+  { name = "cssparser", version = "=0.36.0" }, # lol_html/selectors 0.37 trail dom_query's cssparser 0.37 line.
+  { name = "cssparser-macros", version = "=0.6.1" }, # cssparser 0.36 carries macros 0.6 alongside cssparser 0.37's macros 0.7.
+  { name = "fancy-regex", version = "=0.16.2" }, # syntect 5.3.0 trails; tiktoken-rs 0.12 carries 0.17, jsonschema 0.46 carries 0.18.
+  { name = "fancy-regex", version = "=0.17.0" }, # tiktoken-rs 0.12.0 trails jsonschema 0.46's fancy-regex 0.18 line.
+  { name = "getrandom", version = "=0.2.17" }, # redox_users (dirs) still requires getrandom 0.2 while uuid/tempfile use 0.4 and ahash/jsonschema use 0.3.
+  { name = "getrandom", version = "=0.3.4" }, # ahash (jsonschema/referencing) carries getrandom 0.3 alongside uuid/tempfile 0.4.
   { name = "hashbrown", version = "=0.16.1" }, # kasuari (ratatui-core) trails lru/ratatui-core's hashbrown 0.17 line.
+  { name = "phf", version = "=0.11.3" }, # auto_encoder carries phf 0.11 alongside dom_smoothie/web_atoms 0.13 line.
+  { name = "phf_generator", version = "=0.11.3" }, # phf 0.11 generator trails phf 0.13 line.
+  { name = "phf_macros", version = "=0.11.3" }, # phf 0.11 proc-macro trails phf 0.13 line.
+  { name = "phf_shared", version = "=0.11.3" }, # phf 0.11 shared trails phf 0.13 line.
   { name = "r-efi", version = "=5.3.0" }, # getrandom 0.3 carries r-efi 5.3 while getrandom 0.4 carries r-efi 6.0.
+  { name = "selectors", version = "=0.37.0" }, # lol_html carries selectors 0.37 alongside dom_query's 0.38.
   { name = "wit-bindgen", version = "=0.51.0" }, # getrandom 0.4's WASI support carries both wasip2 and wasip3 lines.
 ]
 skip-tree = []

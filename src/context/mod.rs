@@ -24,23 +24,41 @@ pub(crate) use tokens::{
 
 #[cfg(test)]
 pub(crate) use crate::providers::{ChatMessage, ProviderConversationItem, ProviderToolResult};
-use crate::sessions::{Session, SessionEvent, SessionEventKind};
+use crate::sessions::{Session, SessionEvent, SessionEventKind, SessionReadDiagnostic};
 use serde_json::Value;
 #[cfg(test)]
 pub(crate) use serde_json::json;
+
+const RECENT_EVENTS_CONTEXT_MAX_EVENTS: usize = 10_000;
+const RECENT_EVENTS_CONTEXT_MAX_BYTES: usize = 2 * 1024 * 1024;
+// Tail read cap matches retained-byte budget: one bounded read can fill recent-context window.
+const RECENT_EVENTS_CONTEXT_MAX_READ_BYTES: usize = RECENT_EVENTS_CONTEXT_MAX_BYTES;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentEventsContext {
+    pub text: String,
+    pub diagnostics: Vec<SessionReadDiagnostic>,
+}
 
 pub fn recent_events_context(
     session: &Session,
     keep_recent_tokens: usize,
 ) -> anyhow::Result<String> {
+    Ok(recent_events_context_report(session, keep_recent_tokens)?.text)
+}
+
+pub fn recent_events_context_report(
+    session: &Session,
+    keep_recent_tokens: usize,
+) -> anyhow::Result<RecentEventsContext> {
     let mut selected = Vec::new();
     let mut tokens = 0;
-    for event in session
-        .read_recent_events_tolerant(10_000, 2 * 1024 * 1024)?
-        .events
-        .into_iter()
-        .rev()
-    {
+    let recent = session.read_recent_events_tolerant_tail(
+        RECENT_EVENTS_CONTEXT_MAX_EVENTS,
+        RECENT_EVENTS_CONTEXT_MAX_BYTES,
+        RECENT_EVENTS_CONTEXT_MAX_READ_BYTES,
+    )?;
+    for event in recent.events.into_iter().rev() {
         if !is_provider_visible_session_event(&event) {
             continue;
         }
@@ -53,7 +71,10 @@ pub fn recent_events_context(
         selected.push(line);
     }
     selected.reverse();
-    Ok(selected.join("\n"))
+    Ok(RecentEventsContext {
+        text: selected.join("\n"),
+        diagnostics: recent.diagnostics,
+    })
 }
 
 fn is_provider_visible_session_event(event: &SessionEvent) -> bool {

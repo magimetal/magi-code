@@ -1,40 +1,51 @@
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::{
+    ffi::{OsStr, OsString},
+    sync::{Mutex, MutexGuard, OnceLock},
+};
 
 static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-pub(crate) fn env_lock() -> MutexGuard<'static, ()> {
-    ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
+pub(crate) struct EnvGuard {
+    _guard: MutexGuard<'static, ()>,
 }
 
-pub(crate) fn set_env_var<K: AsRef<std::ffi::OsStr>, V: AsRef<std::ffi::OsStr>>(key: K, value: V) {
-    // SAFETY: tests that mutate process environment hold global test_support::env_lock.
-    unsafe { std::env::set_var(key, value) };
-}
+impl EnvGuard {
+    pub(crate) fn set_var<K: AsRef<OsStr>, V: AsRef<OsStr>>(&self, key: K, value: V) {
+        // SAFETY: EnvGuard holds the global test environment mutex while mutating process env.
+        unsafe { std::env::set_var(key, value) };
+    }
 
-pub(crate) fn remove_env_var<K: AsRef<std::ffi::OsStr>>(key: K) {
-    // SAFETY: tests that mutate process environment hold global test_support::env_lock.
-    unsafe { std::env::remove_var(key) };
-}
+    pub(crate) fn remove_var<K: AsRef<OsStr>>(&self, key: K) {
+        // SAFETY: EnvGuard holds the global test environment mutex while mutating process env.
+        unsafe { std::env::remove_var(key) };
+    }
 
-pub(crate) struct SavedEnvVar {
-    name: &'static str,
-    value: Option<std::ffi::OsString>,
-}
-
-impl SavedEnvVar {
-    pub(crate) fn capture(name: &'static str) -> Self {
-        Self {
+    pub(crate) fn save(&self, name: &'static str) -> SavedEnvVar<'_> {
+        SavedEnvVar {
             name,
             value: std::env::var_os(name),
+            guard: self,
         }
     }
 }
 
-impl Drop for SavedEnvVar {
+pub(crate) fn env_lock() -> EnvGuard {
+    EnvGuard {
+        _guard: ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap(),
+    }
+}
+
+pub(crate) struct SavedEnvVar<'a> {
+    name: &'static str,
+    value: Option<OsString>,
+    guard: &'a EnvGuard,
+}
+
+impl Drop for SavedEnvVar<'_> {
     fn drop(&mut self) {
         match self.value.as_ref() {
-            Some(value) => set_env_var(self.name, value),
-            None => remove_env_var(self.name),
+            Some(value) => self.guard.set_var(self.name, value),
+            None => self.guard.remove_var(self.name),
         }
     }
 }

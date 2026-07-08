@@ -3,6 +3,9 @@ use crate::{
         AuthState, CustomProviderConfig, McPaths, ProviderCredential, read_settings,
         set_selected_model,
     },
+    http_body::{
+        DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_file_to_string, read_bounded_response_text,
+    },
     persistence::atomic_write,
     providers::{self, AnthropicProvider, OpenAiCodexProvider, ReqwestHttpTransport},
     thinking::ThinkingLevel,
@@ -10,7 +13,7 @@ use crate::{
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
-    fmt, fs,
+    fmt,
     path::PathBuf,
     sync::{Arc, OnceLock},
     thread,
@@ -715,7 +718,8 @@ fn fetch_models_dev_catalog_with_timeouts(
             format!("magi-code/{}", env!("CARGO_PKG_VERSION")),
         )
         .send()?;
-    Ok(response.json::<serde_json::Value>()?)
+    let text = read_bounded_response_text(response, DEFAULT_BOUNDED_BODY_MAX_BYTES)?;
+    Ok(serde_json::from_str::<serde_json::Value>(&text)?)
 }
 
 fn enrich_with_models_dev(entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatalogEntry> {
@@ -1030,7 +1034,7 @@ fn read_catalog_cache_with_fingerprint(
     expected_fingerprint: &CatalogCacheFingerprint,
 ) -> Option<CachedCatalog> {
     let path = catalog_cache_path(paths, provider)?;
-    let text = fs::read_to_string(path).ok()?;
+    let text = read_bounded_file_to_string(path, DEFAULT_BOUNDED_BODY_MAX_BYTES)?;
     let cache: CachedCatalog = serde_json::from_str(&text).ok()?;
     if cache.schema_version != CACHE_SCHEMA_VERSION
         || cache.provider != provider

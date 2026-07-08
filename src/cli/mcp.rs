@@ -274,8 +274,8 @@ mod tests {
     #[test]
     fn http_list_output_redacts_header_values_and_url_query() {
         let temp = tempfile::TempDir::new().unwrap();
-        let _lock = crate::test_support::env::env_lock();
-        crate::test_support::env::set_env_var("MC_HOME", temp.path());
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MC_HOME", temp.path());
         std::fs::write(
             temp.path().join("settings.json"),
             r#"{
@@ -305,14 +305,14 @@ mod tests {
         assert!(!output.contains("literal-secret-value"), "{output}");
         assert!(!output.contains("url-secret"), "{output}");
         assert!(!output.contains("token="), "{output}");
-        crate::test_support::env::remove_env_var("MC_HOME");
+        env.remove_var("MC_HOME");
     }
 
     #[test]
     fn list_reports_oauth_auth_status_and_logout_deletes_token() {
         let temp = tempfile::TempDir::new().unwrap();
-        let _lock = crate::test_support::env::env_lock();
-        crate::test_support::env::set_env_var("MC_HOME", temp.path());
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MC_HOME", temp.path());
         std::fs::write(
             temp.path().join("settings.json"),
             r#"{
@@ -366,14 +366,14 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        crate::test_support::env::remove_env_var("MC_HOME");
+        env.remove_var("MC_HOME");
     }
 
     #[test]
     fn list_with_empty_settings_is_human_readable() {
         let temp = tempfile::TempDir::new().unwrap();
-        let _lock = crate::test_support::env::env_lock();
-        crate::test_support::env::set_env_var("MC_HOME", temp.path());
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MC_HOME", temp.path());
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
 
@@ -385,6 +385,6 @@ mod tests {
                 .contains("none configured")
         );
         assert!(stderr.is_empty());
-        crate::test_support::env::remove_env_var("MC_HOME");
+        env.remove_var("MC_HOME");
     }
 }
