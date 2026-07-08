@@ -10,6 +10,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 
 ### Security
+- Hardened internal helper subprocess bridges against ambient credential inheritance (issue #263). Hooks shell, ast-grep, and dev-browser bridges now clear the inherited environment and re-add only documented allowlists (deny-by-default), so provider credentials such as `OPENAI_API_KEY` and `MC_API_KEY` are no longer leaked into helper processes. The user-facing `bash` tool intentionally keeps the ambient environment. Hook payload temp-root fallback now rejects symlinked roots/dirs and, on Unix, requires owner-uid match, closing path-injection and ownership-spoofing gaps.
+### Security
 
 - Hardened self-update against supply-chain and credential-leak risks (issue #259). The updater now resolves the newest stable release tag to an authenticated immutable git commit SHA and installs with `cargo install --git ... --rev <sha> --locked --force` instead of `--tag`, so the build target cannot be moved between discovery and install. Install subprocesses (Unix and Windows) call `env_clear` and re-add only a minimal toolchain allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `CARGO_HOME`, `RUSTUP_HOME`, `SSH_AUTH_SOCK`, `TMPDIR`, `LANG`, `LC_*`); provider credentials such as `OPENAI_API_KEY` and `MC_API_KEY` are no longer inherited by the remote build. `update_check`'s `git ls-remote` helper no longer uses `wait_with_output()` and now uses bounded pipe readers with a hard deadline and process-tree cleanup, closing a pipe hang when a descendant SSH/git helper holds the pipe after the parent exits.
 

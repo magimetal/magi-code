@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     agent::cancellation::AgentCancellation,
-    shell::runtime::{self, ShellStdin},
+    shell::runtime::{self, ShellEnvPolicy, ShellStdin},
 };
 use serde_json::json;
 use std::time::Duration;
@@ -28,7 +28,12 @@ impl ToolRuntime {
             self.bash_shell_expansion,
         )?;
         let timeout = Duration::from_secs(args.timeout.unwrap_or(30));
-        let child = runtime::spawn_platform_shell(&command, &self.cwd, ShellStdin::Null)?;
+        let child = runtime::spawn_platform_shell(
+            &command,
+            &self.cwd,
+            ShellStdin::Null,
+            ShellEnvPolicy::Ambient,
+        )?;
         let output = run_bounded_child_process(
             child,
             BoundedChildProcessLimits {
