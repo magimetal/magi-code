@@ -955,7 +955,11 @@ fn startup_update_check_sends_available_event_without_network() {
         UpdateCheckResult::Available(crate::update_check::UpdateNotice {
             tag: "v0.9.1".to_string(),
             version: "0.9.1".to_string(),
-            command: crate::update_check::install_command_for_tag("v0.9.1"),
+            commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
+            command: crate::update_check::install_command_for_tag(
+                "v0.9.1",
+                "0123456789abcdef0123456789abcdef01234567",
+            ),
         })
     });
     handle.join().unwrap();
@@ -988,7 +992,11 @@ fn update_check_event_sets_display_only_notice() {
             crate::update_check::UpdateNotice {
                 tag: "v0.9.1".to_string(),
                 version: "0.9.1".to_string(),
-                command: crate::update_check::install_command_for_tag("v0.9.1"),
+                commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
+                command: crate::update_check::install_command_for_tag(
+                    "v0.9.1",
+                    "0123456789abcdef0123456789abcdef01234567",
+                ),
             },
         )))
         .unwrap();
@@ -1008,7 +1016,7 @@ fn update_check_event_sets_display_only_notice() {
     assert!(
         toast
             .message
-            .contains("--tag v0.9.1 --locked --force magi-code")
+            .contains("--rev 0123456789abcdef0123456789abcdef01234567 --locked --force magi-code")
     );
     assert!(state.transcript.is_empty());
 }

@@ -6,6 +6,8 @@ use crate::update_check::{CURRENT_VERSION, UpdateCheckResult, check_github_relea
 use anyhow::{Context, Result};
 use regex::Regex;
 use std::{
+    env,
+    ffi::OsString,
     fmt,
     io::Write,
     process::{Command, Stdio},
@@ -42,15 +44,15 @@ pub(crate) struct InstallCommand {
 }
 
 impl InstallCommand {
-    pub(crate) fn for_tag(tag: &str) -> Self {
+    pub(crate) fn for_commit(commit: &str) -> Self {
         Self {
             program: "cargo".to_string(),
             args: vec![
                 "install".to_string(),
                 "--git".to_string(),
                 AUTHENTICATED_GIT_URL.to_string(),
-                "--tag".to_string(),
-                tag.to_string(),
+                "--rev".to_string(),
+                commit.to_string(),
                 "--locked".to_string(),
                 "--force".to_string(),
                 PACKAGE_NAME.to_string(),
@@ -111,7 +113,7 @@ pub(crate) fn run_with<W: Write>(
         UpdateCheckResult::Failed(error) => anyhow::bail!(sanitize_updater_text(&error)),
     };
 
-    let command = InstallCommand::for_tag(&notice.tag);
+    let command = InstallCommand::for_commit(&notice.commit);
     writeln!(writer, "Updating magi-code to {}...", notice.tag)?;
     let output = match command_runner(&command) {
         Ok(output) => output,
@@ -253,6 +255,7 @@ fn run_cargo_install(command: &InstallCommand) -> Result<CommandOutput> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let mut cmd = Command::new(command.program());
+    apply_install_env_allowlist(&mut cmd);
     cmd.args(command.args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -275,6 +278,7 @@ fn run_cargo_install(command: &InstallCommand) -> Result<CommandOutput> {
 #[cfg(not(windows))]
 fn install_process(command: &InstallCommand) -> Command {
     let mut command_process = Command::new(command.program());
+    apply_install_env_allowlist(&mut command_process);
     command_process
         .args(command.args())
         .stdin(Stdio::null())
@@ -289,6 +293,44 @@ fn install_process(command: &InstallCommand) -> Command {
         command_process.process_group(0);
     }
     command_process
+}
+
+fn apply_install_env_allowlist(command: &mut Command) {
+    apply_install_env_allowlist_from(command, env::vars_os());
+}
+
+fn apply_install_env_allowlist_from(
+    command: &mut Command,
+    vars: impl IntoIterator<Item = (OsString, OsString)>,
+) {
+    command.env_clear();
+    for (key, value) in allowed_install_env_from(vars) {
+        command.env(key, value);
+    }
+}
+
+fn allowed_install_env_from(
+    vars: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    vars.into_iter()
+        .filter(|(key, _)| {
+            matches!(
+                key.to_str(),
+                Some(
+                    "PATH"
+                        | "HOME"
+                        | "USER"
+                        | "LOGNAME"
+                        | "SHELL"
+                        | "CARGO_HOME"
+                        | "RUSTUP_HOME"
+                        | "SSH_AUTH_SOCK"
+                        | "TMPDIR"
+                        | "LANG"
+                )
+            ) || key.to_str().is_some_and(|key| key.starts_with("LC_"))
+        })
+        .collect()
 }
 
 #[cfg(not(windows))]
@@ -368,6 +410,7 @@ mod tests {
         UpdateCheckResult::Available(UpdateNotice {
             tag: tag.to_string(),
             version: tag.trim_start_matches('v').to_string(),
+            commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
             command: "ignored".to_string(),
         })
     }
@@ -389,7 +432,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn cargo_install_process_is_non_interactive_for_git_and_ssh() {
-        let command = InstallCommand::for_tag("v1.2.3");
+        let command = InstallCommand::for_commit("0123456789abcdef0123456789abcdef01234567");
         let process = install_process(&command);
         let envs = process
             .get_envs()
@@ -414,6 +457,50 @@ mod tests {
         assert!(ssh_command.contains("NumberOfPasswordPrompts=0"));
         assert!(ssh_command.contains("StrictHostKeyChecking=yes"));
         assert!(ssh_command.contains("ConnectTimeout=2"));
+    }
+
+    #[test]
+    fn install_env_allowlist_keeps_toolchain_vars_and_drops_secrets() {
+        let mut command = Command::new("cargo");
+        apply_install_env_allowlist_from(
+            &mut command,
+            [
+                (OsString::from("PATH"), OsString::from("/bin")),
+                (OsString::from("HOME"), OsString::from("/home/test")),
+                (OsString::from("CARGO_HOME"), OsString::from("/cargo")),
+                (OsString::from("RUSTUP_HOME"), OsString::from("/rustup")),
+                (
+                    OsString::from("SSH_AUTH_SOCK"),
+                    OsString::from("/tmp/agent.sock"),
+                ),
+                (OsString::from("LANG"), OsString::from("en_US.UTF-8")),
+                (OsString::from("LC_ALL"), OsString::from("C")),
+                (OsString::from("MC_API_KEY"), OsString::from("secret")),
+                (OsString::from("OPENAI_API_KEY"), OsString::from("secret")),
+            ],
+        );
+        let envs = command
+            .get_envs()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.map(|value| value.to_string_lossy().into_owned()),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+
+        assert_eq!(envs.get("PATH"), Some(&Some("/bin".to_string())));
+        assert_eq!(envs.get("HOME"), Some(&Some("/home/test".to_string())));
+        assert_eq!(envs.get("CARGO_HOME"), Some(&Some("/cargo".to_string())));
+        assert_eq!(envs.get("RUSTUP_HOME"), Some(&Some("/rustup".to_string())));
+        assert_eq!(
+            envs.get("SSH_AUTH_SOCK"),
+            Some(&Some("/tmp/agent.sock".to_string()))
+        );
+        assert_eq!(envs.get("LANG"), Some(&Some("en_US.UTF-8".to_string())));
+        assert_eq!(envs.get("LC_ALL"), Some(&Some("C".to_string())));
+        assert_eq!(envs.get("MC_API_KEY"), None);
+        assert_eq!(envs.get("OPENAI_API_KEY"), None);
     }
 
     #[cfg(not(windows))]
@@ -457,8 +544,8 @@ mod tests {
     }
 
     #[test]
-    fn constructs_authenticated_cargo_install_command_for_tag() {
-        let command = InstallCommand::for_tag("v1.2.3");
+    fn constructs_authenticated_cargo_install_command_for_commit() {
+        let command = InstallCommand::for_commit("0123456789abcdef0123456789abcdef01234567");
         assert_eq!(command.program(), "cargo");
         assert_eq!(
             command.args(),
@@ -466,8 +553,8 @@ mod tests {
                 "install",
                 "--git",
                 "ssh://git@github.com/magimetal/magi-code.git",
-                "--tag",
-                "v1.2.3",
+                "--rev",
+                "0123456789abcdef0123456789abcdef01234567",
                 "--locked",
                 "--force",
                 "magi-code"
@@ -475,6 +562,7 @@ mod tests {
         );
         assert!(!command.display().contains("https://github.com"));
         assert!(!command.display().contains("--branch"));
+        assert!(!command.display().contains("--tag"));
     }
 
     #[test]
@@ -486,7 +574,10 @@ mod tests {
             Ok(CommandOutput::new(0, "installed", ""))
         })
         .unwrap();
-        assert_eq!(seen.lock().unwrap().as_ref().unwrap().args()[4], "v1.2.3");
+        assert_eq!(
+            seen.lock().unwrap().as_ref().unwrap().args()[4],
+            "0123456789abcdef0123456789abcdef01234567"
+        );
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains("Checking for latest stable magi-code release..."));
         assert!(text.contains("Updating magi-code to v1.2.3..."));
