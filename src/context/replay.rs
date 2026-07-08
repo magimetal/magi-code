@@ -361,13 +361,26 @@ impl ConversationReplayBuilder {
             || turn.saw_turn_complete_marker;
         let oversized =
             turn.original_provider_visible_chars > UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT;
+        let unsafe_tool_call_repair_failure = turn_has_unsafe_tool_call_progress(&turn);
         if committed || (eof && turn.has_ttsr_retry_context) {
             self.items.extend(turn.items);
         } else if turn.provider_activity_after_user {
             if turn_partial_terminal && !oversized {
-                self.items
-                    .extend(pending_user_and_assistant_items(&turn.items));
-                if turn_needs_recovery_summary(&turn)
+                if unsafe_tool_call_repair_failure {
+                    self.items
+                        .extend(safe_durable_pre_failure_items(&turn.items));
+                    self.replay_diagnostics.push(format!(
+                        "replayed_partial_historical_turn_without_recovery_summary unsafe_tool_call_progress=true cancelled={} failed={} chars={}",
+                        turn.saw_turn_cancelled_marker,
+                        turn.saw_turn_failed_marker,
+                        turn.original_provider_visible_chars
+                    ));
+                } else {
+                    self.items
+                        .extend(pending_user_and_assistant_items(&turn.items));
+                }
+                if !unsafe_tool_call_repair_failure
+                    && turn_needs_recovery_summary(&turn)
                     && let Some(summary) = failed_turn_recovery_summary(&turn, oversized)
                 {
                     let summary_chars = summary.chars().count();
@@ -446,7 +459,13 @@ impl ConversationReplayBuilder {
             self.replay_diagnostics
                 .push("dropped_incomplete_historical_user_only_turn".to_string());
         } else if turn_partial_terminal && !turn.abort_recoveries.is_empty() {
-            if let Some(summary) = failed_turn_recovery_summary(&turn, oversized) {
+            if turn_has_unsafe_tool_call_progress(&turn) {
+                self.items.extend(pending_user_only_items(&turn.items));
+                self.replay_diagnostics.push(format!(
+                    "replayed_partial_historical_user_only_turn_without_recovery_summary unsafe_tool_call_progress=true cancelled={} failed={}",
+                    turn.saw_turn_cancelled_marker, turn.saw_turn_failed_marker
+                ));
+            } else if let Some(summary) = failed_turn_recovery_summary(&turn, oversized) {
                 self.items
                     .push(ProviderConversationItem::Message(ChatMessage::user(
                         summary,
@@ -656,6 +675,33 @@ fn pending_user_and_assistant_items(
         .collect()
 }
 
+fn safe_durable_pre_failure_items(
+    items: &[ProviderConversationItem],
+) -> Vec<ProviderConversationItem> {
+    let completed_call_ids = items
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::ToolResult(result) => Some(result.call_id.as_str()),
+            _ => None,
+        })
+        .collect::<std::collections::HashSet<_>>();
+
+    items
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::ResponseItem(value)
+                if value.get("type").and_then(Value::as_str) == Some("function_call") =>
+            {
+                let call_id = value.get("call_id").and_then(Value::as_str)?;
+                completed_call_ids
+                    .contains(call_id)
+                    .then(|| ProviderConversationItem::ResponseItem(value.clone()))
+            }
+            _ => Some(item.clone()),
+        })
+        .collect()
+}
+
 fn pending_user_only_items(items: &[ProviderConversationItem]) -> Vec<ProviderConversationItem> {
     items
         .iter()
@@ -751,6 +797,12 @@ fn turn_needs_recovery_summary(turn: &ReplayTurn) -> bool {
             .any(|result| subagent_child_recovery_summary(&result.output).is_some())
         || !failed_turn_tool_calls_without_results(&turn.items).is_empty()
         || !failed_turn_legacy_notes(&turn.items).is_empty()
+}
+
+fn turn_has_unsafe_tool_call_progress(turn: &ReplayTurn) -> bool {
+    turn.abort_recoveries
+        .iter()
+        .any(|recovery| recovery.unsafe_tool_call_progress)
 }
 
 fn failed_turn_recovery_summary(turn: &ReplayTurn, oversized: bool) -> Option<String> {
@@ -1233,7 +1285,7 @@ mod tests {
     }
 
     #[test]
-    fn abort_recovery_without_assistant_items_replays_provider_visible_summary() {
+    fn unsafe_abort_recovery_without_assistant_items_replays_user_without_summary() {
         let replay = build_conversation_replay_from_events(
             "session",
             &[
@@ -1254,21 +1306,16 @@ mod tests {
             ],
         );
 
-        let summary = replay
-            .items
-            .iter()
-            .find_map(|item| match item {
-                ProviderConversationItem::Message(message)
-                    if message.content.contains("Abort recovery facts") =>
-                {
-                    Some(message.content.as_str())
-                }
-                _ => None,
-            })
-            .unwrap();
-        assert!(summary.contains("reasoning_delta_seen=true"));
-        assert!(summary.contains("unsafe_tool_call_progress=true"));
-        assert!(summary.contains("raw arguments omitted"));
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User
+                    && message.content == "recover me"
+        )));
+        let replay_debug = format!("{replay:?}");
+        assert!(!replay_debug.contains("Session recovery summary for failed historical turn"));
+        assert!(!replay_debug.contains("Abort recovery facts"));
+        assert!(!replay_debug.contains("raw arguments omitted"));
     }
 
     #[test]

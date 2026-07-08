@@ -377,6 +377,99 @@ fn anthropic_pending_tool_message_stop_records_provider_stream_trace() {
     let serialized = serde_json::to_string(trace).unwrap();
     assert!(!serialized.contains("/tmp"));
     assert!(!serialized.contains(r#"{\"path\":\"/tmp"#));
+
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User
+                && message.content == "trace pending tool"
+    )));
+    let replay_debug = format!("{replay:?}");
+    assert!(!replay_debug.contains("Session recovery summary for failed historical turn"));
+    assert!(!replay_debug.contains("Abort recovery facts"));
+    assert!(replay.replay_diagnostics.iter().any(|diagnostic| {
+        diagnostic.contains("without_recovery_summary unsafe_tool_call_progress=true")
+    }));
+}
+
+#[test]
+fn unsafe_tool_call_replay_preserves_completed_pre_failure_session_replay_items() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let append = |event_type: &str, payload: serde_json::Value| {
+        session
+            .append(&SessionEvent::new(
+                event_type,
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            ))
+            .unwrap();
+    };
+
+    append("user_input", json!({"text":"inspect file before bad tool"}));
+    append("assistant_chunk", json!({"text":"I will inspect first."}));
+    append(
+        "tool_call",
+        json!({"id":"call_1","name":"read","arguments":{"path":"file.txt"}}),
+    );
+    append(
+        "tool_result",
+        json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file body"}}),
+    );
+    append(
+        "turn_status",
+        json!({"status":"failed","assistant_text":""}),
+    );
+    append(
+        "abort_recovery",
+        json!({
+            "observed_reasoning_delta": true,
+            "unsafe_tool_call_progress": true,
+            "reasoning_preview": "private repair preview",
+            "partial_tool_call_summary": "partial invalid tool call omitted"
+        }),
+    );
+
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User
+                && message.content == "inspect file before bad tool"
+    )));
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::Assistant
+                && message.content == "I will inspect first."
+    )));
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::ResponseItem(value)
+            if value.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
+                && value.get("call_id").and_then(serde_json::Value::as_str) == Some("call_1")
+                && value.get("name").and_then(serde_json::Value::as_str) == Some("read")
+    )));
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::ToolResult(ProviderToolResult {
+            call_id,
+            tool_name: _,
+            success: _,
+            output,
+        }) if call_id == "call_1" && output == "file body"
+    )));
+    let replay_debug = format!("{replay:?}");
+    assert!(!replay_debug.contains("Session recovery summary for failed historical turn"));
+    assert!(!replay_debug.contains("Abort recovery facts"));
+    assert!(!replay_debug.contains("partial invalid tool call omitted"));
+    assert!(replay.replay_diagnostics.iter().any(|diagnostic| {
+        diagnostic.contains("without_recovery_summary unsafe_tool_call_progress=true")
+    }));
 }
 
 #[test]
