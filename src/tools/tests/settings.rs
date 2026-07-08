@@ -362,7 +362,11 @@ fn runtime_argument_validation_rejects_unknown_fields() {
 
     let skill = runtime.dispatch("skill", json!({"name":"test", "unexpected": true}));
     assert!(!skill.success);
-    assert!(skill.content.contains("unknown field"), "{}", skill.content);
+    assert!(
+        skill.content.contains("unknown tool 'skill'"),
+        "{}",
+        skill.content
+    );
 
     let web = runtime.dispatch("web_search", json!({"query":"rust", "unexpected": true}));
     assert!(!web.success);

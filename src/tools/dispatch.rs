@@ -2,8 +2,7 @@ use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
         AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, HashEditArgs, ListFilesArgs,
-        ReadArgs, RepoMapArgs, SkillArgs, SubagentsArgs, ViewImageArgs, WebFetchArgs,
-        WebSearchArgs,
+        ReadArgs, RepoMapArgs, SubagentsArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
     },
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext, output::redact_sensitive_text};
@@ -150,9 +149,6 @@ impl ToolRuntime {
                 serde_json::from_value::<RepoMapArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::Skill => {
-                self.skill(serde_json::from_value::<SkillArgs>(arguments)?.validate()?)
-            }
             ToolCapability::Subagents => {
                 let tool_args: SubagentsArgs = serde_json::from_value(arguments)?;
                 let runtime_args = crate::subagents::SubagentsArgs::try_from(tool_args)?;

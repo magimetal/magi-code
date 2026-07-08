@@ -31,7 +31,6 @@ pub enum ToolCapability {
     Find,
     ListFiles,
     RepoMap,
-    Skill,
     Subagents,
     Browser,
     WebFetch,
@@ -40,7 +39,7 @@ pub enum ToolCapability {
     AstGrep,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 17] = [
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 16] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -52,7 +51,6 @@ pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 17] = [
     ToolCapability::Find,
     ToolCapability::ListFiles,
     ToolCapability::RepoMap,
-    ToolCapability::Skill,
     ToolCapability::Subagents,
     ToolCapability::WebFetch,
     ToolCapability::WebSearch,
@@ -60,7 +58,7 @@ pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 17] = [
     ToolCapability::AstGrep,
 ];
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 16] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 15] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -72,7 +70,6 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 16] = [
     ToolCapability::Find,
     ToolCapability::ListFiles,
     ToolCapability::RepoMap,
-    ToolCapability::Skill,
     ToolCapability::Subagents,
     ToolCapability::WebSearch,
     ToolCapability::CodeSearch,
@@ -93,7 +90,6 @@ impl ToolCapability {
             Self::Find => tool_name::FIND,
             Self::ListFiles => tool_name::LIST_FILES,
             Self::RepoMap => tool_name::REPO_MAP,
-            Self::Skill => tool_name::SKILL,
             Self::Subagents => tool_name::SUBAGENTS,
             Self::WebFetch => tool_name::WEB_FETCH,
             Self::WebSearch => tool_name::WEB_SEARCH,
@@ -270,16 +266,6 @@ impl ToolCapability {
                 "x-maxFiles": REPO_MAP_MAX_FILES,
                 "x-maxSymbolsPerFile": REPO_MAP_MAX_SYMBOLS_PER_FILE
             }),
-            Self::Skill => json!({
-                "type": "object",
-                "properties": {
-                    (arg_key::NAME): {"type": "string"},
-                    (arg_key::REFERENCE): {"type": "string"}
-                },
-                "required": [arg_key::NAME],
-                "additionalProperties": false,
-                "x-maxBytes": FILE_READ_MAX_BYTES
-            }),
             Self::Subagents => json!({
                 "type": "object",
                 "properties": {
@@ -447,7 +433,6 @@ mod tests {
             ToolCapability::Find => include_str!("../../prompts/tools/find.md").trim(),
             ToolCapability::ListFiles => include_str!("../../prompts/tools/list_files.md").trim(),
             ToolCapability::RepoMap => include_str!("../../prompts/tools/repo_map.md").trim(),
-            ToolCapability::Skill => include_str!("../../prompts/tools/skill.md").trim(),
             ToolCapability::Subagents => include_str!("../../prompts/tools/subagents.md").trim(),
             ToolCapability::WebFetch => include_str!("../../prompts/tools/web_fetch.md").trim(),
             ToolCapability::WebSearch => include_str!("../../prompts/tools/web_search.md").trim(),
@@ -620,6 +605,18 @@ mod tests {
         assert_eq!(
             ToolCapability::from_dispatch_name("fffind"),
             Some(ToolCapability::Find)
+        );
+    }
+
+    #[test]
+    fn skill_dispatch_name_and_provider_definition_are_removed() {
+        assert_eq!(ToolCapability::from_dispatch_name("skill"), None);
+        assert!(
+            mvp_tool_definitions_json()
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|definition| definition["name"] != "skill")
         );
     }
 

@@ -133,14 +133,8 @@ fn humanize_tool_label(label: &str) -> String {
         .join(" ")
 }
 
-fn should_display_output(call_name: &str, result: &ToolResult) -> bool {
-    if result.content.is_empty() {
-        return false;
-    }
-    !matches!(
-        ToolCapability::from_dispatch_name(call_name),
-        Some(ToolCapability::Skill) if result.success
-    )
+fn should_display_output(_call_name: &str, result: &ToolResult) -> bool {
+    !result.content.is_empty()
 }
 
 fn is_tool(name: &str, capability: ToolCapability) -> bool {
@@ -439,10 +433,6 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             push_meta_value(lines, label::LANGUAGE, &result.metadata, meta::LANGUAGES);
             push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
         }
-        Some(ToolCapability::Skill) => {
-            push_arg_string(lines, label::SKILL, &call.arguments, arg_key::NAME);
-            push_arg_string(lines, label::REFERENCE, &call.arguments, arg_key::REFERENCE);
-        }
         Some(ToolCapability::Subagents) => {
             if let Some(tasks) = call.arguments.get(arg_key::TASKS).and_then(Value::as_array) {
                 lines.push(format!("{}: {}", label::TASK_COUNT, tasks.len()));
@@ -726,9 +716,6 @@ fn tool_label(call: &ToolCall) -> String {
         Some(ToolCapability::ListFiles) => string_arg(&call.arguments, arg_key::PATH)
             .map(|path| format!("{} {path}", call.name))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::Skill) => string_arg(&call.arguments, arg_key::NAME)
-            .map(|name| format!("{} {name}", call.name))
-            .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::Subagents) => call
             .arguments
             .get(arg_key::TASKS)
@@ -767,7 +754,6 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
             | ToolCapability::CodeSearch
             | ToolCapability::Browser,
         ) => true,
-        Some(ToolCapability::Skill) => string_arg(&call.arguments, arg_key::REFERENCE).is_some(),
         _ => false,
     }
 }
@@ -803,11 +789,6 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
                 .map(Vec::len)
             {
                 metadata.push((summary_label::EDIT_COUNT.to_string(), count.to_string()));
-            }
-        }
-        Some(ToolCapability::Skill) => {
-            if let Some(reference) = string_arg(&call.arguments, arg_key::REFERENCE) {
-                metadata.push((summary_label::REFERENCE.to_string(), reference));
             }
         }
         Some(ToolCapability::WebFetch) => {
@@ -1112,15 +1093,6 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 }
             }
         }
-        Some(ToolCapability::Skill) => {
-            push_summary_arg_or_meta(
-                &mut metadata,
-                summary_label::REFERENCE,
-                &call.arguments,
-                &result.metadata,
-                meta::REFERENCE,
-            );
-        }
         Some(ToolCapability::WebFetch) => {
             push_summary_meta(&mut metadata, meta::STATUS, &result.metadata, meta::STATUS);
             push_summary_meta(
@@ -1389,30 +1361,6 @@ mod tests {
         assert!(block.contains("FILES_SCANNED: 2"), "{block}");
         assert!(block.contains("SYMBOLS: 3"), "{block}");
         assert!(block.contains("OUTPUT:\nsrc/lib.rs"), "{block}");
-    }
-
-    #[test]
-    fn skill_activity_detail_is_metadata_only_without_wrapper_or_truncation_noise() {
-        let block = format_tool_activity_detail_block(
-            &call(
-                "skill",
-                json!({"name":"cli-defuddle","reference":"SKILL.md"}),
-            ),
-            &result(
-                "skill",
-                true,
-                "# long skill body\n".repeat(300).as_str(),
-                json!({"kind":"skill"}),
-            ),
-        );
-
-        assert_eq!(
-            block,
-            "Status: success\n\nTool metadata\n  Skill: cli-defuddle\n  Reference: SKILL.md\n"
-        );
-        assert!(!block.contains("TOOL START"), "{block}");
-        assert!(!block.contains("Output preview"), "{block}");
-        assert!(!block.contains("activity preview truncated"), "{block}");
     }
 
     #[test]
@@ -1757,7 +1705,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_grep_skill_and_subagents_metadata() {
+    fn formats_grep_find_and_subagents_metadata() {
         let grep = format_tool_block(
             &call(
                 "grep",
@@ -1795,17 +1743,6 @@ mod tests {
         assert!(find.contains("TOTAL_MATCHED: 7"));
         assert!(find.contains("TRUNCATED: true"));
         assert!(find.contains("INDEX_READY: true"));
-        let skill = format_tool_block(
-            &call(
-                "skill",
-                json!({"name":"rust-dev","reference":"references/checklist.md"}),
-            ),
-            &result("skill", true, "body", json!({"kind":"reference"})),
-        );
-        assert_eq!(
-            skill,
-            "STATUS: success\nSKILL: rust-dev\nREFERENCE: references/checklist.md\n"
-        );
         let sub = format_tool_block(
             &call(
                 "subagents",

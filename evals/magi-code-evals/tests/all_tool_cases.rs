@@ -337,13 +337,13 @@ fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Valu
             json!({"query": "adr", "path": "docs", "kind": "mixed", "limit": 10, "offset": 5}),
         )]
     } else if instruction.contains("rust-dev") {
-        vec![("skill", json!({"name": "rust-dev"}))]
+        vec![("read", json!({"paths": ["skill://rust-dev"]}))]
     } else if instruction.contains("cli-github") {
-        vec![("skill", json!({"name": "cli-github"}))]
+        vec![("read", json!({"paths": ["skill://cli-github"]}))]
     } else if instruction.contains("writer-optimize") {
         vec![(
-            "skill",
-            json!({"name": "writer-optimize", "reference": "examples.md"}),
+            "read",
+            json!({"paths": ["skill://writer-optimize/examples.md"]}),
         )]
     } else if instruction.contains("parser behavior") {
         vec![(

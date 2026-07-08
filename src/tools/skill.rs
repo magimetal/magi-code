@@ -1,17 +1,20 @@
-use super::{
-    ToolResult, ToolResultDisplay, ToolRuntime,
-    args::FILE_READ_MAX_BYTES,
-    args::SkillArgs,
-    contract::{metadata_key as meta, tool_name},
-};
-use serde_json::json;
+use super::{ToolRuntime, args::FILE_READ_MAX_BYTES, contract::metadata_key as meta};
+use serde_json::{Map, Value, json};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
 
+#[derive(Debug)]
+pub(super) struct LoadedSkillFile {
+    pub(super) kind: &'static str,
+    pub(super) reference: Option<String>,
+    pub(super) content: String,
+    pub(super) metadata: Map<String, Value>,
+}
+
 impl ToolRuntime {
-    pub(super) fn load_skill_markdown(&self, name: &str) -> anyhow::Result<ToolResult> {
+    pub(super) fn load_skill_markdown(&self, name: &str) -> anyhow::Result<LoadedSkillFile> {
         let skill = self.skills.get(name).ok_or_else(|| {
             anyhow::anyhow!(
                 "unknown skill '{}'; use one of the skills listed in the system prompt",
@@ -35,14 +38,15 @@ impl ToolRuntime {
         )
     }
 
-    pub(super) fn skill(&self, args: SkillArgs) -> anyhow::Result<ToolResult> {
-        if args.reference.is_none() {
-            return self.load_skill_markdown(&args.name);
-        }
-        let skill = self.skills.get(&args.name).ok_or_else(|| {
+    pub(super) fn load_skill_reference(
+        &self,
+        name: &str,
+        reference: &str,
+    ) -> anyhow::Result<LoadedSkillFile> {
+        let skill = self.skills.get(name).ok_or_else(|| {
             anyhow::anyhow!(
                 "unknown skill '{}'; use one of the skills listed in the system prompt",
-                args.name
+                name
             )
         })?;
         let skill_dir = skill
@@ -50,10 +54,8 @@ impl ToolRuntime {
             .parent()
             .ok_or_else(|| anyhow::anyhow!("selected skill has no directory"))?;
         let canonical_skill_dir = canonical_skill_dir(skill_dir)?;
-
-        let reference = args.reference.as_deref().expect("reference checked above");
         load_skill_file(
-            &args.name,
+            name,
             "reference",
             Some(reference),
             &canonical_skill_dir,
@@ -74,6 +76,9 @@ fn canonical_skill_dir(skill_dir: &Path) -> anyhow::Result<PathBuf> {
 }
 
 fn resolve_reference_path(skill_dir: &Path, reference: &str) -> anyhow::Result<PathBuf> {
+    if reference.trim().is_empty() {
+        anyhow::bail!("reference path must not be empty");
+    }
     let reference_path = PathBuf::from(reference);
     if reference_path.is_absolute() {
         anyhow::bail!("reference path must be relative to the selected skill directory");
@@ -91,11 +96,11 @@ fn resolve_reference_path(skill_dir: &Path, reference: &str) -> anyhow::Result<P
 
 fn load_skill_file(
     skill_name: &str,
-    kind: &str,
+    kind: &'static str,
     reference: Option<&str>,
     canonical_skill_dir: &Path,
     candidate: PathBuf,
-) -> anyhow::Result<ToolResult> {
+) -> anyhow::Result<LoadedSkillFile> {
     let canonical_candidate = match candidate.canonicalize() {
         Ok(path) => path,
         Err(error) if reference.is_some() && error.kind() == std::io::ErrorKind::NotFound => {
@@ -135,21 +140,21 @@ fn load_skill_file(
             metadata.len()
         );
     }
-    let text = fs::read_to_string(&canonical_candidate)
+    let content = fs::read_to_string(&canonical_candidate)
         .map_err(|error| anyhow::anyhow!("{kind} target must be UTF-8 text: {error}"))?;
-    let bytes = text.len();
-    Ok(ToolResult {
-        tool_name: tool_name::SKILL.to_string(),
-        success: true,
-        content: text,
-        metadata: json!({
-            (meta::SKILL): skill_name,
-            (meta::KIND): kind,
-            (meta::REFERENCE): reference,
-            (meta::BYTES): bytes,
-            (meta::BYTE_LIMIT): FILE_READ_MAX_BYTES,
-        }),
-        display: ToolResultDisplay::default(),
+    let bytes = content.len();
+    let reference = reference.map(str::to_string);
+    let mut metadata = Map::new();
+    metadata.insert(meta::SKILL.to_string(), json!(skill_name));
+    metadata.insert(meta::KIND.to_string(), json!(kind));
+    metadata.insert(meta::REFERENCE.to_string(), json!(reference.clone()));
+    metadata.insert(meta::BYTES.to_string(), json!(bytes));
+    metadata.insert(meta::BYTE_LIMIT.to_string(), json!(FILE_READ_MAX_BYTES));
+    Ok(LoadedSkillFile {
+        kind,
+        reference,
+        content,
+        metadata,
     })
 }
 
@@ -160,7 +165,6 @@ mod tests {
         skills::{SkillDiscovery, load_skill},
         tools::ToolRuntime,
     };
-    use serde_json::json;
     use std::collections::{BTreeMap, BTreeSet};
     use tempfile::TempDir;
 
@@ -180,37 +184,27 @@ mod tests {
     }
 
     #[test]
-    fn skill_loads_full_skill_markdown() {
-        let temp = TempDir::new().unwrap();
-        let content = "---\ndescription: Test\n---\n# Body\n";
-        let runtime = runtime_with_skill(&temp, "test", content);
-
-        let result = runtime.dispatch("skill", json!({"name":"test"}));
-
-        assert!(result.success, "{}", result.content);
-        assert_eq!(result.content, content);
-        assert_eq!(result.metadata["skill"], "test");
-        assert_eq!(result.metadata["kind"], "skill");
-        assert_eq!(result.metadata["bytes"], content.len());
-    }
-
-    #[test]
-    fn skill_loads_reference_relative_to_skill_directory() {
+    fn skill_helper_loads_markdown_and_reference() {
         let temp = TempDir::new().unwrap();
         let runtime = runtime_with_skill(&temp, "test", "# Skill\n");
         let reference = temp.path().join("skills/test/references/example.md");
         fs::create_dir_all(reference.parent().unwrap()).unwrap();
         fs::write(&reference, "reference body").unwrap();
 
-        let result = runtime.dispatch(
-            "skill",
-            json!({"name":"test", "reference":"references/example.md"}),
-        );
+        let skill = runtime.load_skill_markdown("test").unwrap();
+        assert_eq!(skill.content, "# Skill\n");
+        assert_eq!(skill.kind, "skill");
+        assert_eq!(skill.metadata["skill"], "test");
 
-        assert!(result.success, "{}", result.content);
-        assert_eq!(result.content, "reference body");
-        assert_eq!(result.metadata["kind"], "reference");
-        assert_eq!(result.metadata["reference"], "references/example.md");
+        let reference = runtime
+            .load_skill_reference("test", "references/example.md")
+            .unwrap();
+        assert_eq!(reference.content, "reference body");
+        assert_eq!(reference.kind, "reference");
+        assert_eq!(
+            reference.reference.as_deref(),
+            Some("references/example.md")
+        );
     }
 
     #[test]
@@ -220,11 +214,13 @@ mod tests {
         fs::write(temp.path().join("unknown/SKILL.md"), "secret").unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
 
-        let result = runtime.dispatch("skill", json!({"name":"unknown"}));
+        let error = runtime
+            .load_skill_markdown("unknown")
+            .unwrap_err()
+            .to_string();
 
-        assert!(!result.success);
-        assert!(result.content.contains("unknown skill 'unknown'"));
-        assert!(!result.content.contains("secret"));
+        assert!(error.contains("unknown skill 'unknown'"));
+        assert!(!error.contains("secret"));
     }
 
     #[test]
@@ -246,62 +242,16 @@ mod tests {
         );
         let runtime = ToolRuntime::new(temp.path()).unwrap().with_skills(&enabled);
 
-        let enabled_result = runtime.dispatch("skill", json!({"name":"enabled"}));
-        assert!(enabled_result.success, "{}", enabled_result.content);
-        let disabled_result = runtime.dispatch("skill", json!({"name":"disabled"}));
-        assert!(!disabled_result.success);
-        assert!(disabled_result.content.contains("unknown skill 'disabled'"));
+        assert!(runtime.load_skill_markdown("enabled").is_ok());
+        let error = runtime
+            .load_skill_markdown("disabled")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unknown skill 'disabled'"));
     }
 
     #[test]
-    fn cloned_subagent_tool_runtime_keeps_only_filtered_enabled_skills() {
-        let temp = TempDir::new().unwrap();
-        let mut discovered = SkillDiscovery::default();
-        for name in ["enabled", "disabled"] {
-            let skill_dir = temp.path().join("skills").join(name);
-            fs::create_dir_all(&skill_dir).unwrap();
-            fs::write(skill_dir.join("SKILL.md"), format!("# {name}\n")).unwrap();
-            discovered.skills.insert(
-                name.to_string(),
-                load_skill(&skill_dir.join("SKILL.md")).unwrap(),
-            );
-        }
-        let enabled = crate::skills::filter_enabled_skills(
-            &discovered,
-            &BTreeSet::from(["disabled".to_string()]),
-        );
-        let parent = ToolRuntime::new(temp.path()).unwrap().with_skills(&enabled);
-        let child = parent
-            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
-            .unwrap();
-
-        assert!(child.dispatch("skill", json!({"name":"enabled"})).success);
-        let disabled_result = child.dispatch("skill", json!({"name":"disabled"}));
-        assert!(!disabled_result.success);
-        assert!(disabled_result.content.contains("unknown skill 'disabled'"));
-    }
-
-    #[test]
-    fn skill_empty_reference_defaults_to_skill_markdown_and_unknown_fields_fail() {
-        let temp = TempDir::new().unwrap();
-        let content = "# Skill\n";
-        let runtime = runtime_with_skill(&temp, "test", content);
-
-        for reference in ["", "  "] {
-            let result = runtime.dispatch("skill", json!({"name":"test", "reference": reference}));
-            assert!(result.success, "{}", result.content);
-            assert_eq!(result.content, content);
-            assert_eq!(result.metadata["kind"], "skill");
-            assert_eq!(result.metadata["reference"], serde_json::Value::Null);
-        }
-
-        let extra = runtime.dispatch("skill", json!({"name":"test", "unexpected": true}));
-        assert!(!extra.success);
-        assert!(extra.content.contains("unknown field"), "{}", extra.content);
-    }
-
-    #[test]
-    fn skill_rejects_missing_traversal_absolute_and_directory_references() {
+    fn skill_helper_rejects_missing_traversal_absolute_and_directory_references() {
         let temp = TempDir::new().unwrap();
         let runtime = runtime_with_skill(&temp, "test", "# Skill\n");
         fs::create_dir_all(temp.path().join("skills/test/dir")).unwrap();
@@ -318,211 +268,59 @@ mod tests {
             ("/rooted", "must be relative"),
             ("dir", "not a directory"),
         ] {
-            let result = runtime.dispatch("skill", json!({"name":"test", "reference": reference}));
-            assert!(!result.success, "accepted {reference}");
+            let error = runtime
+                .load_skill_reference("test", reference)
+                .unwrap_err()
+                .to_string();
             assert!(
-                result.content.contains(expected),
-                "expected {expected:?} for {reference:?}, got {}",
-                result.content
+                error.contains(expected),
+                "expected {expected:?} for {reference:?}, got {error}"
             );
         }
     }
 
     #[test]
-    fn skill_rejects_oversized_default_and_reference_before_read() {
+    fn skill_helper_rejects_oversized_and_non_utf8_targets() {
         let temp = TempDir::new().unwrap();
+        let runtime = runtime_with_skill(&temp, "test", "# Skill\n");
         let skill_dir = temp.path().join("skills/test");
-        fs::create_dir_all(&skill_dir).unwrap();
+
         fs::write(
-            skill_dir.join("SKILL.md"),
-            "x".repeat(FILE_READ_MAX_BYTES as usize + 1),
+            skill_dir.join("big.txt"),
+            vec![b'x'; FILE_READ_MAX_BYTES as usize + 1],
         )
         .unwrap();
-        let mut skills = BTreeMap::new();
-        skills.insert(
-            "test".to_string(),
-            crate::skills::Skill {
-                name: "test".to_string(),
-                path: skill_dir.join("SKILL.md"),
-                frontmatter: BTreeMap::new(),
-                body: String::new(),
-            },
-        );
-        let runtime = ToolRuntime::new(temp.path())
-            .unwrap()
-            .with_skills(&SkillDiscovery {
-                skills,
-                diagnostics: Vec::new(),
-            });
-        assert_eq!(runtime.skills["test"].body, "");
-        let result = runtime.dispatch("skill", json!({"name":"test"}));
-        assert!(!result.success);
-        assert!(result.content.contains("skill read limit"));
+        let error = runtime
+            .load_skill_reference("test", "big.txt")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("skill read limit"));
 
-        let runtime = runtime_with_skill(&temp, "small", "# Skill\n");
-        let reference = temp.path().join("skills/small/big.txt");
-        fs::write(reference, vec![b'x'; FILE_READ_MAX_BYTES as usize + 1]).unwrap();
-        let result = runtime.dispatch("skill", json!({"name":"small", "reference":"big.txt"}));
-        assert!(!result.success);
-        assert!(result.content.contains("skill read limit"));
-    }
-
-    #[test]
-    fn skill_rejects_non_utf8_default_and_reference() {
-        let temp = TempDir::new().unwrap();
-        let skill_dir = temp.path().join("skills/test");
-        fs::create_dir_all(&skill_dir).unwrap();
-        fs::write(skill_dir.join("SKILL.md"), b"ok").unwrap();
-        let mut skill = load_skill(&skill_dir.join("SKILL.md")).unwrap();
-        fs::write(skill_dir.join("SKILL.md"), [0xff]).unwrap();
-        skill.path = skill_dir.join("SKILL.md");
-        let mut skills = BTreeMap::new();
-        skills.insert("test".to_string(), skill);
-        let runtime = ToolRuntime::new(temp.path())
-            .unwrap()
-            .with_skills(&SkillDiscovery {
-                skills,
-                diagnostics: Vec::new(),
-            });
-
-        let result = runtime.dispatch("skill", json!({"name":"test"}));
-        assert!(!result.success);
-        assert!(result.content.contains("UTF-8"));
-
-        fs::write(skill_dir.join("SKILL.md"), "ok").unwrap();
         fs::write(skill_dir.join("bad.bin"), [0xff]).unwrap();
-        let result = runtime.dispatch("skill", json!({"name":"test", "reference":"bad.bin"}));
-        assert!(!result.success);
-        assert!(result.content.contains("UTF-8"));
-    }
-
-    #[test]
-    fn skill_rejects_default_skill_non_regular_file() {
-        let temp = TempDir::new().unwrap();
-        let skill_dir = temp.path().join("skills/test");
-        fs::create_dir_all(skill_dir.join("SKILL.md")).unwrap();
-        let skill = crate::skills::Skill {
-            name: "test".to_string(),
-            path: skill_dir.join("SKILL.md"),
-            frontmatter: BTreeMap::new(),
-            body: String::new(),
-        };
-        let mut skills = BTreeMap::new();
-        skills.insert("test".to_string(), skill);
-        let runtime = ToolRuntime::new(temp.path())
-            .unwrap()
-            .with_skills(&SkillDiscovery {
-                skills,
-                diagnostics: Vec::new(),
-            });
-
-        let result = runtime.dispatch("skill", json!({"name":"test"}));
-        assert!(!result.success);
-        assert!(result.content.contains("not a directory") || result.content.contains("directory"));
+        let error = runtime
+            .load_skill_reference("test", "bad.bin")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("UTF-8"));
     }
 
     #[cfg(unix)]
     #[test]
-    fn skill_rejects_default_skill_symlink_and_reference_symlink_escape() {
+    fn skill_helper_rejects_symlink_escape() {
         use std::os::unix::fs::symlink;
 
         let temp = TempDir::new().unwrap();
         let outside = TempDir::new().unwrap();
         fs::write(outside.path().join("outside.md"), "outside").unwrap();
-        let skill_dir = temp.path().join("skills/test");
-        fs::create_dir_all(&skill_dir).unwrap();
-        fs::write(skill_dir.join("real.md"), "real").unwrap();
-        symlink(skill_dir.join("real.md"), skill_dir.join("SKILL.md")).unwrap();
-        let skill = crate::skills::Skill {
-            name: "test".to_string(),
-            path: skill_dir.join("SKILL.md"),
-            frontmatter: BTreeMap::new(),
-            body: String::new(),
-        };
-        let mut skills = BTreeMap::new();
-        skills.insert("test".to_string(), skill);
-        let runtime = ToolRuntime::new(temp.path())
-            .unwrap()
-            .with_skills(&SkillDiscovery {
-                skills,
-                diagnostics: Vec::new(),
-            });
-
-        let result = runtime.dispatch("skill", json!({"name":"test"}));
-        assert!(!result.success);
-        assert!(result.content.contains("symlink"));
-
-        fs::remove_file(skill_dir.join("SKILL.md")).unwrap();
-        fs::write(skill_dir.join("SKILL.md"), "# Skill\n").unwrap();
-        symlink(outside.path().join("outside.md"), skill_dir.join("link.md")).unwrap();
-        let result = runtime.dispatch("skill", json!({"name":"test", "reference":"link.md"}));
-        assert!(!result.success);
-        assert!(
-            result
-                .content
-                .contains("escapes the selected skill directory")
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn skill_rejects_intermediate_symlink_reference_escape_without_metadata_leak() {
-        use std::os::unix::fs::symlink;
-
-        let temp = TempDir::new().unwrap();
-        let outside = TempDir::new().unwrap();
-        let outside_size = FILE_READ_MAX_BYTES as usize + 123;
-        fs::write(outside.path().join("secret.txt"), vec![b'x'; outside_size]).unwrap();
         let runtime = runtime_with_skill(&temp, "test", "# Skill\n");
         let skill_dir = temp.path().join("skills/test");
-        symlink(outside.path(), skill_dir.join("refs_link")).unwrap();
+        symlink(outside.path().join("outside.md"), skill_dir.join("link.md")).unwrap();
 
-        let result = runtime.dispatch(
-            "skill",
-            json!({"name":"test", "reference":"refs_link/secret.txt"}),
-        );
-
-        assert!(!result.success);
-        assert!(
-            result
-                .content
-                .contains("escapes the selected skill directory"),
-            "{}",
-            result.content
-        );
-        assert!(!result.content.contains(&outside_size.to_string()));
-        assert!(!result.content.contains("skill read limit"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn skill_validates_default_skill_path_boundary() {
-        use std::os::unix::fs::symlink;
-
-        let temp = TempDir::new().unwrap();
-        let outside = TempDir::new().unwrap();
-        fs::write(outside.path().join("SKILL.md"), "outside").unwrap();
-        let link_dir = temp.path().join("skills/test");
-        fs::create_dir_all(link_dir.parent().unwrap()).unwrap();
-        symlink(outside.path(), &link_dir).unwrap();
-        let skill = crate::skills::Skill {
-            name: "test".to_string(),
-            path: link_dir.join("SKILL.md"),
-            frontmatter: BTreeMap::new(),
-            body: String::new(),
-        };
-        let mut skills = BTreeMap::new();
-        skills.insert("test".to_string(), skill);
-        let runtime = ToolRuntime::new(temp.path())
-            .unwrap()
-            .with_skills(&SkillDiscovery {
-                skills,
-                diagnostics: Vec::new(),
-            });
-
-        let result = runtime.dispatch("skill", json!({"name":"test"}));
-        assert!(!result.success);
-        assert!(result.content.contains("symlink"));
+        let error = runtime
+            .load_skill_reference("test", "link.md")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("escapes the selected skill directory"));
     }
 
     #[test]
@@ -534,20 +332,11 @@ mod tests {
             .clone_for_cwd_with_subagent_depth(temp.path(), 1)
             .unwrap();
 
-        let result = cloned.dispatch("skill", json!({"name":"test"}));
-        assert!(result.success, "{}", result.content);
+        let result = cloned.load_skill_markdown("test").unwrap();
+        assert_eq!(result.content, content);
         let debug = format!("{runtime:?}");
         assert!(debug.contains("skills_count"));
         assert!(!debug.contains("Secret Skill Path Test"));
         assert!(!debug.contains("SKILL.md"));
-    }
-
-    #[test]
-    fn skill_unknown_name_rejects_filtered_disabled_skill() {
-        let temp = TempDir::new().unwrap();
-        let runtime = runtime_with_skill(&temp, "enabled", "# Enabled\n");
-        let result = runtime.dispatch("skill", json!({"name":"disabled"}));
-        assert!(!result.success);
-        assert!(result.content.contains("unknown skill 'disabled'"));
     }
 }

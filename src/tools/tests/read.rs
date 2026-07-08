@@ -308,6 +308,96 @@ fn read_skill_scheme_loads_skill_markdown_and_applies_selector() {
     assert_eq!(result.content, "two");
     assert_eq!(result.metadata["kind"], "skill");
     assert_eq!(result.metadata["skill"], "demo");
+    assert_eq!(result.metadata["reference"], serde_json::Value::Null);
+}
+
+#[test]
+fn read_skill_scheme_loads_reference_and_applies_selector() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime_with_skill(&temp, "demo", "# Skill\n");
+    let reference = temp.path().join("skills/demo/refs/example.md");
+    fs::create_dir_all(reference.parent().unwrap()).unwrap();
+    fs::write(&reference, "alpha\nbeta\ngamma\n").unwrap();
+
+    let result = runtime.dispatch("read", json!({"path":"skill://demo/refs/example.md:2"}));
+
+    assert!(result.success, "{}", result.content);
+    assert_eq!(result.content, "beta");
+    assert_eq!(result.metadata["kind"], "reference");
+    assert_eq!(result.metadata["skill"], "demo");
+    assert_eq!(result.metadata["reference"], "refs/example.md");
+    assert_eq!(result.metadata["bytes"], "alpha\nbeta\ngamma\n".len());
+}
+
+#[test]
+fn read_skill_scheme_rejects_disabled_unknown_and_bad_references() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime_with_skill(&temp, "enabled", "# Skill\n");
+    fs::create_dir_all(temp.path().join("skills/enabled/dir")).unwrap();
+
+    for (path, expected) in [
+        ("skill://disabled", "unknown skill 'disabled'"),
+        ("skill://enabled/missing.md", "was not found"),
+        ("skill://enabled/../other.md", "must not contain '..'"),
+        ("skill://enabled//absolute.md", "must be relative"),
+        ("skill://enabled/dir", "not a directory"),
+    ] {
+        let result = runtime.dispatch("read", json!({"path": path}));
+        assert!(!result.success, "accepted {path}");
+        assert!(
+            result.content.contains(expected),
+            "expected {expected:?} for {path:?}, got {}",
+            result.content
+        );
+    }
+}
+
+#[test]
+fn read_skill_scheme_rejects_oversized_and_non_utf8_references() {
+    let temp = TempDir::new().unwrap();
+    let runtime = runtime_with_skill(&temp, "demo", "# Skill\n");
+    let skill_dir = temp.path().join("skills/demo");
+    fs::write(
+        skill_dir.join("big.txt"),
+        vec![b'x'; FILE_READ_MAX_BYTES as usize + 1],
+    )
+    .unwrap();
+    fs::write(skill_dir.join("bad.bin"), [0xff]).unwrap();
+
+    let oversized = runtime.dispatch("read", json!({"path":"skill://demo/big.txt"}));
+    assert!(!oversized.success);
+    assert!(oversized.content.contains("skill read limit"));
+
+    let non_utf8 = runtime.dispatch("read", json!({"path":"skill://demo/bad.bin"}));
+    assert!(!non_utf8.success);
+    assert!(non_utf8.content.contains("UTF-8"));
+}
+
+#[cfg(unix)]
+#[test]
+fn read_skill_scheme_rejects_symlink_reference_escape() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    fs::write(outside.path().join("secret.md"), "secret").unwrap();
+    let runtime = runtime_with_skill(&temp, "demo", "# Skill\n");
+    symlink(
+        outside.path().join("secret.md"),
+        temp.path().join("skills/demo/link.md"),
+    )
+    .unwrap();
+
+    let result = runtime.dispatch("read", json!({"path":"skill://demo/link.md"}));
+
+    assert!(!result.success);
+    assert!(
+        result
+            .content
+            .contains("escapes the selected skill directory"),
+        "{}",
+        result.content
+    );
 }
 
 #[test]

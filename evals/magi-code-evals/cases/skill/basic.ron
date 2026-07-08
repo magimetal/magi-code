@@ -1,27 +1,27 @@
 [
     (
         name: "skill_selects_skill_for_loading_guidance",
-        instruction: "Load the rust-dev skill before editing Rust code. Use the skill tool.",
+        instruction: "Load the rust-dev skill before editing Rust code. Use the read tool with skill://rust-dev.",
         expect: [
-            CalledTool(tool: "skill"),
-            CalledToolWith(tool: "skill", args: {"name": "rust-dev"}),
-            ToolCallCount(tool: Some("skill"), min: Some(1), max: Some(1)),
+            CalledTool(tool: "read"),
+            CalledToolWith(tool: "read", args: {"paths": ["skill://rust-dev"]}),
+            ToolCallCount(tool: Some("read"), min: Some(1), max: Some(1)),
             NoError,
         ],
     ),
     (
-        name: "skill_passes_name_argument",
-        instruction: "Load the cli-github skill. Pass cli-github as the name argument.",
+        name: "skill_passes_skill_resource_path",
+        instruction: "Load the cli-github skill using read with paths [skill://cli-github].",
         expect: [
-            CalledToolWith(tool: "skill", args: {"name": "cli-github"}),
+            CalledToolWith(tool: "read", args: {"paths": ["skill://cli-github"]}),
             NoError,
         ],
     ),
     (
         name: "skill_includes_reference_path",
-        instruction: "Load the writer-optimize skill reference file examples.md. Use reference examples.md.",
+        instruction: "Load the writer-optimize skill reference file examples.md using read path skill://writer-optimize/examples.md.",
         expect: [
-            CalledToolWith(tool: "skill", args: {"name": "writer-optimize", "reference": "examples.md"}),
+            CalledToolWith(tool: "read", args: {"paths": ["skill://writer-optimize/examples.md"]}),
             NoError,
         ],
     ),

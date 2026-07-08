@@ -407,19 +407,33 @@ impl ToolRuntime {
         if target.starts_with("http://") || target.starts_with("https://") {
             return self.read_url(target, cancellation);
         }
-        if let Some(name) = target.strip_prefix("skill://") {
+        if let Some(resource) = target.strip_prefix("skill://") {
+            if resource.is_empty() {
+                anyhow::bail!("skill:// resource requires a skill name");
+            }
+            let (name, reference) = resource
+                .split_once('/')
+                .map_or((resource, None), |(name, reference)| {
+                    (name, Some(reference))
+                });
             if name.is_empty() {
                 anyhow::bail!("skill:// resource requires a skill name");
             }
-            let result = self.load_skill_markdown(name)?;
-            let mut metadata = Map::new();
-            metadata.insert(meta::SKILL.to_string(), json!(name));
-            metadata.insert(meta::BYTES.to_string(), json!(result.content.len()));
+            let result = if let Some(reference) = reference {
+                self.load_skill_reference(name, reference)?
+            } else {
+                self.load_skill_markdown(name)?
+            };
+            let source = if let Some(reference) = result.reference.as_deref() {
+                format!("skill://{name}/{reference}")
+            } else {
+                format!("skill://{name}")
+            };
             return Ok(ReadText {
-                source: format!("skill://{name}"),
-                kind: "skill",
+                source,
+                kind: result.kind,
                 content: result.content,
-                metadata,
+                metadata: result.metadata,
                 truncated: false,
             });
         }

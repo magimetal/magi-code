@@ -900,48 +900,6 @@ fn activity_tree_follows_after_manual_scroll_returns_to_bottom() {
 }
 
 #[test]
-fn skill_reference_activity_metadata_includes_reference_path_after_result() {
-    let mut state = MissionControlState::default();
-    let call = test_tool_call(
-        "call_skill_ref",
-        "skill",
-        serde_json::json!({"name":"rust-dev","reference":"references/checklist.md"}),
-    );
-    let id = ActivityId::new("call_skill_ref");
-
-    apply_tool_result(
-        &mut state,
-        call,
-        test_tool_result(
-            "skill",
-            true,
-            "# Checklist",
-            serde_json::json!({"kind":"reference","reference":"references/checklist.md"}),
-        ),
-    );
-
-    let node = state.nodes.get(&id).unwrap();
-    assert_eq!(
-        node.metadata.fields,
-        vec![(
-            "reference".to_string(),
-            "references/checklist.md".to_string()
-        )]
-    );
-    let detail = state.selected_activity_text();
-    assert!(
-        detail.contains("reference: references/checklist.md"),
-        "{detail}"
-    );
-    assert!(
-        detail.contains("Reference: references/checklist.md"),
-        "{detail}"
-    );
-    assert!(!detail.contains("TOOL START"), "{detail}");
-    assert!(!detail.contains("KIND: reference"), "{detail}");
-}
-
-#[test]
 fn write_activity_node_starts_writing_and_finishes_success_with_same_id() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("call_write");

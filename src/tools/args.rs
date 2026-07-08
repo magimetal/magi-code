@@ -411,33 +411,6 @@ impl RepoMapArgs {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SkillArgs {
-    pub(crate) name: String,
-    pub(crate) reference: Option<String>,
-}
-
-impl SkillArgs {
-    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
-        if self.name.trim().is_empty() {
-            anyhow::bail!("skill name must not be empty");
-        }
-        if let Some(reference) = self.reference.take() {
-            let reference = reference.trim().to_string();
-            if !reference.is_empty() {
-                if PathBuf::from(&reference).is_absolute() {
-                    anyhow::bail!(
-                        "reference path must be relative to the selected skill directory"
-                    );
-                }
-                self.reference = Some(reference);
-            }
-        }
-        Ok(self)
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct SubagentsArgs {
     pub(crate) tasks: Vec<SubagentTaskArgs>,
     pub(crate) concurrency: Option<usize>,

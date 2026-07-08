@@ -481,7 +481,7 @@ fn tool_card_headers_show_tool_label_while_body_keeps_metadata() {
 }
 
 #[test]
-fn bash_and_skill_tool_card_headers_omit_metadata_kept_in_body() {
+fn bash_tool_card_header_omits_metadata_kept_in_body() {
     let state = linked_tool_state(
         "call_bash",
         "bash",
@@ -503,35 +503,6 @@ fn bash_and_skill_tool_card_headers_omit_metadata_kept_in_body() {
         "{visual}"
     );
     assert!(visual.contains("COMMAND: cargo check"), "{visual}");
-
-    let state = linked_tool_state(
-        "call_skill",
-        "skill",
-        "skill ratatui-rust-development",
-        ActivityStatus::Success,
-        vec![("reference".to_string(), "SKILL.md".to_string())],
-        "STATUS: success\nSKILL: ratatui-rust-development\nREFERENCE: SKILL.md",
-    );
-    let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
-    let wide_header = line_text(&wide_lines[0].line);
-    assert!(wide_header.starts_with("┌─ 🔧Tool: skill"), "{wide_header}");
-    assert!(!wide_header.starts_with("┌─ skill"), "{wide_header}");
-    assert!(
-        !wide_header.contains("ratatui-rust-development"),
-        "{wide_header}"
-    );
-    assert!(!wide_header.contains("SKILL.md"), "{wide_header}");
-
-    let visual = state.transcript_visual_text();
-    assert!(
-        visual.contains("🔧Tool: skill\n  STATUS: success"),
-        "{visual}"
-    );
-    assert!(
-        visual.contains("SKILL: ratatui-rust-development"),
-        "{visual}"
-    );
-    assert!(visual.contains("REFERENCE: SKILL.md"), "{visual}");
 }
 
 #[test]

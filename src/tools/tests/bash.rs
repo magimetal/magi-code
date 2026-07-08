@@ -92,7 +92,6 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
             "find",
             "list_files",
             "repo_map",
-            "skill",
             "subagents",
             "web_search",
             "code_search",
@@ -106,7 +105,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
     let definitions = mvp_tool_definitions_json();
     let definitions = definitions.as_array().unwrap();
-    assert_eq!(definitions.len(), 16);
+    assert_eq!(definitions.len(), 15);
     assert!(
         !definitions
             .iter()
@@ -165,16 +164,6 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
             .unwrap()
             .contains("**Tool Name**: `find`")
     );
-
-    let skill = definitions
-        .iter()
-        .find(|definition| definition["name"] == "skill")
-        .unwrap();
-    assert_eq!(skill["parameters"]["required"], json!(["name"]));
-    assert_eq!(skill["parameters"]["additionalProperties"], false);
-    assert!(skill["parameters"]["properties"].get("name").is_some());
-    assert!(skill["parameters"]["properties"].get("reference").is_some());
-    assert_eq!(skill["parameters"]["x-maxBytes"], FILE_READ_MAX_BYTES);
 
     let bash = definitions
         .iter()

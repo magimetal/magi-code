@@ -595,8 +595,10 @@ mod tests {
         assert!(prompt.contains("- review"));
         assert!(prompt.contains("### Bash Tool"));
         assert!(prompt.contains("**Tool Name**: `bash`"));
-        assert!(prompt.contains("### Skill Tool"));
-        assert!(prompt.contains("**Tool Name**: `skill`"));
+        assert!(prompt.contains("### Read Tool"));
+        assert!(prompt.contains("**Tool Name**: `read`"));
+        assert!(!prompt.contains("### Skill Tool"));
+        assert!(!prompt.contains("**Tool Name**: `skill`"));
     }
 
     #[test]

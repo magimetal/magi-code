@@ -100,40 +100,6 @@ mod tests {
     }
 
     #[test]
-    fn running_skill_activity_metadata_includes_skill_name() {
-        let call = ToolCall {
-            id: "call_1".to_string(),
-            name: "skill".to_string(),
-            arguments: json!({"name":"rust-dev"}),
-        };
-
-        let metadata = tool_activity_metadata(&call, None);
-
-        assert_eq!(metadata.label, "skill rust-dev");
-        assert!(metadata.fields.is_empty());
-    }
-
-    #[test]
-    fn running_skill_reference_activity_metadata_includes_reference_path() {
-        let call = ToolCall {
-            id: "call_1".to_string(),
-            name: "skill".to_string(),
-            arguments: json!({"name":"rust-dev","reference":"references/checklist.md"}),
-        };
-
-        let metadata = tool_activity_metadata(&call, None);
-
-        assert_eq!(metadata.label, "skill rust-dev");
-        assert_eq!(
-            metadata.fields,
-            vec![(
-                "reference".to_string(),
-                "references/checklist.md".to_string()
-            )]
-        );
-    }
-
-    #[test]
     fn running_write_activity_metadata_includes_content_bytes_without_content() {
         let call = ToolCall {
             id: "call_write".to_string(),

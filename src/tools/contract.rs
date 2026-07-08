@@ -18,8 +18,6 @@ pub(crate) mod arg_key {
     pub(crate) const REWRITE: &str = "rewrite";
     pub(crate) const CONTEXT: &str = "context";
     pub(crate) const KIND: &str = "kind";
-    pub(crate) const NAME: &str = "name";
-    pub(crate) const REFERENCE: &str = "reference";
     pub(crate) const TASKS: &str = "tasks";
     pub(crate) const IDENTITY: &str = "identity";
     pub(crate) const CONCURRENCY: &str = "concurrency";
@@ -63,8 +61,6 @@ pub(crate) mod display_label {
     pub(crate) const INDEX_READY: &str = "INDEX_READY";
     pub(crate) const FILES: &str = "FILES";
     pub(crate) const DIRECTORIES: &str = "DIRECTORIES";
-    pub(crate) const SKILL: &str = "SKILL";
-    pub(crate) const REFERENCE: &str = "REFERENCE";
     pub(crate) const TASK_COUNT: &str = "TASK_COUNT";
     pub(crate) const TASK_IDS: &str = "TASK_IDS";
     pub(crate) const IDENTITIES: &str = "IDENTITIES";
@@ -176,7 +172,6 @@ pub(crate) mod summary_metadata_label {
     pub(crate) const QUERY: &str = "query";
     pub(crate) const FILES: &str = "files";
     pub(crate) const PATH: &str = "path";
-    pub(crate) const REFERENCE: &str = "reference";
     pub(crate) const TASKS: &str = "tasks";
     pub(crate) const TOTAL_TOKENS: &str = "total_tokens";
     pub(crate) const TIMED_OUT: &str = "timed_out";
@@ -194,7 +189,6 @@ pub(crate) mod tool_name {
     pub(crate) const FIND: &str = "find";
     pub(crate) const LIST_FILES: &str = "list_files";
     pub(crate) const REPO_MAP: &str = "repo_map";
-    pub(crate) const SKILL: &str = "skill";
     pub(crate) const SUBAGENTS: &str = "subagents";
     pub(crate) const WEB_FETCH: &str = "web_fetch";
     pub(crate) const WEB_SEARCH: &str = "web_search";

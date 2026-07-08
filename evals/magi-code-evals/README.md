@@ -447,14 +447,13 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
 
 | Tool | Cases | What's tested |
 | --- | ---: | --- |
-| `read` | 4 | Tool selection, `paths` array, `offset`/`limit`, multi-file |
+| `read` | 7 | Tool selection, `paths` array, `offset`/`limit`, multi-file, `skill://` skill and reference resources |
 | `bash` | 4 | Tool selection, `command` arg, `timeout`, canonical name vs `cmd` alias |
 | `browser` | 4 | Tool selection, `command` arg, `mode` |
 | `edit` | 4 | Direct `edit` selection, `path` + `edits` with `oldText`/`newText`, `allow_multiple_matches` |
 | `write` | 3 | Tool selection and `path`; `content` is intentionally not exact-matched because models often add conventional trailing newlines |
 | `grep` | 6 | Tool selection, `pattern`, `path`/`limit`/`context`, TODO/FIXME markers, mixed-search split with `ast_grep` |
 | `find` | 4 | Tool selection, `query`, `kind`/`limit` |
-| `skill` | 3 | Tool selection, `name`, `reference` |
 | `web_search` | 6 | Tool selection, `queries[]`, `numResults`, `recencyFilter`, `domainFilter`; exact `query` strings are intentionally not scored |
 | `code_search` | 4 | Tool selection and `maxTokens`; exact `query` strings are intentionally not scored |
 | `subagents` | 4 | Tool selection, call count, `concurrency`; exact `tasks[]` arrays are intentionally not scored because valid task objects often include extra fields |

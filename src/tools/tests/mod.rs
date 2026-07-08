@@ -22,14 +22,6 @@ fn runtime() -> (TempDir, ToolRuntime) {
     (temp, runtime)
 }
 
-#[cfg(unix)]
-fn make_executable(path: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let mut permissions = fs::metadata(path).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(path, permissions).unwrap();
-}
-
 mod bash;
 mod edit_write;
 mod grep_search;
