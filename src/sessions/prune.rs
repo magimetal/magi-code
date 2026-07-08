@@ -4,6 +4,7 @@ use super::metadata::{
     session_from_entry, session_metadata_for_listing,
 };
 use super::read::validate_session_id;
+use crate::persistence::CrossProcessFileLock;
 use std::{
     fs,
     path::Path,
@@ -111,11 +112,39 @@ impl SessionManager {
         let candidates_report = self.prune_candidates()?;
         report.diagnostics = candidates_report.diagnostics;
         for candidate in candidates_report.candidates {
+            let id = candidate.session.id().to_string();
             if candidate.activity_time >= cutoff {
                 continue;
             }
-            if active_session_id == Some(candidate.session.id()) {
-                report.skipped_active_id = Some(candidate.session.id().to_string());
+            if active_session_id == Some(&id) {
+                report.skipped_active_id = Some(id);
+                continue;
+            }
+            let _lock_guard = match CrossProcessFileLock::acquire(candidate.session.path()) {
+                Ok(guard) => guard,
+                Err(error) => {
+                    push_session_diagnostic(
+                        &mut report.diagnostics,
+                        Some(id.clone()),
+                        format!("failed to acquire session lock for prune: {error}"),
+                    );
+                    report.failed_ids.push(id);
+                    continue;
+                }
+            };
+            let current_metadata = match session_metadata_for_listing(&candidate.session) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    push_session_diagnostic(
+                        &mut report.diagnostics,
+                        Some(id.clone()),
+                        format!("failed to re-check session metadata under lock: {error}"),
+                    );
+                    report.failed_ids.push(id);
+                    continue;
+                }
+            };
+            if current_metadata.activity_time(&candidate.session) >= cutoff {
                 continue;
             }
             match remove_file(candidate.session.path()) {
@@ -124,18 +153,18 @@ impl SessionManager {
                     if let Some(parent) = self.root.parent() {
                         let store =
                             crate::checkpoints::CheckpointStore::new(parent.join("checkpoints"));
-                        if store.prune_session(candidate.session.id()).is_err() {
+                        if store.prune_session(&id).is_err() {
                             push_session_diagnostic(
                                 &mut report.diagnostics,
-                                Some(candidate.session.id().to_string()),
+                                Some(id.clone()),
                                 "failed to prune checkpoint storage for deleted session"
                                     .to_string(),
                             );
                         }
                     }
-                    report.deleted_ids.push(candidate.session.id().to_string());
+                    report.deleted_ids.push(id);
                 }
-                Err(_) => report.failed_ids.push(candidate.session.id().to_string()),
+                Err(_) => report.failed_ids.push(id),
             }
         }
         Ok(report)
@@ -374,6 +403,82 @@ mod tests {
             report.summary(),
             "pruned 1 sessions older than 30 days; failed to delete 1 sessions: fail-session"
         );
+    }
+
+    #[test]
+    fn prune_sessions_holds_cross_process_lock_while_deleting_jsonl() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
+        let old = manager.open("locked-delete").unwrap();
+        append_event_at(&old, temp.path(), 2025, 12, 1);
+        let lock_path = lock_path_for_session(&old);
+
+        let report = manager
+            .prune_sessions_for_test(now, 30, None, |path| {
+                assert_eq!(path, old.path());
+                assert!(lock_path.exists());
+                fs::remove_file(path)
+            })
+            .unwrap();
+
+        assert_eq!(report.deleted_ids, vec!["locked-delete"]);
+        assert!(report.failed_ids.is_empty());
+        assert!(!old.path().exists());
+    }
+
+    #[test]
+    fn prune_sessions_rechecks_activity_under_lock_during_append() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
+        for iteration in 0..16 {
+            let session = manager.open(&format!("append-race-{iteration}")).unwrap();
+            append_event_at(&session, temp.path(), 2025, 12, 1);
+
+            let append_session = session.clone();
+            let cwd = temp.path().to_path_buf();
+            let handle = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_micros(50 * iteration));
+                append_session
+                    .append(&event_at(&append_session, &cwd, 2026, 1, 30))
+                    .unwrap();
+            });
+
+            let report = manager
+                .prune_sessions_for_test(now, 30, None, |path| fs::remove_file(path))
+                .unwrap();
+            handle.join().unwrap();
+
+            // Valid outcomes under the lock:
+            //  1. re-check saw the session become active -> skipped deletion, file has BOTH events
+            //  2. append landed after prune finished -> file recreated with only the recent event
+            // Either way there is no mid-write data loss.
+            assert!(
+                session.path().exists(),
+                "iteration {iteration}: JSONL missing"
+            );
+            let events = session.read_events_tolerant().unwrap().events;
+            let has_recent = events.iter().any(|event| {
+                event.timestamp == Utc.with_ymd_and_hms(2026, 1, 30, 0, 0, 0).unwrap()
+            });
+            assert!(has_recent, "iteration {iteration}: recent event lost");
+            if !report.deleted_ids.contains(&session.id().to_string()) {
+                // Prune skipped this session: the old event must still be present.
+                let has_old = events.iter().any(|event| {
+                    event.timestamp == Utc.with_ymd_and_hms(2025, 12, 1, 0, 0, 0).unwrap()
+                });
+                assert!(
+                    has_old,
+                    "iteration {iteration}: session skipped by prune but old event missing"
+                );
+            }
+        }
+    }
+
+    fn lock_path_for_session(session: &Session) -> std::path::PathBuf {
+        let file_name = session.path().file_name().unwrap().to_string_lossy();
+        session.path().with_file_name(format!(".{file_name}.lock"))
     }
 
     fn append_event_at(session: &Session, cwd: &Path, year: i32, month: u32, day: u32) {

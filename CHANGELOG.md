@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed session metadata rebuild race: rebuild now compares initial/final JSONL markers and refuses `complete=true` when a concurrent append changed the file, preventing stale sidecar publication (issue #256).
+- Fixed session prune data-loss race: prune now acquires `CrossProcessFileLock` before deleting JSONL, metadata sidecar, and checkpoints, re-checking session activity under lock to avoid unlinking files mid-append (issue #256).
+
 ## [0.52.0] - 2026-07-08
 
 ### Added
