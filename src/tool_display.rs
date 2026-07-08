@@ -725,20 +725,20 @@ fn tool_label(call: &ToolCall) -> String {
 }
 
 pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
-    match ToolCapability::from_dispatch_name(&call.name) {
+    matches!(
+        ToolCapability::from_dispatch_name(&call.name),
         Some(
             ToolCapability::Write
-            | ToolCapability::HashEdit
-            | ToolCapability::ViewImage
-            | ToolCapability::Find
-            | ToolCapability::RepoMap
-            | ToolCapability::WebFetch
-            | ToolCapability::WebSearch
-            | ToolCapability::CodeSearch
-            | ToolCapability::Browser,
-        ) => true,
-        _ => false,
-    }
+                | ToolCapability::HashEdit
+                | ToolCapability::ViewImage
+                | ToolCapability::Find
+                | ToolCapability::RepoMap
+                | ToolCapability::WebFetch
+                | ToolCapability::WebSearch
+                | ToolCapability::CodeSearch
+                | ToolCapability::Browser,
+        )
+    )
 }
 
 pub(crate) fn pending_tool_status(call: &ToolCall) -> ToolStatus {

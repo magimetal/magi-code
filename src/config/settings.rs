@@ -536,21 +536,12 @@ fn validate_provider_stream_timeout(field: &str, value: Option<u64>) -> anyhow::
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TtsrSettings {
     #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<TtsrRuleSetting>,
-}
-
-impl Default for TtsrSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            rules: Vec::new(),
-        }
-    }
 }
 
 impl TtsrSettings {
