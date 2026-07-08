@@ -45,6 +45,41 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.54.0`
+
+`v0.54.0` is a minor release adding LSP-backed live diagnostics, `--color` CLI flag, exit-code taxonomy, and shipping security, supply-chain, and reliability fixes across subagent scheduling, MCP OAuth, redaction boundaries, session persistence races, cross-process locking, self-update supply-chain hardening, and `deny.toml` validation.
+
+Before tagging `v0.54.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.54.0"` and README badges or version references match.
+2. Confirm the `v0.54.0` changelog calls out:
+   - Added LSP-backed live diagnostics (PRD-0071): opt-in `lsp.enabled=false` by default, post-`write`/`hash_edit` diagnostics injection, `diagnostics` and `references` tools, and per-server settings.
+   - Added `--color <auto|always|never>` CLI flag for explicit ANSI color control (issue #264).
+   - Added exit-code taxonomy: `0` success, `1` runtime/provider/tool failure, `2` usage/config/launch-validation failure (issue #264).
+   - Config error messages now reference resolved `MC_HOME` paths (issue #264).
+   - `NO_COLOR` now disables ANSI color only; Unicode and line-editor gating moved to TTY capability (issue #264).
+   - Added `repo_map` to `KNOWN_TOOL_KEYS` so it is no longer misclassified as an unknown settings field (issue #264).
+   - Narrowed config module public export surface (issue #264).
+   - Property tests for session id/path normalization and typed `EnvGuard` test helper (issue #266).
+   - `recent_events_context` bounded tail read and JSONL diagnostics surfacing (issue #266).
+   - Documented limitation of syntect highlight role mapping (issue #266).
+   - Subagent scheduler terminal events use durable blocking sends; parent cancellation drain bounded with grace deadline (closes #260).
+   - Hardened MCP OAuth token storage against path-traversal server names and symlinked/non-0600 token files (closes #258).
+   - Bounded response-body parsing on network success paths with a 2 MiB limit and checked/saturating arithmetic for token-refresh expiry (closes #262).
+   - Closed three redaction gaps across context cache durability, replay child-session recovery, and Mission Control transcript insertion (issue #261).
+   - Fixed session metadata rebuild race and session prune data-loss race (issue #256).
+   - Fixed cross-process file lock stealing on non-Unix targets with a background lease renewer (issue #256).
+   - Hardened helper subprocess bridges against ambient credential inheritance with deny-by-default environment allowlists (issue #263).
+   - Hardened self-update against supply-chain and credential-leak risks with authenticated immutable git commit SHA installs and `env_clear` (issue #259).
+   - Supply-chain hygiene: revalidated `deny.toml` skip list, patched advisories, and added build-script/proc-macro inventory (issue #265).
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.54.0`.
+5. Commit with subject `release: v0.54.0`.
+6. Create and push the immutable annotated tag `v0.54.0`.
+7. Publish a GitHub Release for `v0.54.0` using the changelog notes.
+
+Do not tag `v0.54.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.52.0`
 
 `v0.52.0` is a minor release adding hash-anchored editing, unified `read` resources, the Squad subagent transcript card, Time-Traveling Stream Rules, schema-validated subagent output, shared workspace walking/caching, embedded BPE token counting, and tool-surface simplification.

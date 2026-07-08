@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-07-08
+
 ### Added
 
 - Added **LSP-backed live diagnostics** (PRD-0071): opt-in `lsp.enabled=false` by default, post-`write`/`hash_edit` diagnostics injection, `diagnostics` and `references` tools, and settings for diagnostic wait, idle shutdown, injection, and per-server command/args overrides.
