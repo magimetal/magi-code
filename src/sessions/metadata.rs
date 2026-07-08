@@ -273,8 +273,8 @@ fn write_session_metadata(session: &Session, record: &SessionMetadataRecord) -> 
 
 fn rebuild_session_metadata_from_jsonl(session: &Session) -> anyhow::Result<SessionMetadataRecord> {
     validate_session_id(session.id.clone())?;
-    let marker = jsonl_marker(session)?;
-    let mut record = SessionMetadataRecord::empty(session, marker, true);
+    let initial_marker = jsonl_marker(session)?;
+    let mut record = SessionMetadataRecord::empty(session, initial_marker, true);
     session.visit_events_tolerant_bounded(
         MAX_METADATA_VISIT_LINES,
         MAX_METADATA_VISIT_BYTES,
@@ -284,9 +284,10 @@ fn rebuild_session_metadata_from_jsonl(session: &Session) -> anyhow::Result<Sess
             }
         },
     )?;
-    let marker = jsonl_marker(session)?;
-    record.jsonl_len = marker.len;
-    record.jsonl_modified_ns = marker.modified_ns;
+    let final_marker = jsonl_marker(session)?;
+    record.jsonl_len = final_marker.len;
+    record.jsonl_modified_ns = final_marker.modified_ns;
+    record.complete = initial_marker == final_marker;
     if let Err(error) = write_session_metadata(session, &record) {
         report_session_diagnostic(
             "metadata sidecar write",
@@ -1123,6 +1124,55 @@ mod tests {
                 .unwrap();
         assert_eq!(summaries[0].latest_title.as_deref(), Some("Old Title"));
         assert!(rebuilt.complete);
+    }
+
+    #[test]
+    fn metadata_rebuild_does_not_publish_stale_complete_under_append() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        for iteration in 0..32 {
+            let session = manager.open(&format!("rebuild-race-{iteration}")).unwrap();
+            record_session_event(
+                Some(&session),
+                temp.path(),
+                "user_input",
+                json!({"text":"seed"}),
+            )
+            .unwrap();
+            fs::remove_file(metadata_path_for_session(&session)).unwrap();
+
+            let append_session = session.clone();
+            let cwd = temp.path().to_path_buf();
+            let handle = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_micros(50 * iteration));
+                append_session
+                    .append(&SessionEvent::new(
+                        "user_input",
+                        append_session.id().to_string(),
+                        cwd,
+                        json!({"text":"concurrent"}),
+                    ))
+                    .unwrap();
+            });
+
+            let record = session_metadata_for_listing(&session).unwrap();
+            handle.join().unwrap();
+
+            let final_marker = jsonl_marker(&session).unwrap();
+            let actual_user_inputs = session
+                .read_events_tolerant()
+                .unwrap()
+                .events
+                .iter()
+                .filter(|event| event.kind() == Some(SessionEventKind::UserInput))
+                .count();
+            if record.complete
+                && record.jsonl_len == final_marker.len
+                && record.jsonl_modified_ns == final_marker.modified_ns
+            {
+                assert_eq!(record.user_input_count, actual_user_inputs);
+            }
+        }
     }
 
     #[test]

@@ -13,6 +13,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Hardened self-update against supply-chain and credential-leak risks (issue #259). The updater now resolves the newest stable release tag to an authenticated immutable git commit SHA and installs with `cargo install --git ... --rev <sha> --locked --force` instead of `--tag`, so the build target cannot be moved between discovery and install. Install subprocesses (Unix and Windows) call `env_clear` and re-add only a minimal toolchain allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `CARGO_HOME`, `RUSTUP_HOME`, `SSH_AUTH_SOCK`, `TMPDIR`, `LANG`, `LC_*`); provider credentials such as `OPENAI_API_KEY` and `MC_API_KEY` are no longer inherited by the remote build. `update_check`'s `git ls-remote` helper no longer uses `wait_with_output()` and now uses bounded pipe readers with a hard deadline and process-tree cleanup, closing a pipe hang when a descendant SSH/git helper holds the pipe after the parent exits.
 
+### Fixed
+
+- Fixed session metadata rebuild race: rebuild now compares initial/final JSONL markers and refuses `complete=true` when a concurrent append changed the file, preventing stale sidecar publication (issue #256).
+- Fixed session prune data-loss race: prune now acquires `CrossProcessFileLock` before deleting JSONL, metadata sidecar, and checkpoints, re-checking session activity under lock to avoid unlinking files mid-append (issue #256).
+
 ## [0.52.0] - 2026-07-08
 
 ### Added
