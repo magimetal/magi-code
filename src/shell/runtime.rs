@@ -19,6 +19,13 @@ pub(crate) enum ShellStdin {
     Piped,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShellEnvPolicy {
+    /// Inherit ambient environment for user-facing shell tools.
+    Ambient,
+    /// Deny by default; keep only PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG, LC_*.
+    Sanitized,
+}
 #[cfg(unix)]
 fn shell_invocations() -> &'static [ShellInvocation] {
     &[ShellInvocation {
@@ -50,6 +57,7 @@ pub(crate) fn spawn_platform_shell(
     command: &str,
     cwd: &Path,
     stdin: ShellStdin,
+    env: ShellEnvPolicy,
 ) -> io::Result<Child> {
     try_shell_invocations(shell_invocations(), |invocation| {
         let mut command_builder = Command::new(invocation.program);
@@ -63,6 +71,9 @@ pub(crate) fn spawn_platform_shell(
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if env == ShellEnvPolicy::Sanitized {
+            apply_sanitized_shell_env(&mut command_builder);
+        }
         #[cfg(unix)]
         {
             // Put the shell in a new process group so timeout cleanup can signal descendants
@@ -71,6 +82,25 @@ pub(crate) fn spawn_platform_shell(
         }
         command_builder.spawn()
     })
+}
+
+fn apply_sanitized_shell_env(command: &mut Command) {
+    command.env_clear();
+    for (key, value) in std::env::vars_os() {
+        if allowed_sanitized_shell_env(&key) {
+            command.env(key, value);
+        }
+    }
+}
+
+fn allowed_sanitized_shell_env(key: &std::ffi::OsStr) -> bool {
+    let Some(key) = key.to_str() else {
+        return false;
+    };
+    matches!(
+        key,
+        "PATH" | "HOME" | "USER" | "LOGNAME" | "SHELL" | "TMPDIR" | "LANG"
+    ) || key.starts_with("LC_")
 }
 
 fn try_shell_invocations<T>(
@@ -417,6 +447,37 @@ mod tests {
             .to_string();
         assert!(cd.contains("unsafe cd target"), "{cd}");
         assert!(cd.contains("tools.bash.absolute_paths"), "{cd}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_env_policy_controls_credential_inheritance() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let key = "MAGI_CODE_TEST_ENV_PROBE_SHELL_POLICY";
+        unsafe { std::env::set_var(key, "leaked") };
+
+        let sanitized = spawn_platform_shell(
+            &format!("printf '%s' \"${key}\""),
+            temp.path(),
+            ShellStdin::Null,
+            ShellEnvPolicy::Sanitized,
+        )
+        .unwrap()
+        .wait_with_output()
+        .unwrap();
+        let ambient = spawn_platform_shell(
+            &format!("printf '%s' \"${key}\""),
+            temp.path(),
+            ShellStdin::Null,
+            ShellEnvPolicy::Ambient,
+        )
+        .unwrap()
+        .wait_with_output()
+        .unwrap();
+        unsafe { std::env::remove_var(key) };
+
+        assert_eq!(String::from_utf8(sanitized.stdout).unwrap(), "");
+        assert_eq!(String::from_utf8(ambient.stdout).unwrap(), "leaked");
     }
 
     #[cfg(unix)]

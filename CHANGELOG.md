@@ -6,10 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 ### Fixed
+- Subagent scheduler terminal events (`TaskFinished`/`WorkerFailed`) now use a durable blocking send instead of `try_send`, so completed/failed children can no longer be silently dropped under channel backpressure. Parent cancellation drain now bounds worker shutdown with a grace deadline and detaches stuck workers instead of hanging forever. Added byte caps on subagent task `intent` (32 KiB) and `context` (256 KiB) fields. Closes #260.
 - Hardened MCP OAuth token storage: reject path-traversal server names at the storage boundary (`token_file_path` now validates) and reject symlinked/non-0600 token files on read (mirrors auth-store validation). Closes #258.
 - Bounded response-body parsing on network success paths (MCP OAuth metadata/token/registration, Codex login, models.dev catalog, local catalog cache) with a shared 2 MiB limit, and switched Codex + Claude Code token-refresh expiry math to checked/saturating arithmetic that errors on overflow instead of wrapping. Closes #262.
+- Closed three redaction gaps where untrusted or unredacted material crossed durability/provider boundaries (issue #261):
+  - Context cache durable JSON writes now redact secrets from `messages` and `input_material` before persistence, preserving cache key and token estimates.
+  - Replay child-session recovery no longer trusts persisted `session_path` from tool output; it derives the trusted path from `sessions_root/subagents/{id}.jsonl` and requires canonical-path equivalence before opening.
+  - Mission Control transcript insertion now sanitizes session header, user prompt, and bash command text before `push_transcript` so control characters and secrets never enter `state.transcript`.
 
 
+
+### Security
+- Hardened internal helper subprocess bridges against ambient credential inheritance (issue #263). Hooks shell, ast-grep, and dev-browser bridges now clear the inherited environment and re-add only documented allowlists (deny-by-default), so provider credentials such as `OPENAI_API_KEY` and `MC_API_KEY` are no longer leaked into helper processes. The user-facing `bash` tool intentionally keeps the ambient environment. Hook payload temp-root fallback now rejects symlinked roots/dirs and, on Unix, requires owner-uid match, closing path-injection and ownership-spoofing gaps.
 ### Security
 
 - Hardened self-update against supply-chain and credential-leak risks (issue #259). The updater now resolves the newest stable release tag to an authenticated immutable git commit SHA and installs with `cargo install --git ... --rev <sha> --locked --force` instead of `--tag`, so the build target cannot be moved between discovery and install. Install subprocesses (Unix and Windows) call `env_clear` and re-add only a minimal toolchain allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `CARGO_HOME`, `RUSTUP_HOME`, `SSH_AUTH_SOCK`, `TMPDIR`, `LANG`, `LC_*`); provider credentials such as `OPENAI_API_KEY` and `MC_API_KEY` are no longer inherited by the remote build. `update_check`'s `git ls-remote` helper no longer uses `wait_with_output()` and now uses bounded pipe readers with a hard deadline and process-tree cleanup, closing a pipe hang when a descendant SSH/git helper holds the pipe after the parent exits.
