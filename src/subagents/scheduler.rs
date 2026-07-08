@@ -296,10 +296,13 @@ impl SubagentScheduler {
             match result {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
-                    send_worker_event(&sender, WorkerEvent::WorkerFailed(error.to_string()));
+                    send_terminal_worker_event(
+                        &sender,
+                        WorkerEvent::WorkerFailed(error.to_string()),
+                    );
                 }
                 Err(_) => {
-                    send_worker_event(
+                    send_terminal_worker_event(
                         &sender,
                         WorkerEvent::WorkerFailed("subagent worker panicked".to_string()),
                     );
@@ -386,7 +389,12 @@ impl SubagentScheduler {
         results: &mut [Option<SubagentTaskResult>],
     ) -> bool {
         self.cancel_unfinished_tasks();
-        self.wait_for_worker_shutdown_blocking(workers, receiver, results, None);
+        self.wait_for_worker_shutdown_blocking(
+            workers,
+            receiver,
+            results,
+            Some(Instant::now() + DEFAULT_WORKER_SHUTDOWN_GRACE),
+        );
         true
     }
 
@@ -421,7 +429,7 @@ impl SubagentScheduler {
                 reporter: Some(reporter),
                 finisher: finishers[index].clone(),
             });
-            send_worker_event(
+            send_terminal_worker_event(
                 &sender,
                 WorkerEvent::TaskFinished {
                     index,
@@ -635,10 +643,17 @@ impl SubagentScheduler {
     }
 }
 
-fn send_worker_event(sender: &mpsc::SyncSender<WorkerEvent>, event: WorkerEvent) {
-    match sender.try_send(event) {
-        Ok(()) | Err(mpsc::TrySendError::Full(_)) | Err(mpsc::TrySendError::Disconnected(_)) => {}
-    }
+/// Best-effort delivery for non-terminal events; dropped silently under backpressure.
+pub(super) fn send_worker_event(sender: &mpsc::SyncSender<WorkerEvent>, event: WorkerEvent) {
+    let _ = sender.try_send(event);
+}
+
+/// Durable delivery for terminal events. Blocks until scheduler drains space.
+pub(super) fn send_terminal_worker_event(
+    sender: &mpsc::SyncSender<WorkerEvent>,
+    event: WorkerEvent,
+) {
+    let _ = sender.send(event);
 }
 
 fn append_shutdown_timeout_warning(results: &mut [Option<SubagentTaskResult>]) {

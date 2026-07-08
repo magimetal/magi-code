@@ -8,6 +8,10 @@ pub const DEFAULT_SUBAGENT_CONCURRENCY: usize = 4;
 pub const MAX_SUBAGENT_CONCURRENCY: usize = 4;
 pub const DEFAULT_SUBAGENT_MAX_DEPTH: usize = 2;
 pub const MAX_SUBAGENT_MAX_DEPTH: usize = 4;
+/// Maximum accepted size for a task `intent` field (provider-bound text).
+pub const MAX_SUBAGENT_TASK_INTENT_BYTES: usize = 32 * 1024;
+/// Maximum accepted size for a task `context` field (provider-bound text).
+pub const MAX_SUBAGENT_TASK_CONTEXT_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +51,16 @@ impl SubagentsArgs {
         for (index, task) in self.tasks.iter().enumerate() {
             if task.intent.trim().is_empty() {
                 anyhow::bail!("task {index} intent must not be empty");
+            }
+            if task.intent.len() > MAX_SUBAGENT_TASK_INTENT_BYTES {
+                anyhow::bail!("task {index} intent exceeds {MAX_SUBAGENT_TASK_INTENT_BYTES} bytes");
+            }
+            if let Some(context) = &task.context
+                && context.len() > MAX_SUBAGENT_TASK_CONTEXT_BYTES
+            {
+                anyhow::bail!(
+                    "task {index} context exceeds {MAX_SUBAGENT_TASK_CONTEXT_BYTES} bytes"
+                );
             }
             if let Some(identity) = &task.identity {
                 profiles::validate_subagent_identity_id(identity).map_err(|error| {
