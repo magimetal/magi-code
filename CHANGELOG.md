@@ -6,15 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
-### Fixed
-
-- Fixed replay durability for unsafe invalid-tool-call repair failures by preserving completed pre-failure user, assistant, function-call, and tool-result items without injecting recovery summaries that could expose partial invalid arguments.
+## [0.52.0] - 2026-07-08
 
 ### Added
 
 - Added a dedicated **Squad** transcript card for subagent batches, replacing the generic tool-card rendering. The card shows a distinct `🛰 Squad` header with an inline progress bar (`████▒░░░`) and tally (`done/total ── ⟳running ✗failed`), one intent-led row per agent (`<status> <task id> <identity badge> <intent>`), and inline failure reasons for failed children. Depth/task plumbing and raw tool-output noise (`STATUS`/`TASK_COUNT`/`TASK_IDS`) are dropped from the card; full detail remains behind `[view-activity]`. Intent parsing handles both `•`-separated and whitespace-separated activity label shapes.
 - Added `hash_edit` tool: hash-anchored line-patch edit format (issue #238). Model references line numbers + whole-file content hash instead of retyping old text. Supports 11 ops (SWAP, SWAP.BLK, DEL, DEL.BLK, INS.PRE/POST/BLK.POST/HEAD/TAIL, MV, REM), session-scoped snapshot store populated by `read`, xxHash32 tag validation, staleness recovery cascade (3-way merge, anchor remap, session-chain fallback), seen-line guard, tree-sitter block resolution, and parser tolerance. `read` emits `[path#TAG]` header + numbered lines in hashline mode; `:raw` selector bypasses.
-
 - Added unified `read` resources for issue #239: selector suffixes, direct URLs, `skill://<name>` skill markdown reads, `skill://<name>/<relative-reference>` skill reference reads, and `session://`, `issue://`, and `pr://` internal schemes.
 - Added Time-Traveling Stream Rules for streaming assistant output: regex rules can abort unsafe streams mid-turn, inject durable `ttsr_injection` reminders, retry safely, and replay without re-triggering stale partial output.
 - Added schema-validated subagent output: profiles can declare JSON Schema contracts, subagent completions validate into structured output, and validation failures retry with redacted diagnostics.
@@ -24,14 +21,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Removed the legacy `edit` tool from the default active tool set; `hash_edit` remains the supported patching path.
-
 - Changed Time-Traveling Stream Rules to default disabled (`ttsr.enabled: false`), requiring explicit opt-in before assistant deltas or tool-call arguments are inspected for streaming reminder retries.
-
 - Removed `web_fetch` from the default active tool set; it remains dispatchable for compatibility while URL reads flow through `read`.
 - Removed the provider-visible `skill` tool; skills now load through the unified `read` resource path so provider prompts expose one text-loading tool instead of separate read and skill tools.
 - Replaced the grep tool's external ripgrep process path with an in-process `grep-regex`/`grep-searcher` engine using shared workspace walking, native strategy selection, bounded file reading, regex sanitization, and special-file safety.
-
 - Switched BPE text counting from `encode_with_special_tokens` to `encode_ordinary`; empty strings now count as `0` tokens instead of `1`. Removed `bpe_for_model` and `*_singleton` usage in favor of explicit embedded `LazyLock<CoreBPE>` statics.
+
+### Fixed
+
+- Fixed replay durability for unsafe invalid-tool-call repair failures by preserving completed pre-failure user, assistant, function-call, and tool-result items without injecting recovery summaries that could expose partial invalid arguments.
 
 ## [0.51.1] - 2026-07-07
 

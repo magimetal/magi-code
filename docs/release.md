@@ -44,6 +44,33 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+
+## Release `v0.52.0`
+
+`v0.52.0` is a minor release adding hash-anchored editing, unified `read` resources, the Squad subagent transcript card, Time-Traveling Stream Rules, schema-validated subagent output, shared workspace walking/caching, embedded BPE token counting, and tool-surface simplification.
+
+Before tagging `v0.52.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.52.0"` and README badges or version references match.
+2. Confirm the `v0.52.0` changelog calls out:
+   - Added the dedicated `🛰 Squad` transcript card for subagent batches with progress, identity badges, intent rows, and inline failure reasons.
+   - Added `hash_edit` for hash-anchored line-patch editing using `read` hashline output, xxHash32 tags, staleness recovery, seen-line guards, and tree-sitter block resolution.
+   - Added unified `read` resources for selector suffixes, direct URLs, `skill://`, `session://`, `issue://`, and `pr://` resources.
+   - Added Time-Traveling Stream Rules with opt-in streaming reminders/retries.
+   - Added schema-validated subagent output with retry diagnostics.
+   - Added shared workspace walker/directory cache for `find`, `grep`, `repo_map`, and `list_files`.
+   - Added embedded BPE token counting for model-family-aware local token estimates.
+   - Removed the legacy `edit`, default `web_fetch`, and provider-visible `skill` tools from the default provider surface where replacements now exist.
+   - Replaced external ripgrep process usage with in-process grep search and switched BPE counting to `encode_ordinary`.
+   - Fixed replay durability for unsafe invalid-tool-call repair failures.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.52.0`.
+5. Commit with subject `release: v0.52.0`.
+6. Create and push the immutable annotated tag `v0.52.0`.
+7. Publish a GitHub Release for `v0.52.0` using the changelog notes.
+
+Do not tag `v0.52.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.51.1`
 
 `v0.51.1` is a patch release fixing Claude Code OAuth `invalid_grant` races when Claude Code CLI and magi-code refresh concurrently. The provider now re-reads the credential source (file or Keychain) before refreshing and before committing, preferring externally rotated credentials over stale in-memory refresh results.
