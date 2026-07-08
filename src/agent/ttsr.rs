@@ -232,9 +232,16 @@ mod tests {
     use super::*;
     use crate::config::TtsrSettings;
 
+    fn enabled_ttsr_settings() -> TtsrSettings {
+        TtsrSettings {
+            enabled: true,
+            rules: Vec::new(),
+        }
+    }
+
     #[test]
     fn ttsr_builtin_defaults_include_destructive_secret_credential_cwd_and_git_rules() {
-        let rules = TtsrRuleSet::new(&TtsrSettings::default(), &[])
+        let rules = TtsrRuleSet::new(&enabled_ttsr_settings(), &[])
             .unwrap()
             .unwrap();
         assert_eq!(rules.rules().len(), 5);
@@ -257,7 +264,7 @@ mod tests {
         // The destructive trash/rm rule must catch genuinely dangerous targets
         // (root, home, glob wipes) while allowing scoped, legitimate cleanup
         // like `trash /Users/.../specific-file.txt`.
-        let rules = TtsrRuleSet::new(&TtsrSettings::default(), &[])
+        let rules = TtsrRuleSet::new(&enabled_ttsr_settings(), &[])
             .unwrap()
             .unwrap();
         // Should still match dangerous targets.

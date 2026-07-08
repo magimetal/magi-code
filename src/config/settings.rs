@@ -538,7 +538,7 @@ fn validate_provider_stream_timeout(field: &str, value: Option<u64>) -> anyhow::
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TtsrSettings {
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<TtsrRuleSetting>,
@@ -547,7 +547,7 @@ pub struct TtsrSettings {
 impl Default for TtsrSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             rules: Vec::new(),
         }
     }
@@ -1974,6 +1974,16 @@ mod tests {
 
         assert_eq!(raw["subagents"]["schema_validation_max_retries"], 5);
         assert!(KNOWN_SUBAGENTS_KEYS.contains(&"schema_validation_max_retries"));
+    }
+
+    #[test]
+    fn settings_ttsr_defaults_disabled_and_explicit_true_survives() {
+        let default_settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!default_settings.ttsr.enabled);
+
+        let explicit_enabled: Settings =
+            serde_json::from_str(r#"{"ttsr":{"enabled":true}}"#).unwrap();
+        assert!(explicit_enabled.ttsr.enabled);
     }
 
     #[test]

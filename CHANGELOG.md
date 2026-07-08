@@ -19,6 +19,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Changed Time-Traveling Stream Rules to default disabled (`ttsr.enabled: false`), requiring explicit opt-in before assistant deltas or tool-call arguments are inspected for streaming reminder retries.
+
 - Removed `web_fetch` from the default active tool set; it remains dispatchable for compatibility while URL reads flow through `read`.
 - Removed the provider-visible `skill` tool; skills now load through the unified `read` resource path so provider prompts expose one text-loading tool instead of separate read and skill tools.
 - Replaced the grep tool's external ripgrep process path with an in-process `grep-regex`/`grep-searcher` engine using shared workspace walking, native strategy selection, bounded file reading, regex sanitization, and special-file safety.

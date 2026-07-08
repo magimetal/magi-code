@@ -1,5 +1,12 @@
 use super::*;
 
+fn enabled_ttsr_settings() -> crate::config::TtsrSettings {
+    crate::config::TtsrSettings {
+        enabled: true,
+        rules: Vec::new(),
+    }
+}
+
 fn ttsr_run_request<'a, 'sink>(
     prompt: &'a str,
     cwd: &'a std::path::Path,
@@ -19,7 +26,7 @@ fn ttsr_run_request<'a, 'sink>(
         invocation_mode: crate::output::InvocationMode::Print,
         agent_id: None,
         initial_instructions: &[],
-        ttsr: crate::config::TtsrSettings::default(),
+        ttsr: enabled_ttsr_settings(),
         herdr_reporter: None,
     }
 }
