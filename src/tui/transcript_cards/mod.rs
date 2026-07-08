@@ -65,7 +65,6 @@ fn spans_display_width(spans: &[Span<'static>]) -> usize {
 
 pub(crate) const CARD_LAYOUT_MIN_WIDTH: u16 = 48;
 pub(super) const TOOL_PREVIEW_LINES: usize = 4;
-pub(super) const CHILD_PREVIEW_LINES: usize = 2;
 pub(super) const BASH_MODE_RESPONSE_TITLE: &str = "Bash Mode Response";
 pub(super) const ACTIVITY_BUTTON_LABEL: &str = "[view-activity]";
 pub(super) const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: usize = 2;

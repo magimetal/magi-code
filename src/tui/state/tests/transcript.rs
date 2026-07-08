@@ -558,7 +558,7 @@ fn descendant_activity_event_reprojects_only_parent_linked_transcript_card() {
 
     assert_eq!(project_entry_count_for_test(), 1);
     assert!(rendered.contains("historical answer"), "{rendered}");
-    assert!(rendered.contains("child preview"), "{rendered}");
+    assert!(rendered.contains("inspect"), "{rendered}");
 }
 
 #[test]

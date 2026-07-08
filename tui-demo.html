@@ -111,6 +111,7 @@ th, td { border: 1px solid var(--border-dark); padding: 9px 10px; text-align: le
 th { background: var(--panel-alt); color: var(--green-neon); }
 td { background: rgba(0, 26, 10, .34); }
 .sample { color: var(--text); background: #000; border: 1px solid var(--border-dark); border-radius: 10px; padding: 10px; white-space: pre-wrap; }
+.sample.boxed { overflow-x: auto; white-space: pre; }
 .panel-demo { border: 1px solid var(--green-bright); border-radius: 12px; padding: 10px 12px; background: #000; }
 .panel-demo.inactive { border-color: var(--border-dark); }
 .panel-demo.bash { border-color: var(--bash-yellow); }
@@ -139,7 +140,7 @@ td { background: rgba(0, 26, 10, .34); }
         <h2>Exact required glyph groups</h2>
         <p><span class="token">Activity status:</span> <span class="bright">○ ● ✓ ✗ ⊘</span></p>
         <p><span class="token">Activity kind:</span> <span class="cyan">⚙ ↪ ▣ ◇ ✦ !</span></p>
-        <p><span class="token">Transcript labels:</span> 👤You, 🧠Reasoning Summary, 🤖Assistant, 🔧Tool: Bash Mode Response, ⌘ Bash, [view-activity]</p>
+        <p><span class="token">Transcript labels:</span> 👤You, 🧠Reasoning Summary, 🤖Assistant, 🔧Tool: Bash Mode Response, ⌘ Bash, 🛰 Squad, [view-activity]</p>
         <p><span class="token">Autocomplete titles:</span> Slash commands, File tags, Skill tags, Context tags</p>
       </div>
     </div>
@@ -231,6 +232,41 @@ td { background: rgba(0, 26, 10, .34); }
         <p class="source">src/tui/render/git.rs + display_role diff colors.</p>
       </div>
     </div>
+  </section>
+
+  <section>
+    <h2>Squad transcript card — subagent batch panel</h2>
+    <p>Subagent batches render as a dedicated squad status panel instead of a generic tool card. Header carries an inline progress bar + tally; each agent is one intent-led row. Depth/task plumbing is dropped from the card; raw <code>STATUS</code>/<code>TASK_COUNT</code>/<code>TASK_IDS</code> tool output stays out. Full detail lives behind <code>[view-activity]</code>.</p>
+    <div class="grid">
+      <div class="card">
+        <h3>Default wide (≥48 cols)</h3>
+<pre class="sample boxed"><span class="bright">╭─ 🛰 Squad ── ████▒░░░ 1/3 ── ⟳1 ✗1</span>────<span class="bright">[view-activity]╮</span>
+<span class="bright">│</span>  <span class="neon">✓</span> <span class="bright">g1</span> <span class="dim">rust-dev  </span><span class="cyan">implement the new card</span>        <span class="bright">│</span>
+<span class="bright">│</span>  <span class="cyan">●</span> <span class="bright">g2</span>         <span class="cyan">investigate theme colors</span>        <span class="bright">│</span>
+<span class="bright">│</span>  <span class="lav">✗</span> <span class="bright">g3</span> <span class="dim">research  </span><span class="cyan">audit cache invalidation</span>      <span class="bright">│</span>
+<span class="bright">╰───────────────────────────────────────────────[view-activity]╯</span></pre>
+        <p class="source">Header: <code>🛰 Squad ── ████▒░░░ done/total ── ⟳running ✗failed</code>. Bar = filled (done+failed), <code>▒</code>=running, <code>░</code>=pending. Each row: <code>&lt;status&gt; &lt;task id&gt; &lt;identity badge&gt; &lt;intent&gt;</code>.</p>
+      </div>
+      <div class="card">
+        <h3>Compact (&lt;48 cols)</h3>
+<pre class="sample boxed"><span class="bright">🛰 Squad ── ████▒░░░ 1/3 ── ⟳1 ✗1</span>
+  <span class="neon">✓</span> <span class="bright">g1</span> <span class="dim">rust-dev  </span><span class="cyan">implement the new card</span>
+  <span class="cyan">●</span> <span class="bright">g2</span>         <span class="cyan">investigate theme colors</span>
+  <span class="lav">✗</span> <span class="bright">g3</span> <span class="dim">research  </span><span class="cyan">audit cache invalidation</span>
+  <span class="neon">[view-activity]</span></pre>
+        <p class="source">No box edges; same row format. Button trails children as a footer action.</p>
+      </div>
+      <div class="card">
+        <h3>Failure self-expands</h3>
+<pre class="sample boxed"><span class="bright">╭─ 🛰 Squad ── ██░░░░░░ 1/2 ── ✗1</span>────<span class="bright">[view-activity]╮</span>
+<span class="bright">│</span>  <span class="neon">✓</span> <span class="bright">g1</span> <span class="cyan">implement the new card</span>            <span class="bright">│</span>
+<span class="bright">│</span>  <span class="lav">✗</span> <span class="bright">g2</span> <span class="cyan">investigate theme colors</span>            <span class="bright">│</span>
+<span class="bright">│</span>      <span class="dim">└ provider timeout after 30s</span>            <span class="bright">│</span>
+<span class="bright">╰───────────────────────────────────────────────[view-activity]╯</span></pre>
+        <p class="source">Failed children inline a dimmed detail line so the reason is visible without a click. All other children stay one row each.</p>
+      </div>
+    </div>
+    <p class="note">Projection contract unchanged: <code>TranscriptCard</code> still exposes <code>children</code> with <code>status</code>, now enriched with parsed <code>task_id</code>/<code>intent</code>/<code>identity</code> and an aggregate <code>squad: SquadSummary</code>. Data flows from the existing activity node — no new plumbing.</p>
   </section>
 
   <section>

@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added a dedicated **Squad** transcript card for subagent batches, replacing the generic tool-card rendering. The card shows a distinct `🛰 Squad` header with an inline progress bar (`████▒░░░`) and tally (`done/total ── ⟳running ✗failed`), one intent-led row per agent (`<status> <task id> <identity badge> <intent>`), and inline failure reasons for failed children. Depth/task plumbing and raw tool-output noise (`STATUS`/`TASK_COUNT`/`TASK_IDS`) are dropped from the card; full detail remains behind `[view-activity]`. Intent parsing handles both `•`-separated and whitespace-separated activity label shapes.
 - Added `hash_edit` tool: hash-anchored line-patch edit format (issue #238). Model references line numbers + whole-file content hash instead of retyping old text. Supports 11 ops (SWAP, SWAP.BLK, DEL, DEL.BLK, INS.PRE/POST/BLK.POST/HEAD/TAIL, MV, REM), session-scoped snapshot store populated by `read`, xxHash32 tag validation, staleness recovery cascade (3-way merge, anchor remap, session-chain fallback), seen-line guard, tree-sitter block resolution, and parser tolerance. `read` emits `[path#TAG]` header + numbered lines in hashline mode; `:raw` selector bypasses.
 
 - Added unified `read` resources for issue #239: selector suffixes, direct URLs, and `skill://`, `session://`, `issue://`, and `pr://` internal schemes.
