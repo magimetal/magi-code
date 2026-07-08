@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::AuthState;
-use std::sync::Arc;
+use std::{fs, sync::Arc};
 use tempfile::TempDir;
 
 #[test]
@@ -558,6 +558,56 @@ fn models_dev_fetch_uses_observable_request_timeout() {
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
     assert!(error.contains("sending request"), "{error}");
     handle.join().unwrap();
+}
+
+#[test]
+fn models_dev_fetch_rejects_oversized_success_body() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let body = format!(
+        r#"{{"openai":{{"models":{{}}}},"padding":"{}"}}"#,
+        "x".repeat(crate::http_body::DEFAULT_BOUNDED_BODY_MAX_BYTES as usize + 1)
+    );
+    let handle = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0_u8; 1024];
+        let _ = stream.read(&mut request);
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+    });
+
+    let error = fetch_models_dev_catalog_with_timeouts(
+        &format!("http://{address}/api.json"),
+        std::time::Duration::from_millis(100),
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap_err()
+    .to_string();
+    handle.join().unwrap();
+
+    assert!(error.contains("response exceeded"), "{error}");
+}
+
+#[test]
+fn catalog_cache_read_treats_oversized_file_as_stale() {
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    let path = catalog_cache_path(&paths, providers::OPENAI_CODEX_PROVIDER).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        "x".repeat(crate::http_body::DEFAULT_BOUNDED_BODY_MAX_BYTES as usize + 1),
+    )
+    .unwrap();
+
+    assert!(read_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER).is_none());
 }
 
 #[test]

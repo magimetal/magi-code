@@ -7,6 +7,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ## [Unreleased]
 ### Fixed
 - Hardened MCP OAuth token storage: reject path-traversal server names at the storage boundary (`token_file_path` now validates) and reject symlinked/non-0600 token files on read (mirrors auth-store validation). Closes #258.
+- Bounded response-body parsing on network success paths (MCP OAuth metadata/token/registration, Codex login, models.dev catalog, local catalog cache) with a shared 2 MiB limit, and switched Codex + Claude Code token-refresh expiry math to checked/saturating arithmetic that errors on overflow instead of wrapping. Closes #262.
 
 
 ### Security
