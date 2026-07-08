@@ -1895,6 +1895,7 @@ dependencies = [
  "grep-searcher",
  "ignore",
  "jsonschema",
+ "libc",
  "memmap2",
  "pulldown-cmark",
  "ratatui",

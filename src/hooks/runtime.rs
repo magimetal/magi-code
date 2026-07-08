@@ -17,7 +17,7 @@ use crate::{
     config::{HookDefinition, HookFailurePolicy, HookSettings, InjectedContentSettings},
     output::{ToolDispatchContext, redact_sensitive_text},
     providers::{ProviderConversationItem, ToolCall},
-    shell::runtime::{self, ShellStdin},
+    shell::runtime::{self, ShellEnvPolicy, ShellStdin},
     tools::{
         ToolResult, ToolSettings,
         process::{
@@ -584,7 +584,12 @@ impl HookRuntime {
         let stderr_limit = hook
             .stderr_max_bytes
             .unwrap_or(self.settings.stderr_max_bytes);
-        let mut child = runtime::spawn_platform_shell(command, &self.cwd, ShellStdin::Piped)?;
+        let mut child = runtime::spawn_platform_shell(
+            command,
+            &self.cwd,
+            ShellStdin::Piped,
+            ShellEnvPolicy::Sanitized,
+        )?;
         let stdout_pipe = child
             .stdout
             .take()
