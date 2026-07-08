@@ -6,6 +6,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 ### Fixed
+- Subagent scheduler terminal events (`TaskFinished`/`WorkerFailed`) now use a durable blocking send instead of `try_send`, so completed/failed children can no longer be silently dropped under channel backpressure. Parent cancellation drain now bounds worker shutdown with a grace deadline and detaches stuck workers instead of hanging forever. Added byte caps on subagent task `intent` (32 KiB) and `context` (256 KiB) fields. Closes #260.
 - Hardened MCP OAuth token storage: reject path-traversal server names at the storage boundary (`token_file_path` now validates) and reject symlinked/non-0600 token files on read (mirrors auth-store validation). Closes #258.
 
 
