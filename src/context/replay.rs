@@ -68,7 +68,12 @@ pub(crate) fn build_conversation_replay_with_limits(
         });
     };
     let tolerant = session.read_events_tolerant_bounded(limits.max_lines, limits.max_bytes)?;
-    let mut replay = build_conversation_replay_from_events(session.id(), &tolerant.events);
+    let sessions_root = session.path().parent().map(Path::to_path_buf);
+    let mut replay = build_conversation_replay_from_events_with_sessions_root(
+        session.id(),
+        &tolerant.events,
+        sessions_root.as_deref(),
+    );
     replay.session_read_diagnostics = tolerant.diagnostics;
     Ok(replay)
 }
@@ -77,7 +82,18 @@ pub(crate) fn build_conversation_replay_from_events(
     session_id: &str,
     events: &[SessionEvent],
 ) -> ConversationReplay {
-    let mut builder = ConversationReplayBuilder::default();
+    build_conversation_replay_from_events_with_sessions_root(session_id, events, None)
+}
+
+fn build_conversation_replay_from_events_with_sessions_root(
+    session_id: &str,
+    events: &[SessionEvent],
+    sessions_root: Option<&Path>,
+) -> ConversationReplay {
+    let mut builder = ConversationReplayBuilder {
+        sessions_root: sessions_root.map(Path::to_path_buf),
+        ..ConversationReplayBuilder::default()
+    };
     let (checkpoint, mut replay_diagnostics) =
         latest_valid_compaction_checkpoint(session_id, events);
     let start_index = checkpoint
@@ -110,6 +126,7 @@ struct ConversationReplayBuilder {
     exact_provider_call_ids: std::collections::HashSet<String>,
     pending_tool_call_ids: std::collections::HashSet<String>,
     active_turn: Option<ReplayTurn>,
+    sessions_root: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -380,8 +397,12 @@ impl ConversationReplayBuilder {
                         .extend(pending_user_and_assistant_items(&turn.items));
                 }
                 if !unsafe_tool_call_repair_failure
-                    && turn_needs_recovery_summary(&turn)
-                    && let Some(summary) = failed_turn_recovery_summary(&turn, oversized)
+                    && turn_needs_recovery_summary(&turn, self.sessions_root.as_deref())
+                    && let Some(summary) = failed_turn_recovery_summary(
+                        &turn,
+                        oversized,
+                        self.sessions_root.as_deref(),
+                    )
                 {
                     let summary_chars = summary.chars().count();
                     self.items
@@ -403,7 +424,9 @@ impl ConversationReplayBuilder {
                     turn.original_provider_visible_chars
                 ));
             } else if turn.saw_provider_failure_diagnostic {
-                if let Some(summary) = failed_turn_recovery_summary(&turn, oversized) {
+                if let Some(summary) =
+                    failed_turn_recovery_summary(&turn, oversized, self.sessions_root.as_deref())
+                {
                     let summary_chars = summary.chars().count();
                     self.items
                         .push(ProviderConversationItem::Message(ChatMessage::user(
@@ -465,7 +488,9 @@ impl ConversationReplayBuilder {
                     "replayed_partial_historical_user_only_turn_without_recovery_summary unsafe_tool_call_progress=true cancelled={} failed={}",
                     turn.saw_turn_cancelled_marker, turn.saw_turn_failed_marker
                 ));
-            } else if let Some(summary) = failed_turn_recovery_summary(&turn, oversized) {
+            } else if let Some(summary) =
+                failed_turn_recovery_summary(&turn, oversized, self.sessions_root.as_deref())
+            {
                 self.items
                     .push(ProviderConversationItem::Message(ChatMessage::user(
                         summary,
@@ -790,11 +815,11 @@ fn abort_recovery_from_payload(payload: &Value) -> AbortRecovery {
     }
 }
 
-fn turn_needs_recovery_summary(turn: &ReplayTurn) -> bool {
+fn turn_needs_recovery_summary(turn: &ReplayTurn, sessions_root: Option<&Path>) -> bool {
     !turn.abort_recoveries.is_empty()
         || failed_turn_tool_results(&turn.items)
             .iter()
-            .any(|result| subagent_child_recovery_summary(&result.output).is_some())
+            .any(|result| subagent_child_recovery_summary(&result.output, sessions_root).is_some())
         || !failed_turn_tool_calls_without_results(&turn.items).is_empty()
         || !failed_turn_legacy_notes(&turn.items).is_empty()
 }
@@ -805,7 +830,11 @@ fn turn_has_unsafe_tool_call_progress(turn: &ReplayTurn) -> bool {
         .any(|recovery| recovery.unsafe_tool_call_progress)
 }
 
-fn failed_turn_recovery_summary(turn: &ReplayTurn, oversized: bool) -> Option<String> {
+fn failed_turn_recovery_summary(
+    turn: &ReplayTurn,
+    oversized: bool,
+    sessions_root: Option<&Path>,
+) -> Option<String> {
     if turn.items.is_empty() {
         return None;
     }
@@ -890,7 +919,9 @@ fn failed_turn_recovery_summary(turn: &ReplayTurn, oversized: bool) -> Option<St
                     FAILED_TURN_RECOVERY_TOOL_OUTPUT_CHAR_LIMIT,
                 )));
             }
-            if let Some(child_summary) = subagent_child_recovery_summary(&result.output) {
+            if let Some(child_summary) =
+                subagent_child_recovery_summary(&result.output, sessions_root)
+            {
                 summary.push_str(&child_summary);
             }
         }
@@ -930,7 +961,8 @@ fn failed_turn_recovery_summary(turn: &ReplayTurn, oversized: bool) -> Option<St
     }
 }
 
-fn subagent_child_recovery_summary(output: &str) -> Option<String> {
+fn subagent_child_recovery_summary(output: &str, sessions_root: Option<&Path>) -> Option<String> {
+    let sessions_root = sessions_root?;
     let value: Value = serde_json::from_str(output).ok()?;
     let results = value.get("results")?.as_array()?;
     let mut summary = String::new();
@@ -938,10 +970,7 @@ fn subagent_child_recovery_summary(output: &str) -> Option<String> {
         if result.get("status").and_then(Value::as_str) != Some("failed") {
             continue;
         }
-        let Some(path) = result.get("session_path").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(child) = child_session_file_recovery_snapshot(path) else {
+        let Some(child) = child_session_file_recovery_snapshot(result, sessions_root) else {
             continue;
         };
         summary.push_str("  child session recovery snapshot:\n");
@@ -950,26 +979,35 @@ fn subagent_child_recovery_summary(output: &str) -> Option<String> {
     (!summary.trim().is_empty()).then_some(summary)
 }
 
-fn child_session_file_recovery_snapshot(path: &str) -> Option<String> {
-    let path = Path::new(path);
-    if path.extension().and_then(std::ffi::OsStr::to_str) != Some("jsonl") {
-        return None;
-    }
-    if path
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(std::ffi::OsStr::to_str)
-        != Some("subagents")
-    {
-        return None;
-    }
-    let id = path.file_stem().and_then(std::ffi::OsStr::to_str)?;
+fn child_session_file_recovery_snapshot(result: &Value, sessions_root: &Path) -> Option<String> {
+    let id = result
+        .get("session_id")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            result
+                .get("session_path")
+                .and_then(Value::as_str)
+                .and_then(|path| Path::new(path).file_stem())
+                .and_then(std::ffi::OsStr::to_str)
+        })?;
     crate::sessions::validate_session_id(id.to_string()).ok()?;
+    let path = sessions_root.join("subagents").join(format!("{id}.jsonl"));
+    let trusted_root = fs::canonicalize(sessions_root.join("subagents")).ok()?;
+    let trusted_path = fs::canonicalize(&path).ok()?;
+    if !trusted_path.starts_with(&trusted_root) {
+        return None;
+    }
+    let persisted_path = result.get("session_path").and_then(Value::as_str)?;
+    let persisted_path = fs::canonicalize(persisted_path).ok()?;
+    if persisted_path != trusted_path {
+        return None;
+    }
     let lines = child_session_tail_lines(
-        path,
+        &trusted_path,
         CHILD_SESSION_RECOVERY_MAX_LINES,
         CHILD_SESSION_RECOVERY_MAX_BYTES,
     )?;
+
     let mut snapshot = String::new();
     for line in lines {
         let Ok(event) = serde_json::from_str::<SessionEvent>(&line) else {
@@ -1386,6 +1424,145 @@ mod tests {
         })
         .to_string();
 
+        let replay = build_conversation_replay_from_events_with_sessions_root(
+            "session",
+            &[
+                event(SessionEventKind::UserInput, json!({"text":"parent"})),
+                event(
+                    SessionEventKind::ToolCall,
+                    json!({"id":"subagents_1","name":"subagents","arguments":{}}),
+                ),
+                event(
+                    SessionEventKind::ToolResult,
+                    json!({"call_id":"subagents_1","result":{"tool_name":"subagents","success":false,"content":tool_output}}),
+                ),
+                event(
+                    SessionEventKind::TurnStatus,
+                    json!({"status":"failed","assistant_text":""}),
+                ),
+            ],
+            Some(temp.path()),
+        );
+
+        let summary = replay
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ProviderConversationItem::Message(message)
+                    if message.content.contains("child session recovery snapshot") =>
+                {
+                    Some(message.content.as_str())
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(summary.contains("child checkpoint"), "{summary}");
+    }
+
+    #[test]
+    fn failed_subagents_tool_result_ignores_session_path_outside_trusted_root() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let trusted_child_dir = temp.path().join("subagents");
+        fs::create_dir_all(&trusted_child_dir).unwrap();
+        let trusted_child_path = trusted_child_dir.join("child.jsonl");
+        fs::write(&trusted_child_path, "").unwrap();
+        let attacker_dir = tempfile::TempDir::new().unwrap();
+        let attacker_path = attacker_dir.path().join("child.jsonl");
+        let attacker_event = SessionEvent {
+            event_type: SessionEventKind::AssistantChunk.as_str().to_string(),
+            timestamp: Utc::now(),
+            session_id: "child".to_string(),
+            cwd: attacker_dir.path().to_path_buf(),
+            session_path: Some(attacker_path.clone()),
+            payload: json!({"text":"malicious child checkpoint"}),
+        };
+        fs::write(
+            &attacker_path,
+            format!("{}\n", serde_json::to_string(&attacker_event).unwrap()),
+        )
+        .unwrap();
+        let tool_output = json!({
+            "summary":{"total":1,"completed":0,"failed":1},
+            "results":[{
+                "id":"g1",
+                "status":"failed",
+                "intent":"child",
+                "agent":null,
+                "identity":null,
+                "cwd": attacker_dir.path().to_string_lossy(),
+                "session_id":"child",
+                "session_path": attacker_path.to_string_lossy(),
+                "changed_files":[],
+                "output":"",
+                "output_truncated":false,
+                "error":"planned"
+            }]
+        })
+        .to_string();
+
+        let replay = build_conversation_replay_from_events_with_sessions_root(
+            "session",
+            &[
+                event(SessionEventKind::UserInput, json!({"text":"parent"})),
+                event(
+                    SessionEventKind::ToolCall,
+                    json!({"id":"subagents_1","name":"subagents","arguments":{}}),
+                ),
+                event(
+                    SessionEventKind::ToolResult,
+                    json!({"call_id":"subagents_1","result":{"tool_name":"subagents","success":false,"content":tool_output}}),
+                ),
+                event(
+                    SessionEventKind::TurnStatus,
+                    json!({"status":"failed","assistant_text":""}),
+                ),
+            ],
+            Some(temp.path()),
+        );
+
+        let replay_debug = format!("{replay:?}");
+        assert!(
+            !replay_debug.contains("child session recovery snapshot"),
+            "{replay_debug}"
+        );
+        assert!(
+            !replay_debug.contains("malicious child checkpoint"),
+            "{replay_debug}"
+        );
+    }
+
+    #[test]
+    fn failed_subagents_tool_result_without_sessions_root_does_not_trust_child_path() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let child_dir = temp.path().join("subagents");
+        fs::create_dir_all(&child_dir).unwrap();
+        let child_path = child_dir.join("child.jsonl");
+        let child_event = SessionEvent {
+            event_type: SessionEventKind::AssistantChunk.as_str().to_string(),
+            timestamp: Utc::now(),
+            session_id: "child".to_string(),
+            cwd: temp.path().to_path_buf(),
+            session_path: Some(temp.path().to_path_buf()),
+            payload: json!({"text":"untrusted child checkpoint"}),
+        };
+        fs::write(
+            &child_path,
+            format!("{}\n", serde_json::to_string(&child_event).unwrap()),
+        )
+        .unwrap();
+        let tool_output = json!({
+            "summary":{"total":1,"completed":0,"failed":1},
+            "results":[{
+                "id":"g1",
+                "status":"failed",
+                "intent":"child",
+                "session_id":"child",
+                "session_path": child_path.to_string_lossy(),
+                "error":"planned"
+            }]
+        })
+        .to_string();
+
         let replay = build_conversation_replay_from_events(
             "session",
             &[
@@ -1405,19 +1582,15 @@ mod tests {
             ],
         );
 
-        let summary = replay
-            .items
-            .iter()
-            .find_map(|item| match item {
-                ProviderConversationItem::Message(message)
-                    if message.content.contains("child session recovery snapshot") =>
-                {
-                    Some(message.content.as_str())
-                }
-                _ => None,
-            })
-            .unwrap();
-        assert!(summary.contains("child checkpoint"), "{summary}");
+        let replay_debug = format!("{replay:?}");
+        assert!(
+            !replay_debug.contains("child session recovery snapshot"),
+            "{replay_debug}"
+        );
+        assert!(
+            !replay_debug.contains("untrusted child checkpoint"),
+            "{replay_debug}"
+        );
     }
 
     #[test]
@@ -1474,7 +1647,7 @@ mod tests {
         })
         .to_string();
 
-        let replay = build_conversation_replay_from_events(
+        let replay = build_conversation_replay_from_events_with_sessions_root(
             "session",
             &[
                 event(SessionEventKind::UserInput, json!({"text":"parent"})),
@@ -1491,6 +1664,7 @@ mod tests {
                     json!({"status":"failed","assistant_text":""}),
                 ),
             ],
+            Some(temp.path()),
         );
 
         let summary = replay

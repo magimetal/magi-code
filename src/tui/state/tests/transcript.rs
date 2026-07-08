@@ -1089,6 +1089,39 @@ fn error_transcript_rows_are_sanitized_compact_and_deduplicated() {
 }
 
 #[test]
+fn prompt_bash_and_session_header_transcript_rows_are_sanitized_and_redacted() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::SessionHeader {
+        session_id: Some("session".to_string()),
+        model: "gpt\u{1b}[31m api_key='model-secret'".to_string(),
+        cwd: std::path::PathBuf::from("/tmp/Bearer cwdBearerSecret"),
+    });
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "inspect\u{1b}[0m api_key='prompt-secret' Bearer promptBearerSecret".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::BashCommand {
+        command: "curl -H 'Authorization: Bearer bashBearerSecret' api_key=bash-secret".to_string(),
+    });
+
+    let transcript = state.transcript.join("\n");
+    assert!(transcript.contains("session: gpt"), "{transcript}");
+    assert!(transcript.contains("you: inspect"), "{transcript}");
+    assert!(transcript.contains("bash: curl"), "{transcript}");
+    assert!(!transcript.contains('\u{1b}'), "{transcript}");
+    assert!(!transcript.contains("model-secret"), "{transcript}");
+    assert!(!transcript.contains("cwdBearerSecret"), "{transcript}");
+    assert!(!transcript.contains("prompt-secret"), "{transcript}");
+    assert!(!transcript.contains("promptBearerSecret"), "{transcript}");
+    assert!(!transcript.contains("bashBearerSecret"), "{transcript}");
+    assert!(!transcript.contains("bash-secret"), "{transcript}");
+    assert!(
+        transcript.contains("<redacted>") || transcript.contains("[REDACTED]"),
+        "{transcript}"
+    );
+}
+
+#[test]
 fn transient_running_status_does_not_add_error_transcript_spam() {
     let mut state = MissionControlState::default();
     state.record_error_transcript("running prompt…");
