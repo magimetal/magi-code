@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 ### Added
+- Added `--color <auto|always|never>` CLI flag for explicit ANSI color control. Precedence: `--color` flag > `settings.no_color` > `NO_COLOR` env > auto TTY detection (issue #264).
+- Added exit-code taxonomy: `0` success, `1` runtime/provider/tool/general failure, `2` usage/config/launch-validation failure (issue #264).
+
+### Changed
+- Config error messages now reference resolved `MC_HOME` paths instead of hard-coded `~/.magi-code` defaults (issue #264).
+- `NO_COLOR` now disables ANSI color only; it no longer disables unicode glyphs or the interactive line editor. Unicode and line-editor availability are gated on TTY capability alone (issue #264).
+- Added `repo_map` to `KNOWN_TOOL_KEYS` so it is no longer misclassified as an unknown settings field during update serialization (issue #264).
+- Narrowed config module public export surface: mutators and helpers (`write_auth`, `write_settings`, `set_*`, `update_settings_*`, `read_settings`, `read_settings_for_scope`, custom-provider helpers) are now `pub(crate)`. `McPaths`, `Settings`, `Auth` types, and `resolve_provider_credential` remain public (issue #264).
 - Property tests for session id/path normalization (issue #266): `proptest`-based coverage for `validate_session_id` and `SessionManager` path containment, guarding the session JSONL root boundary against traversal regressions.
 - Typed `EnvGuard` test helper (issue #266): process-env mutation in tests is now type-enforced through an RAII `EnvGuard` whose methods are the only path to `set_var`/`remove_var`; `SavedEnvVar` now borrows the guard for capture/restore, eliminating the prior self-deadlock risk from re-locking the global env mutex.
 

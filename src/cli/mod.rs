@@ -1,13 +1,13 @@
 use crate::{
     commands::CommandRegistry,
-    config::{CliConfigOverrides, EffectiveConfig, McPaths},
+    config::{CliConfigOverrides, ColorChoice, EffectiveConfig, McPaths},
     instructions::discover_agents_with_additional_markdown,
     providers::OPENAI_CODEX_PROVIDER,
     sessions::SessionManager,
     skills::{SkillRoots, discover_skills, filter_enabled_skills},
     tui::TuiSessionConfig,
 };
-use anyhow::Result;
+use anyhow::{Error, Result};
 use clap::{Parser, Subcommand};
 use std::{env, io, path::Path};
 
@@ -24,6 +24,64 @@ use validation::{
     validate_dump_prompt_launch, validate_subcommand_launch, validate_tui_launch,
     validate_update_launch,
 };
+
+pub(crate) type AppResult<T> = std::result::Result<T, AppError>;
+
+#[derive(Debug)]
+pub(crate) enum AppError {
+    Usage(Error),
+    Runtime(Error),
+}
+
+impl AppError {
+    pub(crate) fn usage(error: impl Into<Error>) -> Self {
+        Self::Usage(error.into())
+    }
+
+    pub(crate) fn runtime(error: impl Into<Error>) -> Self {
+        Self::Runtime(error.into())
+    }
+
+    pub(crate) fn exit_code(&self) -> std::process::ExitCode {
+        match self {
+            Self::Usage(_) => std::process::ExitCode::from(2),
+            Self::Runtime(_) => std::process::ExitCode::from(1),
+        }
+    }
+
+    pub(crate) fn into_error(self) -> Error {
+        match self {
+            Self::Usage(error) | Self::Runtime(error) => error,
+        }
+    }
+
+    pub(crate) fn as_error(&self) -> &Error {
+        match self {
+            Self::Usage(error) | Self::Runtime(error) => error,
+        }
+    }
+}
+impl std::fmt::Display for AppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_error().fmt(f)
+    }
+}
+
+impl std::error::Error for AppError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.as_error().source()
+    }
+}
+
+impl From<Error> for AppError {
+    fn from(error: Error) -> Self {
+        Self::Runtime(error)
+    }
+}
+
+fn runtime<T>(result: Result<T>) -> AppResult<T> {
+    result.map_err(AppError::runtime)
+}
 
 #[derive(Debug, Parser)]
 #[command(
@@ -72,6 +130,14 @@ pub struct CliArgs {
     )]
     pub api_key: Option<String>,
 
+    #[arg(
+        long,
+        value_enum,
+        value_name = "WHEN",
+        help = "Control ANSI color: auto, always, or never"
+    )]
+    pub color: Option<ColorChoice>,
+
     #[arg(long, help = "Do not create or attach to a session")]
     pub no_session: bool,
 
@@ -109,27 +175,32 @@ pub enum McpCommand {
     Logout { server: String },
 }
 
-pub fn run(args: CliArgs) -> Result<()> {
+pub fn run(args: CliArgs) -> AppResult<()> {
     if let Some(command) = &args.command {
         validate_subcommand_launch(&args)?;
-        return run_subcommand(command);
+        return runtime(run_subcommand(command));
     }
 
     if args.update {
         validate_update_launch(&args)?;
         let mut stderr = io::stderr();
-        return crate::self_update::run(&mut stderr);
+        return runtime(crate::self_update::run(&mut stderr));
     }
 
-    let cwd = env::current_dir()?;
+    let cwd = env::current_dir().map_err(AppError::runtime)?;
     if args.dump_prompt {
         validate_dump_prompt_launch(&args)?;
         let provider = args.provider.as_deref().expect("validated dump provider");
-        let target = provider.parse()?;
-        let paths = McPaths::resolve()?;
+        let target = provider.parse().map_err(AppError::runtime)?;
+        let paths = runtime(McPaths::resolve())?;
         let stdout = io::stdout();
         let mut writer = stdout.lock();
-        return dump_prompt::run_dump_prompt(&mut writer, paths, &cwd, target);
+        return runtime(dump_prompt::run_dump_prompt(
+            &mut writer,
+            paths,
+            &cwd,
+            target,
+        ));
     }
     validate_tui_launch(&args)?;
     if args.api_key.is_some() {
@@ -137,22 +208,23 @@ pub fn run(args: CliArgs) -> Result<()> {
             "warning: --api-key is deprecated because command-line arguments can be exposed by process listings; prefer provider-specific environment variables or /login"
         );
     }
-    let paths = McPaths::resolve()?;
-    paths.ensure_runtime_dirs()?;
-    crate::config::ensure_settings_schema_files(&paths)?;
-    let (config, settings) = crate::config::load_config_with_settings(
+    let paths = runtime(McPaths::resolve())?;
+    runtime(paths.ensure_runtime_dirs())?;
+    runtime(crate::config::ensure_settings_schema_files(&paths))?;
+    let (config, settings) = runtime(crate::config::load_config_with_settings(
         paths.clone(),
         CliConfigOverrides {
             provider: args.provider.clone(),
             model: args.model.clone(),
             api_key: args.api_key.clone(),
+            color: args.color,
         },
-    )?;
-    let instructions = discover_agents_with_additional_markdown(
+    ))?;
+    let instructions = runtime(discover_agents_with_additional_markdown(
         &paths.user_agents,
         &cwd,
         &settings.instructions.additional_markdown_paths,
-    )?;
+    ))?;
     let mut skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
     skill_roots.additional_paths = settings.skills.additional_paths.clone();
     let discovered_skills = discover_skills(&skill_roots);
@@ -164,22 +236,25 @@ pub fn run(args: CliArgs) -> Result<()> {
     let active_session = if args.no_session {
         None
     } else if let Some(id) = args.resume {
-        let session = manager.open(id)?;
+        let session = runtime(manager.open(id))?;
         if !session.path().exists() {
-            anyhow::bail!("session does not exist: {}", session.id());
+            return Err(AppError::runtime(anyhow::anyhow!(
+                "session does not exist: {}",
+                session.id()
+            )));
         }
         Some(session)
     } else if args.continue_session {
-        match manager.most_recent()? {
+        match runtime(manager.most_recent())? {
             Some(session) => Some(session),
-            None => Some(manager.create()?),
+            None => Some(runtime(manager.create())?),
         }
     } else {
-        Some(manager.create()?)
+        Some(runtime(manager.create())?)
     };
 
     if args.print || !args.prompt.is_empty() {
-        print::run_print_mode(
+        runtime(print::run_print_mode(
             &config,
             &instructions,
             &skills,
@@ -187,7 +262,7 @@ pub fn run(args: CliArgs) -> Result<()> {
             &args.prompt,
             active_session.as_ref(),
             &cwd,
-        )?;
+        ))?;
         return Ok(());
     }
 
@@ -205,9 +280,9 @@ pub fn run(args: CliArgs) -> Result<()> {
         };
         crate::rendering::highlight::prewarm();
         return if args.tui_experimental {
-            crate::tui2::run_tui(tui_config)
+            runtime(crate::tui2::run_tui(tui_config))
         } else {
-            crate::tui::run_tui(tui_config)
+            runtime(crate::tui::run_tui(tui_config))
         };
     }
 
@@ -220,7 +295,7 @@ pub fn run(args: CliArgs) -> Result<()> {
         active_session.as_ref().map(|session| session.id()),
         &args.prompt,
     );
-    interactive::run_interactive(
+    runtime(interactive::run_interactive(
         config,
         instructions,
         skills,
@@ -228,7 +303,7 @@ pub fn run(args: CliArgs) -> Result<()> {
         manager,
         active_session,
         cwd,
-    )
+    ))
 }
 
 fn run_subcommand(command: &CliCommand) -> Result<()> {
@@ -321,11 +396,33 @@ mod tests {
             on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             let events = self.responses.lock().unwrap().pop().unwrap_or_default();
+
             for event in events {
                 on_event(event)?;
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn color_help_and_values_parse() {
+        let help = <CliArgs as clap::CommandFactory>::command()
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("--color"));
+        assert!(help.contains("auto"));
+        assert!(help.contains("always"));
+        assert!(help.contains("never"));
+        let args = CliArgs::parse_from(["magi-code", "--color", "always"]);
+        assert_eq!(args.color, Some(ColorChoice::Always));
+    }
+
+    #[test]
+    fn validation_errors_map_to_usage_exit_code() {
+        let args = CliArgs::parse_from(["magi-code", "--update", "hello"]);
+        let err = validate_update_launch(&args).unwrap_err();
+        assert_eq!(err.exit_code(), std::process::ExitCode::from(2));
+        assert!(err.to_string().contains("PROMPT"));
     }
 
     #[test]

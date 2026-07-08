@@ -1,5 +1,6 @@
 use crate::{
     config::{EffectiveConfig, Settings},
+    output::{OutputMode, output_mode},
     sessions::Session,
 };
 use anyhow::Result;
@@ -28,7 +29,8 @@ pub(super) fn run_print_mode(
     }
     let stdout = io::stdout();
     let mut writer = stdout.lock();
-    run_print_mode_streaming_with_runner(&mut writer, session, cwd, |session, cwd, sink| {
+    let mode = output_mode(false, !config.no_color, false);
+    run_print_mode_streaming_with_mode(&mut writer, mode, session, cwd, |session, cwd, sink| {
         crate::agent::runner::run_provider_once_streaming(
             config,
             instructions,
@@ -53,6 +55,7 @@ pub(super) fn run_print_mode(
     .map(|_| ())
 }
 
+#[cfg(test)]
 pub(super) fn run_print_mode_streaming_with_runner<W: Write>(
     writer: &mut W,
     session: Option<&Session>,
@@ -63,7 +66,21 @@ pub(super) fn run_print_mode_streaming_with_runner<W: Write>(
         &mut dyn crate::agent::AgentOutputSink,
     ) -> Result<crate::agent::AgentRunOutput>,
 ) -> Result<crate::agent::AgentRunOutput> {
-    let mut sink = super::CliOutputSink::new(writer);
+    run_print_mode_streaming_with_mode(writer, OutputMode::Plain, session, cwd, runner)
+}
+
+pub(super) fn run_print_mode_streaming_with_mode<W: Write>(
+    writer: &mut W,
+    mode: OutputMode,
+    session: Option<&Session>,
+    cwd: &Path,
+    runner: impl FnOnce(
+        Option<&Session>,
+        &Path,
+        &mut dyn crate::agent::AgentOutputSink,
+    ) -> Result<crate::agent::AgentRunOutput>,
+) -> Result<crate::agent::AgentRunOutput> {
+    let mut sink = super::CliOutputSink::with_mode(writer, mode);
     let result =
         run_print_mode_with_runner(session, cwd, |session, cwd| runner(session, cwd, &mut sink));
     sink.finish_line()?;

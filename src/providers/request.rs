@@ -796,9 +796,13 @@ mod tests {
             paths: McPaths::from_root(temp.path().join("mc")),
         };
 
-        assert_eq!(
-            ProviderSelection::from_config(&config),
-            Err(ConfigError::missing_auth(OPENAI_CODEX_PROVIDER))
+        let error = ProviderSelection::from_config(&config)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unsupported for openai-codex"), "{error}");
+        assert!(
+            error.contains(&config.paths.auth_file.display().to_string()),
+            "{error}"
         );
     }
 }

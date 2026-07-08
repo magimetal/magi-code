@@ -1155,7 +1155,7 @@ impl SessionTitleSettings {
     }
 }
 
-pub fn upsert_custom_provider(
+pub(crate) fn upsert_custom_provider(
     paths: &McPaths,
     id: &str,
     config: CustomProviderConfig,
@@ -1166,7 +1166,7 @@ pub fn upsert_custom_provider(
     })
 }
 
-pub fn remove_custom_provider(paths: &McPaths, id: &str) -> anyhow::Result<bool> {
+pub(crate) fn remove_custom_provider(paths: &McPaths, id: &str) -> anyhow::Result<bool> {
     let id = validate_custom_provider_id(id)?;
     let mut removed = false;
     update_settings_preserving_unknown_top_level_fields(paths, |settings| {
@@ -1296,11 +1296,12 @@ fn disabled_names_from_settings(settings: &Settings, kind: SettingsListKind) -> 
     }
 }
 
-pub fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<String>> {
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<String>> {
     Ok(disabled_skill_names_from_settings(&read_settings(paths)?))
 }
 
-pub fn selected_primary_agent(paths: &McPaths) -> anyhow::Result<Option<String>> {
+pub(crate) fn selected_primary_agent(paths: &McPaths) -> anyhow::Result<Option<String>> {
     Ok(read_settings(paths)?.selected_primary_agent)
 }
 
@@ -1313,14 +1314,17 @@ pub(crate) fn load_config_with_settings(
     Ok((config, settings))
 }
 
-pub fn set_thinking_level(paths: &McPaths, level: ThinkingLevel) -> anyhow::Result<ThinkingLevel> {
+pub(crate) fn set_thinking_level(
+    paths: &McPaths,
+    level: ThinkingLevel,
+) -> anyhow::Result<ThinkingLevel> {
     update_settings_preserving_unknown_top_level_fields(paths, |settings| {
         settings.selected_model.thinking_level = Some(level);
     })?;
     Ok(level)
 }
 
-pub fn set_selected_primary_agent(
+pub(crate) fn set_selected_primary_agent(
     paths: &McPaths,
     selected: Option<&str>,
 ) -> anyhow::Result<Option<String>> {
@@ -1333,7 +1337,8 @@ pub fn set_selected_primary_agent(
     Ok(selected)
 }
 
-pub fn set_skill_disabled(
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn set_skill_disabled(
     paths: &McPaths,
     skill_name: &str,
     disabled: bool,
@@ -1341,7 +1346,7 @@ pub fn set_skill_disabled(
     set_skill_disabled_for_scope(paths, SettingsScope::Global, skill_name, disabled)
 }
 
-pub fn set_skill_disabled_for_scope(
+pub(crate) fn set_skill_disabled_for_scope(
     paths: &McPaths,
     scope: SettingsScope,
     skill_name: &str,
@@ -1350,7 +1355,7 @@ pub fn set_skill_disabled_for_scope(
     update_disabled_name_for_scope(paths, scope, SettingsListKind::Skills, skill_name, disabled)
 }
 
-pub fn set_tool_disabled(
+pub(crate) fn set_tool_disabled(
     paths: &McPaths,
     scope: SettingsScope,
     tool_name: &str,
@@ -1359,7 +1364,7 @@ pub fn set_tool_disabled(
     update_disabled_name_for_scope(paths, scope, SettingsListKind::Tools, tool_name, disabled)
 }
 
-pub fn set_subagent_profile_disabled(
+pub(crate) fn set_subagent_profile_disabled(
     paths: &McPaths,
     scope: SettingsScope,
     profile_id: &str,
@@ -1374,7 +1379,7 @@ pub fn set_subagent_profile_disabled(
     )
 }
 
-pub fn set_model_disabled_for_scope(
+pub(crate) fn set_model_disabled_for_scope(
     paths: &McPaths,
     scope: SettingsScope,
     model_id: &str,
@@ -1421,7 +1426,7 @@ fn update_disabled_name_for_scope(
     Ok(effective)
 }
 
-pub fn disabled_names_for_modal_scope(
+pub(crate) fn disabled_names_for_modal_scope(
     paths: &McPaths,
     scope: SettingsScope,
     kind: SettingsListKind,
@@ -1435,7 +1440,7 @@ pub fn disabled_names_for_modal_scope(
     ))
 }
 
-pub fn scope_has_disabled_list(
+pub(crate) fn scope_has_disabled_list(
     paths: &McPaths,
     scope: SettingsScope,
     kind: SettingsListKind,
@@ -1449,7 +1454,11 @@ pub fn scope_has_disabled_list(
     })
 }
 
-pub fn set_mcp_server_enabled(paths: &McPaths, name: &str, enabled: bool) -> anyhow::Result<()> {
+pub(crate) fn set_mcp_server_enabled(
+    paths: &McPaths,
+    name: &str,
+    enabled: bool,
+) -> anyhow::Result<()> {
     validate_mcp_server_name(name)?;
     let name = name.to_string();
     let mut found = false;
@@ -1476,7 +1485,7 @@ pub(crate) fn set_selected_model(
     })
 }
 
-pub fn update_settings_preserving_unknown_top_level_fields(
+pub(crate) fn update_settings_preserving_unknown_top_level_fields(
     paths: &McPaths,
     mutate: impl FnOnce(&mut Settings),
 ) -> anyhow::Result<()> {
@@ -1487,14 +1496,17 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     )
 }
 
-pub fn read_settings_for_scope(paths: &McPaths, scope: SettingsScope) -> anyhow::Result<Settings> {
+pub(crate) fn read_settings_for_scope(
+    paths: &McPaths,
+    scope: SettingsScope,
+) -> anyhow::Result<Settings> {
     let raw = read_settings_json_or_empty(&settings_path_for_scope(paths, scope))?;
     let settings: Settings = serde_json::from_value(raw)?;
     validate_settings(&settings)?;
     Ok(settings)
 }
 
-pub fn update_settings_for_scope_preserving_unknown_top_level_fields(
+pub(crate) fn update_settings_for_scope_preserving_unknown_top_level_fields(
     paths: &McPaths,
     scope: SettingsScope,
     mutate: impl FnOnce(&mut Settings),
@@ -1727,7 +1739,7 @@ fn update_raw_from_settings(
     Ok(())
 }
 
-pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
+pub(crate) fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
     let mut raw = read_settings_json_or_empty(&paths.settings_file)?;
     let local_path = paths
         .local_settings_file
@@ -1743,7 +1755,8 @@ pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
     Ok(settings)
 }
 
-pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
     validate_settings(settings)?;
     fs::create_dir_all(&paths.root)?;
     let settings_lock = settings_file_lock(&paths.settings_file)?;
@@ -1806,6 +1819,7 @@ const KNOWN_TOOL_KEYS: &[&str] = &[
     "find",
     "fffind",
     "list_files",
+    "repo_map",
     "ast_grep",
     "bash",
     "subagents",
@@ -2651,6 +2665,22 @@ mod tests {
         assert_eq!(raw["tools"]["edit"]["absolute_paths"], false);
         assert_eq!(raw["selected_primary_agent"], "new");
         assert!(!KNOWN_TOOL_KEYS.contains(&"edit"));
+    }
+
+    #[test]
+    fn settings_update_treats_repo_map_as_known_tool_key() {
+        let mut raw = json!({
+            "tools": {"repo_map": {"absolute_paths": true}},
+            "selected_primary_agent": "old"
+        });
+        let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
+        settings.selected_primary_agent = Some("new".to_string());
+
+        update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
+
+        assert!(raw.get("tools").is_none());
+        assert_eq!(raw["selected_primary_agent"], "new");
+        assert!(KNOWN_TOOL_KEYS.contains(&"repo_map"));
     }
 
     #[test]

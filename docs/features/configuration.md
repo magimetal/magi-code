@@ -8,10 +8,10 @@ Configure local runtime state, settings precedence, non-secret options, selected
 
 ## Details
 
-Runtime state lives under `~/.magi-code` by default. Set `MC_HOME` to isolate runs for tests or separate profiles. Existing `~/.mc` auto-migrates on first launch only when `MC_HOME` is unset and `~/.magi-code` does not exist; if both directories exist, no migration occurs and `~/.magi-code` is used.
+Runtime state lives under `~/.magi-code` by default. Set absolute `MC_HOME` to isolate runs for tests or separate profiles. Existing `~/.mc` auto-migrates on first launch only when `MC_HOME` is unset and `~/.magi-code` does not exist; if both directories exist, no migration occurs and `~/.magi-code` is used. Config/auth diagnostics name the resolved file under active `MC_HOME`.
 
 ```sh
-MC_HOME=.mc-local cargo run --bin magi-code -- --no-session
+MC_HOME=/tmp/mc-local cargo run --bin magi-code -- --no-session
 ```
 
 Important paths:
@@ -34,11 +34,11 @@ Important paths:
 
 Configuration precedence:
 
-1. CLI flags: `--provider`, `--model`, `--api-key`.
+1. CLI flags: `--provider`, `--model`, `--api-key`, `--color`.
 2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `NO_COLOR`, `MC_API_KEY`.
 3. Local `.magi-code/settings.json` in cwd for project-scoped non-secret overrides.
-4. Global `~/.magi-code/settings.json` for non-secret settings and provider-keyed `~/.magi-code/auth.json` for credentials.
-5. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, `no_color: false`, and `file_autocomplete_respects_gitignore: true`.
+4. Global `$MC_HOME/settings.json` or `~/.magi-code/settings.json` for non-secret settings and provider-keyed `$MC_HOME/auth.json` or `~/.magi-code/auth.json` for credentials.
+5. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, color auto by stdout TTY, and `file_autocomplete_respects_gitignore: true`.
 
 Project-scoped settings:
 
@@ -239,9 +239,9 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
 
 Notes:
 
-- Startup generates `~/.magi-code/state/settings.schema.json` from Rust settings structs and adds `$schema: "./state/settings.schema.json"` to `settings.json` when the file is missing or already valid. Existing custom `$schema` values and unknown top-level fields are preserved. Malformed JSON, non-object JSON, serde-invalid settings, or custom-provider-invalid settings are not rewritten; runtime validation remains authoritative.
+- Startup generates `$MC_HOME/state/settings.schema.json` (or `~/.magi-code/state/settings.schema.json` when `MC_HOME` is unset) from Rust settings structs and adds `$schema: "./state/settings.schema.json"` to `settings.json` when the file is missing or already valid. Existing custom `$schema` values and unknown top-level fields are preserved. Malformed JSON, non-object JSON, serde-invalid settings, or custom-provider-invalid settings are not rewritten; runtime validation remains authoritative.
+- `no_color` disables ANSI color when `--color` is absent. Color precedence is `--color <auto|always|never>` > `settings.no_color` > `NO_COLOR` > auto stdout TTY detection. `NO_COLOR` is color-only; it does not disable Unicode marks or the line editor.
 - `openai_codex.text_verbosity` is optional and non-secret. Accepted values are `low`, `medium`, and `high`; default is `low`. It applies only to OpenAI Codex Responses API request `text.verbosity` as a provider output-style hint. It does not control reasoning effort, expose chain-of-thought, reveal encrypted reasoning, or guarantee exact output length.
-- `anthropic_cache_ttl` is optional and non-secret. Accepted values are `"5m"` and `"1h"`; it applies only to the Anthropic Messages provider and direct Claude Code provider. When absent, Claude Code sends no `cache_control`. Cache writes can increase cost, and savings depend on provider cache eligibility, minimum cacheable length, and repeated prompt shape; savings are not guaranteed.
 - `$schema` is editor metadata ignored by the settings parser. It does not validate `auth.json`, replace runtime validation, or allow credential fields in settings.
 - Legacy flat settings keys `provider`, `model`, `thinking_level`, `herdr`, and `disabled_skills` are still read for existing files. Canonical writes use `selected_model`, `integrations.herdr`, and `skills.disabled` and do not re-emit those legacy flat keys.
 - `instructions.additional_markdown_paths` is optional and non-secret. Each entry must be an absolute path to a readable UTF-8 `.md` file. Files append after `~/.magi-code/AGENTS.md` and active-working-directory `AGENTS.md` in configured order, and inherited subagents receive the same content. Invalid relative, non-markdown, missing, directory, unreadable, or non-UTF-8 entries fail locally before any provider request. Do not put API keys, OAuth tokens, bearer headers, account ids, or private auth output in configured instruction files.
@@ -282,8 +282,8 @@ Notes:
 | --- | --- | --- | --- |
 | `MC_PROVIDER` | `selected_model.provider` | None | Non-secret runtime option. |
 | `MC_MODEL` | `selected_model.model` | None | Non-secret runtime option. |
-| `NO_COLOR` | `no_color` | None | Non-secret styling option; env presence overrides settings. |
-| `MC_HOME` | None | None | Bootstrap path selector for config/state location. |
+| `NO_COLOR` | `no_color` | None | Non-secret ANSI color option. Precedence: `--color` > `settings.no_color` > `NO_COLOR` > auto TTY. Does not disable Unicode marks or line editor. |
+| `MC_HOME` | None | None | Bootstrap path selector for config/state location. Must be absolute when set; resolved paths are used in diagnostics. |
 | OpenAI Codex text verbosity | `openai_codex.text_verbosity` (`"low"`, `"medium"`, or `"high"`) | None | Optional non-secret Codex response text verbosity hint. Defaults `low`; does not control reasoning effort or hidden chain-of-thought. |
 | Anthropic prompt-cache TTL | `anthropic_cache_ttl` (`"5m"` or `"1h"`) | None | Optional non-secret request-cache setting for `anthropic` and direct `claude-code` providers only. Claude Code sends no cache control when absent; cache writes can increase cost and savings are not guaranteed. |
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
