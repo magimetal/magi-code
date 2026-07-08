@@ -22,6 +22,23 @@ const AST_GREP_TIMEOUT: Duration = Duration::from_secs(30);
 
 const AST_GREP_MISSING: &str = "ast-grep is not installed. Install with: brew install ast-grep | cargo install ast-grep --locked | npm install --global @ast-grep/cli";
 
+// ast-grep helper env is deny-by-default: PATH, HOME, TMPDIR, LANG, LC_*.
+fn apply_ast_grep_env_allowlist(command: &mut Command) {
+    command.env_clear();
+    for (key, value) in std::env::vars_os() {
+        if allowed_ast_grep_env(&key) {
+            command.env(key, value);
+        }
+    }
+}
+
+fn allowed_ast_grep_env(key: &std::ffi::OsStr) -> bool {
+    let Some(key) = key.to_str() else {
+        return false;
+    };
+    matches!(key, "PATH" | "HOME" | "TMPDIR" | "LANG") || key.starts_with("LC_")
+}
+
 impl ToolRuntime {
     pub(super) fn ast_grep(
         &self,
@@ -63,6 +80,7 @@ impl ToolRuntime {
             .current_dir(&self.cwd)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        apply_ast_grep_env_allowlist(&mut command);
         #[cfg(unix)]
         {
             command.process_group(0);
@@ -266,6 +284,7 @@ mod tests {
                 AstGrepArgs {
                     pattern: "unwrap()".to_string(),
                     language: Some("rust".to_string()),
+
                     path: Some(".".to_string()),
                     rewrite: None,
                     limit: Some(10),
@@ -283,6 +302,38 @@ mod tests {
         assert_eq!(result.metadata[meta::MATCHES_RETURNED], 2);
         assert_eq!(result.metadata[meta::TRUNCATED], false);
         assert_eq!(result.metadata[meta::LANGUAGE], "rust");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fake_binary_does_not_inherit_credential_env() {
+        let (temp, runtime) = runtime();
+        let fake = temp.path().join("fake-ast-grep-env");
+        fs::write(
+            &fake,
+            "#!/bin/sh\nprintf '%s' \"$MAGI_CODE_TEST_ENV_PROBE_AST\"\n",
+        )
+        .unwrap();
+        make_executable(&fake);
+        unsafe { std::env::set_var("MAGI_CODE_TEST_ENV_PROBE_AST", "leaked") };
+
+        let result = runtime
+            .ast_grep_with_bin(
+                AstGrepArgs {
+                    pattern: "test".to_string(),
+                    language: None,
+                    path: Some(".".to_string()),
+                    rewrite: None,
+                    limit: None,
+                },
+                &fake,
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+        unsafe { std::env::remove_var("MAGI_CODE_TEST_ENV_PROBE_AST") };
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content, "");
     }
 
     #[cfg(unix)]

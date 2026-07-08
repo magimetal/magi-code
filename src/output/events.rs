@@ -333,11 +333,11 @@ pub(crate) struct RichStyle {
     pub unicode: bool,
 }
 
-pub(crate) fn output_mode(is_tty: bool, no_color: bool) -> OutputMode {
-    if is_tty {
+pub(crate) fn output_mode(is_tty: bool, color_enabled: bool, unicode_enabled: bool) -> OutputMode {
+    if is_tty || color_enabled {
         OutputMode::Rich(RichStyle {
-            color: !no_color,
-            unicode: !no_color,
+            color: color_enabled,
+            unicode: unicode_enabled,
         })
     } else {
         OutputMode::Plain
@@ -349,21 +349,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn output_mode_uses_rich_only_for_tty() {
-        assert_eq!(output_mode(false, false), OutputMode::Plain);
-        assert_eq!(output_mode(false, true), OutputMode::Plain);
+    fn output_mode_uses_rich_for_tty_or_forced_color() {
+        assert_eq!(output_mode(false, false, false), OutputMode::Plain);
         assert_eq!(
-            output_mode(true, false),
+            output_mode(false, true, false),
+            OutputMode::Rich(RichStyle {
+                color: true,
+                unicode: false
+            })
+        );
+        assert_eq!(
+            output_mode(true, true, true),
             OutputMode::Rich(RichStyle {
                 color: true,
                 unicode: true
             })
         );
         assert_eq!(
-            output_mode(true, true),
+            output_mode(true, false, true),
             OutputMode::Rich(RichStyle {
                 color: false,
-                unicode: false
+                unicode: true
             })
         );
     }

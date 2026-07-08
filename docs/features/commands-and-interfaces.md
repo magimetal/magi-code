@@ -19,19 +19,22 @@ magi-code --provider local-provider # override provider
 magi-code --model gpt-5.5         # override model
 magi-code --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
 magi-code --version               # print the installed magi-code version and exit
+magi-code --color <auto|always|never> # ANSI color: flag > settings.no_color > NO_COLOR > auto TTY
 magi-code --print "Prompt"        # one-shot prompt with plain streamed output
 magi-code "Prompt"                # same one-shot behavior using a trailing prompt
 magi-code --update                # update installed Cargo binary from authenticated SSH release source
 magi-code --tui                   # opt-in Mission Control TUI; requires TTY stdin/stdout
 ```
 
-Use `magi-code --print "Prompt"` or `magi-code "Prompt"` for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output and keeps visible tool blocks plain for parsing or archival.
+Use `magi-code --print "Prompt"` or `magi-code "Prompt"` for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output by default, but `--color=always` forces ANSI color even when stdout is not a TTY and `--color=never` suppresses it.
 
 Provider-callable built-in tools include `read`, `write`, `hash_edit`, `fffind`, `ffgrep`, `list_files`, `repo_map`, `bash`/`shell`, `browser`, `view_image`, `parallel_subagents`, `web_search`, `code_search`, and opt-in LSP `diagnostics` / `references`. LSP tools appear only when LSP support is enabled and configured; see [LSP diagnostics](lsp-diagnostics.md).
 
 Top-level prompt context tags expand after submission in `--print`, classic shell, and Mission Control before provider request construction and context-budget checks. Supported tags are exact standalone `#tree` for bounded `tree` output and `#git-status` for bounded `git status` output. Commands run from the active working directory through the existing guarded bash execution path; failures such as missing `tree` or a non-Git directory are included as bounded context blocks. Unknown tags, issue references such as `#40`, Markdown headings, and embedded forms such as `abc#tree` remain ordinary prompt text.
 
-Classic interactive shell output uses terminal styling only when stdout is a TTY. Set `NO_COLOR=1` or `"no_color": true` in `settings.json` to disable color and unicode styling. Non-TTY classic output and `--print` output use plain rendering.
+Classic interactive shell output uses terminal styling only when stdout is a TTY unless `--color=always` forces ANSI color. Color precedence is `--color` > `settings.no_color` > `NO_COLOR` > auto TTY detection. `NO_COLOR` disables ANSI color only; Unicode marks and line editor stay gated by stdin/stdout TTY, not color settings.
+
+Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usage/config/launch-validation failure.
 
 Interactive slash commands:
 

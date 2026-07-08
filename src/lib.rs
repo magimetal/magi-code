@@ -10,6 +10,7 @@ mod hash;
 mod herdr;
 mod hex;
 mod hooks;
+mod http_body;
 mod instructions;
 mod login;
 mod lsp;
@@ -51,6 +52,20 @@ use anyhow::Result;
 use clap::Parser;
 
 pub fn run_from_env() -> Result<()> {
+    run_from_env_inner().map_err(crate::cli::AppError::into_error)
+}
+
+pub fn run_from_env_with_exit_code() -> std::process::ExitCode {
+    match run_from_env_inner() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {:?}", error.as_error());
+            error.exit_code()
+        }
+    }
+}
+
+fn run_from_env_inner() -> crate::cli::AppResult<()> {
     let args = cli::CliArgs::parse();
     cli::run(args)
 }

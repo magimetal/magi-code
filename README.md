@@ -121,7 +121,7 @@ magi-code --dump-prompt --provider anthropic
 
 `--dump-prompt` exits before authentication and prints provider-ready eval JSON. Eval harness and skill bench docs live in [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md) and [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
 
-User customization files live under `~/.magi-code`; project-scoped settings can live at `<cwd>/.magi-code/settings.json` and override global settings for that cwd only. Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
+User customization/auth files live under `MC_HOME` when set, otherwise `~/.magi-code`; project-scoped settings can live at `<cwd>/.magi-code/settings.json` and override global settings for that cwd only. Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
 
 See [Installation and updates](docs/features/installation-and-updates.md) for release-tag installs, stable `magi-code --update`, built binaries, and aliases.
 
@@ -151,9 +151,11 @@ Feature docs index: [docs/features/](docs/features/)
 
 ## Configuration essentials
 
-- Runtime state defaults to `~/.magi-code`; set `MC_HOME` to isolate runs, profiles, or tests.
+- Runtime state defaults to `~/.magi-code`; set `MC_HOME` to isolate runs, profiles, or tests. Diagnostics name resolved `MC_HOME` paths.
 - Project overrides live only at exact cwd `<cwd>/.magi-code/settings.json`; no parent-directory search.
 - `settings.json` is non-secret; `auth.json` stores provider credentials and must stay private.
+- `--color <auto|always|never>` controls ANSI color. Precedence: CLI flag > `settings.no_color` > `NO_COLOR` > auto TTY detection. `NO_COLOR` disables ANSI color only; Unicode marks and line editor remain TTY-gated.
+- Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usage/config/launch-validation failure.
 - `openai_codex.text_verbosity` is optional in `settings.json`; accepted values are `"low"`, `"medium"`, and `"high"`, default `"low"`. It controls only OpenAI Codex response text verbosity hint, not reasoning effort or hidden chain-of-thought.
 - `anthropic_cache_ttl` is optional in `settings.json`; accepted values are `"5m"` and `"1h"`. It enables Anthropic prompt-cache request fields for `anthropic` and direct `claude-code` providers only. Claude Code sends no cache control when setting absent. Cache writes can increase cost; savings depend on provider cache eligibility, minimum cacheable length, and repeated prompt shape.
 - Precedence: CLI flags > environment variables > cwd project settings > global settings/auth > defaults.

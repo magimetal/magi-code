@@ -1,5 +1,6 @@
 use crate::{
     config::McpOAuthConfig,
+    http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text},
     mcp::{McpError, McpResult},
     persistence::{CrossProcessFileLock, atomic_write_with_permissions, sync_parent_dir},
 };
@@ -554,9 +555,12 @@ fn fetch_protected_resource_metadata(
             response.status()
         )));
     }
-    let metadata: ProtectedResourceMetadata = response.json().map_err(|_| McpError::Protocol {
-        code: -32700,
-        message: "OAuth protected-resource metadata is malformed JSON (expected resource and authorization_servers)".to_string(),
+    let text = read_oauth_success_text(response, "OAuth protected-resource metadata")?;
+    let metadata: ProtectedResourceMetadata = serde_json::from_str(&text).map_err(|_| {
+        McpError::Protocol {
+            code: -32700,
+            message: "OAuth protected-resource metadata is malformed JSON (expected resource and authorization_servers)".to_string(),
+        }
     })?;
     validate_protected_resource_metadata(&metadata)?;
     Ok(Some(metadata))
@@ -610,8 +614,9 @@ pub(crate) fn discover_authorization_server(
                 response.status()
             )));
         }
+        let text = read_oauth_success_text(response, "OAuth authorization-server metadata")?;
         let metadata: AuthorizationServerMetadata =
-            response.json().map_err(|_| McpError::Protocol {
+            serde_json::from_str(&text).map_err(|_| McpError::Protocol {
                 code: -32700,
                 message: format!(
                     "OAuth authorization-server metadata at {} is malformed JSON",
@@ -698,10 +703,12 @@ pub(crate) fn register_client(
             response.status()
         )));
     }
-    let registered: RegistrationResponse = response.json().map_err(|_| McpError::Protocol {
-        code: -32700,
-        message: "MCP OAuth dynamic client registration response is malformed JSON".to_string(),
-    })?;
+    let text = read_oauth_success_text(response, "MCP OAuth dynamic client registration")?;
+    let registered: RegistrationResponse =
+        serde_json::from_str(&text).map_err(|_| McpError::Protocol {
+            code: -32700,
+            message: "MCP OAuth dynamic client registration response is malformed JSON".to_string(),
+        })?;
     if registered.client_id.trim().is_empty() {
         return Err(McpError::Protocol {
             code: -32602,
@@ -997,7 +1004,8 @@ fn post_token_form(
             status, &body, refresh,
         )));
     }
-    let token: TokenResponse = response.json().map_err(|_| McpError::Protocol {
+    let text = read_oauth_success_text(response, "MCP OAuth token")?;
+    let token: TokenResponse = serde_json::from_str(&text).map_err(|_| McpError::Protocol {
         code: -32700,
         message: "MCP OAuth token response is malformed JSON".to_string(),
     })?;
@@ -1013,6 +1021,22 @@ fn bounded_response_text(mut response: reqwest::blocking::Response, max: usize) 
         .read_to_end(&mut bytes);
     bytes.truncate(max);
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn read_oauth_success_text(
+    response: reqwest::blocking::Response,
+    response_label: &str,
+) -> McpResult<String> {
+    read_bounded_response_text(response, DEFAULT_BOUNDED_BODY_MAX_BYTES).map_err(|error| {
+        let error = error.to_string();
+        if error.contains("response exceeded") {
+            McpError::Transport(format!(
+                "{response_label} response exceeded {DEFAULT_BOUNDED_BODY_MAX_BYTES} bytes"
+            ))
+        } else {
+            McpError::Transport(format!("{response_label} response read failed: {error}"))
+        }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1911,6 +1935,35 @@ mod tests {
     }
 
     #[test]
+    fn token_exchange_rejects_oversized_success_body() {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let body = "x".repeat(DEFAULT_BOUNDED_BODY_MAX_BYTES as usize + 1);
+        let body: &'static str = Box::leak(body.into_boxed_str());
+        let (token_url, _body_rx) = serve_once_with_body("/token", body, 200);
+
+        let error = exchange_code(
+            &format!("{token_url}/token"),
+            "fake-code",
+            "http://127.0.0.1:1234/mcp/oauth/callback",
+            "client-1",
+            "verifier",
+            "http://127.0.0.1/mcp",
+            None,
+            &client,
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.contains("MCP OAuth token response exceeded"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn discovery_handles_404_as_unavailable() {
         let url = serve_once("/.well-known/oauth-protected-resource", "not found", 404);
         let client = reqwest::blocking::Client::builder()
@@ -2233,6 +2286,7 @@ Connection: close
                 while !thread_stop.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            stream.set_nonblocking(false).unwrap();
                             let mut buffer = [0_u8; 4096];
                             let n = stream.read(&mut buffer).unwrap();
                             let request = String::from_utf8_lossy(&buffer[..n]);

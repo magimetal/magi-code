@@ -433,7 +433,7 @@ mod tests {
         let manager = SessionManager::new(temp.path().join("sessions"));
         let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
         for iteration in 0..16 {
-            let session = manager.open(&format!("append-race-{iteration}")).unwrap();
+            let session = manager.open(format!("append-race-{iteration}")).unwrap();
             append_event_at(&session, temp.path(), 2025, 12, 1);
 
             let append_session = session.clone();

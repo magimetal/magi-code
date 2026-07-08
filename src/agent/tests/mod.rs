@@ -440,6 +440,7 @@ impl HttpTransport for AnthropicHiddenToolProgressTransport {
     }
 }
 
+#[allow(clippy::enum_variant_names)]
 enum AutoContinueStep {
     TextThenEligibleTimeout(&'static str),
     TextThenToolThenEligibleTimeout,

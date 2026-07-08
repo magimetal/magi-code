@@ -992,8 +992,10 @@ while True:
     }
 
     fn tool_runtime_with_lsp(root: &Path, mode: &str, wait_ms: u64) -> ToolRuntime {
-        let mut settings = crate::config::Settings::default();
-        settings.lsp = lsp_settings(mode, wait_ms);
+        let settings = crate::config::Settings {
+            lsp: lsp_settings(mode, wait_ms),
+            ..crate::config::Settings::default()
+        };
         ToolRuntime::new_with_full_settings_and_mcp(
             root,
             crate::config::McPaths::from_root(root.join("mc")),

@@ -412,7 +412,8 @@ fn o_no_follow() -> i32 {
     0x100
 }
 
-pub fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
     fs::create_dir_all(&paths.root)?;
     let auth_lock = auth_file_lock(&paths.auth_file)?;
     let _auth_guard = auth_lock
@@ -607,21 +608,21 @@ mod tests {
 
     #[test]
     fn claude_code_resolve_uses_provider_keyed_api_key_fallback_only() {
-        let _lock = crate::test_support::env::env_lock();
+        let env = crate::test_support::env::env_lock();
         let _saved = [
-            crate::test_support::env::SavedEnvVar::capture("MC_API_KEY"),
-            crate::test_support::env::SavedEnvVar::capture("OPENAI_API_KEY"),
-            crate::test_support::env::SavedEnvVar::capture("ANTHROPIC_API_KEY"),
-            crate::test_support::env::SavedEnvVar::capture("MC_CLAUDE_CODE_CREDENTIALS_PATH"),
+            env.save("MC_API_KEY"),
+            env.save("OPENAI_API_KEY"),
+            env.save("ANTHROPIC_API_KEY"),
+            env.save("MC_CLAUDE_CODE_CREDENTIALS_PATH"),
         ];
         let temp = tempfile::TempDir::new().unwrap();
-        crate::test_support::env::set_env_var(
+        env.set_var(
             "MC_CLAUDE_CODE_CREDENTIALS_PATH",
             temp.path().join("missing-claude-credentials.json"),
         );
-        crate::test_support::env::set_env_var("MC_API_KEY", "mc-key");
-        crate::test_support::env::set_env_var("OPENAI_API_KEY", "openai-key");
-        crate::test_support::env::set_env_var("ANTHROPIC_API_KEY", "anthropic-key");
+        env.set_var("MC_API_KEY", "mc-key");
+        env.set_var("OPENAI_API_KEY", "openai-key");
+        env.set_var("ANTHROPIC_API_KEY", "anthropic-key");
         let auth = Auth {
             providers: BTreeMap::from([(
                 crate::providers::CLAUDE_CODE_PROVIDER.to_string(),

@@ -208,11 +208,13 @@ while True:
         let temp = tempfile::TempDir::new().unwrap();
         let path = temp.path().join("lib.rs");
         fs::write(&path, "fn main() {}\n").unwrap();
-        let mut settings = Settings::default();
-        settings.lsp = LspSettings {
-            enabled: true,
-            diagnostics_wait_ms: 1_000,
-            ..LspSettings::default()
+        let mut settings = Settings {
+            lsp: LspSettings {
+                enabled: true,
+                diagnostics_wait_ms: 1_000,
+                ..LspSettings::default()
+            },
+            ..Settings::default()
         };
         settings.lsp.servers.insert(
             "rust-analyzer".to_string(),

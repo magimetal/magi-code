@@ -21,6 +21,9 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+
 pub(super) const HOOK_SCHEMA: &str = "magi-code.tool_hook";
 pub(super) const HOOK_SCHEMA_VERSION: u8 = 1;
 const HOOK_PAYLOAD_REF_HARD_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -436,12 +439,17 @@ impl HookRuntime {
     ) -> anyhow::Result<PathBuf> {
         let root = payload_ref_root(context)
             .unwrap_or_else(|| std::env::temp_dir().join("magi-code-hook-payloads"));
+        self.write_payload_ref_in_root(body_text, root)
+    }
+
+    fn write_payload_ref_in_root(&self, body_text: &str, root: PathBuf) -> anyhow::Result<PathBuf> {
         fs::create_dir_all(&root)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
         }
+        let canonical_root = hardened_payload_ref_dir(&root, "root")?;
         let dir = root.join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&dir)?;
         #[cfg(unix)]
@@ -449,8 +457,7 @@ impl HookRuntime {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
         }
-        let canonical_root = root.canonicalize()?;
-        let canonical_dir = dir.canonicalize()?;
+        let canonical_dir = hardened_payload_ref_dir(&dir, "payload directory")?;
         if !canonical_dir.starts_with(&canonical_root) {
             anyhow::bail!("hook payload ref directory escaped runtime root");
         }
@@ -462,6 +469,36 @@ impl HookRuntime {
         )?;
         Ok(path.canonicalize()?)
     }
+}
+
+#[cfg(test)]
+impl HookRuntime {
+    pub(super) fn write_payload_ref_for_test(
+        &self,
+        body_text: &str,
+        root: PathBuf,
+    ) -> anyhow::Result<PathBuf> {
+        self.write_payload_ref_in_root(body_text, root)
+    }
+}
+
+fn hardened_payload_ref_dir(path: &Path, label: &str) -> anyhow::Result<PathBuf> {
+    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+        anyhow::bail!("hook payload ref {label} is a symlink");
+    }
+    let canonical = path.canonicalize()?;
+    #[cfg(unix)]
+    {
+        if fs::symlink_metadata(&canonical)?.file_type().is_symlink() {
+            anyhow::bail!("hook payload ref {label} is a symlink");
+        }
+        let owner = fs::metadata(&canonical)?.uid();
+        let current = unsafe { libc::getuid() };
+        if owner != current {
+            anyhow::bail!("hook payload ref {label} owner mismatch");
+        }
+    }
+    Ok(canonical)
 }
 
 #[cfg(test)]

@@ -2,10 +2,11 @@ use super::*;
 use super::{
     activity::{SubagentActivitySink, subagent_task_activity_metadata},
     cwd::resolve_child_cwd,
+    dto::{MAX_SUBAGENT_TASK_CONTEXT_BYTES, MAX_SUBAGENT_TASK_INTENT_BYTES},
     scheduler::{
         PreparedSubagentTask, SCHEDULER_EVENT_CHANNEL_BOUND, SchedulerTaskReporter,
         SchedulerWaitConfig, SharedTaskQueue, SharedTaskResults, SubagentScheduler, WorkerEvent,
-        output_from_results,
+        output_from_results, send_terminal_worker_event,
     },
     worker::{
         SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, SUBAGENT_RESULT_ERROR_CHAR_LIMIT,
@@ -1501,6 +1502,45 @@ fn parent_cancellation_drains_worker_before_returning() {
 }
 
 #[test]
+fn parent_cancellation_returns_after_shutdown_grace_when_worker_stays_blocked() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let parent_cancel = Arc::new(AtomicBool::new(false));
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let provider = Arc::new(DrainOnCancellationProvider::new(entered_tx, release_rx));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.cancellation = AgentCancellation::new(Arc::clone(&parent_cancel));
+
+    let start = std::time::Instant::now();
+    let handle = thread::spawn(move || {
+        run_subagents(
+            SubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "stay blocked after cancellation".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+    });
+
+    entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    parent_cancel.store(true, Ordering::SeqCst);
+
+    let result = handle.join().unwrap();
+    let elapsed = start.elapsed();
+    release_tx.send(()).unwrap();
+    let error = result.unwrap_err();
+    assert!(crate::agent::cancellation::is_run_canceled(&error));
+    assert!(elapsed < Duration::from_secs(10), "elapsed={elapsed:?}");
+    assert!(provider.observed_child_cancellation.load(Ordering::SeqCst));
+}
+
+#[test]
 fn stalled_child_scheduler_returns_after_shutdown_grace_when_worker_stays_blocked() {
     let temp = tempfile::TempDir::new().unwrap();
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
@@ -1598,6 +1638,76 @@ fn scheduler_progress_events_are_bounded_and_droppable() {
         progress_events += 1;
     }
     assert_eq!(progress_events, SCHEDULER_EVENT_CHANNEL_BOUND);
+}
+
+#[test]
+fn scheduler_terminal_events_survive_backpressure() {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(SCHEDULER_EVENT_CHANNEL_BOUND);
+    let reporter = SchedulerTaskReporter {
+        index: 0,
+        sender: sender.clone(),
+    };
+
+    for _ in 0..SCHEDULER_EVENT_CHANNEL_BOUND {
+        reporter.progress();
+    }
+
+    let handle = thread::spawn(move || {
+        send_terminal_worker_event(
+            &sender,
+            WorkerEvent::TaskFinished {
+                index: 0,
+                result: Box::new(completed_result("g1", None)),
+            },
+        );
+    });
+
+    let mut saw_finished = false;
+    for _ in 0..=SCHEDULER_EVENT_CHANNEL_BOUND {
+        match receiver.recv_timeout(Duration::from_secs(5)).unwrap() {
+            WorkerEvent::TaskFinished { index, .. } => {
+                assert_eq!(index, 0);
+                saw_finished = true;
+                break;
+            }
+            WorkerEvent::TaskProgress { .. } => {}
+            _ => panic!("unexpected worker event"),
+        }
+    }
+    handle.join().unwrap();
+    assert!(saw_finished);
+
+    let (sender, receiver) = std::sync::mpsc::sync_channel(SCHEDULER_EVENT_CHANNEL_BOUND);
+    let reporter = SchedulerTaskReporter {
+        index: 0,
+        sender: sender.clone(),
+    };
+
+    for _ in 0..SCHEDULER_EVENT_CHANNEL_BOUND {
+        reporter.progress();
+    }
+
+    let handle = thread::spawn(move || {
+        send_terminal_worker_event(
+            &sender,
+            WorkerEvent::WorkerFailed("worker failed".to_string()),
+        );
+    });
+
+    let mut saw_failed = false;
+    for _ in 0..=SCHEDULER_EVENT_CHANNEL_BOUND {
+        match receiver.recv_timeout(Duration::from_secs(5)).unwrap() {
+            WorkerEvent::WorkerFailed(error) => {
+                assert_eq!(error, "worker failed");
+                saw_failed = true;
+                break;
+            }
+            WorkerEvent::TaskProgress { .. } => {}
+            _ => panic!("unexpected worker event"),
+        }
+    }
+    handle.join().unwrap();
+    assert!(saw_failed);
 }
 
 #[test]
@@ -1732,6 +1842,69 @@ fn validates_min_one_and_max_ten_tasks() {
     .unwrap_err()
     .to_string();
     assert!(err.contains("at most 10"));
+}
+
+#[test]
+fn validates_subagent_task_text_size_caps() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(CountingProvider::new("never"));
+
+    let intent_err = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "x".repeat(MAX_SUBAGENT_TASK_INTENT_BYTES + 1),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        config(provider.clone(), temp.path()),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        intent_err.contains(&format!(
+            "intent exceeds {MAX_SUBAGENT_TASK_INTENT_BYTES} bytes"
+        )),
+        "{intent_err}"
+    );
+
+    let context_err = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "within cap".to_string(),
+                agent: None,
+                identity: None,
+                context: Some("x".repeat(MAX_SUBAGENT_TASK_CONTEXT_BYTES + 1)),
+                cwd: None,
+            }],
+        },
+        config(provider, temp.path()),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        context_err.contains(&format!(
+            "context exceeds {MAX_SUBAGENT_TASK_CONTEXT_BYTES} bytes"
+        )),
+        "{context_err}"
+    );
+
+    SubagentsArgs {
+        concurrency: Some(1),
+        tasks: vec![SubagentTask {
+            intent: "x".repeat(MAX_SUBAGENT_TASK_INTENT_BYTES),
+            agent: None,
+            identity: None,
+            context: Some("x".repeat(MAX_SUBAGENT_TASK_CONTEXT_BYTES)),
+            cwd: None,
+        }],
+    }
+    .validated_concurrency()
+    .unwrap();
 }
 
 #[test]

@@ -1421,7 +1421,7 @@ mod tests {
             changes.turns[0]
                 .changes
                 .iter()
-                .all(|change| change.relative_path == PathBuf::from(REDACTED_PATH))
+                .all(|change| change.relative_path == Path::new(REDACTED_PATH))
         );
 
         let plan = RestorePlan {

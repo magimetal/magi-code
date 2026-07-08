@@ -21,8 +21,8 @@ pub(super) fn run_interactive(
     let stdin_is_tty = stdin.is_terminal();
     let stdout = io::stdout();
     let stdout_is_tty = stdout.is_terminal();
-    let use_line_editor = stdin_is_tty && stdout_is_tty && !config.no_color;
-    let mode = output_mode(stdout_is_tty, config.no_color);
+    let use_line_editor = stdin_is_tty && stdout_is_tty;
+    let mode = output_mode(stdout_is_tty, !config.no_color, stdout_is_tty);
     let model = config
         .model
         .clone()
