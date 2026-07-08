@@ -109,13 +109,15 @@ Update an installed Cargo binary to the latest stable release with:
 magi-code --update
 ```
 
-`magi-code --update` discovers the newest immutable stable SemVer release tag, then runs the Cargo install equivalent of:
+`magi-code --update` discovers newest stable SemVer release tag, resolves that tag through authenticated SSH `git ls-remote`, then installs pinned commit SHA equivalent of:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --rev <commit-sha> --locked --force magi-code
 ```
 
-If an older installed updater exits with Cargo's multiple binary package ambiguity, run that command once with the desired release tag, then use `magi-code --update` again for future releases.
+Tag stays user-facing for clarity; install target is immutable commit SHA. Updater subprocess clears inherited environment, then re-adds only Cargo/Git/SSH/toolchain essentials such as `PATH`, `HOME`, `CARGO_HOME`, `RUSTUP_HOME`, `SSH_AUTH_SOCK`, temp, shell/user, and locale values.
+
+If an older installed updater exits with Cargo's multiple binary package ambiguity, run tagged install once with desired release tag, then use `magi-code --update` again for future releases.
 
 SSH authentication is delegated to your existing Git/GitHub SSH setup. Provider credentials such as Codex OAuth tokens, `OPENAI_API_KEY`, `MC_API_KEY`, custom-provider keys, and `--api-key` are not install credentials and are not reused for updates.
 

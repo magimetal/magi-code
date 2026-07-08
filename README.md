@@ -105,7 +105,7 @@ Map repository layout first. #tree
 
 `#git-status` and `#tree` work in `--print`, classic shell, and Mission Control. Commands run from active cwd through guarded bash; failures become bounded context blocks instead of aborting prompt.
 
-Update installed binary:
+Update installed binary. Updater resolves newest stable tag to authenticated git commit SHA, then installs with `--rev` under scrubbed Cargo/Git environment:
 
 ```sh
 magi-code --update
