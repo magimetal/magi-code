@@ -19,6 +19,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Removed the legacy `edit` tool from the default active tool set; `hash_edit` remains the supported patching path.
+
 - Changed Time-Traveling Stream Rules to default disabled (`ttsr.enabled: false`), requiring explicit opt-in before assistant deltas or tool-call arguments are inspected for streaming reminder retries.
 
 - Removed `web_fetch` from the default active tool set; it remains dispatchable for compatibility while URL reads flow through `read`.

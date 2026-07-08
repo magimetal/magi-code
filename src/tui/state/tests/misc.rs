@@ -83,18 +83,18 @@ fn write_tool_result_detail_includes_destination_path_and_written_data() {
 }
 
 #[test]
-fn edit_tool_result_detail_includes_display_diff() {
+fn hash_edit_tool_result_detail_includes_display_diff() {
     let mut state = MissionControlState::default();
     let call = test_tool_call(
-        "call_edit_diff",
-        "edit",
-        serde_json::json!({"path":"a.txt","edits":[{"oldText":"old","newText":"new"}]}),
+        "call_hash_edit_diff",
+        "hash_edit",
+        serde_json::json!({"input":"[a.txt#ABCD]\nSWAP 1.=1:\n+new"}),
     );
     let mut result = test_tool_result(
-        "edit",
+        "hash_edit",
         true,
-        "applied 1 edits",
-        serde_json::json!({"path":"a.txt","edits":1}),
+        "applied 1 hash_edit section(s)",
+        serde_json::json!({"path":"a.txt","input_bytes":32}),
     );
     result.display.edit_diff = Some(
         "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new"
@@ -103,7 +103,6 @@ fn edit_tool_result_detail_includes_display_diff() {
     apply_tool_result(&mut state, call, result);
 
     let detail = state.selected_activity_text();
-    assert!(detail.contains("Edit Count: 1"), "{detail}");
     assert!(
         detail.contains("Diff preview\ndiff --git a/a.txt b/a.txt"),
         "{detail}"

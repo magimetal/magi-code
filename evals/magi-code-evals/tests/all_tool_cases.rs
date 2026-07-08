@@ -7,12 +7,11 @@ use std::sync::Mutex;
 
 static RUN_CASES_LOCK: Mutex<()> = Mutex::new(());
 
-const ALL_TOOL_DIRS: [&str; 15] = [
+const ALL_TOOL_DIRS: [&str; 14] = [
     "ast_grep",
     "bash",
     "browser",
     "code_search",
-    "edit",
     "find",
     "grep",
     "read",
@@ -25,11 +24,10 @@ const ALL_TOOL_DIRS: [&str; 15] = [
     "write",
 ];
 
-const NEW_TOOL_DIRS: [&str; 12] = [
+const NEW_TOOL_DIRS: [&str; 11] = [
     "ast_grep",
     "browser",
     "code_search",
-    "edit",
     "find",
     "grep",
     "repo_map",
@@ -52,7 +50,6 @@ fn remaining_tool_case_dirs_parse() {
         ("ast_grep", 6),
         ("browser", 4),
         ("code_search", 4),
-        ("edit", 4),
         ("find", 4),
         ("grep", 6),
         ("repo_map", 4),
@@ -96,7 +93,7 @@ fn synthetic_artifacts_pass_all_remaining_tool_cases() {
         total += summary.total;
     }
 
-    assert_eq!(total, 48);
+    assert_eq!(total, 44);
 }
 
 #[test]
@@ -132,7 +129,7 @@ fn wrong_tool_artifacts_fail_remaining_tool_scoring() {
 }
 
 #[test]
-fn all_fifteen_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
+fn all_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
     let _guard = RUN_CASES_LOCK.lock().expect("run cases lock");
     let temp = tempfile::tempdir().expect("tempdir");
     let agent = SyntheticAllToolAgent;
@@ -157,7 +154,7 @@ fn all_fifteen_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
         total += summary.total;
     }
 
-    assert_eq!(total, 62);
+    assert_eq!(total, 58);
 }
 
 struct SyntheticAllToolAgent;
@@ -167,10 +164,6 @@ impl Agent for SyntheticAllToolAgent {
         let calls = synthetic_calls_for_instruction(instruction);
         let mut tool_calls = Vec::new();
         for (tool, args) in calls {
-            if tool == "edit" {
-                let path = args.get("path").and_then(|p| p.as_str()).unwrap_or(".");
-                tool_calls.push(ToolCall::new("read", json!({"paths": [path]})));
-            }
             tool_calls.push(ToolCall::new(tool, args));
         }
         Ok(RunArtifacts::new().with_tool_calls(tool_calls))
@@ -255,26 +248,6 @@ fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Valu
         )]
     } else if instruction.contains("real browser automation") {
         vec![("browser", json!({"command": "open https://example.com"}))]
-    } else if instruction.contains("old heading") {
-        vec![(
-            "edit",
-            json!({"path": "README.md", "edits": [{"oldText": "old heading", "newText": "new heading"}]}),
-        )]
-    } else if instruction.contains("old_name") {
-        vec![(
-            "edit",
-            json!({"path": "src/lib.rs", "edits": [{"oldText": "fn old_name()", "newText": "fn new_name()"}]}),
-        )]
-    } else if instruction.contains("allow_multiple_matches") {
-        vec![(
-            "edit",
-            json!({"path": "docs/notes.md", "edits": [{"oldText": "TODO", "newText": "DONE"}], "allow_multiple_matches": true}),
-        )]
-    } else if instruction.contains("edition 2021") {
-        vec![(
-            "edit",
-            json!({"path": "Cargo.toml", "edits": [{"oldText": "version = \"0.1.0\"", "newText": "version = \"0.2.0\""}, {"oldText": "edition = \"2021\"", "newText": "edition = \"2024\""}]}),
-        )]
     } else if instruction.contains("notes/summary.md") {
         vec![(
             "write",

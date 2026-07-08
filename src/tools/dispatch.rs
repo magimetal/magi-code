@@ -17,7 +17,6 @@ const MCP_TOOL_PREFIX: &str = "mcp__";
 pub(crate) enum TouchedPathKind {
     Read,
     ViewImage,
-    Edit,
     HashEdit,
     Write,
     Grep,
@@ -130,7 +129,6 @@ impl ToolRuntime {
                 serde_json::from_value::<BrowserArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::Edit => self.edit(serde_json::from_value(arguments)?),
             ToolCapability::HashEdit => {
                 Ok(self.hash_edit(serde_json::from_value::<HashEditArgs>(arguments)?.validate()?))
             }
@@ -197,18 +195,11 @@ impl ToolRuntime {
                 })
                 .into_iter()
                 .collect(),
-            ToolCapability::Edit | ToolCapability::HashEdit if result.success => result
+            ToolCapability::HashEdit if result.success => result
                 .metadata
                 .get("path")
                 .and_then(Value::as_str)
-                .and_then(|path| {
-                    let kind = if tool == ToolCapability::HashEdit {
-                        TouchedPathKind::HashEdit
-                    } else {
-                        TouchedPathKind::Edit
-                    };
-                    self.touched_existing_path(path, kind, true)
-                })
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::HashEdit, true))
                 .into_iter()
                 .collect(),
             ToolCapability::Write if result.success => result
@@ -434,6 +425,17 @@ mod tests {
     }
 
     #[test]
+    fn edit_dispatch_is_unknown() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let result = runtime.dispatch("edit", json!({"path":"a.txt","edits":[]}));
+
+        assert!(!result.success);
+        assert_eq!(result.content, "unknown tool 'edit'");
+    }
+
+    #[test]
     fn successful_hash_edit_result_tracks_hash_edit_touched_path_kind() {
         let temp = tempfile::TempDir::new().unwrap();
         let file = temp.path().join("a.txt");
@@ -589,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn touched_path_outcome_marks_self_authored_agents_md_for_write_and_edit() {
+    fn touched_path_outcome_marks_self_authored_agents_md_for_write() {
         let temp = tempfile::TempDir::new().unwrap();
         let agents = temp.path().join("AGENTS.md");
         let runtime = ToolRuntime::new(temp.path()).unwrap();
@@ -607,20 +609,6 @@ mod tests {
         );
         assert_eq!(write.touched_paths[0].kind, TouchedPathKind::Write);
         assert!(write.touched_paths[0].self_authored_agents_md);
-
-        let edit = runtime.dispatch_with_context_outcome(
-            "edit",
-            json!({"path":"AGENTS.md", "edits":[{"oldText":"old", "newText":"new"}]}),
-            ToolDispatchContext::new(None, None),
-        );
-        assert!(edit.result.success, "{}", edit.result.content);
-        assert_eq!(edit.touched_paths.len(), 1);
-        assert_eq!(
-            edit.touched_paths[0].canonical,
-            agents.canonicalize().unwrap()
-        );
-        assert_eq!(edit.touched_paths[0].kind, TouchedPathKind::Edit);
-        assert!(edit.touched_paths[0].self_authored_agents_md);
     }
 
     #[test]

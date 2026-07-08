@@ -4,7 +4,6 @@ const READ: &str = include_str!("../../prompts/tools/read.md");
 const VIEW_IMAGE: &str = include_str!("../../prompts/tools/view_image.md");
 const BASH: &str = include_str!("../../prompts/tools/bash.md");
 const BROWSER: &str = include_str!("../../prompts/tools/browser.md");
-const EDIT: &str = include_str!("../../prompts/tools/edit.md");
 const HASH_EDIT: &str = include_str!("../../prompts/tools/hash_edit.md");
 const WRITE: &str = include_str!("../../prompts/tools/write.md");
 const GREP: &str = include_str!("../../prompts/tools/grep.md");
@@ -23,7 +22,6 @@ pub(super) fn get(tool: ToolCapability) -> &'static str {
         ToolCapability::ViewImage => VIEW_IMAGE.trim(),
         ToolCapability::Bash => BASH.trim(),
         ToolCapability::Browser => BROWSER.trim(),
-        ToolCapability::Edit => EDIT.trim(),
         ToolCapability::HashEdit => HASH_EDIT.trim(),
         ToolCapability::Write => WRITE.trim(),
         ToolCapability::Grep => GREP.trim(),

@@ -936,27 +936,27 @@ fn write_activity_node_starts_writing_and_finishes_success_with_same_id() {
 }
 
 #[test]
-fn edit_activity_node_starts_running_and_finishes_failed_with_same_id() {
+fn hash_edit_activity_node_starts_running_and_finishes_failed_with_same_id() {
     let mut state = MissionControlState::default();
-    let id = ActivityId::new("call_edit");
+    let id = ActivityId::new("call_hash_edit");
     state.apply_activity_event(ActivityEvent::Started {
         id: id.clone(),
         parent_id: None,
         kind: ActivityKind::Tool,
         status: ActivityStatus::Running,
         metadata: ActivityMetadata {
-            label: "edit file.txt".to_string(),
+            label: "hash_edit".to_string(),
             detail: None,
-            fields: vec![("edit_count".to_string(), "1".to_string())],
+            fields: vec![("bytes".to_string(), "42".to_string())],
         },
     });
     state.apply_activity_event(ActivityEvent::Finished {
         id: id.clone(),
         status: ActivityStatus::Failed,
         metadata: Some(ActivityMetadata {
-            label: "edit file.txt".to_string(),
+            label: "hash_edit".to_string(),
             detail: None,
-            fields: vec![("edit_count".to_string(), "1".to_string())],
+            fields: vec![("bytes".to_string(), "42".to_string())],
         }),
     });
 
@@ -964,8 +964,7 @@ fn edit_activity_node_starts_running_and_finishes_failed_with_same_id() {
     assert_eq!(state.nodes.len(), 1);
     assert_eq!(state.nodes[&id].status, ActivityStatus::Failed);
     let debug = format!("{:?}", state.nodes[&id].metadata);
-    assert!(!debug.contains("oldText"));
-    assert!(!debug.contains("newText"));
+    assert!(!debug.contains("SWAP"));
 }
 
 #[test]

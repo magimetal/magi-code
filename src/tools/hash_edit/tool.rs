@@ -157,8 +157,10 @@ impl ToolRuntime {
                 candidate.display()
             );
         }
-        let path =
-            self.resolve_existing_path(path, ExistingPathPolicy::edit(self.edit_absolute_paths))?;
+        let path = self.resolve_existing_path(
+            path,
+            ExistingPathPolicy::hash_edit(self.hashline_absolute_paths),
+        )?;
         let metadata = fs::metadata(&path)?;
         if metadata.is_dir() {
             anyhow::bail!(
@@ -193,11 +195,11 @@ impl ToolRuntime {
             anyhow::bail!("MV destination '{}' already exists", candidate.display());
         }
         let normalized = lexical_normalize(&candidate);
-        if (!is_absolute || !self.edit_absolute_paths)
+        if (!is_absolute || !self.hashline_absolute_paths)
             && !normalized.starts_with(&self.cwd_canonical)
         {
             anyhow::bail!(
-                "path '{}' escapes cwd '{}' (tools.edit.absolute_paths is false)",
+                "path '{}' escapes cwd '{}' (tools.hash_edit.absolute_paths is false)",
                 normalized.display(),
                 self.cwd_canonical.display()
             );
@@ -212,8 +214,8 @@ impl ToolRuntime {
             );
         }
         let parent_canonical = parent.canonicalize()?;
-        if !is_absolute || !self.edit_absolute_paths {
-            self.ensure_inside_with_setting(&parent_canonical, "tools.edit.absolute_paths")?;
+        if !is_absolute || !self.hashline_absolute_paths {
+            self.ensure_inside_with_setting(&parent_canonical, "tools.hash_edit.absolute_paths")?;
         }
         Ok(parent_canonical.join(
             normalized
@@ -279,9 +281,9 @@ impl ToolRuntime {
                 );
             }
             if let Some(parent) = item.dest.as_ref().and_then(|path| path.parent()) {
-                self.ensure_inside_with_setting(parent, "tools.edit.absolute_paths")
+                self.ensure_inside_with_setting(parent, "tools.hash_edit.absolute_paths")
                     .or_else(|error| {
-                        if self.edit_absolute_paths {
+                        if self.hashline_absolute_paths {
                             Ok(())
                         } else {
                             Err(error)

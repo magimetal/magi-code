@@ -14,7 +14,7 @@ OP ...
 - Use latest tag only. After any edit, use fresh tag from response or re-`read` before next edit.
 - If stale-tag/mismatch/surprise: stop, `read` file again, retry with new tag.
 - Use `read` default hashline output (`LINE:TEXT`) for anchors. Use `path:raw` only when you need plain text; raw reads do not provide hash_edit anchors.
-- New files use `write`; legacy exact-match edits can still use `edit`.
+- New files use `write`; existing-file edits use `hash_edit`.
 
 Ops:
 ```text

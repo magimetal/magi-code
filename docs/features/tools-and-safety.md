@@ -15,8 +15,7 @@ Built-in tool contracts:
 | `read` | Read 1 to 8 scoped UTF-8 local files or internal resources with `paths`, each up to 1 MiB, with optional 1-based line offset and maximum line limit of 2,000. Local file output defaults to hashline mode (`[path#TAG]` plus `LINE:TEXT`) for `hash_edit`; selector suffixes support line windows and `:raw`. `skill://<name>`, `skill://<name>/<relative-reference>`, `session://`, `issue://`, `pr://`, and direct `http`/`https` URLs route through bounded internal readers. Output is aggregate-capped at 1 MiB including file headers and errors. |
 | `bash` / `shell` | Run a non-interactive command in the active working directory with configurable cwd preflight, timeout, and bounded captured output. Unix-like hosts use `/bin/bash -lc`; native Windows hosts use PowerShell. |
 | `browser` | Control a browser through external `dev-browser` CLI with strict commands, serialized session state, and bounded stdout/stderr. Supports headless/headed managed Chromium and connect mode. |
-| `edit` | Apply up to 64 exact text replacements to a UTF-8 file up to 1 MiB. Multiple matches for the same `oldText` fail by default; `allow_multiple_matches: true` explicitly replaces every non-overlapping occurrence. |
-| `hash_edit` | Apply hashline patches to existing UTF-8 files using latest current-session `read` tags, line anchors, stale-tag recovery, optional block ops, whole-file `MV`, and regular-file-only `REM`. Coexists with legacy `edit`; use `edit` for exact replacements and `hash_edit` for tag-anchored multi-hunk edits. |
+| `hash_edit` | Apply hashline patches to existing UTF-8 files using latest current-session `read` tags, line anchors, stale-tag recovery, optional block ops, whole-file `MV`, and regular-file-only `REM`. Use for existing-file edits. |
 | `write` | Create/overwrite a file and create parent directories as needed, with content limited to 1 MiB. |
 | `ffgrep` | Search file contents with fully in-process Rust engine using `grep-regex`, `grep-searcher`, and `ignore`; no external `rg` process. Chooses parallel, sequential, or windowed search strategy by limit/workset, rejects FIFOs/sockets/devices, bounds output, sanitizes common regex mistakes, and falls back to literal matching when needed. |
 | `fffind` | Search cwd-relative file and directory paths through the shared gitignore-aware workspace walker, backed by listings-only `fs_cache`, fuzzy matching, pagination, and bounded output. |
@@ -28,7 +27,7 @@ Built-in tool contracts:
 | `web_search` | Search current public web information through EXA REST `/search`. Accepts `query` or up to 5 `queries`, `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare-domain include/exclude filters (`-domain.com` excludes). Requires `EXA_API_KEY`. |
 | `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and `maxTokens` 1,000–10,000 (default 5,000); query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes and use concise `STATUS`, metadata, and optional `OUTPUT` lines without `--- TOOL START/END` wrappers. Mutating `write` calls appear as soon as they start with `STATUS: writing`, safe path/size metadata, and then resolve with the final success/failure block. Mutating `edit` and `hash_edit` calls appear as soon as they start with `STATUS: running`, safe path/edit-count or input-byte metadata, and then resolve with the final success/failure block. `browser` calls appear while running and show safe command/mode/action/exit/truncation metadata without generated JavaScript or binary screenshot data. `read` calls show requested path values instead of path counts. `repo_map` calls show path/query/files/symbol/truncation metadata without duplicating symbol lists in summary metadata. `web_fetch` calls show URL/status/content-type/byte/title/truncation metadata without full fetched content in summaries. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `parallel_subagents` calls show safe aggregate summary output and never raw child output. Pending `write`/`edit`/`hash_edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `edit`/`hash_edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes and use concise `STATUS`, metadata, and optional `OUTPUT` lines without `--- TOOL START/END` wrappers. Mutating `write` calls appear as soon as they start with `STATUS: writing`, safe path/size metadata, and then resolve with the final success/failure block. Mutating `hash_edit` calls appear as soon as they start with `STATUS: running`, safe input-byte metadata, and then resolve with the final success/failure block. `browser` calls appear while running and show safe command/mode/action/exit/truncation metadata without generated JavaScript or binary screenshot data. `read` calls show requested path values instead of path counts. `repo_map` calls show path/query/files/symbol/truncation metadata without duplicating symbol lists in summary metadata. `web_fetch` calls show URL/status/content-type/byte/title/truncation metadata without full fetched content in summaries. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `parallel_subagents` calls show safe aggregate summary output and never raw child output. Pending `write`/`hash_edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `hash_edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
 
 ```text
 STATUS: success
@@ -160,25 +159,6 @@ Rules:
 - Result ordering depends on selected in-process strategy and should not be treated as stable API.
 - Metadata includes `engine`; success reports the Rust in-process engine.
 
-`edit` replaces exact UTF-8 text and stays ambiguity-safe by default:
-
-```json
-{ "path": "README.md", "edits": [{ "oldText": "old", "newText": "new" }] }
-```
-
-Rules:
-
-- Omitted or `false` `allow_multiple_matches` rejects an `oldText` that appears more than once and writes nothing.
-- `allow_multiple_matches: true` replaces every non-overlapping literal occurrence found in the original file content.
-- Replacements are not regexes, globs, case-insensitive matches, or recursive replacements against generated text.
-
-```json
-{
-  "path": "README.md",
-  "allow_multiple_matches": true,
-  "edits": [{ "oldText": "old", "newText": "new" }]
-}
-```
 
 `hash_edit` applies hashline patches anchored to read tags:
 
@@ -192,7 +172,7 @@ Rules:
 - Supported ops: `SWAP`, `SWAP.BLK`, `DEL`, `DEL.BLK`, `INS.PRE`, `INS.POST`, `INS.BLK.POST`, `INS.HEAD`, `INS.TAIL`, `MV`, and `REM`.
 - Body-taking ops end with `:` and accept only `+TEXT` rows. Literal leading plus/minus content still needs the body prefix: `++value`, `+- item`.
 - Stale tag or surprising result: re-read file, then reissue patch with fresh tag/line anchors.
-- `hash_edit` does not create new files; use `write` for creation. Legacy `edit` remains available for exact-match replacements.
+- `hash_edit` does not create new files; use `write` for creation.
 
 `view_image` uses explicit vision settings; configure a provider/model before use:
 
@@ -221,10 +201,10 @@ Rules:
 Safety boundaries:
 
 - Tool calls and effects are represented in the session transcript.
-- Relative paths are resolved from the active working directory and cannot escape it. `read`, `edit`, `write`, `ffgrep`, `fffind`, `bash`, and `parallel_subagents` allow absolute paths by default; each can opt out with `tools.<tool>.absolute_paths: false` to require cwd-bounded absolute-path behavior.
+- Relative paths are resolved from the active working directory and cannot escape it. `read`, `hash_edit`, `write`, `ffgrep`, `fffind`, `bash`, and `parallel_subagents` allow absolute paths by default; each can opt out with `tools.<tool>.absolute_paths: false` to require cwd-bounded absolute-path behavior.
 - `bash` / `shell` allows shell expansion by default. Set `tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
 - `read`, `ffgrep`, and `fffind` are read-only.
-- `edit`, `hash_edit`, and `write` reject final symlink mutation targets and enforce size/count limits. `edit` also rejects overlapping replacement ranges before writing. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored or unseen-line hunks, and guards `REM` to regular files only.
+- `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored or unseen-line hunks, and guards `REM` to regular files only.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
 - `skill` resolves names only against the already-discovered skill list; absolute paths, traversal, directories, symlink escapes, non-UTF-8 files, and files over 1 MiB are rejected.

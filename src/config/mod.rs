@@ -28,7 +28,7 @@ pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
 pub use settings::{
     AnthropicCacheTtl, BashToolSettings, CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS,
-    EditToolSettings, FindToolSettings, GrepToolSettings, HerdrSettings, InstructionsSettings,
+    FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings, InstructionsSettings,
     IntegrationsSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,
     McpStdioServerConfig, OpenAiCodexSettings, ProviderStreamSettings, ReadToolSettings,
     RepoMapToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SettingsListKind,

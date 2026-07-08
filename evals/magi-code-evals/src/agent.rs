@@ -418,7 +418,7 @@ mod tests {
             .with_tool_calls(vec![ToolCall::new("read", json!({"paths": ["README.md"]}))]);
         let mixed = RunArtifacts::new().with_tool_calls(vec![
             ToolCall::new("read", json!({"paths": ["README.md"]})),
-            ToolCall::new("edit", json!({"path": "README.md"})),
+            ToolCall::new("write", json!({"path": "README.md", "content": "updated"})),
         ]);
 
         assert!(needs_continuation(&read_only));
@@ -437,17 +437,17 @@ mod tests {
             .with_final_text("read first")
             .with_tokens(5);
         let second = RunArtifacts::new()
-            .with_tool_calls(vec![ToolCall::new("edit", json!({"path": "README.md"}))])
+            .with_tool_calls(vec![ToolCall::new("write", json!({"path": "README.md", "content": "updated"}))])
             .with_transcript(vec![json!({"turn": 2})])
-            .with_final_text("edited")
+            .with_final_text("wrote")
             .with_tokens(7);
 
         let merged = merge_artifacts(first, second);
 
         assert_eq!(merged.tool_calls.len(), 2);
         assert_eq!(merged.tool_calls[0].name, "read");
-        assert_eq!(merged.tool_calls[1].name, "edit");
-        assert_eq!(merged.final_text.as_deref(), Some("edited"));
+        assert_eq!(merged.tool_calls[1].name, "write");
+        assert_eq!(merged.final_text.as_deref(), Some("wrote"));
         assert_eq!(merged.tokens, Some(12));
         assert_eq!(merged.transcript.len(), 2);
     }

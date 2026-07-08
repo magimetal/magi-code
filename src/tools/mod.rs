@@ -1,6 +1,6 @@
 #[cfg(test)]
 pub(crate) use crate::config::{
-    BashToolSettings, EditToolSettings, FindToolSettings, GrepToolSettings, ReadToolSettings,
+    BashToolSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings, ReadToolSettings,
     SubagentsToolSettings, WriteToolSettings,
 };
 pub(crate) use crate::config::{ToolOutputCompressionSettings, ToolSettings};

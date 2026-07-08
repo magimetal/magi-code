@@ -457,23 +457,20 @@ mod tests {
     }
 
     #[test]
-    fn edit_summary_uses_path_and_edit_count_without_payloads() {
+    fn hash_edit_summary_uses_input_bytes_without_payloads() {
         let summary = tool_display_summary(
             &call(
-                "edit",
-                json!({"path":"src/lib.rs","edits":[{"oldText":"secret","newText":"other"}]}),
+                "hash_edit",
+                json!({"input":"[src/lib.rs#ABCD]\nSWAP 1.=1:\n+other"}),
             ),
-            &result("edit", true, "applied", json!({})),
+            &result("hash_edit", true, "applied", json!({})),
         );
 
         assert_eq!(summary.status, ToolStatus::Success);
         assert_eq!(summary.unicode_mark, "✓");
         assert_eq!(summary.ascii_mark, "OK");
-        assert_eq!(summary.label, "edit src/lib.rs");
-        assert_eq!(
-            summary.metadata,
-            vec![("edit_count".to_string(), "1".to_string())]
-        );
+        assert_eq!(summary.label, "hash_edit");
+        assert!(summary.metadata.is_empty());
     }
 
     #[test]
@@ -929,22 +926,21 @@ mod tests {
     }
 
     #[test]
-    fn pending_edit_summary_uses_path_and_edit_count_without_payloads() {
+    fn pending_hash_edit_summary_uses_input_bytes_without_payloads() {
         let summary = pending_tool_display_summary(&call(
-            "edit",
-            json!({"path":"src/lib.rs","edits":[{"oldText":"secret","newText":"other"}]}),
+            "hash_edit",
+            json!({"input":"[src/lib.rs#ABCD]\nSWAP 1.=1:\n+other"}),
         ))
         .unwrap();
 
         assert_eq!(summary.status, ToolStatus::Running);
-        assert_eq!(summary.label, "edit src/lib.rs");
+        assert_eq!(summary.label, "hash_edit");
         assert_eq!(
             summary.metadata,
-            vec![("edit_count".to_string(), "1".to_string())]
+            vec![("bytes".to_string(), "35".to_string())]
         );
         let debug = format!("{summary:?}");
-        assert!(!debug.contains("oldText"));
-        assert!(!debug.contains("newText"));
+        assert!(!debug.contains("SWAP"));
         assert!(!debug.contains("secret"));
     }
 
@@ -990,12 +986,12 @@ mod tests {
     }
 
     #[test]
-    fn plain_renderer_outputs_pending_edit_before_final_failure() {
+    fn plain_renderer_outputs_pending_hash_edit_before_final_failure() {
         let call = call(
-            "edit",
-            json!({"path":"file.txt","edits":[{"oldText":"secret","newText":"other"}]}),
+            "hash_edit",
+            json!({"input":"[file.txt#ABCD]\nSWAP 1.=1:\n+other"}),
         );
-        let result = result("edit", false, "missing text", json!({}));
+        let result = result("hash_edit", false, "missing text", json!({}));
         let summary = tool_display_summary(&call, &result);
         let mut output = Vec::new();
         let mut renderer = PlainOutputRenderer::new(&mut output);
@@ -1016,9 +1012,8 @@ mod tests {
 
         let text = String::from_utf8(output).unwrap();
         assert!(text.find("STATUS: running").unwrap() < text.find("STATUS: failure").unwrap());
-        assert!(text.contains("EDIT_COUNT: 1"));
-        assert!(!text.contains("oldText"));
-        assert!(!text.contains("newText"));
+        assert!(text.contains("BYTES: 33"));
+        assert!(!text.contains("SWAP"));
         assert!(!text.contains("secret"));
     }
 
@@ -1072,14 +1067,14 @@ mod tests {
     }
 
     #[test]
-    fn plain_renderer_keeps_sequential_write_edit_lifecycle_order_readable() {
+    fn plain_renderer_keeps_sequential_write_hash_edit_lifecycle_order_readable() {
         let write_call = call("write", json!({"path":"a.txt","content":"alpha"}));
         let write_result = result("write", true, "wrote 5 bytes", json!({"bytes":5}));
         let edit_call = call(
-            "edit",
-            json!({"path":"a.txt","edits":[{"oldText":"alpha","newText":"beta"}]}),
+            "hash_edit",
+            json!({"input":"[a.txt#ABCD]\nSWAP 1.=1:\n+beta"}),
         );
-        let edit_result = result("edit", true, "applied 1 edit", json!({}));
+        let edit_result = result("hash_edit", true, "applied 1 edit", json!({}));
         let mut output = Vec::new();
         let mut renderer = PlainOutputRenderer::new(&mut output);
 
@@ -1125,7 +1120,7 @@ mod tests {
         let before = text.find("before").unwrap();
         let write_running = text.find("LABEL: write a.txt").unwrap();
         let write_success = text.find("STATUS: success").unwrap();
-        let edit_running = text.find("LABEL: edit a.txt").unwrap();
+        let edit_running = text.find("LABEL: hash_edit").unwrap();
         let edit_success = text.rfind("STATUS: success").unwrap();
         let after = text.find("after").unwrap();
         assert!(before < write_running);

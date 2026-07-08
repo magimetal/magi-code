@@ -701,28 +701,27 @@ fn write_tool_transcript_pending_row_resolves_to_success_without_duplicate() {
 }
 
 #[test]
-fn edit_tool_transcript_pending_row_resolves_to_failure_without_duplicate() {
+fn hash_edit_tool_transcript_pending_row_resolves_to_failure_without_duplicate() {
     let mut state = MissionControlState::default();
     let call = test_tool_call(
-        "call_edit",
-        "edit",
-        serde_json::json!({"path":"file.txt","edits":[{"oldText":"secret","newText":"other"}]}),
+        "call_hash_edit",
+        "hash_edit",
+        serde_json::json!({"input":"[file.txt#ABCD]\nSWAP 1.=1:\n+other"}),
     );
 
-    apply_tool_started(&mut state, call.clone(), "edit file.txt");
+    apply_tool_started(&mut state, call.clone(), "hash_edit");
     assert_eq!(state.transcript.len(), 1);
-    assert!(state.transcript[0].contains("tool: ⟳ edit file.txt • running • 1 edit"));
-    assert!(!state.transcript[0].contains("oldText"));
-    assert!(!state.transcript[0].contains("newText"));
+    assert!(state.transcript[0].contains("tool: ⟳ hash_edit • running • 33 bytes"));
+    assert!(!state.transcript[0].contains("SWAP"));
     assert!(!state.transcript[0].contains("secret"));
 
     apply_tool_result(
         &mut state,
         call,
-        test_tool_result("edit", false, "missing text", serde_json::json!({})),
+        test_tool_result("hash_edit", false, "missing text", serde_json::json!({})),
     );
     assert_eq!(state.transcript.len(), 1);
-    assert!(state.transcript[0].contains("tool: ✗ edit file.txt • 1 edit"));
+    assert!(state.transcript[0].contains("tool: ✗ hash_edit"));
     assert!(state.active_tool_transcripts.is_empty());
 }
 
