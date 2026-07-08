@@ -11,7 +11,7 @@ mod tests;
 mod tool_continuation;
 mod tool_lifecycle;
 mod tool_output_compression;
-mod ttsr;
+pub(crate) mod ttsr;
 mod turn_state;
 mod util;
 

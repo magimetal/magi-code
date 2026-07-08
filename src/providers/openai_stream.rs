@@ -1,5 +1,8 @@
 use crate::{
-    agent::cancellation::{AgentCancellation, is_run_canceled},
+    agent::{
+        cancellation::{AgentCancellation, is_run_canceled},
+        ttsr::TtsrInterrupted,
+    },
     providers::{
         HttpRequest, HttpTransport, ProviderEvent,
         error::{ProviderError, provider_stream_trace_from_error, retryable_provider_error},
@@ -285,6 +288,9 @@ fn incomplete_stream_error(
         || is_run_canceled(&error)
         || contains_actionable_provider_error(&error)
     {
+        return error;
+    }
+    if error.chain().any(|cause| cause.is::<TtsrInterrupted>()) {
         return error;
     }
     let stream_trace = provider_stream_trace_from_error(&error);
@@ -888,6 +894,25 @@ mod tests {
                 .downcast_ref::<ProviderError>()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn ttsr_interrupted_preserves_typed_error_through_stream_pipeline() {
+        let error = stream_with_transport_parser(
+            &SingleChunkTransport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            ProgressParser,
+            &mut |event| match event {
+                ProviderEvent::TextDelta(_) => Err(TtsrInterrupted::test_instance().into()),
+                _ => Ok(()),
+            },
+        )
+        .unwrap_err();
+
+        assert!(error.chain().any(|cause| cause.is::<TtsrInterrupted>()));
+        assert!(error.downcast_ref::<ProviderError>().is_none());
     }
 
     #[test]

@@ -37,6 +37,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed TTSR builtin destructive-command regex over-matching `trash /<scoped-path>`: the pattern now targets only root (`trash /`), home (`trash ~/`, `trash ~`), and glob (`trash /*`) targets, allowing legitimate scoped cleanup like `trash /Users/.../file.txt` or `trash ~/.cache/file` through without killing the provider stream.
+- Fixed TTSR retry path being dead code across all HTTP providers: `incomplete_stream_error` was flattening the typed `TtsrInterrupted` error into a string via `format!()`, destroying the anyhow error chain that `ttsr_match_from_error()` relies on. TTSR interruptions now pass through unchanged, preserving the typed error so the retry arms (up to 3 retries with reminder injection) become reachable for Anthropic, Claude Code, OpenAI Codex, and OpenAI-compatible transports.
+
 - Fixed Claude Code `/login` showing an `unsupported login provider` error in the TUI, interactive shell, and non-interactive shell: selecting `claude-code` now shows accurate setup guidance (`claude auth login`, credential sources, provider-keyed API key fallback) without spawning an OpenAI Codex login worker. Claude Code login picker status now reflects actual `claude-code` auth readiness instead of OpenAI-style OAuth account fields.
 
 ## [0.50.1] - 2026-07-06

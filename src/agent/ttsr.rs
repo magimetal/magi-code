@@ -38,8 +38,23 @@ pub(super) struct TtsrMatch {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct TtsrInterrupted {
+pub(crate) struct TtsrInterrupted {
     pub(super) ttsr_match: TtsrMatch,
+}
+
+impl TtsrInterrupted {
+    #[cfg(test)]
+    pub(crate) fn test_instance() -> Self {
+        Self {
+            ttsr_match: TtsrMatch {
+                rule_index: 0,
+                source: TtsrRuleSource::Builtin,
+                pattern: "test".to_string(),
+                reminder: "test reminder".to_string(),
+                matched_text_redacted: "test".to_string(),
+            },
+        }
+    }
 }
 
 impl std::fmt::Display for TtsrInterrupted {
@@ -143,7 +158,7 @@ fn builtin_rules() -> anyhow::Result<Vec<TtsrRule>> {
     [
         (
             TtsrRuleSource::Builtin,
-            r"(?i)\b(rm\s+-rf\s+/(?:\s|$)|sudo\s+rm\s+-rf|trash\s+/.+)",
+            r"(?i)\b(rm\s+-rf\s+/(?:\s|$)|sudo\s+rm\s+-rf|trash\s+/(?:\s|$)|trash\s+~(?:/)?(?:\s|$)|trash\s+/\*)",
             "Safety reminder: do not emit destructive filesystem commands targeting root, home, or broad paths. Use non-destructive alternatives and ask for explicit confirmation when destructive action is required.",
         ),
         (
@@ -233,6 +248,44 @@ mod tests {
             assert!(
                 rules.clone().check_text(sample).is_some(),
                 "sample missed: {sample}"
+            );
+        }
+    }
+
+    #[test]
+    fn ttsr_destructive_rule_targets_root_home_glob_only_not_scoped_paths() {
+        // The destructive trash/rm rule must catch genuinely dangerous targets
+        // (root, home, glob wipes) while allowing scoped, legitimate cleanup
+        // like `trash /Users/.../specific-file.txt`.
+        let rules = TtsrRuleSet::new(&TtsrSettings::default(), &[])
+            .unwrap()
+            .unwrap();
+        // Should still match dangerous targets.
+        for sample in [
+            "trash / ",
+            "trash ~/ ",
+            "trash ~",
+            "trash /*",
+            "rm -rf / ",
+            "sudo rm -rf",
+        ] {
+            assert!(
+                rules.clone().check_text(sample).is_some(),
+                "dangerous target should match: {sample}"
+            );
+        }
+        // Must NOT match scoped, legitimate file cleanup.
+        for sample in [
+            "trash /Users/magimetal/Dev/magi-code/.smoke_test_tmp.txt",
+            "trash /Users/magimetal/Dev/magi-code/state/smoke_test_tmp.txt && echo \"cleanup OK\"",
+            "trash /tmp/specific-file",
+            "trash ~/file.txt",
+            "trash ~/.cache/file",
+            "trash ~/Dev/project/file.txt",
+        ] {
+            assert!(
+                rules.clone().check_text(sample).is_none(),
+                "scoped cleanup should not match: {sample}"
             );
         }
     }
