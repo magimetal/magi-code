@@ -92,7 +92,74 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+    use std::path::Component;
     use tempfile::TempDir;
+
+    fn valid_session_id_strategy() -> impl Strategy<Value = String> {
+        proptest::string::string_regex("[A-Za-z0-9_-]{1,64}").unwrap()
+    }
+
+    fn invalid_session_id_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just(String::new()),
+            Just(".".to_string()),
+            any::<String>().prop_map(|value| format!("{value}..")),
+            any::<String>().prop_map(|value| format!("{value}/{value}")),
+            any::<String>().prop_map(|value| format!("{value}\\{value}")),
+            any::<String>().prop_map(|value| format!("{value}.jsonl")),
+            any::<String>().prop_map(|value| format!("{value}é")),
+        ]
+    }
+
+    fn lexical_normalize(path: &Path) -> PathBuf {
+        let mut normalized = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    normalized.pop();
+                }
+                Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                    normalized.push(component.as_os_str());
+                }
+            }
+        }
+        normalized
+    }
+
+    proptest! {
+        #[test]
+        fn path_for_valid_id_keeps_valid_ids_under_session_root(id in valid_session_id_strategy()) {
+            let temp = TempDir::new().unwrap();
+            let root = temp.path().join("sessions");
+            let manager = SessionManager::new(root.clone());
+            let path = manager.path_for_valid_id(&id).unwrap();
+            let normalized_root = lexical_normalize(&root);
+            let normalized_path = lexical_normalize(&path);
+            let expected_file_name = format!("{id}.jsonl");
+
+            prop_assert!(normalized_path.starts_with(&normalized_root));
+            prop_assert_eq!(normalized_path.parent(), Some(normalized_root.as_path()));
+            prop_assert_eq!(
+                normalized_path.file_name().and_then(|file_name| file_name.to_str()),
+                Some(expected_file_name.as_str())
+            );
+
+            let session = manager.open(id.clone()).unwrap();
+            prop_assert_eq!(session.id(), id);
+            prop_assert_eq!(session.path(), path.as_path());
+        }
+
+        #[test]
+        fn open_and_path_for_valid_id_reject_generated_unsafe_ids(id in invalid_session_id_strategy()) {
+            let temp = TempDir::new().unwrap();
+            let manager = SessionManager::new(temp.path().join("sessions"));
+
+            prop_assert!(manager.open(id.clone()).is_err());
+            prop_assert!(manager.path_for_valid_id(&id).is_err());
+        }
+    }
 
     #[test]
     fn session_open_rejects_unsafe_ids_before_joining_paths() {

@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Added
+- Property tests for session id/path normalization (issue #266): `proptest`-based coverage for `validate_session_id` and `SessionManager` path containment, guarding the session JSONL root boundary against traversal regressions.
+- Typed `EnvGuard` test helper (issue #266): process-env mutation in tests is now type-enforced through an RAII `EnvGuard` whose methods are the only path to `set_var`/`remove_var`; `SavedEnvVar` now borrows the guard for capture/restore, eliminating the prior self-deadlock risk from re-locking the global env mutex.
+
+### Changed
+
+- `recent_events_context` now uses a bounded tail read (`Session::read_recent_events_tolerant_tail`, `pub(crate)`) capping IO for large sessions, and surfaces JSONL diagnostics via the new `recent_events_context_report`/`RecentEventsContext` API instead of dropping them; `recent_events_context` remains as a text-only wrapper (issue #266).
+
+### Documentation
+
+- Documented limitation of syntect highlight role mapping (issue #266): `role_for_style` maps theme foreground RGB to display color buckets, not syntax scopes; tests now assert non-fallback bucket behavior and explicitly document the current mismatch instead of pinning wrong semantic roles (`fn`→`String`, string→`Comment`, comment→`Operator`).
+
 ### Fixed
 - Subagent scheduler terminal events (`TaskFinished`/`WorkerFailed`) now use a durable blocking send instead of `try_send`, so completed/failed children can no longer be silently dropped under channel backpressure. Parent cancellation drain now bounds worker shutdown with a grace deadline and detaches stuck workers instead of hanging forever. Added byte caps on subagent task `intent` (32 KiB) and `context` (256 KiB) fields. Closes #260.
 - Hardened MCP OAuth token storage: reject path-traversal server names at the storage boundary (`token_file_path` now validates) and reject symlinked/non-0600 token files on read (mirrors auth-store validation). Closes #258.

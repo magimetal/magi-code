@@ -1397,11 +1397,8 @@ mod tests {
 
     #[test]
     fn http_401_error_omits_body_echoing_resolved_header_secret() {
-        let _guard = crate::test_support::env::env_lock();
-        crate::test_support::env::set_env_var(
-            "MCP_HTTP_AUTH_ECHO_TOKEN",
-            "test-token-from-env-123",
-        );
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MCP_HTTP_AUTH_ECHO_TOKEN", "test-token-from-env-123");
         let server = MockServer::start(Mode::UnauthorizedEchoAuthorization);
         let mut headers = BTreeMap::new();
         headers.insert(
@@ -1415,7 +1412,7 @@ mod tests {
         assert!(error.contains("401"), "{error}");
         assert!(!error.contains("test-token-from-env-123"), "{error}");
         assert!(!error.contains("authorization:"), "{error}");
-        crate::test_support::env::remove_env_var("MCP_HTTP_AUTH_ECHO_TOKEN");
+        env.remove_var("MCP_HTTP_AUTH_ECHO_TOKEN");
     }
 
     #[test]
@@ -1436,11 +1433,8 @@ mod tests {
 
     #[test]
     fn http_manager_status_does_not_leak_401_echoed_header_secret() {
-        let _guard = crate::test_support::env::env_lock();
-        crate::test_support::env::set_env_var(
-            "MCP_HTTP_MANAGER_TOKEN",
-            "manager-token-from-env-123",
-        );
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MCP_HTTP_MANAGER_TOKEN", "manager-token-from-env-123");
         let server = MockServer::start(Mode::UnauthorizedEchoAuthorization);
         let mut headers = BTreeMap::new();
         headers.insert(
@@ -1465,7 +1459,7 @@ mod tests {
 
         assert!(error.contains("401"), "{error}");
         assert!(!error.contains("manager-token-from-env-123"), "{error}");
-        crate::test_support::env::remove_env_var("MCP_HTTP_MANAGER_TOKEN");
+        env.remove_var("MCP_HTTP_MANAGER_TOKEN");
     }
 
     #[test]

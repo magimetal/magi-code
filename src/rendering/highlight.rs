@@ -89,11 +89,12 @@ fn highlight_line(
     }
 }
 
-/// Maps syntect `Style` foreground RGB values to semantic `DisplayRole` values.
+/// Maps syntect `Style` foreground RGB values to display color buckets.
 ///
-/// Color thresholds are calibrated for the `InspiredGitHub` theme selected in
-/// `load_assets()`. If the theme or its colors change, role assignments may drift.
-/// Stability tests below pin the current mapping for common Rust syntax tokens.
+/// This is not syntax-scope mapping: `HighlightLines::highlight_line` returns theme
+/// colors, not the token `ScopeStack`. Buckets are calibrated for the
+/// `InspiredGitHub` theme selected in `load_assets()`, so role names here are
+/// rendering hints and may not match Rust token semantics.
 fn role_for_style(style: SyntectStyle) -> DisplayRole {
     let fg = style.foreground;
     if fg.r > 150 && fg.g < 120 && fg.b < 120 {
@@ -125,9 +126,17 @@ fn fallback_code(input: &str) -> Vec<DisplayLine> {
 }
 
 #[cfg(test)]
+fn roles_for(input: &str, language: Option<&str>) -> Vec<DisplayRole> {
+    highlight_code(input, language)
+        .into_iter()
+        .flat_map(|line| line.spans)
+        .map(|span| span.role)
+        .collect()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn prewarm_initializes_assets() {
         prewarm();
@@ -138,38 +147,45 @@ mod tests {
     }
 
     #[test]
-    fn rust_keyword_maps_to_current_role() {
-        let lines = highlight_code("fn", Some("rust"));
+    fn rust_keyword_uses_a_non_fallback_color_bucket() {
+        let roles = roles_for("fn", Some("rust"));
         assert!(
-            lines
-                .iter()
-                .flat_map(|line| &line.spans)
-                .any(|span| span.role == DisplayRole::String),
-            "'fn' should map to current String role with InspiredGitHub theme"
+            roles.iter().any(|role| *role != DisplayRole::FallbackCode),
+            "recognized Rust keyword should receive some theme color bucket"
         );
     }
 
     #[test]
-    fn rust_string_literal_maps_to_current_role() {
-        let lines = highlight_code("\"hello\"", Some("rust"));
+    fn rust_string_literal_uses_a_non_fallback_color_bucket() {
+        let roles = roles_for("\"hello\"", Some("rust"));
         assert!(
-            lines
-                .iter()
-                .flat_map(|line| &line.spans)
-                .any(|span| span.role == DisplayRole::Comment),
-            "string literal should map to current Comment role with InspiredGitHub theme"
+            roles.iter().any(|role| *role != DisplayRole::FallbackCode),
+            "recognized Rust string literal should receive some theme color bucket"
         );
     }
 
     #[test]
-    fn rust_comment_maps_to_current_role() {
-        let lines = highlight_code("// comment", Some("rust"));
+    fn rust_comment_uses_a_non_fallback_color_bucket() {
+        let roles = roles_for("// comment", Some("rust"));
         assert!(
-            lines
-                .iter()
-                .flat_map(|line| &line.spans)
-                .any(|span| span.role == DisplayRole::Operator),
-            "comment should map to current Operator role with InspiredGitHub theme"
+            roles.iter().any(|role| *role != DisplayRole::FallbackCode),
+            "recognized Rust comment should receive some theme color bucket"
+        );
+    }
+
+    #[test]
+    fn highlight_role_mapping_is_theme_color_bucket_not_semantic_scope() {
+        assert!(
+            roles_for("fn", Some("rust")).contains(&DisplayRole::String),
+            "InspiredGitHub colors currently bucket `fn` as String; this is not a semantic keyword assertion"
+        );
+        assert!(
+            roles_for("\"hello\"", Some("rust")).contains(&DisplayRole::Comment),
+            "InspiredGitHub colors currently bucket string literals as Comment; this is not a semantic string assertion"
+        );
+        assert!(
+            roles_for("// comment", Some("rust")).contains(&DisplayRole::Operator),
+            "InspiredGitHub colors currently bucket comments as Operator; this is not a semantic comment assertion"
         );
     }
 

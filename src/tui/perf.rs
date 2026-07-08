@@ -190,16 +190,16 @@ mod active {
 
         #[test]
         fn tui_perf_env_reads_supported_flags() {
-            let _guard = crate::test_support::env::env_lock();
-            crate::test_support::env::remove_env_var("MAGI_TUI_PERF");
-            crate::test_support::env::remove_env_var("MC_TUI_PERF");
+            let env = crate::test_support::env::env_lock();
+            env.remove_var("MAGI_TUI_PERF");
+            env.remove_var("MC_TUI_PERF");
             assert!(!TuiPerfCounters::from_env().enabled());
-            crate::test_support::env::set_env_var("MC_TUI_PERF", "1");
+            env.set_var("MC_TUI_PERF", "1");
             assert!(TuiPerfCounters::from_env().enabled());
-            crate::test_support::env::remove_env_var("MC_TUI_PERF");
-            crate::test_support::env::set_env_var("MAGI_TUI_PERF", "1");
+            env.remove_var("MC_TUI_PERF");
+            env.set_var("MAGI_TUI_PERF", "1");
             assert!(TuiPerfCounters::from_env().enabled());
-            crate::test_support::env::remove_env_var("MAGI_TUI_PERF");
+            env.remove_var("MAGI_TUI_PERF");
         }
     }
 }
