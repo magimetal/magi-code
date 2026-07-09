@@ -17,6 +17,7 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Logout(Option<&'a str>),
     Model(Option<&'a str>),
     Models(Option<&'a str>),
+    Usage(Option<&'a str>),
     Mcp(Option<&'a str>),
     Tools(Option<&'a str>),
     Subagents(Option<&'a str>),
@@ -40,6 +41,7 @@ impl TuiSubmitCommand<'_> {
                 | Self::Logout(_)
                 | Self::Model(_)
                 | Self::Models(_)
+                | Self::Usage(_)
                 | Self::Mcp(_)
                 | Self::Tools(_)
                 | Self::Subagents(_)
@@ -58,6 +60,7 @@ impl TuiSubmitCommand<'_> {
             Self::Logout(_) => Some("cannot logout while a prompt is running"),
             Self::Model(_) => Some("cannot change model while a prompt is running"),
             Self::Models(_) => Some("cannot manage models while a prompt is running"),
+            Self::Usage(_) => Some("wait for the active run to finish before opening usage"),
             Self::Mcp(_) => Some("cannot manage MCP servers while a prompt is running"),
             Self::Tools(_) => Some("cannot manage tools while a prompt is running"),
             Self::Subagents(_) => Some("cannot manage subagents while a prompt is running"),
@@ -92,6 +95,7 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::New => TuiSubmitCommand::New,
             BuiltInCommand::Model => TuiSubmitCommand::Model(arg),
             BuiltInCommand::Models => TuiSubmitCommand::Models(arg),
+            BuiltInCommand::Usage => TuiSubmitCommand::Usage(arg),
             BuiltInCommand::Mcp => TuiSubmitCommand::Mcp(arg),
             BuiltInCommand::Tools => TuiSubmitCommand::Tools(arg),
             BuiltInCommand::Subagents => TuiSubmitCommand::Subagents(arg),
@@ -127,6 +131,7 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::New => "/new",
             BuiltInCommand::Model => "/setmodel",
             BuiltInCommand::Models => "/models",
+            BuiltInCommand::Usage => "/usage",
             BuiltInCommand::Mcp => "/mcp",
             BuiltInCommand::Tools => "/tools",
             BuiltInCommand::Subagents => "/subagents",
@@ -170,6 +175,7 @@ pub(in crate::tui) fn unsupported_slash_command(prompt: &str) -> Option<&str> {
         | TuiSubmitCommand::Model(_)
         | TuiSubmitCommand::Models(_)
         | TuiSubmitCommand::Mcp(_)
+        | TuiSubmitCommand::Usage(_)
         | TuiSubmitCommand::Tools(_)
         | TuiSubmitCommand::Subagents(_)
         | TuiSubmitCommand::Skills

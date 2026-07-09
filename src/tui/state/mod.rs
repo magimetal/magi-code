@@ -209,6 +209,7 @@ pub(crate) struct MissionControlState {
     pub(crate) selection: Option<ActiveSelection>,
     pub(crate) toast: Option<ToastState>,
     pub(crate) pending_model_catalog_request_id: Option<u64>,
+    pub(crate) pending_usage_request_id: Option<u64>,
     pub(crate) pending_git_refresh_request_id: Option<u64>,
     pub(crate) pending_startup_request_id: Option<u64>,
 

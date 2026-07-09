@@ -223,6 +223,7 @@ pub(crate) struct KeyViewports {
     pub(crate) detail: Option<DetailViewport>,
     pub(crate) system_prompt: Option<SystemPromptViewport>,
     pub(crate) rewind_modal: Option<SystemPromptViewport>,
+    pub(crate) usage_modal: Option<SystemPromptViewport>,
     pub(crate) login_picker: Option<PickerViewport>,
     pub(crate) model_picker: Option<PickerViewport>,
     pub(crate) sessions_modal: Option<SessionPickerViewport>,
@@ -323,6 +324,7 @@ fn prompt_accepts_paste(state: &MissionControlState) -> bool {
         && !state.subagents_modal_visible()
         && !state.models_modal_visible()
         && !state.system_prompt_modal_visible()
+        && !state.usage_modal_visible()
         && state.modals.logout_confirmation.is_none()
         && state
             .modals
@@ -362,6 +364,10 @@ fn handle_key_inner_at(
         .safe();
     let rewind_modal_viewport = viewports
         .rewind_modal
+        .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
+        .safe();
+    let usage_modal_viewport = viewports
+        .usage_modal
         .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
         .safe();
     let login_picker_viewport = viewports
@@ -405,6 +411,7 @@ fn handle_key_inner_at(
     let modal_viewports = modal::ModalKeyViewports {
         system_prompt: system_prompt_viewport,
         rewind_modal: rewind_modal_viewport,
+        usage_modal: usage_modal_viewport,
         login_picker: login_picker_viewport,
         model_picker: model_picker_viewport,
         sessions_modal: sessions_modal_viewport,

@@ -9,6 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub(super) struct ModalKeyViewports {
     pub(super) system_prompt: SystemPromptViewport,
     pub(super) rewind_modal: SystemPromptViewport,
+    pub(super) usage_modal: SystemPromptViewport,
     pub(super) login_picker: PickerViewport,
     pub(super) model_picker: PickerViewport,
     pub(super) sessions_modal: SessionPickerViewport,
@@ -54,6 +55,10 @@ pub(super) fn handle_modal_key(
 
     if state.models_modal_visible() {
         return Some(handle_models_modal_key(key, state, viewports.models_modal));
+    }
+
+    if state.usage_modal_visible() {
+        return Some(handle_usage_modal_key(key, state, viewports.usage_modal));
     }
 
     if state.system_prompt_modal_visible() {
@@ -393,6 +398,46 @@ fn handle_system_prompt_modal_key(
                 viewport.visible_rows,
                 viewport.wrap_width,
             );
+        }
+        _ => {}
+    }
+    InputAction::None
+}
+
+fn handle_usage_modal_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewport: SystemPromptViewport,
+) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc | KeyCode::Char('q'), KeyModifiers::NONE) => {
+            state.close_usage_modal();
+        }
+        (KeyCode::Up, KeyModifiers::NONE | KeyModifiers::ALT) => {
+            state.scroll_usage_up_by(1, viewport.visible_rows, viewport.wrap_width);
+        }
+        (KeyCode::Down, KeyModifiers::NONE | KeyModifiers::ALT) => {
+            state.scroll_usage_down_by(1, viewport.visible_rows, viewport.wrap_width);
+        }
+        (KeyCode::PageUp, KeyModifiers::NONE) => {
+            state.scroll_usage_up_by(
+                viewport.visible_rows,
+                viewport.visible_rows,
+                viewport.wrap_width,
+            );
+        }
+        (KeyCode::PageDown, KeyModifiers::NONE) => {
+            state.scroll_usage_down_by(
+                viewport.visible_rows,
+                viewport.visible_rows,
+                viewport.wrap_width,
+            );
+        }
+        (KeyCode::Home, KeyModifiers::NONE) => {
+            state.scroll_usage_up_by(u16::MAX, viewport.visible_rows, viewport.wrap_width);
+        }
+        (KeyCode::End, KeyModifiers::NONE) => {
+            state.scroll_usage_down_by(u16::MAX, viewport.visible_rows, viewport.wrap_width);
         }
         _ => {}
     }

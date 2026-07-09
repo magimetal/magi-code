@@ -62,7 +62,8 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         | TuiEvent::SessionSwitchLoaded { .. }
         | TuiEvent::FooterGitBranchLoaded { .. }
         | TuiEvent::StartupLoaded { .. }
-        | TuiEvent::GitRefresh { .. } => EventDelivery::Critical,
+        | TuiEvent::GitRefresh { .. }
+        | TuiEvent::UsageLoaded { .. } => EventDelivery::Critical,
     }
 }
 

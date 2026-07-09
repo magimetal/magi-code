@@ -366,6 +366,9 @@ pub fn handle_builtin(
         BuiltInCommand::Models => {
             anyhow::bail!("/models is only available in Mission Control TUI")
         }
+        BuiltInCommand::Usage => {
+            anyhow::bail!("/usage is only available in Mission Control TUI")
+        }
         BuiltInCommand::PruneSessions => handle_prune_sessions_builtin(arg, state),
         BuiltInCommand::Help => {
             anyhow::bail!(
@@ -823,6 +826,13 @@ mod tests {
             }
         );
         assert_eq!(
+            handle_line("/usage", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::Usage,
+                arg: None
+            }
+        );
+        assert_eq!(
             handle_line("/mcp", &commands),
             ShellAction::BuiltIn {
                 command: BuiltInCommand::Mcp,
@@ -1208,6 +1218,16 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert_eq!(error, "/models is only available in Mission Control TUI");
+    }
+
+    #[test]
+    fn shell_usage_command_reports_tui_only() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let error = handle_builtin(BuiltInCommand::Usage, None, &mut state)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "/usage is only available in Mission Control TUI");
     }
 
     #[test]

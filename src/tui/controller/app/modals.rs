@@ -423,6 +423,19 @@ impl MissionControlApp {
         });
     }
 
+    pub(crate) fn open_usage_modal(&mut self, ui_state: &mut state::MissionControlState) {
+        self.next_usage_request_id = self.next_usage_request_id.saturating_add(1);
+        let request_id = self.next_usage_request_id;
+        ui_state.pending_usage_request_id = Some(request_id);
+        ui_state.open_usage_modal_loading();
+        ui_state.status = "loading provider usage…".to_string();
+        let sender = self.events.clone();
+        thread::spawn(move || {
+            let result = crate::tui::usage::load_usage();
+            let _ = send_critical(&sender, TuiEvent::UsageLoaded { request_id, result });
+        });
+    }
+
     pub(crate) fn open_sessions_modal(
         &mut self,
         ui_state: &mut state::MissionControlState,
