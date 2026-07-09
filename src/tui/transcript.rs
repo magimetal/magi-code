@@ -29,6 +29,7 @@ pub(crate) struct CachedTranscriptVisualLines {
 
 #[derive(Debug, Default)]
 pub(crate) struct TranscriptRenderCache {
+    #[cfg(test)]
     pub(crate) visual_text: Option<String>,
     pub(crate) visual_rows: HashMap<u16, usize>,
     pub(crate) cards: BTreeMap<usize, CachedTranscriptCard>,
@@ -42,7 +43,10 @@ impl TranscriptRenderCache {
     }
 
     pub(crate) fn clear_visual_projection(&mut self) {
-        self.visual_text = None;
+        #[cfg(test)]
+        {
+            self.visual_text = None;
+        }
         self.visual_rows.clear();
         self.visual_lines.clear();
     }

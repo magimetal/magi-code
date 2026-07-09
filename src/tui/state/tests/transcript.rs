@@ -622,7 +622,12 @@ fn transcript_selection_uses_cached_visual_text() {
     state.update_selection(TuiPane::Transcript, TextPosition::new(end, 0, 5));
 
     assert_eq!(
-        state.finish_selection(TuiPane::Transcript).as_deref(),
+        state
+            .finish_selection(
+                TuiPane::Transcript,
+                crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH
+            )
+            .as_deref(),
         Some("hello")
     );
 }

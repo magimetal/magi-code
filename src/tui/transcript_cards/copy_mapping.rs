@@ -1,7 +1,6 @@
-use super::{
-    CARD_LAYOUT_MIN_WIDTH,
-    visual_lines::{TranscriptVisualLine, visual_line_rows, visual_lines},
-};
+#[cfg(test)]
+use super::CARD_LAYOUT_MIN_WIDTH;
+use super::visual_lines::{TranscriptVisualLine, visual_line_rows, visual_lines};
 use crate::{
     output::ActivityId,
     tui::{state::MissionControlState, transcript},
@@ -95,10 +94,15 @@ pub(crate) fn activity_button_for_visual_cell(
     None
 }
 
+#[cfg(test)]
 pub(crate) fn visual_text(state: &MissionControlState) -> String {
+    visual_text_for_width(state, CARD_LAYOUT_MIN_WIDTH)
+}
+
+pub(crate) fn visual_text_for_width(state: &MissionControlState, wrap_width: u16) -> String {
     let mut text = String::new();
     let mut copy_line_seen = false;
-    for line in visual_lines(state, CARD_LAYOUT_MIN_WIDTH)
+    for line in visual_lines(state, wrap_width)
         .into_iter()
         .filter(|line| line.copyable)
     {

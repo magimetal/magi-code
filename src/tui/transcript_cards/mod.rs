@@ -2,8 +2,10 @@ mod copy_mapping;
 mod projection;
 mod visual_lines;
 
+#[cfg(test)]
+pub(crate) use copy_mapping::visual_text;
 pub(crate) use copy_mapping::{
-    activity_button_for_visual_cell, text_position_for_visual_cell, visual_text,
+    activity_button_for_visual_cell, text_position_for_visual_cell, visual_text_for_width,
 };
 pub(crate) use projection::{TranscriptActivityLink, TranscriptCard};
 #[cfg(test)]
