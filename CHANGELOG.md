@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Eval coverage for four previously-uncovered production tools: `hash_edit`, `list_files`, `diagnostics`, and `references` (3 cases each).
+- Added an on-demand `ui-render-throttle-audit` agent skill for auditing TUI frame-rate throttles, visibility latency, and UI-thread blocking work with file-evidence reporting guidance.
 
 ### Changed
 
