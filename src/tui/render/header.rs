@@ -116,7 +116,7 @@ mod tests {
         };
         state.refresh_thinking_levels(
             crate::thinking::ThinkingLevel::Medium,
-            crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
+            crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
         );
         assert_eq!(footer_left_text(&state), "📂Cwd: /repo • 🪾Branch: main");
         let text = render_status_text(state);

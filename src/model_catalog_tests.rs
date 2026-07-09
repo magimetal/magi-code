@@ -77,22 +77,20 @@ fn model_catalog_parses_exact_reasoning_efforts_in_canonical_order() {
     let model = serde_json::json!({"reasoning": {"efforts": ["medium", "low", "high"]}});
     assert_eq!(
         explicit_reasoning_efforts(&model),
-        Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
+        Some(crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec())
     );
     let model = serde_json::json!({"reasoning": {"efforts": ["unknown"]}});
     assert_eq!(explicit_reasoning_efforts(&model), None);
 }
 
 #[test]
-fn model_catalog_legacy_reasoning_booleans_preserve_generic_levels() {
+fn model_catalog_reasoning_booleans_mark_support_without_synthesizing_efforts() {
     for model in [
         serde_json::json!({"reasoning": {"effort": true}}),
         serde_json::json!({"reasoning": true}),
     ] {
-        assert_eq!(
-            explicit_reasoning_efforts(&model),
-            Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
-        );
+        assert_eq!(explicit_reasoning_efforts(&model), None);
+        assert!(supports_reasoning(&model));
     }
 }
 
@@ -728,10 +726,8 @@ fn custom_provider_catalog_enriches_from_explicit_models_dev_namespace() {
     assert_eq!(enriched.context_window, Some(128000));
     assert_eq!(enriched.max_context_window, None);
     assert_eq!(enriched.max_output_tokens, Some(4096));
-    assert_eq!(
-        enriched.reasoning_efforts,
-        Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
-    );
+    assert_eq!(enriched.reasoning_efforts, None);
+    assert_eq!(enriched.supports_reasoning, Some(true));
     assert_eq!(enriched.modalities, Some(vec!["text".to_string()]));
 }
 
@@ -773,10 +769,8 @@ fn custom_provider_openai_enriches_from_fixture_and_preserves_provider_id() {
     assert_eq!(enriched.description.as_deref(), Some("fixture description"));
     assert_eq!(enriched.context_window, Some(400000));
     assert_eq!(enriched.max_output_tokens, Some(32768));
-    assert_eq!(
-        enriched.reasoning_efforts,
-        Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
-    );
+    assert_eq!(enriched.reasoning_efforts, None);
+    assert_eq!(enriched.supports_reasoning, Some(true));
     assert_eq!(enriched.input_cost.as_deref(), Some("1"));
     assert_eq!(enriched.output_cost.as_deref(), Some("8"));
     assert_eq!(
@@ -822,10 +816,8 @@ fn custom_provider_missing_models_dev_provider_falls_back_to_provider_id() {
     assert_eq!(enriched.description.as_deref(), Some("fixture description"));
     assert_eq!(enriched.context_window, Some(400000));
     assert_eq!(enriched.max_output_tokens, Some(32768));
-    assert_eq!(
-        enriched.reasoning_efforts,
-        Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
-    );
+    assert_eq!(enriched.reasoning_efforts, None);
+    assert_eq!(enriched.supports_reasoning, Some(true));
     assert_eq!(enriched.modalities, Some(vec!["text".to_string()]));
 }
 
@@ -950,10 +942,8 @@ fn custom_provider_id_openai_falls_back_to_openai_namespace() {
     assert_eq!(enriched.description.as_deref(), Some("fixture description"));
     assert_eq!(enriched.context_window, Some(400000));
     assert_eq!(enriched.max_output_tokens, Some(32768));
-    assert_eq!(
-        enriched.reasoning_efforts,
-        Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
-    );
+    assert_eq!(enriched.reasoning_efforts, None);
+    assert_eq!(enriched.supports_reasoning, Some(true));
     assert_eq!(
         enriched.modalities,
         Some(vec!["text".to_string(), "image".to_string()])
@@ -1088,6 +1078,7 @@ fn custom_provider_cache_rejects_legacy_none_fingerprint_for_provider_id_fallbac
         extra_models: Vec::new(),
     };
     let legacy_fingerprint = CatalogCacheFingerprint {
+        enrichment_version: Some(ENRICHMENT_VERSION),
         models_dev_provider: None,
         extra_models: Vec::new(),
     };
@@ -1116,6 +1107,7 @@ fn custom_provider_cache_rejects_old_openai_base_namespace_when_provider_id_diff
         extra_models: Vec::new(),
     };
     let old_fingerprint = CatalogCacheFingerprint {
+        enrichment_version: Some(ENRICHMENT_VERSION),
         models_dev_provider: Some("openai".to_string()),
         extra_models: Vec::new(),
     };
@@ -1439,29 +1431,23 @@ fn custom_metadata_supported_model_exposes_thinking_levels() {
     )
     .unwrap();
     let mut supported = ModelCatalogEntry::new("local-ai", "gpt-test");
-    supported.reasoning_efforts = Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec());
+    supported.supports_reasoning = Some(true);
     let unsupported = ModelCatalogEntry::new("local-ai", "plain-test");
     let settings = crate::config::read_settings(&paths).unwrap();
     let custom = settings.custom_providers.get("local-ai").unwrap();
     write_custom_provider_catalog_cache(&paths, "local-ai", custom, &[supported, unsupported])
         .unwrap();
 
+    let metadata = cached_model_thinking_metadata(&paths, "local-ai", "gpt-test").unwrap();
+    assert_eq!(metadata.reasoning_efforts, None);
+    assert_eq!(metadata.supports_reasoning, Some(true));
     assert_eq!(
-        cached_model_thinking_levels(&paths, "local-ai", "gpt-test"),
-        Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
+        crate::thinking::available_thinking_levels("local-ai", "gpt-test", Some(&metadata)),
+        crate::thinking::ThinkingLevel::EFFORT_GENERIC
     );
-    assert_eq!(
-        crate::thinking::available_thinking_levels(
-            "local-ai",
-            "gpt-test",
-            Some(&crate::thinking::ThinkingLevel::GENERIC_EXPLICIT),
-        ),
-        crate::thinking::ThinkingLevel::GENERIC_EXPLICIT
-    );
-    assert_eq!(
-        cached_model_thinking_levels(&paths, "local-ai", "plain-test"),
-        None
-    );
+    let metadata = cached_model_thinking_metadata(&paths, "local-ai", "plain-test").unwrap();
+    assert_eq!(metadata.reasoning_efforts, None);
+    assert_eq!(metadata.supports_reasoning, None);
     assert_eq!(
         crate::thinking::available_thinking_levels("local-ai", "plain-test", None),
         vec![crate::thinking::ThinkingLevel::Default]
@@ -1801,6 +1787,7 @@ fn custom_provider_missing_env_is_not_selectable_from_stale_cache() {
             max_context_window: None,
             max_output_tokens: None,
             reasoning_efforts: None,
+            supports_reasoning: None,
             legacy_supports_reasoning_effort: None,
             input_cost: None,
             output_cost: None,

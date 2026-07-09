@@ -17,6 +17,7 @@ use crate::{
         replay_trace::ReplayDropTrace,
         sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
     },
+    thinking::ThinkingLevel,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -43,6 +44,7 @@ pub struct AnthropicProvider<T> {
     transport: T,
     cache_ttl: AnthropicCacheTtl,
     max_output_tokens: Option<u64>,
+    thinking_level: ThinkingLevel,
 }
 
 impl<T: fmt::Debug> fmt::Debug for AnthropicProvider<T> {
@@ -54,6 +56,7 @@ impl<T: fmt::Debug> fmt::Debug for AnthropicProvider<T> {
             .field("transport", &self.transport)
             .field("cache_ttl", &self.cache_ttl)
             .field("max_output_tokens", &self.max_output_tokens)
+            .field("thinking_level", &self.thinking_level)
             .finish()
     }
 }
@@ -66,6 +69,7 @@ impl<T> AnthropicProvider<T> {
             transport,
             cache_ttl: AnthropicCacheTtl::default(),
             max_output_tokens: None,
+            thinking_level: ThinkingLevel::Default,
         }
     }
 
@@ -79,6 +83,11 @@ impl<T> AnthropicProvider<T> {
         self
     }
 
+    pub fn with_thinking_level(mut self, level: ThinkingLevel) -> Self {
+        self.thinking_level = level;
+        self
+    }
+
     pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
         HttpRequest {
             method: "POST".to_string(),
@@ -89,6 +98,7 @@ impl<T> AnthropicProvider<T> {
                 request,
                 self.cache_ttl,
                 self.max_output_tokens,
+                self.thinking_level,
             ),
         }
     }
@@ -177,6 +187,7 @@ pub(crate) fn anthropic_messages_body(
         request,
         AnthropicCacheTtl::default(),
         max_output_tokens,
+        ThinkingLevel::Default,
     )
 }
 
@@ -185,8 +196,16 @@ pub(crate) fn anthropic_messages_body_with_cache_ttl(
     request: &ProviderRequest,
     cache_ttl: AnthropicCacheTtl,
     max_output_tokens: Option<u64>,
+    thinking_level: ThinkingLevel,
 ) -> Value {
-    anthropic_messages_body_with_system_prefix(model, request, None, cache_ttl, max_output_tokens)
+    anthropic_messages_body_with_system_prefix(
+        model,
+        request,
+        None,
+        cache_ttl,
+        max_output_tokens,
+        thinking_level,
+    )
 }
 
 pub(crate) fn anthropic_messages_body_with_system_prefix(
@@ -195,6 +214,7 @@ pub(crate) fn anthropic_messages_body_with_system_prefix(
     system_prefix: Option<&str>,
     cache_ttl: AnthropicCacheTtl,
     max_output_tokens: Option<u64>,
+    thinking_level: ThinkingLevel,
 ) -> Value {
     anthropic_messages_body_with_system_prefix_inner(
         model,
@@ -202,6 +222,7 @@ pub(crate) fn anthropic_messages_body_with_system_prefix(
         system_prefix,
         Some(cache_ttl),
         max_output_tokens,
+        thinking_level,
     )
 }
 
@@ -217,6 +238,7 @@ pub(crate) fn anthropic_messages_body_with_system_prefix_without_cache_control(
         system_prefix,
         None,
         max_output_tokens,
+        ThinkingLevel::Default,
     )
 }
 
@@ -226,18 +248,23 @@ fn anthropic_messages_body_with_system_prefix_inner(
     system_prefix: Option<&str>,
     cache_ttl: Option<AnthropicCacheTtl>,
     max_output_tokens: Option<u64>,
+    thinking_level: ThinkingLevel,
 ) -> Value {
     let mut state = AnthropicBodyBuildState::default();
     for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
     }
     state.trace_dropped_replay_items();
+    let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
     let mut body = json!({
         "model": model,
-        "max_tokens": max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+        "max_tokens": max_tokens,
         "stream": request.stream,
         "messages": state.messages,
     });
+    if let Some(budget_tokens) = anthropic_thinking_budget_tokens(thinking_level, max_tokens) {
+        body["thinking"] = json!({"type":"enabled","budget_tokens": budget_tokens});
+    }
     if let Some(cache_ttl) = cache_ttl {
         body["cache_control"] = anthropic_cache_control_json(cache_ttl);
     }
@@ -249,6 +276,15 @@ fn anthropic_messages_body_with_system_prefix_inner(
         body["tools"] = anthropic_tools_json(tool_definitions);
     }
     body
+}
+
+fn anthropic_thinking_budget_tokens(level: ThinkingLevel, max_tokens: u64) -> Option<u64> {
+    let budget = match level {
+        ThinkingLevel::High => 16_384,
+        ThinkingLevel::Max => 32_768,
+        _ => return None,
+    };
+    (max_tokens > 1).then_some(budget.min(max_tokens.saturating_sub(1)))
 }
 
 fn anthropic_cache_control_json(cache_ttl: AnthropicCacheTtl) -> Value {
@@ -1054,6 +1090,43 @@ mod tests {
     }
 
     #[test]
+    fn anthropic_request_encodes_high_and_max_thinking_with_budget_below_max_tokens() {
+        let high = AnthropicProvider::new("claude-test", "secret", CapturingTransport::default())
+            .with_max_output_tokens(Some(20_000))
+            .with_thinking_level(ThinkingLevel::High)
+            .build_http_request(&ProviderRequest::new(
+                "ignored",
+                vec![ChatMessage::user("hello")],
+            ));
+        assert_eq!(
+            high.body["thinking"],
+            json!({"type":"enabled","budget_tokens":16_384})
+        );
+
+        let max = AnthropicProvider::new("claude-test", "secret", CapturingTransport::default())
+            .with_max_output_tokens(Some(16_000))
+            .with_thinking_level(ThinkingLevel::Max)
+            .build_http_request(&ProviderRequest::new(
+                "ignored",
+                vec![ChatMessage::user("hello")],
+            ));
+        assert_eq!(max.body["thinking"]["budget_tokens"], 15_999);
+    }
+
+    #[test]
+    fn anthropic_request_omits_thinking_for_default_level() {
+        let provider =
+            AnthropicProvider::new("claude-test", "secret", CapturingTransport::default())
+                .with_thinking_level(ThinkingLevel::Default);
+        let http = provider.build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ));
+
+        assert!(http.body.get("thinking").is_none());
+    }
+
+    #[test]
     fn anthropic_request_construction_targets_messages_endpoint() {
         let provider =
             AnthropicProvider::new("claude-test", "secret", CapturingTransport::default());
@@ -1116,6 +1189,7 @@ mod tests {
             Some("prefix sys"),
             AnthropicCacheTtl::FiveMinutes,
             None,
+            ThinkingLevel::Default,
         );
 
         assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));

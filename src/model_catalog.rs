@@ -22,9 +22,9 @@ use std::{
 
 const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
-// Version 5 adds custom-provider extra_models to cache fingerprints so provider-scoped
-// catalog overrides cannot be hidden by stale discovered-only caches.
-const CACHE_SCHEMA_VERSION: u32 = 5;
+// Version 6 splits explicit reasoning efforts from boolean reasoning support.
+const CACHE_SCHEMA_VERSION: u32 = 6;
+const ENRICHMENT_VERSION: u32 = 1;
 const CATALOG_TTL_HOURS: i64 = 24;
 const MAX_CUSTOM_PROVIDER_CATALOG_WORKERS: usize = 4;
 
@@ -95,6 +95,8 @@ pub struct ModelCatalogEntry {
     pub max_output_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_efforts: Option<Vec<ThinkingLevel>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_reasoning: Option<bool>,
     #[serde(default, rename = "supports_reasoning_effort", skip_serializing)]
     pub legacy_supports_reasoning_effort: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,6 +124,7 @@ impl ModelCatalogEntry {
             max_context_window: None,
             max_output_tokens: None,
             reasoning_efforts: None,
+            supports_reasoning: None,
             legacy_supports_reasoning_effort: None,
             input_cost: None,
             output_cost: None,
@@ -143,6 +146,8 @@ pub struct CatalogForUi {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 struct CatalogCacheFingerprint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    enrichment_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     models_dev_provider: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -806,6 +811,9 @@ fn enrich_with_models_dev_namespace(
         if let Some(efforts) = explicit_reasoning_efforts(model) {
             entry.reasoning_efforts = entry.reasoning_efforts.take().or(Some(efforts));
         }
+        if supports_reasoning(model) {
+            entry.supports_reasoning = entry.supports_reasoning.or(Some(true));
+        }
         if let Some(cost) = model.get("cost") {
             entry.input_cost = entry
                 .input_cost
@@ -845,7 +853,11 @@ fn explicit_reasoning_efforts(model: &serde_json::Value) -> Option<Vec<ThinkingL
         let normalized = crate::thinking::normalize_thinking_levels(&levels);
         return (normalized != crate::thinking::default_thinking_levels()).then_some(normalized);
     }
-    if model
+    None
+}
+
+fn supports_reasoning(model: &serde_json::Value) -> bool {
+    model
         .pointer("/reasoning/effort")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false)
@@ -853,10 +865,6 @@ fn explicit_reasoning_efforts(model: &serde_json::Value) -> Option<Vec<ThinkingL
             .get("reasoning")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
-    {
-        return Some(ThinkingLevel::GENERIC_EXPLICIT.to_vec());
-    }
-    None
 }
 
 pub fn persist_selected_model(paths: &McPaths, provider: &str, model: &str) -> anyhow::Result<()> {
@@ -882,23 +890,21 @@ pub fn cached_model_max_output_tokens(paths: &McPaths, provider: &str, model: &s
         .and_then(|entry| entry.max_output_tokens)
 }
 
-pub(crate) fn cached_model_thinking_levels(
+pub(crate) fn cached_model_thinking_metadata(
     paths: &McPaths,
     provider: &str,
     model: &str,
-) -> Option<Vec<ThinkingLevel>> {
+) -> Option<crate::thinking::CatalogThinkingMetadata> {
     let cached = read_catalog_cache_for_configured_provider(paths, provider)?;
     cached
         .entries
         .iter()
         .find(|entry| entry.provider == provider && entry.model == model)
-        .and_then(|entry| {
-            entry.reasoning_efforts.clone().or_else(|| {
-                entry
-                    .legacy_supports_reasoning_effort
-                    .filter(|supported| *supported)
-                    .map(|_| ThinkingLevel::GENERIC_EXPLICIT.to_vec())
-            })
+        .map(|entry| crate::thinking::CatalogThinkingMetadata {
+            reasoning_efforts: entry.reasoning_efforts.clone(),
+            supports_reasoning: entry
+                .supports_reasoning
+                .or(entry.legacy_supports_reasoning_effort),
         })
 }
 
@@ -1003,8 +1009,15 @@ pub fn catalog_cache_path(paths: &McPaths, provider: &str) -> Option<PathBuf> {
     }
 }
 
+fn built_in_catalog_cache_fingerprint() -> CatalogCacheFingerprint {
+    CatalogCacheFingerprint {
+        enrichment_version: Some(ENRICHMENT_VERSION),
+        ..Default::default()
+    }
+}
+
 fn read_catalog_cache(paths: &McPaths, provider: &str) -> Option<CachedCatalog> {
-    read_catalog_cache_with_fingerprint(paths, provider, &CatalogCacheFingerprint::default())
+    read_catalog_cache_with_fingerprint(paths, provider, &built_in_catalog_cache_fingerprint())
 }
 
 fn read_custom_provider_catalog_cache(
@@ -1059,6 +1072,7 @@ fn custom_provider_catalog_cache_fingerprint(
     custom: &CustomProviderConfig,
 ) -> anyhow::Result<CatalogCacheFingerprint> {
     Ok(CatalogCacheFingerprint {
+        enrichment_version: Some(ENRICHMENT_VERSION),
         models_dev_provider: Some(
             effective_custom_provider_models_dev_namespace(provider, custom).to_string(),
         ),
@@ -1074,7 +1088,7 @@ pub fn write_catalog_cache(
     write_catalog_cache_with_fingerprint(
         paths,
         provider,
-        &CatalogCacheFingerprint::default(),
+        &built_in_catalog_cache_fingerprint(),
         entries,
     )
 }

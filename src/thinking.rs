@@ -23,16 +23,16 @@ impl ThinkingLevel {
         Self::XHigh,
         Self::Max,
     ];
-    pub(crate) const GENERIC_EXPLICIT: [Self; 4] =
+    pub(crate) const EFFORT_GENERIC: [Self; 4] =
         [Self::Default, Self::Low, Self::Medium, Self::High];
-    pub(crate) const GPT_5_5: [Self; 5] = [
+    pub(crate) const EFFORT_FULL: [Self; 5] = [
         Self::Default,
         Self::Low,
         Self::Medium,
         Self::High,
         Self::XHigh,
     ];
-    pub(crate) const GLM_5_2: [Self; 3] = [Self::Default, Self::High, Self::Max];
+    pub(crate) const HIGH_MAX: [Self; 3] = [Self::Default, Self::High, Self::Max];
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -68,6 +68,70 @@ impl ThinkingLevel {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CatalogThinkingMetadata {
+    pub(crate) reasoning_efforts: Option<Vec<ThinkingLevel>>,
+    pub(crate) supports_reasoning: Option<bool>,
+}
+
+enum ModelMatcher {
+    Exact(&'static str),
+    Prefix(&'static str),
+}
+
+impl ModelMatcher {
+    fn matches(&self, model: &str) -> bool {
+        match self {
+            Self::Exact(expected) => model == *expected,
+            Self::Prefix(prefix) => model.starts_with(prefix),
+        }
+    }
+}
+
+struct ThinkingProfileMatch {
+    provider: &'static str,
+    model: ModelMatcher,
+    levels: &'static [ThinkingLevel],
+}
+
+const BUILT_IN_THINKING_PROFILES: &[ThinkingProfileMatch] = &[
+    ThinkingProfileMatch {
+        provider: crate::providers::OPENAI_CODEX_PROVIDER,
+        model: ModelMatcher::Exact("gpt-5.5"),
+        levels: &ThinkingLevel::EFFORT_FULL,
+    },
+    ThinkingProfileMatch {
+        provider: crate::providers::OPENAI_CODEX_PROVIDER,
+        model: ModelMatcher::Prefix("gpt-5"),
+        levels: &ThinkingLevel::EFFORT_GENERIC,
+    },
+    ThinkingProfileMatch {
+        provider: crate::providers::OPENAI_CODEX_PROVIDER,
+        model: ModelMatcher::Prefix("o"),
+        levels: &ThinkingLevel::EFFORT_GENERIC,
+    },
+    ThinkingProfileMatch {
+        provider: "zai",
+        model: ModelMatcher::Exact("glm-5.2"),
+        levels: &ThinkingLevel::HIGH_MAX,
+    },
+    ThinkingProfileMatch {
+        provider: "*",
+        model: ModelMatcher::Exact("zai/glm-5.2"),
+        levels: &ThinkingLevel::HIGH_MAX,
+    },
+    ThinkingProfileMatch {
+        provider: crate::providers::ANTHROPIC_PROVIDER,
+        model: ModelMatcher::Prefix("claude-sonnet-4"),
+        levels: &ThinkingLevel::HIGH_MAX,
+    },
+    ThinkingProfileMatch {
+        provider: crate::providers::ANTHROPIC_PROVIDER,
+        model: ModelMatcher::Prefix("claude-opus-4"),
+        levels: &ThinkingLevel::HIGH_MAX,
+    },
+];
+
 impl fmt::Display for ThinkingLevel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -96,18 +160,13 @@ pub(crate) fn built_in_thinking_levels(
     provider: &str,
     model: &str,
 ) -> Option<&'static [ThinkingLevel]> {
-    if provider == crate::providers::OPENAI_CODEX_PROVIDER {
-        if model == "gpt-5.5" {
-            return Some(&ThinkingLevel::GPT_5_5);
-        }
-        if model.starts_with("gpt-5") || model.starts_with('o') {
-            return Some(&ThinkingLevel::GENERIC_EXPLICIT);
-        }
-    }
-    if (provider == "zai" && model == "glm-5.2") || model == "zai/glm-5.2" {
-        return Some(&ThinkingLevel::GLM_5_2);
-    }
-    None
+    BUILT_IN_THINKING_PROFILES
+        .iter()
+        .find(|profile| {
+            (profile.provider == provider || profile.provider == "*")
+                && profile.model.matches(model)
+        })
+        .map(|profile| profile.levels)
 }
 
 pub(crate) fn default_thinking_levels() -> Vec<ThinkingLevel> {
@@ -117,14 +176,21 @@ pub(crate) fn default_thinking_levels() -> Vec<ThinkingLevel> {
 pub(crate) fn available_thinking_levels(
     provider: &str,
     model: &str,
-    catalog_levels: Option<&[ThinkingLevel]>,
+    catalog: Option<&CatalogThinkingMetadata>,
 ) -> Vec<ThinkingLevel> {
-    if let Some(levels) = catalog_levels.filter(|levels| !levels.is_empty()) {
+    if let Some(levels) = catalog
+        .and_then(|metadata| metadata.reasoning_efforts.as_deref())
+        .filter(|levels| !levels.is_empty())
+    {
         return normalize_thinking_levels(levels);
     }
-    built_in_thinking_levels(provider, model)
-        .map(<[ThinkingLevel]>::to_vec)
-        .unwrap_or_else(default_thinking_levels)
+    if let Some(levels) = built_in_thinking_levels(provider, model) {
+        return levels.to_vec();
+    }
+    if catalog.and_then(|metadata| metadata.supports_reasoning) == Some(true) {
+        return ThinkingLevel::EFFORT_GENERIC.to_vec();
+    }
+    default_thinking_levels()
 }
 
 pub(crate) fn normalize_thinking_levels(levels: &[ThinkingLevel]) -> Vec<ThinkingLevel> {
@@ -235,10 +301,18 @@ mod tests {
                 ThinkingLevel::Max
             ]
         );
+        assert_eq!(
+            available_thinking_levels(
+                crate::providers::ANTHROPIC_PROVIDER,
+                "claude-sonnet-4-5-20250929",
+                None,
+            ),
+            ThinkingLevel::HIGH_MAX
+        );
         for model in ["gpt-5", "gpt-5-nano", "o3", "o4-mini"] {
             assert_eq!(
                 available_thinking_levels(crate::providers::OPENAI_CODEX_PROVIDER, model, None),
-                ThinkingLevel::GENERIC_EXPLICIT
+                ThinkingLevel::EFFORT_GENERIC
             );
         }
     }
@@ -263,11 +337,19 @@ mod tests {
     }
 
     #[test]
-    fn catalog_levels_take_precedence_and_cycle_within_allowed_levels() {
+    fn catalog_precedence_uses_explicit_builtin_boolean_then_default() {
+        let explicit = CatalogThinkingMetadata {
+            reasoning_efforts: Some(vec![
+                ThinkingLevel::Max,
+                ThinkingLevel::High,
+                ThinkingLevel::High,
+            ]),
+            supports_reasoning: Some(true),
+        };
         let available = available_thinking_levels(
             crate::providers::OPENAI_CODEX_PROVIDER,
             "gpt-5.5",
-            Some(&[ThinkingLevel::Max, ThinkingLevel::High, ThinkingLevel::High]),
+            Some(&explicit),
         );
         assert_eq!(
             available,
@@ -276,6 +358,26 @@ mod tests {
                 ThinkingLevel::High,
                 ThinkingLevel::Max
             ]
+        );
+        let boolean = CatalogThinkingMetadata {
+            reasoning_efforts: None,
+            supports_reasoning: Some(true),
+        };
+        assert_eq!(
+            available_thinking_levels(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                "gpt-5.5",
+                Some(&boolean),
+            ),
+            ThinkingLevel::EFFORT_FULL
+        );
+        assert_eq!(
+            available_thinking_levels("zai", "glm-5.2", Some(&boolean)),
+            ThinkingLevel::HIGH_MAX
+        );
+        assert_eq!(
+            available_thinking_levels("custom", "unknown", Some(&boolean)),
+            ThinkingLevel::EFFORT_GENERIC
         );
         assert_eq!(
             resolve_thinking_level(&available, ThinkingLevel::Max),

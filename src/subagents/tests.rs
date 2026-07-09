@@ -2166,7 +2166,7 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
     );
     crate::config::write_settings(&paths, &settings).unwrap();
     let mut entry = crate::model_catalog::ModelCatalogEntry::new("local-ai", "gpt-test");
-    entry.reasoning_efforts = Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec());
+    entry.reasoning_efforts = Some(crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec());
     crate::model_catalog::write_catalog_cache_for_configured_provider(&paths, "local-ai", &[entry])
         .unwrap();
     let parent_provider = Arc::new(CountingProvider::new("never"));

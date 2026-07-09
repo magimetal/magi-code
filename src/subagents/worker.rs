@@ -343,8 +343,8 @@ pub(super) fn subagent_model_thinking_levels(
     provider: &str,
     model: &str,
 ) -> Vec<crate::thinking::ThinkingLevel> {
-    let cached = crate::model_catalog::cached_model_thinking_levels(paths, provider, model);
-    crate::thinking::available_thinking_levels(provider, model, cached.as_deref())
+    let cached = crate::model_catalog::cached_model_thinking_metadata(paths, provider, model);
+    crate::thinking::available_thinking_levels(provider, model, cached.as_ref())
 }
 
 pub(super) fn subagent_prompt(

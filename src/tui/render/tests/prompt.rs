@@ -40,7 +40,7 @@ fn render_prompt_shows_provider_model_and_thinking_on_bottom_right_border() {
         provider: "openai-codex".to_string(),
         model: "gpt-5.5".to_string(),
         provider_ready: true,
-        thinking_levels: crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
+        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
         ..Default::default()
     };
     state.refresh_thinking_levels(
@@ -65,7 +65,7 @@ fn render_prompt_shows_alt_m_hint_when_idle() {
         provider: "zai".to_string(),
         model: "glm-5.2".to_string(),
         provider_ready: true,
-        thinking_levels: crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
+        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
         ..Default::default()
     };
     state.refresh_thinking_levels(
@@ -91,7 +91,7 @@ fn render_prompt_hides_alt_m_hint_while_running() {
         provider: "zai".to_string(),
         model: "glm-5.2".to_string(),
         provider_ready: true,
-        thinking_levels: crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
+        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
         ..Default::default()
     };
     state.refresh_thinking_levels(
