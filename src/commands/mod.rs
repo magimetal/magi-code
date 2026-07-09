@@ -14,6 +14,7 @@ pub enum BuiltInCommand {
     Rewind,
     Model,
     Models,
+    Usage,
     Mcp,
     Tools,
     Subagents,
@@ -25,7 +26,7 @@ pub enum BuiltInCommand {
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Help,
         Self::Login,
         Self::Logout,
@@ -35,6 +36,7 @@ impl BuiltInCommand {
         Self::Rewind,
         Self::Model,
         Self::Models,
+        Self::Usage,
         Self::Mcp,
         Self::Tools,
         Self::Subagents,
@@ -56,6 +58,7 @@ impl BuiltInCommand {
             Self::Rewind => "rewind",
             Self::Model => "setmodel",
             Self::Models => "models",
+            Self::Usage => "usage",
             Self::Mcp => "mcp",
             Self::Tools => "tools",
             Self::Subagents => "subagents",
@@ -78,6 +81,7 @@ impl BuiltInCommand {
             Self::Rewind => "preview or restore local filesystem changes from prior turns",
             Self::Model => "select a provider-qualified model",
             Self::Models => "manage model availability",
+            Self::Usage => "show provider usage and quota remaining",
             Self::Mcp => "manage MCP server availability",
             Self::Tools => "manage session tool availability",
             Self::Subagents => "manage subagent profile availability",
@@ -231,6 +235,13 @@ mod tests {
             }
         );
         assert_eq!(
+            parse_slash_command("/usage", &registry),
+            ParsedSlashCommand::BuiltIn {
+                command: BuiltInCommand::Usage,
+                arg: None
+            }
+        );
+        assert_eq!(
             parse_slash_command("/model", &registry),
             ParsedSlashCommand::Unknown { token: "/model" }
         );
@@ -286,7 +297,8 @@ mod tests {
                 "skills",
                 "subagents",
                 "system-prompt",
-                "tools"
+                "tools",
+                "usage"
             ]
         );
         assert_eq!(
@@ -320,6 +332,10 @@ mod tests {
         assert_eq!(
             registry.get("/models").map(|command| command.command),
             Some(BuiltInCommand::Models)
+        );
+        assert_eq!(
+            registry.get("/usage").map(|command| command.command),
+            Some(BuiltInCommand::Usage)
         );
         assert_eq!(
             registry.get("/mcp").map(|command| command.command),

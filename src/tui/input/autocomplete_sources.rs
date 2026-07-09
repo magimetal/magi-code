@@ -250,6 +250,7 @@ mod tests {
                 "subagents",
                 "system-prompt",
                 "tools",
+                "usage",
                 "tree",
                 "git-status"
             ]

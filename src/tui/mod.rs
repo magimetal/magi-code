@@ -14,6 +14,7 @@ mod theme;
 mod toast;
 mod transcript;
 mod transcript_cards;
+pub(crate) mod usage;
 mod viewports;
 mod worker;
 
@@ -107,6 +108,10 @@ pub(crate) enum TuiEvent {
         request_id: u64,
         result: Result<crate::model_catalog::CatalogForUi, String>,
         visible_rows: usize,
+    },
+    UsageLoaded {
+        request_id: u64,
+        result: crate::tui::usage::UsageLoadResult,
     },
     LoginInstructions(crate::login::LoginInstructions),
     CompactionFinished {

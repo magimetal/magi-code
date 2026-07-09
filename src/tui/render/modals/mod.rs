@@ -11,6 +11,7 @@ pub(super) mod skills;
 pub(super) mod subagents;
 pub(super) mod system_prompt;
 pub(super) mod tools;
+pub(super) mod usage;
 
 pub(crate) use auth::auth_picker_list_area;
 pub(super) use auth::{
@@ -37,6 +38,8 @@ pub(super) use system_prompt::draw_system_prompt_modal;
 pub(crate) use system_prompt::system_prompt_text_area;
 pub(super) use tools::draw_tools_modal;
 pub(crate) use tools::tools_modal_list_area;
+pub(super) use usage::draw_usage_modal;
+pub(crate) use usage::usage_modal_text_area;
 
 #[derive(Debug, Clone, Copy)]
 pub(in crate::tui::render) struct ModalSpec {

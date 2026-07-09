@@ -147,7 +147,8 @@ impl Tui2App {
             | TuiEvent::SessionPreviewLoaded { .. }
             | TuiEvent::SessionSwitchLoaded { .. }
             | TuiEvent::FooterGitBranchLoaded { .. }
-            | TuiEvent::GitRefresh { .. } => { /* drained; workspace content not built yet */ }
+            | TuiEvent::GitRefresh { .. }
+            | TuiEvent::UsageLoaded { .. } => { /* drained; workspace content not built yet */ }
         }
     }
 

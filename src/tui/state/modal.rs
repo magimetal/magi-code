@@ -320,6 +320,13 @@ pub(crate) struct SystemPromptModalState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UsageModalState {
+    pub(crate) loading: bool,
+    pub(crate) result: Option<crate::tui::usage::UsageLoadResult>,
+    pub(crate) scroll: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RewindModalState {
     pub(crate) content: String,
     pub(crate) plan: Option<crate::checkpoints::RestorePlan>,
@@ -339,6 +346,7 @@ pub(crate) struct ModalState {
     pub(crate) custom_provider_replacement_confirmation:
         Option<CustomProviderReplacementConfirmationState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
+    pub(crate) usage_modal: Option<UsageModalState>,
     pub(crate) rewind_modal: Option<RewindModalState>,
     pub(crate) skills_modal: Option<SkillsModalState>,
     pub(crate) mcp_modal: Option<McpModalState>,
@@ -357,6 +365,7 @@ impl ModalState {
             || self.logout_confirmation.is_some()
             || self.custom_provider_replacement_confirmation.is_some()
             || self.system_prompt_modal.is_some()
+            || self.usage_modal.is_some()
             || self.rewind_modal.is_some()
             || self.skills_modal.is_some()
             || self.mcp_modal.is_some()
@@ -1103,6 +1112,88 @@ impl MissionControlState {
         }
     }
 
+    pub(crate) fn open_usage_modal_loading(&mut self) {
+        self.modals.usage_modal = Some(UsageModalState {
+            loading: true,
+            result: None,
+            scroll: 0,
+        });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn set_usage_modal_result(
+        &mut self,
+        result: crate::tui::usage::UsageLoadResult,
+    ) -> bool {
+        let Some(modal) = &mut self.modals.usage_modal else {
+            return false;
+        };
+        let changed = modal.loading || modal.result.as_ref() != Some(&result) || modal.scroll != 0;
+        modal.loading = false;
+        modal.result = Some(result);
+        modal.scroll = 0;
+        changed
+    }
+
+    pub(crate) fn close_usage_modal(&mut self) -> bool {
+        self.pending_usage_request_id = None;
+        self.modals.usage_modal.take().is_some()
+    }
+
+    pub(crate) fn usage_modal_visible(&self) -> bool {
+        self.modals.usage_modal.is_some()
+    }
+
+    pub(crate) fn scroll_usage_up_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.usage_render_scroll(visible_rows, wrap_width);
+        let overflow = self.usage_scroll_overflow(visible_rows, wrap_width);
+        if let Some(modal) = &mut self.modals.usage_modal {
+            modal.scroll = modal.scroll.saturating_sub(usize::from(rows)).min(overflow);
+        }
+        self.usage_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn scroll_usage_down_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.usage_render_scroll(visible_rows, wrap_width);
+        let overflow = self.usage_scroll_overflow(visible_rows, wrap_width);
+        if let Some(modal) = &mut self.modals.usage_modal {
+            modal.scroll = modal.scroll.saturating_add(usize::from(rows)).min(overflow);
+        }
+        self.usage_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn usage_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        self.modals
+            .usage_modal
+            .as_ref()
+            .map(|modal| {
+                transcript::usize_to_u16_saturating(
+                    modal
+                        .scroll
+                        .min(self.usage_scroll_overflow(visible_rows, wrap_width)),
+                )
+            })
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn usage_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
+        let Some(modal) = &self.modals.usage_modal else {
+            return 0;
+        };
+        crate::tui::usage::usage_visual_rows(modal.result.as_ref(), wrap_width)
+            .saturating_sub(visible_rows.max(1) as usize)
+    }
+
     pub(crate) fn open_system_prompt_modal(&mut self, content: String) {
         self.modals.system_prompt_modal = Some(SystemPromptModalState { content, scroll: 0 });
         self.hide_autocomplete();
@@ -1605,6 +1696,67 @@ mod tests {
         assert_eq!(state.toggle_selected_model_enabled(), None);
         assert!(state.close_models_modal());
         assert!(!state.models_modal_visible());
+    }
+
+    #[test]
+    fn usage_modal_open_result_close_clears_pending_request() {
+        let mut state = MissionControlState::default();
+        state.pending_usage_request_id = Some(7);
+
+        state.open_usage_modal_loading();
+        assert!(state.usage_modal_visible());
+        assert!(state.modals.usage_modal.as_ref().unwrap().loading);
+
+        assert!(state.set_usage_modal_result(crate::tui::usage::UsageLoadResult::MissingCli));
+        let modal = state.modals.usage_modal.as_ref().unwrap();
+        assert!(!modal.loading);
+        assert_eq!(
+            modal.result,
+            Some(crate::tui::usage::UsageLoadResult::MissingCli)
+        );
+
+        assert!(state.close_usage_modal());
+        assert!(!state.usage_modal_visible());
+        assert_eq!(state.pending_usage_request_id, None);
+    }
+
+    #[test]
+    fn usage_modal_scroll_clamps_to_overflow() {
+        let mut state = MissionControlState::default();
+        let report = crate::tui::usage::UsageReport {
+            generated_at: Some("now".to_string()),
+            help: Vec::new(),
+            warning: None,
+            providers: vec![crate::tui::usage::UsageProviderRow {
+                provider: "p".to_string(),
+                label: "Provider".to_string(),
+                source: "source".to_string(),
+                plan: None,
+                status: "fresh".to_string(),
+                windows: vec![
+                    crate::tui::usage::UsageWindowRow {
+                        label: "window".to_string(),
+                        kind: "rolling".to_string(),
+                        percent_remaining_basis_points: 5000,
+                        percent_used_basis_points: Some(5000),
+                        reset_text: None,
+                        resets_at: None,
+                        spent_usd: None,
+                        limit_usd: None,
+                    };
+                    4
+                ],
+            }],
+        };
+        state.open_usage_modal_loading();
+        state.set_usage_modal_result(crate::tui::usage::UsageLoadResult::Loaded(report));
+
+        assert!(state.scroll_usage_down_by(100, 3, 80));
+        assert_eq!(state.modals.usage_modal.as_ref().unwrap().scroll, 8);
+        assert!(state.scroll_usage_up_by(2, 3, 80));
+        assert_eq!(state.modals.usage_modal.as_ref().unwrap().scroll, 6);
+        assert!(state.scroll_usage_up_by(u16::MAX, 3, 80));
+        assert_eq!(state.modals.usage_modal.as_ref().unwrap().scroll, 0);
     }
 
     #[test]

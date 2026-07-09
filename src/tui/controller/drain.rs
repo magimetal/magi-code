@@ -28,6 +28,7 @@ pub(crate) struct DrainResult {
         Result<crate::model_catalog::CatalogForUi, String>,
         usize,
     )>,
+    pub(crate) usage_loaded: Vec<(u64, crate::tui::usage::UsageLoadResult)>,
     pub(crate) git_refresh: Option<git::GitRefreshReason>,
     pub(crate) git_refresh_finished: Vec<u64>,
     pub(crate) startup_loaded: Vec<(u64, Result<TuiStartupLoaded, String>)>,
@@ -42,6 +43,7 @@ impl PartialEq for DrainResult {
             && self.run_finished == other.run_finished
             && self.model_catalog_finished == other.model_catalog_finished
             && self.model_catalog_loaded.len() == other.model_catalog_loaded.len()
+            && self.usage_loaded == other.usage_loaded
             && self.git_refresh == other.git_refresh
             && self.git_refresh_finished == other.git_refresh_finished
             && self.startup_loaded == other.startup_loaded
@@ -222,6 +224,28 @@ pub(crate) fn apply_control_event_to_state(
             result
                 .model_catalog_loaded
                 .push((request_id, catalog_result, visible_rows));
+        }
+        TuiEvent::UsageLoaded {
+            request_id,
+            result: usage_result,
+        } => {
+            if state.pending_usage_request_id != Some(request_id) || !state.usage_modal_visible() {
+                return;
+            }
+            state.pending_usage_request_id = None;
+            let status = match &usage_result {
+                crate::tui::usage::UsageLoadResult::Loaded(report)
+                    if report.providers.is_empty() =>
+                {
+                    "no provider usage data available"
+                }
+                crate::tui::usage::UsageLoadResult::Loaded(_) => "provider usage loaded",
+                crate::tui::usage::UsageLoadResult::MissingCli => "quota-axi is not installed",
+                crate::tui::usage::UsageLoadResult::Error(_) => "failed to load provider usage",
+            };
+            state.set_usage_modal_result(usage_result.clone());
+            state.status = status.to_string();
+            result.usage_loaded.push((request_id, usage_result));
         }
         TuiEvent::LoginInstructions(instructions) => {
             state.set_login_instructions(instructions.url, instructions.message);

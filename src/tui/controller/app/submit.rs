@@ -101,6 +101,14 @@ impl MissionControlApp {
                 self.open_models_modal(ui_state, terminal_area);
                 return false;
             }
+            TuiSubmitCommand::Usage(Some(_)) => {
+                ui_state.status = "usage: /usage".to_string();
+                return false;
+            }
+            TuiSubmitCommand::Usage(None) => {
+                self.open_usage_modal(ui_state);
+                return false;
+            }
             TuiSubmitCommand::Mcp(Some(_)) => {
                 ui_state.status = "usage: /mcp".to_string();
                 return false;
