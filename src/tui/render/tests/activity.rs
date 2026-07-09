@@ -82,11 +82,11 @@ fn render_activity_tree_includes_compact_metadata_without_raw_detail_noise() {
         metadata,
     });
 
-    let backend = TestBackend::new(120, 20);
+    let backend = TestBackend::new(200, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let layout = layout_for(Rect::new(0, 0, 120, 20), &state);
+    let layout = layout_for(Rect::new(0, 0, 200, 20), &state);
     let rendered = rendered_text_in_area(buffer, layout.activity_tree);
 
     assert!(rendered.contains("bash cargo test • exit 101 • lines 12"));

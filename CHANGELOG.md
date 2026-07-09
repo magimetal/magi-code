@@ -7,6 +7,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ## [Unreleased]
 
 ### Added
+- Activity tree rows in Mission Control now show a local wall-clock timestamp (`HH:MM:SS`) prefix on the left so it is clear when each item arrived.
 
 - Eval coverage for four previously-uncovered production tools: `hash_edit`, `list_files`, `diagnostics`, and `references` (3 cases each).
 

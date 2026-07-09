@@ -82,6 +82,10 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             let base_style = MATRIX_GREEN.label(selected, activity_focused);
             let metadata = compact_activity_metadata(&node.metadata.fields, 2);
             let mut spans = vec![
+                Span::styled(
+                    format!("{} ", node.started_at.format("%H:%M:%S")),
+                    MATRIX_GREEN.dim(activity_focused),
+                ),
                 Span::styled(prefix, base_style),
                 Span::styled(
                     marker,

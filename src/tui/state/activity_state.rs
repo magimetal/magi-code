@@ -335,6 +335,11 @@ impl MissionControlState {
                     .get(&id)
                     .map(|n| (n.preview.clone(), n.preview_truncated))
                     .unwrap_or_default();
+                let started_at = self
+                    .nodes
+                    .get(&id)
+                    .map(|node| node.started_at)
+                    .unwrap_or_else(chrono::Local::now);
                 let parent_for_transcript = attached_parent_id.clone();
                 let metadata_label = metadata.label.clone();
                 let root_activity = parent_for_transcript
@@ -348,6 +353,7 @@ impl MissionControlState {
                         kind: kind.clone(),
                         status,
                         metadata,
+                        started_at,
                         preview,
                         preview_truncated,
                     },
@@ -374,6 +380,7 @@ impl MissionControlState {
                             kind: ActivityKind::Diagnostic,
                             status: ActivityStatus::Running,
                             metadata: ActivityMetadata::new(id.as_str()),
+                            started_at: chrono::Local::now(),
                             preview: String::new(),
                             preview_truncated: false,
                         },
@@ -446,6 +453,7 @@ impl MissionControlState {
                             status,
                             metadata: metadata
                                 .unwrap_or_else(|| ActivityMetadata::new(id.as_str())),
+                            started_at: chrono::Local::now(),
                             preview: String::new(),
                             preview_truncated: false,
                         },
