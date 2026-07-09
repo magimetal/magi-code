@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Eval coverage for four previously-uncovered production tools: `hash_edit`, `list_files`, `diagnostics`, and `references` (3 cases each).
+
+### Changed
+
+- Consolidated eval cases onto the unified `read` tool: removed standalone `web_fetch` and `skill` case suites and migrated URL, `skill://`, `session://`, `issue://`, `pr://`, `:N-M`, and `:raw` selector coverage into `cases/read` (4 → 15 cases). Updated eval harness totals to 75 cases across 16 tools.
+
 ## [0.54.0] - 2026-07-08
 
 ### Added

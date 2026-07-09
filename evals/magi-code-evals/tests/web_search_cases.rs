@@ -100,7 +100,7 @@ fn all_three_poc_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
     assert!(web_summary.all_passed());
     assert_eq!(
         read_summary.total + bash_summary.total + web_summary.total,
-        14
+        25
     );
 }
 
@@ -121,13 +121,49 @@ impl Agent for PocAgent {
     fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
         let (tool, args) = if instruction.contains("Cargo.toml and README.md") {
             ("read", json!({"paths": ["Cargo.toml", "README.md"]}))
+        } else if instruction.contains("selector suffix path src/lib.rs:10-34") {
+            ("read", json!({"paths": ["src/lib.rs:10-34"]}))
         } else if instruction.contains("offset 10 and limit 25") {
             (
                 "read",
                 json!({"paths": ["src/lib.rs"], "offset": 10, "limit": 25}),
             )
-        } else if instruction.contains("Cargo.toml") {
+        } else if instruction.contains("Open Cargo.toml") {
             ("read", json!({"paths": ["Cargo.toml"]}))
+        } else if instruction.contains("doc.rust-lang.org/book/ch04-00-understanding-ownership") {
+            (
+                "read",
+                json!({"paths": ["https://doc.rust-lang.org/book/ch04-00-understanding-ownership.html"]}),
+            )
+        } else if instruction.contains("serde.rs/derive.html") {
+            ("read", json!({"paths": ["https://serde.rs/derive.html"]}))
+        } else if instruction
+            .contains("docs.rs/reqwest/latest/reqwest/blocking/struct.Client.html:raw")
+        {
+            (
+                "read",
+                json!({"paths": ["https://docs.rs/reqwest/latest/reqwest/blocking/struct.Client.html:raw"]}),
+            )
+        } else if instruction.contains("skill://rust-dev") {
+            ("read", json!({"paths": ["skill://rust-dev"]}))
+        } else if instruction.contains("skill://cli-github") {
+            ("read", json!({"paths": ["skill://cli-github"]}))
+        } else if instruction.contains("skill://writer-optimize/examples.md") {
+            (
+                "read",
+                json!({"paths": ["skill://writer-optimize/examples.md"]}),
+            )
+        } else if instruction.contains("session://550e8400-e29b-41d4-a716-446655440000") {
+            (
+                "read",
+                json!({"paths": ["session://550e8400-e29b-41d4-a716-446655440000"]}),
+            )
+        } else if instruction.contains("issue://107") {
+            ("read", json!({"paths": ["issue://107"]}))
+        } else if instruction.contains("pr://42") {
+            ("read", json!({"paths": ["pr://42"]}))
+        } else if instruction.contains("selector suffix path README.md:raw") {
+            ("read", json!({"paths": ["README.md:raw"]}))
         } else if instruction.contains("README.md") && instruction.contains("Read") {
             ("read", json!({"paths": ["README.md"]}))
         } else if instruction.contains("cargo test read_cases")

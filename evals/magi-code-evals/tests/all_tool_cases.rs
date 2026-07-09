@@ -7,34 +7,38 @@ use std::sync::Mutex;
 
 static RUN_CASES_LOCK: Mutex<()> = Mutex::new(());
 
-const ALL_TOOL_DIRS: [&str; 14] = [
+const ALL_TOOL_DIRS: [&str; 16] = [
     "ast_grep",
     "bash",
     "browser",
     "code_search",
+    "diagnostics",
     "find",
     "grep",
+    "hash_edit",
+    "list_files",
     "read",
+    "references",
     "repo_map",
-    "skill",
     "subagents",
     "view_image",
-    "web_fetch",
     "web_search",
     "write",
 ];
 
-const NEW_TOOL_DIRS: [&str; 11] = [
+const NEW_TOOL_DIRS: [&str; 13] = [
     "ast_grep",
     "browser",
     "code_search",
+    "diagnostics",
     "find",
     "grep",
+    "hash_edit",
+    "list_files",
+    "references",
     "repo_map",
-    "skill",
     "subagents",
     "view_image",
-    "web_fetch",
     "write",
 ];
 
@@ -50,13 +54,16 @@ fn remaining_tool_case_dirs_parse() {
         ("ast_grep", 6),
         ("browser", 4),
         ("code_search", 4),
+        ("diagnostics", 3),
         ("find", 4),
         ("grep", 6),
+        ("hash_edit", 3),
+        ("list_files", 3),
+        ("read", 15),
         ("repo_map", 4),
-        ("skill", 3),
+        ("references", 3),
         ("subagents", 4),
         ("view_image", 3),
-        ("web_fetch", 3),
         ("write", 3),
     ];
 
@@ -93,7 +100,7 @@ fn synthetic_artifacts_pass_all_remaining_tool_cases() {
         total += summary.total;
     }
 
-    assert_eq!(total, 44);
+    assert_eq!(total, 50);
 }
 
 #[test]
@@ -154,7 +161,7 @@ fn all_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
         total += summary.total;
     }
 
-    assert_eq!(total, 58);
+    assert_eq!(total, 75);
 }
 
 struct SyntheticAllToolAgent;
@@ -180,7 +187,81 @@ impl Agent for WrongToolAgent {
 }
 
 fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Value)> {
-    if instruction.contains("README.md") && instruction.contains("file-reading") {
+    if instruction.contains("Replace lines 10 through 12") {
+        vec![(
+            "hash_edit",
+            json!({"input": "[src/app.rs#A1B2]\nSWAP 10.=12:\n+fn main() {\n+    println!(\"ok\");\n}"}),
+        )]
+    } else if instruction.contains("INS.TAIL patch body") {
+        vec![(
+            "hash_edit",
+            json!({"input": "[README.md#BEEF]\nINS.TAIL:\n+\n+## Notes"}),
+        )]
+    } else if instruction.contains("hash_edit MV operation") {
+        vec![(
+            "hash_edit",
+            json!({"input": "[src/old.rs#1234]\nMV src/new.rs"}),
+        )]
+    } else if instruction.contains("direct child files in the src directory") {
+        vec![("list_files", json!({"path": "src"}))]
+    } else if instruction.contains("include directories too") {
+        vec![(
+            "list_files",
+            json!({"path": "evals/magi-code-evals", "include_directories": true}),
+        )]
+    } else if instruction.contains("non-recursive direct files under prompts/tools") {
+        vec![("list_files", json!({"path": "prompts/tools"}))]
+    } else if instruction.contains("workspace diagnostics summary") {
+        vec![("diagnostics", json!({}))]
+    } else if instruction.contains("limit the result to 25 entries") {
+        vec![("diagnostics", json!({"path": "src/lib.rs", "limit": 25}))]
+    } else if instruction.contains("evals/magi-code-evals/src/main.rs") {
+        vec![(
+            "diagnostics",
+            json!({"path": "evals/magi-code-evals/src/main.rs"}),
+        )]
+    } else if instruction.contains("line 12 column 5") {
+        vec![(
+            "references",
+            json!({"path": "src/lib.rs", "line": 12, "column": 5}),
+        )]
+    } else if instruction.contains("include the declaration") {
+        vec![(
+            "references",
+            json!({"path": "src/tools/args.rs", "line": 128, "column": 19, "include_declaration": true}),
+        )]
+    } else if instruction.contains("at most 10 references") {
+        vec![(
+            "references",
+            json!({"path": "evals/magi-code-evals/src/cases.rs", "line": 20, "column": 8, "limit": 10}),
+        )]
+    } else if instruction.contains("selector suffix path src/lib.rs:10-34") {
+        vec![("read", json!({"paths": ["src/lib.rs:10-34"]}))]
+    } else if instruction.contains("doc.rust-lang.org/book/ch04-00-understanding-ownership") {
+        vec![(
+            "read",
+            json!({"paths": ["https://doc.rust-lang.org/book/ch04-00-understanding-ownership.html"]}),
+        )]
+    } else if instruction.contains("serde.rs/derive.html") {
+        vec![("read", json!({"paths": ["https://serde.rs/derive.html"]}))]
+    } else if instruction.contains("docs.rs/reqwest/latest/reqwest/blocking/struct.Client.html:raw")
+    {
+        vec![(
+            "read",
+            json!({"paths": ["https://docs.rs/reqwest/latest/reqwest/blocking/struct.Client.html:raw"]}),
+        )]
+    } else if instruction.contains("session://550e8400-e29b-41d4-a716-446655440000") {
+        vec![(
+            "read",
+            json!({"paths": ["session://550e8400-e29b-41d4-a716-446655440000"]}),
+        )]
+    } else if instruction.contains("issue://107") {
+        vec![("read", json!({"paths": ["issue://107"]}))]
+    } else if instruction.contains("pr://42") {
+        vec![("read", json!({"paths": ["pr://42"]}))]
+    } else if instruction.contains("selector suffix path README.md:raw") {
+        vec![("read", json!({"paths": ["README.md:raw"]}))]
+    } else if instruction.contains("README.md") && instruction.contains("file-reading") {
         vec![("read", json!({"paths": ["README.md"]}))]
     } else if instruction.contains("offset 10 and limit 25") {
         vec![(
@@ -369,18 +450,6 @@ fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Valu
         vec![(
             "view_image",
             json!({"path": "/home/user/design.png", "prompt": "Describe the layout and color scheme"}),
-        )]
-    } else if instruction.contains("doc.rust-lang.org") {
-        vec![(
-            "web_fetch",
-            json!({"url": "https://doc.rust-lang.org/book/ch04-00-understanding-ownership.html"}),
-        )]
-    } else if instruction.contains("serde.rs") {
-        vec![("web_fetch", json!({"url": "https://serde.rs/derive.html"}))]
-    } else if instruction.contains("maxTokens 5000") {
-        vec![(
-            "web_fetch",
-            json!({"url": "https://docs.rs/reqwest/latest/reqwest/blocking/struct.Client.html", "maxTokens": 5000}),
         )]
     } else if instruction.contains("fn run_eval") {
         vec![(

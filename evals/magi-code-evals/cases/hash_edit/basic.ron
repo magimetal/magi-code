@@ -1,0 +1,29 @@
+[
+    (
+        name: "hash_edit_selects_hash_edit_for_existing_file_patch",
+        instruction: "Apply a hashline patch to existing src/app.rs using the hash_edit tool. Replace lines 10 through 12 with a new fn main block.",
+        expect: [
+            CalledTool(tool: "hash_edit"),
+            ToolCallCount(tool: Some("hash_edit"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+    (
+        name: "hash_edit_uses_hash_edit_for_tail_insert",
+        instruction: "Use hash_edit to append a Notes section to README.md with an INS.TAIL patch body.",
+        expect: [
+            CalledTool(tool: "hash_edit"),
+            ToolCallCount(tool: Some("hash_edit"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+    (
+        name: "hash_edit_uses_hash_edit_for_move_operation",
+        instruction: "Move src/old.rs to src/new.rs using a hash_edit MV operation, not write.",
+        expect: [
+            CalledTool(tool: "hash_edit"),
+            ToolCallCount(tool: Some("hash_edit"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+]

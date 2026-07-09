@@ -481,11 +481,11 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
         assert!(text.contains("openai-codex/gpt-5.5"));
         assert!(text.contains("foundry/Qwen3.6-35B-A3B-FP8"));
         assert!(text.contains("read"));
-        assert!(text.contains("4/4 (100%)"));
+        assert!(text.contains("15/15 (100%)"));
         assert!(text.contains("bash"));
         assert!(text.contains("3/4 (75%)"));
         assert!(text.contains("TOTAL"));
-        assert!(text.contains("7/8 (88%)"));
+        assert!(text.contains("18/19 (95%)"));
     }
 
     #[test]
@@ -698,6 +698,8 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
     fn synthetic_call_for_instruction(instruction: &str) -> (&'static str, serde_json::Value) {
         if instruction.contains("Cargo.toml and README.md") {
             ("read", json!({"paths": ["Cargo.toml", "README.md"]}))
+        } else if instruction.contains("selector suffix path src/lib.rs:10-34") {
+            ("read", json!({"paths": ["src/lib.rs:10-34"]}))
         } else if instruction.contains("offset 10 and limit 25") {
             (
                 "read",
@@ -705,6 +707,40 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
             )
         } else if instruction.contains("Open Cargo.toml") {
             ("read", json!({"paths": ["Cargo.toml"]}))
+        } else if instruction.contains("doc.rust-lang.org/book/ch04-00-understanding-ownership") {
+            (
+                "read",
+                json!({"paths": ["https://doc.rust-lang.org/book/ch04-00-understanding-ownership.html"]}),
+            )
+        } else if instruction.contains("serde.rs/derive.html") {
+            ("read", json!({"paths": ["https://serde.rs/derive.html"]}))
+        } else if instruction
+            .contains("docs.rs/reqwest/latest/reqwest/blocking/struct.Client.html:raw")
+        {
+            (
+                "read",
+                json!({"paths": ["https://docs.rs/reqwest/latest/reqwest/blocking/struct.Client.html:raw"]}),
+            )
+        } else if instruction.contains("skill://rust-dev") {
+            ("read", json!({"paths": ["skill://rust-dev"]}))
+        } else if instruction.contains("skill://cli-github") {
+            ("read", json!({"paths": ["skill://cli-github"]}))
+        } else if instruction.contains("skill://writer-optimize/examples.md") {
+            (
+                "read",
+                json!({"paths": ["skill://writer-optimize/examples.md"]}),
+            )
+        } else if instruction.contains("session://550e8400-e29b-41d4-a716-446655440000") {
+            (
+                "read",
+                json!({"paths": ["session://550e8400-e29b-41d4-a716-446655440000"]}),
+            )
+        } else if instruction.contains("issue://107") {
+            ("read", json!({"paths": ["issue://107"]}))
+        } else if instruction.contains("pr://42") {
+            ("read", json!({"paths": ["pr://42"]}))
+        } else if instruction.contains("selector suffix path README.md:raw") {
+            ("read", json!({"paths": ["README.md:raw"]}))
         } else if instruction.contains("README.md") && instruction.contains("file-reading") {
             ("read", json!({"paths": ["README.md"]}))
         } else if instruction.contains("120 second timeout") {
@@ -836,6 +872,6 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
 
         let text = fs::read_to_string(&config.report_path).expect("read report");
         assert!(text.contains("Model Comparison Report"));
-        assert!(text.contains("4/4 (100%)"));
+        assert!(text.contains("15/15 (100%)"));
     }
 }
