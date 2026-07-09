@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed transcript text selection copy mismatch: selection byte offsets were computed at the actual viewport wrap width, but copied text was sliced from a cached string built at hardcoded width 48. `finish_selection` now threads the real transcript width through a new `visual_text_for_width` function, so copied content matches the highlighted region when terminal width differs from 48.
+- Fixed config test self-deadlock: `missing_auth_and_selection_errors_use_resolved_mc_home_paths` acquired the global `env_lock()` and then called `isolate_env()`, which re-acquires the same non-reentrant `Mutex`, deadlocking the test thread. The held lock then stalled every later env-mutating test (including `missing_auth_diagnostic_uses_loaded_custom_provider_without_global_settings`) until the 60s+ per-test timeout. Removed the redundant outer `env_lock()` since the test body never mutates env directly.
 
 ### Added
 - Activity tree rows in Mission Control now show a local wall-clock timestamp (`HH:MM:SS`) prefix on the left so it is clear when each item arrived.
