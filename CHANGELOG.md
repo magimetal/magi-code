@@ -11,6 +11,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed transcript text selection copy mismatch: selection byte offsets were computed at the actual viewport wrap width, but copied text was sliced from a cached string built at hardcoded width 48. `finish_selection` now threads the real transcript width through a new `visual_text_for_width` function, so copied content matches the highlighted region when terminal width differs from 48.
 
 ### Added
+- Added `/usage` Mission Control command that opens a provider usage/quota modal backed by `quota-axi --json`, run off the UI thread and parsed as schema v2 usage JSON into providers/windows with percentage-remaining gauge bars. Missing `quota-axi` shows `npm install -g quota-axi` install instructions instead of failing. Classic shell reports the command as TUI-only.
 - Activity tree rows in Mission Control now show a local wall-clock timestamp (`HH:MM:SS`) prefix on the left so it is clear when each item arrived.
 
 - Eval coverage for four previously-uncovered production tools: `hash_edit`, `list_files`, `diagnostics`, and `references` (3 cases each).
