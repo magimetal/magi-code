@@ -224,33 +224,52 @@ pub(crate) fn format_percent_basis_points(basis_points: u16) -> String {
     }
 }
 
-pub(crate) fn usage_visual_rows(result: Option<&UsageLoadResult>, wrap_width: u16) -> usize {
-    match result {
-        None => wrapped_rows("Loading provider usage…", wrap_width),
-        Some(UsageLoadResult::MissingCli) => {
-            wrapped_rows(QUOTA_AXI_INSTALL_INSTRUCTIONS, wrap_width)
-        }
-        Some(UsageLoadResult::Error(message)) => wrapped_rows(
-            &format!("Could not load usage: {message}\n\nExpected command: quota-axi --json"),
-            wrap_width,
-        ),
-        Some(UsageLoadResult::Loaded(report)) if report.providers.is_empty() => {
+/// Plain-text content for the usage modal states that render as a single
+/// wrapped block of text. Returns `None` for the loaded-with-providers state,
+/// which renders as a mix of text and gauge rows instead. Shared by the
+/// renderer and the scroll-overflow calculation so the two never disagree
+/// about how many visual rows the content occupies.
+pub(crate) fn usage_text_content(
+    loading: bool,
+    result: Option<&UsageLoadResult>,
+) -> Option<String> {
+    if loading || result.is_none() {
+        return Some("Loading provider usage…".to_string());
+    }
+    match result.unwrap() {
+        UsageLoadResult::MissingCli => Some(QUOTA_AXI_INSTALL_INSTRUCTIONS.to_string()),
+        UsageLoadResult::Error(message) => Some(format!(
+            "Could not load usage: {message}\n\nExpected command: quota-axi --json"
+        )),
+        UsageLoadResult::Loaded(report) if report.providers.is_empty() => {
             let mut text = "No provider usage data available. Run provider login/setup commands, then rerun /usage.".to_string();
             if !report.help.is_empty() {
                 text.push_str("\n\n");
                 text.push_str(&report.help.join("\n"));
             }
-            wrapped_rows(&text, wrap_width)
+            Some(text)
         }
-        Some(UsageLoadResult::Loaded(report)) => {
-            usize::from(report.generated_at.is_some())
-                + report
-                    .providers
-                    .iter()
-                    .map(|provider| 1 + provider.windows.len() * 2 + 1)
-                    .sum::<usize>()
-        }
+        UsageLoadResult::Loaded(_) => None,
     }
+}
+
+pub(crate) fn usage_visual_rows(
+    loading: bool,
+    result: Option<&UsageLoadResult>,
+    wrap_width: u16,
+) -> usize {
+    if let Some(text) = usage_text_content(loading, result) {
+        return wrapped_rows(&text, wrap_width);
+    }
+    let Some(UsageLoadResult::Loaded(report)) = result else {
+        return 0;
+    };
+    usize::from(report.generated_at.is_some())
+        + report
+            .providers
+            .iter()
+            .map(|provider| 1 + provider.windows.len() * 2 + 1)
+            .sum::<usize>()
 }
 
 fn wrapped_rows(text: &str, wrap_width: u16) -> usize {
@@ -343,5 +362,21 @@ mod tests {
     fn maps_non_json_stdout_to_parse_error() {
         let error = parse_usage_report("not json").unwrap_err();
         assert_eq!(error, "quota-axi returned non-JSON output");
+    }
+
+    #[test]
+    fn usage_visual_rows_matches_wrapped_row_count_for_long_error_line() {
+        let long_line = "x".repeat(200);
+        let result = UsageLoadResult::Error(long_line);
+        let wrap_width = 20;
+        let expected = wrapped_rows(
+            &usage_text_content(false, Some(&result)).unwrap(),
+            wrap_width,
+        );
+        assert_eq!(
+            usage_visual_rows(false, Some(&result), wrap_width),
+            expected
+        );
+        assert!(expected > 1);
     }
 }

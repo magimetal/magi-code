@@ -1190,7 +1190,7 @@ impl MissionControlState {
         let Some(modal) = &self.modals.usage_modal else {
             return 0;
         };
-        crate::tui::usage::usage_visual_rows(modal.result.as_ref(), wrap_width)
+        crate::tui::usage::usage_visual_rows(modal.loading, modal.result.as_ref(), wrap_width)
             .saturating_sub(visible_rows.max(1) as usize)
     }
 

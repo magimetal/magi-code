@@ -3,15 +3,15 @@ use crate::tui::{
     state::MissionControlState,
     theme::MATRIX_GREEN,
     usage::{
-        QUOTA_AXI_INSTALL_INSTRUCTIONS, UsageLoadResult, UsageProviderRow, UsageWindowRow,
-        format_percent_basis_points,
+        UsageLoadResult, UsageProviderRow, UsageWindowRow, format_percent_basis_points,
+        usage_text_content,
     },
 };
 use ratatui::{
     Frame,
     layout::Rect,
     text::{Line, Span},
-    widgets::{Gauge, Paragraph},
+    widgets::{Gauge, Paragraph, Wrap},
 };
 
 const USAGE_MODAL: ModalSpec = ModalSpec {
@@ -63,11 +63,21 @@ pub(in crate::tui::render) fn draw_usage_modal(
     let Some(body) = body_area(text_area) else {
         return;
     };
-    let rows = usage_rows(modal_state.loading, modal_state.result.as_ref());
-    let scroll = state.usage_render_scroll(body.height, body.width) as usize;
+    let scroll = state.usage_render_scroll(body.height, body.width);
+    if let Some(text) = usage_text_content(modal_state.loading, modal_state.result.as_ref()) {
+        frame.render_widget(
+            Paragraph::new(text)
+                .style(MATRIX_GREEN.pane())
+                .wrap(Wrap { trim: false })
+                .scroll((scroll, 0)),
+            body,
+        );
+        return;
+    }
+    let rows = usage_rows(modal_state.result.as_ref());
     for (offset, row) in rows
         .into_iter()
-        .skip(scroll)
+        .skip(scroll as usize)
         .take(body.height as usize)
         .enumerate()
     {
@@ -106,52 +116,32 @@ fn body_area(text_area: Rect) -> Option<Rect> {
     (height > 0).then_some(Rect::new(text_area.x, y, text_area.width, height))
 }
 
-fn usage_rows(loading: bool, result: Option<&UsageLoadResult>) -> Vec<UsageRenderRow> {
-    if loading || result.is_none() {
-        return text_rows("Loading provider usage…");
+fn usage_rows(result: Option<&UsageLoadResult>) -> Vec<UsageRenderRow> {
+    let Some(UsageLoadResult::Loaded(report)) = result else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    if let Some(generated_at) = &report.generated_at {
+        rows.push(text_row(format!("Generated: {generated_at}")));
     }
-    match result.unwrap() {
-        UsageLoadResult::MissingCli => text_rows(QUOTA_AXI_INSTALL_INSTRUCTIONS),
-        UsageLoadResult::Error(message) => text_rows(&format!(
-            "Could not load usage: {message}\n\nExpected command: quota-axi --json"
-        )),
-        UsageLoadResult::Loaded(report) if report.providers.is_empty() => {
-            let mut text = "No provider usage data available. Run provider login/setup commands, then rerun /usage.".to_string();
-            if !report.help.is_empty() {
-                text.push_str("\n\n");
-                text.push_str(&report.help.join("\n"));
-            }
-            text_rows(&text)
-        }
-        UsageLoadResult::Loaded(report) => {
-            let mut rows = Vec::new();
-            if let Some(generated_at) = &report.generated_at {
-                rows.push(text_row(format!("Generated: {generated_at}")));
-            }
-            if let Some(warning) = &report.warning {
-                rows.push(text_row(format!("Warning: {warning}")));
-            }
-            for provider in &report.providers {
-                rows.push(provider_row(provider));
-                for window in &provider.windows {
-                    rows.push(window_text_row(window));
-                    rows.push(UsageRenderRow::Gauge(UsageGaugeRow {
-                        label: format!(
-                            "{} remaining",
-                            format_percent_basis_points(window.percent_remaining_basis_points)
-                        ),
-                        basis_points: window.percent_remaining_basis_points,
-                    }));
-                }
-                rows.push(text_row(""));
-            }
-            rows
-        }
+    if let Some(warning) = &report.warning {
+        rows.push(text_row(format!("Warning: {warning}")));
     }
-}
-
-fn text_rows(text: &str) -> Vec<UsageRenderRow> {
-    text.lines().map(text_row).collect()
+    for provider in &report.providers {
+        rows.push(provider_row(provider));
+        for window in &provider.windows {
+            rows.push(window_text_row(window));
+            rows.push(UsageRenderRow::Gauge(UsageGaugeRow {
+                label: format!(
+                    "{} remaining",
+                    format_percent_basis_points(window.percent_remaining_basis_points)
+                ),
+                basis_points: window.percent_remaining_basis_points,
+            }));
+        }
+        rows.push(text_row(""));
+    }
+    rows
 }
 
 fn text_row(text: impl Into<String>) -> UsageRenderRow {
