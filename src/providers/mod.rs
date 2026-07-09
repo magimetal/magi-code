@@ -20,7 +20,7 @@ pub(crate) use claude_code::claude_code_messages_body;
 pub(crate) use openai::openai_compatible_responses_body;
 pub(crate) use openai::{
     CodexRefreshedAuth, codex_account_id_for, codex_responses_body, codex_sse_headers,
-    openai_compatible_chat_completions_body,
+    normalize_codex_model, openai_compatible_chat_completions_body,
 };
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
 pub(crate) use prompt_dump::{PromptDumpProviderTarget, provider_prompt_dump};

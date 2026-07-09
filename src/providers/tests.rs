@@ -991,7 +991,8 @@ fn codex_compatible_request_construction_targets_chatgpt_backend() {
     assert_eq!(http.url, CODEX_RESPONSES_URL);
     assert_eq!(http.headers["authorization"], format!("Bearer {token}"));
     assert_eq!(http.headers["chatgpt-account-id"], "acct_123");
-    assert_eq!(http.headers["originator"], "pi");
+    assert_eq!(http.headers["originator"], "codex_cli_rs");
+    assert_eq!(http.headers["user-agent"], "codex_cli_rs/0.144.0");
     assert_eq!(http.headers["openai-beta"], "responses=experimental");
     assert_eq!(http.body["model"], "codex-test");
     assert_eq!(http.body["store"], false);
@@ -1002,6 +1003,25 @@ fn codex_compatible_request_construction_targets_chatgpt_backend() {
     assert_eq!(http.body["tool_choice"], "auto");
     assert_eq!(http.body["parallel_tool_calls"], true);
     assert_tool_schema_contract(&http.body["tools"]);
+}
+
+#[test]
+fn codex_compatible_request_normalizes_gpt_5_6_short_aliases() {
+    let token = fake_jwt("acct_123");
+    for (alias, canonical) in [
+        ("luna", "gpt-5.6-luna"),
+        ("terra", "gpt-5.6-terra"),
+        ("sol", "gpt-5.6-sol"),
+        ("gpt-5.6", "gpt-5.6-sol"),
+    ] {
+        let provider =
+            OpenAiCodexProvider::new(alias, token.clone(), None, CapturingTransport::default());
+        let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]);
+
+        let http = provider.build_http_request(&request).unwrap();
+
+        assert_eq!(http.body["model"], canonical);
+    }
 }
 
 #[test]
@@ -1025,7 +1045,8 @@ fn codex_model_catalog_request_uses_chatgpt_models_endpoint_and_oauth_headers() 
     );
     assert_eq!(http.headers["authorization"], format!("Bearer {token}"));
     assert_eq!(http.headers["chatgpt-account-id"], "acct_123");
-    assert_eq!(http.headers["originator"], "pi");
+    assert_eq!(http.headers["originator"], "codex_cli_rs");
+    assert_eq!(http.headers["user-agent"], "codex_cli_rs/0.144.0");
     assert_eq!(http.headers["accept"], "application/json");
     assert_eq!(http.body, Value::Null);
 }

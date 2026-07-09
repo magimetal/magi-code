@@ -115,11 +115,17 @@ fn hash_edit_tool_schema_is_present() {
 }
 
 #[test]
-fn provider_headers_use_package_user_agent_for_runtime_requests() {
+fn provider_headers_use_package_user_agent_for_openai_compatible_requests() {
     let expected = format!("magi-code/{}", env!("CARGO_PKG_VERSION"));
 
     assert_eq!(sse_json_headers(None)["user-agent"], expected);
     assert_eq!(model_catalog_headers(None)["user-agent"], expected);
+}
+
+#[test]
+fn codex_headers_use_codex_cli_rs_user_agent() {
+    let expected = "codex_cli_rs/0.144.0";
+
     assert_eq!(codex_sse_headers("token", "acct")["user-agent"], expected);
     assert_eq!(
         codex_model_catalog_headers("token", "acct")["user-agent"],

@@ -62,8 +62,9 @@ impl<T> OpenAiCodexProvider<T> {
         account_id: Option<String>,
         transport: T,
     ) -> Self {
+        let model = model.into();
         Self {
-            model: model.into(),
+            model: normalize_codex_model(&model).to_string(),
             access_token: access_token.into(),
             account_id,
             transport,
@@ -147,6 +148,16 @@ pub(crate) fn codex_account_id_for(
     account_id: &Option<String>,
 ) -> anyhow::Result<String> {
     OpenAiCodexProvider::<()>::codex_account_id_for(access_token, account_id)
+}
+
+pub(crate) fn normalize_codex_model(model: &str) -> &str {
+    match model {
+        "luna" => "gpt-5.6-luna",
+        "terra" => "gpt-5.6-terra",
+        "sol" => "gpt-5.6-sol",
+        "gpt-5.6" => "gpt-5.6-sol",
+        _ => model,
+    }
 }
 
 impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {

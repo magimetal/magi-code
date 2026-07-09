@@ -8,7 +8,7 @@ mod headers;
 mod tests;
 
 pub use codex::OpenAiCodexProvider;
-pub(crate) use codex::{CodexRefreshedAuth, codex_account_id_for};
+pub(crate) use codex::{CodexRefreshedAuth, codex_account_id_for, normalize_codex_model};
 pub use compatible::OpenAiCompatibleProvider;
 
 #[cfg(test)]

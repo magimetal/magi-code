@@ -1551,6 +1551,34 @@ fn model_catalog_switch_uses_fresh_cache_and_preserves_settings() {
 }
 
 #[test]
+fn model_catalog_switch_normalizes_openai_codex_short_aliases() {
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    write_catalog_cache(
+        &paths,
+        providers::OPENAI_CODEX_PROVIDER,
+        &[
+            ModelCatalogEntry::new_codex("gpt-5.6-luna"),
+            ModelCatalogEntry::new_codex("gpt-5.6-sol"),
+        ],
+    )
+    .unwrap();
+    let auth = AuthState::Missing {
+        provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
+    };
+
+    let (_provider, model, notice) = switch_model(&paths, &auth, "openai-codex/luna").unwrap();
+    assert_eq!(model, "gpt-5.6-luna");
+    assert!(notice.is_none());
+    let saved = crate::config::read_settings(&paths).unwrap();
+    assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-5.6-luna"));
+
+    let (_provider, model, notice) = switch_model(&paths, &auth, "openai-codex/gpt-5.6").unwrap();
+    assert_eq!(model, "gpt-5.6-sol");
+    assert!(notice.is_none());
+}
+
+#[test]
 fn model_catalog_switch_preserves_unknown_top_level_settings_fields() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));

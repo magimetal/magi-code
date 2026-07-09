@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed OpenAI Codex GPT-5.6 model routing: short aliases `luna`, `terra`, and `sol` now normalize to canonical `gpt-5.6-*` slugs, `gpt-5.6` routes to `gpt-5.6-sol`, and Codex backend requests use Codex CLI header parity so `gpt-5.6-luna` no longer returns `model not found` for ChatGPT-backed OAuth accounts.
+
 ## [0.54.1] - 2026-07-09
 
 ### Fixed

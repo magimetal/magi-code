@@ -908,12 +908,22 @@ pub(crate) fn cached_model_thinking_metadata(
         })
 }
 
+fn normalize_switch_model_id(model_id: ModelId) -> Result<ModelId, ModelIdError> {
+    if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
+        let normalized = providers::normalize_codex_model(model_id.model());
+        if normalized != model_id.model() {
+            return ModelId::from_parts(model_id.provider(), normalized);
+        }
+    }
+    Ok(model_id)
+}
+
 pub fn switch_model(
     paths: &McPaths,
     _auth_state: &AuthState,
     model_id: &str,
 ) -> anyhow::Result<(String, String, Option<String>)> {
-    let model_id = ModelId::parse(model_id)?;
+    let model_id = normalize_switch_model_id(ModelId::parse(model_id)?)?;
     let settings = read_settings(paths)?;
     let catalog = if model_id.provider() == providers::CLAUDE_CODE_PROVIDER {
         CatalogLoadResult {
