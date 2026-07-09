@@ -70,6 +70,7 @@ pub(crate) struct ActivityNode {
     pub(crate) kind: ActivityKind,
     pub(crate) status: ActivityStatus,
     pub(crate) metadata: ActivityMetadata,
+    pub(crate) started_at: chrono::DateTime<chrono::Local>,
     pub(crate) preview: String,
     pub(crate) preview_truncated: bool,
 }
