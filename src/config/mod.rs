@@ -2191,7 +2191,6 @@ mod tests {
 
     #[test]
     fn missing_auth_and_selection_errors_use_resolved_mc_home_paths() {
-        let _lock = crate::test_support::env::env_lock();
         let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("custom-mc-home"));
