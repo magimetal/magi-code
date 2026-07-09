@@ -45,6 +45,32 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.54.1`
+
+`v0.54.1` is a patch release fixing transcript text-selection copy mismatch, a config test self-deadlock, and adding the `/usage` Mission Control command, activity tree timestamps, eval coverage for `hash_edit`/`list_files`/`diagnostics`/`references`, the `ui-render-throttle-audit` skill, and cleanup of legacy `web_fetch`/`edit`/`skill` tool remnants.
+
+Before tagging `v0.54.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.54.1"` and README badges or version references match.
+2. Confirm the `v0.54.1` changelog calls out:
+   - Fixed transcript text selection copy mismatch: copied text now threads the real transcript width through `visual_text_for_width` instead of slicing from a cached width-48 string.
+   - Fixed config test self-deadlock: removed redundant outer `env_lock()` in `missing_auth_and_selection_errors_use_resolved_mc_home_paths` that re-entered the non-reentrant `Mutex` via `isolate_env()`.
+   - Added `/usage` Mission Control command opening a provider usage/quota modal backed by `quota-axi --json`, with install guidance when `quota-axi` is missing.
+   - Activity tree rows show a local wall-clock timestamp (`HH:MM:SS`) prefix.
+   - Eval coverage for `hash_edit`, `list_files`, `diagnostics`, and `references` (3 cases each).
+   - Added on-demand `ui-render-throttle-audit` agent skill for TUI frame-rate/UI-thread auditing.
+   - Removed standalone `web_fetch` tool remnants in favor of `read`/`url_fetch`; deleted `ToolCapability::WebFetch`, `WebFetchArgs`, dispatch arm, prompt, and doc references.
+   - Removed stale `edit` tool remnants: deleted `tools.edit` config example, settings compatibility handling, and regression tests; `hash_edit` is the sole edit path.
+   - Removed standalone `skill` tool remnants from prompts/docs; `read` with `skill://` is the only skill-content access path.
+   - Consolidated eval cases onto the unified `read` tool (4 → 15 cases, 75 total across 16 tools).
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.54.1`.
+5. Commit with subject `release: v0.54.1`.
+6. Create and push the immutable annotated tag `v0.54.1`.
+7. Publish a GitHub Release for `v0.54.1` using the changelog notes.
+
+Do not tag `v0.54.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.54.0`
 
 `v0.54.0` is a minor release adding LSP-backed live diagnostics, `--color` CLI flag, exit-code taxonomy, and shipping security, supply-chain, and reliability fixes across subagent scheduling, MCP OAuth, redaction boundaries, session persistence races, cross-process locking, self-update supply-chain hardening, and `deny.toml` validation.

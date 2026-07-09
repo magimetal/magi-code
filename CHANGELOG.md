@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.54.1] - 2026-07-09
+
 ### Fixed
 
 - Fixed transcript text selection copy mismatch: selection byte offsets were computed at the actual viewport wrap width, but copied text was sliced from a cached string built at hardcoded width 48. `finish_selection` now threads the real transcript width through a new `visual_text_for_width` function, so copied content matches the highlighted region when terminal width differs from 48.
