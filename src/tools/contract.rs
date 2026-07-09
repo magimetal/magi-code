@@ -1,5 +1,4 @@
 pub(crate) mod arg_key {
-    pub(crate) const URL: &str = "url";
     pub(crate) const PATH: &str = "path";
     pub(crate) const INCLUDE_DIRECTORIES: &str = "include_directories";
     pub(crate) const PROMPT: &str = "prompt";
@@ -35,11 +34,7 @@ pub(crate) mod arg_key {
 }
 
 pub(crate) mod display_label {
-    pub(crate) const URL: &str = "URL";
     pub(crate) const STATUS: &str = "STATUS";
-    pub(crate) const CONTENT_TYPE: &str = "CONTENT_TYPE";
-    pub(crate) const TITLE: &str = "TITLE";
-    pub(crate) const BYTES: &str = "BYTES";
     pub(crate) const PATH: &str = "PATH";
     pub(crate) const PATHS: &str = "PATHS";
     pub(crate) const OFFSET: &str = "OFFSET";
@@ -159,7 +154,6 @@ pub(crate) mod metadata_key {
 }
 
 pub(crate) mod summary_metadata_label {
-    pub(crate) const URL: &str = "url";
     pub(crate) const BYTES: &str = "bytes";
     pub(crate) const EDIT_COUNT: &str = "edit_count";
     pub(crate) const EXIT_CODE: &str = "exit_code";
@@ -189,7 +183,6 @@ pub(crate) mod tool_name {
     pub(crate) const LIST_FILES: &str = "list_files";
     pub(crate) const REPO_MAP: &str = "repo_map";
     pub(crate) const SUBAGENTS: &str = "subagents";
-    pub(crate) const WEB_FETCH: &str = "web_fetch";
     pub(crate) const WEB_SEARCH: &str = "web_search";
     pub(crate) const CODE_SEARCH: &str = "code_search";
     pub(crate) const AST_GREP: &str = "ast_grep";

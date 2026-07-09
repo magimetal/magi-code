@@ -28,8 +28,8 @@ mod repo_map;
 mod result;
 mod runtime;
 mod skill;
+pub(crate) mod url_fetch;
 mod view_image;
-mod web_fetch;
 mod workspace;
 
 pub use capability::ToolCapability;

@@ -119,7 +119,7 @@ Skill discovery loads `SKILL.md` frontmatter and bodies locally, but the normal 
 - zed-themes
 ```
 
-Full skill content enters context only when model calls the built-in `skill` tool. This keeps the base prompt compact while advertising available capabilities.
+Full skill content enters context only when model calls `read` on `skill://<name>` or `skill://<name>/<relative-reference>`. This keeps the base prompt compact while advertising available capabilities.
 
 Skill root priority, highest last-write wins:
 
@@ -162,7 +162,7 @@ Prompt cache material includes provider id, model, system prompt, and conversati
 - Prompt section order is stable: system → tools → subagents → skills → additional context files.
 - Dynamic context uses `<Additional-Context-Files>` and `<Context File=PATH>` delimiters.
 - Tools are listed in prompt text and separately supplied as provider-native JSON schemas.
-- Skills list only names/descriptions until `skill` tool loads full content.
+- Skills list only names/descriptions until `read skill://...` loads full content.
 - Runtime facts are bounded, local, and non-secret by design.
 - `CLAUDE.md` and arbitrary parent `AGENTS.md` files are not discovered.
 - Provider mapping preserves system instructions outside normal user input for Responses APIs.

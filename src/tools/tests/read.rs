@@ -438,7 +438,7 @@ fn read_issue_and_pr_schemes_use_mock_gh_and_selectors() {
 }
 
 #[test]
-fn read_url_scheme_reuses_web_fetch_validation_without_network_for_unsafe_url() {
+fn read_url_scheme_reuses_url_fetch_validation_without_network_for_unsafe_url() {
     let (_temp, runtime) = runtime();
 
     let result = runtime.dispatch("read", json!({"path":"http://127.0.0.1/"}));

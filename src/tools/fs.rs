@@ -2,7 +2,7 @@ use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
         FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
-        ReadArgs, WebFetchArgs, WriteArgs,
+        ReadArgs, WriteArgs,
     },
     contract::{metadata_key as meta, tool_name},
     github_resource::{GitHubResourceKind, fetch_github_resource},
@@ -11,6 +11,7 @@ use super::{
         normalize::normalize_for_snapshot_storage,
     },
     read_selector::{LineSelector, ReadSelector, split_selector_suffix},
+    url_fetch::{UrlFetchInput, fetch_url},
 };
 use crate::{
     agent::cancellation::AgentCancellation,
@@ -522,8 +523,8 @@ impl ToolRuntime {
     }
 
     fn read_url(&self, url: &str, cancellation: &AgentCancellation) -> anyhow::Result<ReadText> {
-        let result = self.web_fetch(
-            WebFetchArgs {
+        let result = fetch_url(
+            UrlFetchInput {
                 url: url.to_string(),
                 max_tokens: None,
             }

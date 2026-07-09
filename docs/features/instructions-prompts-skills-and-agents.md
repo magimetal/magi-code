@@ -68,7 +68,7 @@ Skills are discovered from these roots and layouts:
 
 Skill name is always the directory immediately containing `SKILL.md`; the optional grouping folder is only organizational. Discovery does not recurse beyond one grouping folder.
 
-Active-working-directory skills override configured additional paths, `~/.magi-code` skills, and legacy `~/.agents` skills with the same name. Configured additional paths override `~/.magi-code` and legacy roots; later configured paths override earlier configured paths. Relative `skills.additional_paths` entries are skipped with diagnostics. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. The built-in `skill` tool loads detailed skill content on demand by discovered skill name and optional skill-local reference path.
+Active-working-directory skills override configured additional paths, `~/.magi-code` skills, and legacy `~/.agents` skills with the same name. Configured additional paths override `~/.magi-code` and legacy roots; later configured paths override earlier configured paths. Relative `skills.additional_paths` entries are skipped with diagnostics. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. Detailed skill content loads on demand through `read` targets `skill://<name>` and `skill://<name>/<relative-reference>`.
 
 ---
 

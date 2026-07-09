@@ -67,7 +67,6 @@
   },
   "tools": {
     "read": { "absolute_paths": true },
-    "edit": { "absolute_paths": true },
     "write": { "absolute_paths": true },
     "ffgrep": { "absolute_paths": true },
     "bash": { "absolute_paths": true },

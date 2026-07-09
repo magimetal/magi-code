@@ -1,12 +1,8 @@
 use super::*;
 
 #[test]
-fn edit_dispatch_is_removed_and_write_still_creates_files() {
+fn write_still_creates_files() {
     let (temp, runtime) = runtime();
-
-    let edit = runtime.dispatch("edit", json!({"path":"a.txt"}));
-    assert!(!edit.success);
-    assert_eq!(edit.content, "unknown tool 'edit'");
 
     let write = runtime.dispatch(
         "write",

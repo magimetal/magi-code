@@ -3,7 +3,7 @@ use super::{
     args::{
         AstGrepArgs, BrowserArgs, CodeSearchArgs, DiagnosticsArgs, FindArgs, GrepArgs,
         HashEditArgs, ListFilesArgs, ReadArgs, ReferencesArgs, RepoMapArgs, SubagentsArgs,
-        ViewImageArgs, WebFetchArgs, WebSearchArgs,
+        ViewImageArgs, WebSearchArgs,
     },
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext, output::redact_sensitive_text};
@@ -157,10 +157,6 @@ impl ToolRuntime {
                     .map(|runner| runner(arguments, context))
                     .ok_or_else(|| anyhow::anyhow!("subagents runtime is not configured"))
             }
-            ToolCapability::WebFetch => self.web_fetch(
-                serde_json::from_value::<WebFetchArgs>(arguments)?.validate()?,
-                &context.cancellation,
-            ),
             ToolCapability::WebSearch => self.web_search(
                 serde_json::from_value::<WebSearchArgs>(arguments)?.validate()?,
                 &context.cancellation,
@@ -431,17 +427,6 @@ mod tests {
         assert!(result.success, "{}", result.content);
         assert_eq!(result.tool_name, "hash_edit");
         assert_eq!(std::fs::read_to_string(file).unwrap(), "new\n");
-    }
-
-    #[test]
-    fn edit_dispatch_is_unknown() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-
-        let result = runtime.dispatch("edit", json!({"path":"a.txt","edits":[]}));
-
-        assert!(!result.success);
-        assert_eq!(result.content, "unknown tool 'edit'");
     }
 
     #[test]

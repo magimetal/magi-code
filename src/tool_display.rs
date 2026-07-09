@@ -483,19 +483,6 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 push_meta_value(lines, label::TOTAL_TOKENS, summary, meta::TOTAL_TOKENS);
             }
         }
-        Some(ToolCapability::WebFetch) => {
-            push_arg_string(lines, label::URL, &call.arguments, arg_key::URL);
-            push_meta_value(lines, label::STATUS, &result.metadata, meta::STATUS);
-            push_meta_value(
-                lines,
-                label::CONTENT_TYPE,
-                &result.metadata,
-                meta::CONTENT_TYPE,
-            );
-            push_meta_value(lines, label::BYTES, &result.metadata, meta::BYTES);
-            push_meta_value(lines, label::TITLE, &result.metadata, meta::TITLE);
-            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
-        }
         Some(ToolCapability::WebSearch) => {
             push_arg_string(lines, label::QUERY, &call.arguments, arg_key::QUERY);
             push_meta_value(
@@ -752,9 +739,6 @@ fn tool_label(call: &ToolCall) -> String {
             .and_then(Value::as_array)
             .map(|tasks| format!("subagents · {}", task_count_label(tasks.len())))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::WebFetch) => string_arg(&call.arguments, arg_key::URL)
-            .map(|url| format!("{} {url}", call.name))
-            .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::WebSearch | ToolCapability::CodeSearch) => {
             string_arg(&call.arguments, arg_key::QUERY)
                 .or_else(|| {
@@ -781,7 +765,6 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
                 | ToolCapability::RepoMap
                 | ToolCapability::Diagnostics
                 | ToolCapability::References
-                | ToolCapability::WebFetch
                 | ToolCapability::WebSearch
                 | ToolCapability::CodeSearch
                 | ToolCapability::Browser,
@@ -811,11 +794,6 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
         Some(ToolCapability::HashEdit) => {
             if let Some(input) = call.arguments.get(arg_key::INPUT).and_then(Value::as_str) {
                 metadata.push((summary_label::BYTES.to_string(), input.len().to_string()));
-            }
-        }
-        Some(ToolCapability::WebFetch) => {
-            if let Some(url) = string_arg(&call.arguments, arg_key::URL) {
-                metadata.push((summary_label::URL.to_string(), url));
             }
         }
         Some(ToolCapability::WebSearch) => {
@@ -1158,22 +1136,6 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                     }
                 }
             }
-        }
-        Some(ToolCapability::WebFetch) => {
-            push_summary_meta(&mut metadata, meta::STATUS, &result.metadata, meta::STATUS);
-            push_summary_meta(
-                &mut metadata,
-                meta::CONTENT_TYPE,
-                &result.metadata,
-                meta::CONTENT_TYPE,
-            );
-            push_summary_meta(&mut metadata, meta::BYTES, &result.metadata, meta::BYTES);
-            push_summary_meta(
-                &mut metadata,
-                meta::TRUNCATED,
-                &result.metadata,
-                meta::TRUNCATED,
-            );
         }
         Some(ToolCapability::WebSearch) => {
             push_summary_meta(
@@ -1794,22 +1756,6 @@ mod tests {
 
     #[test]
     fn search_tool_blocks_show_safe_query_and_result_metadata() {
-        let fetch = format_tool_block(
-            &call("web_fetch", json!({"url":"https://example.com/article"})),
-            &result(
-                "web_fetch",
-                true,
-                "article body",
-                json!({"url":"https://example.com/article","status":200,"content_type":"text/html","title":"Example","bytes":1234,"truncated":false}),
-            ),
-        );
-        assert!(fetch.contains("URL: https://example.com/article"));
-        assert!(fetch.contains("STATUS: 200"));
-        assert!(fetch.contains("CONTENT_TYPE: text/html"));
-        assert!(fetch.contains("TITLE: Example"));
-        assert!(fetch.contains("BYTES: 1234"));
-        assert!(fetch.contains("TRUNCATED: false"));
-
         let web = format_tool_block(
             &call(
                 "web_search",
@@ -1842,45 +1788,6 @@ mod tests {
         assert!(code.contains("QUERY: reqwest timeout"));
         assert!(code.contains("RESULTS: 3"));
         assert!(code.contains("TRUNCATED: true"));
-    }
-
-    #[test]
-    fn web_fetch_pending_and_summary_metadata_use_url_and_response_metadata() {
-        let fetch_call = call(
-            "web_fetch",
-            json!({"url":"https://example.com/a?token=sk-liveSecret123456"}),
-        );
-        assert!(should_show_pending_tool(&fetch_call));
-        assert_eq!(
-            tool_display_label(&fetch_call),
-            "web_fetch https://example.com/a?token=<redacted>"
-        );
-        assert_eq!(
-            pending_tool_summary_metadata(&fetch_call),
-            vec![(
-                "url".to_string(),
-                "https://example.com/a?token=sk-liveSecret123456".to_string()
-            )]
-        );
-
-        let summary = tool_summary_metadata(
-            &fetch_call,
-            &result(
-                "web_fetch",
-                true,
-                "body",
-                json!({"status":200,"content_type":"text/html","bytes":99,"truncated":true}),
-            ),
-        );
-        assert_eq!(
-            summary,
-            vec![
-                ("status".to_string(), "200".to_string()),
-                ("content_type".to_string(), "text/html".to_string()),
-                ("bytes".to_string(), "99".to_string()),
-                ("truncated".to_string(), "true".to_string()),
-            ]
-        );
     }
 
     #[test]

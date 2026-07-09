@@ -505,40 +505,6 @@ impl TryFrom<SubagentsArgs> for crate::subagents::SubagentsArgs {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct WebFetchArgs {
-    pub(crate) url: String,
-    #[serde(rename = "maxTokens")]
-    pub(crate) max_tokens: Option<u64>,
-}
-
-impl WebFetchArgs {
-    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
-        self.url = self.url.trim().to_string();
-        if self.url.is_empty() {
-            anyhow::bail!("url must not be empty");
-        }
-        let parsed = reqwest::Url::parse(&self.url)
-            .map_err(|_| anyhow::anyhow!("url must be an http(s) URL with a host"))?;
-        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-            anyhow::bail!("url must be an http(s) URL with a host");
-        }
-        if let Some(max_tokens) = self.max_tokens
-            && !(CODE_SEARCH_MIN_MAX_TOKENS..=CODE_SEARCH_MAX_MAX_TOKENS).contains(&max_tokens)
-        {
-            anyhow::bail!(
-                "maxTokens must be between {CODE_SEARCH_MIN_MAX_TOKENS} and {CODE_SEARCH_MAX_MAX_TOKENS}"
-            );
-        }
-        Ok(self)
-    }
-
-    pub(crate) fn max_tokens(&self) -> u64 {
-        self.max_tokens.unwrap_or(CODE_SEARCH_DEFAULT_MAX_TOKENS)
-    }
-}
-
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum RecencyFilter {
@@ -727,58 +693,6 @@ impl CodeSearchArgs {
 
     pub(crate) fn max_tokens(&self) -> u64 {
         self.max_tokens.unwrap_or(CODE_SEARCH_DEFAULT_MAX_TOKENS)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn web_fetch_args_validate_url_and_max_tokens() {
-        let args = serde_json::from_value::<WebFetchArgs>(json!({
-            "url": " https://example.com/path ",
-            "maxTokens": CODE_SEARCH_MIN_MAX_TOKENS
-        }))
-        .unwrap()
-        .validate()
-        .unwrap();
-        assert_eq!(args.url, "https://example.com/path");
-        assert_eq!(args.max_tokens(), CODE_SEARCH_MIN_MAX_TOKENS);
-
-        assert!(
-            serde_json::from_value::<WebFetchArgs>(json!({"url":"   "}))
-                .unwrap()
-                .validate()
-                .is_err()
-        );
-        assert!(
-            serde_json::from_value::<WebFetchArgs>(json!({"url":"file:///etc/passwd"}))
-                .unwrap()
-                .validate()
-                .is_err()
-        );
-        assert!(
-            serde_json::from_value::<WebFetchArgs>(json!({"url":"https://"}))
-                .unwrap()
-                .validate()
-                .is_err()
-        );
-        assert!(
-            serde_json::from_value::<WebFetchArgs>(
-                json!({"url":"https://example.com","maxTokens":999})
-            )
-            .unwrap()
-            .validate()
-            .is_err()
-        );
-        assert!(
-            serde_json::from_value::<WebFetchArgs>(
-                json!({"url":"https://example.com","extra":true})
-            )
-            .is_err()
-        );
     }
 }
 

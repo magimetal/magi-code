@@ -2751,22 +2751,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_update_preserves_stale_removed_edit_tool_key_as_unknown() {
-        let mut raw = json!({
-            "tools": {"edit": {"absolute_paths": false}},
-            "selected_primary_agent": "old"
-        });
-        let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap();
-        settings.selected_primary_agent = Some("new".to_string());
-
-        update_raw_from_settings(&mut raw, &settings, SettingsScope::Global).unwrap();
-
-        assert_eq!(raw["tools"]["edit"]["absolute_paths"], false);
-        assert_eq!(raw["selected_primary_agent"], "new");
-        assert!(!KNOWN_TOOL_KEYS.contains(&"edit"));
-    }
-
-    #[test]
     fn settings_update_treats_repo_map_as_known_tool_key() {
         let mut raw = json!({
             "tools": {"repo_map": {"absolute_paths": true}},

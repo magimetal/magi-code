@@ -1,8 +1,4 @@
-use super::{
-    ToolResult, ToolResultDisplay, ToolRuntime,
-    args::WebFetchArgs,
-    contract::{metadata_key as meta, tool_name},
-};
+use super::contract::metadata_key as meta;
 use crate::{agent::cancellation::AgentCancellation, output::redact_sensitive_text};
 use dom_smoothie::{Config, Readability, TextMode};
 use reqwest::{StatusCode, Url, blocking::Client, redirect::Policy};
@@ -15,14 +11,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-const WEB_FETCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const WEB_FETCH_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-const WEB_FETCH_MAX_BYTES: usize = 512 * 1024;
-const WEB_FETCH_OUTPUT_MAX_BYTES: usize = 48 * 1024;
-const WEB_FETCH_READABILITY_MIN_LENGTH: usize = 200;
+const URL_FETCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const URL_FETCH_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const URL_FETCH_MAX_BYTES: usize = 512 * 1024;
+const URL_FETCH_OUTPUT_MAX_BYTES: usize = 48 * 1024;
+const URL_FETCH_DEFAULT_MAX_TOKENS: u64 = 5_000;
+const URL_FETCH_MIN_MAX_TOKENS: u64 = 1_000;
+const URL_FETCH_MAX_MAX_TOKENS: u64 = 10_000;
+const URL_FETCH_READABILITY_MIN_LENGTH: usize = 200;
 const TRUNCATION_MARKER: &str = "\n[truncated]";
-const WEB_FETCH_CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
-const WEB_FETCH_WORKER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
+const URL_FETCH_CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const URL_FETCH_WORKER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
 struct PinnedTarget {
@@ -36,51 +35,67 @@ struct ExtractedContent {
     title: Option<String>,
 }
 
-impl ToolRuntime {
-    pub(super) fn web_fetch(
-        &self,
-        args: WebFetchArgs,
-        cancellation: &AgentCancellation,
-    ) -> anyhow::Result<ToolResult> {
-        Ok(web_fetch(args, cancellation))
+#[derive(Debug, Clone)]
+pub(crate) struct UrlFetchInput {
+    pub(crate) url: String,
+    pub(crate) max_tokens: Option<u64>,
+}
+
+impl UrlFetchInput {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        self.url = self.url.trim().to_string();
+        if self.url.is_empty() {
+            anyhow::bail!("url must not be empty");
+        }
+        let parsed = Url::parse(&self.url)
+            .map_err(|_| anyhow::anyhow!("url must be an http(s) URL with a host"))?;
+        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+            anyhow::bail!("url must be an http(s) URL with a host");
+        }
+        if let Some(max_tokens) = self.max_tokens
+            && !(URL_FETCH_MIN_MAX_TOKENS..=URL_FETCH_MAX_MAX_TOKENS).contains(&max_tokens)
+        {
+            anyhow::bail!(
+                "maxTokens must be between {URL_FETCH_MIN_MAX_TOKENS} and {URL_FETCH_MAX_MAX_TOKENS}"
+            );
+        }
+        Ok(self)
+    }
+
+    fn max_tokens(&self) -> u64 {
+        self.max_tokens.unwrap_or(URL_FETCH_DEFAULT_MAX_TOKENS)
     }
 }
 
-fn web_fetch(args: WebFetchArgs, cancellation: &AgentCancellation) -> ToolResult {
-    match web_fetch_inner(args, cancellation) {
-        Ok(result) => result,
-        Err(error) => ToolResult {
-            tool_name: tool_name::WEB_FETCH.to_string(),
-            success: false,
-            content: redact_sensitive_text(&error.to_string()),
-            metadata: json!({ (meta::TRUNCATED): false }),
-            display: ToolResultDisplay::default(),
-        },
-    }
+#[derive(Debug, Clone)]
+pub(crate) struct UrlFetchOutput {
+    pub(crate) success: bool,
+    pub(crate) content: String,
+    pub(crate) metadata: serde_json::Value,
 }
 
-fn web_fetch_inner(
-    args: WebFetchArgs,
+pub(crate) fn fetch_url(
+    input: UrlFetchInput,
     cancellation: &AgentCancellation,
-) -> anyhow::Result<ToolResult> {
+) -> anyhow::Result<UrlFetchOutput> {
     cancellation.check()?;
-    let url = Url::parse(&args.url)?;
+    let url = Url::parse(&input.url)?;
     let target = resolve_public_target(&url)?;
     cancellation.check()?;
     let client = build_pinned_client(&target)?;
     cancellation.check()?;
-    fetch_with_client(args, url, &client, cancellation)
+    fetch_with_client(input, url, &client, cancellation)
 }
 
 fn build_pinned_client(target: &PinnedTarget) -> anyhow::Result<Client> {
     Client::builder()
-        .connect_timeout(WEB_FETCH_CONNECT_TIMEOUT)
-        .timeout(WEB_FETCH_REQUEST_TIMEOUT)
+        .connect_timeout(URL_FETCH_CONNECT_TIMEOUT)
+        .timeout(URL_FETCH_REQUEST_TIMEOUT)
         .user_agent(format!("magi-code/{}", env!("CARGO_PKG_VERSION")))
         .redirect(Policy::none())
         .resolve_to_addrs(&target.host, &target.addrs)
         .build()
-        .map_err(|error| anyhow::anyhow!("web_fetch HTTP client setup failed: {error}"))
+        .map_err(|error| anyhow::anyhow!("url_fetch HTTP client setup failed: {error}"))
 }
 
 struct FetchHttpResponse {
@@ -89,49 +104,49 @@ struct FetchHttpResponse {
     bytes: Vec<u8>,
 }
 
-struct WebFetchWorkerHandle {
+struct UrlFetchWorkerHandle {
     done_receiver: mpsc::Receiver<()>,
     join_handle: JoinHandle<()>,
 }
 
-impl WebFetchWorkerHandle {
+impl UrlFetchWorkerHandle {
     fn join_or_warn(self) {
         match self
             .done_receiver
-            .recv_timeout(WEB_FETCH_WORKER_JOIN_TIMEOUT)
+            .recv_timeout(URL_FETCH_WORKER_JOIN_TIMEOUT)
         {
             Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 if self.join_handle.join().is_err() {
-                    eprintln!("magi-code warning: web_fetch HTTP worker panicked");
+                    eprintln!("magi-code warning: url_fetch HTTP worker panicked");
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 eprintln!(
-                    "magi-code warning: web_fetch HTTP worker did not exit within cleanup grace period; detaching worker"
+                    "magi-code warning: url_fetch HTTP worker did not exit within cleanup grace period; detaching worker"
                 );
             }
         }
     }
 }
 
-fn spawn_web_fetch_worker(
+fn spawn_url_fetch_worker(
     client: Client,
     url: Url,
 ) -> anyhow::Result<(
     mpsc::Receiver<anyhow::Result<FetchHttpResponse>>,
-    WebFetchWorkerHandle,
+    UrlFetchWorkerHandle,
 )> {
     let (sender, receiver) = mpsc::sync_channel(1);
     let (done_sender, done_receiver) = mpsc::sync_channel(1);
     let join_handle = thread::Builder::new()
-        .name("web-fetch-http".to_string())
+        .name("url-fetch-http".to_string())
         .spawn(move || {
             let _ = sender.send(blocking_fetch_response(client, url));
             let _ = done_sender.send(());
         })?;
     Ok((
         receiver,
-        WebFetchWorkerHandle {
+        UrlFetchWorkerHandle {
             done_receiver,
             join_handle,
         },
@@ -151,12 +166,12 @@ fn recv_cancellable<T>(
             anyhow::bail!("{timeout_label} after {}s", idle_timeout.as_secs());
         }
         let remaining = idle_timeout.saturating_sub(start.elapsed());
-        match receiver.recv_timeout(remaining.min(WEB_FETCH_CANCEL_POLL_INTERVAL)) {
+        match receiver.recv_timeout(remaining.min(URL_FETCH_CANCEL_POLL_INTERVAL)) {
             Ok(value) => return Ok(value),
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 cancellation.check()?;
-                anyhow::bail!("web_fetch HTTP worker disconnected");
+                anyhow::bail!("url_fetch HTTP worker disconnected");
             }
         }
     }
@@ -165,9 +180,9 @@ fn recv_cancellable<T>(
 fn blocking_fetch_response(client: Client, url: Url) -> anyhow::Result<FetchHttpResponse> {
     let response = client.get(url).send().map_err(|error| {
         if error.is_timeout() {
-            anyhow::anyhow!("web_fetch request timed out")
+            anyhow::anyhow!("url_fetch request timed out")
         } else {
-            anyhow::anyhow!("web_fetch network error: {error}")
+            anyhow::anyhow!("url_fetch network error: {error}")
         }
     })?;
     let status = response.status();
@@ -179,9 +194,9 @@ fn blocking_fetch_response(client: Client, url: Url) -> anyhow::Result<FetchHttp
         .to_string();
     if response
         .content_length()
-        .is_some_and(|length| length > WEB_FETCH_MAX_BYTES as u64)
+        .is_some_and(|length| length > URL_FETCH_MAX_BYTES as u64)
     {
-        anyhow::bail!("web_fetch response exceeded {WEB_FETCH_MAX_BYTES} byte limit");
+        anyhow::bail!("url_fetch response exceeded {URL_FETCH_MAX_BYTES} byte limit");
     }
     let bytes = read_bounded_body(response)?;
     Ok(FetchHttpResponse {
@@ -192,16 +207,16 @@ fn blocking_fetch_response(client: Client, url: Url) -> anyhow::Result<FetchHttp
 }
 
 fn fetch_with_client(
-    args: WebFetchArgs,
+    args: UrlFetchInput,
     url: Url,
     client: &Client,
     cancellation: &AgentCancellation,
-) -> anyhow::Result<ToolResult> {
-    let (receiver, worker) = spawn_web_fetch_worker(client.clone(), url.clone())?;
+) -> anyhow::Result<UrlFetchOutput> {
+    let (receiver, worker) = spawn_url_fetch_worker(client.clone(), url.clone())?;
     let response = match recv_cancellable(
         &receiver,
-        "web_fetch response timeout",
-        WEB_FETCH_REQUEST_TIMEOUT,
+        "url_fetch response timeout",
+        URL_FETCH_REQUEST_TIMEOUT,
         cancellation,
     ) {
         Ok(response) => response,
@@ -257,9 +272,8 @@ struct FetchResultParts<'a> {
     truncated: bool,
 }
 
-fn result(parts: FetchResultParts<'_>) -> ToolResult {
-    ToolResult {
-        tool_name: tool_name::WEB_FETCH.to_string(),
+fn result(parts: FetchResultParts<'_>) -> UrlFetchOutput {
+    UrlFetchOutput {
         success: parts.success,
         content: parts.content,
         metadata: json!({
@@ -270,7 +284,6 @@ fn result(parts: FetchResultParts<'_>) -> ToolResult {
             (meta::BYTES): parts.bytes,
             (meta::TRUNCATED): parts.truncated,
         }),
-        display: ToolResultDisplay::default(),
     }
 }
 
@@ -278,11 +291,11 @@ fn read_bounded_body(mut response: reqwest::blocking::Response) -> anyhow::Resul
     let mut bytes = Vec::new();
     response
         .by_ref()
-        .take((WEB_FETCH_MAX_BYTES + 1) as u64)
+        .take((URL_FETCH_MAX_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|error| anyhow::anyhow!("web_fetch response read failed: {error}"))?;
-    if bytes.len() > WEB_FETCH_MAX_BYTES {
-        anyhow::bail!("web_fetch response exceeded {WEB_FETCH_MAX_BYTES} byte limit");
+        .map_err(|error| anyhow::anyhow!("url_fetch response read failed: {error}"))?;
+    if bytes.len() > URL_FETCH_MAX_BYTES {
+        anyhow::bail!("url_fetch response exceeded {URL_FETCH_MAX_BYTES} byte limit");
     }
     Ok(bytes)
 }
@@ -312,7 +325,7 @@ fn readability_extract(html: &str, url: &str) -> Option<ExtractedContent> {
     let article = readability.parse().ok()?;
     let text = article.text_content.to_string();
     let text = text.trim().to_string();
-    if article.length <= WEB_FETCH_READABILITY_MIN_LENGTH || text.is_empty() {
+    if article.length <= URL_FETCH_READABILITY_MIN_LENGTH || text.is_empty() {
         return None;
     }
     let title = (!article.title.trim().is_empty()).then(|| article.title.trim().to_string());
@@ -320,7 +333,7 @@ fn readability_extract(html: &str, url: &str) -> Option<ExtractedContent> {
 }
 
 fn sanitize_and_bound(text: &str, max_tokens: u64) -> (String, bool) {
-    let cap = WEB_FETCH_OUTPUT_MAX_BYTES.min(max_tokens.saturating_mul(4) as usize);
+    let cap = URL_FETCH_OUTPUT_MAX_BYTES.min(max_tokens.saturating_mul(4) as usize);
     let mut truncated = false;
     let mut content = truncate_with_marker(text.trim(), cap, &mut truncated);
     content = redact_sensitive_text(&content);
@@ -360,11 +373,11 @@ fn truncate_to_char_boundary(text: &str, max_bytes: usize) -> &str {
 
 fn resolve_public_target(url: &Url) -> anyhow::Result<PinnedTarget> {
     if !matches!(url.scheme(), "http" | "https") {
-        anyhow::bail!("web_fetch only supports http and https URLs");
+        anyhow::bail!("url_fetch only supports http and https URLs");
     }
     let host = url
         .host_str()
-        .ok_or_else(|| anyhow::anyhow!("web_fetch URL must include a host"))?
+        .ok_or_else(|| anyhow::anyhow!("url_fetch URL must include a host"))?
         .to_string();
     let port = url.port_or_known_default().unwrap_or(80);
     let addrs = resolve_host_addrs(&host, port)?;
@@ -378,17 +391,17 @@ fn resolve_host_addrs(host: &str, port: u16) -> anyhow::Result<Vec<SocketAddr>> 
     (host, port)
         .to_socket_addrs()
         .map(|iter| iter.collect::<Vec<_>>())
-        .map_err(|error| anyhow::anyhow!("web_fetch DNS resolution failed for {host}: {error}"))
+        .map_err(|error| anyhow::anyhow!("url_fetch DNS resolution failed for {host}: {error}"))
 }
 
 fn validate_public_addrs(host: &str, addrs: Vec<SocketAddr>) -> anyhow::Result<PinnedTarget> {
     if addrs.is_empty() {
-        anyhow::bail!("web_fetch DNS resolution returned no addresses for {host}");
+        anyhow::bail!("url_fetch DNS resolution returned no addresses for {host}");
     }
     for addr in &addrs {
         if !is_public_ip(addr.ip()) {
             anyhow::bail!(
-                "web_fetch target resolves to unsafe IP address: {}",
+                "url_fetch target resolves to unsafe IP address: {}",
                 addr.ip()
             );
         }
@@ -451,7 +464,6 @@ fn is_public_ip(ip: IpAddr) -> bool {
 mod tests {
     use super::*;
     use crate::agent::cancellation::AgentCancellationHandle;
-    use serde_json::json;
     use std::{
         io::{Read, Write},
         net::{Ipv4Addr, Ipv6Addr, TcpListener},
@@ -541,7 +553,7 @@ mod tests {
     fn pinned_resolution_is_used_for_request() {
         let (addr, rx, handle) = fake_server(http_response("text/plain", "ok"));
         let client = pinned_loopback_client(addr);
-        let args = WebFetchArgs {
+        let args = UrlFetchInput {
             url: "http://example.test/hello".to_string(),
             max_tokens: None,
         };
@@ -569,7 +581,7 @@ mod tests {
         let (addr, rx, handle) = fake_server(response);
         let client = pinned_loopback_client(addr);
         let result = fetch_with_client(
-            WebFetchArgs {
+            UrlFetchInput {
                 url: "http://example.test/redirect".to_string(),
                 max_tokens: None,
             },
@@ -589,12 +601,12 @@ mod tests {
     fn content_length_over_max_bytes_fails_before_reading_body() {
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\nsmall",
-            WEB_FETCH_MAX_BYTES + 1
+            URL_FETCH_MAX_BYTES + 1
         );
         let (addr, _, handle) = fake_server(response);
         let client = pinned_loopback_client(addr);
         let error = fetch_with_client(
-            WebFetchArgs {
+            UrlFetchInput {
                 url: "http://example.test/too-large".to_string(),
                 max_tokens: None,
             },
@@ -611,12 +623,12 @@ mod tests {
     fn streamed_body_over_max_bytes_fails_without_content_length() {
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n{}",
-            "x".repeat(WEB_FETCH_MAX_BYTES + 1)
+            "x".repeat(URL_FETCH_MAX_BYTES + 1)
         );
         let (addr, _, handle) = fake_server(response);
         let client = pinned_loopback_client(addr);
         let error = fetch_with_client(
-            WebFetchArgs {
+            UrlFetchInput {
                 url: "http://example.test/stream-too-large".to_string(),
                 max_tokens: None,
             },
@@ -643,7 +655,7 @@ mod tests {
         let secret = "sk-webFetchSecret123456";
         let body = format!(
             "failure token={secret} {}",
-            "x".repeat(WEB_FETCH_OUTPUT_MAX_BYTES)
+            "x".repeat(URL_FETCH_OUTPUT_MAX_BYTES)
         );
         let response = format!(
             "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
@@ -653,7 +665,7 @@ mod tests {
         let (addr, _, handle) = fake_server(response);
         let client = pinned_loopback_client(addr);
         let result = fetch_with_client(
-            WebFetchArgs {
+            UrlFetchInput {
                 url: "http://example.test/error".to_string(),
                 max_tokens: Some(10_000),
             },
@@ -666,7 +678,7 @@ mod tests {
         assert!(!result.success);
         assert_eq!(result.metadata[meta::STATUS], 500);
         assert_eq!(result.metadata[meta::TRUNCATED], true);
-        assert!(result.content.len() <= WEB_FETCH_OUTPUT_MAX_BYTES);
+        assert!(result.content.len() <= URL_FETCH_OUTPUT_MAX_BYTES);
         assert!(!result.content.contains(secret));
         assert!(result.content.contains("<redacted>"));
     }
@@ -704,7 +716,7 @@ mod tests {
         let (content, truncated) = sanitize_and_bound(
             &format!(
                 "{{\"token\":\"{secret}\"}}{}",
-                "x".repeat(WEB_FETCH_OUTPUT_MAX_BYTES)
+                "x".repeat(URL_FETCH_OUTPUT_MAX_BYTES)
             ),
             10_000,
         );
@@ -712,26 +724,10 @@ mod tests {
         assert!(content.ends_with(TRUNCATION_MARKER));
         assert!(!content.contains(secret));
         assert!(content.contains("<redacted>"));
-        assert!(content.len() <= WEB_FETCH_OUTPUT_MAX_BYTES);
+        assert!(content.len() <= URL_FETCH_OUTPUT_MAX_BYTES);
 
         let extracted = extract_content("{\"ok\":true}", "application/json", "https://example.com");
         assert_eq!(extracted.text, "{\"ok\":true}");
-    }
-
-    #[test]
-    fn canceled_before_fetch_returns_failure_without_network() {
-        let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
-            AgentCancellation::default().child_token();
-        handle.cancel();
-        let result = web_fetch(
-            WebFetchArgs {
-                url: "http://127.0.0.1/".to_string(),
-                max_tokens: None,
-            },
-            &cancellation,
-        );
-        assert!(!result.success);
-        assert_eq!(result.content, "prompt canceled");
     }
 
     #[test]
@@ -758,7 +754,7 @@ mod tests {
         let start = Instant::now();
 
         let error = fetch_with_client(
-            WebFetchArgs {
+            UrlFetchInput {
                 url: "http://example.test/hang".to_string(),
                 max_tokens: None,
             },
@@ -773,18 +769,5 @@ mod tests {
         server.join().unwrap();
         assert_eq!(error.to_string(), "prompt canceled");
         assert!(start.elapsed() < Duration::from_secs(2));
-    }
-
-    #[test]
-    fn dispatch_reaches_web_fetch_match_arm_without_external_network() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let result = runtime.dispatch("web_fetch", json!({"url":"http://127.0.0.1/"}));
-        assert!(!result.success);
-        assert!(
-            result.content.contains("unsafe IP address"),
-            "{}",
-            result.content
-        );
     }
 }

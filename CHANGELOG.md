@@ -19,6 +19,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Consolidated eval cases onto the unified `read` tool: removed standalone `web_fetch` and `skill` case suites and migrated URL, `skill://`, `session://`, `issue://`, `pr://`, `:N-M`, and `:raw` selector coverage into `cases/read` (4 → 15 cases). Updated eval harness totals to 75 cases across 16 tools.
+- Removed standalone `web_fetch` tool remnants: extracted URL-fetch logic into internal `url_fetch` module (used by `read`), deleted `ToolCapability::WebFetch`, `WebFetchArgs`, dispatch arm, tool-display metadata, standalone prompt, and feature/security doc references.
+- Removed stale `edit` tool remnants: deleted `tools.edit` config example, stale settings compatibility handling, and negative regression tests; `hash_edit` remains the sole edit path.
+- Removed standalone `skill` tool remnants from prompts/docs: `read` with `skill://` is now documented as the only skill-content access path; `src/tools/skill.rs` helper and `metadata_key::SKILL` (used by `read skill://`) remain intact.
 
 ## [0.54.0] - 2026-07-08
 

@@ -91,14 +91,9 @@ fn chat_completion_tools_cache_matches_uncached_transform_and_preserves_order() 
 }
 
 #[test]
-fn hash_edit_tool_schema_is_present_and_edit_is_absent() {
+fn hash_edit_tool_schema_is_present() {
     let definitions = mvp_tool_definitions_json();
     let definitions = definitions.as_array().unwrap();
-    assert!(
-        definitions
-            .iter()
-            .all(|definition| definition["name"] != "edit")
-    );
     let hash_edit = definitions
         .iter()
         .find(|definition| definition["name"] == "hash_edit")
@@ -110,13 +105,6 @@ fn hash_edit_tool_schema_is_present_and_edit_is_absent() {
     assert_eq!(parameters["properties"]["input"]["type"], "string");
 
     let chat_tools = chat_completion_tools_json(true);
-    assert!(
-        chat_tools
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|tool| tool["function"]["name"] != "edit")
-    );
     let chat_hash_edit = chat_tools
         .as_array()
         .unwrap()

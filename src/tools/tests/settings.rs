@@ -368,14 +368,6 @@ fn runtime_argument_validation_rejects_unknown_fields() {
     assert!(!bash.success);
     assert!(bash.content.contains("unknown field"), "{}", bash.content);
 
-    let edit = runtime.dispatch("edit", json!({"path":"a.txt"}));
-    assert!(!edit.success);
-    assert!(
-        edit.content.contains("unknown tool 'edit'"),
-        "{}",
-        edit.content
-    );
-
     let parallel = runtime.dispatch(
         "subagents",
         json!({"tasks":[{"intent":"inspect","unexpected":true}],"concurrency":1}),
@@ -385,14 +377,6 @@ fn runtime_argument_validation_rejects_unknown_fields() {
         parallel.content.contains("unknown field"),
         "{}",
         parallel.content
-    );
-
-    let skill = runtime.dispatch("skill", json!({"name":"test", "unexpected": true}));
-    assert!(!skill.success);
-    assert!(
-        skill.content.contains("unknown tool 'skill'"),
-        "{}",
-        skill.content
     );
 
     let web = runtime.dispatch("web_search", json!({"query":"rust", "unexpected": true}));
