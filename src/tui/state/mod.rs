@@ -548,7 +548,11 @@ impl MissionControlState {
         before != position
     }
 
-    pub(crate) fn finish_selection(&mut self, pane: TuiPane) -> Option<String> {
+    pub(crate) fn finish_selection(
+        &mut self,
+        pane: TuiPane,
+        transcript_wrap_width: u16,
+    ) -> Option<String> {
         let selection = self.selection.take()?;
         if selection.pane != pane {
             return None;
@@ -556,10 +560,11 @@ impl MissionControlState {
         let (start, end) = selection.byte_range()?;
         match pane {
             TuiPane::Prompt => self.input.get(start..end).map(ToOwned::to_owned),
-            TuiPane::Transcript => self
-                .transcript_visual_text()
-                .get(start..end)
-                .map(ToOwned::to_owned),
+            TuiPane::Transcript => {
+                super::transcript_cards::visual_text_for_width(self, transcript_wrap_width.max(1))
+                    .get(start..end)
+                    .map(ToOwned::to_owned)
+            }
             _ => None,
         }
         .filter(|text| !text.is_empty())

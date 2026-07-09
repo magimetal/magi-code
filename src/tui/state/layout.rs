@@ -312,6 +312,7 @@ impl MissionControlState {
         rows
     }
 
+    #[cfg(test)]
     pub(crate) fn transcript_visual_text(&self) -> String {
         if let Some(text) = self.transcript_cache.borrow().visual_text.clone() {
             return text;

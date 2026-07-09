@@ -471,7 +471,10 @@ fn tool_card_headers_show_tool_label_while_body_keeps_metadata() {
         crate::tui::input::selection::TextPosition::new(visual.len(), 0, visual.len()),
     );
     let copied = state
-        .finish_selection(crate::tui::layout::TuiPane::Transcript)
+        .finish_selection(
+            crate::tui::layout::TuiPane::Transcript,
+            CARD_LAYOUT_MIN_WIDTH,
+        )
         .expect("copied text");
     assert!(
         copied.contains("🔧Tool: read\n  STATUS: success"),
@@ -1032,7 +1035,7 @@ fn compact_code_gutter_visual_selection_copy_starts_at_visible_code_text() {
     state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
 
     assert_eq!(
-        state.finish_selection(crate::tui::layout::TuiPane::Transcript),
+        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
         Some("alpha".to_string())
     );
 }
@@ -1062,7 +1065,7 @@ fn wide_code_gutter_visual_selection_copy_starts_at_visible_code_text() {
     state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
 
     assert_eq!(
-        state.finish_selection(crate::tui::layout::TuiPane::Transcript),
+        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
         Some("alpha".to_string())
     );
 }
@@ -1088,7 +1091,7 @@ fn wide_assistant_literal_pipe_copy_selection_preserves_authored_text() {
     state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
 
     assert_eq!(
-        state.finish_selection(crate::tui::layout::TuiPane::Transcript),
+        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
         Some("│ literal".to_string())
     );
 }
@@ -1132,7 +1135,7 @@ fn compact_visual_lines_at_narrow_widths_have_no_card_border_and_copy_has_no_art
         assert!(!rendered.contains('│'), "width {width}");
         assert!(!rendered.contains('─'), "width {width}");
 
-        let copy_text = state.transcript_visual_text();
+        let copy_text = visual_text_for_width(&state, width);
         let copy_len = copy_text.len();
         state.start_selection(
             crate::tui::layout::TuiPane::Transcript,
@@ -1143,7 +1146,7 @@ fn compact_visual_lines_at_narrow_widths_have_no_card_border_and_copy_has_no_art
             crate::tui::input::selection::TextPosition::new(copy_len, 0, copy_len),
         );
         let copied = state
-            .finish_selection(crate::tui::layout::TuiPane::Transcript)
+            .finish_selection(crate::tui::layout::TuiPane::Transcript, width)
             .expect("copied text");
         assert!(copied.contains("hello compact copy"));
         assert!(copied.contains("plain assistant answer"));
@@ -1224,7 +1227,10 @@ fn wide_visual_text_position_maps_decorated_body_to_copy_text() {
     state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
     state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
     assert_eq!(
-        state.finish_selection(crate::tui::layout::TuiPane::Transcript),
+        state.finish_selection(
+            crate::tui::layout::TuiPane::Transcript,
+            CARD_LAYOUT_MIN_WIDTH
+        ),
         Some("hello".to_string())
     );
 }

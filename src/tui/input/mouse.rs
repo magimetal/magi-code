@@ -552,7 +552,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
             })
             .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
         (Some(render::TuiPane::Prompt), MouseEventKind::Up(MouseButton::Left)) => {
-            let copy = state.finish_selection(render::TuiPane::Prompt);
+            let copy = state.finish_selection(render::TuiPane::Prompt, 0);
             if let Some(text) = copy {
                 MouseHandlingResult::copy(text)
             } else if let Some(area) = layout
@@ -576,8 +576,13 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                 MouseHandlingResult::changed(false)
             }
         }
-        (Some(render::TuiPane::Transcript), MouseEventKind::Up(MouseButton::Left)) => state
-            .finish_selection(render::TuiPane::Transcript)
+        (Some(render::TuiPane::Transcript), MouseEventKind::Up(MouseButton::Left)) => layout
+            .pane_area(render::TuiPane::Transcript)
+            .and_then(|area| {
+                let text_area =
+                    render::content_text_area_for_pane(render::TuiPane::Transcript, area);
+                state.finish_selection(render::TuiPane::Transcript, text_area.width.max(1))
+            })
             .map(MouseHandlingResult::copy)
             .unwrap_or_else(|| MouseHandlingResult::changed(false)),
         (_, MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left)) => {
