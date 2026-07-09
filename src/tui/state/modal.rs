@@ -1700,8 +1700,10 @@ mod tests {
 
     #[test]
     fn usage_modal_open_result_close_clears_pending_request() {
-        let mut state = MissionControlState::default();
-        state.pending_usage_request_id = Some(7);
+        let mut state = MissionControlState {
+            pending_usage_request_id: Some(7),
+            ..Default::default()
+        };
 
         state.open_usage_modal_loading();
         assert!(state.usage_modal_visible());
