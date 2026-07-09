@@ -868,7 +868,7 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
     let mut custom_supported =
         crate::model_catalog::ModelCatalogEntry::new("local-ai", "plain-model");
     custom_supported.reasoning_efforts =
-        Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec());
+        Some(crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec());
     let mut codex_disabled = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5");
     codex_disabled.reasoning_efforts = Some(vec![crate::thinking::ThinkingLevel::Default]);
     crate::model_catalog::write_catalog_cache_for_configured_provider(
@@ -886,7 +886,7 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
 
     assert_eq!(
         cached_thinking_levels_for_model(&paths, "local-ai", "plain-model"),
-        crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec()
+        crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec()
     );
     assert_eq!(
         cached_thinking_levels_for_model(&paths, crate::providers::OPENAI_CODEX_PROVIDER, "gpt-5"),
@@ -894,7 +894,7 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
     );
     assert_eq!(
         cached_thinking_levels_for_model(&paths, crate::providers::OPENAI_CODEX_PROVIDER, "o3"),
-        crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec()
+        crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec()
     );
     assert_eq!(
         cached_thinking_levels_for_model(&paths, "local-ai", "gpt-5"),
@@ -3067,7 +3067,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     app.config.custom_providers = custom_providers;
     app.config.thinking_level = crate::thinking::ThinkingLevel::High;
     let mut supported = crate::model_catalog::ModelCatalogEntry::new("local-ai", "gpt-next");
-    supported.reasoning_efforts = Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec());
+    supported.reasoning_efforts = Some(crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec());
     let mut unsupported = crate::model_catalog::ModelCatalogEntry::new("local-ai", "plain-next");
     unsupported.reasoning_efforts = Some(vec![crate::thinking::ThinkingLevel::Default]);
     crate::model_catalog::write_catalog_cache_for_configured_provider(
@@ -3089,7 +3089,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     assert_eq!(ui_state.model, "gpt-next");
     assert_eq!(
         ui_state.thinking_levels,
-        crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec()
+        crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec()
     );
     assert_eq!(
         ui_state.effective_thinking_level,

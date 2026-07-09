@@ -4,7 +4,7 @@ use crate::providers::anthropic::{
 };
 use crate::{
     config::AnthropicCacheTtl, model_catalog::resolve_claude_code_model_alias,
-    providers::ProviderRequest,
+    providers::ProviderRequest, thinking::ThinkingLevel,
 };
 use serde_json::Value;
 
@@ -37,6 +37,7 @@ pub(crate) fn claude_code_messages_body(
             Some(system_prefix),
             cache_ttl,
             max_output_tokens,
+            ThinkingLevel::Default,
         ),
         None => anthropic_messages_body_with_system_prefix_without_cache_control(
             &resolved_model,

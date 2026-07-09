@@ -17,6 +17,7 @@ use crate::{
         replay_trace::ReplayDropTrace,
         sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
     },
+    thinking::ThinkingLevel,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -43,6 +44,7 @@ pub struct AnthropicProvider<T> {
     transport: T,
     cache_ttl: AnthropicCacheTtl,
     max_output_tokens: Option<u64>,
+    thinking_level: ThinkingLevel,
 }
 
 impl<T: fmt::Debug> fmt::Debug for AnthropicProvider<T> {
@@ -54,6 +56,7 @@ impl<T: fmt::Debug> fmt::Debug for AnthropicProvider<T> {
             .field("transport", &self.transport)
             .field("cache_ttl", &self.cache_ttl)
             .field("max_output_tokens", &self.max_output_tokens)
+            .field("thinking_level", &self.thinking_level)
             .finish()
     }
 }
@@ -66,6 +69,7 @@ impl<T> AnthropicProvider<T> {
             transport,
             cache_ttl: AnthropicCacheTtl::default(),
             max_output_tokens: None,
+            thinking_level: ThinkingLevel::Default,
         }
     }
 
@@ -79,6 +83,11 @@ impl<T> AnthropicProvider<T> {
         self
     }
 
+    pub fn with_thinking_level(mut self, level: ThinkingLevel) -> Self {
+        self.thinking_level = level;
+        self
+    }
+
     pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
         HttpRequest {
             method: "POST".to_string(),
@@ -89,6 +98,7 @@ impl<T> AnthropicProvider<T> {
                 request,
                 self.cache_ttl,
                 self.max_output_tokens,
+                self.thinking_level,
             ),
         }
     }
@@ -177,6 +187,7 @@ pub(crate) fn anthropic_messages_body(
         request,
         AnthropicCacheTtl::default(),
         max_output_tokens,
+        ThinkingLevel::Default,
     )
 }
 
@@ -185,8 +196,16 @@ pub(crate) fn anthropic_messages_body_with_cache_ttl(
     request: &ProviderRequest,
     cache_ttl: AnthropicCacheTtl,
     max_output_tokens: Option<u64>,
+    thinking_level: ThinkingLevel,
 ) -> Value {
-    anthropic_messages_body_with_system_prefix(model, request, None, cache_ttl, max_output_tokens)
+    anthropic_messages_body_with_system_prefix(
+        model,
+        request,
+        None,
+        cache_ttl,
+        max_output_tokens,
+        thinking_level,
+    )
 }
 
 pub(crate) fn anthropic_messages_body_with_system_prefix(
@@ -195,6 +214,7 @@ pub(crate) fn anthropic_messages_body_with_system_prefix(
     system_prefix: Option<&str>,
     cache_ttl: AnthropicCacheTtl,
     max_output_tokens: Option<u64>,
+    thinking_level: ThinkingLevel,
 ) -> Value {
     anthropic_messages_body_with_system_prefix_inner(
         model,
@@ -202,6 +222,7 @@ pub(crate) fn anthropic_messages_body_with_system_prefix(
         system_prefix,
         Some(cache_ttl),
         max_output_tokens,
+        thinking_level,
     )
 }
 
@@ -217,6 +238,7 @@ pub(crate) fn anthropic_messages_body_with_system_prefix_without_cache_control(
         system_prefix,
         None,
         max_output_tokens,
+        ThinkingLevel::Default,
     )
 }
 
@@ -226,18 +248,23 @@ fn anthropic_messages_body_with_system_prefix_inner(
     system_prefix: Option<&str>,
     cache_ttl: Option<AnthropicCacheTtl>,
     max_output_tokens: Option<u64>,
+    thinking_level: ThinkingLevel,
 ) -> Value {
     let mut state = AnthropicBodyBuildState::default();
     for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
     }
     state.trace_dropped_replay_items();
+    let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
     let mut body = json!({
         "model": model,
-        "max_tokens": max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+        "max_tokens": max_tokens,
         "stream": request.stream,
         "messages": state.messages,
     });
+    if let Some(budget_tokens) = anthropic_thinking_budget_tokens(thinking_level, max_tokens) {
+        body["thinking"] = json!({"type":"enabled","budget_tokens": budget_tokens});
+    }
     if let Some(cache_ttl) = cache_ttl {
         body["cache_control"] = anthropic_cache_control_json(cache_ttl);
     }
@@ -249,6 +276,15 @@ fn anthropic_messages_body_with_system_prefix_inner(
         body["tools"] = anthropic_tools_json(tool_definitions);
     }
     body
+}
+
+fn anthropic_thinking_budget_tokens(level: ThinkingLevel, max_tokens: u64) -> Option<u64> {
+    let budget = match level {
+        ThinkingLevel::High => 16_384,
+        ThinkingLevel::Max => 32_768,
+        _ => return None,
+    };
+    (max_tokens > 1).then_some(budget.min(max_tokens.saturating_sub(1)))
 }
 
 fn anthropic_cache_control_json(cache_ttl: AnthropicCacheTtl) -> Value {
@@ -316,6 +352,10 @@ impl AnthropicBodyBuildState {
     }
 
     fn append_response_item(&mut self, item: &Value) {
+        if let Some(block) = anthropic_thinking_block(item) {
+            self.push_message("assistant", vec![block]);
+            return;
+        }
         if item.get("type").and_then(Value::as_str) == Some("function_call") {
             let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
                 self.drop_replay_item("function_call_missing_call_id");
@@ -428,6 +468,21 @@ fn anthropic_tool_input(arguments: &Value) -> Value {
     }
 }
 
+fn anthropic_thinking_block(item: &Value) -> Option<Value> {
+    match item.get("type").and_then(Value::as_str) {
+        Some("thinking") => Some(json!({
+            "type":"thinking",
+            "thinking": item.get("thinking").and_then(Value::as_str).unwrap_or_default(),
+            "signature": item.get("signature").and_then(Value::as_str).unwrap_or_default(),
+        })),
+        Some("redacted_thinking") => Some(json!({
+            "type":"redacted_thinking",
+            "data": item.get("data").and_then(Value::as_str).unwrap_or_default(),
+        })),
+        _ => None,
+    }
+}
+
 fn text_from_value(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.clone(),
@@ -495,6 +550,7 @@ pub(crate) struct AnthropicStreamParser {
     trace_events: VecDeque<ProviderStreamTraceEvent>,
     message_delta_stop_reason: Option<String>,
     pending_tools: BTreeMap<u64, PendingAnthropicTool>,
+    pending_thinking: BTreeMap<u64, PendingAnthropicThinking>,
     usage: Usage,
     saw_terminal_completion: bool,
     emitted_done: bool,
@@ -505,6 +561,21 @@ struct PendingAnthropicTool {
     id: String,
     name: String,
     arguments_text: String,
+}
+
+#[derive(Default)]
+struct PendingAnthropicThinking {
+    block_type: AnthropicThinkingBlockType,
+    thinking: String,
+    signature: Option<String>,
+    data: Option<String>,
+}
+
+#[derive(Default)]
+enum AnthropicThinkingBlockType {
+    #[default]
+    Thinking,
+    RedactedThinking,
 }
 
 impl AnthropicStreamParser {
@@ -549,6 +620,7 @@ impl AnthropicStreamParser {
             );
         }
         self.ensure_no_pending_tools("stream finish")?;
+        self.ensure_no_pending_thinking("stream finish")?;
         if !self.saw_terminal_completion {
             return Err(crate::providers::error::ProviderError::stream_terminal(
                 "missing provider stream completion before EOF",
@@ -597,41 +669,107 @@ impl AnthropicStreamParser {
                     events.push(event);
                 }
             }
-            "content_block_start"
-                if value.pointer("/content_block/type").and_then(Value::as_str)
-                    == Some("tool_use") =>
-            {
-                let index = event_index(&value, "content_block_start")?;
-                if self.pending_tools.contains_key(&index) {
-                    anyhow::bail!(
-                        "anthropic provider stream duplicate active tool content block index {index}"
-                    );
+            "content_block_start" => {
+                match value.pointer("/content_block/type").and_then(Value::as_str) {
+                    Some("tool_use") => {
+                        let index = event_index(&value, "content_block_start")?;
+                        if self.pending_tools.contains_key(&index) {
+                            anyhow::bail!(
+                                "anthropic provider stream duplicate active tool content block index {index}"
+                            );
+                        }
+                        let id = value
+                            .pointer("/content_block/id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let name = value
+                            .pointer("/content_block/name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        self.pending_tools.insert(
+                            index,
+                            PendingAnthropicTool {
+                                id,
+                                name,
+                                arguments_text: String::new(),
+                            },
+                        );
+                        semantic_progress = true;
+                        unsafe_recovery_progress = true;
+                    }
+                    Some("thinking") => {
+                        let index = event_index(&value, "content_block_start thinking")?;
+                        self.pending_thinking.insert(
+                            index,
+                            PendingAnthropicThinking {
+                                block_type: AnthropicThinkingBlockType::Thinking,
+                                thinking: value
+                                    .pointer("/content_block/thinking")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                signature: value
+                                    .pointer("/content_block/signature")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string),
+                                data: None,
+                            },
+                        );
+                        semantic_progress = true;
+                    }
+                    Some("redacted_thinking") => {
+                        let index = event_index(&value, "content_block_start redacted_thinking")?;
+                        self.pending_thinking.insert(
+                            index,
+                            PendingAnthropicThinking {
+                                block_type: AnthropicThinkingBlockType::RedactedThinking,
+                                thinking: String::new(),
+                                signature: None,
+                                data: value
+                                    .pointer("/content_block/data")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string),
+                            },
+                        );
+                        semantic_progress = true;
+                    }
+                    _ => {}
                 }
-                let id = value
-                    .pointer("/content_block/id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let name = value
-                    .pointer("/content_block/name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                self.pending_tools.insert(
-                    index,
-                    PendingAnthropicTool {
-                        id,
-                        name,
-                        arguments_text: String::new(),
-                    },
-                );
-                semantic_progress = true;
-                unsafe_recovery_progress = true;
             }
             "content_block_delta" => match value.pointer("/delta/type").and_then(Value::as_str) {
                 Some("text_delta") => {
                     if let Some(text) = value.pointer("/delta/text").and_then(Value::as_str) {
                         events.push(ProviderEvent::TextDelta(text.to_string()));
+                        semantic_progress = true;
+                    }
+                }
+                Some("thinking_delta") => {
+                    let index = event_index(&value, "content_block_delta thinking_delta")?;
+                    if let Some(delta) = value.pointer("/delta/thinking").and_then(Value::as_str)
+                        && let Some(pending) = self.pending_thinking.get_mut(&index)
+                    {
+                        pending.thinking.push_str(delta);
+                        semantic_progress = true;
+                    }
+                }
+                Some("signature_delta") => {
+                    let index = event_index(&value, "content_block_delta signature_delta")?;
+                    if let Some(signature) =
+                        value.pointer("/delta/signature").and_then(Value::as_str)
+                        && let Some(pending) = self.pending_thinking.get_mut(&index)
+                    {
+                        pending.signature = Some(signature.to_string());
+                        semantic_progress = true;
+                    }
+                }
+                Some("redacted_thinking_delta") => {
+                    let index = event_index(&value, "content_block_delta redacted_thinking_delta")?;
+                    if let Some(data) = value.pointer("/delta/data").and_then(Value::as_str)
+                        && let Some(pending) = self.pending_thinking.get_mut(&index)
+                    {
+                        pending.data.get_or_insert_with(String::new).push_str(data);
                         semantic_progress = true;
                     }
                 }
@@ -662,7 +800,21 @@ impl AnthropicStreamParser {
             },
             "content_block_stop" => {
                 let index = event_index(&value, "content_block_stop")?;
-                if let Some(pending) = self.pending_tools.remove(&index) {
+                if let Some(pending) = self.pending_thinking.remove(&index) {
+                    let response_item = match pending.block_type {
+                        AnthropicThinkingBlockType::Thinking => json!({
+                            "type":"thinking",
+                            "thinking": pending.thinking,
+                            "signature": pending.signature.unwrap_or_default(),
+                        }),
+                        AnthropicThinkingBlockType::RedactedThinking => json!({
+                            "type":"redacted_thinking",
+                            "data": pending.data.unwrap_or_default(),
+                        }),
+                    };
+                    events.push(ProviderEvent::ResponseItem(response_item));
+                    semantic_progress = true;
+                } else if let Some(pending) = self.pending_tools.remove(&index) {
                     let arguments = parse_arguments_text(&pending.arguments_text)?;
                     let response_item = json!({
                         "type":"function_call",
@@ -682,6 +834,7 @@ impl AnthropicStreamParser {
             }
             "message_stop" => {
                 self.ensure_no_pending_tools("message_stop")?;
+                self.ensure_no_pending_thinking("message_stop")?;
                 self.saw_terminal_completion = true;
                 semantic_progress = true;
                 if !self.emitted_done {
@@ -732,6 +885,22 @@ impl AnthropicStreamParser {
         } else {
             ProviderEvent::UsagePartial(self.usage.clone())
         })
+    }
+
+    fn ensure_no_pending_thinking(&self, context: &str) -> anyhow::Result<()> {
+        if self.pending_thinking.is_empty() {
+            return Ok(());
+        }
+        let indexes = self
+            .pending_thinking
+            .keys()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        Err(ProviderError::stream_terminal(format!(
+            "anthropic provider stream {context} with incomplete thinking content block index(es): {indexes}"
+        ))
+        .into())
     }
 
     fn ensure_no_pending_tools(&self, context: &str) -> anyhow::Result<()> {
@@ -1054,6 +1223,43 @@ mod tests {
     }
 
     #[test]
+    fn anthropic_request_encodes_high_and_max_thinking_with_budget_below_max_tokens() {
+        let high = AnthropicProvider::new("claude-test", "secret", CapturingTransport::default())
+            .with_max_output_tokens(Some(20_000))
+            .with_thinking_level(ThinkingLevel::High)
+            .build_http_request(&ProviderRequest::new(
+                "ignored",
+                vec![ChatMessage::user("hello")],
+            ));
+        assert_eq!(
+            high.body["thinking"],
+            json!({"type":"enabled","budget_tokens":16_384})
+        );
+
+        let max = AnthropicProvider::new("claude-test", "secret", CapturingTransport::default())
+            .with_max_output_tokens(Some(16_000))
+            .with_thinking_level(ThinkingLevel::Max)
+            .build_http_request(&ProviderRequest::new(
+                "ignored",
+                vec![ChatMessage::user("hello")],
+            ));
+        assert_eq!(max.body["thinking"]["budget_tokens"], 15_999);
+    }
+
+    #[test]
+    fn anthropic_request_omits_thinking_for_default_level() {
+        let provider =
+            AnthropicProvider::new("claude-test", "secret", CapturingTransport::default())
+                .with_thinking_level(ThinkingLevel::Default);
+        let http = provider.build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ));
+
+        assert!(http.body.get("thinking").is_none());
+    }
+
+    #[test]
     fn anthropic_request_construction_targets_messages_endpoint() {
         let provider =
             AnthropicProvider::new("claude-test", "secret", CapturingTransport::default());
@@ -1116,6 +1322,7 @@ mod tests {
             Some("prefix sys"),
             AnthropicCacheTtl::FiveMinutes,
             None,
+            ThinkingLevel::Default,
         );
 
         assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
@@ -1212,6 +1419,36 @@ mod tests {
         assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
         assert_eq!(body["messages"][2]["content"][0]["content"], "boom");
         assert_eq!(body["messages"][2]["content"][0]["is_error"], true);
+    }
+
+    #[test]
+    fn anthropic_request_preserves_thinking_blocks_before_tool_use_for_continuation() {
+        let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
+            .with_response_items(vec![
+                json!({"type":"thinking","thinking":"kept private","signature":"sig_1"}),
+                json!({"type":"redacted_thinking","data":"encrypted_1"}),
+                json!({"type":"function_call","call_id":"call_1","name":"read","arguments":"{\"path\":\"a.txt\"}"}),
+            ])
+            .with_tool_results(vec![ProviderToolResult {
+                call_id: "call_1".into(),
+                tool_name: "read".into(),
+                success: true,
+                output: "file text".into(),
+            }]);
+        let body = anthropic_messages_body("claude-test", &request, None);
+
+        let assistant_content = body["messages"][1]["content"].as_array().unwrap();
+        assert_eq!(
+            assistant_content[0],
+            json!({"type":"thinking","thinking":"kept private","signature":"sig_1"})
+        );
+        assert_eq!(
+            assistant_content[1],
+            json!({"type":"redacted_thinking","data":"encrypted_1"})
+        );
+        assert_eq!(assistant_content[2]["type"], "tool_use");
+        assert_eq!(assistant_content[2]["id"], "call_1");
+        assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
     }
 
     #[test]
@@ -1342,6 +1579,54 @@ mod tests {
             name: "read".into(),
             arguments: json!({"path":"a.txt"})
         })));
+    }
+
+    #[test]
+    fn anthropic_stream_parser_emits_thinking_response_items_and_marks_progress() {
+        let mut parser = AnthropicStreamParser::default();
+
+        let start = parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\"}}\n\n").unwrap();
+        assert!(start.semantic_progress);
+        assert!(start.events.is_empty());
+
+        let delta = parser.push_chunk_outcome("data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"private\"}}\n\n").unwrap();
+        assert!(delta.semantic_progress);
+        assert!(delta.events.is_empty());
+
+        let signature = parser.push_chunk_outcome("data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig_1\"}}\n\n").unwrap();
+        assert!(signature.semantic_progress);
+        assert!(signature.events.is_empty());
+
+        let stop = parser
+            .push_chunk_outcome("data: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+            .unwrap();
+        assert!(stop.semantic_progress);
+        assert_eq!(
+            stop.events,
+            vec![ProviderEvent::ResponseItem(json!({
+                "type":"thinking",
+                "thinking":"private",
+                "signature":"sig_1"
+            }))]
+        );
+    }
+
+    #[test]
+    fn anthropic_stream_parser_emits_redacted_thinking_response_item() {
+        let mut parser = AnthropicStreamParser::default();
+
+        parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"encrypted_1\"}}\n\n").unwrap();
+        let stop = parser
+            .push_chunk_outcome("data: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+            .unwrap();
+
+        assert_eq!(
+            stop.events,
+            vec![ProviderEvent::ResponseItem(json!({
+                "type":"redacted_thinking",
+                "data":"encrypted_1"
+            }))]
+        );
     }
 
     #[test]

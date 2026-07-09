@@ -202,10 +202,24 @@ fn provider_from_selection_with_anthropic_cache_ttl(
                 &selection.provider,
                 &selection.model,
             );
+            let thinking_level = crate::thinking::resolve_thinking_level(
+                &crate::thinking::available_thinking_levels(
+                    &selection.provider,
+                    &selection.model,
+                    crate::model_catalog::cached_model_thinking_metadata(
+                        &config.paths,
+                        &selection.provider,
+                        &selection.model,
+                    )
+                    .as_ref(),
+                ),
+                config.thinking_level,
+            );
             Ok(Arc::new(
                 AnthropicProvider::new(selection.model.clone(), key, ReqwestHttpTransport)
                     .with_cache_ttl(cache_ttl)
-                    .with_max_output_tokens(max_output_tokens),
+                    .with_max_output_tokens(max_output_tokens)
+                    .with_thinking_level(thinking_level),
             ))
         }
         (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::OAuth { .. }) => {
@@ -473,7 +487,7 @@ fn run_provider_once_streaming_inner(
         selected_custom_provider,
     );
     let model = selection.model.clone();
-    let cached_thinking_levels = crate::model_catalog::cached_model_thinking_levels(
+    let cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
         &config.paths,
         &selection.provider,
         &selection.model,
@@ -481,7 +495,7 @@ fn run_provider_once_streaming_inner(
     let thinking_levels = crate::thinking::available_thinking_levels(
         &selection.provider,
         &selection.model,
-        cached_thinking_levels.as_deref(),
+        cached_thinking_metadata.as_ref(),
     );
     let thinking_level =
         crate::thinking::resolve_thinking_level(&thinking_levels, config.thinking_level);

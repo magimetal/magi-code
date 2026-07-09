@@ -2311,7 +2311,7 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
         input: "draft".to_string(),
         prompt_cursor: "draft".len(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        thinking_levels: crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
+        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
         ..Default::default()
     };
     state.refresh_thinking_levels(
@@ -2444,7 +2444,7 @@ fn alt_t_uses_cached_custom_provider_reasoning_support() {
         model: "gpt-5".to_string(),
         input: "draft".to_string(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        thinking_levels: crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
+        thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
         ..Default::default()
     };
     state.refresh_thinking_levels(
