@@ -45,6 +45,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.55.0`
+
+`v0.55.0` is a minor release improving Codex GPT-5.6 model routing, preserving built-in reasoning profiles across catalog refreshes, and fixing Anthropic extended-thinking continuation.
+
+Before tagging `v0.55.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.55.0"` and README badges or version references match.
+2. Confirm the `v0.55.0` changelog calls out:
+   - Updated Codex model catalog client metadata and preserved built-in reasoning profiles across model catalog refreshes.
+   - Fixed GPT-5.6 aliases `luna`, `terra`, and `sol`, canonical `gpt-5.6-*` slugs, and the default `gpt-5.6-sol` route.
+   - Fixed Codex backend header parity so `gpt-5.6-luna` works for ChatGPT-backed OAuth accounts.
+   - Fixed Anthropic extended-thinking continuation across multi-step responses.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.55.0`.
+5. Commit with subject `release: v0.55.0`.
+6. Create and push the immutable annotated tag `v0.55.0`.
+7. Publish a GitHub Release for `v0.55.0` using the changelog notes.
+
+Do not tag `v0.55.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.54.1`
 
 `v0.54.1` is a patch release fixing transcript text-selection copy mismatch, a config test self-deadlock, and adding the `/usage` Mission Control command, activity tree timestamps, eval coverage for `hash_edit`/`list_files`/`diagnostics`/`references`, the `ui-render-throttle-audit` skill, and cleanup of legacy `web_fetch`/`edit`/`skill` tool remnants.
