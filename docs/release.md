@@ -45,6 +45,23 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.56.2`
+
+`v0.56.2` is a minor release changing custom-provider GPT-like reasoning to a provider-wide capability assertion.
+
+Before tagging `v0.56.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.56.2"` and README badges or version references match.
+2. Confirm the `v0.56.2` changelog calls out:
+   - Changed custom-provider GPT-like reasoning to a provider-wide capability assertion (PRD-0073, ADR-0049; supersedes ADR-0048 capability resolution).
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.56.2`.
+5. Commit with subject `release: v0.56.2`.
+6. Create and push the immutable annotated tag `v0.56.2`.
+7. Publish a GitHub Release for `v0.56.2` using the changelog notes.
+
+Do not tag `v0.56.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.56.1`
 
 `v0.56.1` is a patch release fixing custom-provider reconfiguration resetting advanced fields.

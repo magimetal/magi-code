@@ -6,10 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.56.2] - 2026-07-10
+
 ### Changed
 
 - Changed custom-provider GPT-like reasoning to a provider-wide capability assertion (PRD-0073, ADR-0049; supersedes ADR-0048 capability resolution). A `gpt-like` custom provider now exposes `default|low|medium|high` for metadata-free models, aliases, and `extra_models` even without catalog reasoning metadata; explicit catalog `reasoning_efforts` remain authoritative and normalized; custom Anthropic-like keeps `default|high|max` as a serializer constraint; unsupported persisted levels clamp non-destructively to `default`. One shared capability resolver now owns all precedence across Mission Control, main runtime, and subagent overrides. Compatibility behavior change: omitting `reasoning_protocol` is intentionally an implicit GPT-like assertion, so metadata-free custom providers may newly show four selectable levels, persisted `low`/`medium`/`high` may generate GPT reasoning fields, and Responses `default` emits `{"summary":"auto"}` when the capability gate is on. No endpoint, auth, discovery, parser, session, or prompt behavior changed.
-
 ## [0.56.1] - 2026-07-10
 
 ### Fixed
