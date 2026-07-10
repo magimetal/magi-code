@@ -320,21 +320,10 @@ pub(super) fn child_agent_with_profile_overrides(
             provider: model.provider.clone(),
             model: model.model.clone(),
         };
-        provider = (override_context.resolve_provider)(&selection, cwd)?;
-        let protocol = crate::config::read_settings(&override_context.paths)
-            .ok()
-            .and_then(|settings| {
-                settings
-                    .custom_providers
-                    .get(&selection.provider)
-                    .map(|custom| custom.reasoning_protocol)
-            });
-        let thinking_levels = subagent_model_thinking_levels(
-            &override_context.paths,
-            &selection.provider,
-            &selection.model,
-            protocol,
-        );
+        let resolved = (override_context.resolve_provider)(&selection, cwd)?;
+        provider = resolved.provider;
+        let thinking_levels =
+            subagent_model_thinking_levels(&override_context.paths, &selection, resolved.scope);
         agent = agent.with_provider_model_reasoning(
             selection.provider,
             selection.model,
@@ -349,21 +338,19 @@ pub(super) fn child_agent_with_profile_overrides(
 
 pub(super) fn subagent_model_thinking_levels(
     paths: &crate::config::McPaths,
-    provider: &str,
-    model: &str,
-    protocol: Option<crate::config::CustomReasoningProtocol>,
+    selection: &ProviderSelection,
+    scope: crate::thinking::ThinkingCapabilityScope,
 ) -> Vec<crate::thinking::ThinkingLevel> {
-    let cached = crate::model_catalog::cached_model_thinking_metadata(paths, provider, model);
-    protocol.map_or_else(
-        || crate::thinking::available_thinking_levels(provider, model, cached.as_ref()),
-        |protocol| {
-            crate::thinking::available_custom_thinking_levels(
-                provider,
-                model,
-                cached.as_ref(),
-                protocol,
-            )
-        },
+    let cached = crate::model_catalog::cached_model_thinking_metadata(
+        paths,
+        &selection.provider,
+        &selection.model,
+    );
+    crate::thinking::available_thinking_levels(
+        &selection.provider,
+        &selection.model,
+        cached.as_ref(),
+        scope,
     )
 }
 

@@ -885,8 +885,12 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
     )
     .unwrap();
 
+    let custom_gpt_like = crate::thinking::ThinkingCapabilityScope::Custom(
+        crate::config::CustomReasoningProtocol::GptLike,
+    );
+    let builtin = crate::thinking::ThinkingCapabilityScope::BuiltIn;
     assert_eq!(
-        cached_thinking_levels_for_model(&paths, "local-ai", "plain-model", None),
+        cached_thinking_levels_for_model(&paths, "local-ai", "plain-model", custom_gpt_like),
         crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec()
     );
     assert_eq!(
@@ -894,7 +898,7 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
             &paths,
             crate::providers::OPENAI_CODEX_PROVIDER,
             "gpt-5",
-            None,
+            builtin,
         ),
         vec![crate::thinking::ThinkingLevel::Default]
     );
@@ -903,13 +907,13 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
             &paths,
             crate::providers::OPENAI_CODEX_PROVIDER,
             "o3",
-            None,
+            builtin,
         ),
         crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec()
     );
     assert_eq!(
-        cached_thinking_levels_for_model(&paths, "local-ai", "gpt-5", None),
-        vec![crate::thinking::ThinkingLevel::Default]
+        cached_thinking_levels_for_model(&paths, "local-ai", "gpt-5", custom_gpt_like),
+        crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec()
     );
 }
 

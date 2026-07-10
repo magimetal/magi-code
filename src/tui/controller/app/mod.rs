@@ -95,10 +95,7 @@ fn load_startup_data(
         &config.paths,
         &provider,
         &model,
-        config
-            .custom_providers
-            .get(&provider)
-            .map(|custom| custom.reasoning_protocol),
+        crate::thinking::capability_scope_for_provider(&config.custom_providers, &provider),
     );
     let footer_git_branch = crate::tui::sessions::commands::current_git_branch(&cwd);
     TuiStartupLoaded {
@@ -495,10 +492,10 @@ impl MissionControlApp {
             &self.config.paths,
             &provider,
             &model,
-            self.config
-                .custom_providers
-                .get(&provider)
-                .map(|custom| custom.reasoning_protocol),
+            crate::thinking::capability_scope_for_provider(
+                &self.config.custom_providers,
+                &provider,
+            ),
         );
         let mut state = state::MissionControlState {
             provider,

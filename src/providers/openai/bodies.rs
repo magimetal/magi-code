@@ -613,4 +613,68 @@ mod tests {
         let body = codex_responses_body("gpt-5.5", &request(ThinkingLevel::XHigh, false));
         assert!(body.get("reasoning").is_none());
     }
+
+    #[test]
+    fn gpt_like_defaulted_provider_emits_high_effort_both_endpoints() {
+        let chat = openai_compatible_chat_completions_body_with_protocol(
+            "gpt-5.6",
+            &request(ThinkingLevel::High, true),
+            crate::config::CustomReasoningProtocol::GptLike,
+            None,
+        );
+        assert_eq!(chat["reasoning_effort"], json!("high"));
+        assert!(chat.get("reasoning").is_none());
+        assert!(chat.get("thinking").is_none());
+        let responses = openai_compatible_responses_body_with_protocol(
+            "gpt-5.6",
+            &request(ThinkingLevel::High, true),
+            crate::config::CustomReasoningProtocol::GptLike,
+            None,
+        );
+        assert_eq!(responses["reasoning"]["summary"], json!("auto"));
+        assert_eq!(responses["reasoning"]["effort"], json!("high"));
+        assert!(responses.get("thinking").is_none());
+    }
+
+    #[test]
+    fn gpt_like_default_level_omits_chat_effort_but_keeps_responses_summary() {
+        let chat = openai_compatible_chat_completions_body_with_protocol(
+            "gpt-5.6",
+            &request(ThinkingLevel::Default, true),
+            crate::config::CustomReasoningProtocol::GptLike,
+            None,
+        );
+        assert!(chat.get("reasoning_effort").is_none());
+        assert!(chat.get("reasoning").is_none());
+        assert!(chat.get("thinking").is_none());
+        let responses = openai_compatible_responses_body_with_protocol(
+            "gpt-5.6",
+            &request(ThinkingLevel::Default, true),
+            crate::config::CustomReasoningProtocol::GptLike,
+            None,
+        );
+        assert_eq!(responses["reasoning"]["summary"], json!("auto"));
+        assert!(responses["reasoning"].get("effort").is_none());
+        assert!(responses.get("thinking").is_none());
+    }
+
+    #[test]
+    fn gpt_like_explicit_efforts_accept_max_and_clamp_unsupported_low() {
+        let max = openai_compatible_chat_completions_body_with_protocol(
+            "alias",
+            &request(ThinkingLevel::Max, true),
+            crate::config::CustomReasoningProtocol::GptLike,
+            None,
+        );
+        assert_eq!(max["reasoning_effort"], json!("max"));
+        let collapsed = openai_compatible_chat_completions_body_with_protocol(
+            "alias",
+            &request(ThinkingLevel::Low, false),
+            crate::config::CustomReasoningProtocol::GptLike,
+            None,
+        );
+        assert!(collapsed.get("reasoning_effort").is_none());
+        assert!(collapsed.get("reasoning").is_none());
+        assert!(collapsed.get("thinking").is_none());
+    }
 }

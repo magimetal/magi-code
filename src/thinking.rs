@@ -173,33 +173,33 @@ pub(crate) fn default_thinking_levels() -> Vec<ThinkingLevel> {
     vec![ThinkingLevel::Default]
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThinkingCapabilityScope {
+    BuiltIn,
+    Custom(crate::config::CustomReasoningProtocol),
+}
+
+pub(crate) fn capability_scope_for_provider(
+    custom_providers: &std::collections::BTreeMap<String, crate::config::CustomProviderConfig>,
+    provider: &str,
+) -> ThinkingCapabilityScope {
+    match custom_providers.get(provider) {
+        Some(custom) => ThinkingCapabilityScope::Custom(custom.reasoning_protocol),
+        None => ThinkingCapabilityScope::BuiltIn,
+    }
+}
+
 pub(crate) fn available_thinking_levels(
     provider: &str,
     model: &str,
     catalog: Option<&CatalogThinkingMetadata>,
+    scope: ThinkingCapabilityScope,
 ) -> Vec<ThinkingLevel> {
-    if let Some(levels) = catalog
-        .and_then(|metadata| metadata.reasoning_efforts.as_deref())
-        .filter(|levels| !levels.is_empty())
-    {
-        return normalize_thinking_levels(levels);
-    }
-    if let Some(levels) = built_in_thinking_levels(provider, model) {
-        return levels.to_vec();
-    }
-    if catalog.and_then(|metadata| metadata.supports_reasoning) == Some(true) {
-        return ThinkingLevel::EFFORT_GENERIC.to_vec();
-    }
-    default_thinking_levels()
-}
-pub(crate) fn available_custom_thinking_levels(
-    provider: &str,
-    model: &str,
-    catalog: Option<&CatalogThinkingMetadata>,
-    protocol: crate::config::CustomReasoningProtocol,
-) -> Vec<ThinkingLevel> {
-    let levels = available_thinking_levels(provider, model, catalog);
-    if protocol == crate::config::CustomReasoningProtocol::AnthropicLike {
+    let levels = resolve_capability_levels(provider, model, catalog, scope);
+    if matches!(
+        scope,
+        ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::AnthropicLike)
+    ) {
         levels
             .into_iter()
             .filter(|level| {
@@ -212,6 +212,33 @@ pub(crate) fn available_custom_thinking_levels(
     } else {
         levels
     }
+}
+
+fn resolve_capability_levels(
+    provider: &str,
+    model: &str,
+    catalog: Option<&CatalogThinkingMetadata>,
+    scope: ThinkingCapabilityScope,
+) -> Vec<ThinkingLevel> {
+    if let Some(levels) = catalog
+        .and_then(|metadata| metadata.reasoning_efforts.as_deref())
+        .filter(|levels| !levels.is_empty())
+    {
+        return normalize_thinking_levels(levels);
+    }
+    if matches!(
+        scope,
+        ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike)
+    ) {
+        return ThinkingLevel::EFFORT_GENERIC.to_vec();
+    }
+    if let Some(levels) = built_in_thinking_levels(provider, model) {
+        return levels.to_vec();
+    }
+    if catalog.and_then(|metadata| metadata.supports_reasoning) == Some(true) {
+        return ThinkingLevel::EFFORT_GENERIC.to_vec();
+    }
+    default_thinking_levels()
 }
 
 pub(crate) fn normalize_thinking_levels(levels: &[ThinkingLevel]) -> Vec<ThinkingLevel> {
@@ -295,56 +322,62 @@ mod tests {
     }
 
     #[test]
-    fn built_in_exact_thinking_levels_match_model_capabilities() {
+    fn built_in_thinking_levels_match_model_capabilities_for_builtin_scope() {
         assert_eq!(
-            available_thinking_levels(crate::providers::OPENAI_CODEX_PROVIDER, "gpt-5.5", None),
-            vec![
-                ThinkingLevel::Default,
-                ThinkingLevel::Low,
-                ThinkingLevel::Medium,
-                ThinkingLevel::High,
-                ThinkingLevel::XHigh,
-            ]
+            available_thinking_levels(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                "gpt-5.5",
+                None,
+                ThinkingCapabilityScope::BuiltIn,
+            ),
+            ThinkingLevel::EFFORT_FULL.to_vec()
         );
         assert_eq!(
-            available_thinking_levels("zai", "glm-5.2", None),
-            vec![
-                ThinkingLevel::Default,
-                ThinkingLevel::High,
-                ThinkingLevel::Max
-            ]
+            available_thinking_levels("zai", "glm-5.2", None, ThinkingCapabilityScope::BuiltIn,),
+            ThinkingLevel::HIGH_MAX.to_vec()
         );
         assert_eq!(
-            available_thinking_levels("custom", "zai/glm-5.2", None),
-            vec![
-                ThinkingLevel::Default,
-                ThinkingLevel::High,
-                ThinkingLevel::Max
-            ]
+            available_thinking_levels(
+                "custom",
+                "zai/glm-5.2",
+                None,
+                ThinkingCapabilityScope::BuiltIn,
+            ),
+            ThinkingLevel::HIGH_MAX.to_vec()
         );
         assert_eq!(
             available_thinking_levels(
                 crate::providers::ANTHROPIC_PROVIDER,
                 "claude-sonnet-4-5-20250929",
                 None,
+                ThinkingCapabilityScope::BuiltIn,
             ),
-            ThinkingLevel::HIGH_MAX
+            ThinkingLevel::HIGH_MAX.to_vec()
         );
         for model in ["gpt-5", "gpt-5-nano", "o3", "o4-mini"] {
             assert_eq!(
-                available_thinking_levels(crate::providers::OPENAI_CODEX_PROVIDER, model, None),
-                ThinkingLevel::EFFORT_GENERIC
+                available_thinking_levels(
+                    crate::providers::OPENAI_CODEX_PROVIDER,
+                    model,
+                    None,
+                    ThinkingCapabilityScope::BuiltIn,
+                ),
+                ThinkingLevel::EFFORT_GENERIC.to_vec()
             );
         }
     }
 
     #[test]
     fn unsupported_models_and_unsupported_selected_levels_fall_back_to_default() {
-        let available =
-            available_thinking_levels(crate::providers::OPENAI_CODEX_PROVIDER, "gpt-4.1", None);
+        let available = available_thinking_levels(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-4.1",
+            None,
+            ThinkingCapabilityScope::BuiltIn,
+        );
         assert_eq!(available, vec![ThinkingLevel::Default]);
         assert_eq!(
-            available_thinking_levels("custom", "gpt-5", None),
+            available_thinking_levels("custom", "gpt-5", None, ThinkingCapabilityScope::BuiltIn,),
             vec![ThinkingLevel::Default]
         );
         assert_eq!(
@@ -371,6 +404,7 @@ mod tests {
             crate::providers::OPENAI_CODEX_PROVIDER,
             "gpt-5.5",
             Some(&explicit),
+            ThinkingCapabilityScope::BuiltIn,
         );
         assert_eq!(
             available,
@@ -389,16 +423,27 @@ mod tests {
                 crate::providers::OPENAI_CODEX_PROVIDER,
                 "gpt-5.5",
                 Some(&boolean),
+                ThinkingCapabilityScope::BuiltIn,
             ),
-            ThinkingLevel::EFFORT_FULL
+            ThinkingLevel::EFFORT_FULL.to_vec()
         );
         assert_eq!(
-            available_thinking_levels("zai", "glm-5.2", Some(&boolean)),
-            ThinkingLevel::HIGH_MAX
+            available_thinking_levels(
+                "zai",
+                "glm-5.2",
+                Some(&boolean),
+                ThinkingCapabilityScope::BuiltIn,
+            ),
+            ThinkingLevel::HIGH_MAX.to_vec()
         );
         assert_eq!(
-            available_thinking_levels("custom", "unknown", Some(&boolean)),
-            ThinkingLevel::EFFORT_GENERIC
+            available_thinking_levels(
+                "custom",
+                "unknown",
+                Some(&boolean),
+                ThinkingCapabilityScope::BuiltIn,
+            ),
+            ThinkingLevel::EFFORT_GENERIC.to_vec()
         );
         assert_eq!(
             resolve_thinking_level(&available, ThinkingLevel::Max),
@@ -423,70 +468,164 @@ mod tests {
     }
 
     #[test]
-    fn custom_protocol_thinking_levels_intersect_capabilities() {
-        let cases = [
-            (
-                "exact",
-                Some(CatalogThinkingMetadata {
-                    reasoning_efforts: Some(vec![
-                        ThinkingLevel::Low,
-                        ThinkingLevel::High,
-                        ThinkingLevel::Max,
-                    ]),
-                    supports_reasoning: None,
-                }),
-                "unknown",
-                vec![
-                    ThinkingLevel::Default,
-                    ThinkingLevel::Low,
-                    ThinkingLevel::High,
-                    ThinkingLevel::Max,
-                ],
-            ),
-            (
-                "generic",
-                Some(CatalogThinkingMetadata {
-                    reasoning_efforts: None,
-                    supports_reasoning: Some(true),
-                }),
-                "unknown",
+    fn custom_gpt_like_provider_returns_generic_levels_without_metadata() {
+        let generic =
+            ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
+        for model in ["unknown", "gpt-5", "gpt-5.6", "zai/glm-5.2", "extra-model"] {
+            assert_eq!(
+                available_thinking_levels("custom-provider", model, None, generic),
                 ThinkingLevel::EFFORT_GENERIC.to_vec(),
-            ),
-            (
-                "wildcard",
-                None,
-                "zai/glm-5.2",
-                ThinkingLevel::HIGH_MAX.to_vec(),
-            ),
-            ("absent", None, "unknown", vec![ThinkingLevel::Default]),
-        ];
-
-        for (name, catalog, model, gpt_expected) in cases {
-            assert_eq!(
-                available_custom_thinking_levels(
-                    "custom",
-                    model,
-                    catalog.as_ref(),
-                    crate::config::CustomReasoningProtocol::GptLike,
-                ),
-                gpt_expected,
-                "{name} gpt-like"
-            );
-            let anthropic = available_custom_thinking_levels(
-                "custom",
-                model,
-                catalog.as_ref(),
-                crate::config::CustomReasoningProtocol::AnthropicLike,
-            );
-            assert!(anthropic.iter().all(|level| matches!(
-                level,
-                ThinkingLevel::Default | ThinkingLevel::High | ThinkingLevel::Max
-            )));
-            assert_eq!(
-                resolve_thinking_level(&anthropic, ThinkingLevel::Low),
-                ThinkingLevel::Default,
-                "{name} unsupported selection"
+                "{model}"
             );
         }
+    }
+
+    #[test]
+    fn custom_gpt_like_provider_coarse_supports_reasoning_stays_generic() {
+        let generic =
+            ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
+        for supports_reasoning in [Some(true), Some(false), None] {
+            let catalog = CatalogThinkingMetadata {
+                reasoning_efforts: None,
+                supports_reasoning,
+            };
+            assert_eq!(
+                available_thinking_levels("custom-provider", "alias", Some(&catalog), generic),
+                ThinkingLevel::EFFORT_GENERIC.to_vec(),
+                "supports_reasoning={supports_reasoning:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_catalog_efforts_normalize_and_override_custom_fallback() {
+        let generic =
+            ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
+        let catalog = CatalogThinkingMetadata {
+            reasoning_efforts: Some(vec![
+                ThinkingLevel::Max,
+                ThinkingLevel::High,
+                ThinkingLevel::High,
+            ]),
+            supports_reasoning: Some(false),
+        };
+        assert_eq!(
+            available_thinking_levels("custom-provider", "alias", Some(&catalog), generic),
+            vec![
+                ThinkingLevel::Default,
+                ThinkingLevel::High,
+                ThinkingLevel::Max
+            ]
+        );
+        let xhigh = CatalogThinkingMetadata {
+            reasoning_efforts: Some(vec![ThinkingLevel::XHigh]),
+            supports_reasoning: None,
+        };
+        assert_eq!(
+            available_thinking_levels("custom-provider", "alias", Some(&xhigh), generic),
+            vec![ThinkingLevel::Default, ThinkingLevel::XHigh]
+        );
+    }
+
+    #[test]
+    fn empty_catalog_efforts_behave_as_absent_metadata() {
+        let generic =
+            ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
+        let empty = CatalogThinkingMetadata {
+            reasoning_efforts: Some(Vec::new()),
+            supports_reasoning: Some(false),
+        };
+        assert_eq!(
+            available_thinking_levels("custom-provider", "alias", Some(&empty), generic),
+            ThinkingLevel::EFFORT_GENERIC.to_vec()
+        );
+    }
+
+    #[test]
+    fn custom_gpt_like_scope_wins_over_wildcard_high_max_profile() {
+        let generic =
+            ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
+        assert_eq!(
+            available_thinking_levels("custom-provider", "zai/glm-5.2", None, generic),
+            ThinkingLevel::EFFORT_GENERIC.to_vec()
+        );
+        let anthropic =
+            ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::AnthropicLike);
+        assert_eq!(
+            available_thinking_levels("custom-provider", "zai/glm-5.2", None, anthropic),
+            ThinkingLevel::HIGH_MAX.to_vec()
+        );
+    }
+
+    #[test]
+    fn custom_anthropic_like_intersects_with_default_high_max() {
+        let anthropic =
+            ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::AnthropicLike);
+        let catalog = CatalogThinkingMetadata {
+            reasoning_efforts: Some(vec![
+                ThinkingLevel::Low,
+                ThinkingLevel::High,
+                ThinkingLevel::Max,
+            ]),
+            supports_reasoning: None,
+        };
+        assert_eq!(
+            available_thinking_levels("custom-provider", "alias", Some(&catalog), anthropic),
+            vec![
+                ThinkingLevel::Default,
+                ThinkingLevel::High,
+                ThinkingLevel::Max
+            ]
+        );
+        assert_eq!(
+            resolve_thinking_level(
+                &available_thinking_levels("custom-provider", "alias", Some(&catalog), anthropic,),
+                ThinkingLevel::Low,
+            ),
+            ThinkingLevel::Default
+        );
+    }
+
+    #[test]
+    fn persisted_unsupported_level_clamps_non_destructively() {
+        let generic =
+            ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
+        let available = available_thinking_levels("custom-provider", "alias", None, generic);
+        assert_eq!(
+            resolve_thinking_level(&available, ThinkingLevel::XHigh),
+            ThinkingLevel::Default
+        );
+        assert!(available.contains(&ThinkingLevel::High));
+        assert_eq!(
+            resolve_thinking_level(&available, ThinkingLevel::High),
+            ThinkingLevel::High
+        );
+        let xhigh_catalog = CatalogThinkingMetadata {
+            reasoning_efforts: Some(vec![ThinkingLevel::XHigh]),
+            supports_reasoning: None,
+        };
+        let xhigh_available =
+            available_thinking_levels("custom-provider", "alias", Some(&xhigh_catalog), generic);
+        assert_eq!(
+            resolve_thinking_level(&xhigh_available, ThinkingLevel::XHigh),
+            ThinkingLevel::XHigh
+        );
+    }
+
+    #[test]
+    fn capability_gate_tracks_more_than_one_available_level() {
+        let generic =
+            ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
+        let multi = available_thinking_levels("custom-provider", "alias", None, generic);
+        assert!(multi.len() > 1);
+        assert!(multi.contains(&ThinkingLevel::High));
+        assert_eq!(
+            resolve_thinking_level(&multi, ThinkingLevel::High),
+            ThinkingLevel::High
+        );
+        let single = ThinkingCapabilityScope::BuiltIn;
+        let none = available_thinking_levels("custom-provider", "alias", None, single);
+        assert_eq!(none, vec![ThinkingLevel::Default]);
+        assert!(none.len() <= 1);
     }
 }

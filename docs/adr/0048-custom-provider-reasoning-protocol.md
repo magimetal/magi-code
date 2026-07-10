@@ -1,10 +1,10 @@
 # ADR-0048: Custom Provider Reasoning Protocol
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0049
 - **Date:** 2026-07-08
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0072](../prd/0072-custom-provider-reasoning-protocol.md), [ADR-0031](0031-custom-provider-endpoint-selection-config.md), [implementation plan](../plans/custom-provider-reasoning-protocol.md)
-- **Supersedes:** None
+- **Related:** [PRD-0072](../prd/0072-custom-provider-reasoning-protocol.md), [ADR-0031](0031-custom-provider-endpoint-selection-config.md), [implementation plan](../plans/custom-provider-reasoning-protocol.md), [ADR-0049](0049-provider-wide-gpt-like-reasoning-capability.md)
+- **Superseded by:** [ADR-0049](0049-provider-wide-gpt-like-reasoning-capability.md) (metadata-gated GPT-like capability decision; ADR-0048 protocol-specific request serialization contract remains authoritative)
 
 ## Context
 
@@ -83,3 +83,4 @@ ADR-0031 governs custom endpoint selection only. It remains related precedent an
 ## Status History
 
 - 2026-07-08: Implementation and independent review PASS confirmed; remains Accepted.
+- 2026-07-11: Capability-resolution decision (metadata-gated GPT-like capability, split resolver) Superseded by ADR-0049. Protocol-specific request serialization contract (`gpt-like` / `anthropic-like` request fields, output budgets, and stream boundary) remains authoritative and is retained by ADR-0049.

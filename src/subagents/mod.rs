@@ -10,8 +10,8 @@ pub(super) mod worker;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use config::SubagentProviderOverride;
 pub use config::SubagentRunConfig;
+pub(crate) use config::{ResolvedProviderOverride, SubagentProviderOverride};
 #[allow(unused_imports)]
 pub(crate) use dto::{
     DEFAULT_SUBAGENT_CONCURRENCY, DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_CONCURRENCY,

@@ -157,4 +157,5 @@ Maintain in `docs/prd/README.md`:
 | 0069 | Cascading AGENTS.md Subdirectory Discovery | Active | 2026-06-27 | Opt-in `instructions.subdir_discovery` loads nearest-first subdirectory `AGENTS.md` files from tool-touched paths, bounded by cwd/root and deduped per session |
 | 0070 | Project Settings Scopes in Mission Control Modals | Active | 2026-06-30 | `/tools`, `/skills`, and `/subagents` modals can target global or exact-cwd project `settings.json` with Tab scope toggle |
 | 0071 | LSP-Backed Live Diagnostics | Completed | 2026-07-08 | Opt-in post-edit LSP diagnostics injection plus diagnostics/references tools; linked ADR-0047 |
-| 0072 | Custom Provider Reasoning Protocol | Completed | 2026-07-08 | Implementation and independent review PASS; `gpt-like` default or `anthropic-like` request-field dialect; linked ADR-0048 and implementation plan |
+| 0072 | Custom Provider Reasoning Protocol | Completed | 2026-07-08 | Capability criteria revised by PRD-0073; protocol-specific request serialization record retained |
+| 0073 | Provider-Wide GPT-Like Reasoning Capability | Active | 2026-07-11 | Shared capability resolver with required scope; linked ADR-0049 |
