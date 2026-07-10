@@ -2911,6 +2911,135 @@ fn tui_duplicate_custom_provider_setup_confirm_replaces_record() {
 }
 
 #[test]
+fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let provider_id = "local-ai";
+    let model = "model-a";
+    let custom = crate::config::CustomProviderConfig {
+        label: "Old Local AI".to_string(),
+        base_url: "http://localhost:8080/v1".to_string(),
+        api_key_env_var: None,
+        models_dev_provider: Some("local-models".to_string()),
+        use_responses_endpoint: true,
+        reasoning_protocol: crate::config::CustomReasoningProtocol::AnthropicLike,
+        extra_models: vec!["extra-model".to_string()],
+    };
+    crate::config::write_settings(
+        &app.config.paths,
+        &crate::config::Settings {
+            custom_providers: std::collections::BTreeMap::from([(
+                provider_id.to_string(),
+                custom.clone(),
+            )]),
+            selected_model: crate::config::SelectedModelSettings {
+                provider: Some(provider_id.to_string()),
+                model: Some(model.to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut catalog_entry = crate::model_catalog::ModelCatalogEntry::new(provider_id, model);
+    catalog_entry.supports_reasoning = Some(true);
+    catalog_entry.reasoning_efforts = Some(vec![
+        crate::thinking::ThinkingLevel::Default,
+        crate::thinking::ThinkingLevel::High,
+        crate::thinking::ThinkingLevel::Max,
+    ]);
+    crate::model_catalog::write_catalog_cache_for_configured_provider(
+        &app.config.paths,
+        provider_id,
+        &[catalog_entry],
+    )
+    .unwrap();
+    app.config.provider = Some(provider_id.to_string());
+    app.config.model = Some(model.to_string());
+    app.config.custom_providers =
+        std::collections::BTreeMap::from([(provider_id.to_string(), custom)]);
+    app.config.auth = Some(crate::config::ProviderCredential::NoAuth);
+    app.state.config = Some(app.config.clone());
+    app.state.model = model.to_string();
+    app.state.auth_state = crate::config::AuthState::Ready {
+        provider: provider_id.to_string(),
+        credential: crate::config::ProviderCredential::NoAuth,
+    };
+    let mut ui_state = state::MissionControlState {
+        provider: provider_id.to_string(),
+        model: model.to_string(),
+        provider_ready: true,
+        ..Default::default()
+    };
+
+    app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    ui_state
+        .modals
+        .custom_provider_setup
+        .as_mut()
+        .unwrap()
+        .label = "Local AI".to_string();
+    app.submit_custom_provider_setup_step(&mut ui_state);
+    ui_state
+        .modals
+        .custom_provider_setup
+        .as_mut()
+        .unwrap()
+        .base_url = "http://localhost:9090/v1".to_string();
+    app.submit_custom_provider_setup_step(&mut ui_state);
+    ui_state
+        .modals
+        .custom_provider_setup
+        .as_mut()
+        .unwrap()
+        .api_key_env_var
+        .clear();
+    app.submit_custom_provider_setup_step(&mut ui_state);
+    app.confirm_custom_provider_replacement(&mut ui_state);
+
+    let saved = crate::config::read_settings(&app.config.paths).unwrap();
+    let saved_provider = saved.custom_providers.get(provider_id).unwrap();
+    assert_eq!(saved_provider.base_url, "http://localhost:9090/v1");
+    assert_eq!(
+        saved_provider.models_dev_provider.as_deref(),
+        Some("local-models")
+    );
+    assert!(saved_provider.use_responses_endpoint);
+    assert_eq!(
+        saved_provider.reasoning_protocol,
+        crate::config::CustomReasoningProtocol::AnthropicLike
+    );
+    assert_eq!(saved_provider.extra_models, vec!["extra-model"]);
+    assert_eq!(
+        app.config.custom_providers.get(provider_id),
+        Some(saved_provider)
+    );
+    assert_eq!(
+        app.state
+            .config
+            .as_ref()
+            .unwrap()
+            .custom_providers
+            .get(provider_id),
+        Some(saved_provider)
+    );
+    assert!(ui_state.provider_ready);
+    assert_eq!(ui_state.provider, provider_id);
+    assert_eq!(ui_state.model, model);
+    for level in [
+        crate::thinking::ThinkingLevel::Default,
+        crate::thinking::ThinkingLevel::High,
+        crate::thinking::ThinkingLevel::Max,
+    ] {
+        assert!(
+            ui_state.thinking_levels.contains(&level),
+            "missing {level:?}"
+        );
+    }
+}
+
+#[test]
 fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);

@@ -848,6 +848,74 @@ mod primary_agent_tests {
     }
 
     #[test]
+    fn custom_provider_from_config_uses_selected_reasoning_protocol() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut entry = ModelCatalogEntry::new("anthropic-custom", "model-a");
+        entry.max_output_tokens = Some(32_768);
+        let custom = CustomProviderConfig {
+            label: "Anthropic-like".to_string(),
+            base_url: "https://provider.example/v1".to_string(),
+            api_key_env_var: None,
+            models_dev_provider: None,
+            use_responses_endpoint: false,
+            reasoning_protocol: crate::config::CustomReasoningProtocol::AnthropicLike,
+            extra_models: Vec::new(),
+        };
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: BTreeMap::from([(
+                    "anthropic-custom".to_string(),
+                    custom.clone(),
+                )]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        crate::model_catalog::write_catalog_cache_for_configured_provider(
+            &paths,
+            "anthropic-custom",
+            &[entry],
+        )
+        .unwrap();
+        let request = crate::providers::ProviderRequest::new(
+            "model-a",
+            vec![crate::providers::ChatMessage::user("hello")],
+        )
+        .with_thinking_level(crate::thinking::ThinkingLevel::High)
+        .with_default_reasoning_summary(true);
+
+        for use_responses_endpoint in [false, true] {
+            let custom = CustomProviderConfig {
+                use_responses_endpoint,
+                ..custom.clone()
+            };
+            let body = custom_provider_from_config(
+                &paths,
+                "anthropic-custom",
+                "model-a",
+                None,
+                &custom,
+                NoopTransport,
+            )
+            .build_http_request(&request)
+            .body;
+
+            assert_eq!(
+                body["thinking"],
+                serde_json::json!({
+                    "type": "enabled",
+                    "budget_tokens": 16_384,
+                })
+            );
+            assert_eq!(body["max_tokens"], 32_768);
+            assert!(body.get("reasoning_effort").is_none());
+            assert!(body.get("reasoning").is_none());
+        }
+    }
+
+    #[test]
     fn cached_context_window_applies_only_for_supported_catalog_providers() {
         let temp = tempfile::TempDir::new().unwrap();
         let mut config = base_config(

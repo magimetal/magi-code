@@ -843,6 +843,66 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    fn custom_provider_reconfiguration_preserves_advanced_fields() {
+        let temp = TempDir::new().unwrap();
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        paths.project_settings_file = temp.path().join("repo/.magi-code/settings.json");
+        configure_custom_provider(&paths, "local", "Initial", "http://one.test/v1", "KEY").unwrap();
+        let mut settings = config::read_settings(&paths).unwrap();
+        let provider = settings.custom_providers.get_mut("local").unwrap();
+        provider.models_dev_provider = Some("models-dev".to_string());
+        provider.use_responses_endpoint = true;
+        provider.reasoning_protocol = config::CustomReasoningProtocol::AnthropicLike;
+        provider.extra_models = vec!["extra-model".to_string()];
+        config::write_settings(&paths, &settings).unwrap();
+
+        configure_custom_provider(&paths, "local", "Updated", "http://two.test/v1", "NEW_KEY")
+            .unwrap();
+        let reloaded = config::read_settings(&paths).unwrap();
+        let provider = reloaded.custom_providers.get("local").unwrap();
+        assert_eq!(provider.label, "Updated");
+        assert_eq!(provider.base_url, "http://two.test/v1");
+        assert_eq!(provider.api_key_env_var.as_deref(), Some("NEW_KEY"));
+        assert_eq!(provider.models_dev_provider.as_deref(), Some("models-dev"));
+        assert!(provider.use_responses_endpoint);
+        assert_eq!(
+            provider.reasoning_protocol,
+            config::CustomReasoningProtocol::AnthropicLike
+        );
+        assert_eq!(provider.extra_models, ["extra-model"]);
+        let raw = std::fs::read_to_string(&paths.settings_file).unwrap();
+        assert!(raw.contains("anthropic-like"));
+    }
+
+    #[test]
+    fn custom_provider_reconfiguration_does_not_copy_project_overrides() {
+        let temp = TempDir::new().unwrap();
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        paths.project_settings_file = temp.path().join("repo/.magi-code/settings.json");
+        configure_custom_provider(&paths, "local", "Initial", "http://one.test/v1", "KEY").unwrap();
+        std::fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &paths.project_settings_file,
+            r#"{"custom_providers":{"local":{"label":"Project","base_url":"http://project.test/v1","reasoning_protocol":"anthropic-like","use_responses_endpoint":true,"extra_models":["project-model"]}}}"#,
+        )
+        .unwrap();
+        configure_custom_provider(&paths, "local", "Updated", "http://two.test/v1", "KEY").unwrap();
+        let provider = serde_json::from_str::<config::Settings>(
+            &std::fs::read_to_string(&paths.settings_file).unwrap(),
+        )
+        .unwrap()
+        .custom_providers
+        .remove("local")
+        .unwrap();
+        assert_eq!(
+            provider.reasoning_protocol,
+            config::CustomReasoningProtocol::GptLike
+        );
+        assert!(!provider.use_responses_endpoint);
+        assert!(provider.extra_models.is_empty());
+    }
+
+    #[test]
     fn provider_list_includes_custom_provider() {
         let list = providers();
         assert_eq!(list.len(), 4);
