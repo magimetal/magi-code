@@ -1461,14 +1461,24 @@ fn custom_metadata_supported_model_exposes_thinking_levels() {
     assert_eq!(metadata.reasoning_efforts, None);
     assert_eq!(metadata.supports_reasoning, Some(true));
     assert_eq!(
-        crate::thinking::available_thinking_levels("local-ai", "gpt-test", Some(&metadata)),
+        crate::thinking::available_thinking_levels(
+            "local-ai",
+            "gpt-test",
+            Some(&metadata),
+            crate::thinking::ThinkingCapabilityScope::BuiltIn
+        ),
         crate::thinking::ThinkingLevel::EFFORT_GENERIC
     );
     let metadata = cached_model_thinking_metadata(&paths, "local-ai", "plain-test").unwrap();
     assert_eq!(metadata.reasoning_efforts, None);
     assert_eq!(metadata.supports_reasoning, None);
     assert_eq!(
-        crate::thinking::available_thinking_levels("local-ai", "plain-test", None),
+        crate::thinking::available_thinking_levels(
+            "local-ai",
+            "plain-test",
+            None,
+            crate::thinking::ThinkingCapabilityScope::BuiltIn
+        ),
         vec![crate::thinking::ThinkingLevel::Default]
     );
 }

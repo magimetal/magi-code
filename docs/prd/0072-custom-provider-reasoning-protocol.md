@@ -2,9 +2,9 @@
 
 - **Status:** Completed
 - **Date:** 2026-07-08
-- **Author:** Magi Metal
-- **Related:** [ADR-0048](../adr/0048-custom-provider-reasoning-protocol.md), [PRD-0040](0040-model-thinking-level-control.md), [PRD-0051](0051-configurable-custom-provider-endpoint-mode.md), [implementation plan](../plans/custom-provider-reasoning-protocol.md)
+- **Related:** [ADR-0048](../adr/0048-custom-provider-reasoning-protocol.md), [PRD-0040](0040-model-thinking-level-control.md), [PRD-0051](0051-configurable-custom-provider-endpoint-mode.md), [implementation plan](../plans/custom-provider-reasoning-protocol.md), [PRD-0073](0073-provider-wide-gpt-like-reasoning-capability.md)
 - **Supersedes:** N/A
+- **Revised by:** [PRD-0073](0073-provider-wide-gpt-like-reasoning-capability.md) (capability-resolution criteria; protocol-specific request serialization record retained here)
 
 ## Problem Statement
 
@@ -84,3 +84,4 @@ Omitted or `gpt-like` preserves current behavior. `anthropic-like` is a request-
 ## Revision History
 
 - 2026-07-08: Completed after implementation and independent review PASS; formatting, check, clippy, focused acceptance tests, and full test suite passed (2611 passed, 17 ignored). ADR-0048 remains Accepted.
+- 2026-07-11: Capability-resolution criteria (metadata-gated GPT-like capability, split resolver) revised by PRD-0073 / ADR-0049. This PRD remains the historical record of shipped protocol-specific request-field serialization (`gpt-like` / `anthropic-like`); completed historical claims are retained, not rewritten.

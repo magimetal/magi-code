@@ -217,6 +217,7 @@ fn provider_from_selection_with_anthropic_cache_ttl(
                         &selection.model,
                     )
                     .as_ref(),
+                    crate::thinking::ThinkingCapabilityScope::BuiltIn,
                 ),
                 config.thinking_level,
             );
@@ -496,20 +497,16 @@ fn run_provider_once_streaming_inner(
         &selection.provider,
         &selection.model,
     );
-    let thinking_levels = if let Some(custom) = selected_custom_provider {
-        crate::thinking::available_custom_thinking_levels(
-            &selection.provider,
-            &selection.model,
-            cached_thinking_metadata.as_ref(),
-            custom.reasoning_protocol,
-        )
-    } else {
-        crate::thinking::available_thinking_levels(
-            &selection.provider,
-            &selection.model,
-            cached_thinking_metadata.as_ref(),
-        )
+    let capability_scope = match selected_custom_provider {
+        Some(custom) => crate::thinking::ThinkingCapabilityScope::Custom(custom.reasoning_protocol),
+        None => crate::thinking::ThinkingCapabilityScope::BuiltIn,
     };
+    let thinking_levels = crate::thinking::available_thinking_levels(
+        &selection.provider,
+        &selection.model,
+        cached_thinking_metadata.as_ref(),
+        capability_scope,
+    );
     let thinking_level =
         crate::thinking::resolve_thinking_level(&thinking_levels, config.thinking_level);
     let send_default_reasoning_summary = thinking_levels.len() > 1;
@@ -662,7 +659,12 @@ fn run_provider_once_streaming_inner(
                     &selection.model,
                 )?;
                 let provider_selection = ProviderSelection::from_config(&provider_config)?;
-                provider_from_selection(&provider_config, &provider_selection, cwd)
+                let provider = provider_from_selection(&provider_config, &provider_selection, cwd)?;
+                let scope = crate::thinking::capability_scope_for_provider(
+                    &provider_config.custom_providers,
+                    &provider_selection.provider,
+                );
+                Ok(crate::subagents::ResolvedProviderOverride { provider, scope })
             }
         }),
     );

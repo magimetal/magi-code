@@ -2,9 +2,11 @@ use super::profiles;
 use crate::{
     agent::AgentSession,
     agent::cancellation::AgentCancellation,
+    config::McPaths,
     hooks::HookRuntime,
     output::{ActivityId, ActivitySender},
     providers::{Provider, ProviderSelection},
+    thinking::ThinkingCapabilityScope,
     tools::ToolRuntime,
 };
 use std::{
@@ -14,20 +16,23 @@ use std::{
     time::Duration,
 };
 
-pub(crate) type SubagentProviderResolver =
-    Arc<dyn Fn(&ProviderSelection, &Path) -> anyhow::Result<Arc<dyn Provider>> + Send + Sync>;
+pub(crate) struct ResolvedProviderOverride {
+    pub provider: Arc<dyn Provider>,
+    pub scope: ThinkingCapabilityScope,
+}
+
+pub(crate) type SubagentProviderResolver = Arc<
+    dyn Fn(&ProviderSelection, &Path) -> anyhow::Result<ResolvedProviderOverride> + Send + Sync,
+>;
 
 #[derive(Clone)]
 pub(crate) struct SubagentProviderOverride {
-    pub(super) paths: crate::config::McPaths,
+    pub(super) paths: McPaths,
     pub(super) resolve_provider: SubagentProviderResolver,
 }
 
 impl SubagentProviderOverride {
-    pub(crate) fn new(
-        paths: crate::config::McPaths,
-        resolve_provider: SubagentProviderResolver,
-    ) -> Self {
+    pub(crate) fn new(paths: McPaths, resolve_provider: SubagentProviderResolver) -> Self {
         Self {
             paths,
             resolve_provider,

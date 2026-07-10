@@ -427,10 +427,10 @@ impl MissionControlApp {
                             &self.config.paths,
                             &provider,
                             &model,
-                            self.config
-                                .custom_providers
-                                .get(&provider)
-                                .map(|custom| custom.reasoning_protocol),
+                            crate::thinking::capability_scope_for_provider(
+                                &self.config.custom_providers,
+                                &provider,
+                            ),
                         );
                         ui_state.refresh_thinking_levels(
                             self.config.thinking_level,

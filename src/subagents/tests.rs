@@ -2182,7 +2182,12 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
             assert_eq!(selection.provider, "local-ai");
             assert_eq!(selection.model, "gpt-test");
             let provider: Arc<dyn Provider> = resolver_provider.clone();
-            Ok(provider)
+            Ok(crate::subagents::ResolvedProviderOverride {
+                provider,
+                scope: crate::thinking::ThinkingCapabilityScope::Custom(
+                    crate::config::CustomReasoningProtocol::GptLike,
+                ),
+            })
         }),
     ));
     let mut frontend = profile("frontend-dev", "PROFILE BODY ONLY FOR FRONTEND");
