@@ -45,6 +45,23 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.56.0`
+
+`v0.56.0` is a minor release adding per-custom-provider `reasoning_protocol` setting so thinking works correctly for custom reasoning models.
+
+Before tagging `v0.56.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.56.0"` and README badges or version references match.
+2. Confirm the `v0.56.0` changelog calls out:
+   - Added per-custom-provider `reasoning_protocol` setting (`gpt-like` or `anthropic-like`) for correct thinking on custom reasoning models, with Anthropic-like mode emitting thinking budgets, token ceilings, and capability-gated payloads.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.56.0`.
+5. Commit with subject `release: v0.56.0`.
+6. Create and push the immutable annotated tag `v0.56.0`.
+7. Publish a GitHub Release for `v0.56.0` using the changelog notes.
+
+Do not tag `v0.56.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.55.0`
 
 `v0.55.0` is a minor release improving Codex GPT-5.6 model routing, preserving built-in reasoning profiles across catalog refreshes, and fixing Anthropic extended-thinking continuation.
