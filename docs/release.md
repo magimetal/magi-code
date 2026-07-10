@@ -45,6 +45,23 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.56.1`
+
+`v0.56.1` is a patch release fixing custom-provider reconfiguration resetting advanced fields.
+
+Before tagging `v0.56.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.56.1"` and README badges or version references match.
+2. Confirm the `v0.56.1` changelog calls out:
+   - Fixed custom-provider reconfiguration (`/login custom-provider` and Mission Control) resetting advanced fields, preserving `reasoning_protocol`, `models_dev_provider`, `use_responses_endpoint`, and `extra_models`.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.56.1`.
+5. Commit with subject `release: v0.56.1`.
+6. Create and push the immutable annotated tag `v0.56.1`.
+7. Publish a GitHub Release for `v0.56.1` using the changelog notes.
+
+Do not tag `v0.56.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.56.0`
 
 `v0.56.0` is a minor release adding per-custom-provider `reasoning_protocol` setting so thinking works correctly for custom reasoning models.
