@@ -91,7 +91,15 @@ fn load_startup_data(
     let file_autocomplete_candidates =
         tui_file_autocomplete_candidates(&cwd, config.file_autocomplete_respects_gitignore);
     let skill_autocomplete_candidates = tui_skill_autocomplete_candidates(&skills);
-    let thinking_levels = cached_thinking_levels_for_model(&config.paths, &provider, &model);
+    let thinking_levels = cached_thinking_levels_for_model(
+        &config.paths,
+        &provider,
+        &model,
+        config
+            .custom_providers
+            .get(&provider)
+            .map(|custom| custom.reasoning_protocol),
+    );
     let footer_git_branch = crate::tui::sessions::commands::current_git_branch(&cwd);
     TuiStartupLoaded {
         settings,
@@ -483,7 +491,15 @@ impl MissionControlApp {
             ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
         let provider = self.state.auth_state.provider().to_string();
         let model = self.state.model.clone();
-        let thinking_levels = crate::thinking::available_thinking_levels(&provider, &model, None);
+        let thinking_levels = cached_thinking_levels_for_model(
+            &self.config.paths,
+            &provider,
+            &model,
+            self.config
+                .custom_providers
+                .get(&provider)
+                .map(|custom| custom.reasoning_protocol),
+        );
         let mut state = state::MissionControlState {
             provider,
             model,

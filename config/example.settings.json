@@ -49,6 +49,7 @@
       "api_key_env_var": "HOSTED_PROVIDER_API_KEY",
       "models_dev_provider": "openrouter",
       "use_responses_endpoint": true,
+      "reasoning_protocol": "gpt-like",
       "extra_models": ["unlisted-model-name"]
     }
   },

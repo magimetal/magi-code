@@ -321,10 +321,19 @@ pub(super) fn child_agent_with_profile_overrides(
             model: model.model.clone(),
         };
         provider = (override_context.resolve_provider)(&selection, cwd)?;
+        let protocol = crate::config::read_settings(&override_context.paths)
+            .ok()
+            .and_then(|settings| {
+                settings
+                    .custom_providers
+                    .get(&selection.provider)
+                    .map(|custom| custom.reasoning_protocol)
+            });
         let thinking_levels = subagent_model_thinking_levels(
             &override_context.paths,
             &selection.provider,
             &selection.model,
+            protocol,
         );
         agent = agent.with_provider_model_reasoning(
             selection.provider,
@@ -342,9 +351,20 @@ pub(super) fn subagent_model_thinking_levels(
     paths: &crate::config::McPaths,
     provider: &str,
     model: &str,
+    protocol: Option<crate::config::CustomReasoningProtocol>,
 ) -> Vec<crate::thinking::ThinkingLevel> {
     let cached = crate::model_catalog::cached_model_thinking_metadata(paths, provider, model);
-    crate::thinking::available_thinking_levels(provider, model, cached.as_ref())
+    protocol.map_or_else(
+        || crate::thinking::available_thinking_levels(provider, model, cached.as_ref()),
+        |protocol| {
+            crate::thinking::available_custom_thinking_levels(
+                provider,
+                model,
+                cached.as_ref(),
+                protocol,
+            )
+        },
+    )
 }
 
 pub(super) fn subagent_prompt(

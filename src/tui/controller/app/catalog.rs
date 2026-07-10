@@ -53,8 +53,15 @@ impl MissionControlApp {
                 ui_state.provider = provider.clone();
                 ui_state.provider_ready = self.state.auth_state.is_ready();
                 ui_state.model = model.clone();
-                ui_state.thinking_levels =
-                    cached_thinking_levels_for_model(&self.config.paths, &provider, &model);
+                ui_state.thinking_levels = cached_thinking_levels_for_model(
+                    &self.config.paths,
+                    &provider,
+                    &model,
+                    self.config
+                        .custom_providers
+                        .get(&provider)
+                        .map(|custom| custom.reasoning_protocol),
+                );
                 ui_state.refresh_thinking_levels(
                     self.config.thinking_level,
                     ui_state.thinking_levels.clone(),

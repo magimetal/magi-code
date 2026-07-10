@@ -71,9 +71,20 @@ pub(crate) fn cached_thinking_levels_for_model(
     paths: &crate::config::McPaths,
     provider: &str,
     model: &str,
+    protocol: Option<crate::config::CustomReasoningProtocol>,
 ) -> Vec<crate::thinking::ThinkingLevel> {
     let cached = crate::model_catalog::cached_model_thinking_metadata(paths, provider, model);
-    crate::thinking::available_thinking_levels(provider, model, cached.as_ref())
+    protocol.map_or_else(
+        || crate::thinking::available_thinking_levels(provider, model, cached.as_ref()),
+        |protocol| {
+            crate::thinking::available_custom_thinking_levels(
+                provider,
+                model,
+                cached.as_ref(),
+                protocol,
+            )
+        },
+    )
 }
 
 pub(crate) fn open_url_in_browser(url: &str) -> anyhow::Result<()> {

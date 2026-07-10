@@ -858,6 +858,7 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: false,
+                    reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
                 },
             )]),
@@ -885,19 +886,29 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
     .unwrap();
 
     assert_eq!(
-        cached_thinking_levels_for_model(&paths, "local-ai", "plain-model"),
+        cached_thinking_levels_for_model(&paths, "local-ai", "plain-model", None),
         crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec()
     );
     assert_eq!(
-        cached_thinking_levels_for_model(&paths, crate::providers::OPENAI_CODEX_PROVIDER, "gpt-5"),
+        cached_thinking_levels_for_model(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-5",
+            None,
+        ),
         vec![crate::thinking::ThinkingLevel::Default]
     );
     assert_eq!(
-        cached_thinking_levels_for_model(&paths, crate::providers::OPENAI_CODEX_PROVIDER, "o3"),
+        cached_thinking_levels_for_model(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "o3",
+            None,
+        ),
         crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec()
     );
     assert_eq!(
-        cached_thinking_levels_for_model(&paths, "local-ai", "gpt-5"),
+        cached_thinking_levels_for_model(&paths, "local-ai", "gpt-5", None),
         vec![crate::thinking::ThinkingLevel::Default]
     );
 }
@@ -3046,6 +3057,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
             base_url: "http://localhost:11434/v1".to_string(),
             api_key_env_var: None,
             models_dev_provider: None,
+            reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             use_responses_endpoint: false,
             extra_models: Vec::new(),
         },

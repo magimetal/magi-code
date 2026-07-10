@@ -192,6 +192,27 @@ pub(crate) fn available_thinking_levels(
     }
     default_thinking_levels()
 }
+pub(crate) fn available_custom_thinking_levels(
+    provider: &str,
+    model: &str,
+    catalog: Option<&CatalogThinkingMetadata>,
+    protocol: crate::config::CustomReasoningProtocol,
+) -> Vec<ThinkingLevel> {
+    let levels = available_thinking_levels(provider, model, catalog);
+    if protocol == crate::config::CustomReasoningProtocol::AnthropicLike {
+        levels
+            .into_iter()
+            .filter(|level| {
+                matches!(
+                    level,
+                    ThinkingLevel::Default | ThinkingLevel::High | ThinkingLevel::Max
+                )
+            })
+            .collect()
+    } else {
+        levels
+    }
+}
 
 pub(crate) fn normalize_thinking_levels(levels: &[ThinkingLevel]) -> Vec<ThinkingLevel> {
     let mut normalized = Vec::new();
@@ -399,5 +420,73 @@ mod tests {
             next_thinking_level(&available, ThinkingLevel::Max),
             Some(ThinkingLevel::Default)
         );
+    }
+
+    #[test]
+    fn custom_protocol_thinking_levels_intersect_capabilities() {
+        let cases = [
+            (
+                "exact",
+                Some(CatalogThinkingMetadata {
+                    reasoning_efforts: Some(vec![
+                        ThinkingLevel::Low,
+                        ThinkingLevel::High,
+                        ThinkingLevel::Max,
+                    ]),
+                    supports_reasoning: None,
+                }),
+                "unknown",
+                vec![
+                    ThinkingLevel::Default,
+                    ThinkingLevel::Low,
+                    ThinkingLevel::High,
+                    ThinkingLevel::Max,
+                ],
+            ),
+            (
+                "generic",
+                Some(CatalogThinkingMetadata {
+                    reasoning_efforts: None,
+                    supports_reasoning: Some(true),
+                }),
+                "unknown",
+                ThinkingLevel::EFFORT_GENERIC.to_vec(),
+            ),
+            (
+                "wildcard",
+                None,
+                "zai/glm-5.2",
+                ThinkingLevel::HIGH_MAX.to_vec(),
+            ),
+            ("absent", None, "unknown", vec![ThinkingLevel::Default]),
+        ];
+
+        for (name, catalog, model, gpt_expected) in cases {
+            assert_eq!(
+                available_custom_thinking_levels(
+                    "custom",
+                    model,
+                    catalog.as_ref(),
+                    crate::config::CustomReasoningProtocol::GptLike,
+                ),
+                gpt_expected,
+                "{name} gpt-like"
+            );
+            let anthropic = available_custom_thinking_levels(
+                "custom",
+                model,
+                catalog.as_ref(),
+                crate::config::CustomReasoningProtocol::AnthropicLike,
+            );
+            assert!(anthropic.iter().all(|level| matches!(
+                level,
+                ThinkingLevel::Default | ThinkingLevel::High | ThinkingLevel::Max
+            )));
+            assert_eq!(
+                resolve_thinking_level(&anthropic, ThinkingLevel::Low),
+                ThinkingLevel::Default,
+                "{name} unsupported selection"
+            );
+        }
     }
 }

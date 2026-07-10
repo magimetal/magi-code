@@ -4,6 +4,14 @@ use std::collections::BTreeSet;
 
 use super::Settings;
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum CustomReasoningProtocol {
+    #[default]
+    GptLike,
+    AnthropicLike,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct CustomProviderConfig {
     pub label: String,
@@ -22,6 +30,8 @@ pub struct CustomProviderConfig {
     pub models_dev_provider: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub use_responses_endpoint: bool,
+    #[serde(default, skip_serializing_if = "is_gpt_like")]
+    pub reasoning_protocol: CustomReasoningProtocol,
     #[serde(
         default,
         deserialize_with = "deserialize_extra_models",
@@ -263,8 +273,13 @@ pub fn make_custom_provider_config(
         api_key_env_var: validate_optional_env_var_name(api_key_env_var)?,
         models_dev_provider: None,
         use_responses_endpoint: false,
+        reasoning_protocol: CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     })
+}
+
+fn is_gpt_like(value: &CustomReasoningProtocol) -> bool {
+    *value == CustomReasoningProtocol::GptLike
 }
 
 fn is_false(value: &bool) -> bool {

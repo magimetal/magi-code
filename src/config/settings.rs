@@ -2447,6 +2447,7 @@ mod tests {
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: false,
+                    reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
                 },
             )]),
@@ -2477,6 +2478,7 @@ mod tests {
                 api_key_env_var: None,
                 models_dev_provider: None,
                 use_responses_endpoint: false,
+                reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                 extra_models: Vec::new(),
             },
         )

@@ -131,6 +131,7 @@ fn apply_cached_context_window_if_eligible(
 }
 
 fn custom_provider_from_config<T>(
+    paths: &crate::config::McPaths,
     provider_id: &str,
     model: &str,
     api_key: Option<String>,
@@ -144,6 +145,10 @@ fn custom_provider_from_config<T>(
         custom.base_url.clone(),
         custom.use_responses_endpoint,
         transport,
+    )
+    .with_reasoning_protocol(
+        custom.reasoning_protocol,
+        crate::model_catalog::cached_model_max_output_tokens(paths, provider_id, model),
     )
 }
 
@@ -260,14 +265,12 @@ fn provider_from_selection_with_anthropic_cache_ttl(
                 .with_max_output_tokens(max_output_tokens),
             ))
         }
-        (CLAUDE_CODE_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
-            "provider 'claude-code' requires Claude Code OAuth credentials from Keychain/~/.claude or explicit provider-keyed API-key auth; API-key fallback bills Anthropic API credits"
-        ),
         (provider_id, ProviderCredential::ApiKey { key }) => {
             let Some(custom) = selected_custom_provider else {
                 unreachable!("provider support checked above")
             };
             Ok(Arc::new(custom_provider_from_config(
+                &config.paths,
                 provider_id,
                 &selection.model,
                 Some(key),
@@ -280,6 +283,7 @@ fn provider_from_selection_with_anthropic_cache_ttl(
                 unreachable!("provider support checked above")
             };
             Ok(Arc::new(custom_provider_from_config(
+                &config.paths,
                 provider_id,
                 &selection.model,
                 None,
@@ -492,11 +496,20 @@ fn run_provider_once_streaming_inner(
         &selection.provider,
         &selection.model,
     );
-    let thinking_levels = crate::thinking::available_thinking_levels(
-        &selection.provider,
-        &selection.model,
-        cached_thinking_metadata.as_ref(),
-    );
+    let thinking_levels = if let Some(custom) = selected_custom_provider {
+        crate::thinking::available_custom_thinking_levels(
+            &selection.provider,
+            &selection.model,
+            cached_thinking_metadata.as_ref(),
+            custom.reasoning_protocol,
+        )
+    } else {
+        crate::thinking::available_thinking_levels(
+            &selection.provider,
+            &selection.model,
+            cached_thinking_metadata.as_ref(),
+        )
+    };
     let thinking_level =
         crate::thinking::resolve_thinking_level(&thinking_levels, config.thinking_level);
     let send_default_reasoning_summary = thinking_levels.len() > 1;
@@ -792,6 +805,7 @@ mod primary_agent_tests {
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: false,
+            reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             extra_models: Vec::new(),
         };
         let responses = CustomProviderConfig {
@@ -800,6 +814,7 @@ mod primary_agent_tests {
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: true,
+            reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             extra_models: Vec::new(),
         };
         let request = crate::providers::ProviderRequest::new(
@@ -807,10 +822,17 @@ mod primary_agent_tests {
             vec![crate::providers::ChatMessage::user("hello")],
         );
 
-        let chat_http =
-            custom_provider_from_config("chat-provider", "model-a", None, &chat, NoopTransport)
-                .build_http_request(&request);
+        let chat_http = custom_provider_from_config(
+            &crate::config::McPaths::from_root(std::env::temp_dir()),
+            "chat-provider",
+            "model-a",
+            None,
+            &chat,
+            NoopTransport,
+        )
+        .build_http_request(&request);
         let responses_http = custom_provider_from_config(
+            &crate::config::McPaths::from_root(std::env::temp_dir()),
             "responses-provider",
             "model-a",
             None,

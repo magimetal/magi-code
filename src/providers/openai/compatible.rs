@@ -11,13 +11,17 @@ use std::fmt;
 
 use super::{
     Provider,
-    bodies::{openai_compatible_chat_completions_body, openai_compatible_responses_body},
+    bodies::{
+        openai_compatible_chat_completions_body_with_protocol,
+        openai_compatible_responses_body_with_protocol,
+    },
     catalog::{
         fetch_model_catalog_response_text_cancellable,
         parse_openai_compatible_model_catalog_response,
     },
     headers::{model_catalog_headers, sse_json_headers},
 };
+use crate::config::CustomReasoningProtocol;
 
 #[derive(Clone)]
 pub struct OpenAiCompatibleProvider<T> {
@@ -29,6 +33,8 @@ pub struct OpenAiCompatibleProvider<T> {
     use_responses_endpoint: bool,
     provider_id: String,
     transport: T,
+    reasoning_protocol: CustomReasoningProtocol,
+    max_output_tokens: Option<u64>,
 }
 
 impl<T: fmt::Debug> fmt::Debug for OpenAiCompatibleProvider<T> {
@@ -65,20 +71,42 @@ impl<T> OpenAiCompatibleProvider<T> {
             models_url: format!("{base_url}/models"),
             use_responses_endpoint,
             provider_id: provider_id.into(),
+            reasoning_protocol: CustomReasoningProtocol::GptLike,
+            max_output_tokens: None,
             transport,
         }
+    }
+
+    pub fn with_reasoning_protocol(
+        mut self,
+        protocol: CustomReasoningProtocol,
+        max_output_tokens: Option<u64>,
+    ) -> Self {
+        self.reasoning_protocol = protocol;
+        self.max_output_tokens = max_output_tokens;
+        self
     }
 
     pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
         let (url, body) = if self.use_responses_endpoint {
             (
                 self.responses_url.clone(),
-                openai_compatible_responses_body(&self.model, request),
+                openai_compatible_responses_body_with_protocol(
+                    &self.model,
+                    request,
+                    self.reasoning_protocol,
+                    self.max_output_tokens,
+                ),
             )
         } else {
             (
                 self.chat_completions_url.clone(),
-                openai_compatible_chat_completions_body(&self.model, request),
+                openai_compatible_chat_completions_body_with_protocol(
+                    &self.model,
+                    request,
+                    self.reasoning_protocol,
+                    self.max_output_tokens,
+                ),
             )
         };
         HttpRequest {

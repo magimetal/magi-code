@@ -1,6 +1,7 @@
 use super::bodies::{
     build_chat_completion_tools_json, chat_completion_tools_json, codex_responses_body,
-    openai_compatible_chat_completions_body, openai_compatible_responses_body,
+    openai_compatible_chat_completions_body, openai_compatible_chat_completions_body_with_protocol,
+    openai_compatible_responses_body, openai_compatible_responses_body_with_protocol,
 };
 use super::catalog::{
     MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES, fetch_model_catalog_response_text_cancellable,
@@ -1449,4 +1450,152 @@ fn parse_openai_compatible_model_catalog_response_preserves_provider_native_slas
             ),
         ]
     );
+}
+
+#[test]
+fn anthropic_like_custom_bodies_use_thinking_fields_only() {
+    let request = ProviderRequest::new("model-a", vec![ChatMessage::user("think")])
+        .with_thinking_level(crate::thinking::ThinkingLevel::High)
+        .with_default_reasoning_summary(true);
+    let protocol = crate::config::CustomReasoningProtocol::AnthropicLike;
+    let chat = openai_compatible_chat_completions_body_with_protocol(
+        "model-a",
+        &request,
+        protocol,
+        Some(20_000),
+    );
+    let responses =
+        openai_compatible_responses_body_with_protocol("model-a", &request, protocol, Some(20_000));
+    for body in [chat, responses] {
+        assert_eq!(body["thinking"]["type"], "enabled");
+        assert_eq!(body["thinking"]["budget_tokens"], 16_384);
+        assert_eq!(body["max_tokens"], 20_000);
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("reasoning").is_none());
+    }
+}
+
+#[test]
+fn anthropic_like_custom_bodies_require_reasoning_capability() {
+    let request = ProviderRequest::new("model-a", vec![ChatMessage::user("think")])
+        .with_thinking_level(crate::thinking::ThinkingLevel::Max);
+    let protocol = crate::config::CustomReasoningProtocol::AnthropicLike;
+    for body in [
+        openai_compatible_chat_completions_body_with_protocol(
+            "model-a",
+            &request,
+            protocol,
+            Some(40_000),
+        ),
+        openai_compatible_responses_body_with_protocol("model-a", &request, protocol, Some(40_000)),
+    ] {
+        assert!(body.get("thinking").is_none());
+        assert!(body.get("max_tokens").is_none());
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("reasoning").is_none());
+    }
+}
+
+#[test]
+fn custom_reasoning_body_matrix_preserves_gpt_and_limits_anthropic_fields() {
+    let mut request = ProviderRequest::new(
+        "model-a",
+        vec![ChatMessage::system("system"), ChatMessage::user("hello")],
+    )
+    .with_default_reasoning_summary(true);
+    request.stream = true;
+
+    for endpoint in ["chat", "responses"] {
+        let build = |protocol, request: &ProviderRequest, ceiling| {
+            if endpoint == "chat" {
+                openai_compatible_chat_completions_body_with_protocol(
+                    "model-a", request, protocol, ceiling,
+                )
+            } else {
+                openai_compatible_responses_body_with_protocol(
+                    "model-a", request, protocol, ceiling,
+                )
+            }
+        };
+        for level in [
+            crate::thinking::ThinkingLevel::Default,
+            crate::thinking::ThinkingLevel::Low,
+            crate::thinking::ThinkingLevel::Medium,
+            crate::thinking::ThinkingLevel::XHigh,
+        ] {
+            let request = request.clone().with_thinking_level(level);
+            let body = build(
+                crate::config::CustomReasoningProtocol::AnthropicLike,
+                &request,
+                Some(40_000),
+            );
+            assert!(body.get("thinking").is_none(), "{endpoint} {level}");
+            assert!(body.get("max_tokens").is_none(), "{endpoint} {level}");
+            assert!(body.get("reasoning_effort").is_none(), "{endpoint} {level}");
+            assert!(body.get("reasoning").is_none(), "{endpoint} {level}");
+            assert_eq!(body["model"], "model-a");
+            assert_eq!(body["stream"], true);
+        }
+
+        for (level, budget) in [
+            (crate::thinking::ThinkingLevel::High, 16_384_u64),
+            (crate::thinking::ThinkingLevel::Max, 32_768_u64),
+        ] {
+            let request = request.clone().with_thinking_level(level);
+            let body = build(
+                crate::config::CustomReasoningProtocol::AnthropicLike,
+                &request,
+                Some(40_000),
+            );
+            assert_eq!(body["thinking"]["budget_tokens"], budget);
+            assert_eq!(body["max_tokens"], 40_000);
+        }
+        let fallback_request = request
+            .clone()
+            .with_thinking_level(crate::thinking::ThinkingLevel::Max);
+        let fallback = build(
+            crate::config::CustomReasoningProtocol::AnthropicLike,
+            &fallback_request,
+            None,
+        );
+        assert_eq!(fallback["thinking"]["budget_tokens"], 4095);
+        assert_eq!(fallback["max_tokens"], 4096);
+
+        let request = request
+            .clone()
+            .with_thinking_level(crate::thinking::ThinkingLevel::Max);
+        let clamped = build(
+            crate::config::CustomReasoningProtocol::AnthropicLike,
+            &request,
+            Some(16_385),
+        );
+        assert_eq!(clamped["thinking"]["budget_tokens"], 16_384);
+        assert_eq!(clamped["max_tokens"], 16_385);
+        for ceiling in [Some(0), Some(1)] {
+            let body = build(
+                crate::config::CustomReasoningProtocol::AnthropicLike,
+                &request,
+                ceiling,
+            );
+            assert!(body.get("thinking").is_none());
+            assert!(body.get("max_tokens").is_none());
+        }
+
+        let gpt_request = request
+            .clone()
+            .with_thinking_level(crate::thinking::ThinkingLevel::High);
+        let expected = if endpoint == "chat" {
+            openai_compatible_chat_completions_body("model-a", &gpt_request)
+        } else {
+            openai_compatible_responses_body("model-a", &gpt_request)
+        };
+        assert_eq!(
+            build(
+                crate::config::CustomReasoningProtocol::GptLike,
+                &gpt_request,
+                Some(1),
+            ),
+            expected
+        );
+    }
 }

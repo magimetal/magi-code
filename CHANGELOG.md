@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added per-custom-provider `reasoning_protocol` setting (`gpt-like` or `anthropic-like`) so thinking works correctly for custom reasoning models. Omitted value preserves existing GPT-like behavior; Anthropic-like mode emits thinking budgets, token ceilings, and capability-gated request payloads while retaining OpenAI-compatible endpoints and streaming.
 ## [0.55.0] - 2026-07-09
 
 ### Changed

@@ -18,9 +18,10 @@ pub(crate) use auth::{
 };
 pub(crate) use custom_provider_config::normalized_extra_models;
 pub use custom_provider_config::{
-    CustomProviderConfig, CustomProviderRegistration, derive_custom_provider_id,
-    looks_like_secret_value, make_custom_provider_config, normalize_custom_provider_base_url,
-    validate_custom_provider_id, validate_env_var_name, validate_optional_env_var_name,
+    CustomProviderConfig, CustomProviderRegistration, CustomReasoningProtocol,
+    derive_custom_provider_id, looks_like_secret_value, make_custom_provider_config,
+    normalize_custom_provider_base_url, validate_custom_provider_id, validate_env_var_name,
+    validate_optional_env_var_name,
 };
 pub use hooks::{
     HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings, InjectedContentSettings,
@@ -2174,6 +2175,7 @@ mod tests {
                     api_key_env_var: Some("LOCAL_AI_REQUIRED_KEY".to_string()),
                     models_dev_provider: None,
                     use_responses_endpoint: false,
+                    reasoning_protocol: CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
                 },
             )]),
@@ -2532,5 +2534,75 @@ mod tests {
         let raw = fs::read_to_string(&paths.settings_file).unwrap();
         assert!(!raw.contains("disabled_skills"));
         assert!(!raw.contains("disabled"));
+    }
+
+    #[test]
+    fn custom_reasoning_protocol_settings_default_round_trip_invalid_and_schema() {
+        let absent: Settings = serde_json::from_str(
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            absent.custom_providers["local"].reasoning_protocol,
+            CustomReasoningProtocol::GptLike
+        );
+        let serialized = serde_json::to_value(&absent).unwrap();
+        assert!(
+            serialized["custom_providers"]["local"]
+                .get("reasoning_protocol")
+                .is_none()
+        );
+
+        for (raw, expected) in [
+            ("gpt-like", CustomReasoningProtocol::GptLike),
+            ("anthropic-like", CustomReasoningProtocol::AnthropicLike),
+        ] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({
+                "custom_providers": {
+                    "local": {
+                        "label": "Local",
+                        "base_url": "https://provider.test/v1",
+                        "reasoning_protocol": raw
+                    }
+                }
+            }))
+            .unwrap();
+            assert_eq!(
+                settings.custom_providers["local"].reasoning_protocol,
+                expected
+            );
+            if expected == CustomReasoningProtocol::AnthropicLike {
+                assert_eq!(
+                    serde_json::to_value(&settings).unwrap()["custom_providers"]["local"]["reasoning_protocol"],
+                    raw
+                );
+            } else {
+                assert!(
+                    serde_json::to_value(&settings).unwrap()["custom_providers"]["local"]
+                        .get("reasoning_protocol")
+                        .is_none()
+                );
+            }
+        }
+
+        for value in [serde_json::json!("other"), serde_json::json!(true)] {
+            let error = serde_json::from_value::<Settings>(serde_json::json!({
+                "custom_providers": {
+                    "local": {
+                        "label": "Local",
+                        "base_url": "https://provider.test/v1",
+                        "reasoning_protocol": value
+                    }
+                }
+            }))
+            .unwrap_err();
+            assert!(!error.to_string().is_empty());
+        }
+
+        let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+        assert_eq!(
+            schema["$defs"]["CustomReasoningProtocol"]["enum"],
+            serde_json::json!(["gpt-like", "anthropic-like"])
+        );
     }
 }

@@ -10,6 +10,66 @@ use std::collections::HashSet;
 #[cfg(test)]
 use std::sync::OnceLock;
 
+use crate::config::CustomReasoningProtocol;
+
+pub(crate) const DEFAULT_CUSTOM_MAX_OUTPUT_TOKENS: u64 = 4096;
+
+pub(crate) fn openai_compatible_chat_completions_body_with_protocol(
+    model: &str,
+    request: &ProviderRequest,
+    protocol: CustomReasoningProtocol,
+    max_output_tokens: Option<u64>,
+) -> Value {
+    let mut body = openai_compatible_chat_completions_body(model, request);
+    apply_custom_reasoning(&mut body, request, protocol, max_output_tokens);
+    body
+}
+
+pub(crate) fn openai_compatible_responses_body_with_protocol(
+    model: &str,
+    request: &ProviderRequest,
+    protocol: CustomReasoningProtocol,
+    max_output_tokens: Option<u64>,
+) -> Value {
+    let mut body = openai_compatible_responses_body(model, request);
+    apply_custom_reasoning(&mut body, request, protocol, max_output_tokens);
+    body
+}
+
+fn apply_custom_reasoning(
+    body: &mut Value,
+    request: &ProviderRequest,
+    protocol: CustomReasoningProtocol,
+    max_output_tokens: Option<u64>,
+) {
+    if protocol == CustomReasoningProtocol::GptLike {
+        return;
+    }
+    if !request.send_default_reasoning_summary() {
+        return;
+    }
+    body.as_object_mut()
+        .expect("custom provider body is object")
+        .remove("reasoning_effort");
+    body.as_object_mut()
+        .expect("custom provider body is object")
+        .remove("reasoning");
+    let Some(budget) = (match request.thinking_level {
+        crate::thinking::ThinkingLevel::High => Some(16_384),
+        crate::thinking::ThinkingLevel::Max => Some(32_768),
+        _ => None,
+    }) else {
+        return;
+    };
+    let ceiling = max_output_tokens.unwrap_or(DEFAULT_CUSTOM_MAX_OUTPUT_TOKENS);
+    if ceiling <= 1 {
+        return;
+    }
+    let budget = budget.min(ceiling - 1);
+    body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+    body["max_tokens"] = json!(ceiling);
+}
+
 pub(crate) fn openai_compatible_chat_completions_body(
     model: &str,
     request: &ProviderRequest,

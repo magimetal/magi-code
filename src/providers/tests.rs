@@ -1694,3 +1694,55 @@ fn stream_parser_does_not_accept_item_level_completion_as_provider_terminal() {
     })));
     assert!(!events.contains(&ProviderEvent::Done));
 }
+
+#[test]
+fn custom_reasoning_protocols_keep_openai_stream_parser_semantics() {
+    for protocol in [
+        crate::config::CustomReasoningProtocol::GptLike,
+        crate::config::CustomReasoningProtocol::AnthropicLike,
+    ] {
+        let transport = CapturingTransport {
+            chunks: vec![
+                "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"think\"}}]}\n\n"
+                    .to_string(),
+                "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n".to_string(),
+                "data: {\"usage\":{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":5}}\n\n"
+                    .to_string(),
+                "data: [DONE]\n\n".to_string(),
+            ],
+        };
+        let provider = OpenAiCompatibleProvider::custom(
+            "custom",
+            "model-a",
+            None,
+            "https://provider.test/v1",
+            false,
+            transport,
+        )
+        .with_reasoning_protocol(protocol, None);
+        let mut events = Vec::new();
+        provider
+            .stream(ProviderRequest::new("model-a", vec![]), &mut |event| {
+                events.push(event);
+                Ok(())
+            })
+            .unwrap();
+        assert!(events.contains(&ProviderEvent::ReasoningSummaryDelta("think".to_string())));
+        assert!(events.contains(&ProviderEvent::TextDelta("hello".to_string())));
+        assert!(events.contains(&ProviderEvent::Usage(Usage {
+            input: 2,
+            output: 3,
+            cache_read: 0,
+            cache_write: 0,
+            total: 5,
+            reasoning_tokens: None,
+        })));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| **event == ProviderEvent::Done)
+                .count(),
+            1
+        );
+    }
+}
