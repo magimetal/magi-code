@@ -37,7 +37,7 @@ pub(super) fn handle_login_builtin_interactive(
         return Ok(crate::login::provider_list_text(&config.paths));
     };
     if provider == crate::login::CUSTOM_PROVIDER_LOGIN_ID || provider == "custom" {
-        return prompt_custom_provider_login(&config.paths, line_reader, writer);
+        return prompt_custom_provider_login(state, line_reader, writer);
     }
     if provider == crate::providers::CLAUDE_CODE_PROVIDER {
         return Ok(crate::login::claude_code_login_instructions().to_string());
@@ -221,7 +221,7 @@ fn prompt_required_line(
 }
 
 fn prompt_custom_provider_login(
-    paths: &crate::config::McPaths,
+    state: &mut ShellState,
     line_reader: &mut dyn LineReader,
     writer: &mut dyn Write,
 ) -> anyhow::Result<String> {
@@ -239,7 +239,13 @@ fn prompt_custom_provider_login(
         LineRead::Line(value) => value.trim().to_string(),
         LineRead::Eof | LineRead::Interrupted => anyhow::bail!("custom provider setup cancelled"),
     };
-    let settings = crate::config::read_settings(paths)?;
+    let paths = state
+        .config
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("custom provider setup requires loaded runtime config"))?
+        .paths
+        .clone();
+    let settings = crate::config::read_settings(&paths)?;
     if settings.custom_providers.contains_key(id.trim()) {
         writeln!(
             writer,
@@ -256,8 +262,20 @@ fn prompt_custom_provider_login(
             }
         }
     }
-    crate::login::configure_custom_provider(paths, &id, &label, &base_url, &env_var)
-        .map(|result| result.message)
+    let result = crate::login::configure_custom_provider(&paths, &id, &label, &base_url, &env_var)?;
+    let provider = state
+        .config
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("custom provider setup requires loaded runtime config"))?
+        .provider_id()
+        .to_string();
+    let model = state
+        .config
+        .as_ref()
+        .and_then(|config| config.model.clone())
+        .unwrap_or_else(|| state.model.clone());
+    crate::commands::runtime::refresh_runtime_provider_selection(state, &provider, &model)?;
+    Ok(result.message)
 }
 
 pub(super) fn refresh_codex_auth_state(state: &mut ShellState) {
@@ -484,5 +502,95 @@ mod tests {
 
         assert!(error.contains("login worker panicked"));
         assert!(cancel.load(Ordering::Relaxed));
+    }
+}
+
+#[cfg(test)]
+mod custom_provider_regression_tests {
+    use super::*;
+    use crate::config::{
+        CustomProviderConfig, CustomReasoningProtocol, EffectiveConfig, McPaths, ProviderCredential,
+    };
+    use std::io::Cursor;
+
+    #[test]
+    fn custom_provider_login_refreshes_active_runtime_config() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let custom = CustomProviderConfig {
+            label: "Old label".to_string(),
+            base_url: "http://old.example/v1".to_string(),
+            api_key_env_var: None,
+            models_dev_provider: Some("old-models".to_string()),
+            use_responses_endpoint: true,
+            reasoning_protocol: CustomReasoningProtocol::AnthropicLike,
+            extra_models: vec!["old-model".to_string()],
+        };
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: std::collections::BTreeMap::from([(
+                    "local-ai".to_string(),
+                    custom.clone(),
+                )]),
+                selected_model: crate::config::SelectedModelSettings {
+                    provider: Some("local-ai".to_string()),
+                    model: Some("model-a".to_string()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let config = EffectiveConfig {
+            provider: Some("local-ai".to_string()),
+            model: Some("model-a".to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::from([("local-ai".to_string(), custom)]),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: Some(ProviderCredential::NoAuth),
+            paths,
+        };
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let mut state = ShellState::new(
+            manager,
+            None,
+            temp.path().to_path_buf(),
+            "model-a".to_string(),
+            config.auth_state(),
+        )
+        .with_config(config);
+        let mut input = Cursor::new("local-ai\nNew label\nhttp://new.example/v1\n\nyes\n");
+        let mut reader = crate::shell::BufReadLineReader::new(&mut input);
+        let mut output = Vec::new();
+
+        handle_login_builtin_interactive(
+            Some(crate::login::CUSTOM_PROVIDER_LOGIN_ID),
+            &mut state,
+            &mut reader,
+            &mut output,
+        )
+        .unwrap();
+
+        let refreshed = state.config.as_ref().unwrap();
+        let provider = refreshed.custom_providers.get("local-ai").unwrap();
+        assert_eq!(provider.label, "New label");
+        assert_eq!(provider.base_url, "http://new.example/v1");
+        assert_eq!(provider.models_dev_provider.as_deref(), Some("old-models"));
+        assert!(provider.use_responses_endpoint);
+        assert_eq!(
+            provider.reasoning_protocol,
+            CustomReasoningProtocol::AnthropicLike
+        );
+        assert_eq!(provider.extra_models, vec!["old-model"]);
+        assert!(matches!(
+            state.auth_state,
+            AuthState::Ready {
+                credential: ProviderCredential::NoAuth,
+                ..
+            }
+        ));
     }
 }

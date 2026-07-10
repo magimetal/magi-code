@@ -404,16 +404,49 @@ impl MissionControlApp {
             api_key_env_var,
         ) {
             Ok(result) => {
-                if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
-                    self.config.custom_providers = settings.custom_providers.clone();
-                    if let Some(config) = &mut self.state.config {
-                        config.custom_providers = settings.custom_providers;
+                let provider = self.config.provider_id().to_string();
+                let model = self
+                    .config
+                    .model
+                    .clone()
+                    .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string());
+                match crate::config::load_effective_provider_selection(
+                    &self.config.paths,
+                    &provider,
+                    &model,
+                ) {
+                    Ok(refreshed) => {
+                        self.config = refreshed.clone();
+                        self.state.auth_state = refreshed.auth_state();
+                        self.state.model = model.clone();
+                        self.state.config = Some(refreshed.clone());
+                        ui_state.provider = provider.clone();
+                        ui_state.model = model.clone();
+                        ui_state.provider_ready = self.state.auth_state.is_ready();
+                        ui_state.thinking_levels = cached_thinking_levels_for_model(
+                            &self.config.paths,
+                            &provider,
+                            &model,
+                            self.config
+                                .custom_providers
+                                .get(&provider)
+                                .map(|custom| custom.reasoning_protocol),
+                        );
+                        ui_state.refresh_thinking_levels(
+                            self.config.thinking_level,
+                            ui_state.thinking_levels.clone(),
+                        );
+                        ui_state.clear_active_login();
+                        ui_state.clear_custom_provider_setup();
+                        ui_state.close_custom_provider_replacement_confirmation();
+                        ui_state.status = result.message;
+                    }
+                    Err(error) => {
+                        ui_state.status = format!(
+                            "custom provider configured, but runtime refresh failed: {error}"
+                        );
                     }
                 }
-                ui_state.clear_active_login();
-                ui_state.clear_custom_provider_setup();
-                ui_state.close_custom_provider_replacement_confirmation();
-                ui_state.status = result.message;
             }
             Err(error) => {
                 ui_state.status = error.to_string();

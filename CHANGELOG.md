@@ -9,6 +9,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added per-custom-provider `reasoning_protocol` setting (`gpt-like` or `anthropic-like`) so thinking works correctly for custom reasoning models. Omitted value preserves existing GPT-like behavior; Anthropic-like mode emits thinking budgets, token ceilings, and capability-gated request payloads while retaining OpenAI-compatible endpoints and streaming.
+
+### Fixed
+
+- Fixed custom-provider reconfiguration (`/login custom-provider` and Mission Control) resetting advanced fields. Reconfiguring a provider now preserves existing global `reasoning_protocol`, `models_dev_provider`, `use_responses_endpoint`, and `extra_models`; only wizard-owned `label`, `base_url`, and API-key environment-variable name change. Active shell and Mission Control runtime now refresh effective config, auth readiness, and thinking levels immediately after reconfiguration.
 ## [0.56.0] - 2026-07-10
 
 ### Added

@@ -1250,10 +1250,16 @@ impl SessionTitleSettings {
 pub(crate) fn upsert_custom_provider(
     paths: &McPaths,
     id: &str,
-    config: CustomProviderConfig,
+    mut config: CustomProviderConfig,
 ) -> anyhow::Result<()> {
     let id = validate_custom_provider_id(id)?;
     update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        if let Some(existing) = settings.custom_providers.get(&id) {
+            config.models_dev_provider = existing.models_dev_provider.clone();
+            config.use_responses_endpoint = existing.use_responses_endpoint;
+            config.reasoning_protocol = existing.reasoning_protocol;
+            config.extra_models = existing.extra_models.clone();
+        }
         settings.custom_providers.insert(id, config);
     })
 }
