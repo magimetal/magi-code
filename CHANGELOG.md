@@ -11,6 +11,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed MCP HTTP GET-SSE shutdown leaving idle reader threads and sockets detached. GET-SSE now uses isolated cancellation-capable transport and joins reader ownership before session teardown (ADR-0050, issue #296).
 - Fixed issue #293 lifecycle durability: subagent scheduler joins all workers before terminal return, cancellation reaches file mutations, child session metadata survives backpressure, and completed tool results persist before output delivery.
 - Fixed provider stream cleanup and timeout enforcement: callback failures now retain bounded reader-worker ownership, and silent or keepalive-only streams observe semantic-progress deadlines while semantic events reset them. Closes #294.
 
