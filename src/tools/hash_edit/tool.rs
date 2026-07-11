@@ -424,10 +424,18 @@ impl ToolRuntime {
                 if dest.exists() {
                     anyhow::bail!("MV destination '{}' already exists", dest.display());
                 }
-                cancellation.check()?;
                 atomic_write(dest, item.persisted.as_bytes())?;
-                cancellation.check()?;
-                fs::remove_file(&item.source)?;
+                if let Err(error) = fs::remove_file(&item.source) {
+                    let rollback = fs::remove_file(dest);
+                    return match rollback {
+                        Ok(()) => Err(error.into()),
+                        Err(rollback_error) => Err(anyhow::anyhow!(
+                            "failed to remove move source '{}': {error}; failed to roll back destination '{}': {rollback_error}",
+                            item.source.display(),
+                            dest.display(),
+                        )),
+                    };
+                }
                 self.record_file_snapshot(
                     SnapshotTool::Edit,
                     &item.source,
@@ -718,8 +726,11 @@ fn bounded_hash_edit_output(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::hash_edit::format::compute_file_hash;
+    use crate::{
+        agent::cancellation::AgentCancellation, tools::hash_edit::format::compute_file_hash,
+    };
     use serde_json::json;
+    use std::sync::{Arc, atomic::AtomicBool};
 
     fn read_tag(runtime: &ToolRuntime, path: &str, text: &str) -> String {
         let canonical = runtime.cwd.join(path).canonicalize().unwrap();
@@ -749,6 +760,61 @@ mod tests {
         );
         assert!(result.content.contains(&compute_file_hash("one\nTWO\n")));
         assert!(result.display.edit_diff.unwrap().contains("-two"));
+    }
+
+    #[test]
+    fn hash_edit_cancellation_before_commit_leaves_move_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.txt");
+        let dest = dir.path().join("b.txt");
+        fs::write(&source, "one\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let tag = read_tag(&runtime, "a.txt", "one\n");
+        let cancellation = AgentCancellation::new(Arc::new(AtomicBool::new(true)));
+
+        let error = runtime
+            .hash_edit_inner(
+                HashEditArgs {
+                    input: format!("[a.txt#{tag}]\nMV b.txt"),
+                },
+                &cancellation,
+            )
+            .unwrap_err();
+
+        assert!(crate::agent::cancellation::is_run_canceled(&error));
+        assert_eq!(fs::read_to_string(source).unwrap(), "one\n");
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn hash_edit_move_commit_does_not_recheck_cancellation_after_mutation() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let tag = read_tag(&runtime, "a.txt", "one\n");
+        let input = format!("[a.txt#{tag}]\nMV b.txt");
+        let sections = parse_input(
+            &input,
+            SplitOptions {
+                cwd: Some(runtime.cwd_canonical.clone()),
+                path: None,
+            },
+        )
+        .unwrap();
+        let resolved = runtime.resolve_hash_edit_sections(sections).unwrap();
+        let prepared = runtime.prepare_hash_edit_sections(resolved).unwrap();
+        let (cancellation, handle) = AgentCancellation::default().child_token();
+
+        let result = runtime.commit_one_hash_edit(&prepared[0], &cancellation);
+        handle.cancel();
+
+        assert!(result.is_ok());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("b.txt")).unwrap(),
+            "one\n"
+        );
+
+        assert!(!dir.path().join("a.txt").exists());
     }
 
     #[test]
