@@ -71,12 +71,10 @@ impl CurrentDirGuard {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn set_current_dir(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         std::env::set_current_dir(path)
     }
 
-    #[allow(dead_code)]
     pub(crate) fn restore(&mut self) -> std::io::Result<()> {
         let result = std::env::set_current_dir(&self.original);
         if result.is_ok() {

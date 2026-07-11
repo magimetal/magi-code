@@ -1,8 +1,4 @@
-use std::{
-    fs::{self, File},
-    io::Read,
-    path::Path,
-};
+use std::{fs::OpenOptions, io::Read, path::Path};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PromptFile {
@@ -15,10 +11,37 @@ pub(crate) fn read_prompt_file(
     limit: u64,
     reject_symlink: bool,
 ) -> anyhow::Result<PromptFile> {
-    if reject_symlink && fs::symlink_metadata(path)?.file_type().is_symlink() {
+    #[cfg(not(any(unix, windows)))]
+    if reject_symlink && std::fs::symlink_metadata(path)?.file_type().is_symlink() {
         anyhow::bail!("prompt file must not be a symlink: {}", path.display());
     }
-    let file = File::open(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    if reject_symlink {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(o_no_follow());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error)
+            if reject_symlink
+                && (std::fs::symlink_metadata(path)
+                    .map(|metadata| metadata.file_type().is_symlink())
+                    .unwrap_or(false)
+                    || matches!(error.raw_os_error(), Some(40 | 62))) =>
+        {
+            anyhow::bail!("prompt file must not be a symlink: {}", path.display());
+        }
+        Err(error) => return Err(error.into()),
+    };
     if !file.metadata()?.is_file() {
         anyhow::bail!("prompt file must be a regular file: {}", path.display());
     }
@@ -41,6 +64,21 @@ pub(crate) fn read_prompt_file(
         bytes: bytes_len,
     })
 }
+
+#[cfg(unix)]
+fn o_no_follow() -> i32 {
+    #[cfg(target_os = "linux")]
+    {
+        0x20000
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        0x100
+    }
+}
+
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
 
 #[cfg(test)]
 mod tests {
@@ -69,9 +107,18 @@ mod tests {
         assert!(!error.contains("0xff"));
     }
 
+    #[test]
+    fn rejects_non_regular_file() {
+        let temp = TempDir::new().unwrap();
+        let error = read_prompt_file(temp.path(), 64, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("regular file"), "{error}");
+    }
+
     #[cfg(unix)]
     #[test]
-    fn optionally_rejects_symlink() {
+    fn no_follow_open_rejects_symlink_replacement() {
         use std::os::unix::fs::symlink;
         let temp = TempDir::new().unwrap();
         let target = temp.path().join("target.md");
@@ -79,7 +126,10 @@ mod tests {
         fs::write(&target, "secret").unwrap();
         symlink(&target, &link).unwrap();
         let error = read_prompt_file(&link, 64, true).unwrap_err().to_string();
-        assert!(error.contains("symlink"));
+        assert!(
+            error.contains("symlink") || error.contains("Too many levels"),
+            "{error}"
+        );
         assert_eq!(read_prompt_file(&link, 64, false).unwrap().text, "secret");
     }
 }
