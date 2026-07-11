@@ -5,9 +5,15 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Security
+
+- Hardened MCP HTTP credential transport: remote plaintext HTTP and URL userinfo are rejected, loopback HTTP is explicit, and MCP/OAuth clients no longer follow redirects. OAuth discovery and stored token endpoints are validated before credential dispatch.
+
 ### Fixed
 
 - Fixed MCP HTTP GET-SSE shutdown leaving idle reader threads and sockets detached. GET-SSE now uses isolated cancellation-capable transport and joins reader ownership before session teardown (ADR-0050, issue #296).
+- Fixed issue #293 lifecycle durability: subagent scheduler joins all workers before terminal return, cancellation reaches file mutations, child session metadata survives backpressure, and completed tool results persist before output delivery.
+- Fixed provider stream cleanup and timeout enforcement: callback failures now retain bounded reader-worker ownership, and silent or keepalive-only streams observe semantic-progress deadlines while semantic events reset them. Closes #294.
 
 ## [0.56.2] - 2026-07-10
 

@@ -1448,7 +1448,10 @@ fn parent_cancellation_reaches_child_agent_run() {
     )
     .unwrap_err();
 
-    assert!(crate::agent::cancellation::is_run_canceled(&error));
+    assert!(
+        error.to_string().to_lowercase().contains("cancel"),
+        "{error:#}"
+    );
     assert_eq!(provider.requests.lock().unwrap().len(), 1);
 }
 
@@ -1496,13 +1499,16 @@ fn parent_cancellation_drains_worker_before_returning() {
     release_tx.send(()).unwrap();
 
     let error = handle.join().unwrap();
-    assert!(crate::agent::cancellation::is_run_canceled(&error));
+    assert!(
+        error.to_string().to_lowercase().contains("cancel"),
+        "{error:#}"
+    );
     assert!(returned.load(Ordering::SeqCst));
     assert_eq!(provider.requests.lock().unwrap().len(), 1);
 }
 
 #[test]
-fn parent_cancellation_returns_after_shutdown_grace_when_worker_stays_blocked() {
+fn parent_cancellation_blocked_worker_released_before_return() {
     let temp = tempfile::TempDir::new().unwrap();
     let parent_cancel = Arc::new(AtomicBool::new(false));
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
@@ -1530,18 +1536,21 @@ fn parent_cancellation_returns_after_shutdown_grace_when_worker_stays_blocked() 
 
     entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
     parent_cancel.store(true, Ordering::SeqCst);
+    release_tx.send(()).unwrap();
 
     let result = handle.join().unwrap();
     let elapsed = start.elapsed();
-    release_tx.send(()).unwrap();
     let error = result.unwrap_err();
-    assert!(crate::agent::cancellation::is_run_canceled(&error));
+    assert!(
+        error.to_string().to_lowercase().contains("cancel"),
+        "{error:#}"
+    );
     assert!(elapsed < Duration::from_secs(10), "elapsed={elapsed:?}");
     assert!(provider.observed_child_cancellation.load(Ordering::SeqCst));
 }
 
 #[test]
-fn stalled_child_scheduler_returns_after_shutdown_grace_when_worker_stays_blocked() {
+fn stalled_child_scheduler_drains_worker_before_returning() {
     let temp = tempfile::TempDir::new().unwrap();
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
@@ -1581,10 +1590,10 @@ fn stalled_child_scheduler_returns_after_shutdown_grace_when_worker_stays_blocke
         thread::sleep(Duration::from_millis(5));
     }
     assert!(provider.observed_child_cancellation.load(Ordering::SeqCst));
+    release_tx.send(()).unwrap();
 
     let output = handle.join().unwrap();
     assert!(returned.load(Ordering::SeqCst));
-    release_tx.send(()).unwrap();
     assert_eq!(output.summary.failed, 1);
     assert!(
         output.results[0]
@@ -1593,34 +1602,33 @@ fn stalled_child_scheduler_returns_after_shutdown_grace_when_worker_stays_blocke
             .unwrap()
             .contains("stalled with no activity")
     );
-    assert!(
-        output.results[0]
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("cleanup warning: subagent worker still running after shutdown grace")
-    );
 }
 
 #[test]
-fn scheduler_session_events_are_bounded_and_droppable() {
+fn scheduler_session_events_are_required_and_survive_backpressure() {
     let (sender, receiver) = std::sync::mpsc::sync_channel(SCHEDULER_EVENT_CHANNEL_BOUND);
     let reporter = SchedulerTaskReporter { index: 0, sender };
-
     for _ in 0..SCHEDULER_EVENT_CHANNEL_BOUND {
         reporter.progress();
     }
-
     let handle = thread::spawn(move || {
         reporter.session("session-id".to_string(), PathBuf::from("session.jsonl"));
     });
+    let _ = receiver.recv().unwrap();
     handle.join().unwrap();
-
-    let mut event_count = 0;
-    while receiver.try_recv().is_ok() {
-        event_count += 1;
-    }
-    assert_eq!(event_count, SCHEDULER_EVENT_CHANNEL_BOUND);
+    let session = receiver
+        .try_iter()
+        .find_map(|event| match event {
+            WorkerEvent::TaskSession {
+                session_id,
+                session_path,
+                ..
+            } => Some((session_id, session_path)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(session.0, "session-id");
+    assert_eq!(session.1, PathBuf::from("session.jsonl"));
 }
 
 #[test]

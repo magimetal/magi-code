@@ -130,10 +130,13 @@ impl ToolRuntime {
                 serde_json::from_value::<BrowserArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::HashEdit => {
-                Ok(self.hash_edit(serde_json::from_value::<HashEditArgs>(arguments)?.validate()?))
+            ToolCapability::HashEdit => Ok(self.hash_edit(
+                serde_json::from_value::<HashEditArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            )),
+            ToolCapability::Write => {
+                self.write_file(serde_json::from_value(arguments)?, &context.cancellation)
             }
-            ToolCapability::Write => self.write_file(serde_json::from_value(arguments)?),
             ToolCapability::Grep => self.grep(
                 serde_json::from_value::<GrepArgs>(arguments)?.validate()?,
                 &context.cancellation,

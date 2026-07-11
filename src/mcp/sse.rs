@@ -100,16 +100,23 @@ impl SseDecoder {
         }
         Ok(events)
     }
-    pub(crate) fn finish(&mut self) -> Option<SseEvent> {
+    pub(crate) fn finish(&mut self, max_bytes: usize) -> McpResult<Option<SseEvent>> {
         if self.buffer.is_empty() {
-            self.parser.dispatch()
-        } else {
-            let line = std::str::from_utf8(&self.buffer).ok()?.to_string();
-            self.buffer.clear();
-            self.parser
-                .push_line(&line)
-                .or_else(|| self.parser.dispatch())
+            return Ok(self.parser.dispatch());
         }
+        if self.buffer.len().saturating_add(self.total) > max_bytes {
+            return Err(McpError::Transport(format!(
+                "MCP SSE event exceeded {max_bytes} bytes"
+            )));
+        }
+        let line = std::str::from_utf8(&self.buffer)
+            .map_err(McpError::transport)?
+            .to_string();
+        self.buffer.clear();
+        Ok(self
+            .parser
+            .push_line(&line)
+            .or_else(|| self.parser.dispatch()))
     }
 }
 
@@ -235,5 +242,48 @@ mod tests {
             .unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].data, "café\nsecond");
+    }
+    #[test]
+    fn finish_dispatches_valid_unterminated_event() {
+        let mut decoder = SseDecoder::default();
+        decoder
+            .push_chunk(b"data: final", DEFAULT_MAX_SSE_EVENT_BYTES)
+            .unwrap();
+        assert_eq!(
+            decoder
+                .finish(DEFAULT_MAX_SSE_EVENT_BYTES)
+                .unwrap()
+                .unwrap()
+                .data,
+            "final"
+        );
+    }
+
+    #[test]
+    fn finish_rejects_invalid_trailing_utf8() {
+        let mut decoder = SseDecoder::default();
+        decoder
+            .push_chunk(b"data: \xff", DEFAULT_MAX_SSE_EVENT_BYTES)
+            .unwrap();
+        let error = decoder
+            .finish(DEFAULT_MAX_SSE_EVENT_BYTES)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("UTF-8") || error.contains("utf-8"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn finish_rejects_oversized_buffered_event() {
+        let mut decoder = SseDecoder::default();
+        decoder.push_chunk(b"data: too-long", 8).unwrap_err();
+        let mut decoder = SseDecoder::default();
+        decoder
+            .push_chunk(b"data: x", DEFAULT_MAX_SSE_EVENT_BYTES)
+            .unwrap();
+        let error = decoder.finish(4).unwrap_err().to_string();
+        assert!(error.contains("exceeded"), "{error}");
     }
 }

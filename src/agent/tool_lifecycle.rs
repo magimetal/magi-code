@@ -167,6 +167,10 @@ pub(crate) fn execute_tool_call(
                     metadata: json!({"call_id": call.id.clone(), "hook_blocked": true}),
                     display: ToolResultDisplay::default(),
                 };
+                session_persistence.record_required(
+                    SessionEventKind::ToolResult,
+                    json!({"call_id": call.id.clone(), "result": result.clone()}),
+                )?;
                 if let Some(sink) = output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::ToolResult {
                         summary: Box::new(tool_display_summary(&call, &result)),
@@ -174,11 +178,6 @@ pub(crate) fn execute_tool_call(
                         result: Box::new(result.clone()),
                     })?;
                 }
-                session_persistence.try_record(
-                    SessionEventKind::ToolResult,
-                    json!({"call_id": call.id.clone(), "result": result.clone()}),
-                    output_sink,
-                )?;
                 let provider_result = ProviderToolResult {
                     call_id: call.id,
                     tool_name: result.tool_name.clone(),
@@ -225,6 +224,10 @@ pub(crate) fn execute_tool_call(
         &touched_paths,
         &context.cancellation,
     );
+    session_persistence.record_required(
+        SessionEventKind::ToolResult,
+        json!({"call_id": call.id.clone(), "result": result.clone()}),
+    )?;
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::ToolResult {
             summary: Box::new(tool_display_summary(&call, &result)),
@@ -232,11 +235,6 @@ pub(crate) fn execute_tool_call(
             result: Box::new(result.clone()),
         })?;
     }
-    session_persistence.try_record(
-        SessionEventKind::ToolResult,
-        json!({"call_id": call.id.clone(), "result": result.clone()}),
-        output_sink,
-    )?;
     let provider_output = tools
         .map(|tools| {
             provider_visible_tool_output(&call, &result, tools.output_compression_settings())

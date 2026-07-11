@@ -95,6 +95,7 @@ impl HttpConnection {
         }
         let timeout = Duration::from_secs(config.timeout.unwrap_or(DEFAULT_MCP_TIMEOUT_SECONDS));
         let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(timeout)
             .build()
             .map_err(sanitize_reqwest_error)?;
@@ -661,10 +662,17 @@ async fn run_get_stream(context: GetStreamContext) {
             result = response.chunk() => match result {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => {
-                    if let Some(event) = decoder.finish()
-                        && handle_get_event(event, &pending, &unavailable, &last_event_id)
-                    {
-                        return;
+                    match decoder.finish(DEFAULT_MAX_SSE_EVENT_BYTES) {
+                        Ok(Some(event)) => {
+                            if handle_get_event(event, &pending, &unavailable, &last_event_id) {
+                                return;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            record_unavailable(&unavailable, error.to_string());
+                            return;
+                        }
                     }
                     record_unavailable(&unavailable, "MCP HTTP GET SSE stream closed".to_string());
                     return;
@@ -948,6 +956,8 @@ mod tests {
         session_on_list: bool,
         protocol_on_list: bool,
         deleted: bool,
+        get_open: bool,
+        get_peer_closed: bool,
         request_ids: Vec<Value>,
         post_count: usize,
         authorization_headers: Vec<String>,
@@ -1109,7 +1119,10 @@ mod tests {
                 Mode::AsyncAcceptedGetClosed => {
                     write_response(stream, "200 OK", "text/event-stream", "")
                 }
-                Mode::HangingGetSse => hold_sse_stream_open(stream),
+                Mode::HangingGetSse => {
+                    seen.lock().unwrap().get_open = true;
+                    hold_sse_stream_open(stream, seen);
+                }
                 _ => write_response(stream, "405 Method Not Allowed", "text/plain", "no"),
             }
             return;
@@ -1270,12 +1283,16 @@ mod tests {
         }
     }
 
-    fn hold_sse_stream_open(stream: &mut TcpStream) {
+    fn hold_sse_stream_open(stream: &mut TcpStream, seen: &Arc<Mutex<Seen>>) {
         let response =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n";
         stream.write_all(response.as_bytes()).unwrap();
         stream.flush().unwrap();
-        thread::sleep(Duration::from_secs(2));
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let mut byte = [0u8; 1];
+        if matches!(stream.read(&mut byte), Ok(0) | Err(_)) {
+            seen.lock().unwrap().get_peer_closed = true;
+        }
     }
 
     fn write_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) {
@@ -1390,16 +1407,20 @@ mod tests {
         let server = MockServer::start(Mode::HangingGetSse);
         let mut client = McpClient::connect(&server.config()).unwrap();
         client.initialize().unwrap();
-        thread::sleep(Duration::from_millis(50));
-
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while !server.seen.lock().unwrap().get_open && std::time::Instant::now() < deadline {
+            thread::yield_now();
+        }
         let started = std::time::Instant::now();
         client.shutdown();
 
-        assert!(
-            started.elapsed() < Duration::from_millis(1500),
-            "elapsed: {:?}",
-            started.elapsed()
-        );
+        assert!(started.elapsed() < Duration::from_millis(1500));
+        let seen = server.seen.lock().unwrap();
+        assert!(seen.get_open);
+        assert!(seen.get_peer_closed);
+        assert!(seen.deleted);
+        drop(seen);
+        client.shutdown();
     }
 
     #[test]
@@ -1551,6 +1572,76 @@ mod tests {
 
         assert!(error.contains("prompt canceled"), "{error}");
         assert!(server.seen.lock().unwrap().request_ids.is_empty());
+    }
+
+    #[test]
+    fn http_redirect_does_not_send_headers_to_second_origin() {
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MCP_HTTP_REDIRECT_TOKEN", "Bearer redirect-test-token");
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let target_url = format!("http://{}/mcp", target.local_addr().unwrap());
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        origin.set_nonblocking(true).unwrap();
+        let origin_url = format!("http://{}/mcp", origin.local_addr().unwrap());
+        let origin_thread = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match origin.accept() {
+                    Ok((mut stream, _)) => {
+                        let request = read_http_request(&mut stream).to_ascii_lowercase();
+                        assert!(request.contains("x-team: platform"), "{request}");
+                        assert!(
+                            request.contains("authorization: bearer redirect-test-token"),
+                            "{request}"
+                        );
+                        write_response_with_headers(
+                            &mut stream,
+                            "302 Found",
+                            "text/plain",
+                            "redirect",
+                            &[&format!("Location: {target_url}")],
+                        );
+                        break;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            panic!("redirect origin received no request");
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("redirect origin accept failed: {error}"),
+                }
+            }
+        });
+        let mut headers = BTreeMap::new();
+        headers.insert("X-Team".to_string(), "platform".to_string());
+        headers.insert(
+            "Authorization".to_string(),
+            "{env:MCP_HTTP_REDIRECT_TOKEN}".to_string(),
+        );
+        let config = McpHttpServerConfig {
+            url: origin_url,
+            headers,
+            oauth: None,
+            enabled: true,
+            timeout: Some(1),
+        };
+        let client = HttpConnection::connect(&config).unwrap();
+        let error = client
+            .send_request(RequestId::Number(1), METHOD_INITIALIZE, None, None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("status 302") || error.contains("unexpected status"),
+            "{error}"
+        );
+        env.remove_var("MCP_HTTP_REDIRECT_TOKEN");
+        origin_thread.join().unwrap();
+        thread::sleep(Duration::from_millis(100));
+        assert!(
+            matches!(target.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+        );
     }
 
     #[test]

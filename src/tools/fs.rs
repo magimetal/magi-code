@@ -551,7 +551,12 @@ impl ToolRuntime {
         })
     }
 
-    pub(super) fn write_file(&self, args: WriteArgs) -> anyhow::Result<ToolResult> {
+    pub(super) fn write_file(
+        &self,
+        args: WriteArgs,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
+        cancellation.check()?;
         if args.content.len() > FILE_WRITE_MAX_BYTES {
             anyhow::bail!(
                 "write content is {} bytes; limit is {FILE_WRITE_MAX_BYTES} bytes",
@@ -566,12 +571,14 @@ impl ToolRuntime {
         let _cross_process_guard = CrossProcessFileLock::acquire(&path)?;
         let pre_snapshot = self.pre_snapshot_bytes(&path)?;
         if let Some(parent) = path.parent() {
+            cancellation.check()?;
             fs::create_dir_all(parent)?;
             self.ensure_parent_inside_after_creation(
                 parent,
                 self.write_absolute_paths && PathBuf::from(&args.path).is_absolute(),
             )?;
         }
+        cancellation.check()?;
         atomic_write(&path, args.content.as_bytes())?;
         self.record_file_snapshot(
             SnapshotTool::WriteFile,
@@ -961,10 +968,13 @@ mod tests {
         let runtime = runtime_with_checkpoints(dir.path(), mc.path());
 
         runtime
-            .write_file(WriteArgs {
-                path: "file.txt".to_string(),
-                content: "new".to_string(),
-            })
+            .write_file(
+                WriteArgs {
+                    path: "file.txt".to_string(),
+                    content: "new".to_string(),
+                },
+                &AgentCancellation::default(),
+            )
             .unwrap();
 
         let store = runtime.checkpoint_context().unwrap().store;
@@ -981,10 +991,13 @@ mod tests {
         let runtime = runtime_with_checkpoints(dir.path(), mc.path());
 
         runtime
-            .write_file(WriteArgs {
-                path: "file.txt".to_string(),
-                content: "new".to_string(),
-            })
+            .write_file(
+                WriteArgs {
+                    path: "file.txt".to_string(),
+                    content: "new".to_string(),
+                },
+                &AgentCancellation::default(),
+            )
             .unwrap();
 
         let records = runtime
@@ -1005,10 +1018,13 @@ mod tests {
         let runtime = runtime_with_checkpoints(dir.path(), dir.path());
 
         runtime
-            .write_file(WriteArgs {
-                path: "auth.json".to_string(),
-                content: "topsecret-marker".to_string(),
-            })
+            .write_file(
+                WriteArgs {
+                    path: "auth.json".to_string(),
+                    content: "topsecret-marker".to_string(),
+                },
+                &AgentCancellation::default(),
+            )
             .unwrap();
 
         let records = runtime
@@ -1043,10 +1059,13 @@ mod tests {
         let runtime = ToolRuntime::new(dir.path()).expect("runtime");
 
         let writer = thread::spawn(move || {
-            runtime.write_file(WriteArgs {
-                path: "file.txt".to_string(),
-                content: "new".to_string(),
-            })
+            runtime.write_file(
+                WriteArgs {
+                    path: "file.txt".to_string(),
+                    content: "new".to_string(),
+                },
+                &AgentCancellation::default(),
+            )
         });
 
         thread::sleep(Duration::from_millis(100));

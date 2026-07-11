@@ -42,8 +42,8 @@ pub use settings::{
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth,
-    default_view_image_max_image_bytes, ensure_settings_schema_files, validate_mcp_server_name,
-    validate_view_image_identifier, validate_view_image_max_image_bytes,
+    default_view_image_max_image_bytes, ensure_settings_schema_files, validate_mcp_http_url_field,
+    validate_mcp_server_name, validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
 pub(crate) use settings::{
     disabled_model_ids_from_settings, disabled_skill_names_from_settings,
