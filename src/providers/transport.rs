@@ -24,6 +24,35 @@ const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROVIDER_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 const PROVIDER_WORKER_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const PROVIDER_HEADER_WAIT_WORKER_LIMIT: usize = 32;
+const PROVIDER_STREAM_READER_WORKER_LIMIT: usize = 32;
+
+static PROVIDER_STREAM_READER_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+struct ProviderStreamReaderWorkerSlot;
+
+impl Drop for ProviderStreamReaderWorkerSlot {
+    fn drop(&mut self) {
+        PROVIDER_STREAM_READER_WORKERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn reserve_provider_stream_reader_worker_slot() -> Option<ProviderStreamReaderWorkerSlot> {
+    let mut current = PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst);
+    loop {
+        if current >= PROVIDER_STREAM_READER_WORKER_LIMIT {
+            return None;
+        }
+        match PROVIDER_STREAM_READER_WORKERS.compare_exchange(
+            current,
+            current + 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => return Some(ProviderStreamReaderWorkerSlot),
+            Err(next) => current = next,
+        }
+    }
+}
 
 static PROVIDER_HEADER_WAIT_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -110,6 +139,17 @@ pub trait HttpTransport {
         cancellation: &AgentCancellation,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()>;
+
+    fn stream_json_cancellable_with_semantic_deadline(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let _ = semantic_deadline;
+        self.stream_json_cancellable(request, cancellation, on_chunk)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -128,6 +168,21 @@ impl HttpTransport for ReqwestHttpTransport {
         &self,
         request: HttpRequest,
         cancellation: &AgentCancellation,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable_with_semantic_deadline(
+            request,
+            cancellation,
+            &std::sync::atomic::AtomicU64::new(0),
+            on_chunk,
+        )
+    }
+
+    fn stream_json_cancellable_with_semantic_deadline(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        semantic_deadline: &std::sync::atomic::AtomicU64,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let HttpRequest {
@@ -165,6 +220,7 @@ impl HttpTransport for ReqwestHttpTransport {
             response,
             PROVIDER_READ_IDLE_TIMEOUT,
             cancellation,
+            Some(semantic_deadline),
             on_chunk,
         )
     }
@@ -295,15 +351,22 @@ fn stream_reader_with_idle_timeout<R>(
     mut reader: R,
     idle_timeout: Duration,
     cancellation: &AgentCancellation,
+    semantic_deadline: Option<&std::sync::atomic::AtomicU64>,
     on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<()>
 where
     R: Read + Send + 'static,
 {
+    let worker_slot = reserve_provider_stream_reader_worker_slot().ok_or_else(|| {
+        ProviderError::transport(format!(
+            "provider stream reader worker limit reached ({PROVIDER_STREAM_READER_WORKER_LIMIT}); retry after stalled provider streams finish"
+        ))
+    })?;
     let (sender, receiver) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(1);
     let worker = thread::Builder::new()
         .name("provider-stream-reader".to_string())
         .spawn(move || {
+            let _worker_slot = worker_slot;
             let mut buffer = [0_u8; 8192];
             loop {
                 let message = match reader.read(&mut buffer) {
@@ -318,28 +381,23 @@ where
             }
         })
         .map_err(|error| ProviderError::transport(error.to_string()))?;
-
-    let mut worker = Some(worker);
+    let cleanup = StreamReaderCleanup {
+        receiver: Some(receiver),
+        worker: Some(worker),
+    };
     let mut pending_utf8 = Vec::new();
     loop {
-        match recv_timeout_cancellable(&receiver, idle_timeout, cancellation) {
-            Ok(Ok(bytes)) if bytes.is_empty() => {
-                if let Some(worker) = worker.take() {
-                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
-                }
-                break;
-            }
+        let timeout = stream_receive_timeout(idle_timeout, semantic_deadline);
+        match recv_timeout_cancellable(cleanup.receiver.as_ref().unwrap(), timeout, cancellation) {
+            Ok(Ok(bytes)) if bytes.is_empty() => break,
             Ok(Ok(bytes)) => dispatch_utf8_bytes(&mut pending_utf8, &bytes, on_chunk)?,
-            Ok(Err(error)) => {
-                if let Some(worker) = worker.take() {
-                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
-                }
-                return Err(ProviderError::transport(error.to_string()).into());
-            }
+            Ok(Err(error)) => return Err(ProviderError::transport(error.to_string()).into()),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                drop(receiver);
-                if let Some(worker) = worker.take() {
-                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                if semantic_deadline.is_some_and(deadline_reached) {
+                    return Err(ProviderError::stream_terminal(
+                        "provider stream no semantic progress before timeout",
+                    )
+                    .into());
                 }
                 return Err(ProviderError::stream_terminal(format!(
                     "provider stream idle timeout after {}s without bytes",
@@ -348,20 +406,10 @@ where
                 .into());
             }
             Err(mpsc::RecvTimeoutError::Disconnected) if cancellation.is_canceled() => {
-                drop(receiver);
-                if let Some(worker) = worker.take() {
-                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
-                }
                 cancellation.check()?;
                 break;
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                drop(receiver);
-                if let Some(worker) = worker.take() {
-                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
-                }
-                break;
-            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
     if !pending_utf8.is_empty() {
@@ -369,6 +417,48 @@ where
         on_chunk(chunk)?;
     }
     Ok(())
+}
+
+struct StreamReaderCleanup {
+    receiver: Option<mpsc::Receiver<std::io::Result<Vec<u8>>>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for StreamReaderCleanup {
+    fn drop(&mut self) {
+        self.receiver.take();
+        if let Some(worker) = self.worker.take() {
+            join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+        }
+    }
+}
+
+fn stream_receive_timeout(
+    idle_timeout: Duration,
+    semantic_deadline: Option<&std::sync::atomic::AtomicU64>,
+) -> Duration {
+    semantic_deadline
+        .and_then(|deadline| {
+            let deadline = deadline.load(Ordering::SeqCst);
+            (deadline > 0).then(|| {
+                Duration::from_millis(deadline.saturating_sub(monotonic_millis())).min(idle_timeout)
+            })
+        })
+        .unwrap_or(idle_timeout)
+}
+
+fn deadline_reached(deadline: &std::sync::atomic::AtomicU64) -> bool {
+    let deadline = deadline.load(Ordering::SeqCst);
+    deadline > 0 && deadline <= monotonic_millis()
+}
+
+pub(crate) fn provider_stream_deadline_after(duration: Duration) -> u64 {
+    monotonic_millis().saturating_add(duration.as_millis() as u64)
+}
+
+fn monotonic_millis() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 pub(crate) fn dispatch_utf8_bytes(
@@ -604,11 +694,49 @@ mod tests {
     use std::{
         io::{self, Read},
         sync::{
-            Arc,
+            Arc, Mutex, OnceLock,
             atomic::{AtomicBool, Ordering},
         },
         time::{Duration, Instant},
     };
+
+    static STREAM_READER_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+    fn stream_reader_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        STREAM_READER_TEST_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap()
+    }
+
+    struct CooperativeReader {
+        released: Arc<AtomicBool>,
+        sent_chunk: bool,
+    }
+
+    impl Read for CooperativeReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if !self.sent_chunk {
+                self.sent_chunk = true;
+                buf[0] = b'x';
+                return Ok(1);
+            }
+            while !self.released.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(0)
+        }
+    }
+
+    struct KeepaliveReader;
+
+    impl Read for KeepaliveReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(2));
+            buf[0] = b'\n';
+            Ok(1)
+        }
+    }
 
     #[test]
     fn provider_client_reuses_static_client_without_headers() {
@@ -796,12 +924,14 @@ mod tests {
 
     #[test]
     fn provider_stream_idle_timeout_returns_error_with_stalled_reader() {
+        let _lock = stream_reader_test_lock();
         let started = Instant::now();
         let mut chunks = Vec::new();
         let error = stream_reader_with_idle_timeout(
             StalledReader,
             Duration::from_millis(100),
             &AgentCancellation::default(),
+            None,
             &mut |chunk| {
                 chunks.push(chunk.to_string());
                 Ok(())
@@ -813,6 +943,90 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(error.contains("idle timeout"), "{error}");
         assert!(chunks.is_empty());
+    }
+
+    #[test]
+    fn provider_stream_callback_error_cleans_up_and_releases_reader() {
+        let _lock = stream_reader_test_lock();
+        let baseline = super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst);
+        let released = Arc::new(AtomicBool::new(false));
+        let reader = CooperativeReader {
+            released: Arc::clone(&released),
+            sent_chunk: false,
+        };
+        let started = Instant::now();
+        let error = stream_reader_with_idle_timeout(
+            reader,
+            Duration::from_secs(5),
+            &AgentCancellation::default(),
+            None,
+            &mut |_| anyhow::bail!("sink failed"),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert_eq!(error, "sink failed");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        released.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst) > baseline {
+            assert!(Instant::now() < deadline, "reader worker did not drain");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn provider_stream_reader_callback_failures_are_hard_capped() {
+        let _lock = stream_reader_test_lock();
+        let baseline = super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst);
+        let mut callback_failures = 0;
+
+        for _ in 0..=(super::PROVIDER_STREAM_READER_WORKER_LIMIT * 2) {
+            let error = stream_reader_with_idle_timeout(
+                std::io::Cursor::new(b"chunk".to_vec()),
+                Duration::from_secs(5),
+                &AgentCancellation::default(),
+                None,
+                &mut |_| {
+                    callback_failures += 1;
+                    anyhow::bail!("sink failed")
+                },
+            )
+            .unwrap_err()
+            .to_string();
+
+            assert_eq!(error, "sink failed");
+        }
+
+        assert_eq!(
+            callback_failures,
+            super::PROVIDER_STREAM_READER_WORKER_LIMIT * 2 + 1
+        );
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst) > baseline {
+            assert!(Instant::now() < deadline, "reader workers did not drain");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn provider_stream_semantic_deadline_beats_byte_idle_timeout() {
+        let _lock = stream_reader_test_lock();
+        let deadline = std::sync::atomic::AtomicU64::new(super::provider_stream_deadline_after(
+            Duration::from_millis(50),
+        ));
+        let error = stream_reader_with_idle_timeout(
+            KeepaliveReader,
+            Duration::from_secs(1),
+            &AgentCancellation::default(),
+            Some(&deadline),
+            &mut |_| Ok(()),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("no semantic progress"), "{error}");
+        assert!(!error.contains("idle timeout"), "{error}");
     }
 
     #[test]
@@ -842,6 +1056,7 @@ mod tests {
 
     #[test]
     fn provider_stream_idle_wait_observes_cancellation_before_idle_timeout() {
+        let _lock = stream_reader_test_lock();
         let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
             AgentCancellation::default().child_token();
         let started = Instant::now();
@@ -854,6 +1069,7 @@ mod tests {
             StalledReader,
             Duration::from_secs(5),
             &cancellation,
+            None,
             &mut |_| Ok(()),
         )
         .unwrap_err();

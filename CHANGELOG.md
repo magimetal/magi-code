@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed provider stream cleanup and timeout enforcement: callback failures now retain bounded reader-worker ownership, and silent or keepalive-only streams observe semantic-progress deadlines while semantic events reset them. Closes #294.
+
 ## [0.56.2] - 2026-07-10
 
 ### Changed
