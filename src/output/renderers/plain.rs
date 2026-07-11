@@ -108,14 +108,29 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
                 "--- THINKING SUMMARY ---\n{text}\n--- END THINKING SUMMARY ---\n"
             ));
         }
-        let suffix = text
-            .strip_prefix(&self.active_thinking_text)
-            .unwrap_or_default();
-        if !suffix.is_empty() {
-            self.writer.write_all(suffix.as_bytes())?;
-        }
-        if !self.at_line_start || !suffix.ends_with('\n') {
-            writeln!(self.writer)?;
+        if let Some(suffix) = text.strip_prefix(&self.active_thinking_text) {
+            if !suffix.is_empty() {
+                self.writer.write_all(suffix.as_bytes())?;
+            }
+            if !self.at_line_start || !suffix.ends_with('\n') {
+                writeln!(self.writer)?;
+            }
+        } else {
+            if !self.at_line_start {
+                writeln!(self.writer)?;
+            }
+            writeln!(self.writer, "--- AUTHORITATIVE THINKING SUMMARY ---")?;
+            self.writer.write_all(text.as_bytes())?;
+            if !text.ends_with('\n') {
+                writeln!(self.writer)?;
+            }
+            writeln!(self.writer, "--- END AUTHORITATIVE THINKING SUMMARY ---")?;
+            self.writer.flush()?;
+            self.active_thinking_text.clear();
+            self.active_thinking_open = false;
+            self.wrote_stream = true;
+            self.at_line_start = true;
+            return Ok(());
         }
         writeln!(self.writer, "--- END THINKING SUMMARY ---")?;
         self.writer.flush()?;

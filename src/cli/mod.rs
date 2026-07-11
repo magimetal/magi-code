@@ -108,7 +108,7 @@ pub struct CliArgs {
 
     #[arg(
         long = "tui-experimental",
-        help = "Launch experimental Mission Control TUI (redesign in progress)"
+        help = "Launch experimental workspace-only TUI (provider/session execution unavailable)"
     )]
     pub tui_experimental: bool,
 
@@ -211,6 +211,9 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     let paths = runtime(McPaths::resolve())?;
     runtime(paths.ensure_runtime_dirs())?;
     runtime(crate::config::ensure_settings_schema_files(&paths))?;
+    if args.tui_experimental {
+        return runtime(crate::tui2::run_tui(paths));
+    }
     let (config, settings) = runtime(crate::config::load_config_with_settings(
         paths.clone(),
         CliConfigOverrides {
@@ -266,7 +269,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         return Ok(());
     }
 
-    if args.tui || args.tui_experimental {
+    if args.tui {
         let discovered_skills_for_tui = discovered_skills.metadata_only();
         let tui_config = TuiSessionConfig {
             config,
@@ -279,11 +282,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             cwd,
         };
         crate::rendering::highlight::prewarm();
-        return if args.tui_experimental {
-            runtime(crate::tui2::run_tui(tui_config))
-        } else {
-            runtime(crate::tui::run_tui(tui_config))
-        };
+        return runtime(crate::tui::run_tui(tui_config));
     }
 
     print_summary(

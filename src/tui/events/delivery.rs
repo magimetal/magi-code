@@ -53,6 +53,7 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         | TuiEvent::ModelCatalog { .. }
         | TuiEvent::LoginInstructions(_)
         | TuiEvent::LoginFinished { .. }
+        | TuiEvent::CompactionFinishedAuthoritative { .. }
         | TuiEvent::CompactionFinished { .. }
         | TuiEvent::Done
         | TuiEvent::RunCanceled { .. }

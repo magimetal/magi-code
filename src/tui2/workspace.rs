@@ -1,3 +1,27 @@
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+fn truncate_to_width(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(text) <= width {
+        return text.to_string();
+    }
+    let content_width = width.saturating_sub(1);
+    let mut result = String::new();
+    let mut used = 0;
+    for grapheme in text.graphemes(true) {
+        let next = used + UnicodeWidthStr::width(grapheme);
+        if next > content_width {
+            break;
+        }
+        result.push_str(grapheme);
+        used = next;
+    }
+    result.push('…');
+    result
+}
 use std::path::{Path, PathBuf};
 
 use ratatui::{
@@ -187,13 +211,7 @@ impl ListItem for WorktreeItem {
             Some(b) => format!("{prefix}{}  {b}", self.label),
             None => format!("{prefix}{}", self.label),
         };
-        let max_len = area.width as usize;
-        let display = if left.chars().count() > max_len {
-            let truncated: String = left.chars().take(max_len.saturating_sub(1)).collect();
-            format!("{truncated}\u{2026}")
-        } else {
-            left
-        };
+        let display = truncate_to_width(&left, area.width as usize);
         buf.set_string(area.x, area.y, &display, label_style);
     }
 }

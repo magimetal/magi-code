@@ -10,6 +10,14 @@ use std::{
 };
 
 #[derive(Debug, Clone)]
+pub(crate) struct CompactionActivityFinal {
+    pub(crate) id: crate::output::ActivityId,
+    pub(crate) status: crate::output::ActivityStatus,
+    pub(crate) metadata: crate::output::ActivityMetadata,
+    pub(crate) preview: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) enum WorkerFinalEvent {
     Done,
     RunCanceled {
@@ -18,6 +26,7 @@ pub(crate) enum WorkerFinalEvent {
     Error(String),
     CompactionFinished {
         result: Result<Option<crate::compaction::CompactionResult>, String>,
+        activity: CompactionActivityFinal,
     },
     LoginFinished {
         provider_id: String,
@@ -31,7 +40,9 @@ impl WorkerFinalEvent {
             Self::Done => TuiEvent::Done,
             Self::RunCanceled { prompt } => TuiEvent::RunCanceled { prompt },
             Self::Error(error) => TuiEvent::Error(error),
-            Self::CompactionFinished { result } => TuiEvent::CompactionFinished { result },
+            Self::CompactionFinished { result, activity } => {
+                TuiEvent::CompactionFinishedAuthoritative { result, activity }
+            }
             Self::LoginFinished {
                 provider_id,
                 result,
@@ -125,21 +136,43 @@ pub(super) fn apply_worker_final_event(
             state.record_error_transcript(&error);
             state.status = error;
         }
-        WorkerFinalEvent::CompactionFinished { result } => match result {
-            Ok(Some(result)) => {
-                state.record_compaction_complete_transcript(Some(&result.summary));
-                state.status = crate::compaction::compaction_success_message(&result);
+        WorkerFinalEvent::CompactionFinished { result, activity } => {
+            state.apply_activity_event(crate::output::ActivityEvent::Started {
+                id: activity.id.clone(),
+                parent_id: None,
+                kind: crate::output::ActivityKind::Compaction,
+                status: crate::output::ActivityStatus::Running,
+                metadata: activity.metadata.clone(),
+            });
+            if let Some(preview) = activity.preview {
+                state.apply_activity_event(crate::output::ActivityEvent::FinalPreview {
+                    id: activity.id.clone(),
+                    preview,
+                    metadata: Some(activity.metadata.clone()),
+                    status: Some(activity.status),
+                });
             }
-            Ok(None) => {
-                state.record_compaction_complete_transcript(None);
-                state.status =
-                    "compaction produced empty summary; no checkpoint was written".to_string();
+            state.apply_activity_event(crate::output::ActivityEvent::Finished {
+                id: activity.id,
+                status: activity.status,
+                metadata: Some(activity.metadata),
+            });
+            match result {
+                Ok(Some(result)) => {
+                    state.record_compaction_complete_transcript(Some(&result.summary));
+                    state.status = crate::compaction::compaction_success_message(&result);
+                }
+                Ok(None) => {
+                    state.record_compaction_complete_transcript(None);
+                    state.status =
+                        "compaction produced empty summary; no checkpoint was written".to_string();
+                }
+                Err(error) => {
+                    state.record_error_transcript(&error);
+                    state.status = error;
+                }
             }
-            Err(error) => {
-                state.record_error_transcript(&error);
-                state.status = error;
-            }
-        },
+        }
         WorkerFinalEvent::LoginFinished {
             provider_id,
             result,
@@ -211,6 +244,12 @@ mod tests {
                     provider: "local".to_string(),
                     model: "compact-model".to_string(),
                 })),
+                activity: CompactionActivityFinal {
+                    id: crate::output::ActivityId::new("compaction:test"),
+                    status: crate::output::ActivityStatus::Success,
+                    metadata: crate::output::ActivityMetadata::new("compaction"),
+                    preview: Some("worker summary".to_string()),
+                },
             },
         );
 

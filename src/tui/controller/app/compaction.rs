@@ -83,14 +83,18 @@ impl MissionControlApp {
                 &activity_model,
                 None,
             );
-            let _ = sender.try_send(TuiEvent::Activity(ActivityEvent::Started {
-                id: activity_id.clone(),
-                parent_id: None,
-                kind: ActivityKind::Compaction,
-                status: ActivityStatus::Running,
-                metadata: activity_metadata.clone(),
-            }));
+            let _ = send_critical(
+                &sender,
+                TuiEvent::Activity(ActivityEvent::Started {
+                    id: activity_id.clone(),
+                    parent_id: None,
+                    kind: ActivityKind::Compaction,
+                    status: ActivityStatus::Running,
+                    metadata: activity_metadata,
+                }),
+            );
             if worker_cancel.load(Ordering::SeqCst) {
+                let error = "compaction canceled; no checkpoint was written".to_string();
                 let metadata = compaction_activity_metadata(
                     "compaction",
                     &activity_session_id,
@@ -98,16 +102,17 @@ impl MissionControlApp {
                     &activity_model,
                     Some("canceled before compaction request"),
                 );
-                let _ = sender.try_send(TuiEvent::Activity(ActivityEvent::Finished {
-                    id: activity_id,
-                    status: ActivityStatus::Canceled,
-                    metadata: Some(metadata),
-                }));
                 send_completion(
                     &sender,
                     &worker_outcome,
                     Some(WorkerFinalEvent::CompactionFinished {
-                        result: Err("compaction canceled; no checkpoint was written".to_string()),
+                        result: Err(error),
+                        activity: CompactionActivityFinal {
+                            id: activity_id,
+                            status: ActivityStatus::Canceled,
+                            metadata,
+                            preview: None,
+                        },
                     }),
                 );
                 return;
@@ -123,82 +128,52 @@ impl MissionControlApp {
                 custom_instructions,
             })
             .map_err(|error| error.to_string());
-            match &result {
-                Ok(Some(result_value)) => {
-                    let metadata = compaction_activity_metadata(
+            let (status, metadata, preview) = match &result {
+                Ok(Some(value)) => (
+                    ActivityStatus::Success,
+                    compaction_activity_metadata(
                         "compaction",
-                        &result_value.session_id,
-                        &result_value.provider,
-                        &result_value.model,
+                        &value.session_id,
+                        &value.provider,
+                        &value.model,
                         None,
-                    );
-                    let _ = sender.try_send(TuiEvent::Activity(ActivityEvent::FinalPreview {
-                        id: activity_id.clone(),
-                        preview: crate::output::redact_sensitive_text(&result_value.summary),
-                        metadata: Some(metadata.clone()),
-                        status: Some(ActivityStatus::Success),
-                    }));
-                    let _ = sender.try_send(TuiEvent::Activity(ActivityEvent::Finished {
-                        id: activity_id.clone(),
-                        status: ActivityStatus::Success,
-                        metadata: Some(metadata),
-                    }));
-                }
-                Ok(None) => {
-                    let metadata = compaction_activity_metadata(
+                    ),
+                    Some(crate::output::redact_sensitive_text(&value.summary)),
+                ),
+                Ok(None) => (
+                    ActivityStatus::Failed,
+                    compaction_activity_metadata(
                         "compaction",
                         &activity_session_id,
                         &activity_provider,
                         &activity_model,
                         Some("empty summary; no checkpoint was written"),
-                    );
-                    let _ = sender.try_send(TuiEvent::Activity(ActivityEvent::Finished {
-                        id: activity_id.clone(),
-                        status: ActivityStatus::Failed,
-                        metadata: Some(metadata),
-                    }));
-                }
-                Err(error) if worker_cancel.load(Ordering::SeqCst) => {
-                    let metadata = compaction_activity_metadata(
+                    ),
+                    None,
+                ),
+                Err(error) if worker_cancel.load(Ordering::SeqCst) => (
+                    ActivityStatus::Canceled,
+                    compaction_activity_metadata(
                         "compaction",
                         &activity_session_id,
                         &activity_provider,
                         &activity_model,
                         Some("canceled; no checkpoint was written"),
-                    );
-                    let _ = sender.try_send(TuiEvent::Activity(ActivityEvent::FinalPreview {
-                        id: activity_id.clone(),
-                        preview: crate::output::redact_sensitive_text(error),
-                        metadata: Some(metadata.clone()),
-                        status: Some(ActivityStatus::Canceled),
-                    }));
-                    let _ = sender.try_send(TuiEvent::Activity(ActivityEvent::Finished {
-                        id: activity_id.clone(),
-                        status: ActivityStatus::Canceled,
-                        metadata: Some(metadata),
-                    }));
-                }
-                Err(error) => {
-                    let metadata = compaction_activity_metadata(
+                    ),
+                    Some(crate::output::redact_sensitive_text(error)),
+                ),
+                Err(error) => (
+                    ActivityStatus::Failed,
+                    compaction_activity_metadata(
                         "compaction",
                         &activity_session_id,
                         &activity_provider,
                         &activity_model,
                         Some("failed; no checkpoint was written"),
-                    );
-                    let _ = sender.try_send(TuiEvent::Activity(ActivityEvent::FinalPreview {
-                        id: activity_id.clone(),
-                        preview: crate::output::redact_sensitive_text(error),
-                        metadata: Some(metadata.clone()),
-                        status: Some(ActivityStatus::Failed),
-                    }));
-                    let _ = sender.try_send(TuiEvent::Activity(ActivityEvent::Finished {
-                        id: activity_id.clone(),
-                        status: ActivityStatus::Failed,
-                        metadata: Some(metadata),
-                    }));
-                }
-            }
+                    ),
+                    Some(crate::output::redact_sensitive_text(error)),
+                ),
+            };
             if let Err(error) = &result {
                 let _ = record_session_event(
                     Some(&session),
@@ -210,7 +185,15 @@ impl MissionControlApp {
             send_completion(
                 &sender,
                 &worker_outcome,
-                Some(WorkerFinalEvent::CompactionFinished { result }),
+                Some(WorkerFinalEvent::CompactionFinished {
+                    result,
+                    activity: CompactionActivityFinal {
+                        id: activity_id,
+                        status,
+                        metadata,
+                        preview,
+                    },
+                }),
             );
         });
         self.worker = Some(WorkerState {

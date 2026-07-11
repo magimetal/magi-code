@@ -252,10 +252,20 @@ pub(crate) fn apply_control_event_to_state(
             state.status =
                 "OpenAI Codex login waiting for browser callback or pasted redirect".to_string();
         }
+        TuiEvent::CompactionFinishedAuthoritative {
+            result: outcome,
+            activity,
+        } => apply_worker_final_event(
+            state,
+            WorkerFinalEvent::CompactionFinished {
+                result: outcome,
+                activity,
+            },
+        ),
         TuiEvent::CompactionFinished { result: outcome } => match outcome {
-            Ok(Some(result_value)) => {
-                state.record_compaction_complete_transcript(Some(&result_value.summary));
-                state.status = crate::compaction::compaction_success_message(&result_value);
+            Ok(Some(value)) => {
+                state.record_compaction_complete_transcript(Some(&value.summary));
+                state.status = crate::compaction::compaction_success_message(&value);
             }
             Ok(None) => {
                 state.record_compaction_complete_transcript(None);
