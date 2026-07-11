@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Security
+
+- Hardened MCP HTTP credential transport: remote plaintext HTTP and URL userinfo are rejected, loopback HTTP is explicit, and MCP/OAuth clients no longer follow redirects. OAuth discovery and stored token endpoints are validated before credential dispatch.
 
 ### Fixed
 

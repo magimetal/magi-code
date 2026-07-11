@@ -84,7 +84,7 @@ Fields:
 | --- | --- |
 | `type` | `stdio` or `http`. |
 | `command` / `args` / `env` | Stdio only. Command is spawned directly; `env` is a non-secret child-process map. |
-| `url` | HTTP only. Must be `https://...`, except `http://localhost`, `http://127.0.0.1`, or `http://[::1]` for local development. URL credentials are rejected. |
+| `url` | HTTP only. Must be `https://...`, except explicit loopback HTTP (`localhost`, `127.0.0.0/8`, or `[::1]`) for local development. URL credentials are rejected. Redirects are never followed. |
 | `headers` | HTTP only. Static headers. Sensitive headers must use `{env:VAR_NAME}`. Mutually exclusive with `oauth` for `Authorization` / `Proxy-Authorization`. |
 | `oauth.client_id` | HTTP OAuth only. Optional public client id. If omitted, dynamic client registration is used when the server advertises it. |
 | `oauth.scopes` | HTTP OAuth only. Optional requested scopes. |
@@ -97,6 +97,9 @@ Server ids must use ASCII letters, digits, `_`, or `-`, and cannot contain `__`.
 ## HTTP security rules
 
 - `settings.json` is non-secret. Do not put bearer tokens, API keys, OAuth tokens, or passwords in it.
+- Remote MCP and OAuth endpoints must use HTTPS. HTTP is accepted only for explicit loopback hosts: `localhost`, `127.0.0.0/8`, and `[::1]`.
+- URL userinfo is rejected. Query and fragment data are accepted for endpoint configuration but stripped from metadata/discovery URLs and diagnostics.
+- MCP POST, GET/SSE, DELETE, OAuth discovery, registration, and token clients disable redirects. A redirect fails before credentials can reach another origin or downgrade to HTTP.
 - Sensitive HTTP headers must use `{env:VAR_NAME}`. Sensitive names are `Authorization`, `Proxy-Authorization`, and any header name containing `token`, `secret`, or `api-key` case-insensitively.
 - Non-sensitive headers may use literal values, for example `"X-Team": "platform"`.
 - All HTTP header values are redacted in debug output, errors, manager status, CLI diagnostics, sessions, and provider-visible paths.

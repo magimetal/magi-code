@@ -95,6 +95,7 @@ impl HttpConnection {
         }
         let timeout = Duration::from_secs(config.timeout.unwrap_or(DEFAULT_MCP_TIMEOUT_SECONDS));
         let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(timeout)
             .build()
             .map_err(sanitize_reqwest_error)?;
@@ -122,6 +123,7 @@ impl HttpConnection {
             // reqwest blocking currently exposes no per-read timeout on ClientBuilder;
             // request waiters remain bounded by `self.timeout`, and SSE event bytes are capped.
             sse_client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(timeout)
                 .build()
                 .map_err(sanitize_reqwest_error)?,
@@ -1501,6 +1503,76 @@ mod tests {
 
         assert!(error.contains("prompt canceled"), "{error}");
         assert!(server.seen.lock().unwrap().request_ids.is_empty());
+    }
+
+    #[test]
+    fn http_redirect_does_not_send_headers_to_second_origin() {
+        let env = crate::test_support::env::env_lock();
+        env.set_var("MCP_HTTP_REDIRECT_TOKEN", "Bearer redirect-test-token");
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let target_url = format!("http://{}/mcp", target.local_addr().unwrap());
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        origin.set_nonblocking(true).unwrap();
+        let origin_url = format!("http://{}/mcp", origin.local_addr().unwrap());
+        let origin_thread = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match origin.accept() {
+                    Ok((mut stream, _)) => {
+                        let request = read_http_request(&mut stream).to_ascii_lowercase();
+                        assert!(request.contains("x-team: platform"), "{request}");
+                        assert!(
+                            request.contains("authorization: bearer redirect-test-token"),
+                            "{request}"
+                        );
+                        write_response_with_headers(
+                            &mut stream,
+                            "302 Found",
+                            "text/plain",
+                            "redirect",
+                            &[&format!("Location: {target_url}")],
+                        );
+                        break;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            panic!("redirect origin received no request");
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("redirect origin accept failed: {error}"),
+                }
+            }
+        });
+        let mut headers = BTreeMap::new();
+        headers.insert("X-Team".to_string(), "platform".to_string());
+        headers.insert(
+            "Authorization".to_string(),
+            "{env:MCP_HTTP_REDIRECT_TOKEN}".to_string(),
+        );
+        let config = McpHttpServerConfig {
+            url: origin_url,
+            headers,
+            oauth: None,
+            enabled: true,
+            timeout: Some(1),
+        };
+        let client = HttpConnection::connect(&config).unwrap();
+        let error = client
+            .send_request(RequestId::Number(1), METHOD_INITIALIZE, None, None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("status 302") || error.contains("unexpected status"),
+            "{error}"
+        );
+        env.remove_var("MCP_HTTP_REDIRECT_TOKEN");
+        origin_thread.join().unwrap();
+        thread::sleep(Duration::from_millis(100));
+        assert!(
+            matches!(target.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+        );
     }
 
     #[test]

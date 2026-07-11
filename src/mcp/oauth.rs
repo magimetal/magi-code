@@ -353,6 +353,14 @@ impl TokenProviderInner {
         if !validate_token_url(token, &self.server_url) {
             return Err(self.relogin_error("server URL changed since last login"));
         }
+
+        if let Some(endpoint) = token
+            .token_endpoint
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
+            validate_oauth_endpoint("stored token_endpoint", endpoint)?;
+        }
         if token.resource.is_none()
             && token.authorization_server.is_none()
             && token.issuer.is_none()
@@ -413,6 +421,7 @@ impl TokenProviderInner {
             Some(endpoint) if !endpoint.is_empty() => endpoint.to_string(),
             _ => discover_token_endpoint(&self.server_url, &self.oauth, &self.client)?,
         };
+        validate_oauth_endpoint("token_endpoint", &token_endpoint)?;
         let response = refresh_token(
             &token_endpoint,
             refresh,
@@ -539,6 +548,7 @@ fn fetch_protected_resource_metadata(
     metadata_url: reqwest::Url,
     origin_url: &str,
 ) -> McpResult<Option<ProtectedResourceMetadata>> {
+    validate_oauth_endpoint("resource_metadata", metadata_url.as_str())?;
     let response = client.get(metadata_url).send().map_err(|_| {
         McpError::Transport(format!(
             "network error during OAuth protected-resource discovery at {}",
@@ -596,6 +606,7 @@ pub(crate) fn discover_authorization_server(
     client: &reqwest::blocking::Client,
 ) -> McpResult<AuthorizationServerMetadata> {
     let mut saw_404 = false;
+    validate_oauth_endpoint("authorization_server", auth_server_url)?;
     for metadata_url in authorization_server_metadata_urls(auth_server_url)? {
         let response = client.get(metadata_url).send().map_err(|_| {
             McpError::Transport(format!(
@@ -649,6 +660,7 @@ pub(crate) fn select_authorization_server(
     protected: Option<&ProtectedResourceMetadata>,
 ) -> McpResult<String> {
     if let Some(configured) = configured {
+        validate_oauth_endpoint("authorization_server", configured)?;
         if let Some(protected) = protected
             && !protected.authorization_servers.is_empty()
             && !protected
@@ -662,14 +674,15 @@ pub(crate) fn select_authorization_server(
         }
         return Ok(configured.to_string());
     }
-    protected
+    let server = protected
         .and_then(|metadata| metadata.authorization_servers.first())
-        .cloned()
         .ok_or_else(|| {
             McpError::Config(
                 "MCP OAuth protected-resource metadata missing authorization_servers".to_string(),
             )
-        })
+        })?;
+    validate_oauth_endpoint("authorization_server", server)?;
+    Ok(server.to_string())
 }
 
 pub(crate) fn register_client(
@@ -677,6 +690,7 @@ pub(crate) fn register_client(
     redirect_uris: Vec<String>,
     client: &reqwest::blocking::Client,
 ) -> McpResult<RegistrationResponse> {
+    validate_oauth_endpoint("registration_endpoint", registration_endpoint)?;
     let body = serde_json::json!({
         "redirect_uris": redirect_uris,
         "client_name": HTTP_CLIENT_NAME,
@@ -988,6 +1002,7 @@ fn post_token_form(
     form: &[(&str, &str)],
     client: &reqwest::blocking::Client,
 ) -> McpResult<TokenResponse> {
+    validate_oauth_endpoint("token_endpoint", token_endpoint)?;
     let refresh = form
         .iter()
         .any(|(key, value)| *key == "grant_type" && *value == "refresh_token");
@@ -1467,8 +1482,11 @@ fn validate_authorization_server_metadata(metadata: &AuthorizationServerMetadata
     if metadata.token_endpoint.trim().is_empty() {
         return Err(metadata_missing("token_endpoint"));
     }
-    require_https_endpoint("authorization_endpoint", &metadata.authorization_endpoint)?;
-    require_https_endpoint("token_endpoint", &metadata.token_endpoint)?;
+    validate_oauth_endpoint("authorization_endpoint", &metadata.authorization_endpoint)?;
+    validate_oauth_endpoint("token_endpoint", &metadata.token_endpoint)?;
+    if let Some(endpoint) = metadata.registration_endpoint.as_deref() {
+        validate_oauth_endpoint("registration_endpoint", endpoint)?;
+    }
     if metadata
         .code_challenge_methods_supported
         .as_ref()
@@ -1481,27 +1499,9 @@ fn validate_authorization_server_metadata(metadata: &AuthorizationServerMetadata
     Ok(())
 }
 
-fn require_https_endpoint(field: &str, endpoint: &str) -> McpResult<()> {
-    let url = reqwest::Url::parse(endpoint).map_err(|_| McpError::Protocol {
-        code: -32602,
-        message: format!("MCP OAuth authorization-server metadata {field} is not a valid URL"),
-    })?;
-    if url.scheme() == "https" {
-        return Ok(());
-    }
-    #[cfg(test)]
-    if url.scheme() == "http"
-        && matches!(
-            url.host_str(),
-            Some("127.0.0.1") | Some("localhost") | Some("[::1]")
-        )
-    {
-        return Ok(());
-    }
-    Err(McpError::Protocol {
-        code: -32602,
-        message: format!("MCP OAuth authorization-server metadata {field} must use https"),
-    })
+fn validate_oauth_endpoint(field: &str, endpoint: &str) -> McpResult<()> {
+    crate::config::validate_mcp_http_url_field("oauth", field, endpoint)
+        .map_err(|error| McpError::Config(format!("MCP OAuth {field} is not permitted: {error}")))
 }
 
 fn metadata_missing(field: &str) -> McpError {
@@ -1862,6 +1862,66 @@ mod tests {
             "{body}"
         );
         assert!(!format!("{registration:?}").contains("fake-client-secret"));
+    }
+
+    #[test]
+    fn token_exchange_redirect_does_not_send_credentials_to_second_origin() {
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let target_url = format!("http://{}/token", target.local_addr().unwrap());
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        origin.set_nonblocking(true).unwrap();
+        let origin_url = format!("http://{}/token", origin.local_addr().unwrap());
+        let origin_thread = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match origin.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut buffer = [0_u8; 4096];
+                        let n = stream.read(&mut buffer).unwrap();
+                        let request = String::from_utf8_lossy(&buffer[..n]);
+                        assert!(request.contains("code=authorization-code"), "{request}");
+                        assert!(request.contains("client_secret=client-secret"), "{request}");
+                        loopback_write_response_with_headers(
+                            &mut stream,
+                            "302 Found",
+                            "text/plain",
+                            "redirect",
+                            &[&format!("Location: {target_url}")],
+                        );
+                        break;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            panic!("redirect origin received no request");
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("redirect origin accept failed: {error}"),
+                }
+            }
+        });
+        let client = reqwest::blocking::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(1))
+            .build()
+            .unwrap();
+        let error = exchange_code(
+            &origin_url,
+            "authorization-code",
+            "http://127.0.0.1:1234/mcp/oauth/callback",
+            "client-1",
+            "verifier",
+            "http://127.0.0.1/mcp",
+            Some("client-secret"),
+            &client,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("HTTP 302"), "{error}");
+        origin_thread.join().unwrap();
+        thread::sleep(Duration::from_millis(100));
+        assert!(matches!(target.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
     }
 
     #[test]
