@@ -354,4 +354,74 @@ mod tests {
             assert!(state.transcript.iter().any(|line| line.contains(error)));
         }
     }
+
+    #[test]
+    fn compaction_finished_fallback_reconciles_empty_summary_and_redacts_failure() {
+        let cases = [
+            (
+                Ok(None),
+                crate::output::ActivityStatus::Failed,
+                None,
+                "empty summary; no checkpoint was written",
+                None,
+                "compact: complete",
+            ),
+            (
+                Err("provider failed api_key=secret-value".to_string()),
+                crate::output::ActivityStatus::Failed,
+                Some("provider failed api_key=secret-value"),
+                "failed; no checkpoint was written",
+                Some("provider failed api_key=<redacted>"),
+                "error: provider failed api_key=<redacted>",
+            ),
+        ];
+
+        for (result, status, preview_input, note, expected_preview, transcript) in cases {
+            let (sender, _receiver) = bounded::<TuiEvent>(1);
+            sender.send(TuiEvent::Done).unwrap();
+            let outcome = WorkerOutcomeState::default();
+            let id = crate::output::ActivityId::new(format!("compaction:fallback:{status:?}"));
+            let metadata = crate::output::ActivityMetadata {
+                label: "compaction".to_string(),
+                detail: Some(note.to_string()),
+                fields: vec![("note".to_string(), note.to_string())],
+            };
+            let preview = preview_input.map(crate::output::redact_sensitive_text);
+            send_completion(
+                &sender,
+                &outcome,
+                Some(WorkerFinalEvent::CompactionFinished {
+                    result,
+                    activity: CompactionActivityFinal {
+                        id: id.clone(),
+                        status,
+                        metadata,
+                        preview,
+                    },
+                }),
+            );
+
+            let mut state = state::MissionControlState::default();
+            apply_worker_final_event(&mut state, outcome.final_event().unwrap());
+            assert_eq!(state.nodes.len(), 1);
+            assert_eq!(state.roots, vec![id.clone()]);
+            assert_eq!(
+                state.nodes[&id].kind,
+                crate::output::ActivityKind::Compaction
+            );
+            assert_eq!(state.nodes[&id].status, status);
+            assert_eq!(state.nodes[&id].metadata.detail.as_deref(), Some(note));
+            assert_eq!(
+                state.nodes[&id].preview,
+                expected_preview.unwrap_or_default()
+            );
+            assert!(state.transcript.iter().any(|line| line == transcript));
+            assert!(
+                state
+                    .transcript
+                    .iter()
+                    .all(|line| !line.contains("secret-value"))
+            );
+        }
+    }
 }

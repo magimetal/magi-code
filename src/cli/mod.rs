@@ -520,6 +520,28 @@ mod tests {
     }
 
     #[test]
+    fn tui_experimental_launch_rejects_runtime_configuration_flags() {
+        let cases = [
+            (vec!["--provider", "local"], "--provider"),
+            (vec!["--model", "model"], "--model"),
+            (vec!["--api-key", "secret-value"], "--api-key"),
+            (vec!["--continue"], "--continue"),
+            (vec!["--resume", "session-id"], "--resume"),
+            (vec!["--no-session"], "--no-session"),
+        ];
+
+        for (flags, expected_flag) in cases {
+            let mut argv = vec!["magi-code", "--tui-experimental"];
+            argv.extend(flags);
+            let args = CliArgs::parse_from(argv);
+            let error = validate_tui_launch(&args).unwrap_err().to_string();
+            assert!(error.contains("--tui-experimental"), "{error}");
+            assert!(error.contains(expected_flag), "{error}");
+            assert!(error.contains("--tui"), "{error}");
+        }
+    }
+
+    #[test]
     fn print_mode_successful_provider_prompt_does_not_duplicate_session_events() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
