@@ -493,6 +493,26 @@ fn claude_code_body_includes_system_prefix_and_user_messages() {
 }
 
 #[test]
+fn claude_code_body_uses_configured_max_output_tokens() {
+    let provider = ClaudeCodeProvider::new(
+        "sonnet",
+        ClaudeCodeAuth::ApiKey {
+            key: "test-key".to_string(),
+        },
+        CapturingTransport::default(),
+    )
+    .with_max_output_tokens(Some(64_000));
+    let http = provider
+        .build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ))
+        .unwrap();
+
+    assert_eq!(http.body["max_tokens"], 64_000);
+}
+
+#[test]
 fn claude_code_body_and_api_key_headers_include_five_minute_cache_when_configured() {
     let provider = ClaudeCodeProvider::new(
         "sonnet",

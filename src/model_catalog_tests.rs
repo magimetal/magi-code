@@ -21,6 +21,16 @@ fn aggregated_catalog_includes_claude_code_static_models() {
 }
 
 #[test]
+fn claude_code_static_catalog_has_token_metadata() {
+    let entries = claude_code_static_catalog();
+    for (model, max_output_tokens) in [("sonnet", 64_000), ("opus", 128_000), ("fable", 128_000)] {
+        let entry = entries.iter().find(|entry| entry.model == model).unwrap();
+        assert_eq!(entry.context_window, Some(1_000_000));
+        assert_eq!(entry.max_output_tokens, Some(max_output_tokens));
+    }
+}
+
+#[test]
 fn switch_model_accepts_claude_code_static_model() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
@@ -1516,6 +1526,37 @@ fn cached_model_max_output_tokens_reads_selected_catalog_entry() {
     assert_eq!(
         cached_model_max_output_tokens(&paths, providers::ANTHROPIC_PROVIDER, "missing"),
         None
+    );
+}
+
+#[test]
+fn cached_claude_code_metadata_uses_static_catalog_without_sidecar() {
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+
+    assert_eq!(
+        cached_model_context_window(&paths, providers::CLAUDE_CODE_PROVIDER, "sonnet"),
+        Some(1_000_000)
+    );
+    assert_eq!(
+        cached_model_max_output_tokens(&paths, providers::CLAUDE_CODE_PROVIDER, "opus"),
+        Some(128_000)
+    );
+    assert_eq!(
+        cached_model_max_output_tokens(&paths, providers::CLAUDE_CODE_PROVIDER, "missing"),
+        None
+    );
+    assert!(
+        !catalog_cache_path(&paths, providers::CLAUDE_CODE_PROVIDER)
+            .unwrap()
+            .exists()
+    );
+    assert_eq!(
+        cached_model_thinking_metadata(&paths, providers::CLAUDE_CODE_PROVIDER, "sonnet"),
+        Some(crate::thinking::CatalogThinkingMetadata {
+            reasoning_efforts: None,
+            supports_reasoning: None,
+        })
     );
 }
 

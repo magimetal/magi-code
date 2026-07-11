@@ -260,18 +260,24 @@ pub(crate) fn resolve_claude_code_model_alias(model: &str) -> String {
 }
 
 pub(crate) fn claude_code_static_catalog() -> Vec<ModelCatalogEntry> {
-    ["sonnet", "opus", "fable"]
-        .into_iter()
-        .map(|model| {
-            let mut entry = ModelCatalogEntry::new(providers::CLAUDE_CODE_PROVIDER, model);
-            entry.display_name = Some(format!("Claude Code {model}"));
-            let resolved = resolve_claude_code_model_alias(model);
-            entry.description = Some(format!(
-                "Claude Code direct Anthropic Messages alias; sends model id {resolved}. OAuth uses Claude Code subscription credentials; API-key fallback bills Anthropic API credits"
-            ));
-            entry
-        })
-        .collect()
+    [
+        ("sonnet", 64_000),
+        ("opus", 128_000),
+        ("fable", 128_000),
+    ]
+    .into_iter()
+    .map(|(model, max_output_tokens)| {
+        let mut entry = ModelCatalogEntry::new(providers::CLAUDE_CODE_PROVIDER, model);
+        entry.display_name = Some(format!("Claude Code {model}"));
+        entry.context_window = Some(1_000_000);
+        entry.max_output_tokens = Some(max_output_tokens);
+        let resolved = resolve_claude_code_model_alias(model);
+        entry.description = Some(format!(
+            "Claude Code direct Anthropic Messages alias; sends model id {resolved}. OAuth uses Claude Code subscription credentials; API-key fallback bills Anthropic API credits"
+        ));
+        entry
+    })
+    .collect()
 }
 
 fn load_aggregated_catalog_with_models_dev(
@@ -872,9 +878,8 @@ pub fn persist_selected_model(paths: &McPaths, provider: &str, model: &str) -> a
 }
 
 pub fn cached_model_context_window(paths: &McPaths, provider: &str, model: &str) -> Option<usize> {
-    let cached = read_catalog_cache_for_configured_provider(paths, provider)?;
+    let cached = metadata_entries_for_provider(paths, provider)?;
     let context_window = cached
-        .entries
         .iter()
         .find(|entry| entry.provider == provider && entry.model == model)
         .and_then(|entry| entry.context_window)?;
@@ -882,9 +887,8 @@ pub fn cached_model_context_window(paths: &McPaths, provider: &str, model: &str)
 }
 
 pub fn cached_model_max_output_tokens(paths: &McPaths, provider: &str, model: &str) -> Option<u64> {
-    let cached = read_catalog_cache_for_configured_provider(paths, provider)?;
+    let cached = metadata_entries_for_provider(paths, provider)?;
     cached
-        .entries
         .iter()
         .find(|entry| entry.provider == provider && entry.model == model)
         .and_then(|entry| entry.max_output_tokens)
@@ -895,9 +899,8 @@ pub(crate) fn cached_model_thinking_metadata(
     provider: &str,
     model: &str,
 ) -> Option<crate::thinking::CatalogThinkingMetadata> {
-    let cached = read_catalog_cache_for_configured_provider(paths, provider)?;
+    let cached = metadata_entries_for_provider(paths, provider)?;
     cached
-        .entries
         .iter()
         .find(|entry| entry.provider == provider && entry.model == model)
         .map(|entry| crate::thinking::CatalogThinkingMetadata {
@@ -907,7 +910,6 @@ pub(crate) fn cached_model_thinking_metadata(
                 .or(entry.legacy_supports_reasoning_effort),
         })
 }
-
 fn normalize_switch_model_id(model_id: ModelId) -> Result<ModelId, ModelIdError> {
     if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
         let normalized = providers::normalize_codex_model(model_id.model());
@@ -1049,6 +1051,17 @@ fn read_catalog_cache_for_configured_provider(
     let settings = read_settings(paths).ok()?;
     let custom = settings.custom_providers.get(provider)?;
     read_custom_provider_catalog_cache(paths, provider, custom)
+}
+
+fn metadata_entries_for_provider(
+    paths: &McPaths,
+    provider: &str,
+) -> Option<Vec<ModelCatalogEntry>> {
+    if provider == providers::CLAUDE_CODE_PROVIDER {
+        Some(claude_code_static_catalog())
+    } else {
+        read_catalog_cache_for_configured_provider(paths, provider).map(|cache| cache.entries)
+    }
 }
 
 fn read_catalog_cache_with_fingerprint(

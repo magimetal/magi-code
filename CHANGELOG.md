@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed provider stream cleanup and timeout enforcement: callback failures now retain bounded reader-worker ownership, and silent or keepalive-only streams observe semantic-progress deadlines while semantic events reset them. Closes #294.
 
 - Fixed issue #297: compaction terminal activity now survives TUI backpressure, plain output reconciles divergent authoritative thinking summaries, experimental TUI rejects execution flags, and workspace labels respect Unicode display width.
+- Fixed Claude Code static catalog metadata: aliases now provide real context/output limits for catalog display and Messages `max_tokens` serialization (issue #287).
 ## [0.56.2] - 2026-07-10
 
 ### Changed
