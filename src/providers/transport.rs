@@ -978,21 +978,35 @@ mod tests {
     #[test]
     fn provider_stream_reader_callback_failures_are_hard_capped() {
         let _lock = stream_reader_test_lock();
-        let slots: Vec<_> =
-            std::iter::from_fn(super::reserve_provider_stream_reader_worker_slot).collect();
-        assert!(!slots.is_empty());
-        let error = stream_reader_with_idle_timeout(
-            std::io::Cursor::new(b"chunk".to_vec()),
-            Duration::from_secs(5),
-            &AgentCancellation::default(),
-            None,
-            &mut |_| anyhow::bail!("sink failed"),
-        )
-        .unwrap_err()
-        .to_string();
+        let baseline = super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst);
+        let mut callback_failures = 0;
 
-        assert!(error.contains("worker limit reached"), "{error}");
-        drop(slots);
+        for _ in 0..=(super::PROVIDER_STREAM_READER_WORKER_LIMIT * 2) {
+            let error = stream_reader_with_idle_timeout(
+                std::io::Cursor::new(b"chunk".to_vec()),
+                Duration::from_secs(5),
+                &AgentCancellation::default(),
+                None,
+                &mut |_| {
+                    callback_failures += 1;
+                    anyhow::bail!("sink failed")
+                },
+            )
+            .unwrap_err()
+            .to_string();
+
+            assert_eq!(error, "sink failed");
+        }
+
+        assert_eq!(
+            callback_failures,
+            super::PROVIDER_STREAM_READER_WORKER_LIMIT * 2 + 1
+        );
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst) > baseline {
+            assert!(Instant::now() < deadline, "reader workers did not drain");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

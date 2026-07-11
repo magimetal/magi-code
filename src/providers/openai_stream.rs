@@ -389,7 +389,7 @@ mod tests {
         collections::{BTreeMap, VecDeque},
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicU64, Ordering},
         },
     };
 
@@ -628,14 +628,58 @@ mod tests {
             &self,
             _request: HttpRequest,
             cancellation: &AgentCancellation,
-            _semantic_deadline: &AtomicU64,
+            semantic_deadline: &AtomicU64,
             on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             cancellation.check()?;
+            let original_deadline = semantic_deadline.load(Ordering::SeqCst);
+            assert!(original_deadline > 0);
+            std::thread::sleep(Duration::from_millis(2));
             on_chunk("first")?;
-            std::thread::sleep(Duration::from_millis(15));
+            let refreshed_deadline = semantic_deadline.load(Ordering::SeqCst);
+            assert!(refreshed_deadline > original_deadline);
+            while super::super::transport::provider_stream_deadline_after(Duration::ZERO)
+                <= original_deadline
+            {
+                std::thread::yield_now();
+            }
+            assert!(
+                super::super::transport::provider_stream_deadline_after(Duration::ZERO)
+                    < refreshed_deadline,
+                "deadline reset did not allow progress after original deadline"
+            );
             cancellation.check()?;
-            on_chunk("second")
+            on_chunk("second")?;
+            let second_deadline = semantic_deadline.load(Ordering::SeqCst);
+            assert!(second_deadline > refreshed_deadline);
+            while super::super::transport::provider_stream_deadline_after(Duration::ZERO)
+                <= second_deadline
+            {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            cancellation.check()?;
+            on_chunk("third")
+        }
+    }
+
+    #[derive(Default)]
+    struct ExpiringProgressParser {
+        chunks: usize,
+    }
+
+    impl ProviderStreamParser for ExpiringProgressParser {
+        fn push_chunk_outcome(&mut self, _chunk: &str) -> anyhow::Result<StreamParseOutcome> {
+            self.chunks += 1;
+            Ok(StreamParseOutcome {
+                events: vec![ProviderEvent::TextDelta("partial".to_string())],
+                semantic_progress: self.chunks < 3,
+                unsafe_recovery_progress: false,
+            })
+        }
+
+        fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+            Ok(Vec::new())
         }
     }
 
@@ -901,23 +945,26 @@ mod tests {
     #[test]
     fn semantic_progress_resets_deadline_after_byte_silence() {
         let mut events = Vec::new();
-        stream_with_transport_attempt_result_with_parser::<
+        let attempt_error = stream_with_transport_attempt_result_with_parser::<
             SemanticProgressResetTransport,
-            ProgressParser,
+            ExpiringProgressParser,
         >(
             &SemanticProgressResetTransport,
             request(),
             &AgentCancellation::default(),
-            Duration::from_millis(10),
-            ProgressParser,
+            Duration::from_millis(30),
+            ExpiringProgressParser::default(),
             &mut |event| {
                 events.push(event);
                 Ok(())
             },
         )
-        .unwrap();
+        .unwrap_err();
 
+        let error = attempt_error.error.to_string();
+        assert!(attempt_error.made_semantic_progress);
         assert_eq!(events.len(), 2);
+        assert!(error.contains("no semantic progress"), "{error}");
     }
 
     #[test]
