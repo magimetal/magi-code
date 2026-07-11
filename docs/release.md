@@ -45,6 +45,29 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.56.3`
+
+`v0.56.3` is a patch release hardening MCP HTTP credential transport and fixing prompt-read bounds, MCP SSE shutdown, subagent lifecycle durability, provider stream timeouts, TUI backpressure, and Claude Code static catalog metadata.
+
+Before tagging `v0.56.3`:
+
+1. Confirm `Cargo.toml` has `version = "0.56.3"` and README badges or version references match.
+2. Confirm the `v0.56.3` changelog calls out:
+   - Hardened MCP HTTP credential transport: remote plaintext HTTP rejected, URL userinfo rejected, loopback HTTP explicit, MCP/OAuth clients no longer follow redirects, OAuth discovery and stored token endpoints validated before credential dispatch.
+   - Fixed issue #298: provider-visible local prompt files use bounded actual-byte reads with per-file and aggregate budgets, profile symlinks rejected, CWD-mutating config tests serialize safely.
+   - Fixed MCP HTTP GET-SSE shutdown leaving idle reader threads and sockets detached (ADR-0050, issue #296).
+   - Fixed issue #293 lifecycle durability: subagent scheduler joins all workers before terminal return, cancellation reaches file mutations, child session metadata survives backpressure, completed tool results persist before output delivery.
+   - Fixed provider stream cleanup and timeout enforcement (closes #294).
+   - Fixed issue #297: compaction terminal activity survives TUI backpressure, plain output reconciles divergent thinking summaries, experimental TUI rejects execution flags, workspace labels respect Unicode display width.
+   - Fixed Claude Code static catalog metadata: aliases now provide real context/output limits (issue #287).
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.56.3`.
+5. Commit with subject `release: v0.56.3`.
+6. Create and push the immutable annotated tag `v0.56.3`.
+7. Publish a GitHub Release for `v0.56.3` using the changelog notes.
+
+Do not tag `v0.56.3` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.56.2`
 
 `v0.56.2` is a minor release changing custom-provider GPT-like reasoning to a provider-wide capability assertion.
