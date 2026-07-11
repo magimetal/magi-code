@@ -150,30 +150,12 @@ pub fn discover_subagent_profiles(root: &Path) -> SubagentProfileDiscovery {
 }
 
 pub fn load_subagent_profile(path: &Path) -> anyhow::Result<SubagentProfile> {
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| anyhow::anyhow!("profile file name must be valid UTF-8"))?;
     let id = path
         .file_stem()
         .and_then(|stem| stem.to_str())
         .ok_or_else(|| anyhow::anyhow!("profile filename stem must be valid UTF-8"))?;
     let id = validate_subagent_identity_id(id)?;
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() {
-        anyhow::bail!("profile path must be a regular file, not a symlink");
-    }
-    if !metadata.is_file() {
-        anyhow::bail!("profile path must be a regular file");
-    }
-    if metadata.len() > MAX_SUBAGENT_PROFILE_BYTES {
-        anyhow::bail!(
-            "profile file {file_name} is {} bytes, exceeding the {} byte limit",
-            metadata.len(),
-            MAX_SUBAGENT_PROFILE_BYTES
-        );
-    }
-    let text = fs::read_to_string(path)?;
+    let text = crate::prompt_file::read_prompt_file(path, MAX_SUBAGENT_PROFILE_BYTES, true)?.text;
     let (frontmatter, body) = parse_profile_markdown(&text)?;
     let _ = required_string(&frontmatter, "name")?;
     let description = required_string(&frontmatter, "description")?;
@@ -227,13 +209,15 @@ fn load_subagents_prompt_template(prompt_dir: Option<&Path>) -> anyhow::Result<S
     if let Some(prompt_dir) = prompt_dir {
         let path = prompt_dir.join(SUBAGENTS_FRAGMENT);
         if path.exists() {
-            return fs::read_to_string(&path).map_err(|error| {
-                anyhow::anyhow!(
-                    "failed to read prompt template fragment '{}' at {}: {error}",
-                    SUBAGENTS_FRAGMENT,
-                    path.display()
-                )
-            });
+            return crate::prompt_file::read_prompt_file(&path, MAX_SUBAGENT_PROFILE_BYTES, false)
+                .map(|file| file.text)
+                .map_err(|error| {
+                    anyhow::anyhow!(
+                        "failed to read prompt template fragment '{}' at {}: {error}",
+                        SUBAGENTS_FRAGMENT,
+                        path.display()
+                    )
+                });
         }
     }
     Ok(DEFAULT_SUBAGENTS_TEMPLATE.to_string())

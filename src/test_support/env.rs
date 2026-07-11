@@ -49,3 +49,45 @@ impl Drop for SavedEnvVar<'_> {
         }
     }
 }
+
+static CURRENT_DIR_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+pub(crate) struct CurrentDirGuard {
+    original: std::path::PathBuf,
+    _guard: MutexGuard<'static, ()>,
+    restored: bool,
+}
+
+impl CurrentDirGuard {
+    pub(crate) fn capture() -> Self {
+        let guard = CURRENT_DIR_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap();
+        Self {
+            original: std::env::current_dir().unwrap(),
+            _guard: guard,
+            restored: false,
+        }
+    }
+
+    pub(crate) fn set_current_dir(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+        std::env::set_current_dir(path)
+    }
+
+    pub(crate) fn restore(&mut self) -> std::io::Result<()> {
+        let result = std::env::set_current_dir(&self.original);
+        if result.is_ok() {
+            self.restored = true;
+        }
+        result
+    }
+}
+
+impl Drop for CurrentDirGuard {
+    fn drop(&mut self) {
+        if !self.restored {
+            let _ = std::env::set_current_dir(&self.original);
+        }
+    }
+}

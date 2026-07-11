@@ -6,7 +6,7 @@ use crate::{
 use anyhow::Context;
 use std::{
     collections::HashSet,
-    env, fs,
+    env,
     path::Path,
     process::{Command, Stdio},
     sync::OnceLock,
@@ -142,12 +142,14 @@ fn load_fragment(
     if let Some(prompt_dir) = prompt_dir {
         let path = prompt_dir.join(fragment_name);
         if path.exists() {
-            let content = fs::read_to_string(&path).with_context(|| {
-                format!(
-                    "failed to read prompt template fragment '{fragment_name}' at {}",
-                    path.display()
-                )
-            })?;
+            let content = crate::prompt_file::read_prompt_file(&path, 256 * 1024, false)
+                .with_context(|| {
+                    format!(
+                        "failed to read prompt template fragment '{fragment_name}' at {}",
+                        path.display()
+                    )
+                })?
+                .text;
             return Ok(PromptFragment {
                 name: fragment_name,
                 content,
@@ -460,6 +462,7 @@ mod tests {
         instructions::InstructionSourceKind,
         skills::{Skill, filter_enabled_skills},
     };
+    use std::fs;
     use std::{
         collections::{BTreeMap, BTreeSet},
         path::PathBuf,

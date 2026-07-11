@@ -101,27 +101,13 @@ pub(crate) fn discover_primary_agent_profiles(root: &Path) -> PrimaryAgentProfil
 }
 
 pub(crate) fn load_primary_agent_profile(path: &Path) -> anyhow::Result<PrimaryAgentProfile> {
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| anyhow::anyhow!("profile file name must be valid UTF-8"))?;
     let id = path
         .file_stem()
         .and_then(|stem| stem.to_str())
         .ok_or_else(|| anyhow::anyhow!("profile filename stem must be valid UTF-8"))?;
     let id = validate_primary_agent_id(id)?;
-    let metadata = fs::metadata(path)?;
-    if !metadata.is_file() {
-        anyhow::bail!("profile path must be a regular file");
-    }
-    if metadata.len() > MAX_PRIMARY_AGENT_PROFILE_BYTES {
-        anyhow::bail!(
-            "profile file {file_name} is {} bytes, exceeding the {} byte limit",
-            metadata.len(),
-            MAX_PRIMARY_AGENT_PROFILE_BYTES
-        );
-    }
-    let text = fs::read_to_string(path)?;
+    let text =
+        crate::prompt_file::read_prompt_file(path, MAX_PRIMARY_AGENT_PROFILE_BYTES, true)?.text;
     let (frontmatter, body) = parse_profile_markdown(&text)?;
     let name = required_string(&frontmatter, "name")?;
     let description = required_string(&frontmatter, "description")?;
