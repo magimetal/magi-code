@@ -80,6 +80,7 @@ pub(crate) fn run_login(
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("server does not have OAuth configured"))?;
     let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(
             http.timeout
                 .unwrap_or(crate::config::DEFAULT_MCP_TIMEOUT_SECONDS),

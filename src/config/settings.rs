@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize, de};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
+    net::IpAddr,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -526,15 +527,34 @@ fn validate_mcp_http_url(name: &str, url: &str) -> anyhow::Result<()> {
     validate_mcp_http_url_field(name, "url", url)
 }
 
-fn validate_mcp_http_url_field(name: &str, field: &str, url: &str) -> anyhow::Result<()> {
+pub(crate) fn validate_mcp_http_url_field(
+    name: &str,
+    field: &str,
+    url: &str,
+) -> anyhow::Result<()> {
     let parsed = reqwest::Url::parse(url)
         .map_err(|_| anyhow::anyhow!("mcp_servers.{name}.{field} must be an absolute HTTP URL"))?;
-    if parsed.username() != "" || parsed.password().is_some() {
+    if !parsed.username().is_empty() || parsed.password().is_some() {
         anyhow::bail!("mcp_servers.{name}.{field} must not contain credentials");
     }
     match parsed.scheme() {
-        "https" | "http" => Ok(()),
+        "https" => Ok(()),
+        "http" if is_loopback_http_host(parsed.host_str()) => Ok(()),
+        "http" => anyhow::bail!(
+            "mcp_servers.{name}.{field} must use https; http is allowed only for loopback hosts"
+        ),
         _ => anyhow::bail!("mcp_servers.{name}.{field} must use http or https"),
+    }
+}
+
+fn is_loopback_http_host(host: Option<&str>) -> bool {
+    match host {
+        Some("localhost") => true,
+        Some(host) => host
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback()),
+        None => false,
     }
 }
 
@@ -3235,13 +3255,24 @@ mod tests {
         for raw in [
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://localhost:8787/mcp"}}}"#,
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp"}}}"#,
+            r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.2:8787/mcp"}}}"#,
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://[::1]:8787/mcp"}}}"#,
-            r#"{"mcp_servers":{"remote":{"type":"http","url":"http://mcp.example.test/mcp"}}}"#,
         ] {
             assert!(parse_validated_settings(raw).is_ok(), "rejected {raw}");
         }
-    }
+        let remote =
+            r#"{"mcp_servers":{"remote":{"type":"http","url":"http://mcp.example.test/mcp"}}}"#;
+        assert!(
+            parse_validated_settings(remote).is_err(),
+            "accepted {remote}"
+        );
 
+        let userinfo = r#"{"mcp_servers":{"remote":{"type":"http","url":"https://user:pass@mcp.example.test/mcp"}}}"#;
+        assert!(
+            parse_validated_settings(userinfo).is_err(),
+            "accepted {userinfo}"
+        );
+    }
     #[test]
     fn mcp_http_oauth_config_parses_validates_serializes_and_redacts_debug() {
         let settings: Settings = serde_json::from_str(
@@ -3284,11 +3315,15 @@ mod tests {
 
         for raw in [
             r#"{"mcp_servers":{"local":{"type":"http","url":"http://localhost:8787/mcp","oauth":{"authorization_server":"http://localhost:8788"}}}}"#,
-            r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp","oauth":{"authorization_server":"http://127.0.0.1:8788"}}}}"#,
-            r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"authorization_server":"http://auth.example.test"}}}}"#,
+            r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp","oauth":{"authorization_server":"http://127.0.0.2:8788"}}}}"#,
         ] {
             assert!(parse_validated_settings(raw).is_ok(), "rejected {raw}");
         }
+        let remote = r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"authorization_server":"http://auth.example.test"}}}}"#;
+        assert!(
+            parse_validated_settings(remote).is_err(),
+            "accepted {remote}"
+        );
     }
 
     #[test]

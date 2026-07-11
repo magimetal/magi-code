@@ -95,6 +95,7 @@ impl HttpConnection {
         }
         let timeout = Duration::from_secs(config.timeout.unwrap_or(DEFAULT_MCP_TIMEOUT_SECONDS));
         let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(timeout)
             .build()
             .map_err(sanitize_reqwest_error)?;
@@ -122,6 +123,7 @@ impl HttpConnection {
             // reqwest blocking currently exposes no per-read timeout on ClientBuilder;
             // request waiters remain bounded by `self.timeout`, and SSE event bytes are capped.
             sse_client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(timeout)
                 .build()
                 .map_err(sanitize_reqwest_error)?,
