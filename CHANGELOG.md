@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed issue #293 lifecycle durability: subagent scheduler joins all workers before terminal return, cancellation reaches file mutations, child session metadata survives backpressure, and completed tool results persist before output delivery.
+
 ## [0.56.2] - 2026-07-10
 
 ### Changed

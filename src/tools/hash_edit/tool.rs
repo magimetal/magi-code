@@ -51,8 +51,12 @@ struct PreparedSection {
 }
 
 impl ToolRuntime {
-    pub(crate) fn hash_edit(&self, args: HashEditArgs) -> ToolResult {
-        match self.hash_edit_inner(args) {
+    pub(crate) fn hash_edit(
+        &self,
+        args: HashEditArgs,
+        cancellation: &crate::agent::cancellation::AgentCancellation,
+    ) -> ToolResult {
+        match self.hash_edit_inner(args, cancellation) {
             Ok(result) => result,
             Err(error) => ToolResult {
                 tool_name: tool_name::HASH_EDIT.to_string(),
@@ -64,7 +68,12 @@ impl ToolRuntime {
         }
     }
 
-    fn hash_edit_inner(&self, args: HashEditArgs) -> anyhow::Result<ToolResult> {
+    fn hash_edit_inner(
+        &self,
+        args: HashEditArgs,
+        cancellation: &crate::agent::cancellation::AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
+        cancellation.check()?;
         if args.input.len() > FILE_EDIT_TEXT_MAX_BYTES {
             anyhow::bail!(
                 "hash_edit input is {} bytes; limit is {FILE_EDIT_TEXT_MAX_BYTES} bytes",
@@ -82,7 +91,6 @@ impl ToolRuntime {
         if sections.is_empty() {
             anyhow::bail!("hash_edit input contains no sections");
         }
-
         let resolved = self.resolve_hash_edit_sections(sections)?;
         let lock_paths = collect_lock_paths(&resolved)?;
         let in_process_locks = lock_paths
@@ -94,9 +102,8 @@ impl ToolRuntime {
             .iter()
             .map(|path| CrossProcessFileLock::acquire(path))
             .collect::<anyhow::Result<Vec<_>>>()?;
-
         let prepared = self.prepare_hash_edit_sections(resolved)?;
-        self.commit_hash_edit_sections(&prepared, args.input.len())
+        self.commit_hash_edit_sections(&prepared, args.input.len(), cancellation)
     }
 
     fn resolve_hash_edit_sections(
@@ -308,18 +315,18 @@ impl ToolRuntime {
         }
         Ok(prepared)
     }
-
     fn commit_hash_edit_sections(
         &self,
         prepared: &[PreparedSection],
         input_bytes: usize,
+        cancellation: &crate::agent::cancellation::AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         let mut written = Vec::new();
         let mut results = Vec::new();
         let mut diff = String::new();
         for (index, item) in prepared.iter().enumerate() {
-            let commit_result = self.commit_one_hash_edit(item);
-            match commit_result {
+            cancellation.check()?;
+            match self.commit_one_hash_edit(item, cancellation) {
                 Ok(result) => {
                     append_diff(
                         &mut diff,
@@ -349,14 +356,12 @@ impl ToolRuntime {
                             String::new()
                         } else {
                             format!(". Sections not written: {}", not_written.join(", "))
-                        }
+                        },
                     );
                 }
             }
         }
-
-        let content = hash_edit_success_content(&results, prepared);
-        let content = bounded_hash_edit_output(&content);
+        let content = bounded_hash_edit_output(&hash_edit_success_content(&results, prepared));
         let primary_path = results
             .last()
             .map(|result| result.path.clone())
@@ -377,9 +382,14 @@ impl ToolRuntime {
         })
     }
 
-    fn commit_one_hash_edit(&self, item: &PreparedSection) -> anyhow::Result<SectionCommitResult> {
+    fn commit_one_hash_edit(
+        &self,
+        item: &PreparedSection,
+        cancellation: &crate::agent::cancellation::AgentCancellation,
+    ) -> anyhow::Result<SectionCommitResult> {
         match &item.section.file_op {
             Some(FileOp::Remove) => {
+                cancellation.check()?;
                 let metadata = fs::symlink_metadata(&item.source)?;
                 if metadata.file_type().is_symlink() || !metadata.is_file() {
                     anyhow::bail!(
@@ -387,6 +397,7 @@ impl ToolRuntime {
                         item.source.display()
                     );
                 }
+                cancellation.check()?;
                 fs::remove_file(&item.source)?;
                 self.record_file_snapshot(
                     SnapshotTool::Edit,
@@ -408,11 +419,14 @@ impl ToolRuntime {
                 })
             }
             Some(FileOp::Move { .. }) => {
+                cancellation.check()?;
                 let dest = item.dest.as_ref().expect("move destination resolved");
                 if dest.exists() {
                     anyhow::bail!("MV destination '{}' already exists", dest.display());
                 }
+                cancellation.check()?;
                 atomic_write(dest, item.persisted.as_bytes())?;
+                cancellation.check()?;
                 fs::remove_file(&item.source)?;
                 self.record_file_snapshot(
                     SnapshotTool::Edit,
@@ -440,6 +454,7 @@ impl ToolRuntime {
                 })
             }
             None => {
+                cancellation.check()?;
                 atomic_write(&item.source, item.persisted.as_bytes())?;
                 self.record_file_snapshot(
                     SnapshotTool::Edit,
