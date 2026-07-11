@@ -599,6 +599,46 @@ mod tests {
         }
     }
 
+    struct SemanticProgressResetTransport;
+
+    impl HttpTransport for SemanticProgressResetTransport {
+        fn stream_json(
+            &self,
+            request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+        }
+
+        fn stream_json_cancellable(
+            &self,
+            request: HttpRequest,
+            cancellation: &AgentCancellation,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable_with_semantic_deadline(
+                request,
+                cancellation,
+                &AtomicU64::new(0),
+                on_chunk,
+            )
+        }
+
+        fn stream_json_cancellable_with_semantic_deadline(
+            &self,
+            _request: HttpRequest,
+            cancellation: &AgentCancellation,
+            _semantic_deadline: &AtomicU64,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            cancellation.check()?;
+            on_chunk("first")?;
+            std::thread::sleep(Duration::from_millis(15));
+            cancellation.check()?;
+            on_chunk("second")
+        }
+    }
+
     #[derive(Clone)]
     struct RecordingParser {
         used: Arc<AtomicBool>,
@@ -856,6 +896,28 @@ mod tests {
 
         assert!(used.load(Ordering::SeqCst));
         assert_eq!(events, vec![ProviderEvent::Done]);
+    }
+
+    #[test]
+    fn semantic_progress_resets_deadline_after_byte_silence() {
+        let mut events = Vec::new();
+        stream_with_transport_attempt_result_with_parser::<
+            SemanticProgressResetTransport,
+            ProgressParser,
+        >(
+            &SemanticProgressResetTransport,
+            request(),
+            &AgentCancellation::default(),
+            Duration::from_millis(10),
+            ProgressParser,
+            &mut |event| {
+                events.push(event);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(events.len(), 2);
     }
 
     #[test]

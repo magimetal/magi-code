@@ -694,11 +694,49 @@ mod tests {
     use std::{
         io::{self, Read},
         sync::{
-            Arc,
+            Arc, Mutex, OnceLock,
             atomic::{AtomicBool, Ordering},
         },
         time::{Duration, Instant},
     };
+
+    static STREAM_READER_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+    fn stream_reader_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        STREAM_READER_TEST_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap()
+    }
+
+    struct CooperativeReader {
+        released: Arc<AtomicBool>,
+        sent_chunk: bool,
+    }
+
+    impl Read for CooperativeReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if !self.sent_chunk {
+                self.sent_chunk = true;
+                buf[0] = b'x';
+                return Ok(1);
+            }
+            while !self.released.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(0)
+        }
+    }
+
+    struct KeepaliveReader;
+
+    impl Read for KeepaliveReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(2));
+            buf[0] = b'\n';
+            Ok(1)
+        }
+    }
 
     #[test]
     fn provider_client_reuses_static_client_without_headers() {
@@ -886,6 +924,7 @@ mod tests {
 
     #[test]
     fn provider_stream_idle_timeout_returns_error_with_stalled_reader() {
+        let _lock = stream_reader_test_lock();
         let started = Instant::now();
         let mut chunks = Vec::new();
         let error = stream_reader_with_idle_timeout(
@@ -904,6 +943,76 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(error.contains("idle timeout"), "{error}");
         assert!(chunks.is_empty());
+    }
+
+    #[test]
+    fn provider_stream_callback_error_cleans_up_and_releases_reader() {
+        let _lock = stream_reader_test_lock();
+        let baseline = super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst);
+        let released = Arc::new(AtomicBool::new(false));
+        let reader = CooperativeReader {
+            released: Arc::clone(&released),
+            sent_chunk: false,
+        };
+        let started = Instant::now();
+        let error = stream_reader_with_idle_timeout(
+            reader,
+            Duration::from_secs(5),
+            &AgentCancellation::default(),
+            None,
+            &mut |_| anyhow::bail!("sink failed"),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert_eq!(error, "sink failed");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        released.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst) > baseline {
+            assert!(Instant::now() < deadline, "reader worker did not drain");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn provider_stream_reader_callback_failures_are_hard_capped() {
+        let _lock = stream_reader_test_lock();
+        let slots: Vec<_> =
+            std::iter::from_fn(super::reserve_provider_stream_reader_worker_slot).collect();
+        assert!(!slots.is_empty());
+        let error = stream_reader_with_idle_timeout(
+            std::io::Cursor::new(b"chunk".to_vec()),
+            Duration::from_secs(5),
+            &AgentCancellation::default(),
+            None,
+            &mut |_| anyhow::bail!("sink failed"),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("worker limit reached"), "{error}");
+        drop(slots);
+    }
+
+    #[test]
+    fn provider_stream_semantic_deadline_beats_byte_idle_timeout() {
+        let _lock = stream_reader_test_lock();
+        let deadline = std::sync::atomic::AtomicU64::new(super::provider_stream_deadline_after(
+            Duration::from_millis(50),
+        ));
+        let error = stream_reader_with_idle_timeout(
+            KeepaliveReader,
+            Duration::from_secs(1),
+            &AgentCancellation::default(),
+            Some(&deadline),
+            &mut |_| Ok(()),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("no semantic progress"), "{error}");
+        assert!(!error.contains("idle timeout"), "{error}");
     }
 
     #[test]
@@ -933,6 +1042,7 @@ mod tests {
 
     #[test]
     fn provider_stream_idle_wait_observes_cancellation_before_idle_timeout() {
+        let _lock = stream_reader_test_lock();
         let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
             AgentCancellation::default().child_token();
         let started = Instant::now();
