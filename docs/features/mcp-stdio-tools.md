@@ -98,7 +98,7 @@ Server ids must use ASCII letters, digits, `_`, or `-`, and cannot contain `__`.
 
 - `settings.json` is non-secret. Do not put bearer tokens, API keys, OAuth tokens, or passwords in it.
 - Remote MCP and OAuth endpoints must use HTTPS. HTTP is accepted only for explicit loopback hosts: `localhost`, `127.0.0.0/8`, and `[::1]`.
-- URL userinfo, query, and fragment data are not accepted for credential-bearing endpoint configuration or shown in diagnostics.
+- URL userinfo is rejected. Query and fragment data are accepted for endpoint configuration but stripped from metadata/discovery URLs and diagnostics.
 - MCP POST, GET/SSE, DELETE, OAuth discovery, registration, and token clients disable redirects. A redirect fails before credentials can reach another origin or downgrade to HTTP.
 - Sensitive HTTP headers must use `{env:VAR_NAME}`. Sensitive names are `Authorization`, `Proxy-Authorization`, and any header name containing `token`, `secret`, or `api-key` case-insensitively.
 - Non-sensitive headers may use literal values, for example `"X-Team": "platform"`.

@@ -1865,6 +1865,66 @@ mod tests {
     }
 
     #[test]
+    fn token_exchange_redirect_does_not_send_credentials_to_second_origin() {
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let target_url = format!("http://{}/token", target.local_addr().unwrap());
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        origin.set_nonblocking(true).unwrap();
+        let origin_url = format!("http://{}/token", origin.local_addr().unwrap());
+        let origin_thread = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match origin.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut buffer = [0_u8; 4096];
+                        let n = stream.read(&mut buffer).unwrap();
+                        let request = String::from_utf8_lossy(&buffer[..n]);
+                        assert!(request.contains("code=authorization-code"), "{request}");
+                        assert!(request.contains("client_secret=client-secret"), "{request}");
+                        loopback_write_response_with_headers(
+                            &mut stream,
+                            "302 Found",
+                            "text/plain",
+                            "redirect",
+                            &[&format!("Location: {target_url}")],
+                        );
+                        break;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            panic!("redirect origin received no request");
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("redirect origin accept failed: {error}"),
+                }
+            }
+        });
+        let client = reqwest::blocking::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(1))
+            .build()
+            .unwrap();
+        let error = exchange_code(
+            &origin_url,
+            "authorization-code",
+            "http://127.0.0.1:1234/mcp/oauth/callback",
+            "client-1",
+            "verifier",
+            "http://127.0.0.1/mcp",
+            Some("client-secret"),
+            &client,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("HTTP 302"), "{error}");
+        origin_thread.join().unwrap();
+        thread::sleep(Duration::from_millis(100));
+        assert!(matches!(target.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    }
+
+    #[test]
     fn token_exchange_refresh_and_callback_validation_are_redacted() {
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(5))
