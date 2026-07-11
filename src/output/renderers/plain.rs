@@ -371,4 +371,56 @@ mod tests {
         assert!(!text.contains(assistant_secret), "{text}");
         assert!(!text.contains(thinking_secret), "{text}");
     }
+    #[test]
+    fn plain_renderer_reconciles_thinking_prefix_and_divergence() {
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: "streamed".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryComplete {
+                text: "different authoritative".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "answer".to_string(),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("different authoritative"), "{text}");
+        assert!(
+            text.contains("--- AUTHORITATIVE THINKING SUMMARY ---"),
+            "{text}"
+        );
+        assert!(
+            text.contains("--- END AUTHORITATIVE THINKING SUMMARY ---"),
+            "{text}"
+        );
+        assert!(text.ends_with("answer\n"), "{text}");
+    }
+
+    #[test]
+    fn plain_renderer_redacts_divergent_authoritative_thinking() {
+        let secret = "sentinelDivergentToken123";
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: "streamed\n".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryComplete {
+                text: format!("different Bearer {secret}\n"),
+            })
+            .unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("Bearer <redacted>"), "{text}");
+        assert!(!text.contains(secret), "{text}");
+    }
 }

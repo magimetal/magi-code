@@ -262,21 +262,6 @@ pub(crate) fn apply_control_event_to_state(
                 activity,
             },
         ),
-        TuiEvent::CompactionFinished { result: outcome } => match outcome {
-            Ok(Some(value)) => {
-                state.record_compaction_complete_transcript(Some(&value.summary));
-                state.status = crate::compaction::compaction_success_message(&value);
-            }
-            Ok(None) => {
-                state.record_compaction_complete_transcript(None);
-                state.status =
-                    "compaction produced empty summary; no checkpoint was written".to_string();
-            }
-            Err(error) => {
-                state.record_error_transcript(&error);
-                state.status = error;
-            }
-        },
         TuiEvent::LoginFinished {
             provider_id,
             result: outcome,

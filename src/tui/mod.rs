@@ -114,10 +114,6 @@ pub(crate) enum TuiEvent {
         result: crate::tui::usage::UsageLoadResult,
     },
     LoginInstructions(crate::login::LoginInstructions),
-    #[allow(dead_code)]
-    CompactionFinished {
-        result: Result<Option<crate::compaction::CompactionResult>, String>,
-    },
     CompactionFinishedAuthoritative {
         result: Result<Option<crate::compaction::CompactionResult>, String>,
         activity: worker::CompactionActivityFinal,

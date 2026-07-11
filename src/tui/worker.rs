@@ -260,4 +260,98 @@ mod tests {
                 .contains("compaction complete: session session-1")
         );
     }
+    #[test]
+    fn compaction_finished_success_reconciles_one_authoritative_activity() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let outcome = WorkerOutcomeState::default();
+        send_completion(
+            &sender,
+            &outcome,
+            Some(WorkerFinalEvent::CompactionFinished {
+                result: Ok(Some(crate::compaction::CompactionResult {
+                    session_id: "session-1".to_string(),
+                    summary: "authoritative summary".to_string(),
+                    provider: "local".to_string(),
+                    model: "compact-model".to_string(),
+                })),
+                activity: CompactionActivityFinal {
+                    id: crate::output::ActivityId::new("compaction:success"),
+                    status: crate::output::ActivityStatus::Success,
+                    metadata: crate::output::ActivityMetadata::new("compaction"),
+                    preview: Some("authoritative summary".to_string()),
+                },
+            }),
+        );
+        let TuiEvent::RunFinished {
+            final_event: Some(event),
+        } = receiver.try_recv().unwrap()
+        else {
+            panic!("missing authoritative completion event");
+        };
+        let mut state = state::MissionControlState::default();
+        apply_worker_final_event(
+            &mut state,
+            match *event {
+                TuiEvent::CompactionFinishedAuthoritative { result, activity } => {
+                    WorkerFinalEvent::CompactionFinished { result, activity }
+                }
+                _ => panic!("unexpected completion event"),
+            },
+        );
+        let id = crate::output::ActivityId::new("compaction:success");
+        assert_eq!(state.roots, vec![id.clone()]);
+        assert_eq!(state.nodes.len(), 1);
+        assert_eq!(
+            state.nodes[&id].status,
+            crate::output::ActivityStatus::Success
+        );
+        assert_eq!(state.nodes[&id].preview, "authoritative summary");
+        assert_eq!(
+            state.transcript,
+            vec!["compact: complete • authoritative summary"]
+        );
+    }
+
+    #[test]
+    fn compaction_finished_fallback_reconciles_failed_and_canceled_activity() {
+        let cases: [(crate::output::ActivityStatus, &str, Option<&str>); 2] = [
+            (
+                crate::output::ActivityStatus::Failed,
+                "compaction failed",
+                Some("compaction failed"),
+            ),
+            (
+                crate::output::ActivityStatus::Canceled,
+                "compaction canceled",
+                None,
+            ),
+        ];
+        for (status, error, preview) in cases {
+            let (sender, _receiver) = bounded::<TuiEvent>(1);
+            sender.send(TuiEvent::Done).unwrap();
+            let outcome = WorkerOutcomeState::default();
+            let id = crate::output::ActivityId::new(format!("compaction:{status:?}"));
+            send_completion(
+                &sender,
+                &outcome,
+                Some(WorkerFinalEvent::CompactionFinished {
+                    result: Err(error.to_string()),
+                    activity: CompactionActivityFinal {
+                        id: id.clone(),
+                        status,
+                        metadata: crate::output::ActivityMetadata::new("compaction"),
+                        preview: preview.map(str::to_string),
+                    },
+                }),
+            );
+            let mut state = state::MissionControlState::default();
+            apply_worker_final_event(&mut state, outcome.final_event().unwrap());
+            assert_eq!(state.roots, vec![id.clone()]);
+            assert_eq!(state.nodes.len(), 1);
+            assert_eq!(state.nodes[&id].status, status);
+            assert_eq!(state.nodes[&id].metadata.label, "compaction");
+            assert_eq!(state.nodes[&id].preview, preview.unwrap_or_default());
+            assert!(state.transcript.iter().any(|line| line.contains(error)));
+        }
+    }
 }
