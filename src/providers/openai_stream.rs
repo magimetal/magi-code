@@ -6,6 +6,7 @@ use crate::{
     providers::{
         HttpRequest, HttpTransport, ProviderEvent,
         error::{ProviderError, provider_stream_trace_from_error, retryable_provider_error},
+        transport::provider_stream_deadline_after,
     },
 };
 use std::{
@@ -214,14 +215,23 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     let mut made_semantic_progress = false;
     let mut unsafe_recovery_progress = false;
     let mut last_semantic_progress = Instant::now();
-    let stream_result =
-        transport.stream_json_cancellable(http_request, cancellation, &mut |chunk| {
+    let semantic_deadline =
+        AtomicU64::new(provider_stream_deadline_after(semantic_progress_timeout));
+    let stream_result = transport.stream_json_cancellable_with_semantic_deadline(
+        http_request,
+        cancellation,
+        &semantic_deadline,
+        &mut |chunk| {
             cancellation.check()?;
             let outcome = parser.push_chunk_outcome(chunk)?;
             unsafe_recovery_progress |= outcome.unsafe_recovery_progress;
             if outcome.semantic_progress {
                 made_semantic_progress = true;
                 last_semantic_progress = Instant::now();
+                semantic_deadline.store(
+                    provider_stream_deadline_after(semantic_progress_timeout),
+                    Ordering::SeqCst,
+                );
             } else if last_semantic_progress.elapsed() >= semantic_progress_timeout {
                 return Err(crate::providers::error::ProviderError::stream_terminal(
                     "provider stream no semantic progress before timeout",
@@ -235,7 +245,8 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
             }
             cancellation.check()?;
             Ok(())
-        });
+        },
+    );
     if let Err(error) = stream_result {
         return Err(StreamAttemptError {
             error: incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress),
