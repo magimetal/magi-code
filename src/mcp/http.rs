@@ -948,6 +948,7 @@ mod tests {
         AsyncAcceptedGetClosed,
         AuthRequiredMetadata,
         HangingGetSse,
+        HangingGetHeaders,
         OversizedJsonResponse,
     }
 
@@ -958,6 +959,8 @@ mod tests {
         deleted: bool,
         get_open: bool,
         get_peer_closed: bool,
+        active_gets: usize,
+        peer_closed_gets: usize,
         request_ids: Vec<Value>,
         post_count: usize,
         authorization_headers: Vec<String>,
@@ -1119,9 +1122,16 @@ mod tests {
                 Mode::AsyncAcceptedGetClosed => {
                     write_response(stream, "200 OK", "text/event-stream", "")
                 }
-                Mode::HangingGetSse => {
-                    seen.lock().unwrap().get_open = true;
-                    hold_sse_stream_open(stream, seen);
+                Mode::HangingGetSse | Mode::HangingGetHeaders => {
+                    let mut state = seen.lock().unwrap();
+                    state.get_open = true;
+                    state.active_gets += 1;
+                    drop(state);
+                    if matches!(mode, Mode::HangingGetSse) {
+                        hold_sse_stream_open(stream, seen);
+                    } else {
+                        hold_get_headers_open(stream, seen);
+                    }
                 }
                 _ => write_response(stream, "405 Method Not Allowed", "text/plain", "no"),
             }
@@ -1283,6 +1293,17 @@ mod tests {
         }
     }
 
+    fn hold_get_headers_open(stream: &mut TcpStream, seen: &Arc<Mutex<Seen>>) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let mut byte = [0u8; 1];
+        if matches!(stream.read(&mut byte), Ok(0) | Err(_)) {
+            let mut seen = seen.lock().unwrap();
+            seen.get_peer_closed = true;
+            seen.active_gets = seen.active_gets.saturating_sub(1);
+            seen.peer_closed_gets += 1;
+        }
+    }
+
     fn hold_sse_stream_open(stream: &mut TcpStream, seen: &Arc<Mutex<Seen>>) {
         let response =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n";
@@ -1291,7 +1312,10 @@ mod tests {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
         let mut byte = [0u8; 1];
         if matches!(stream.read(&mut byte), Ok(0) | Err(_)) {
-            seen.lock().unwrap().get_peer_closed = true;
+            let mut seen = seen.lock().unwrap();
+            seen.get_peer_closed = true;
+            seen.active_gets = seen.active_gets.saturating_sub(1);
+            seen.peer_closed_gets += 1;
         }
     }
 
@@ -1878,6 +1902,59 @@ mod tests {
             write_response(&mut stream, "200 OK", "application/json", &body);
         });
         format!("http://{addr}/token")
+    }
+
+    #[test]
+    fn http_shutdown_cancels_get_before_headers() {
+        let server = MockServer::start(Mode::HangingGetHeaders);
+        let mut client = McpClient::connect(&server.config()).unwrap();
+        client.initialize().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !server.seen.lock().unwrap().get_open && Instant::now() < deadline {
+            thread::yield_now();
+        }
+        client.shutdown();
+        let seen = server.seen.lock().unwrap();
+        assert_eq!(seen.active_gets, 0);
+        assert_eq!(seen.peer_closed_gets, 1);
+    }
+
+    #[test]
+    fn http_repeated_shutdown_lifecycles_close_every_get_peer() {
+        let server = MockServer::start(Mode::HangingGetSse);
+        for cycle in 0..3 {
+            let mut client = McpClient::connect(&server.config()).unwrap();
+            client.initialize().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while server.seen.lock().unwrap().active_gets == 0 && Instant::now() < deadline {
+                thread::yield_now();
+            }
+            client.shutdown();
+            let seen = server.seen.lock().unwrap();
+            assert_eq!(seen.active_gets, 0, "cycle {cycle}");
+            assert_eq!(seen.peer_closed_gets, cycle + 1, "cycle {cycle}");
+        }
+    }
+
+    #[test]
+    fn http_pending_tools_call_gets_one_closed_result_across_repeated_shutdown() {
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (sender, receiver) = mpsc::sync_channel(1);
+        pending.lock().unwrap().insert(RequestId::Number(1), sender);
+        fail_pending(
+            &pending,
+            McpError::Transport("MCP HTTP server closed".to_string()),
+        );
+        fail_pending(
+            &pending,
+            McpError::Transport("MCP HTTP server closed".to_string()),
+        );
+        assert_eq!(
+            receiver.recv().unwrap().unwrap_err().to_string(),
+            "MCP transport error: MCP HTTP server closed",
+        );
+        assert!(receiver.try_recv().is_err());
+        assert!(pending.lock().unwrap().is_empty());
     }
 
     #[test]
