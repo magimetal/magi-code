@@ -202,6 +202,22 @@ pub(super) fn validate_tui_launch(args: &CliArgs) -> AppResult<()> {
             "{mode} does not support trailing PROMPT arguments in the Phase 4 MVP; launch {mode} and type the prompt in Mission Control"
         )));
     }
+    if args.tui_experimental {
+        for (present, flag) in [
+            (args.provider.is_some(), "--provider"),
+            (args.model.is_some(), "--model"),
+            (args.api_key.is_some(), "--api-key"),
+            (args.continue_session, "--continue"),
+            (args.resume.is_some(), "--resume"),
+            (args.no_session, "--no-session"),
+        ] {
+            if present {
+                return Err(usage_error(format!(
+                    "{flag} is not supported with --tui-experimental; use --tui for agent execution"
+                )));
+            }
+        }
+    }
     let stdin_is_tty = io::stdin().is_terminal();
     let stdout_is_tty = io::stdout().is_terminal();
     if !stdin_is_tty || !stdout_is_tty {

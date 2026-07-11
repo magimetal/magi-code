@@ -47,8 +47,8 @@ use self::{
         start_session_switch_load,
     },
     worker::{
-        WorkerFinalEvent, WorkerOutcomeState, WorkerState, apply_worker_final_event,
-        send_completion,
+        CompactionActivityFinal, WorkerFinalEvent, WorkerOutcomeState, WorkerState,
+        apply_worker_final_event, send_completion,
     },
 };
 #[cfg(test)]
@@ -114,8 +114,9 @@ pub(crate) enum TuiEvent {
         result: crate::tui::usage::UsageLoadResult,
     },
     LoginInstructions(crate::login::LoginInstructions),
-    CompactionFinished {
+    CompactionFinishedAuthoritative {
         result: Result<Option<crate::compaction::CompactionResult>, String>,
+        activity: worker::CompactionActivityFinal,
     },
     LoginFinished {
         provider_id: String,

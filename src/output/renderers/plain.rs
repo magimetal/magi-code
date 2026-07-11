@@ -108,14 +108,29 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
                 "--- THINKING SUMMARY ---\n{text}\n--- END THINKING SUMMARY ---\n"
             ));
         }
-        let suffix = text
-            .strip_prefix(&self.active_thinking_text)
-            .unwrap_or_default();
-        if !suffix.is_empty() {
-            self.writer.write_all(suffix.as_bytes())?;
-        }
-        if !self.at_line_start || !suffix.ends_with('\n') {
-            writeln!(self.writer)?;
+        if let Some(suffix) = text.strip_prefix(&self.active_thinking_text) {
+            if !suffix.is_empty() {
+                self.writer.write_all(suffix.as_bytes())?;
+            }
+            if !self.at_line_start || !suffix.ends_with('\n') {
+                writeln!(self.writer)?;
+            }
+        } else {
+            if !self.at_line_start {
+                writeln!(self.writer)?;
+            }
+            writeln!(self.writer, "--- AUTHORITATIVE THINKING SUMMARY ---")?;
+            self.writer.write_all(text.as_bytes())?;
+            if !text.ends_with('\n') {
+                writeln!(self.writer)?;
+            }
+            writeln!(self.writer, "--- END AUTHORITATIVE THINKING SUMMARY ---")?;
+            self.writer.flush()?;
+            self.active_thinking_text.clear();
+            self.active_thinking_open = false;
+            self.wrote_stream = true;
+            self.at_line_start = true;
+            return Ok(());
         }
         writeln!(self.writer, "--- END THINKING SUMMARY ---")?;
         self.writer.flush()?;
@@ -355,5 +370,57 @@ mod tests {
         assert!(text.contains("Bearer <redacted>"), "{text}");
         assert!(!text.contains(assistant_secret), "{text}");
         assert!(!text.contains(thinking_secret), "{text}");
+    }
+    #[test]
+    fn plain_renderer_reconciles_thinking_prefix_and_divergence() {
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: "streamed".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryComplete {
+                text: "different authoritative".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "answer".to_string(),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("different authoritative"), "{text}");
+        assert!(
+            text.contains("--- AUTHORITATIVE THINKING SUMMARY ---"),
+            "{text}"
+        );
+        assert!(
+            text.contains("--- END AUTHORITATIVE THINKING SUMMARY ---"),
+            "{text}"
+        );
+        assert!(text.ends_with("answer\n"), "{text}");
+    }
+
+    #[test]
+    fn plain_renderer_redacts_divergent_authoritative_thinking() {
+        let secret = "sentinelDivergentToken123";
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: "streamed\n".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryComplete {
+                text: format!("different Bearer {secret}\n"),
+            })
+            .unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("Bearer <redacted>"), "{text}");
+        assert!(!text.contains(secret), "{text}");
     }
 }

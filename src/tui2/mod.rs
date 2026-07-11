@@ -1,11 +1,5 @@
-use crate::{
-    agent::AgentOutputSink,
-    output::{ActivityEvent, ActivityId, ActivitySender, OutputEvent},
-    tui::terminal::TerminalGuard,
-    tui::{TerminalInputBridge, TuiEvent, TuiSessionConfig},
-};
+use crate::{config::McPaths, tui::terminal::TerminalGuard};
 use anyhow::Result;
-use crossbeam_channel::{Receiver, Sender, bounded};
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::{Constraint, Layout, Rect},
@@ -18,70 +12,32 @@ use ratatui_comfy_tabs::{
     tab_border, vertical_label,
 };
 use ratatui_core::widgets::StatefulWidget;
-use std::sync::Arc;
 
 mod workspace;
-
 use workspace::WorkspaceState;
 
-pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
+pub(crate) fn run_tui(paths: McPaths) -> Result<()> {
     let _terminal = TerminalGuard::enter()?;
-    let (sender, receiver) = bounded::<TuiEvent>(1024);
-    let mut app = Tui2App::new(config, receiver);
-    let _runtime_bridge = RuntimeBridge::new(sender);
-    let input_events = TerminalInputBridge::spawn();
+    let mut app = Tui2App::new(paths);
+    let input_events = crate::tui::TerminalInputBridge::spawn();
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
-    let mut dirty = true;
-
     loop {
-        if app.drain_events() {
-            dirty = true;
-        }
-        if dirty {
-            terminal.draw(|frame| app.draw(frame))?;
-            dirty = false;
-        }
-
+        terminal.draw(|frame| app.draw(frame))?;
         crossbeam_channel::select! {
-            recv(app.events) -> event => {
-                match event {
-                    Ok(event) => {
-                        app.apply_event(event);
-                        dirty = true;
-                    }
-                    Err(_) => return Ok(()),
-                }
-            }
             recv(input_events.receiver) -> event => {
-                let Ok(event) = event else {
-                    return Ok(());
-                };
+                let Ok(event) = event else { return Ok(()); };
                 match event {
                     Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
-                        // Workspace tab handles its own keys first
-                        if app.tab_state.selected == 0 && app.workspace.handle_key(key.code) {
-                            dirty = true;
-                            continue;
-                        }
+                        if app.tab_state.selected == 0 && app.workspace.handle_key(key.code) { continue; }
                         match key.code {
                             KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-                            KeyCode::Tab => {
-                                app.tab_state.select_direction_wrapping(TabDirection::Next, 2);
-                                dirty = true;
-                            }
-                            KeyCode::BackTab => {
-                                app.tab_state.select_direction_wrapping(TabDirection::Previous, 2);
-                                dirty = true;
-                            }
+                            KeyCode::Tab => app.tab_state.select_direction_wrapping(TabDirection::Next, 2),
+                            KeyCode::BackTab => app.tab_state.select_direction_wrapping(TabDirection::Previous, 2),
                             _ => {}
                         }
                     }
-                    Event::Mouse(mouse) => {
-                        app.handle_mouse(mouse);
-                        dirty = true;
-                    }
-                    Event::Resize(_, _) => dirty = true,
+                    Event::Mouse(mouse) => app.handle_mouse(mouse),
                     _ => {}
                 }
             }
@@ -90,7 +46,6 @@ pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
 }
 
 struct Tui2App {
-    events: Receiver<TuiEvent>,
     tab_state: TabNavState,
     tab_labels: Vec<String>,
     tab_hit_area: Rect,
@@ -98,57 +53,12 @@ struct Tui2App {
 }
 
 impl Tui2App {
-    fn new(config: TuiSessionConfig, events: Receiver<TuiEvent>) -> Self {
-        let paths = config.config.paths.clone();
-        // ShellState/provider/model/session wiring reserved for workspace content phase.
-        let _ = (
-            config.config,
-            config.manager,
-            config.active_session,
-            config.cwd,
-            config.instructions,
-            config.discovered_skills,
-            config.skills,
-            config.commands,
-        );
+    fn new(paths: McPaths) -> Self {
         Self {
-            events,
             tab_state: TabNavState::default(),
             tab_labels: vec![vertical_label("Workspaces"), vertical_label("Nexus")],
             tab_hit_area: Rect::default(),
             workspace: WorkspaceState::new(paths),
-        }
-    }
-
-    fn drain_events(&mut self) -> bool {
-        let mut changed = false;
-        while let Ok(event) = self.events.try_recv() {
-            self.apply_event(event);
-            changed = true;
-        }
-        changed
-    }
-
-    fn apply_event(&mut self, event: TuiEvent) {
-        match event {
-            TuiEvent::Output(_)
-            | TuiEvent::Activity(_)
-            | TuiEvent::Error(_)
-            | TuiEvent::Done
-            | TuiEvent::RunCanceled { .. }
-            | TuiEvent::RunFinished { .. }
-            | TuiEvent::SessionTitleUpdated { .. }
-            | TuiEvent::ModelCatalog { .. }
-            | TuiEvent::LoginInstructions(_)
-            | TuiEvent::CompactionFinished { .. }
-            | TuiEvent::LoginFinished { .. }
-            | TuiEvent::UpdateCheck(_)
-            | TuiEvent::StartupLoaded { .. }
-            | TuiEvent::SessionPreviewLoaded { .. }
-            | TuiEvent::SessionSwitchLoaded { .. }
-            | TuiEvent::FooterGitBranchLoaded { .. }
-            | TuiEvent::GitRefresh { .. }
-            | TuiEvent::UsageLoaded { .. } => { /* drained; workspace content not built yet */ }
         }
     }
 
@@ -230,69 +140,5 @@ impl Tui2App {
         ))
         .style(Style::default().fg(Color::Gray).bg(bar_bg));
         frame.render_widget(footer, footer_area);
-    }
-}
-
-struct RuntimeBridge {
-    _sink: Tui2OutputSink,
-}
-
-impl RuntimeBridge {
-    fn new(sender: Sender<TuiEvent>) -> Self {
-        let activity_sender: ActivitySender = Arc::new({
-            let sender = sender.clone();
-            move |event| {
-                let _ = sender.try_send(TuiEvent::Activity(event));
-            }
-        });
-        Self {
-            _sink: Tui2OutputSink::new(sender, activity_sender),
-        }
-    }
-}
-
-struct Tui2OutputSink {
-    sender: Sender<TuiEvent>,
-    activity_sender: ActivitySender,
-}
-
-impl Tui2OutputSink {
-    fn new(sender: Sender<TuiEvent>, activity_sender: ActivitySender) -> Self {
-        Self {
-            sender,
-            activity_sender,
-        }
-    }
-}
-
-impl AgentOutputSink for Tui2OutputSink {
-    fn assistant_delta(&mut self, text: &str) -> Result<()> {
-        self.output_event(OutputEvent::AssistantDelta {
-            text: text.to_string(),
-        })
-    }
-
-    fn output_event(&mut self, event: OutputEvent) -> Result<()> {
-        self.sender
-            .send(TuiEvent::Output(event))
-            .map_err(|error| anyhow::anyhow!("tui2 event channel closed: {error}"))
-    }
-
-    fn activity_event(&mut self, event: ActivityEvent) -> Result<()> {
-        self.sender
-            .send(TuiEvent::Activity(event))
-            .map_err(|error| anyhow::anyhow!("tui2 event channel closed: {error}"))
-    }
-
-    fn activity_sender(&self) -> Option<ActivitySender> {
-        Some(self.activity_sender.clone())
-    }
-
-    fn current_parent_activity_id(&self) -> Option<ActivityId> {
-        None
-    }
-
-    fn tool_block(&mut self, _block: &str) -> Result<()> {
-        Ok(())
     }
 }

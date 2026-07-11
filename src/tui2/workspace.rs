@@ -1,3 +1,27 @@
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+fn truncate_to_width(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(text) <= width {
+        return text.to_string();
+    }
+    let content_width = width.saturating_sub(1);
+    let mut result = String::new();
+    let mut used = 0;
+    for grapheme in text.graphemes(true) {
+        let next = used + UnicodeWidthStr::width(grapheme);
+        if next > content_width {
+            break;
+        }
+        result.push_str(grapheme);
+        used = next;
+    }
+    result.push('…');
+    result
+}
 use std::path::{Path, PathBuf};
 
 use ratatui::{
@@ -187,13 +211,7 @@ impl ListItem for WorktreeItem {
             Some(b) => format!("{prefix}{}  {b}", self.label),
             None => format!("{prefix}{}", self.label),
         };
-        let max_len = area.width as usize;
-        let display = if left.chars().count() > max_len {
-            let truncated: String = left.chars().take(max_len.saturating_sub(1)).collect();
-            format!("{truncated}\u{2026}")
-        } else {
-            left
-        };
+        let display = truncate_to_width(&left, area.width as usize);
         buf.set_string(area.x, area.y, &display, label_style);
     }
 }
@@ -578,11 +596,34 @@ impl WorkspaceState {
         StatefulWidget::render(&list, area, buf, &mut self.worktree_list_state);
     }
 }
-
 fn center_rect(area: Rect, percent_x: u16, percent_y: u16) -> Rect {
     let pop_w = area.width.saturating_mul(percent_x) / 100;
     let pop_h = area.height.saturating_mul(percent_y) / 100;
     let x = area.x + (area.width.saturating_sub(pop_w)) / 2;
     let y = area.y + (area.height.saturating_sub(pop_h)) / 2;
     Rect::new(x, y, pop_w, pop_h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncate_to_width_respects_unicode_display_cells() {
+        for (text, width) in [
+            ("ascii label", 5),
+            ("日本語", 4),
+            ("e\u{301}clair", 3),
+            ("👩‍💻 developer", 4),
+        ] {
+            let truncated = truncate_to_width(text, width);
+            assert!(UnicodeWidthStr::width(truncated.as_str()) <= width);
+            assert!(!truncated.contains('\u{fffd}'));
+        }
+        assert_eq!(truncate_to_width("日本語", 0), "");
+        assert_eq!(truncate_to_width("日本語", 1), "…");
+        assert_eq!(truncate_to_width("ascii", 4), "asc…");
+        assert_eq!(truncate_to_width("e\u{301}clair", 3), "e\u{301}c…");
+        assert_eq!(truncate_to_width("👩‍💻 developer", 3), "👩‍💻…");
+    }
 }

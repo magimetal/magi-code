@@ -108,7 +108,7 @@ pub struct CliArgs {
 
     #[arg(
         long = "tui-experimental",
-        help = "Launch experimental Mission Control TUI (redesign in progress)"
+        help = "Launch experimental workspace-only TUI (provider/session execution unavailable)"
     )]
     pub tui_experimental: bool,
 
@@ -211,6 +211,9 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     let paths = runtime(McPaths::resolve())?;
     runtime(paths.ensure_runtime_dirs())?;
     runtime(crate::config::ensure_settings_schema_files(&paths))?;
+    if args.tui_experimental {
+        return runtime(crate::tui2::run_tui(paths));
+    }
     let (config, settings) = runtime(crate::config::load_config_with_settings(
         paths.clone(),
         CliConfigOverrides {
@@ -266,7 +269,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         return Ok(());
     }
 
-    if args.tui || args.tui_experimental {
+    if args.tui {
         let discovered_skills_for_tui = discovered_skills.metadata_only();
         let tui_config = TuiSessionConfig {
             config,
@@ -279,11 +282,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             cwd,
         };
         crate::rendering::highlight::prewarm();
-        return if args.tui_experimental {
-            runtime(crate::tui2::run_tui(tui_config))
-        } else {
-            runtime(crate::tui::run_tui(tui_config))
-        };
+        return runtime(crate::tui::run_tui(tui_config));
     }
 
     print_summary(
@@ -518,6 +517,28 @@ mod tests {
         let args = CliArgs::parse_from(["magi-code", "--tui-experimental", "--update"]);
         let err = validate_tui_launch(&args).unwrap_err().to_string();
         assert!(err.contains("--tui-experimental cannot be combined with --update"));
+    }
+
+    #[test]
+    fn tui_experimental_launch_rejects_runtime_configuration_flags() {
+        let cases = [
+            (vec!["--provider", "local"], "--provider"),
+            (vec!["--model", "model"], "--model"),
+            (vec!["--api-key", "secret-value"], "--api-key"),
+            (vec!["--continue"], "--continue"),
+            (vec!["--resume", "session-id"], "--resume"),
+            (vec!["--no-session"], "--no-session"),
+        ];
+
+        for (flags, expected_flag) in cases {
+            let mut argv = vec!["magi-code", "--tui-experimental"];
+            argv.extend(flags);
+            let args = CliArgs::parse_from(argv);
+            let error = validate_tui_launch(&args).unwrap_err().to_string();
+            assert!(error.contains("--tui-experimental"), "{error}");
+            assert!(error.contains(expected_flag), "{error}");
+            assert!(error.contains("--tui"), "{error}");
+        }
     }
 
     #[test]

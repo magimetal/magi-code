@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed issue #293 lifecycle durability: subagent scheduler joins all workers before terminal return, cancellation reaches file mutations, child session metadata survives backpressure, and completed tool results persist before output delivery.
 - Fixed provider stream cleanup and timeout enforcement: callback failures now retain bounded reader-worker ownership, and silent or keepalive-only streams observe semantic-progress deadlines while semantic events reset them. Closes #294.
 
+- Fixed issue #297: compaction terminal activity now survives TUI backpressure, plain output reconciles divergent authoritative thinking summaries, experimental TUI rejects execution flags, and workspace labels respect Unicode display width.
 ## [0.56.2] - 2026-07-10
 
 ### Changed
