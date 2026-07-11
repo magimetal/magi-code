@@ -233,20 +233,14 @@ mod tests {
     }
 
     struct CurrentDirSnapshot {
-        original: PathBuf,
+        _guard: crate::test_support::env::CurrentDirGuard,
     }
 
     impl CurrentDirSnapshot {
         fn capture() -> Self {
             Self {
-                original: env::current_dir().unwrap(),
+                _guard: crate::test_support::env::CurrentDirGuard::capture(),
             }
-        }
-    }
-
-    impl Drop for CurrentDirSnapshot {
-        fn drop(&mut self) {
-            env::set_current_dir(&self.original).unwrap();
         }
     }
 

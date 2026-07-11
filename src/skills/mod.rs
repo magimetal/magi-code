@@ -1,7 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
-    io::Read,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -247,21 +246,18 @@ pub fn filter_enabled_skills(
 }
 
 pub fn load_skill(path: &Path) -> anyhow::Result<Skill> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.file_type().is_file() {
-        anyhow::bail!("skill discovery requires regular file: {}", path.display());
-    }
-    let mut file = File::open(path)?;
-    let metadata = file.metadata()?;
-    if metadata.len() > DISCOVERY_SKILL_MAX_BYTES {
-        anyhow::bail!(
-            "skill discovery read limit exceeded: {} bytes > {} bytes",
-            metadata.len(),
-            DISCOVERY_SKILL_MAX_BYTES
-        );
-    }
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
+    let file = crate::prompt_file::read_prompt_file(path, DISCOVERY_SKILL_MAX_BYTES, true)
+        .map_err(|error| {
+            let message = error.to_string();
+            if message.contains("symlink") {
+                anyhow::anyhow!("skill discovery requires regular file: {}", path.display())
+            } else if message.contains("exceeds") {
+                anyhow::anyhow!("skill discovery read limit exceeded: {message}")
+            } else {
+                error
+            }
+        })?;
+    let text = file.text;
     let (frontmatter, body) = parse_skill_markdown(&text)?;
     let name = path
         .parent()

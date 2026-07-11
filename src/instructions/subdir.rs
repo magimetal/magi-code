@@ -1,9 +1,7 @@
 use std::{
     collections::HashSet,
-    fs,
     path::{Path, PathBuf},
 };
-
 const AGENTS_FILE_NAME: &str = "AGENTS.md";
 const MAX_SUBDIR_AGENTS_BYTES: u64 = 256 * 1024;
 
@@ -89,38 +87,19 @@ fn discover_subdir_instructions_with_diagnostics(
 }
 
 fn load_candidate(path: &Path) -> Result<DiscoveredInstruction, String> {
-    let metadata =
-        fs::metadata(path).map_err(|error| format!("failed to read metadata: {error}"))?;
-    if !metadata.is_file() {
-        return Err("not a regular file".to_string());
-    }
-    if metadata.len() > MAX_SUBDIR_AGENTS_BYTES {
-        return Err(format!(
-            "file is {} bytes; limit is {MAX_SUBDIR_AGENTS_BYTES} bytes",
-            metadata.len()
-        ));
-    }
-
-    let bytes = fs::read(path).map_err(|error| format!("failed to read file: {error}"))?;
-    if bytes.len() > MAX_SUBDIR_AGENTS_BYTES as usize {
-        return Err(format!(
-            "file is {} bytes; limit is {MAX_SUBDIR_AGENTS_BYTES} bytes",
-            bytes.len()
-        ));
-    }
-    let bytes_len = bytes.len();
-    let content = String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8".to_string())?;
-
+    let file = crate::prompt_file::read_prompt_file(path, MAX_SUBDIR_AGENTS_BYTES, false)
+        .map_err(|error| error.to_string())?;
     Ok(DiscoveredInstruction {
         path: path.to_path_buf(),
-        content,
-        bytes: bytes_len,
+        content: file.text,
+        bytes: file.bytes,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use tempfile::TempDir;
 
     fn touch_file(path: &Path) {

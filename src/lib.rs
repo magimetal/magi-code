@@ -19,6 +19,7 @@ mod model_catalog;
 mod output;
 mod persistence;
 mod primary_agents;
+mod prompt_file;
 mod providers;
 mod rendering;
 mod self_update;
