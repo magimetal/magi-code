@@ -1401,7 +1401,7 @@ fn sink_error_during_tool_result_stops_without_continuation() {
         .into_iter()
         .map(|event| event.event_type)
         .collect::<Vec<_>>();
-    assert_eq!(event_types, vec!["user_input", "tool_call"]);
+    assert_eq!(event_types, vec!["user_input", "tool_call", "tool_result"]);
 }
 
 #[test]
