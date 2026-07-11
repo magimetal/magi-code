@@ -151,7 +151,7 @@ impl ToolRuntime {
             let browser_lock = self
                 .browser_state
                 .lock()
-                .expect("browser state mutex poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             browser_lock.name.clone()
         };
         let built = build_command(&parsed, &browser_name)?;
@@ -160,7 +160,7 @@ impl ToolRuntime {
         let _operation_lock = self
             .browser_operation_lock
             .lock()
-            .expect("browser operation mutex poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut result = self.run_dev_browser(
             dev_browser_bin,
             &browser_name,
@@ -176,7 +176,7 @@ impl ToolRuntime {
                 let mut state = self
                     .browser_state
                     .lock()
-                    .expect("browser state mutex poisoned");
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.used_browser = true;
                 state.page_open = built.action != "close";
             }
@@ -1149,6 +1149,76 @@ mod tests {
         let state = runtime.browser_state.lock().unwrap();
         assert!(state.used_browser);
         assert!(!state.page_open);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_recovers_from_poisoned_browser_state_mutex() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let fake = temp.path().join("dev-browser");
+        fs::write(&fake, "#!/bin/sh\necho ok\n").unwrap();
+        make_executable(&fake);
+        let runtime = Arc::new(ToolRuntime::new(temp.path()).unwrap());
+        let state = Arc::clone(&runtime.browser_state);
+        thread::spawn(move || {
+            let _guard = state.lock().unwrap();
+            panic!("poison browser state mutex");
+        })
+        .join()
+        .unwrap_err();
+
+        let result = runtime
+            .browser_with_bin(
+                BrowserArgs {
+                    command: "open https://example.com".to_string(),
+                    mode: None,
+                    connect_url: None,
+                    ignore_https_errors: None,
+                },
+                &fake,
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+
+        assert!(result.success, "{}", result.content);
+        let state = runtime
+            .browser_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(state.used_browser);
+        assert!(state.page_open);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_recovers_from_poisoned_browser_operation_mutex() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let fake = temp.path().join("dev-browser");
+        fs::write(&fake, "#!/bin/sh\necho ok\n").unwrap();
+        make_executable(&fake);
+        let runtime = Arc::new(ToolRuntime::new(temp.path()).unwrap());
+        let operation_lock = Arc::clone(&runtime.browser_operation_lock);
+        thread::spawn(move || {
+            let _guard = operation_lock.lock().unwrap();
+            panic!("poison browser operation mutex");
+        })
+        .join()
+        .unwrap_err();
+
+        let result = runtime
+            .browser_with_bin(
+                BrowserArgs {
+                    command: "snapshot".to_string(),
+                    mode: None,
+                    connect_url: None,
+                    ignore_https_errors: None,
+                },
+                &fake,
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+
+        assert!(result.success, "{}", result.content);
     }
 
     #[cfg(unix)]

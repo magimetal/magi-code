@@ -278,7 +278,7 @@ mod tests {
         io::{Read, Write},
         net::{TcpListener, TcpStream},
         sync::{Arc, Mutex, atomic::AtomicBool},
-        time::{Duration, Instant},
+        time::Duration,
     };
     use tempfile::TempDir;
 
@@ -342,72 +342,221 @@ mod tests {
             .unwrap();
     }
 
-    fn read_http_request(stream: &mut TcpStream) {
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    fn read_http_request(stream: &mut TcpStream) -> anyhow::Result<()> {
+        const MAX_REQUEST_BYTES: usize = 1_048_576;
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         let mut buffer = Vec::new();
-        let mut chunk = [0_u8; 8192];
-        let mut header_body_start = None;
-        let mut content_length = 0;
-        loop {
-            match stream.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(read) => buffer.extend_from_slice(&chunk[..read]),
-                Err(_) => break,
+
+        let header_end = read_until(&mut buffer, stream, b"\r\n\r\n", MAX_REQUEST_BYTES)?;
+        let headers = std::str::from_utf8(&buffer[..header_end])?;
+        let mut content_length = None;
+        let mut chunked = false;
+        for line in headers.split("\r\n").skip(1) {
+            let (name, value) = line
+                .split_once(':')
+                .ok_or_else(|| anyhow::anyhow!("malformed HTTP header"))?;
+            if name.eq_ignore_ascii_case("content-length") {
+                if content_length.is_some() {
+                    anyhow::bail!("duplicate Content-Length header");
+                }
+                content_length = Some(
+                    value
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| anyhow::anyhow!("malformed Content-Length header"))?,
+                );
+            } else if name.eq_ignore_ascii_case("transfer-encoding") {
+                chunked = value
+                    .split(',')
+                    .any(|encoding| encoding.trim().eq_ignore_ascii_case("chunked"));
             }
-            if header_body_start.is_none()
-                && let Some(header_end) = buffer.windows(4).position(|window| window == b"\r\n\r\n")
-            {
-                header_body_start = Some(header_end + 4);
-                if let Ok(headers) = std::str::from_utf8(&buffer[..header_end]) {
-                    content_length = headers
-                        .lines()
-                        .find_map(|line| {
-                            let (name, value) = line.split_once(':')?;
-                            name.eq_ignore_ascii_case("content-length")
-                                .then(|| value.trim().parse().ok())?
-                        })
-                        .unwrap_or(0);
+        }
+
+        if !chunked && content_length.is_none() {
+            anyhow::bail!("missing HTTP request body framing");
+        }
+        if chunked {
+            let mut position = header_end + 4;
+            loop {
+                let line_end = read_line_at(&mut buffer, stream, &mut position, MAX_REQUEST_BYTES)?;
+                let line = std::str::from_utf8(&buffer[position..line_end])?;
+                let size_text = line.split(';').next().unwrap_or("").trim();
+                let size = usize::from_str_radix(size_text, 16)
+                    .map_err(|_| anyhow::anyhow!("malformed chunk size"))?;
+                position = line_end + 2;
+                if size == 0 {
+                    loop {
+                        let trailer_end =
+                            read_line_at(&mut buffer, stream, &mut position, MAX_REQUEST_BYTES)?;
+                        if trailer_end == position {
+                            return Ok(());
+                        }
+                        let trailer = std::str::from_utf8(&buffer[position..trailer_end])?;
+                        if !trailer.contains(':') {
+                            anyhow::bail!("malformed chunk trailer");
+                        }
+                        position = trailer_end + 2;
+                    }
+                }
+                read_range(&mut buffer, stream, &mut position, size, MAX_REQUEST_BYTES)?;
+                read_range(&mut buffer, stream, &mut position, 2, MAX_REQUEST_BYTES)?;
+                if &buffer[position - 2..position] != b"\r\n" {
+                    anyhow::bail!("chunk data missing CRLF");
                 }
             }
-            if let Some(start) = header_body_start
-                && buffer.len() >= start + content_length
+        }
+
+        let Some(content_length) = content_length else {
+            return Ok(());
+        };
+        let body_start = header_end + 4;
+        if buffer.len() < body_start {
+            anyhow::bail!("HTTP request body starts beyond buffered data");
+        }
+        let already_read = buffer.len() - body_start;
+        if already_read > content_length {
+            anyhow::bail!("HTTP request contains bytes beyond Content-Length");
+        }
+        let mut position = buffer.len();
+        read_range(
+            &mut buffer,
+            stream,
+            &mut position,
+            content_length - already_read,
+            MAX_REQUEST_BYTES,
+        )?;
+        Ok(())
+    }
+
+    fn read_until(
+        buffer: &mut Vec<u8>,
+        stream: &mut TcpStream,
+        delimiter: &[u8],
+        max_bytes: usize,
+    ) -> anyhow::Result<usize> {
+        loop {
+            if let Some(position) = buffer
+                .windows(delimiter.len())
+                .position(|window| window == delimiter)
             {
-                break;
+                return Ok(position);
             }
+            read_more(buffer, stream, max_bytes)?;
         }
     }
 
-    fn start_sse_server(summary: &'static str) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(2);
-            loop {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        read_http_request(&mut stream);
-                        let payload =
-                            format!("data: {{\"delta\":\"{summary}\"}}\n\ndata: [DONE]\n\n");
-                        let response = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                            payload.len(),
-                            payload
-                        );
-                        let _ = stream.write_all(response.as_bytes());
-                        break;
-                    }
-                    Err(error)
-                        if error.kind() == std::io::ErrorKind::WouldBlock
-                            && Instant::now() < deadline =>
-                    {
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    _ => break,
-                }
+    fn read_line_at(
+        buffer: &mut Vec<u8>,
+        stream: &mut TcpStream,
+        position: &mut usize,
+        max_bytes: usize,
+    ) -> anyhow::Result<usize> {
+        loop {
+            if let Some(offset) = buffer[*position..]
+                .windows(2)
+                .position(|window| window == b"\r\n")
+            {
+                return Ok(*position + offset);
             }
+            read_more(buffer, stream, max_bytes)?;
+        }
+    }
+
+    fn read_range(
+        buffer: &mut Vec<u8>,
+        stream: &mut TcpStream,
+        position: &mut usize,
+        length: usize,
+        max_bytes: usize,
+    ) -> anyhow::Result<()> {
+        let end = position
+            .checked_add(length)
+            .ok_or_else(|| anyhow::anyhow!("HTTP request length overflow"))?;
+        while buffer.len() < end {
+            read_more(buffer, stream, max_bytes)?;
+        }
+        *position = end;
+        Ok(())
+    }
+
+    fn read_more(
+        buffer: &mut Vec<u8>,
+        stream: &mut TcpStream,
+        max_bytes: usize,
+    ) -> anyhow::Result<()> {
+        if buffer.len() >= max_bytes {
+            anyhow::bail!("HTTP request exceeds test helper limit");
+        }
+        let mut chunk = [0_u8; 8_192];
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            anyhow::bail!("premature EOF while reading HTTP request");
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if buffer.len() > max_bytes {
+            anyhow::bail!("HTTP request exceeds test helper limit");
+        }
+        Ok(())
+    }
+
+    fn start_sse_server(
+        summary: &'static str,
+    ) -> (String, std::thread::JoinHandle<anyhow::Result<()>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept()?;
+            read_http_request(&mut stream)?;
+            let payload = format!("data: {{\"delta\":\"{summary}\"}}\n\ndata: [DONE]\n\n");
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            stream.write_all(response.as_bytes())?;
+            Ok(())
         });
-        format!("http://{addr}/v1")
+        (format!("http://{addr}/v1"), handle)
+    }
+
+    #[test]
+    fn read_http_request_accepts_fragmented_content_length() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_http_request(&mut stream)
+        });
+        let mut client = TcpStream::connect(address).unwrap();
+        for part in [
+            b"POST / HTTP/1.1\r\nContent-Length: 6\r\n\r\n".as_slice(),
+            b"ab".as_slice(),
+            b"cdef".as_slice(),
+        ] {
+            client.write_all(part).unwrap();
+        }
+        drop(client);
+        server.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn read_http_request_accepts_chunk_extensions_trailers_and_terminator_bytes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_http_request(&mut stream)
+        });
+        let mut client = TcpStream::connect(address).unwrap();
+        for part in [
+            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n8;ext=yes\r\n".as_slice(),
+            b"abc0\r\n\r\n\r\n3\r\n".as_slice(),
+            b"xyz\r\n0\r\nX-Test: yes\r\n\r\n".as_slice(),
+        ] {
+            client.write_all(part).unwrap();
+        }
+        drop(client);
+        server.join().unwrap().unwrap();
     }
 
     #[test]
@@ -494,7 +643,7 @@ mod tests {
     fn compact_session_uses_cached_compaction_model_window_end_to_end() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let base_url = start_sse_server("cached summary");
+        let (base_url, server) = start_sse_server("cached summary");
         let settings = Settings {
             compaction: crate::config::CompactionSettings {
                 provider: Some("local-provider".to_string()),
@@ -518,12 +667,8 @@ mod tests {
         .unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
-        append_event(
-            &session,
-            temp.path(),
-            "user_input",
-            json!({"text":"x".repeat(520_000)}),
-        );
+        let text = "x".repeat(10_000);
+        append_event(&session, temp.path(), "user_input", json!({"text": text}));
         append_event(
             &session,
             temp.path(),
@@ -531,10 +676,17 @@ mod tests {
             json!({"text":"ack"}),
         );
         let request = build_compaction_request(&paths, &session, "summary-model", None).unwrap();
-        let default_error =
-            ensure_compaction_request_fits(&request, "local-provider", &ContextBudget::default())
-                .unwrap_err()
-                .to_string();
+        let default_error = ensure_compaction_request_fits(
+            &request,
+            "local-provider",
+            &ContextBudget {
+                max_tokens: 1,
+                reserve_tokens: 0,
+                ..ContextBudget::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             default_error.contains("compaction request is estimated"),
             "{default_error}"
@@ -564,6 +716,7 @@ mod tests {
         })
         .unwrap()
         .unwrap();
+        server.join().unwrap().unwrap();
 
         assert_eq!(result.summary, "cached summary");
         assert_eq!(result.provider, "local-provider");
@@ -952,7 +1105,7 @@ mod tests {
     fn compact_session_uses_compaction_override_without_active_auth() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let base_url = start_sse_server("override summary");
+        let (base_url, server) = start_sse_server("override summary");
         let settings = Settings {
             compaction: crate::config::CompactionSettings {
                 provider: Some("local-provider".to_string()),
@@ -990,6 +1143,7 @@ mod tests {
         })
         .unwrap()
         .unwrap();
+        server.join().unwrap().unwrap();
 
         assert_eq!(result.summary, "override summary");
         assert_eq!(result.provider, "local-provider");
