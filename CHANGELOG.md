@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Fixed
+
+- Fixed MCP HTTP GET-SSE shutdown leaving idle reader threads and sockets detached. GET-SSE now uses isolated cancellation-capable transport and joins reader ownership before session teardown (ADR-0050, issue #296).
 
 ## [0.56.2] - 2026-07-10
 

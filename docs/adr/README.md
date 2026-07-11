@@ -116,3 +116,4 @@ Maintain in `docs/adr/README.md`:
 | 0047 | Embedded Blocking LSP Client Runtime | Accepted | 2026-07-08 |
 | 0048 | Custom Provider Reasoning Protocol | Superseded by ADR-0049 | 2026-07-08 |
 | 0049 | Provider-Wide GPT-Like Reasoning Capability | Accepted | 2026-07-11 |
+| 0050 | Isolate Async Runtime for MCP HTTP GET-SSE Cancellation | Accepted | 2026-07-10 |

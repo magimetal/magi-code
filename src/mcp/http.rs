@@ -6,9 +6,10 @@ use crate::{
         jsonrpc::{JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
         oauth::{TokenProvider, parse_www_authenticate_resource_metadata},
         protocol::{METHOD_INITIALIZE, METHOD_INITIALIZED, PROTOCOL_VERSION},
-        sse::{DEFAULT_MAX_SSE_EVENT_BYTES, jsonrpc_message_from_event, read_sse_event},
+        sse::{
+            DEFAULT_MAX_SSE_EVENT_BYTES, SseDecoder, jsonrpc_message_from_event, read_sse_event,
+        },
     },
-    tools::process::recv_thread_completion_with_timeout,
 };
 use reqwest::{
     StatusCode,
@@ -27,6 +28,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use tokio::sync::watch;
 
 pub(crate) const MAX_MCP_HTTP_ERROR_BODY_BYTES: usize = 1024;
 #[cfg(not(test))]
@@ -37,14 +39,12 @@ const HEADER_MCP_SESSION_ID: &str = "Mcp-Session-Id";
 const HEADER_MCP_PROTOCOL_VERSION: &str = "MCP-Protocol-Version";
 const ACCEPT_POST: &str = "application/json, text/event-stream";
 const ACCEPT_GET: &str = "text/event-stream, application/json";
-const HTTP_SSE_READER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 const HTTP_SHUTDOWN_REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
 
 type PendingMap = Arc<Mutex<HashMap<RequestId, SyncSender<McpResult<Value>>>>>;
 
 pub(crate) struct HttpConnection {
     client: Client,
-    sse_client: Client,
     url: String,
     display_url: String,
     server_name: Option<String>,
@@ -57,8 +57,8 @@ pub(crate) struct HttpConnection {
     closed: Arc<AtomicBool>,
     notification_stream_unavailable: Arc<Mutex<Option<String>>>,
     last_event_id: Arc<Mutex<Option<String>>>,
+    shutdown_sender: watch::Sender<bool>,
     get_thread: Mutex<Option<JoinHandle<()>>>,
-    get_thread_done: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
 impl std::fmt::Debug for HttpConnection {
@@ -116,15 +116,9 @@ impl HttpConnection {
             }
             None => None,
         };
+        let (shutdown_sender, _) = watch::channel(false);
         Ok(Self {
             client,
-            // SSE is long-lived: use connect timeout only, not overall body timeout.
-            // reqwest blocking currently exposes no per-read timeout on ClientBuilder;
-            // request waiters remain bounded by `self.timeout`, and SSE event bytes are capped.
-            sse_client: Client::builder()
-                .connect_timeout(timeout)
-                .build()
-                .map_err(sanitize_reqwest_error)?,
             url: config.url.clone(),
             display_url: sanitize_url(&config.url),
             server_name: server_name.map(ToString::to_string),
@@ -137,8 +131,8 @@ impl HttpConnection {
             closed: Arc::new(AtomicBool::new(false)),
             notification_stream_unavailable: Arc::new(Mutex::new(None)),
             last_event_id: Arc::new(Mutex::new(None)),
+            shutdown_sender,
             get_thread: Mutex::new(None),
-            get_thread_done: Mutex::new(None),
         })
     }
 
@@ -212,6 +206,7 @@ impl HttpConnection {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }
+        let _ = self.shutdown_sender.send(true);
         fail_pending(
             &self.pending,
             McpError::Transport("MCP HTTP server closed".to_string()),
@@ -219,18 +214,7 @@ impl HttpConnection {
         if let Ok(mut handle) = self.get_thread.lock()
             && let Some(handle) = handle.take()
         {
-            let completed = self
-                .get_thread_done
-                .lock()
-                .ok()
-                .and_then(|mut done| done.take())
-                .and_then(|receiver| {
-                    recv_thread_completion_with_timeout(&receiver, HTTP_SSE_READER_JOIN_TIMEOUT)
-                })
-                .is_some();
-            if completed {
-                let _ = handle.join();
-            }
+            let _ = handle.join();
         }
         self.delete_session_best_effort();
     }
@@ -494,7 +478,6 @@ impl HttpConnection {
         {
             return;
         }
-        let client = self.sse_client.clone();
         let url = self.url.clone();
         let display_url = self.display_url.clone();
         let headers = self.headers.clone();
@@ -502,132 +485,45 @@ impl HttpConnection {
         let session_id = Arc::clone(&self.session_id);
         let protocol_version = Arc::clone(&self.protocol_version);
         let pending = Arc::clone(&self.pending);
-        let closed = Arc::clone(&self.closed);
         let unavailable = Arc::clone(&self.notification_stream_unavailable);
+        let timeout = self.timeout;
         let last_event_id = Arc::clone(&self.last_event_id);
-        let (done_sender, done_receiver) = mpsc::sync_channel(1);
+        let shutdown = self.shutdown_sender.subscribe();
         let handle = thread::spawn(move || {
-            let _completion = ThreadCompletion(done_sender);
-            let mut builder = client
-                .get(&url)
-                .headers(headers.clone())
-                .header(ACCEPT, ACCEPT_GET);
-            if let Some(provider) = &token_provider {
-                match provider.access_token() {
-                    Ok(token) => builder = builder.header(AUTHORIZATION, format!("Bearer {token}")),
-                    Err(error) => {
-                        record_unavailable(&unavailable, error.to_string());
-                        return;
-                    }
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    record_unavailable(
+                        &unavailable,
+                        format!("MCP HTTP GET SSE runtime failed: {error}"),
+                    );
+                    return;
                 }
-            }
-            if let Some(id) = session_id.lock().ok().and_then(|id| id.clone()) {
-                builder = builder.header(HEADER_MCP_SESSION_ID, id);
-            }
-            if let Some(version) = protocol_version.lock().ok().and_then(|v| v.clone()) {
-                builder = builder.header(HEADER_MCP_PROTOCOL_VERSION, version);
-            }
-            let response = match builder.send() {
-                Ok(response) => response,
+            };
+            let client = match reqwest::Client::builder().connect_timeout(timeout).build() {
+                Ok(client) => client,
                 Err(error) => {
                     record_unavailable(&unavailable, sanitize_reqwest_error(error).to_string());
                     return;
                 }
             };
-            if matches!(
-                response.status(),
-                StatusCode::NOT_FOUND
-                    | StatusCode::METHOD_NOT_ALLOWED
-                    | StatusCode::NOT_IMPLEMENTED
-            ) {
-                record_unavailable(
-                    &unavailable,
-                    format!(
-                        "MCP HTTP GET SSE unavailable: status {} from {display_url}",
-                        response.status()
-                    ),
-                );
-                return;
-            }
-            if !response.status().is_success() {
-                let status = response.status();
-                record_unavailable(
-                    &unavailable,
-                    http_status_error(status, response, &display_url, &headers, None).to_string(),
-                );
-                return;
-            }
-            let content_type = response
-                .headers()
-                .get(CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if !content_type.contains("text/event-stream") {
-                record_unavailable(
-                    &unavailable,
-                    format!(
-                        "MCP HTTP GET SSE unsupported content type '{content_type}' from {display_url}"
-                    ),
-                );
-                return;
-            }
-            let mut reader = BufReader::new(response);
-            while !closed.load(Ordering::SeqCst) {
-                match read_sse_event(&mut reader, DEFAULT_MAX_SSE_EVENT_BYTES) {
-                    Ok(Some(event)) => {
-                        if let Some(id) = &event.id {
-                            let _ = last_event_id
-                                .lock()
-                                .map(|mut last| *last = Some(id.clone()));
-                        }
-                        match jsonrpc_message_from_event(&event) {
-                            Ok(Some(JsonRpcMessage::Response(response))) => {
-                                dispatch_pending(&pending, response.id, Ok(response.result));
-                            }
-                            Ok(Some(JsonRpcMessage::Error(error))) => {
-                                if let Some(id) = error.id {
-                                    let data = error.error;
-                                    dispatch_pending(
-                                        &pending,
-                                        id,
-                                        Err(McpError::Protocol {
-                                            code: data.code,
-                                            message: data.message,
-                                        }),
-                                    );
-                                }
-                            }
-                            Ok(
-                                Some(JsonRpcMessage::Notification(_))
-                                | Some(JsonRpcMessage::Request(_))
-                                | None,
-                            ) => {}
-                            Err(error) => {
-                                record_unavailable(&unavailable, error.to_string());
-                                return;
-                            }
-                        }
-                    }
-                    Ok(None) => {
-                        record_unavailable(
-                            &unavailable,
-                            "MCP HTTP GET SSE stream closed".to_string(),
-                        );
-                        return;
-                    }
-                    Err(error) => {
-                        if !closed.load(Ordering::SeqCst) {
-                            record_unavailable(&unavailable, error.to_string());
-                        }
-                        return;
-                    }
-                }
-            }
+            runtime.block_on(run_get_stream(GetStreamContext {
+                client,
+                url,
+                display_url,
+                headers,
+                token_provider,
+                session_id,
+                protocol_version,
+                pending,
+                unavailable,
+                last_event_id,
+                shutdown,
+            }));
         });
-        if let Ok(mut slot) = self.get_thread_done.lock() {
-            *slot = Some(done_receiver);
-        }
         if let Ok(mut slot) = self.get_thread.lock() {
             *slot = Some(handle);
         }
@@ -660,15 +556,6 @@ impl Drop for HttpConnection {
         self.shutdown();
     }
 }
-
-struct ThreadCompletion(mpsc::SyncSender<()>);
-
-impl Drop for ThreadCompletion {
-    fn drop(&mut self) {
-        let _ = self.0.send(());
-    }
-}
-
 fn has_auth_header(headers: &HeaderMap) -> bool {
     headers.keys().any(|name| {
         name.as_str().eq_ignore_ascii_case("authorization")
@@ -681,6 +568,169 @@ fn dispatch_pending(pending: &PendingMap, id: RequestId, result: McpResult<Value
         && let Some(sender) = pending.remove(&id)
     {
         let _ = sender.send(result);
+    }
+}
+struct GetStreamContext {
+    client: reqwest::Client,
+    url: String,
+    display_url: String,
+    headers: HeaderMap,
+    token_provider: Option<TokenProvider>,
+    session_id: Arc<Mutex<Option<String>>>,
+    protocol_version: Arc<Mutex<Option<String>>>,
+    pending: PendingMap,
+    unavailable: Arc<Mutex<Option<String>>>,
+    last_event_id: Arc<Mutex<Option<String>>>,
+    shutdown: watch::Receiver<bool>,
+}
+
+async fn run_get_stream(context: GetStreamContext) {
+    let GetStreamContext {
+        client,
+        url,
+        display_url,
+        headers,
+        token_provider,
+        session_id,
+        protocol_version,
+        pending,
+        unavailable,
+        last_event_id,
+        mut shutdown,
+    } = context;
+    let mut builder = client.get(url).headers(headers).header(ACCEPT, ACCEPT_GET);
+    if let Some(provider) = &token_provider {
+        match provider.access_token() {
+            Ok(token) => builder = builder.header(AUTHORIZATION, format!("Bearer {token}")),
+            Err(error) => {
+                record_unavailable(&unavailable, error.to_string());
+                return;
+            }
+        }
+    }
+    if let Some(id) = session_id.lock().ok().and_then(|id| id.clone()) {
+        builder = builder.header(HEADER_MCP_SESSION_ID, id);
+    }
+    if let Some(version) = protocol_version.lock().ok().and_then(|v| v.clone()) {
+        builder = builder.header(HEADER_MCP_PROTOCOL_VERSION, version);
+    }
+    let response = tokio::select! {
+        result = builder.send() => match result {
+            Ok(response) => response,
+            Err(error) => {
+                if !*shutdown.borrow() {
+                    record_unavailable(&unavailable, sanitize_reqwest_error(error).to_string());
+                }
+                return;
+            }
+        },
+        _ = shutdown.changed() => return,
+    };
+    if *shutdown.borrow() {
+        return;
+    }
+    if !response.status().is_success() {
+        record_unavailable(
+            &unavailable,
+            format!(
+                "MCP HTTP GET SSE unavailable: status {} from {display_url}",
+                response.status()
+            ),
+        );
+        return;
+    }
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !content_type.contains("text/event-stream") {
+        record_unavailable(
+            &unavailable,
+            format!(
+                "MCP HTTP GET SSE unsupported content type '{content_type}' from {display_url}"
+            ),
+        );
+        return;
+    }
+    let mut response = response;
+    let mut decoder = SseDecoder::default();
+    loop {
+        let chunk = tokio::select! {
+            result = response.chunk() => match result {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => {
+                    if let Some(event) = decoder.finish()
+                        && handle_get_event(event, &pending, &unavailable, &last_event_id)
+                    {
+                        return;
+                    }
+                    record_unavailable(&unavailable, "MCP HTTP GET SSE stream closed".to_string());
+                    return;
+                }
+                Err(error) => {
+                    if !*shutdown.borrow() {
+                        record_unavailable(&unavailable, sanitize_reqwest_error(error).to_string());
+                    }
+                    return;
+                }
+            },
+            _ = shutdown.changed() => return,
+        };
+        match decoder.push_chunk(&chunk, DEFAULT_MAX_SSE_EVENT_BYTES) {
+            Ok(events) => {
+                for event in events {
+                    if handle_get_event(event, &pending, &unavailable, &last_event_id) {
+                        return;
+                    }
+                }
+            }
+            Err(error) => {
+                record_unavailable(&unavailable, error.to_string());
+                return;
+            }
+        }
+    }
+}
+
+fn handle_get_event(
+    event: crate::mcp::sse::SseEvent,
+    pending: &PendingMap,
+    unavailable: &Arc<Mutex<Option<String>>>,
+    last_event_id: &Arc<Mutex<Option<String>>>,
+) -> bool {
+    if let Some(id) = &event.id {
+        let _ = last_event_id
+            .lock()
+            .map(|mut last| *last = Some(id.clone()));
+    }
+    match jsonrpc_message_from_event(&event) {
+        Ok(Some(JsonRpcMessage::Response(response))) => {
+            dispatch_pending(pending, response.id, Ok(response.result));
+            false
+        }
+        Ok(Some(JsonRpcMessage::Error(error))) => {
+            if let Some(id) = error.id {
+                let data = error.error;
+                dispatch_pending(
+                    pending,
+                    id,
+                    Err(McpError::Protocol {
+                        code: data.code,
+                        message: data.message,
+                    }),
+                );
+            }
+            false
+        }
+        Ok(Some(JsonRpcMessage::Notification(_)) | Some(JsonRpcMessage::Request(_)) | None) => {
+            false
+        }
+        Err(error) => {
+            record_unavailable(unavailable, error.to_string());
+            true
+        }
     }
 }
 
