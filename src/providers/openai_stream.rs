@@ -6,6 +6,7 @@ use crate::{
     providers::{
         HttpRequest, HttpTransport, ProviderEvent,
         error::{ProviderError, provider_stream_trace_from_error, retryable_provider_error},
+        transport::provider_stream_deadline_after,
     },
 };
 use std::{
@@ -214,14 +215,23 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     let mut made_semantic_progress = false;
     let mut unsafe_recovery_progress = false;
     let mut last_semantic_progress = Instant::now();
-    let stream_result =
-        transport.stream_json_cancellable(http_request, cancellation, &mut |chunk| {
+    let semantic_deadline =
+        AtomicU64::new(provider_stream_deadline_after(semantic_progress_timeout));
+    let stream_result = transport.stream_json_cancellable_with_semantic_deadline(
+        http_request,
+        cancellation,
+        &semantic_deadline,
+        &mut |chunk| {
             cancellation.check()?;
             let outcome = parser.push_chunk_outcome(chunk)?;
             unsafe_recovery_progress |= outcome.unsafe_recovery_progress;
             if outcome.semantic_progress {
                 made_semantic_progress = true;
                 last_semantic_progress = Instant::now();
+                semantic_deadline.store(
+                    provider_stream_deadline_after(semantic_progress_timeout),
+                    Ordering::SeqCst,
+                );
             } else if last_semantic_progress.elapsed() >= semantic_progress_timeout {
                 return Err(crate::providers::error::ProviderError::stream_terminal(
                     "provider stream no semantic progress before timeout",
@@ -235,7 +245,8 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
             }
             cancellation.check()?;
             Ok(())
-        });
+        },
+    );
     if let Err(error) = stream_result {
         return Err(StreamAttemptError {
             error: incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress),
@@ -378,7 +389,7 @@ mod tests {
         collections::{BTreeMap, VecDeque},
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicU64, Ordering},
         },
     };
 
@@ -585,6 +596,90 @@ mod tests {
         ) -> anyhow::Result<()> {
             cancellation.check()?;
             on_chunk("data")
+        }
+    }
+
+    struct SemanticProgressResetTransport;
+
+    impl HttpTransport for SemanticProgressResetTransport {
+        fn stream_json(
+            &self,
+            request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+        }
+
+        fn stream_json_cancellable(
+            &self,
+            request: HttpRequest,
+            cancellation: &AgentCancellation,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable_with_semantic_deadline(
+                request,
+                cancellation,
+                &AtomicU64::new(0),
+                on_chunk,
+            )
+        }
+
+        fn stream_json_cancellable_with_semantic_deadline(
+            &self,
+            _request: HttpRequest,
+            cancellation: &AgentCancellation,
+            semantic_deadline: &AtomicU64,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            cancellation.check()?;
+            let original_deadline = semantic_deadline.load(Ordering::SeqCst);
+            assert!(original_deadline > 0);
+            std::thread::sleep(Duration::from_millis(2));
+            on_chunk("first")?;
+            let refreshed_deadline = semantic_deadline.load(Ordering::SeqCst);
+            assert!(refreshed_deadline > original_deadline);
+            while super::super::transport::provider_stream_deadline_after(Duration::ZERO)
+                <= original_deadline
+            {
+                std::thread::yield_now();
+            }
+            assert!(
+                super::super::transport::provider_stream_deadline_after(Duration::ZERO)
+                    < refreshed_deadline,
+                "deadline reset did not allow progress after original deadline"
+            );
+            cancellation.check()?;
+            on_chunk("second")?;
+            let second_deadline = semantic_deadline.load(Ordering::SeqCst);
+            assert!(second_deadline > refreshed_deadline);
+            while super::super::transport::provider_stream_deadline_after(Duration::ZERO)
+                <= second_deadline
+            {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            cancellation.check()?;
+            on_chunk("third")
+        }
+    }
+
+    #[derive(Default)]
+    struct ExpiringProgressParser {
+        chunks: usize,
+    }
+
+    impl ProviderStreamParser for ExpiringProgressParser {
+        fn push_chunk_outcome(&mut self, _chunk: &str) -> anyhow::Result<StreamParseOutcome> {
+            self.chunks += 1;
+            Ok(StreamParseOutcome {
+                events: vec![ProviderEvent::TextDelta("partial".to_string())],
+                semantic_progress: self.chunks < 3,
+                unsafe_recovery_progress: false,
+            })
+        }
+
+        fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+            Ok(Vec::new())
         }
     }
 
@@ -845,6 +940,31 @@ mod tests {
 
         assert!(used.load(Ordering::SeqCst));
         assert_eq!(events, vec![ProviderEvent::Done]);
+    }
+
+    #[test]
+    fn semantic_progress_resets_deadline_after_byte_silence() {
+        let mut events = Vec::new();
+        let attempt_error = stream_with_transport_attempt_result_with_parser::<
+            SemanticProgressResetTransport,
+            ExpiringProgressParser,
+        >(
+            &SemanticProgressResetTransport,
+            request(),
+            &AgentCancellation::default(),
+            Duration::from_millis(30),
+            ExpiringProgressParser::default(),
+            &mut |event| {
+                events.push(event);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        let error = attempt_error.error.to_string();
+        assert!(attempt_error.made_semantic_progress);
+        assert_eq!(events.len(), 2);
+        assert!(error.contains("no semantic progress"), "{error}");
     }
 
     #[test]
