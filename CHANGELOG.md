@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed compaction end-to-end regression fixtures to consume complete local HTTP requests deterministically, and recovered browser operations after internal mutex poisoning instead of panicking.
+
 ## [0.56.3] - 2026-07-11
 
 ### Security
