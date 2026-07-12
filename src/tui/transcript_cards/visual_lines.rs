@@ -432,7 +432,7 @@ fn visual_rows_for_lines(lines: &[TranscriptVisualLine], width: u16) -> usize {
 }
 
 fn has_user_prompt_before(state: &MissionControlState, entry_index: usize) -> bool {
-    state.transcript[..entry_index].iter().any(|entry| {
+    state.transcript.iter().take(entry_index).any(|entry| {
         transcript::transcript_entry_parts(entry).is_some_and(|(_, kind, _)| kind == "you")
     })
 }

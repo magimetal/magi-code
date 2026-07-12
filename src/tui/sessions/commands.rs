@@ -277,7 +277,7 @@ pub(crate) const SESSION_SWITCH_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub(crate) struct SessionHydrationSnapshot {
-    pub(crate) transcript: Vec<String>,
+    pub(crate) transcript: std::collections::VecDeque<String>,
     pub(crate) transcript_activity_links:
         std::collections::HashMap<usize, crate::tui::transcript_cards::TranscriptActivityLink>,
     pub(crate) nodes:
@@ -1237,7 +1237,7 @@ mod tests {
             },
         );
         let mut ui_state = state::MissionControlState {
-            transcript: vec!["old".into()],
+            transcript: vec!["old".into()].into(),
             ..Default::default()
         };
         sender
@@ -1300,7 +1300,7 @@ mod tests {
             },
         );
         let mut ui_state = state::MissionControlState {
-            transcript: vec!["keep".into()],
+            transcript: vec!["keep".into()].into(),
             ..Default::default()
         };
         let error = execute_switch_session_command(
@@ -1335,7 +1335,7 @@ mod tests {
             },
         );
         let mut ui_state = state::MissionControlState {
-            transcript: vec!["keep transcript".into()],
+            transcript: vec!["keep transcript".into()].into(),
             help_scroll: 9,
             ..Default::default()
         };

@@ -524,7 +524,8 @@ impl MissionControlState {
             .iter()
             .filter_map(|(index, link)| {
                 self.activity_event_affects_transcript_link(id, &link.activity_id)
-                    .then_some(*index)
+                    .then(|| self.transcript_local_index(*index))
+                    .flatten()
             })
             .collect::<Vec<_>>();
         self.invalidate_transcript_entries_cache(affected_entries);
@@ -732,7 +733,8 @@ impl MissionControlState {
             Some((active.index, active.render_line()))
         });
 
-        if let Some((index, line)) = rendered
+        if let Some((absolute_index, line)) = rendered
+            && let Some(index) = self.transcript_local_index(absolute_index)
             && let Some(transcript_line) = self.transcript.get_mut(index)
         {
             *transcript_line = line;

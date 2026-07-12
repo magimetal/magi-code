@@ -644,35 +644,19 @@ mod tests {
 
     fn start_sse_server(summary: &'static str) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-            loop {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-                        let mut buffer = [0_u8; 4096];
-                        let _ = std::io::Read::read(&mut stream, &mut buffer);
-                        let payload =
-                            format!("data: {{\"delta\":\"{summary}\"}}\n\ndata: [DONE]\n\n");
-                        let response = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                            payload.len(),
-                            payload
-                        );
-                        let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
-                        break;
-                    }
-                    Err(error)
-                        if error.kind() == std::io::ErrorKind::WouldBlock
-                            && std::time::Instant::now() < deadline =>
-                    {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    _ => break,
-                }
-            }
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+            let mut buffer = [0_u8; 4096];
+            let _ = std::io::Read::read(&mut stream, &mut buffer);
+            let payload = format!("data: {{\"delta\":\"{summary}\"}}\n\ndata: [DONE]\n\n");
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
         });
         format!("http://{addr}/v1")
     }
@@ -1339,6 +1323,7 @@ mod tests {
 
     #[test]
     fn compact_builtin_uses_override_without_refreshing_missing_active_codex_auth() {
+        let _env = crate::test_support::env::env_lock();
         let temp = TempDir::new().unwrap();
         let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
         let base_url = start_sse_server("shell override summary");

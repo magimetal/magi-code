@@ -178,9 +178,9 @@ fn render_transcript_tails_single_long_wrapped_message() {
 fn render_transcript_tails_word_wrapped_overflow() {
     let state = MissionControlState {
         transcript: vec![
-            "assistant: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega SENTINEL"
-                .to_string(),
-        ],
+            "assistant: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega SENTINEL".to_string(),
+        ]
+        .into(),
         ..Default::default()
     };
 

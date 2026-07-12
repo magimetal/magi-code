@@ -241,7 +241,7 @@ fn render_pane_background_uses_base_across_inner_area() {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
-    state.transcript = vec!["padded transcript".to_string()];
+    state.transcript = vec!["padded transcript".to_string()].into();
 
     let backend = TestBackend::new(100, 30);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
@@ -283,7 +283,7 @@ fn render_pane_text_uses_horizontal_padding_and_border_only_vertical() {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
-    state.transcript = vec!["padded transcript".to_string()];
+    state.transcript = vec!["padded transcript".to_string()].into();
 
     let backend = TestBackend::new(100, 30);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();

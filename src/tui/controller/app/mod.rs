@@ -1261,7 +1261,7 @@ mod tests {
             .send(TuiEvent::RunFinished { final_event: None })
             .unwrap();
         let mut ui_state = state::MissionControlState {
-            transcript: vec!["old".to_string()],
+            transcript: vec!["old".to_string()].into(),
             ..Default::default()
         };
         let mut result = DrainResult::default();
@@ -1310,7 +1310,7 @@ mod tests {
         )
         .unwrap();
         let mut ui_state = state::MissionControlState {
-            transcript: vec!["keep".to_string()],
+            transcript: vec!["keep".to_string()].into(),
             ..Default::default()
         };
         let mut result = DrainResult::default();

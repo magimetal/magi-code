@@ -422,7 +422,9 @@ mod tests {
     fn draw_transcript_renders_tool_activity_button() {
         let mut state = MissionControlState::default();
         let id = crate::output::ActivityId::new("call_read");
-        state.transcript.push("tool: ✓ read • done".to_string());
+        state
+            .transcript
+            .push_back("tool: ✓ read • done".to_string());
         state.transcript_activity_links.insert(
             0,
             crate::tui::state::TranscriptActivityLink {
@@ -493,7 +495,9 @@ mod tests {
     fn draw_transcript_tail_window_does_not_project_all_entries() {
         let mut state = MissionControlState::default();
         for index in 0..500 {
-            state.transcript.push(format!("session: entry {index}"));
+            state
+                .transcript
+                .push_back(format!("session: entry {index}"));
         }
         let backend = TestBackend::new(80, 8);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
@@ -515,7 +519,9 @@ mod tests {
     fn draw_transcript_scrollback_window_does_not_project_all_entries() {
         let mut state = MissionControlState::default();
         for index in 0..500 {
-            state.transcript.push(format!("session: entry {index}"));
+            state
+                .transcript
+                .push_back(format!("session: entry {index}"));
         }
         state.transcript_scroll = 4;
         let backend = TestBackend::new(80, 8);
@@ -540,7 +546,9 @@ mod tests {
     fn first_transcript_scroll_up_does_not_project_full_scrollback() {
         let mut state = MissionControlState::default();
         for index in 0..500 {
-            state.transcript.push(format!("session: entry {index}"));
+            state
+                .transcript
+                .push_back(format!("session: entry {index}"));
         }
         crate::tui::transcript_cards::reset_project_entry_count_for_test();
 
@@ -566,7 +574,9 @@ mod tests {
     fn selection_overlay_keeps_transcript_projection_windowed() {
         let mut state = MissionControlState::default();
         for index in 0..500 {
-            state.transcript.push(format!("session: entry {index}"));
+            state
+                .transcript
+                .push_back(format!("session: entry {index}"));
         }
         state.start_selection(
             TuiPane::Transcript,
@@ -595,7 +605,9 @@ mod tests {
     fn cold_selection_overlay_for_visible_tail_row_stays_windowed() {
         let mut state = MissionControlState::default();
         for index in 0..500 {
-            state.transcript.push(format!("session: entry {index}"));
+            state
+                .transcript
+                .push_back(format!("session: entry {index}"));
         }
         let area = Rect::new(0, 0, 80, 6);
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
@@ -647,7 +659,9 @@ mod tests {
     fn selection_overlay_uses_global_copy_offsets_for_visible_tail_window() {
         let mut state = MissionControlState::default();
         for index in 0..500 {
-            state.transcript.push(format!("session: entry {index}"));
+            state
+                .transcript
+                .push_back(format!("session: entry {index}"));
         }
         let area = Rect::new(0, 0, 80, 8);
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
@@ -726,11 +740,11 @@ mod tests {
     #[test]
     fn selection_overlay_highlights_visible_row_when_global_range_fits_local_window_len() {
         let mut state = MissionControlState::default();
-        state.transcript.push("session: h".to_string());
+        state.transcript.push_back("session: h".to_string());
         for index in 0..2 {
             state
                 .transcript
-                .push(format!("session: visible-row-{index} {}", "x".repeat(500)));
+                .push_back(format!("session: visible-row-{index} {}", "x".repeat(500)));
         }
         let width = 80;
         let visible_rows = 18;
@@ -1226,7 +1240,7 @@ mod tests {
         state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
             text: "please inspect the transcript timeline with enough prompt words to wrap inside a decorated wide card".to_string(),
         });
-        state.transcript.push(
+        state.transcript.push_back(
             "tool: ⟳ bash • running with enough tool preview words to wrap inside the bordered card display"
                 .to_string(),
         );

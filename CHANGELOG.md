@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Reduced hot-path work by batching streamed session persistence, making transcript-cap eviction bookkeeping proportional to evicted entries, and maintaining hash-edit snapshot byte/LRU accounting incrementally.
+
 ### Fixed
 
 - Fixed compaction end-to-end regression fixtures to consume complete local HTTP requests deterministically, and recovered browser operations after internal mutex poisoning instead of panicking.

@@ -58,32 +58,35 @@ impl TranscriptRenderCache {
     pub(crate) fn evict_cards(&mut self, entry_indices: impl IntoIterator<Item = usize>) {
         let mut evicted = false;
         for entry_index in entry_indices {
-            self.cards.remove(&entry_index);
-            evicted = true;
+            evicted |= self.cards.remove(&entry_index).is_some();
         }
         if evicted {
             self.clear_visual_projection();
         }
     }
+
+    pub(crate) fn evict_front(&mut self, old_base: usize, drained: usize) {
+        self.evict_cards(old_base..old_base.saturating_add(drained));
+    }
 }
 
-pub(crate) fn push_transcript(transcript: &mut Vec<String>, line: String) -> usize {
-    transcript.push(sanitize_preview(&line));
+pub(crate) fn push_transcript(transcript: &mut VecDeque<String>, line: String) -> usize {
+    transcript.push_back(sanitize_preview(&line));
     truncate_transcript(transcript)
 }
 
-pub(crate) fn push_error_transcript(transcript: &mut Vec<String>, message: &str) -> usize {
+pub(crate) fn push_error_transcript(transcript: &mut VecDeque<String>, message: &str) -> usize {
     let message = compact_error_message(&sanitize_preview(message));
     if message.is_empty() {
         return 0;
     }
 
     let line = format!("error: {message}");
-    if transcript.last().is_some_and(|last| last == &line) {
+    if transcript.back().is_some_and(|last| last == &line) {
         return 0;
     }
 
-    transcript.push(line);
+    transcript.push_back(line);
     truncate_transcript(transcript)
 }
 
@@ -98,7 +101,7 @@ fn compact_error_message(message: &str) -> String {
 }
 
 pub(crate) fn reconcile_assistant_text(
-    transcript: &mut Vec<String>,
+    transcript: &mut VecDeque<String>,
     text: &str,
     active_index: Option<usize>,
 ) -> (usize, Option<usize>) {
@@ -122,7 +125,7 @@ pub(crate) fn reconcile_assistant_text(
         reconcile_prefixed_line(line, "assistant: ", &text, final_line);
         return (0, Some(index));
     }
-    transcript.push(final_line);
+    transcript.push_back(final_line);
     let original_index = transcript.len().saturating_sub(1);
     let drained = truncate_transcript(transcript);
     let index = original_index
@@ -144,7 +147,7 @@ fn reconcile_prefixed_line(line: &mut String, prefix: &str, text: &str, final_li
 }
 
 pub(crate) fn latest_current_segment_entry_for_prefix(
-    transcript: &[String],
+    transcript: &VecDeque<String>,
     prefix: &str,
 ) -> Option<usize> {
     for (index, entry) in transcript.iter().enumerate().rev() {
@@ -158,14 +161,12 @@ pub(crate) fn latest_current_segment_entry_for_prefix(
     None
 }
 
-fn truncate_transcript(transcript: &mut Vec<String>) -> usize {
-    if transcript.len() > MAX_TRANSCRIPT_LINES {
-        let drain = transcript.len() - MAX_TRANSCRIPT_LINES;
-        transcript.drain(0..drain);
-        drain
-    } else {
-        0
+fn truncate_transcript(transcript: &mut VecDeque<String>) -> usize {
+    let drain = transcript.len().saturating_sub(MAX_TRANSCRIPT_LINES);
+    for _ in 0..drain {
+        transcript.pop_front();
     }
+    drain
 }
 
 pub(crate) fn sanitize_preview(text: &str) -> String {

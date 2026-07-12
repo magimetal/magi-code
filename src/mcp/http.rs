@@ -1760,6 +1760,7 @@ mod tests {
 
     #[test]
     fn oauth_http_injects_authorization_header_on_delete() {
+        let _env = crate::test_support::env::env_lock();
         let temp = tempfile::TempDir::new().unwrap();
         let server = MockServer::start(Mode::OAuthRequireNewToken);
         write_oauth_token(

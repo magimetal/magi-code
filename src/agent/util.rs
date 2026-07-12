@@ -2,7 +2,7 @@
 use super::AgentOutputSink;
 #[cfg(test)]
 use super::AssistantTextSink;
-use crate::sessions::{Session, SessionEventKind, try_record_session_event};
+use crate::sessions::{Session, SessionEventKind, try_record_session_event_batch};
 use serde_json::json;
 use std::path::Path;
 
@@ -44,7 +44,8 @@ const ASSISTANT_CHUNK_BATCH_BYTES: usize = 4 * 1024;
 pub(super) struct AssistantChunkBatch<'a> {
     session: Option<&'a Session>,
     cwd: &'a Path,
-    text: String,
+    chunks: Vec<String>,
+    bytes: usize,
 }
 
 impl<'a> AssistantChunkBatch<'a> {
@@ -52,32 +53,37 @@ impl<'a> AssistantChunkBatch<'a> {
         Self {
             session,
             cwd,
-            text: String::new(),
+            chunks: Vec::new(),
+            bytes: 0,
         }
     }
 
     pub(super) fn push(&mut self, delta: &str) {
-        self.text.push_str(delta);
+        self.bytes = self.bytes.saturating_add(delta.len());
+        self.chunks.push(delta.to_string());
     }
 
     pub(super) fn flush_if_full(&mut self) -> anyhow::Result<()> {
-        if self.text.len() >= ASSISTANT_CHUNK_BATCH_BYTES {
+        if self.bytes >= ASSISTANT_CHUNK_BATCH_BYTES {
             self.flush()?;
         }
         Ok(())
     }
 
     pub(super) fn flush(&mut self) -> anyhow::Result<()> {
-        if self.text.trim().is_empty() {
-            self.text.clear();
+        if self.chunks.iter().all(|chunk| chunk.trim().is_empty()) {
+            self.chunks.clear();
+            self.bytes = 0;
             return Ok(());
         }
-        let text = std::mem::take(&mut self.text);
-        try_record_session_event(
+        let chunks = std::mem::take(&mut self.chunks);
+        self.bytes = 0;
+        let text = chunks.concat();
+        try_record_session_event_batch(
             self.session,
             self.cwd,
             SessionEventKind::AssistantChunk,
-            json!({"text": text}),
+            std::iter::once(json!({"text": text})),
         )
     }
 }

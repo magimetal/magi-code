@@ -1387,7 +1387,7 @@ fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
         focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
         input: "draft stays".to_string(),
         prompt_cursor: "draft stays".len(),
-        transcript: vec!["you: existing".to_string()],
+        transcript: vec!["you: existing".to_string()].into(),
         ..Default::default()
     };
     let parent = ActivityId::new("parent");
@@ -1770,7 +1770,9 @@ fn transcript_focus_plain_up_down_scrolls_transcript_only() {
     state.detail_scroll = 2;
     state.selected = 1;
     for line in 0..10 {
-        state.transcript.push(format!("assistant: line {line}"));
+        state
+            .transcript
+            .push_back(format!("assistant: line {line}"));
     }
     let viewports = KeyViewports {
         prompt: Some(PromptViewport {
@@ -1898,7 +1900,7 @@ fn prompt_alt_up_down_scroll_transcript_not_prompt_or_detail_when_prompt_focused
     state.input = "x".repeat(30);
     state.prompt_cursor = 0;
     for line in 0..10 {
-        state.transcript.push(format!("user: line {line}"));
+        state.transcript.push_back(format!("user: line {line}"));
     }
     let prompt_viewport = Some(PromptViewport {
         visible_rows: 2,
@@ -1946,7 +1948,7 @@ fn prompt_alt_up_down_transcript_scroll_clamps_at_boundaries() {
         ..Default::default()
     };
     for line in 0..6 {
-        state.transcript.push(format!("user: line {line}"));
+        state.transcript.push_back(format!("user: line {line}"));
     }
     let transcript_viewport = Some(TranscriptViewport {
         visible_rows: 4,
@@ -2017,7 +2019,7 @@ fn prompt_alt_up_down_preserve_prompt_text_cursor_focus_and_autocomplete() {
         ..Default::default()
     };
     for line in 0..10 {
-        state.transcript.push(format!("user: line {line}"));
+        state.transcript.push_back(format!("user: line {line}"));
     }
     state.recompute_autocomplete(&candidates);
     state.autocomplete.as_mut().unwrap().selected = 1;

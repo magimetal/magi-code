@@ -609,7 +609,9 @@ fn mouse_transcript_activity_button_selects_activity_and_focuses_tree() {
         right_column_tab: RightColumnTab::Git,
         ..Default::default()
     };
-    state.transcript.push("tool: ✓ read • done".to_string());
+    state
+        .transcript
+        .push_back("tool: ✓ read • done".to_string());
     state.transcript_activity_links.insert(
         0,
         state::TranscriptActivityLink {
@@ -683,7 +685,7 @@ fn mouse_transcript_click_without_activity_button_keeps_selection_behavior() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state::MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        transcript: vec!["tool: ✓ read • done".to_string()],
+        transcript: vec!["tool: ✓ read • done".to_string()].into(),
         ..Default::default()
     };
     let transcript = render::layout_for(area, &state)
@@ -842,7 +844,7 @@ fn mouse_transcript_drag_copies_visible_text_without_soft_wrap_newline() {
 fn mouse_transcript_word_wrap_selection_keeps_spaces_and_no_soft_newline() {
     let area = ratatui::layout::Rect::new(0, 0, 32, 40);
     let mut state = state::MissionControlState {
-        transcript: vec!["assistant: alpha beta supercalifragilistic".to_string()],
+        transcript: vec!["assistant: alpha beta supercalifragilistic".to_string()].into(),
         ..Default::default()
     };
     let transcript = render::layout_for(area, &state)
@@ -886,7 +888,7 @@ fn mouse_transcript_word_wrap_selection_keeps_spaces_and_no_soft_newline() {
 #[test]
 fn session_picker_mouse_wheel_scrolls_list_and_blocks_fallthrough() {
     let mut state = state::MissionControlState {
-        transcript: vec!["hello\nworld\nagain".to_string()],
+        transcript: vec!["hello\nworld\nagain".to_string()].into(),
         ..Default::default()
     };
     state.open_session_picker(
@@ -920,7 +922,7 @@ fn session_picker_mouse_wheel_scrolls_list_and_blocks_fallthrough() {
 #[test]
 fn session_picker_mouse_wheel_at_bounds_is_bounded() {
     let mut state = state::MissionControlState {
-        transcript: vec!["hello\nworld\nagain".to_string()],
+        transcript: vec!["hello\nworld\nagain".to_string()].into(),
         activity_scroll: 4,
         detail_scroll: 5,
         help_scroll: 6,
@@ -982,7 +984,7 @@ fn session_picker_mouse_wheel_at_bounds_is_bounded() {
 #[test]
 fn session_picker_preview_mouse_wheel_scrolls_preview_and_blocks_fallthrough() {
     let mut state = state::MissionControlState {
-        transcript: vec!["hello\nworld\nagain".to_string()],
+        transcript: vec!["hello\nworld\nagain".to_string()].into(),
         ..Default::default()
     };
     state.open_session_picker(
@@ -1033,7 +1035,7 @@ fn session_picker_preview_mouse_wheel_scrolls_preview_and_blocks_fallthrough() {
 #[test]
 fn skills_modal_mouse_blocks_fallthrough() {
     let mut state = state::MissionControlState {
-        transcript: vec!["hello\nworld\nagain".to_string()],
+        transcript: vec!["hello\nworld\nagain".to_string()].into(),
         ..Default::default()
     };
     state.open_skills_modal(

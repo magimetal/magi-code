@@ -307,26 +307,23 @@ pub(crate) fn session_metadata_for_listing(
     rebuild_session_metadata_from_jsonl(session)
 }
 
-pub(crate) fn update_session_metadata_after_append(
+pub(crate) fn update_session_metadata_after_append_batch(
     session: &Session,
     previous: Option<SessionMetadataRecord>,
-    event: &SessionEvent,
+    events: &[SessionEvent],
 ) -> anyhow::Result<()> {
-    if let Some(mut record) = previous {
-        record.apply_event(event);
-        let marker = jsonl_marker(session)?;
-        record.jsonl_len = marker.len;
-        record.jsonl_modified_ns = marker.modified_ns;
-        write_session_metadata(session, &record)
+    let mut record = if let Some(record) = previous {
+        record
     } else {
-        let marker = jsonl_marker(session)?;
-        let mut record = SessionMetadataRecord::empty(session, marker, false);
+        SessionMetadataRecord::empty(session, jsonl_marker(session)?, false)
+    };
+    for event in events {
         record.apply_event(event);
-        let marker = jsonl_marker(session)?;
-        record.jsonl_len = marker.len;
-        record.jsonl_modified_ns = marker.modified_ns;
-        write_session_metadata(session, &record)
     }
+    let marker = jsonl_marker(session)?;
+    record.jsonl_len = marker.len;
+    record.jsonl_modified_ns = marker.modified_ns;
+    write_session_metadata(session, &record)
 }
 
 fn session_metadata_summary(session: Session) -> anyhow::Result<SessionMetadataSummary> {

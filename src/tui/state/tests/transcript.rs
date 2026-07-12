@@ -1316,7 +1316,8 @@ fn transcript_render_scroll_counts_word_wrapped_rows() {
     let state = MissionControlState {
         transcript: vec![
             "assistant: alpha beta gamma delta epsilon zeta eta theta iota SENTINEL".to_string(),
-        ],
+        ]
+        .into(),
         ..Default::default()
     };
 
@@ -1333,7 +1334,7 @@ fn transcript_render_scroll_counts_word_wrapped_rows() {
 #[test]
 fn transcript_render_scroll_keeps_usize_offsets_above_u16_max() {
     let state = MissionControlState {
-        transcript: vec![format!("error: {}", "x".repeat(70_000))],
+        transcript: vec![format!("error: {}", "x".repeat(70_000))].into(),
         ..Default::default()
     };
 
@@ -1345,7 +1346,7 @@ fn transcript_render_scroll_keeps_usize_offsets_above_u16_max() {
 #[test]
 fn transcript_mouse_hit_testing_uses_word_wrap_for_spaces_and_long_words() {
     let state = MissionControlState {
-        transcript: vec!["assistant: alpha beta supercalifragilistic".to_string()],
+        transcript: vec!["assistant: alpha beta supercalifragilistic".to_string()].into(),
         ..Default::default()
     };
     let visual = state.transcript_visual_text();
@@ -1629,4 +1630,49 @@ fn failed_bash_tool_result_transcript_shows_status_exit_and_lines_without_comman
     );
     assert!(!state.transcript[0].contains(command));
     assert!(!state.transcript[0].contains("sk-testcredential"));
+}
+
+#[test]
+fn transcript_rollover_keeps_bookkeeping_bounded_and_tool_behavior_visible() {
+    let mut state = MissionControlState::default();
+    for index in 0..500 {
+        state.push_transcript(format!("info: line {index}"));
+    }
+
+    let call = crate::providers::ToolCall {
+        id: "call_rollover".to_string(),
+        name: "read".to_string(),
+        arguments: serde_json::json!({"path": "src/lib.rs"}),
+    };
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: "src/lib.rs".to_string(),
+    });
+    assert_eq!(state.active_tool_transcripts.len(), 1);
+    assert_eq!(state.transcript_activity_links.len(), 1);
+
+    for index in 0..501 {
+        state.push_transcript(format!("info: rollover {index}"));
+    }
+    assert!(state.active_tool_transcripts.is_empty());
+    assert!(state.transcript_activity_links.is_empty());
+
+    let result = crate::tools::ToolResult {
+        tool_name: "read".to_string(),
+        success: true,
+        content: "file contents".to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    let summary = crate::output::tool_display_summary(&call, &result);
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    assert_eq!(state.transcript.len(), 500);
+    assert!(state.transcript.back().unwrap().starts_with("tool: "));
+    assert!(state.active_tool_transcripts.is_empty());
+    assert_eq!(state.transcript_activity_links.len(), 1);
 }

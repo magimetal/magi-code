@@ -18,7 +18,7 @@ fn linked_tool_state(
 ) -> MissionControlState {
     let mut state = MissionControlState::default();
     let id = ActivityId::new(id);
-    state.transcript.push(format!(
+    state.transcript.push_back(format!(
         "tool: {} {activity_label}",
         status_mark(transcript_status_from_activity(status))
     ));
@@ -103,7 +103,9 @@ fn bash_mode_tool_card_uses_full_activity_preview_inline() {
     state.apply_output_event(&OutputEvent::BashCommand {
         command: "printf 'one\\ntwo\\nthree\\nfour\\nfive\\n'".into(),
     });
-    state.transcript.push("tool: ✓ bash • exit 0".to_string());
+    state
+        .transcript
+        .push_back("tool: ✓ bash • exit 0".to_string());
     state.transcript_activity_links.insert(
         1,
         TranscriptActivityLink {
@@ -194,8 +196,10 @@ fn maps_local_diagnostics_sessions_canceled_and_legacy_safely() {
         message: "bad".into(),
     });
     state.record_canceled_transcript("prompt text");
-    state.transcript.push("session • restored".to_string());
-    state.transcript.push("weird legacy prefix".to_string());
+    state.transcript.push_back("session • restored".to_string());
+    state
+        .transcript
+        .push_back("weird legacy prefix".to_string());
     state.invalidate_transcript_cache();
 
     let cards = project_cards(&state);
@@ -218,7 +222,7 @@ fn maps_local_diagnostics_sessions_canceled_and_legacy_safely() {
 #[test]
 fn maps_hook_diagnostic_without_raw_prefix_in_body() {
     let mut state = MissionControlState::default();
-    state.transcript.push("hook: tool warning".to_string());
+    state.transcript.push_back("hook: tool warning".to_string());
     let cards = project_cards(&state);
     assert_eq!(cards[0].role, TranscriptCardRole::Diagnostic);
     assert_eq!(cards[0].title, "Hook diagnostic");
@@ -232,7 +236,7 @@ fn detects_subagents_and_child_rows_from_activity() {
     let parent = ActivityId::new("call_parallel");
     state
         .transcript
-        .push("tool: ⟳ subagents • running".to_string());
+        .push_back("tool: ⟳ subagents • running".to_string());
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
@@ -267,7 +271,7 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
     let parent = ActivityId::new("call_parallel");
     state
         .transcript
-        .push("tool: ⟳ subagents • running".to_string());
+        .push_back("tool: ⟳ subagents • running".to_string());
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
@@ -373,7 +377,7 @@ fn squad_card_handles_no_separator_label_shape() {
     let parent = ActivityId::new("call_parallel");
     state
         .transcript
-        .push("tool: ⟳ subagents • running".to_string());
+        .push_back("tool: ⟳ subagents • running".to_string());
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
@@ -554,10 +558,12 @@ fn tool_and_subagent_cards_expose_activity_button_without_copy_text() {
     let mut state = MissionControlState::default();
     let tool_id = ActivityId::new("call_read");
     let batch_id = ActivityId::new("call_parallel");
-    state.transcript.push("tool: ✓ read • done".to_string());
     state
         .transcript
-        .push("tool: ⟳ subagents • running".to_string());
+        .push_back("tool: ✓ read • done".to_string());
+    state
+        .transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
@@ -614,7 +620,9 @@ fn tool_and_subagent_cards_expose_activity_button_without_copy_text() {
 fn wide_activity_button_renders_on_bottom_right_border_line() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("call_read");
-    state.transcript.push("tool: ✓ read • done".to_string());
+    state
+        .transcript
+        .push_back("tool: ✓ read • done".to_string());
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
@@ -769,7 +777,9 @@ fn wide_tool_card_border_spans_match_header_and_keep_button_hit_target() {
 fn activity_button_hit_testing_only_matches_button_columns() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("call_read");
-    state.transcript.push("tool: ✓ read • done".to_string());
+    state
+        .transcript
+        .push_back("tool: ✓ read • done".to_string());
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
@@ -813,7 +823,7 @@ fn activity_button_hit_testing_only_matches_button_columns() {
 #[test]
 fn tool_card_without_activity_link_has_no_activity_button() {
     let state = MissionControlState {
-        transcript: vec!["tool: ✓ read • done".to_string()],
+        transcript: vec!["tool: ✓ read • done".to_string()].into(),
         ..Default::default()
     };
 
@@ -852,7 +862,7 @@ fn visual_text_excludes_card_decoration_and_keeps_labels() {
 #[test]
 fn tui_perf_projected_card_counter_only_updates_when_enabled() {
     let mut disabled = MissionControlState::default();
-    disabled.transcript.push("assistant: off".to_string());
+    disabled.transcript.push_back("assistant: off".to_string());
     let _ = project_cards(&disabled);
     assert_eq!(disabled.perf.latest_snapshot(), None);
 
@@ -860,7 +870,7 @@ fn tui_perf_projected_card_counter_only_updates_when_enabled() {
         perf: crate::tui::perf::TuiPerfCounters::with_enabled(true),
         ..Default::default()
     };
-    enabled.transcript.push("assistant: on".to_string());
+    enabled.transcript.push_back("assistant: on".to_string());
     enabled.perf.reset_projected_cards();
     let _ = project_cards(&enabled);
     enabled.perf.record_draw_us(1);
@@ -1162,7 +1172,9 @@ fn wide_and_compact_visual_lines_branch_at_card_layout_threshold() {
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "hello".into(),
     });
-    state.transcript.push("tool: ⟳ bash • running".to_string());
+    state
+        .transcript
+        .push_back("tool: ⟳ bash • running".to_string());
     let compact = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH - 1);
     let threshold = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
     let wide = visual_lines(&state, 80);
@@ -1241,7 +1253,7 @@ fn activity_preview_updates_invalidate_transcript_card_projection() {
     let id = ActivityId::new("call_read");
     state
         .transcript
-        .push("tool: ⟳ read src/lib.rs • running".to_string());
+        .push_back("tool: ⟳ read src/lib.rs • running".to_string());
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
@@ -1359,7 +1371,7 @@ fn tool_preview_card_body_is_line_bounded_without_visible_truncation_marker() {
 #[test]
 fn unknown_legacy_prefix_is_diagnostic_not_empty() {
     let state = MissionControlState {
-        transcript: vec!["mystery: value".to_string()],
+        transcript: vec!["mystery: value".to_string()].into(),
         ..Default::default()
     };
     assert_eq!(roles(&state), vec![TranscriptCardRole::Diagnostic]);

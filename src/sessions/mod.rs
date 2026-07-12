@@ -12,6 +12,7 @@ pub use event::SessionEvent;
 pub use manager::{Session, SessionManager};
 pub use metadata::{latest_session_title, session_user_input_count};
 pub use read::{SessionReadDiagnostic, TolerantSessionEvents, validate_session_id};
+pub(crate) use write::try_record_session_event_batch;
 pub use write::{
     SESSION_TITLE_EVENT, record_session_event, record_session_title, sanitize_session_title,
     try_record_session_event,

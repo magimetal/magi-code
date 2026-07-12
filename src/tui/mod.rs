@@ -86,6 +86,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+pub(crate) trait TranscriptDequeExt {
+    fn join(&self, separator: &str) -> String;
+}
+
+#[cfg(test)]
+impl TranscriptDequeExt for VecDeque<String> {
+    fn join(&self, separator: &str) -> String {
+        self.iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(separator)
+    }
+}
+
 // Root TUI keeps module-boundary surfaces: session config, event enum,
 // channel entrypoints, cross-module separators, and terminal panic restore wiring.
 pub(crate) struct TuiSessionConfig {

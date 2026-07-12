@@ -151,10 +151,10 @@ impl MissionControlState {
         }
         self.finish_hard_stream_boundary();
         let before = self.transcript.len();
-        let last = self.transcript.last().cloned();
+        let last = self.transcript.back().cloned();
         let drained = transcript::push_error_transcript(&mut self.transcript, message);
         self.normalize_transcript_indices_after_drain(drained);
-        if self.transcript.len() != before || self.transcript.last() != last.as_ref() {
+        if self.transcript.len() != before || self.transcript.back() != last.as_ref() {
             self.invalidate_transcript_append_cache(drained);
         }
     }
@@ -167,7 +167,7 @@ impl MissionControlState {
         } else {
             format!("canceled: {preview}")
         };
-        if self.transcript.last().is_some_and(|last| last == &line) {
+        if self.transcript.back().is_some_and(|last| last == &line) {
             return;
         }
         self.push_transcript(line);
@@ -176,7 +176,7 @@ impl MissionControlState {
     pub(crate) fn record_compaction_started_transcript(&mut self) {
         self.finish_hard_stream_boundary();
         let line = "compact: started".to_string();
-        if self.transcript.last().is_some_and(|last| last == &line) {
+        if self.transcript.back().is_some_and(|last| last == &line) {
             return;
         }
         self.push_transcript(line);
@@ -190,7 +190,7 @@ impl MissionControlState {
             .filter(|summary| !summary.trim().is_empty())
             .map(|summary| format!("compact: complete{PADDED_INLINE_SEPARATOR}{summary}"))
             .unwrap_or_else(|| "compact: complete".to_string());
-        if self.transcript.last().is_some_and(|last| last == &line) {
+        if self.transcript.back().is_some_and(|last| last == &line) {
             return;
         }
         self.push_transcript(line);
@@ -246,17 +246,16 @@ impl MissionControlState {
             activity,
             subagents,
         };
-        let line = active.render_line();
-        let drained = transcript::push_transcript(&mut self.transcript, line);
+        let drained = transcript::push_transcript(&mut self.transcript, active.render_line());
         self.normalize_transcript_indices_after_drain(drained);
-        let index = active
-            .index
-            .saturating_sub(drained)
-            .min(self.transcript.len().saturating_sub(1));
+        let index = active.index.saturating_sub(drained);
+        let absolute_index = self
+            .transcript_absolute_index(index)
+            .unwrap_or(self.transcript_index_base);
         let mut active = active;
-        active.index = index;
+        active.index = absolute_index;
         self.transcript_activity_links.insert(
-            index,
+            absolute_index,
             TranscriptActivityLink {
                 activity_id: id.clone(),
                 tool_name: call.name.clone(),
@@ -267,35 +266,41 @@ impl MissionControlState {
     }
 
     pub(super) fn update_tool_transcript(&mut self, id: &ActivityId, activity: &str) {
-        self.retain_valid_active_tool_transcripts();
-        let Some(active) = self.active_tool_transcripts.get_mut(id) else {
+        let Some(mut active) = self.active_tool_transcripts.remove(id) else {
             return;
         };
         active.activity = normalize_inline_separators(&transcript::sanitize_preview(activity));
-        let index = active.index;
+        let Some(index) = self.transcript_local_index(active.index) else {
+            return;
+        };
         let line = active.render_line();
+        self.active_tool_transcripts.insert(id.clone(), active);
         if let Some(transcript_line) = self.transcript.get_mut(index) {
             *transcript_line = line;
             self.invalidate_transcript_entry_cache(index);
         }
     }
+
     fn finish_tool_transcript(&mut self, id: ActivityId, tool_name: String, final_row: String) {
-        self.retain_valid_active_tool_transcripts();
         if let Some(active) = self.active_tool_transcripts.remove(&id)
-            && let Some(line) = self.transcript.get_mut(active.index)
+            && let Some(index) = self.transcript_local_index(active.index)
+            && let Some(line) = self.transcript.get_mut(index)
         {
             *line = normalize_inline_separators(&transcript::sanitize_preview(&format!(
                 "tool: {final_row}"
             )));
-            self.invalidate_transcript_entry_cache(active.index);
+            self.invalidate_transcript_entry_cache(index);
             return;
         }
         let index = self.transcript.len();
         self.push_transcript(normalize_inline_separators(&format!("tool: {final_row}")));
         if !id.as_str().trim().is_empty() {
             let normalized_index = index.min(self.transcript.len().saturating_sub(1));
+            let absolute_index = self
+                .transcript_absolute_index(normalized_index)
+                .unwrap_or(self.transcript_index_base);
             self.transcript_activity_links.insert(
-                normalized_index,
+                absolute_index,
                 TranscriptActivityLink {
                     activity_id: id,
                     tool_name,
@@ -306,50 +311,28 @@ impl MissionControlState {
     }
 
     pub(super) fn retain_valid_active_tool_transcripts(&mut self) {
-        let len = self.transcript.len();
+        let active_start = self.transcript_index_base;
+        let active_end = active_start.saturating_add(self.transcript.len());
         self.active_tool_transcripts
-            .retain(|_, active| active.index < len);
+            .retain(|_, active| (active_start..active_end).contains(&active.index));
         self.transcript_activity_links
-            .retain(|index, _| *index < len);
+            .retain(|index, _| (active_start..active_end).contains(index));
     }
 
     fn normalize_transcript_indices_after_drain(&mut self, drained: usize) {
         if drained == 0 {
             return;
         }
-        self.transcript_activity_links = self
-            .transcript_activity_links
-            .drain()
-            .filter_map(|(index, link)| index.checked_sub(drained).map(|index| (index, link)))
-            .collect();
-        self.active_tool_transcripts.retain(|_, active| {
-            if let Some(index) = active.index.checked_sub(drained) {
-                active.index = index;
-                true
-            } else {
-                false
-            }
-        });
+        let old_base = self.transcript_index_base;
+        self.transcript_index_base = old_base.saturating_add(drained);
+        self.retain_valid_active_tool_transcripts();
         self.active_assistant_transcript_index = self
             .active_assistant_transcript_index
             .and_then(|index| index.checked_sub(drained));
         self.active_thinking_transcript_index = self
             .active_thinking_transcript_index
             .and_then(|index| index.checked_sub(drained));
-        let shifted_plain_first = self
-            .final_assistant_plain_first_entries
-            .borrow()
-            .iter()
-            .filter_map(|index| index.checked_sub(drained))
-            .collect();
-        *self.final_assistant_plain_first_entries.borrow_mut() = shifted_plain_first;
-        let shifted_rich_refresh = self
-            .final_assistant_rich_refresh_entries
-            .borrow()
-            .iter()
-            .filter_map(|index| index.checked_sub(drained))
-            .collect();
-        *self.final_assistant_rich_refresh_entries.borrow_mut() = shifted_rich_refresh;
+        self.invalidate_transcript_front_cache(old_base, drained);
     }
 
     fn finish_assistant_live_redaction(&mut self) -> String {
@@ -523,7 +506,7 @@ impl MissionControlState {
         }
         if self
             .transcript
-            .last()
+            .back()
             .is_some_and(|last| last == &final_line)
         {
             self.active_thinking_transcript_index = None;

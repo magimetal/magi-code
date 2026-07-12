@@ -2,7 +2,7 @@ use super::event::{SessionEvent, SessionEventKind};
 use super::manager::Session;
 use super::metadata::{
     metadata_path_for_session, read_session_metadata_for_append, report_session_diagnostic,
-    update_session_metadata_after_append,
+    update_session_metadata_after_append_batch,
 };
 use super::read::validate_session_id;
 use crate::{
@@ -32,7 +32,7 @@ pub fn record_session_event(
     payload: Value,
 ) -> anyhow::Result<()> {
     if let Some(session) = session {
-        session.append_owned(SessionEvent::new(
+        session.append(&SessionEvent::new(
             event_type.as_ref(),
             session.id().to_string(),
             cwd.to_path_buf(),
@@ -307,71 +307,86 @@ fn normalize_session_append_lock_path(path: &Path) -> PathBuf {
 
 impl Session {
     pub fn append(&self, event: &SessionEvent) -> anyhow::Result<()> {
-        self.append_owned(event.clone())
+        self.append_owned_batch(vec![event.clone()])
     }
 
-    fn append_owned(&self, mut event: SessionEvent) -> anyhow::Result<()> {
+    fn append_owned_batch(&self, mut events: Vec<SessionEvent>) -> anyhow::Result<()> {
         validate_session_id(self.id.clone())?;
-        validate_session_id(event.session_id.clone())?;
-        if event.session_id != self.id {
-            anyhow::bail!(
-                "event session id {} does not match session {}",
-                event.session_id,
-                self.id
-            );
-        }
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
-        event.payload = redact_json_value(event.payload);
-        let line = serialize_session_event_line(&event)?;
+        let mut line = Vec::new();
+        for event in &mut events {
+            validate_session_id(event.session_id.clone())?;
+            if event.session_id != self.id {
+                anyhow::bail!(
+                    "event session id {} does not match session {}",
+                    event.session_id,
+                    self.id
+                );
+            }
+            event.payload = redact_json_value(std::mem::take(&mut event.payload));
+            line.extend(serialize_session_event_line(event)?);
+        }
         let append_lock = session_append_lock(&self.path)?;
         let _append_guard = append_lock
             .lock()
             .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
+        let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
+        let previous_metadata = read_session_metadata_for_append(self).ok().flatten();
+        let is_new_session_file = !self.path.exists();
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .with_context(|| format!("failed to open session JSONL at {}", self.path.display()))?;
+        let pre_append_len = file.metadata()?.len();
+        append_event_line_durably(&mut file, &line, pre_append_len, &self.path).with_context(
+            || format!("failed to append session JSONL at {}", self.path.display()),
+        )?;
+        if is_new_session_file && let Some(parent) = self.path.parent() {
+            sync_session_parent_dir(parent).with_context(|| {
+                format!(
+                    "failed to sync session JSONL parent directory at {}",
+                    parent.display()
+                )
+            })?;
+        }
+        if let Err(error) =
+            update_session_metadata_after_append_batch(self, previous_metadata, &events)
         {
-            let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
-            let previous_metadata = read_session_metadata_for_append(self).ok().flatten();
-            let is_new_session_file = !self.path.exists();
-            let mut file = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.path)
-                .with_context(|| {
-                    format!("failed to open session JSONL at {}", self.path.display())
-                })?;
-            let pre_append_len = file
-                .metadata()
-                .with_context(|| {
-                    format!(
-                        "failed to inspect session JSONL before append at {}",
-                        self.path.display()
-                    )
-                })?
-                .len();
-            append_event_line_durably(&mut file, &line, pre_append_len, &self.path).with_context(
-                || format!("failed to append session JSONL at {}", self.path.display()),
-            )?;
-            if is_new_session_file && let Some(parent) = self.path.parent() {
-                sync_session_parent_dir(parent).with_context(|| {
-                    format!(
-                        "failed to sync session JSONL parent directory at {}",
-                        parent.display()
-                    )
-                })?;
-            }
-            if let Err(error) =
-                update_session_metadata_after_append(self, previous_metadata, &event)
-            {
-                report_session_diagnostic(
-                    "metadata sidecar update",
-                    &metadata_path_for_session(self),
-                    &error,
-                );
-            }
+            report_session_diagnostic(
+                "metadata sidecar update",
+                &metadata_path_for_session(self),
+                &error,
+            );
         }
         Ok(())
     }
+}
+
+pub(crate) fn try_record_session_event_batch(
+    session: Option<&Session>,
+    cwd: &Path,
+    event_type: impl AsRef<str>,
+    payloads: impl IntoIterator<Item = Value>,
+) -> anyhow::Result<()> {
+    let Some(session) = session else {
+        return Ok(());
+    };
+    let event_type = event_type.as_ref();
+    let events = payloads
+        .into_iter()
+        .map(|payload| {
+            SessionEvent::new(
+                event_type,
+                session.id().to_string(),
+                cwd.to_path_buf(),
+                payload,
+            )
+        })
+        .collect();
+    session.append_owned_batch(events)
 }
 
 #[cfg(test)]

@@ -192,7 +192,8 @@ fn render_transcript_tints_non_assistant_body_text_by_role() {
             "tool: tool body".to_string(),
             "error: error body".to_string(),
             "session: session body".to_string(),
-        ],
+        ]
+        .into(),
         ..Default::default()
     };
 

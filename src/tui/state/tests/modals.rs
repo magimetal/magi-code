@@ -40,7 +40,7 @@ fn system_prompt_modal_open_scroll_and_close_preserves_unrelated_state() {
         input: "draft".to_string(),
         prompt_cursor: 5,
         prompt_scroll: 2,
-        transcript: vec!["transcript".to_string()],
+        transcript: vec!["transcript".to_string()].into(),
         transcript_scroll: 3,
         activity_scroll: 4,
         detail_scroll: 5,

@@ -129,7 +129,10 @@ pub(super) fn cached_project_entry(
     entry: &str,
 ) -> TranscriptCard {
     let content_marker = transcript_card_content_marker(state, entry_index, entry);
-    if let Some(cached) = state.transcript_cache.borrow().cards.get(&entry_index)
+    let cache_index = state
+        .transcript_absolute_index(entry_index)
+        .unwrap_or(entry_index);
+    if let Some(cached) = state.transcript_cache.borrow().cards.get(&cache_index)
         && cached.content_marker == content_marker
     {
         return cached.card.clone();
@@ -137,7 +140,7 @@ pub(super) fn cached_project_entry(
 
     let card = project_entry(state, entry_index, entry);
     state.transcript_cache.borrow_mut().cards.insert(
-        entry_index,
+        cache_index,
         transcript::CachedTranscriptCard {
             content_marker,
             card: card.clone(),
@@ -166,7 +169,9 @@ pub(super) fn transcript_card_content_marker(
         2 => hash ^= 0xa24f_9c3e_65b1_d47a,
         _ => {}
     }
-    if let Some(link) = state.transcript_activity_links.get(&entry_index) {
+    if let Some(absolute_index) = state.transcript_absolute_index(entry_index)
+        && let Some(link) = state.transcript_activity_links.get(&absolute_index)
+    {
         hash = hash_combine(hash, stable_hash(link.activity_id.as_str().as_bytes()));
         hash = hash_combine(hash, stable_hash(link.tool_name.as_bytes()));
     }
@@ -188,7 +193,10 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
     #[cfg(test)]
     PROJECT_ENTRY_COUNT.with(|count| count.set(count.get().saturating_add(1)));
 
-    let link = state.transcript_activity_links.get(&entry_index).cloned();
+    let link = state
+        .transcript_absolute_index(entry_index)
+        .and_then(|index| state.transcript_activity_links.get(&index))
+        .cloned();
     let activity_id = link.as_ref().map(|link| link.activity_id.clone());
     let id = TranscriptCardId {
         entry_index,

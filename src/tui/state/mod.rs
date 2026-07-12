@@ -1,3 +1,5 @@
+#[cfg(test)]
+pub(crate) use super::TranscriptDequeExt;
 use super::{
     activity::{self, ActivityNode},
     input::{
@@ -23,7 +25,7 @@ use crate::update_check::UpdateCheckResult;
 #[cfg(test)]
 use ratatui::text::Line;
 use std::cell::{Cell, Ref, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata};
@@ -145,7 +147,8 @@ pub(crate) struct MissionControlState {
     pub(crate) roots: Vec<ActivityId>,
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
     pub(crate) expanded: HashSet<ActivityId>,
-    pub(crate) transcript: Vec<String>,
+    pub(crate) transcript: VecDeque<String>,
+    pub(crate) transcript_index_base: usize,
     pub(crate) transcript_activity_links: HashMap<usize, TranscriptActivityLink>,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
     pub(super) final_assistant_plain_first_entries: RefCell<HashSet<usize>>,
@@ -251,34 +254,61 @@ impl MissionControlState {
         self.transcript_cache.borrow_mut().clear();
     }
 
+    pub(crate) fn transcript_absolute_index(&self, local_index: usize) -> Option<usize> {
+        (local_index < self.transcript.len()).then(|| self.transcript_index_base + local_index)
+    }
+
+    pub(crate) fn transcript_local_index(&self, absolute_index: usize) -> Option<usize> {
+        absolute_index
+            .checked_sub(self.transcript_index_base)
+            .filter(|index| *index < self.transcript.len())
+    }
+
+    fn invalidate_transcript_front_cache(&self, old_base: usize, drained: usize) {
+        if drained == 0 {
+            return;
+        }
+        for index in old_base..old_base.saturating_add(drained) {
+            self.final_assistant_plain_first_entries
+                .borrow_mut()
+                .remove(&index);
+            self.final_assistant_rich_refresh_entries
+                .borrow_mut()
+                .remove(&index);
+        }
+        self.final_assistant_plain_first_enabled.set(false);
+        self.bump_transcript_visual_generation();
+        self.transcript_cache
+            .borrow_mut()
+            .evict_front(old_base, drained);
+    }
+
     fn invalidate_transcript_visual_projection_cache(&self) {
         self.bump_transcript_visual_generation();
         self.transcript_cache.borrow_mut().clear_visual_projection();
     }
 
     fn invalidate_transcript_entry_cache(&self, entry_index: usize) {
-        if entry_index >= self.transcript.len() {
+        let Some(absolute_index) = self.transcript_absolute_index(entry_index) else {
             return;
-        }
+        };
         self.final_assistant_plain_first_entries
             .borrow_mut()
-            .remove(&entry_index);
+            .remove(&absolute_index);
         self.final_assistant_rich_refresh_entries
             .borrow_mut()
-            .remove(&entry_index);
+            .remove(&absolute_index);
         self.final_assistant_plain_first_enabled.set(false);
         self.bump_transcript_visual_generation();
-        self.transcript_cache.borrow_mut().evict_card(entry_index);
+        self.transcript_cache
+            .borrow_mut()
+            .evict_card(absolute_index);
     }
 
     fn invalidate_transcript_entries_cache(&self, entry_indices: impl IntoIterator<Item = usize>) {
         let entry_indices = entry_indices
             .into_iter()
-            .filter(|index| {
-                self.transcript
-                    .get(*index)
-                    .is_some_and(|entry| !entry.is_empty())
-            })
+            .filter_map(|index| self.transcript_absolute_index(index))
             .collect::<Vec<_>>();
         if entry_indices.is_empty() {
             return;
@@ -299,6 +329,9 @@ impl MissionControlState {
     }
 
     pub(crate) fn final_assistant_plain_first_marker(&self, entry_index: usize) -> u8 {
+        let Some(entry_index) = self.transcript_absolute_index(entry_index) else {
+            return 0;
+        };
         if self.final_assistant_plain_first_enabled.get()
             && self
                 .final_assistant_plain_first_entries
@@ -350,7 +383,8 @@ impl MissionControlState {
     }
 
     fn mark_final_assistant_plain_first(&self, entry_index: Option<usize>) {
-        let Some(entry_index) = entry_index else {
+        let Some(entry_index) = entry_index.and_then(|index| self.transcript_absolute_index(index))
+        else {
             return;
         };
         self.final_assistant_rich_refresh_entries
@@ -363,9 +397,7 @@ impl MissionControlState {
     }
 
     fn invalidate_transcript_append_cache(&self, drained: usize) {
-        if drained > 0 {
-            self.invalidate_transcript_cache();
-        } else {
+        if drained == 0 {
             self.invalidate_transcript_visual_projection_cache();
         }
     }
@@ -375,12 +407,12 @@ impl MissionControlState {
         drained: usize,
         entry_index: Option<usize>,
     ) {
-        if drained > 0 {
-            self.invalidate_transcript_cache();
-        } else if let Some(entry_index) = entry_index {
-            self.invalidate_transcript_entry_cache(entry_index);
-        } else {
-            self.invalidate_transcript_visual_projection_cache();
+        if drained == 0 {
+            if let Some(entry_index) = entry_index {
+                self.invalidate_transcript_entry_cache(entry_index);
+            } else {
+                self.invalidate_transcript_visual_projection_cache();
+            }
         }
     }
 

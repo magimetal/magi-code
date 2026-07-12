@@ -720,34 +720,19 @@ fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
 
 fn start_sse_server(summary: &'static str) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        loop {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-                    let mut buffer = [0_u8; 4096];
-                    let _ = std::io::Read::read(&mut stream, &mut buffer);
-                    let payload = format!("data: {{\"delta\":\"{summary}\"}}\n\ndata: [DONE]\n\n");
-                    let response = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        payload.len(),
-                        payload
-                    );
-                    let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
-                    break;
-                }
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::WouldBlock
-                        && std::time::Instant::now() < deadline =>
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                _ => break,
-            }
-        }
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+        let mut buffer = [0_u8; 4096];
+        let _ = std::io::Read::read(&mut stream, &mut buffer);
+        let payload = format!("data: {{\"delta\":\"{summary}\"}}\n\ndata: [DONE]\n\n");
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
     });
     format!("http://{addr}/v1")
 }
@@ -1514,6 +1499,7 @@ fn unsupported_slash_command_recognizer_keeps_new_model_skills_system_prompt_and
 
 #[test]
 fn compact_command_uses_override_without_refreshing_missing_active_codex_auth() {
+    let _env = crate::test_support::env::env_lock();
     let temp = tempfile::TempDir::new().unwrap();
     let session = SessionManager::new(temp.path().join("sessions"))
         .create()
@@ -1552,7 +1538,11 @@ fn compact_command_uses_override_without_refreshing_missing_active_codex_auth() 
     worker.handle.join().unwrap();
     let result = drain_tui_events(&receiver, &mut ui_state);
     assert!(result.run_finished);
-    assert!(ui_state.status.contains("compaction complete: session"));
+    assert!(
+        ui_state.status.contains("compaction complete: session"),
+        "{}",
+        ui_state.status
+    );
     let compaction_nodes = ui_state
         .nodes
         .values()
@@ -2061,7 +2051,7 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
     let mut ui_state = state::MissionControlState {
         input: "preserved draft".to_string(),
         prompt_cursor: "preserved draft".len(),
-        transcript: vec!["existing transcript".to_string()],
+        transcript: vec!["existing transcript".to_string()].into(),
         detail_scroll: 3,
         model: "test-model".to_string(),
         provider_ready: false,
