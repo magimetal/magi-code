@@ -115,5 +115,6 @@ Maintain in `docs/adr/README.md`:
 | 0046 | MCP OAuth Token Authentication | Accepted | 2026-06-21 |
 | 0047 | Embedded Blocking LSP Client Runtime | Accepted | 2026-07-08 |
 | 0048 | Custom Provider Reasoning Protocol | Superseded by ADR-0049 | 2026-07-08 |
-| 0049 | Provider-Wide GPT-Like Reasoning Capability | Accepted | 2026-07-11 |
+| 0049 | Provider-Wide GPT-Like Reasoning Capability | Superseded by ADR-0051 | 2026-07-11 |
 | 0050 | Isolate Async Runtime for MCP HTTP GET-SSE Cancellation | Accepted | 2026-07-10 |
+| 0051 | Metadata-Gated Custom GPT-Like Reasoning Capability | Accepted | 2026-07-11 |

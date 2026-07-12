@@ -26,7 +26,7 @@ REQUIRED_FILES = {
     "provider_openai_compatible": Path("src/providers/openai/compatible.rs"),
     "provider_openai_headers": Path("src/providers/openai/headers.rs"),
     "provider_request": Path("src/providers/request.rs"),
-    "provider_stream": Path("src/providers/stream.rs"),
+    "provider_stream": Path("src/providers/stream/mod.rs"),
 }
 
 STATUS_ORDER = {"FAIL": 0, "WARN": 1, "PASS": 2, "N/A": 3}
@@ -422,8 +422,8 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
     codex_scope_pattern = re.compile(r"prompt_cache_key|prompt-cache|cache_scope|cache-scope|prompt_cache_scope|cache_session")
     codex_scope = codex_scope_pattern.search(codex_fn + "\n" + codex_headers_fn)
     if codex_scope:
-        status, severity, evidence, matched = "PASS", "info", "Codex body/header path includes cache-scope evidence", codex_scope.group(0)
-        line = bodies.line_for(codex_scope.group(0), codex_line)
+        status, severity, evidence, matched = "WARN", "warning", "Codex body/header includes prompt_cache_key, but backend cache-key contract is not publicly verified", codex_scope.group(0)
+        line = codex_line + codex_fn.count("\n", 0, codex_scope.start()) if codex_scope.group(0) in codex_fn else codex_line
     else:
         status, severity, evidence, matched = "FAIL", "error", "Codex request body/headers lack chosen stable cache-scope field or header", None
         line = codex_line
@@ -438,9 +438,9 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
             line,
             "codex_responses_body/codex_sse_headers",
             evidence,
-            "openai-codex requests send a stable non-secret cache scope in the chosen supported shape",
-            "Codex requests cannot be statically verified for provider prompt-cache scope reuse.",
-            "Choose the Codex-supported cache scope field/header and emit it from non-secret ProviderRequest cache scope.",
+            "Codex cache scope is documented but its backend acceptance and scope are unverified",
+            "Static source evidence must not be presented as verified Codex cache behavior.",
+            "Obtain an authoritative Codex contract or scrubbed credentialed capture before changing wire shape.",
             ["src/providers/request.rs", "src/providers/openai/bodies.rs", "src/providers/openai/headers.rs"],
             matched,
         )
@@ -467,7 +467,7 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
             "streaming Chat Completions request asks provider to include usage telemetry",
             "Some providers omit final usage blocks unless stream_options.include_usage is set, hiding cached-token telemetry.",
             "Add stream_options: {include_usage: true} for streaming Chat Completions if provider-compatible.",
-            ["src/providers/openai/bodies.rs", "src/providers/stream.rs"],
+            ["src/providers/openai/bodies.rs", "src/providers/stream/mod.rs"],
             matched,
         )
     )
@@ -493,7 +493,7 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
             "Responses cached token telemetry maps to Usage.cache_read",
             "Provider cache hits may occur but remain invisible in runtime usage reporting.",
             "Parse usage.input_tokens_details.cached_tokens and response.usage.input_tokens_details.cached_tokens into cache_read.",
-            ["src/providers/stream.rs"],
+            ["src/providers/stream/mod.rs"],
             matched,
         )
     )
@@ -518,14 +518,14 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
             "Chat Completions cached token telemetry maps to Usage.cache_read",
             "Chat Completions prompt-cache hits are not reflected in Usage.cache_read.",
             "Parse usage.prompt_tokens_details.cached_tokens into cache_read, falling back alongside input_tokens_details.",
-            ["src/providers/stream.rs"],
+            ["src/providers/stream/mod.rs"],
             matched,
         )
     )
 
-    if "cache_write_tokens" in parse_usage_fn:
-        status, severity, evidence, matched = "PASS", "info", "usage parser reads cache_write_tokens", "cache_write_tokens"
-        line = stream.line_for("cache_write_tokens", parse_usage_line)
+    if "cache_write_tokens" in parse_usage_fn and "input_tokens_details" in parse_usage_fn and "prompt_tokens_details" in parse_usage_fn:
+        status, severity, evidence, matched = "PASS", "info", "usage parser reads root and nested cache-write token locations", "cache_write_tokens"
+        line = parse_usage_line + parse_usage_fn.count("\n", 0, parse_usage_fn.find("cache_write_tokens"))
     else:
         status, severity, evidence, matched = "FAIL", "error", "usage parser does not read cache_write_tokens", None
         line = parse_usage_line
@@ -543,7 +543,7 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
             "provider cache-write token telemetry maps to Usage.cache_write",
             "Cache population telemetry remains hidden from users and diagnostics.",
             "Parse cache_write_tokens into Usage.cache_write.",
-            ["src/providers/stream.rs"],
+            ["src/providers/stream/mod.rs"],
             matched,
         )
     )
@@ -748,13 +748,16 @@ struct OpenAiCompatibleProvider { use_responses_endpoint: bool, chat_completions
 """,
         encoding="utf-8",
     )
-    (root / "src/providers/stream.rs").write_text(
+    (root / "src/providers/stream").mkdir()
+    (root / "src/providers/stream/mod.rs").write_text(
         """
 fn parse_usage(value: &Value) -> Option<Usage> {
     let usage = value.pointer("/usage")?;
     let cache_read = usage.get("input_tokens_details").and_then(|d| d.get("cached_tokens"))
         .or_else(|| usage.get("prompt_tokens_details").and_then(|d| d.get("cached_tokens")))?;
-    let cache_write = usage.get("cache_write_tokens");
+    let cache_write = usage.get("cache_write_tokens")
+        .or_else(|| usage.get("input_tokens_details").and_then(|d| d.get("cache_write_tokens")))
+        .or_else(|| usage.get("prompt_tokens_details").and_then(|d| d.get("cache_write_tokens")));
     Some(Usage::default())
 }
 """,
@@ -773,14 +776,25 @@ def run_self_test() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         good = Path(temp_dir) / "good"
         write_fixture_repo(good)
-        good_result = audit(good.resolve(), strict=True)
-        assert good_result["overall_status"] == "PASS", good_result
-        assert all(item["status"] == "PASS" for item in good_result["findings"]), good_result
+        good_result = audit(good.resolve(), strict=False)
+        assert good_result["overall_status"] == "WARN", good_result
+        assert sum(item["status"] == "WARN" for item in good_result["findings"]) == 1, good_result
+        assert all(item["status"] in {"PASS", "WARN"} for item in good_result["findings"]), good_result
         statuses = {item["id"]: item["status"] for item in good_result["findings"]}  # type: ignore[index]
         assert statuses["stable_prefix.system_first"] == "PASS", statuses
         assert statuses["stable_prefix.user_after_replay"] == "PASS", statuses
         assert statuses["stable_prefix.no_obvious_ephemeral_prefix"] == "PASS", statuses
+        findings = {item["id"]: item for item in good_result["findings"]}  # type: ignore[index]
+        assert findings["codex.cache_scope"]["file"] == "src/providers/openai/bodies.rs", findings["codex.cache_scope"]
+        assert findings["codex.cache_scope"]["line"] == 9, findings["codex.cache_scope"]
+        assert findings["usage.cached_tokens.responses"]["file"] == "src/providers/stream/mod.rs", findings["usage.cached_tokens.responses"]
+        assert findings["usage.cached_tokens.responses"]["line"] == 4, findings["usage.cached_tokens.responses"]
+        assert findings["usage.cached_tokens.chat"]["file"] == "src/providers/stream/mod.rs", findings["usage.cached_tokens.chat"]
+        assert findings["usage.cached_tokens.chat"]["line"] == 5, findings["usage.cached_tokens.chat"]
+        assert findings["usage.cache_write"]["file"] == "src/providers/stream/mod.rs", findings["usage.cache_write"]
+        assert findings["usage.cache_write"]["line"] == 6, findings["usage.cache_write"]
         assert statuses["usage.cached_tokens.chat"] == "PASS", statuses
+        assert statuses["codex.cache_scope"] == "WARN", statuses
 
         bad_user = Path(temp_dir) / "bad_user"
         write_fixture_repo(bad_user, user_first=True)

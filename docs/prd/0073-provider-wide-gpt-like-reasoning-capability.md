@@ -1,9 +1,9 @@
 # PRD-0073: Provider-Wide GPT-Like Reasoning Capability
 
-- **Status:** Active
+- **Status:** Superseded by PRD-0074
 - **Date:** 2026-07-11
 - **Author:** Magi Metal
-- **Related:** [ADR-0049](../adr/0049-provider-wide-gpt-like-reasoning-capability.md), [PRD-0072](0072-custom-provider-reasoning-protocol.md), [PRD-0040](0040-model-thinking-level-control.md)
+- **Related:** [ADR-0049](../adr/0049-provider-wide-gpt-like-reasoning-capability.md), [ADR-0051](../adr/0051-metadata-gated-custom-gpt-like-reasoning-capability.md), [PRD-0072](0072-custom-provider-reasoning-protocol.md), [PRD-0040](0040-model-thinking-level-control.md)
 - **Supersedes:** PRD-0072 capability-criteria only (PRD-0072 remains the record of shipped protocol-specific request-field serialization; see revision note)
 
 ## Problem Statement
@@ -76,4 +76,6 @@ Omitting `reasoning_protocol` is intentionally an implicit provider-wide GPT-lik
 
 ## Revision History
 
+
+- 2026-07-11: Superseded by PRD-0074; implementation correction changed custom GPT-like capability from provider-wide assertion to metadata-gated exposure. Codex cache-key behavior remains unverified.
 - 2026-07-11: Active. Supersedes PRD-0072 capability-resolution criteria; PRD-0072 remains the historical record of shipped protocol-specific request-field serialization and is cross-linked here.

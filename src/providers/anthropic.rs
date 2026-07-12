@@ -35,14 +35,14 @@ const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 const ANTHROPIC_STREAM_RECENT_EVENT_LIMIT: usize = 5;
 const ANTHROPIC_STREAM_TRACE_EVENT_LIMIT: usize = 16;
 const ANTHROPIC_STREAM_TRACE_PENDING_TOOL_LIMIT: usize = 16;
-pub(crate) const ANTHROPIC_EXTENDED_CACHE_TTL_BETA: &str = "extended-cache-ttl-2025-04-11";
+// One-hour cache TTL is generally available; no beta header required.
 
 #[derive(Clone)]
 pub struct AnthropicProvider<T> {
     model: String,
     api_key: String,
     transport: T,
-    cache_ttl: AnthropicCacheTtl,
+    cache_ttl: Option<AnthropicCacheTtl>,
     max_output_tokens: Option<u64>,
     thinking_level: ThinkingLevel,
 }
@@ -67,13 +67,13 @@ impl<T> AnthropicProvider<T> {
             model: model.into(),
             api_key: api_key.into(),
             transport,
-            cache_ttl: AnthropicCacheTtl::default(),
+            cache_ttl: None,
             max_output_tokens: None,
             thinking_level: ThinkingLevel::Default,
         }
     }
 
-    pub fn with_cache_ttl(mut self, cache_ttl: AnthropicCacheTtl) -> Self {
+    pub fn with_cache_ttl(mut self, cache_ttl: Option<AnthropicCacheTtl>) -> Self {
         self.cache_ttl = cache_ttl;
         self
     }
@@ -92,7 +92,7 @@ impl<T> AnthropicProvider<T> {
         HttpRequest {
             method: "POST".to_string(),
             url: ANTHROPIC_MESSAGES_URL.to_string(),
-            headers: anthropic_headers(&self.api_key, "text/event-stream", self.cache_ttl),
+            headers: anthropic_headers(&self.api_key, "text/event-stream"),
             body: anthropic_messages_body_with_cache_ttl(
                 &self.model,
                 request,
@@ -107,11 +107,7 @@ impl<T> AnthropicProvider<T> {
         HttpRequest {
             method: "GET".to_string(),
             url: format!("{ANTHROPIC_MODELS_URL}?limit=1000"),
-            headers: anthropic_headers(
-                &self.api_key,
-                "application/json",
-                AnthropicCacheTtl::FiveMinutes,
-            ),
+            headers: anthropic_headers(&self.api_key, "application/json"),
 
             body: Value::Null,
         }
@@ -153,12 +149,8 @@ impl<T: HttpTransport + Send + Sync> crate::providers::Provider for AnthropicPro
     }
 }
 
-fn anthropic_headers(
-    api_key: &str,
-    accept: &str,
-    cache_ttl: AnthropicCacheTtl,
-) -> BTreeMap<String, String> {
-    let mut headers = BTreeMap::from([
+fn anthropic_headers(api_key: &str, accept: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
         ("accept".to_string(), accept.to_string()),
         (
             "anthropic-version".to_string(),
@@ -167,14 +159,7 @@ fn anthropic_headers(
         ("content-type".to_string(), "application/json".to_string()),
         ("user-agent".to_string(), package_user_agent()),
         ("x-api-key".to_string(), api_key.to_string()),
-    ]);
-    if cache_ttl == AnthropicCacheTtl::OneHour {
-        headers.insert(
-            "anthropic-beta".to_string(),
-            ANTHROPIC_EXTENDED_CACHE_TTL_BETA.to_string(),
-        );
-    }
-    headers
+    ])
 }
 
 pub(crate) fn anthropic_messages_body(
@@ -185,20 +170,19 @@ pub(crate) fn anthropic_messages_body(
     anthropic_messages_body_with_cache_ttl(
         model,
         request,
-        AnthropicCacheTtl::default(),
+        None,
         max_output_tokens,
         ThinkingLevel::Default,
     )
 }
-
 pub(crate) fn anthropic_messages_body_with_cache_ttl(
     model: &str,
     request: &ProviderRequest,
-    cache_ttl: AnthropicCacheTtl,
+    cache_ttl: Option<AnthropicCacheTtl>,
     max_output_tokens: Option<u64>,
     thinking_level: ThinkingLevel,
 ) -> Value {
-    anthropic_messages_body_with_system_prefix(
+    anthropic_messages_body_with_system_prefix_inner(
         model,
         request,
         None,
@@ -1300,15 +1284,14 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_request_default_cache_control_uses_five_minute_shape() {
+    fn anthropic_request_default_omits_cache_control() {
         let body = anthropic_messages_body(
             "claude-test",
             &ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
             None,
         );
 
-        assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
-        assert!(body["cache_control"].get("ttl").is_none());
+        assert!(body.get("cache_control").is_none());
     }
 
     #[test]
@@ -1333,7 +1316,7 @@ mod tests {
     fn anthropic_request_one_hour_cache_control_emits_ttl() {
         let provider =
             AnthropicProvider::new("claude-test", "secret", CapturingTransport::default())
-                .with_cache_ttl(AnthropicCacheTtl::OneHour);
+                .with_cache_ttl(Some(AnthropicCacheTtl::OneHour));
         let http = provider.build_http_request(&ProviderRequest::new(
             "ignored",
             vec![ChatMessage::user("hello")],
@@ -1343,10 +1326,7 @@ mod tests {
             http.body["cache_control"],
             json!({"type":"ephemeral","ttl":"1h"})
         );
-        assert_eq!(
-            http.headers["anthropic-beta"],
-            ANTHROPIC_EXTENDED_CACHE_TTL_BETA
-        );
+        assert!(!http.headers.contains_key("anthropic-beta"));
     }
 
     #[test]

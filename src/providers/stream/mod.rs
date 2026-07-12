@@ -560,6 +560,16 @@ fn parse_usage(value: &Value) -> Option<ParsedUsage> {
         .unwrap_or_default();
     let cache_write = usage
         .get("cache_write_tokens")
+        .or_else(|| {
+            usage
+                .get("input_tokens_details")
+                .and_then(|details| details.get("cache_write_tokens"))
+        })
+        .or_else(|| {
+            usage
+                .get("prompt_tokens_details")
+                .and_then(|details| details.get("cache_write_tokens"))
+        })
         .and_then(Value::as_u64)
         .unwrap_or_default();
     let total = usage
@@ -795,6 +805,8 @@ mod tests {
                 "prompt_tokens": 11,
                 "completion_tokens": 5,
                 "prompt_tokens_details": {"cached_tokens": 7},
+                "cache_write_tokens": 4,
+                "input_tokens_details": {"cache_write_tokens": 5},
                 "total_tokens": 16
             }
         }))
@@ -805,7 +817,7 @@ mod tests {
                 input: 11,
                 output: 5,
                 cache_read: 7,
-                cache_write: 0,
+                cache_write: 4,
                 total: 16,
                 reasoning_tokens: None,
             }
@@ -828,12 +840,25 @@ mod tests {
                     "input_tokens": 12,
                     "output_tokens": 6,
                     "total_tokens": 18,
-                    "output_tokens_details": {"reasoning_tokens": 5}
+                    "output_tokens_details": {"reasoning_tokens": 5},
+                    "input_tokens_details": {"cache_write_tokens": 3},
+                    "prompt_tokens_details": {"cache_write_tokens": 4},
                 }
             }
         }))
         .unwrap();
         assert_eq!(nested_response_usage.usage.reasoning_tokens, Some(5));
+        assert_eq!(nested_response_usage.usage.cache_write, 3);
+        let root_wins = parse_usage(&json!({
+            "usage": {
+                "input_tokens": 1,
+                "cache_write_tokens": 7,
+                "input_tokens_details": {"cache_write_tokens": 8},
+                "prompt_tokens_details": {"cache_write_tokens": 9}
+            }
+        }))
+        .unwrap();
+        assert_eq!(root_wins.usage.cache_write, 7);
     }
 
     #[test]

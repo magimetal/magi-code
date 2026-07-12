@@ -201,7 +201,6 @@ fn provider_from_selection_with_anthropic_cache_ttl(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
         ),
         (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::ApiKey { key }) => {
-            let cache_ttl = anthropic_cache_ttl.unwrap_or_default();
             let max_output_tokens = crate::model_catalog::cached_model_max_output_tokens(
                 &config.paths,
                 &selection.provider,
@@ -223,7 +222,7 @@ fn provider_from_selection_with_anthropic_cache_ttl(
             );
             Ok(Arc::new(
                 AnthropicProvider::new(selection.model.clone(), key, ReqwestHttpTransport)
-                    .with_cache_ttl(cache_ttl)
+                    .with_cache_ttl(anthropic_cache_ttl)
                     .with_max_output_tokens(max_output_tokens)
                     .with_thinking_level(thinking_level),
             ))

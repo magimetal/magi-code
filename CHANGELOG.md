@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed compaction end-to-end regression fixtures to consume complete local HTTP requests deterministically, and recovered browser operations after internal mutex poisoning instead of panicking.
+- Corrected provider cache accounting and opt-in behavior: nested OpenAI cache-write telemetry now parses, Claude Code cached usage calibrates context like Anthropic, Anthropic/Claude Code cache controls remain absent unless explicitly configured, obsolete one-hour beta headers were removed, and static audit/docs report Codex cache-key scope as unverified.
 
 ## [0.56.3] - 2026-07-11
 
@@ -32,7 +33,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
-- Changed custom-provider GPT-like reasoning to a provider-wide capability assertion (PRD-0073, ADR-0049; supersedes ADR-0048 capability resolution). A `gpt-like` custom provider now exposes `default|low|medium|high` for metadata-free models, aliases, and `extra_models` even without catalog reasoning metadata; explicit catalog `reasoning_efforts` remain authoritative and normalized; custom Anthropic-like keeps `default|high|max` as a serializer constraint; unsupported persisted levels clamp non-destructively to `default`. One shared capability resolver now owns all precedence across Mission Control, main runtime, and subagent overrides. Compatibility behavior change: omitting `reasoning_protocol` is intentionally an implicit GPT-like assertion, so metadata-free custom providers may newly show four selectable levels, persisted `low`/`medium`/`high` may generate GPT reasoning fields, and Responses `default` emits `{"summary":"auto"}` when the capability gate is on. No endpoint, auth, discovery, parser, session, or prompt behavior changed.
+- Corrected custom-provider GPT-like reasoning capability (PRD-0074, ADR-0051; supersedes PRD-0073 and ADR-0049): non-empty catalog `reasoning_efforts` remain authoritative; otherwise `supports_reasoning: true` permits generic levels and missing/false metadata exposes `default` only. `reasoning_protocol` selects request dialect, not model capability. Unsupported persisted levels clamp non-destructively. No endpoint, auth, discovery, parser, session, prompt, or cache-key behavior changed; Codex backend cache-key scope remains unverified.
 ## [0.56.1] - 2026-07-10
 
 ### Fixed

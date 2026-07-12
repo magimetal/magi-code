@@ -898,7 +898,7 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
     );
     assert_eq!(
         cached_thinking_levels_for_model(&paths, "local-ai", "gpt-5", custom_gpt_like),
-        crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec()
+        vec![crate::thinking::ThinkingLevel::Default]
     );
 }
 

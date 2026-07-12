@@ -76,7 +76,7 @@ impl<T> ClaudeCodeProvider<T> {
         Ok(HttpRequest {
             method: "POST".to_string(),
             url: body::messages_url(),
-            headers: headers::claude_code_headers(access_mode, self.cache_ttl),
+            headers: headers::claude_code_headers(access_mode),
             body: body::claude_code_messages_body(
                 &self.model,
                 request,

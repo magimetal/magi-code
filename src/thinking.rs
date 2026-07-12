@@ -230,7 +230,11 @@ fn resolve_capability_levels(
         scope,
         ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike)
     ) {
-        return ThinkingLevel::EFFORT_GENERIC.to_vec();
+        return if catalog.and_then(|metadata| metadata.supports_reasoning) == Some(true) {
+            ThinkingLevel::EFFORT_GENERIC.to_vec()
+        } else {
+            default_thinking_levels()
+        };
     }
     if let Some(levels) = built_in_thinking_levels(provider, model) {
         return levels.to_vec();
@@ -468,20 +472,20 @@ mod tests {
     }
 
     #[test]
-    fn custom_gpt_like_provider_returns_generic_levels_without_metadata() {
+    fn custom_gpt_like_provider_requires_reasoning_metadata() {
         let generic =
             ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
         for model in ["unknown", "gpt-5", "gpt-5.6", "zai/glm-5.2", "extra-model"] {
             assert_eq!(
                 available_thinking_levels("custom-provider", model, None, generic),
-                ThinkingLevel::EFFORT_GENERIC.to_vec(),
+                default_thinking_levels(),
                 "{model}"
             );
         }
     }
 
     #[test]
-    fn custom_gpt_like_provider_coarse_supports_reasoning_stays_generic() {
+    fn custom_gpt_like_provider_boolean_metadata_controls_generic_levels() {
         let generic =
             ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
         for supports_reasoning in [Some(true), Some(false), None] {
@@ -491,7 +495,11 @@ mod tests {
             };
             assert_eq!(
                 available_thinking_levels("custom-provider", "alias", Some(&catalog), generic),
-                ThinkingLevel::EFFORT_GENERIC.to_vec(),
+                if supports_reasoning == Some(true) {
+                    ThinkingLevel::EFFORT_GENERIC.to_vec()
+                } else {
+                    default_thinking_levels()
+                },
                 "supports_reasoning={supports_reasoning:?}"
             );
         }
@@ -537,17 +545,17 @@ mod tests {
         };
         assert_eq!(
             available_thinking_levels("custom-provider", "alias", Some(&empty), generic),
-            ThinkingLevel::EFFORT_GENERIC.to_vec()
+            default_thinking_levels()
         );
     }
 
     #[test]
-    fn custom_gpt_like_scope_wins_over_wildcard_high_max_profile() {
+    fn custom_gpt_like_scope_does_not_infer_capability_from_model_name() {
         let generic =
             ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
         assert_eq!(
             available_thinking_levels("custom-provider", "zai/glm-5.2", None, generic),
-            ThinkingLevel::EFFORT_GENERIC.to_vec()
+            default_thinking_levels()
         );
         let anthropic =
             ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::AnthropicLike);
@@ -595,10 +603,10 @@ mod tests {
             resolve_thinking_level(&available, ThinkingLevel::XHigh),
             ThinkingLevel::Default
         );
-        assert!(available.contains(&ThinkingLevel::High));
+        assert!(!available.contains(&ThinkingLevel::High));
         assert_eq!(
             resolve_thinking_level(&available, ThinkingLevel::High),
-            ThinkingLevel::High
+            ThinkingLevel::Default
         );
         let xhigh_catalog = CatalogThinkingMetadata {
             reasoning_efforts: Some(vec![ThinkingLevel::XHigh]),
@@ -613,10 +621,18 @@ mod tests {
     }
 
     #[test]
-    fn capability_gate_tracks_more_than_one_available_level() {
+    fn capability_gate_requires_reasoning_metadata() {
         let generic =
             ThinkingCapabilityScope::Custom(crate::config::CustomReasoningProtocol::GptLike);
-        let multi = available_thinking_levels("custom-provider", "alias", None, generic);
+        let multi = available_thinking_levels(
+            "custom-provider",
+            "alias",
+            Some(&CatalogThinkingMetadata {
+                reasoning_efforts: None,
+                supports_reasoning: Some(true),
+            }),
+            generic,
+        );
         assert!(multi.len() > 1);
         assert!(multi.contains(&ThinkingLevel::High));
         assert_eq!(

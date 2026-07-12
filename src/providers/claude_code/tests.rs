@@ -541,7 +541,7 @@ fn claude_code_body_and_api_key_headers_include_five_minute_cache_when_configure
 }
 
 #[test]
-fn claude_code_body_and_api_key_headers_include_one_hour_cache_when_configured() {
+fn claude_code_body_and_api_key_headers_include_one_hour_cache_without_obsolete_beta() {
     let provider = ClaudeCodeProvider::new(
         "sonnet",
         ClaudeCodeAuth::ApiKey {
@@ -565,14 +565,13 @@ fn claude_code_body_and_api_key_headers_include_one_hour_cache_when_configured()
         beta_tokens(&http),
         vec![
             "interleaved-thinking-2025-05-14",
-            "fine-grained-tool-streaming-2025-05-14",
-            "extended-cache-ttl-2025-04-11"
+            "fine-grained-tool-streaming-2025-05-14"
         ]
     );
 }
 
 #[test]
-fn claude_code_oauth_headers_include_extended_cache_beta_only_for_one_hour_cache() {
+fn claude_code_oauth_headers_keep_required_betas_for_one_hour_cache() {
     let oauth = auth::ClaudeOAuthCredential {
         access_token: "cc-token".to_string(),
         refresh_token: "cc-refresh".to_string(),
@@ -601,8 +600,7 @@ fn claude_code_oauth_headers_include_extended_cache_beta_only_for_one_hour_cache
             "interleaved-thinking-2025-05-14",
             "fine-grained-tool-streaming-2025-05-14",
             "claude-code-20250219",
-            "oauth-2025-04-20",
-            "extended-cache-ttl-2025-04-11"
+            "oauth-2025-04-20"
         ]
     );
 }

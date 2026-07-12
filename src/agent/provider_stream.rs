@@ -530,7 +530,10 @@ fn event_current_tokens(event: &OutputEvent) -> usize {
 }
 
 fn provider_usage_input_tokens(provider_id: &str, usage: &Usage) -> usize {
-    if provider_id == ANTHROPIC_PROVIDER {
+    if matches!(
+        provider_id,
+        ANTHROPIC_PROVIDER | crate::providers::CLAUDE_CODE_PROVIDER
+    ) {
         let tokens = usage
             .input
             .saturating_add(usage.cache_read)
@@ -591,6 +594,21 @@ fn ttsr_match_from_error(error: &anyhow::Error) -> Option<Box<TtsrMatch>> {
 mod tests {
     use super::*;
     use crate::providers::error::ProviderError;
+    #[test]
+    fn anthropic_family_usage_accounting_includes_cached_tokens() {
+        let usage = Usage {
+            input: 10,
+            cache_read: 20,
+            cache_write: 30,
+            ..Usage::default()
+        };
+        assert_eq!(provider_usage_input_tokens(ANTHROPIC_PROVIDER, &usage), 60);
+        assert_eq!(
+            provider_usage_input_tokens(crate::providers::CLAUDE_CODE_PROVIDER, &usage),
+            60
+        );
+        assert_eq!(provider_usage_input_tokens("custom", &usage), 10);
+    }
 
     #[test]
     fn auto_continue_block_reason_explains_partial_tool_call_progress() {

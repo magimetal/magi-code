@@ -1,9 +1,9 @@
 # ADR-0049: Provider-Wide GPT-Like Reasoning Capability
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0051
 - **Date:** 2026-07-11
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0073](../prd/0073-provider-wide-gpt-like-reasoning-capability.md), [ADR-0031](0031-custom-provider-endpoint-selection-config.md)
+- **Related:** [PRD-0073](../prd/0073-provider-wide-gpt-like-reasoning-capability.md), [PRD-0074](../prd/0074-metadata-gated-custom-gpt-like-reasoning-capability.md), [ADR-0031](0031-custom-provider-endpoint-selection-config.md)
 - **Supersedes:** [ADR-0048](0048-custom-provider-reasoning-protocol.md) (metadata-gated GPT-like capability resolution only; protocol-specific request serialization contract from ADR-0048 remains in force)
 
 ## Context
@@ -114,3 +114,5 @@ ADR-0031 governs custom endpoint selection only and is not modified. ADR-0048's 
 ## Status History
 
 - 2026-07-11: Accepted; supersedes ADR-0048's metadata-gated GPT-like capability decision while retaining ADR-0048 request-serialization contract.
+
+- 2026-07-11: Superseded by ADR-0051 because the provider-wide GPT-like capability assertion was materially incorrect; metadata-gated capability resolution is now authoritative.

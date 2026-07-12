@@ -435,10 +435,8 @@ fn build_vision_request(
             }
         }
         VisionProvider::ClaudeCode { auth } => {
-            let mut headers = crate::providers::claude_code::headers::claude_code_headers(
-                auth.access_mode(),
-                None,
-            );
+            let mut headers =
+                crate::providers::claude_code::headers::claude_code_headers(auth.access_mode());
             headers.insert("accept".to_string(), "application/json".to_string());
             let system = if auth.access_mode().is_oauth() {
                 format!(
