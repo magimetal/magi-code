@@ -97,6 +97,44 @@ fn model_catalog_parses_current_reasoning_options_and_none_as_default() {
 }
 
 #[test]
+fn current_reasoning_options_require_explicit_reasoning_capability() {
+    for reasoning in [None, Some(false)] {
+        let mut model = serde_json::json!({
+            "reasoning_options": [{"type": "effort", "values": ["low", "high"]}]
+        });
+        if let Some(reasoning) = reasoning {
+            model["reasoning"] = serde_json::Value::Bool(reasoning);
+        }
+        assert_eq!(explicit_reasoning_efforts(&model), None);
+    }
+    assert_eq!(
+        explicit_reasoning_efforts(&serde_json::json!({
+            "reasoning": true,
+            "reasoning_options": [{"type": "effort", "values": ["low", "high"]}]
+        })),
+        Some(vec![
+            ThinkingLevel::Default,
+            ThinkingLevel::Low,
+            ThinkingLevel::High
+        ])
+    );
+}
+
+#[test]
+fn legacy_reasoning_efforts_remain_explicit_compatibility_path() {
+    assert_eq!(
+        explicit_reasoning_efforts(&serde_json::json!({
+            "reasoning": {"efforts": ["low", "high"]}
+        })),
+        Some(vec![
+            ThinkingLevel::Default,
+            ThinkingLevel::Low,
+            ThinkingLevel::High
+        ])
+    );
+}
+
+#[test]
 fn model_catalog_parses_legacy_reasoning_efforts_in_canonical_order() {
     let model = serde_json::json!({"reasoning": {"efforts": ["max", "unknown", "high", "high"]}});
     assert_eq!(
@@ -604,6 +642,7 @@ fn models_dev_fetch_uses_observable_request_timeout() {
 fn models_dev_fetch_rejects_oversized_success_body() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+
     let body = format!(
         r#"{{"openai":{{"models":{{}}}},"padding":"{}"}}"#,
         "x".repeat(MODELS_DEV_BODY_MAX_BYTES as usize + 1)
@@ -633,6 +672,22 @@ fn models_dev_fetch_rejects_oversized_success_body() {
     handle.join().unwrap();
 
     assert!(error.contains("response exceeded"), "{error}");
+}
+
+#[test]
+fn models_dev_fetch_rejects_http_error_before_decoding_json() {
+    let (url, handle) =
+        spawn_delayed_model_catalog_server(None, 503, std::time::Duration::ZERO, None);
+    let error = fetch_models_dev_catalog_with_timeouts(
+        &url,
+        std::time::Duration::from_millis(100),
+        std::time::Duration::from_secs(1),
+    )
+    .unwrap_err()
+    .to_string();
+    handle.join().unwrap();
+
+    assert!(error.contains("503"), "{error}");
 }
 
 #[test]

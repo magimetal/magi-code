@@ -21,6 +21,7 @@ use std::{
 };
 
 const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+// models.dev currently exceeds shared 2 MiB cap; 8 MiB adds bounded headroom without widening unrelated callers.
 const MODELS_DEV_BODY_MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
 // Cache schema 7 invalidates catalogs built before current models.dev reasoning metadata.
@@ -503,7 +504,7 @@ fn load_custom_provider_catalog_with_models_dev(
                 enrich_custom_provider_catalog_with_models_dev_value(items, provider, custom, value)
             })
             .map_err(|error| anyhow::anyhow!("models.dev enrichment fetch failed: {error}")),
-        None => Ok(enrich_custom_provider_catalog(items, provider, custom)),
+        None => enrich_custom_provider_catalog(items, provider, custom),
     })
     .and_then(|items| {
         merge_custom_provider_extra_models(items, provider, &extra_models)
@@ -634,7 +635,8 @@ fn fetch_live_openai_codex_catalog_with_models_dev(
                 .get()
                 .map(|value| enrich_with_models_dev_namespace(entries, value, "openai"))
                 .map_err(|error| format!("models.dev enrichment fetch failed: {error}")),
-            None => Ok(enrich_with_models_dev(entries)),
+            None => enrich_with_models_dev(entries)
+                .map_err(|error| format!("models.dev enrichment fetch failed: {error}")),
         })
 }
 
@@ -735,26 +737,27 @@ fn fetch_models_dev_catalog_with_timeouts(
             format!("magi-code/{}", env!("CARGO_PKG_VERSION")),
         )
         .send()?;
+    let response = response.error_for_status()?;
     let text = read_bounded_response_text(response, MODELS_DEV_BODY_MAX_BYTES)?;
     Ok(serde_json::from_str::<serde_json::Value>(&text)?)
 }
 
-fn enrich_with_models_dev(entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatalogEntry> {
-    let Ok(value) = fetch_models_dev_catalog() else {
-        return entries;
-    };
-    enrich_with_models_dev_namespace(entries, &value, "openai")
+fn enrich_with_models_dev(
+    entries: Vec<ModelCatalogEntry>,
+) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+    let value = fetch_models_dev_catalog()?;
+    Ok(enrich_with_models_dev_namespace(entries, &value, "openai"))
 }
 
 fn enrich_custom_provider_catalog(
     entries: Vec<ModelCatalogEntry>,
     provider: &str,
     custom: &CustomProviderConfig,
-) -> Vec<ModelCatalogEntry> {
-    let Ok(value) = fetch_models_dev_catalog() else {
-        return entries;
-    };
-    enrich_custom_provider_catalog_with_models_dev_value(entries, provider, custom, &value)
+) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+    let value = fetch_models_dev_catalog()?;
+    Ok(enrich_custom_provider_catalog_with_models_dev_value(
+        entries, provider, custom, &value,
+    ))
 }
 
 fn enrich_custom_provider_catalog_with_models_dev_value(
@@ -853,17 +856,21 @@ fn enrich_with_models_dev_namespace(
 }
 
 fn explicit_reasoning_efforts(model: &serde_json::Value) -> Option<Vec<ThinkingLevel>> {
-    let efforts = model
-        .pointer("/reasoning_options")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|options| {
-            options.iter().find_map(|option| {
-                (option.get("type").and_then(serde_json::Value::as_str) == Some("effort"))
-                    .then(|| option.get("values"))
-                    .flatten()
-                    .and_then(serde_json::Value::as_array)
-            })
+    let efforts = (model.get("reasoning").and_then(serde_json::Value::as_bool) == Some(true))
+        .then(|| {
+            model
+                .pointer("/reasoning_options")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|options| {
+                    options.iter().find_map(|option| {
+                        (option.get("type").and_then(serde_json::Value::as_str) == Some("effort"))
+                            .then(|| option.get("values"))
+                            .flatten()
+                            .and_then(serde_json::Value::as_array)
+                    })
+                })
         })
+        .flatten()
         .or_else(|| {
             model
                 .pointer("/reasoning/efforts")
