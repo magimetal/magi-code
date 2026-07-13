@@ -588,8 +588,13 @@ pub(crate) fn format_rewind_execution_for_tui(
             RestoreStatus::SkipConflict => "skip-conflict",
             RestoreStatus::SkipUnavailable => "skip-unavailable",
         };
+        let reason = result
+            .reason
+            .as_deref()
+            .map(|reason| format!(" ({})", crate::output::redact_sensitive_text(reason)))
+            .unwrap_or_default();
         lines.push(format!(
-            "  - {}: {status}",
+            "  - {}: {status}{reason}",
             redacted_path_for_display(&result.relative_path)
         ));
     }
@@ -755,12 +760,27 @@ mod tests {
             results: vec![RestoreOperationResult {
                 relative_path: "id_rsa".into(),
                 status: RestoreStatus::SkipUnavailable,
+                reason: None,
             }],
         };
 
         assert_no_secret_path(&format_changes_for_tui(&changes));
         assert_no_secret_path(&format_rewind_plan_for_tui(&plan));
         assert_no_secret_path(&format_rewind_execution_for_tui(&execution));
+    }
+
+    #[test]
+    fn rewind_execution_formatter_shows_sanitized_reason() {
+        let execution = crate::checkpoints::RewindExecution {
+            results: vec![crate::checkpoints::RestoreOperationResult {
+                relative_path: "safe.txt".into(),
+                status: RestoreStatus::SkipUnavailable,
+                reason: Some("write failed: sk-testsecret123456789".to_string()),
+            }],
+        };
+        let output = format_rewind_execution_for_tui(&execution);
+        assert!(output.contains("write failed"));
+        assert!(!output.contains("sk-testsecret123456789"));
     }
 
     #[test]

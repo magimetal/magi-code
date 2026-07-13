@@ -147,6 +147,7 @@ fn remove_lock_file_if_unchanged(path: &Path, observed: &LockSnapshot) -> anyhow
 
 struct StaleLockRecoveryGuard {
     path: PathBuf,
+    owner: LockSnapshot,
 }
 
 impl StaleLockRecoveryGuard {
@@ -160,9 +161,46 @@ impl StaleLockRecoveryGuard {
             Ok(mut file) => {
                 writeln!(file, "pid={}", std::process::id())?;
                 file.flush()?;
-                Ok(Some(Self { path }))
+                let owner = LockSnapshot::read(&path)?.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "created recovery guard disappeared before ownership snapshot: {}",
+                        path.display()
+                    )
+                })?;
+                Ok(Some(Self { path, owner }))
             }
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(None),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                let Some(observed) = LockSnapshot::read(&path)? else {
+                    return Ok(None);
+                };
+                let orphaned = {
+                    #[cfg(unix)]
+                    {
+                        match lock_pid_from_contents(&observed.contents) {
+                            LockPid::Dead => true,
+                            LockPid::MissingOrCorrupt => observed.is_older_than(STALE_LOCK_MAX_AGE),
+                            LockPid::Alive => false,
+                        }
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        observed.is_older_than(STALE_LOCK_MAX_AGE)
+                    }
+                };
+                if orphaned {
+                    let Some(current) = LockSnapshot::read(&path)? else {
+                        return Ok(None);
+                    };
+                    if current.same_file_and_contents(&observed) {
+                        match fs::remove_file(&path) {
+                            Ok(()) => return Self::try_acquire(lock_path),
+                            Err(error) if error.kind() == ErrorKind::NotFound => {}
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
+                }
+                Ok(None)
+            }
             Err(error) => Err(error.into()),
         }
     }
@@ -170,7 +208,12 @@ impl StaleLockRecoveryGuard {
 
 impl Drop for StaleLockRecoveryGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if let Err(error) = remove_owned_lock_file(&self.path, &self.owner) {
+            eprintln!(
+                "warning: failed to clean up stale-lock recovery guard {}: {error:#}",
+                self.path.display()
+            );
+        }
     }
 }
 
@@ -648,6 +691,27 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn recover_stale_lock_reclaims_orphaned_recovery_guard() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock = dir.path().join("state.lock");
+        let guard_path = stale_lock_recovery_guard_path(&lock);
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("exit 0")
+            .spawn()
+            .expect("spawn child");
+        let pid = child.id();
+        child.wait().expect("wait child");
+        fs::write(&lock, format!("pid={pid}\n")).expect("write lock");
+        fs::write(&guard_path, format!("pid={pid}\n")).expect("write orphaned guard");
+
+        assert!(recover_stale_lock(&lock).expect("recover lock"));
+        assert!(!lock.exists());
+        assert!(!guard_path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn recover_stale_lock_keeps_live_pid_lock() {
         let dir = tempfile::tempdir().expect("tempdir");
         let lock = dir.path().join("state.lock");
@@ -691,6 +755,25 @@ mod tests {
 
         assert!(!remove_lock_file_if_unchanged(&lock, &observed).expect("guarded remove"));
         assert_eq!(fs::read_to_string(&lock).expect("lock remains"), "pid=1\n");
+    }
+
+    #[test]
+    fn stale_lock_recovery_guard_drop_keeps_replacement_guard() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock = dir.path().join("state.lock");
+        let guard_path = stale_lock_recovery_guard_path(&lock);
+        let guard = StaleLockRecoveryGuard::try_acquire(&lock)
+            .expect("acquire guard")
+            .expect("guard acquired");
+        fs::remove_file(&guard_path).expect("remove original guard");
+        fs::write(&guard_path, "pid=999999\n").expect("write replacement guard");
+
+        drop(guard);
+
+        assert_eq!(
+            fs::read_to_string(&guard_path).expect("replacement remains"),
+            "pid=999999\n"
+        );
     }
 
     #[test]

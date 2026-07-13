@@ -50,6 +50,19 @@ struct LspCleanupHandle {
     child: Arc<Mutex<Child>>,
 }
 
+struct PendingRequestCleanup {
+    pending: PendingMap,
+    id: RequestId,
+}
+
+impl Drop for PendingRequestCleanup {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.remove(&self.id);
+        }
+    }
+}
+
 impl LspCleanupHandle {
     fn terminate(&self) {
         if let Ok(mut child) = self.child.lock() {
@@ -202,30 +215,28 @@ impl LspStdioTransport {
             .lock()
             .map_err(|_| anyhow::anyhow!("LSP pending request map poisoned"))?
             .insert(id.clone(), sender);
+        let _pending_cleanup = PendingRequestCleanup {
+            pending: Arc::clone(&self.pending),
+            id: id.clone(),
+        };
         let message = serde_json::to_value(JsonRpcRequest::new(id.clone(), method, Some(params)))?;
-        if let Err(error) = self.write_value(&message) {
-            let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-            return Err(error);
-        }
+        self.write_value(&message)?;
         let started = Instant::now();
         loop {
             cancellation.check()?;
             let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
-                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
                 bail!("LSP request timed out after {}ms", timeout.as_millis());
             }
             match receiver.recv_timeout(remaining.min(Duration::from_millis(50))) {
                 Ok(result) => return result,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
                     bail!("LSP reader disconnected before response");
                 }
             }
         }
     }
-
     pub(crate) fn notify(&self, method: &str, params: Value) -> anyhow::Result<()> {
         let message = serde_json::to_value(JsonRpcNotification::new(method, Some(params)))?;
         self.write_value(&message)
@@ -511,6 +522,62 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         panic!("child still running after drop");
+    }
+
+    #[test]
+    fn canceled_request_removes_pending_entry_and_server_stays_usable() {
+        let transport = LspStdioTransport::spawn(
+            &lsp_config(
+                "python3",
+                vec![
+                    "-u".to_string(),
+                    "tests/support/fake_lsp_server.py".to_string(),
+                    "slow_references".to_string(),
+                ],
+            ),
+            Path::new("."),
+        )
+        .unwrap();
+        let transport = Mutex::new(transport);
+        transport
+            .lock()
+            .unwrap()
+            .request(
+                "initialize",
+                json!({"rootUri":"file:///tmp"}),
+                Duration::from_secs(1),
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+        let (cancellation, handle) = AgentCancellation::default().child_token();
+        let pending = Arc::clone(&transport.lock().unwrap().pending);
+        thread::scope(|scope| {
+            let request = scope.spawn(|| {
+                transport.lock().unwrap().request(
+                    "textDocument/references",
+                    json!({"textDocument":{"uri":"file:///tmp/file.rs"}}),
+                    Duration::from_secs(2),
+                    &cancellation,
+                )
+            });
+            thread::sleep(Duration::from_millis(100));
+            handle.cancel();
+            let error = request.join().unwrap().unwrap_err();
+            assert_eq!(error.to_string(), "prompt canceled");
+        });
+        assert!(pending.lock().unwrap().is_empty());
+        thread::sleep(Duration::from_millis(1100));
+        assert!(transport.lock().unwrap().is_process_running());
+        transport
+            .lock()
+            .unwrap()
+            .request(
+                "initialize",
+                json!({"rootUri":"file:///tmp"}),
+                Duration::from_secs(1),
+                &AgentCancellation::default(),
+            )
+            .unwrap();
     }
 
     fn wait_for_notification(

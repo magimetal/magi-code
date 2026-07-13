@@ -4,7 +4,7 @@ use crate::{
     persistence::{CrossProcessFileLock, atomic_write},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -361,6 +361,7 @@ pub(crate) struct RewindExecution {
 pub(crate) struct RestoreOperationResult {
     pub(crate) relative_path: PathBuf,
     pub(crate) status: RestoreStatus,
+    pub(crate) reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -690,7 +691,18 @@ fn plan_rewind(
             continue;
         }
         let expected_current = last.post.clone();
-        let current_hash = file_hash(&path).ok().flatten();
+        let current_hash = match file_hash(&path) {
+            Ok(hash) => hash,
+            Err(_) => {
+                operations.push(RestoreOperation {
+                    relative_path,
+                    kind: RestoreOperationKind::SkipUnavailable {
+                        reason: "hash check failed".to_string(),
+                    },
+                });
+                continue;
+            }
+        };
         if let Some(expected) = expected_current.as_ref() {
             if current_hash.as_deref() != Some(expected.sha256.as_str()) {
                 operations.push(RestoreOperation {
@@ -755,9 +767,29 @@ fn plan_rewind(
 }
 
 fn execute_plan(store: &CheckpointStore, plan: &RestorePlan, cwd: &Path) -> RewindExecution {
+    execute_plan_internal(store, plan, cwd, None)
+}
+
+#[cfg(test)]
+fn execute_plan_with_failure(
+    store: &CheckpointStore,
+    plan: &RestorePlan,
+    cwd: &Path,
+    phase: &'static str,
+) -> RewindExecution {
+    execute_plan_internal(store, plan, cwd, Some(phase))
+}
+
+fn execute_plan_internal(
+    store: &CheckpointStore,
+    plan: &RestorePlan,
+    cwd: &Path,
+    injected_failure: Option<&str>,
+) -> RewindExecution {
     let mut results = Vec::new();
     for operation in &plan.operations {
         let path = safe_rewind_target_path(store, cwd, &operation.relative_path);
+        let mut reason = None;
         let status = match (&operation.kind, path) {
             (_, Err(_)) => RestoreStatus::SkipUnavailable,
             (
@@ -767,50 +799,126 @@ fn execute_plan(store: &CheckpointStore, plan: &RestorePlan, cwd: &Path) -> Rewi
                 },
                 Ok(path),
             ) => {
-                if file_hash(&path).ok().flatten().as_deref()
-                    != Some(expected_current.sha256.as_str())
-                {
-                    RestoreStatus::SkipConflict
-                } else if let Ok(bytes) = store.read_blob(pre) {
-                    if atomic_write(&path, &bytes).is_ok() {
-                        RestoreStatus::Restored
-                    } else {
+                let current_hash = if injected_failure == Some("hash") {
+                    Err(anyhow::anyhow!("injected failure"))
+                } else {
+                    file_hash(&path)
+                };
+                match current_hash {
+                    Err(_) => {
+                        reason = Some("hash check failed".to_string());
                         RestoreStatus::SkipUnavailable
                     }
-                } else {
-                    RestoreStatus::SkipUnavailable
+                    Ok(current_hash)
+                        if current_hash.as_deref() != Some(expected_current.sha256.as_str()) =>
+                    {
+                        RestoreStatus::SkipConflict
+                    }
+                    Ok(_) => match if injected_failure == Some("blob read") {
+                        Err(anyhow::anyhow!("injected failure"))
+                    } else {
+                        store.read_blob(pre)
+                    } {
+                        Err(_) => {
+                            reason = Some("blob read failed".to_string());
+                            RestoreStatus::SkipUnavailable
+                        }
+                        Ok(bytes) => match if injected_failure == Some("write") {
+                            Err(anyhow::anyhow!("injected failure"))
+                        } else {
+                            atomic_write(&path, &bytes)
+                        } {
+                            Err(_) => {
+                                reason = Some("write failed".to_string());
+                                RestoreStatus::SkipUnavailable
+                            }
+                            Ok(()) => RestoreStatus::Restored,
+                        },
+                    },
                 }
             }
             (RestoreOperationKind::DeleteCreated { expected_current }, Ok(path)) => {
-                if file_hash(&path).ok().flatten().as_deref()
-                    != Some(expected_current.sha256.as_str())
-                {
-                    RestoreStatus::SkipConflict
-                } else if trash_path(&path).is_ok() {
-                    RestoreStatus::DeletedCreated
+                let current_hash = if injected_failure == Some("hash") {
+                    Err(anyhow::anyhow!("injected failure"))
                 } else {
-                    RestoreStatus::SkipUnavailable
+                    file_hash(&path)
+                };
+                match current_hash {
+                    Err(_) => {
+                        reason = Some("hash check failed".to_string());
+                        RestoreStatus::SkipUnavailable
+                    }
+                    Ok(current_hash)
+                        if current_hash.as_deref() != Some(expected_current.sha256.as_str()) =>
+                    {
+                        RestoreStatus::SkipConflict
+                    }
+                    Ok(_) => {
+                        let result = if injected_failure == Some("trash") {
+                            Err(anyhow::anyhow!("injected failure"))
+                        } else {
+                            trash_path(&path)
+                        };
+                        match result {
+                            Ok(()) => RestoreStatus::DeletedCreated,
+                            Err(_) => {
+                                reason = Some("trash failed".to_string());
+                                RestoreStatus::SkipUnavailable
+                            }
+                        }
+                    }
                 }
             }
             (RestoreOperationKind::ResurrectDeleted { pre }, Ok(path)) => {
                 if path.exists() {
                     RestoreStatus::SkipConflict
-                } else if let Ok(bytes) = store.read_blob(pre) {
-                    if atomic_write(&path, &bytes).is_ok() {
-                        RestoreStatus::ResurrectedDeleted
-                    } else {
-                        RestoreStatus::SkipUnavailable
-                    }
                 } else {
-                    RestoreStatus::SkipUnavailable
+                    match if injected_failure == Some("blob read") {
+                        Err(anyhow::anyhow!("injected failure"))
+                    } else {
+                        store.read_blob(pre)
+                    } {
+                        Err(_) => {
+                            reason = Some("blob read failed".to_string());
+                            RestoreStatus::SkipUnavailable
+                        }
+                        Ok(bytes) => match if injected_failure == Some("write") {
+                            Err(anyhow::anyhow!("injected failure"))
+                        } else {
+                            atomic_write(&path, &bytes)
+                        } {
+                            Err(_) => {
+                                reason = Some("write failed".to_string());
+                                RestoreStatus::SkipUnavailable
+                            }
+                            Ok(()) => RestoreStatus::ResurrectedDeleted,
+                        },
+                    }
                 }
             }
-            (RestoreOperationKind::SkipConflict { .. }, _) => RestoreStatus::SkipConflict,
-            (RestoreOperationKind::SkipUnavailable { .. }, _) => RestoreStatus::SkipUnavailable,
+            (
+                RestoreOperationKind::SkipConflict {
+                    reason: operation_reason,
+                },
+                _,
+            ) => {
+                reason = Some(sanitized_diagnostic(operation_reason.clone()));
+                RestoreStatus::SkipConflict
+            }
+            (
+                RestoreOperationKind::SkipUnavailable {
+                    reason: operation_reason,
+                },
+                _,
+            ) => {
+                reason = Some(sanitized_diagnostic(operation_reason.clone()));
+                RestoreStatus::SkipUnavailable
+            }
         };
         results.push(RestoreOperationResult {
             relative_path: operation.relative_path.clone(),
             status,
+            reason,
         });
     }
     RewindExecution { results }
@@ -847,10 +955,17 @@ pub(crate) fn rewind_event_payload(plan: &RestorePlan, execution: &RewindExecuti
         .iter()
         .map(|result| {
             *counts.entry(result.status).or_default() += 1;
-            serde_json::json!({
-                "path": redacted_path_for_display(&result.relative_path),
-                "status": result.status,
-            })
+            let mut item = serde_json::Map::from_iter([
+                (
+                    "path".to_string(),
+                    json!(redacted_path_for_display(&result.relative_path)),
+                ),
+                ("status".to_string(), json!(result.status)),
+            ]);
+            if let Some(reason) = &result.reason {
+                item.insert("reason".to_string(), json!(reason));
+            }
+            Value::Object(item)
         })
         .collect::<Vec<_>>();
     serde_json::json!({
@@ -1395,6 +1510,107 @@ mod tests {
     }
 
     #[test]
+    fn executor_reports_sanitized_filesystem_failure() {
+        let temp = TempDir::new().unwrap();
+        let context = ctx(&temp);
+        let file = temp.path().join("safe.txt");
+        fs::write(&file, "after").unwrap();
+        capture_file_snapshot(
+            &context,
+            temp.path(),
+            SnapshotTool::Edit,
+            &file,
+            Some(b"before"),
+            Some(b"after"),
+        )
+        .unwrap();
+        let plan = context.store.plan_rewind("session", temp.path(), 1);
+        let execution = execute_plan_with_failure(&context.store, &plan, temp.path(), "write");
+        let result = &execution.results[0];
+        assert_eq!(result.status, RestoreStatus::SkipUnavailable);
+        assert_eq!(result.reason.as_deref(), Some("write failed"));
+        let payload = rewind_event_payload(&plan, &execution).to_string();
+        assert!(payload.contains("write failed"));
+        assert!(!payload.contains(temp.path().to_string_lossy().as_ref()));
+        assert!(!payload.contains("before"));
+    }
+
+    #[test]
+    fn executor_reports_each_injected_filesystem_failure_phase() {
+        let temp = TempDir::new().unwrap();
+        let context = ctx(&temp);
+        let file = temp.path().join("safe.txt");
+        fs::write(&file, "after").unwrap();
+        capture_file_snapshot(
+            &context,
+            temp.path(),
+            SnapshotTool::Edit,
+            &file,
+            Some(b"before"),
+            Some(b"after"),
+        )
+        .unwrap();
+        let plan = context.store.plan_rewind("session", temp.path(), 1);
+        for (phase, reason) in [
+            ("hash", "hash check failed"),
+            ("blob read", "blob read failed"),
+            ("write", "write failed"),
+        ] {
+            let result =
+                &execute_plan_with_failure(&context.store, &plan, temp.path(), phase).results[0];
+            assert_eq!(result.status, RestoreStatus::SkipUnavailable);
+            assert_eq!(result.reason.as_deref(), Some(reason));
+        }
+    }
+
+    #[test]
+    fn executor_reports_trash_failure() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let file = temp.path().join("created.txt");
+        fs::write(&file, "created").unwrap();
+        let plan = RestorePlan {
+            session_id: "session".to_string(),
+            target_turn: 1,
+            latest_turn: Some(1),
+            diagnostics: Vec::new(),
+            operations: vec![RestoreOperation {
+                relative_path: PathBuf::from("created.txt"),
+                kind: RestoreOperationKind::DeleteCreated {
+                    expected_current: SnapshotBlobRef {
+                        sha256: sha256_hex(b"created"),
+                        bytes: 7,
+                    },
+                },
+            }],
+        };
+        let result = &execute_plan_with_failure(&store, &plan, temp.path(), "trash").results[0];
+        assert_eq!(result.status, RestoreStatus::SkipUnavailable);
+        assert_eq!(result.reason.as_deref(), Some("trash failed"));
+    }
+
+    #[test]
+    fn rewind_payload_omits_reason_for_success_and_bounds_diagnostics() {
+        let plan = RestorePlan {
+            session_id: "session".to_string(),
+            target_turn: 1,
+            latest_turn: Some(1),
+            diagnostics: Vec::new(),
+            operations: Vec::new(),
+        };
+        let execution = RewindExecution {
+            results: vec![RestoreOperationResult {
+                relative_path: PathBuf::from("safe.txt"),
+                status: RestoreStatus::Restored,
+                reason: None,
+            }],
+        };
+        let item = &rewind_event_payload(&plan, &execution)["paths"][0];
+        assert_eq!(item, &json!({"path":"safe.txt", "status":"restored"}));
+        assert_eq!(sanitized_diagnostic("x".repeat(600)).chars().count(), 500);
+    }
+
+    #[test]
     fn secret_paths_are_redacted_from_changes_payload_and_replay() {
         let temp = TempDir::new().unwrap();
         let store = store(&temp);
@@ -1436,14 +1652,17 @@ mod tests {
                 RestoreOperationResult {
                     relative_path: PathBuf::from("auth.json"),
                     status: RestoreStatus::SkipUnavailable,
+                    reason: None,
                 },
                 RestoreOperationResult {
                     relative_path: PathBuf::from(".env"),
                     status: RestoreStatus::SkipUnavailable,
+                    reason: None,
                 },
                 RestoreOperationResult {
                     relative_path: PathBuf::from("id_rsa"),
                     status: RestoreStatus::SkipUnavailable,
+                    reason: None,
                 },
             ],
         };

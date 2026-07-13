@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Fixed compaction end-to-end regression fixtures to consume complete local HTTP requests deterministically, and recovered browser operations after internal mutex poisoning instead of panicking.
 - Corrected provider cache accounting and opt-in behavior: nested OpenAI cache-write telemetry now parses, Claude Code cached usage calibrates context like Anthropic, Anthropic/Claude Code cache controls remain absent unless explicitly configured, obsolete one-hour beta headers were removed, and static audit/docs report Codex cache-key scope as unverified.
+- Fixed orphaned stale-lock recovery guards, canceled LSP requests retaining pending entries, and rewind results dropping bounded, redacted filesystem diagnostics.
 
 ## [0.56.3] - 2026-07-11
 
