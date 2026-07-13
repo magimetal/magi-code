@@ -464,6 +464,14 @@ fn sanitize_codex_replayed_response_item(item: &Value) -> Value {
         }
         fields.remove("tool_calls");
     }
+    if matches!(
+        item.get("type").and_then(Value::as_str),
+        Some("reasoning" | "function_call")
+    ) && let Value::Object(fields) = &mut item
+    {
+        fields.remove("id");
+        fields.remove("status");
+    }
     item
 }
 

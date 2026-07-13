@@ -532,7 +532,7 @@ fn custom_responses_body_preserves_tool_continuation_and_reasoning_shape() {
 }
 
 #[test]
-fn codex_responses_body_keeps_replayed_response_item_metadata() {
+fn codex_responses_body_strips_unstored_response_item_ids() {
     let request = ProviderRequest::from_conversation(
         "model-a",
         vec![
@@ -558,10 +558,16 @@ fn codex_responses_body_keeps_replayed_response_item_metadata() {
     let input = body["input"].as_array().unwrap();
 
     assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
-    assert_eq!(input[1]["id"], "rs_codex");
-    assert!(input[1].get("status").is_some());
-    assert_eq!(input[2]["id"], "fc_codex");
-    assert_eq!(input[2]["status"], "completed");
+    assert!(input[1].get("id").is_none());
+    assert!(input[1].get("status").is_none());
+    assert!(input[2].get("id").is_none());
+    assert!(input[2].get("status").is_none());
+    assert_eq!(input[1]["type"], "reasoning");
+    assert_eq!(input[1]["summary"], json!([]));
+    assert_eq!(input[2]["type"], "function_call");
+    assert_eq!(input[2]["call_id"], "call_codex");
+    assert_eq!(input[2]["name"], "read");
+    assert_eq!(input[2]["arguments"], "{\"path\":\"a.txt\"}");
 }
 
 #[test]
