@@ -10,6 +10,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Hardened agent durability and replay: encrypted reasoning content is excluded from persisted response items, tool calls are durable before dispatch, steering input is retained until persistence succeeds, and provider-driven tool continuations are bounded at 64 per turn.
 - Fixed Codex store=false replay sending stale server-generated reasoning/function-call item IDs (`rs_*`/`fc_*`) that were never persisted server-side, causing 404 on session resume. Codex body sanitizer now strips output-only `id`/`status` from replayed reasoning and function_call items while preserving `call_id`, `name`, `arguments`, `summary`, and `encrypted_content`.
+- Hardened provider reliability: Claude OAuth refresh now observes cancellation during header/body waits, uses typed fallback classification, and never falls back to a literal tilde credential path; Anthropic rejects incomplete streamed tool metadata; detachable catalog and error-body workers are capped; semantic-deadline forwarding is enforced for production transports.
 
 ## [0.57.0] - 2026-07-12
 

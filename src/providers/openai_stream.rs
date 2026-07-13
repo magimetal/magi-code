@@ -432,6 +432,15 @@ mod tests {
             on_chunk("data")?;
             Err(ProviderError::transport("connection reset").into())
         }
+        fn stream_json_cancellable_with_semantic_deadline(
+            &self,
+            request: HttpRequest,
+            cancellation: &AgentCancellation,
+            _semantic_deadline: &std::sync::atomic::AtomicU64,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, cancellation, on_chunk)
+        }
     }
 
     struct HttpStatusAfterChunkTransport;
@@ -463,6 +472,15 @@ mod tests {
                 ),
             )
             .into())
+        }
+        fn stream_json_cancellable_with_semantic_deadline(
+            &self,
+            request: HttpRequest,
+            cancellation: &AgentCancellation,
+            _semantic_deadline: &std::sync::atomic::AtomicU64,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, cancellation, on_chunk)
         }
     }
 
@@ -504,6 +522,15 @@ mod tests {
             on_chunk("data")?;
             Err(ProviderError::transport("connection reset").into())
         }
+        fn stream_json_cancellable_with_semantic_deadline(
+            &self,
+            request: HttpRequest,
+            cancellation: &AgentCancellation,
+            _semantic_deadline: &std::sync::atomic::AtomicU64,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, cancellation, on_chunk)
+        }
     }
 
     struct ImmediateErrorTransport;
@@ -526,6 +553,15 @@ mod tests {
         ) -> anyhow::Result<()> {
             cancellation.check()?;
             anyhow::bail!("connection reset")
+        }
+        fn stream_json_cancellable_with_semantic_deadline(
+            &self,
+            request: HttpRequest,
+            cancellation: &AgentCancellation,
+            _semantic_deadline: &std::sync::atomic::AtomicU64,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, cancellation, on_chunk)
         }
     }
 
@@ -575,6 +611,15 @@ mod tests {
                 ScriptStep::Done => on_chunk("data: [DONE]\n\n"),
             }
         }
+        fn stream_json_cancellable_with_semantic_deadline(
+            &self,
+            request: HttpRequest,
+            cancellation: &AgentCancellation,
+            _semantic_deadline: &std::sync::atomic::AtomicU64,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, cancellation, on_chunk)
+        }
     }
 
     struct SingleChunkTransport;
@@ -596,6 +641,15 @@ mod tests {
         ) -> anyhow::Result<()> {
             cancellation.check()?;
             on_chunk("data")
+        }
+        fn stream_json_cancellable_with_semantic_deadline(
+            &self,
+            request: HttpRequest,
+            cancellation: &AgentCancellation,
+            _semantic_deadline: &std::sync::atomic::AtomicU64,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, cancellation, on_chunk)
         }
     }
 

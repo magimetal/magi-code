@@ -11,9 +11,43 @@ use crate::{
     },
 };
 use serde_json::Value;
-use std::{sync::mpsc, thread, time::Duration};
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
 const MODEL_CATALOG_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
+const MODEL_CATALOG_WORKER_LIMIT: usize = 32;
+static MODEL_CATALOG_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+struct ModelCatalogWorkerSlot<'a> {
+    workers: &'a AtomicUsize,
+}
+impl Drop for ModelCatalogWorkerSlot<'_> {
+    fn drop(&mut self) {
+        self.workers.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+fn reserve_model_catalog_worker_slot(workers: &AtomicUsize) -> Option<ModelCatalogWorkerSlot<'_>> {
+    let mut current = workers.load(Ordering::SeqCst);
+    loop {
+        if current >= MODEL_CATALOG_WORKER_LIMIT {
+            return None;
+        }
+        match workers.compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return Some(ModelCatalogWorkerSlot { workers }),
+            Err(next) => current = next,
+        }
+    }
+}
+
+fn reserve_production_model_catalog_worker_slot() -> Option<ModelCatalogWorkerSlot<'static>> {
+    reserve_model_catalog_worker_slot(&MODEL_CATALOG_WORKERS)
+}
 
 pub(crate) const MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES: u64 = DEFAULT_BOUNDED_BODY_MAX_BYTES;
 
@@ -25,9 +59,11 @@ pub(crate) fn fetch_model_catalog_response_text_cancellable(
     cancellation.check()?;
     let provider_id = provider_id.to_string();
     let (sender, receiver) = mpsc::sync_channel(1);
+    let worker_slot = reserve_production_model_catalog_worker_slot().ok_or_else(|| anyhow::anyhow!("model discovery worker limit reached ({MODEL_CATALOG_WORKER_LIMIT}); retry after stalled model discovery requests finish"))?;
     let worker = thread::Builder::new()
         .name("model-catalog-fetch".to_string())
         .spawn(move || {
+            let _worker_slot = worker_slot;
             let _ = sender.send(fetch_model_catalog_response_text_blocking(
                 request,
                 &provider_id,
@@ -189,4 +225,21 @@ fn is_hidden_visibility(visibility: &str) -> bool {
 
 pub fn extract_chatgpt_account_id(access_token: &str) -> anyhow::Result<String> {
     crate::config::extract_chatgpt_account_id_from_jwt(access_token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MODEL_CATALOG_WORKER_LIMIT, reserve_model_catalog_worker_slot};
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn model_catalog_worker_slots_are_hard_capped_and_released() {
+        let workers = AtomicUsize::new(0);
+        let slots = (0..MODEL_CATALOG_WORKER_LIMIT)
+            .map(|_| reserve_model_catalog_worker_slot(&workers).expect("catalog worker slot"))
+            .collect::<Vec<_>>();
+        assert!(reserve_model_catalog_worker_slot(&workers).is_none());
+        drop(slots);
+        assert!(reserve_model_catalog_worker_slot(&workers).is_some());
+    }
 }

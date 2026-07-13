@@ -25,6 +25,35 @@ const PROVIDER_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 const PROVIDER_WORKER_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const PROVIDER_HEADER_WAIT_WORKER_LIMIT: usize = 32;
 const PROVIDER_STREAM_READER_WORKER_LIMIT: usize = 32;
+const PROVIDER_ERROR_BODY_READER_WORKER_LIMIT: usize = 32;
+
+static PROVIDER_ERROR_BODY_READER_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+struct ProviderErrorBodyReaderWorkerSlot;
+
+impl Drop for ProviderErrorBodyReaderWorkerSlot {
+    fn drop(&mut self) {
+        PROVIDER_ERROR_BODY_READER_WORKERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn reserve_provider_error_body_reader_worker_slot() -> Option<ProviderErrorBodyReaderWorkerSlot> {
+    let mut current = PROVIDER_ERROR_BODY_READER_WORKERS.load(Ordering::SeqCst);
+    loop {
+        if current >= PROVIDER_ERROR_BODY_READER_WORKER_LIMIT {
+            return None;
+        }
+        match PROVIDER_ERROR_BODY_READER_WORKERS.compare_exchange(
+            current,
+            current + 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => return Some(ProviderErrorBodyReaderWorkerSlot),
+            Err(next) => current = next,
+        }
+    }
+}
 
 static PROVIDER_STREAM_READER_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -146,10 +175,7 @@ pub trait HttpTransport {
         cancellation: &AgentCancellation,
         semantic_deadline: &std::sync::atomic::AtomicU64,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        let _ = semantic_deadline;
-        self.stream_json_cancellable(request, cancellation, on_chunk)
-    }
+    ) -> anyhow::Result<()>;
 }
 
 #[derive(Debug, Clone, Default)]
@@ -249,7 +275,7 @@ fn send_provider_request_with_header_timeout(
     )
 }
 
-fn run_provider_header_wait_with_idle_timeout<T, F>(
+pub(crate) fn run_provider_header_wait_with_idle_timeout<T, F>(
     operation: F,
     idle_timeout: Duration,
     cancellation: &AgentCancellation,
@@ -347,7 +373,7 @@ fn recv_timeout_cancellable<T>(
     }
 }
 
-fn stream_reader_with_idle_timeout<R>(
+pub(crate) fn stream_reader_with_idle_timeout<R>(
     mut reader: R,
     idle_timeout: Duration,
     cancellation: &AgentCancellation,
@@ -576,10 +602,14 @@ fn read_body_prefix_with_idle_timeout<R>(
 where
     R: Read + Send + 'static,
 {
+    let worker_slot = reserve_provider_error_body_reader_worker_slot().ok_or_else(|| {
+        ProviderError::transport(format!("provider error-body reader worker limit reached ({PROVIDER_ERROR_BODY_READER_WORKER_LIMIT}); retry after stalled provider requests finish"))
+    })?;
     let (sender, receiver) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(1);
     let worker = thread::Builder::new()
         .name("provider-error-body-reader".to_string())
         .spawn(move || {
+            let _worker_slot = worker_slot;
             let mut buffer = [0_u8; 8192];
             loop {
                 let message = match reader.read(&mut buffer) {
@@ -684,9 +714,10 @@ pub(crate) fn sanitize_provider_error_url(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        HttpRequest, HttpTransport, PROVIDER_READ_IDLE_TIMEOUT, provider_client,
-        provider_client_builder, provider_client_is_cached,
-        read_bounded_redacted_response_body_with_limit, redact_response_body,
+        HttpRequest, HttpTransport, PROVIDER_ERROR_BODY_READER_WORKER_LIMIT,
+        PROVIDER_READ_IDLE_TIMEOUT, provider_client, provider_client_builder,
+        provider_client_is_cached, read_bounded_redacted_response_body_with_limit,
+        redact_response_body, reserve_provider_error_body_reader_worker_slot,
         run_provider_header_wait_with_idle_timeout, sanitize_provider_error_url,
         stream_reader_with_idle_timeout,
     };
@@ -706,7 +737,30 @@ mod tests {
         STREAM_READER_TEST_LOCK
             .get_or_init(|| Mutex::new(()))
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[test]
+    fn provider_error_body_reader_worker_slots_are_hard_capped_and_released() {
+        let mut slots = Vec::new();
+        while let Some(slot) = reserve_provider_error_body_reader_worker_slot() {
+            slots.push(slot);
+            assert!(slots.len() <= PROVIDER_ERROR_BODY_READER_WORKER_LIMIT);
+        }
+        assert!(reserve_provider_error_body_reader_worker_slot().is_none());
+        drop(slots);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            if let Some(slot) = reserve_provider_error_body_reader_worker_slot() {
+                drop(slot);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "error-body reader slots did not drain"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     struct CooperativeReader {

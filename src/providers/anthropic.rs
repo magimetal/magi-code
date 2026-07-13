@@ -665,12 +665,20 @@ impl AnthropicStreamParser {
                         let id = value
                             .pointer("/content_block/id")
                             .and_then(Value::as_str)
-                            .unwrap_or_default()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "anthropic provider tool_use content block missing non-empty id"
+                                )
+                            })?
                             .to_string();
                         let name = value
                             .pointer("/content_block/name")
                             .and_then(Value::as_str)
-                            .unwrap_or_default()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                            .ok_or_else(|| anyhow::anyhow!("anthropic provider tool_use content block missing non-empty name"))?
                             .to_string();
                         self.pending_tools.insert(
                             index,
@@ -1092,6 +1100,15 @@ mod tests {
                 ScriptStep::Error(error) => Err(error),
             }
         }
+        fn stream_json_cancellable_with_semantic_deadline(
+            &self,
+            request: HttpRequest,
+            cancellation: &AgentCancellation,
+            _semantic_deadline: &std::sync::atomic::AtomicU64,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, cancellation, on_chunk)
+        }
     }
 
     fn retryable_503_error() -> anyhow::Error {
@@ -1128,6 +1145,15 @@ mod tests {
                 on_chunk(chunk)?;
             }
             Ok(())
+        }
+        fn stream_json_cancellable_with_semantic_deadline(
+            &self,
+            request: HttpRequest,
+            cancellation: &AgentCancellation,
+            _semantic_deadline: &std::sync::atomic::AtomicU64,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, cancellation, on_chunk)
         }
     }
 
@@ -1840,5 +1866,23 @@ mod tests {
         assert_eq!(entries[0].display_name.as_deref(), Some("Claude Test"));
         assert_eq!(entries[0].context_window, Some(200000));
         assert_eq!(entries[0].max_output_tokens, Some(8192));
+    }
+    #[test]
+    fn anthropic_stream_parser_rejects_empty_or_missing_tool_metadata() {
+        let events = [
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"read"}}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call_1"}}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"","name":"read"}}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call_1","name":"   "}}),
+        ];
+        for event in events {
+            let mut parser = AnthropicStreamParser::default();
+            let error = parser
+                .push_chunk_outcome(&format!("data: {event}\n\n"))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("missing non-empty"), "{error}");
+            assert!(parser.pending_tools.is_empty());
+        }
     }
 }

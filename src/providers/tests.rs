@@ -43,6 +43,15 @@ impl HttpTransport for CapturingTransport {
         }
         Ok(())
     }
+    fn stream_json_cancellable_with_semantic_deadline(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        _semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, cancellation, on_chunk)
+    }
 }
 
 enum ScriptStep {
@@ -102,6 +111,15 @@ impl HttpTransport for SlowChunkTransport {
         }
         Ok(())
     }
+    fn stream_json_cancellable_with_semantic_deadline(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        _semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, cancellation, on_chunk)
+    }
 }
 
 struct CancelingChunkTransport {
@@ -146,6 +164,15 @@ impl HttpTransport for CancelingChunkTransport {
         on_chunk(": keepalive\n\n")?;
         *self.chunks_seen.lock().unwrap() += 1;
         Ok(())
+    }
+    fn stream_json_cancellable_with_semantic_deadline(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        _semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, cancellation, on_chunk)
     }
 }
 
@@ -203,6 +230,15 @@ impl HttpTransport for ScriptedTransport {
             }
             ScriptStep::Error(error) => Err(error),
         }
+    }
+    fn stream_json_cancellable_with_semantic_deadline(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        _semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, cancellation, on_chunk)
     }
 }
 

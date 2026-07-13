@@ -4,14 +4,16 @@ use crate::{
     persistence::{CrossProcessFileLock, atomic_write_with_permissions},
 };
 use chrono::Utc;
+#[cfg(test)]
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(test)]
+use std::io::Read;
 #[cfg(target_os = "macos")]
 use std::process::{self as proc_mod, Output, Stdio};
 use std::{
     fmt, fs,
-    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -282,6 +284,39 @@ impl fmt::Debug for RefreshedClaudeToken {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefreshFailureCategory {
+    Transport,
+    HttpStatus(u16),
+    Body,
+    Parse,
+    Canceled,
+}
+
+#[derive(Debug)]
+struct RefreshAttemptError {
+    category: RefreshFailureCategory,
+    error: anyhow::Error,
+}
+
+impl fmt::Display for RefreshAttemptError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error.fmt(formatter)
+    }
+}
+
+impl std::error::Error for RefreshAttemptError {}
+
+impl RefreshAttemptError {
+    fn fallback_allowed(&self) -> bool {
+        matches!(
+            self.category,
+            RefreshFailureCategory::Transport
+                | RefreshFailureCategory::HttpStatus(404 | 405 | 500..=599)
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 struct ReqwestClaudeTokenRefreshTransport;
 
@@ -293,16 +328,21 @@ impl ClaudeTokenRefreshTransport for ReqwestClaudeTokenRefreshTransport {
     ) -> anyhow::Result<RefreshedClaudeToken> {
         match post_refresh_token(PRIMARY_TOKEN_URL, refresh_token, cancellation) {
             Ok(token) => Ok(token),
-            Err(primary) if is_fallback_refresh_error(&primary) => {
-                post_refresh_token(FALLBACK_TOKEN_URL, refresh_token, cancellation).map_err(|fallback| {
-                    anyhow::anyhow!(
+            Err(primary) if primary.fallback_allowed() => {
+                cancellation.check()?;
+                match post_refresh_token(FALLBACK_TOKEN_URL, refresh_token, cancellation) {
+                    Ok(token) => Ok(token),
+                    Err(fallback) if fallback.category == RefreshFailureCategory::Canceled => {
+                        Err(fallback.error)
+                    }
+                    Err(fallback) => Err(anyhow::anyhow!(
                         "Claude Code OAuth refresh failed at primary and fallback endpoints: {}; fallback: {}",
                         redact_sensitive_text(&primary.to_string()),
                         redact_sensitive_text(&fallback.to_string())
-                    )
-                })
+                    )),
+                }
             }
-            Err(error) => Err(error),
+            Err(error) => Err(error.error),
         }
     }
 }
@@ -311,25 +351,79 @@ fn post_refresh_token(
     url: &str,
     refresh_token: &str,
     cancellation: &crate::agent::cancellation::AgentCancellation,
-) -> anyhow::Result<RefreshedClaudeToken> {
-    cancellation.check()?;
-    let response = reqwest::blocking::Client::builder()
+) -> Result<RefreshedClaudeToken, RefreshAttemptError> {
+    cancellation.check().map_err(|error| RefreshAttemptError {
+        category: RefreshFailureCategory::Canceled,
+        error,
+    })?;
+    let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
-        .build()?
-        .post(url)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
-            ("client_id", CLIENT_ID),
-        ])
-        .send()
-        .map_err(|error| anyhow::anyhow!("Claude Code OAuth refresh request failed: {error}"))?;
+        .build()
+        .map_err(|error| RefreshAttemptError {
+            category: RefreshFailureCategory::Transport,
+            error: error.into(),
+        })?;
+    let request = client.post(url).form(&[
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token),
+        ("client_id", CLIENT_ID),
+    ]);
+    let response = crate::providers::transport::run_provider_header_wait_with_idle_timeout(
+        move || {
+            request.send().map_err(|error| {
+                anyhow::anyhow!("Claude Code OAuth refresh request failed: {error}")
+            })
+        },
+        Duration::from_secs(30),
+        cancellation,
+    )
+    .map_err(|error| RefreshAttemptError {
+        category: if cancellation.is_canceled() {
+            RefreshFailureCategory::Canceled
+        } else {
+            RefreshFailureCategory::Transport
+        },
+        error,
+    })?;
+    cancellation.check().map_err(|error| RefreshAttemptError {
+        category: RefreshFailureCategory::Canceled,
+        error,
+    })?;
     let status = response.status();
-    let body = read_limited_refresh_response_body(response, OAUTH_REFRESH_RESPONSE_BODY_MAX_BYTES)
-        .map_err(|error| error.to_string());
-    handle_refresh_response_text(status, body)
+    let mut text = String::new();
+    crate::providers::transport::stream_reader_with_idle_timeout(
+        response,
+        Duration::from_secs(30),
+        cancellation,
+        None,
+        &mut |chunk| {
+            if text.len().saturating_add(chunk.len()) > OAUTH_REFRESH_RESPONSE_BODY_MAX_BYTES as usize {
+                anyhow::bail!("Claude Code OAuth refresh response body exceeded {OAUTH_REFRESH_RESPONSE_BODY_MAX_BYTES} bytes");
+            }
+            text.push_str(chunk);
+            Ok(())
+        },
+    ).map_err(|error| RefreshAttemptError { category: if cancellation.is_canceled() { RefreshFailureCategory::Canceled } else { RefreshFailureCategory::Body }, error })?;
+    cancellation.check().map_err(|error| RefreshAttemptError {
+        category: RefreshFailureCategory::Canceled,
+        error,
+    })?;
+    if !status.is_success() {
+        return Err(RefreshAttemptError {
+            category: RefreshFailureCategory::HttpStatus(status.as_u16()),
+            error: anyhow::anyhow!(
+                "Claude Code OAuth refresh failed with status {status}: {}",
+                redacted_snippet(&text)
+            ),
+        });
+    }
+    parse_refresh_response(&text).map_err(|error| RefreshAttemptError {
+        category: RefreshFailureCategory::Parse,
+        error,
+    })
 }
 
+#[cfg(test)]
 fn read_limited_refresh_response_body<R: Read>(
     reader: R,
     max_bytes: u64,
@@ -343,6 +437,7 @@ fn read_limited_refresh_response_body<R: Read>(
     Ok(text)
 }
 
+#[cfg(test)]
 fn handle_refresh_response_text(
     status: StatusCode,
     text: Result<String, String>,
@@ -356,6 +451,7 @@ fn handle_refresh_response_text(
     parse_refresh_http_response(status, &text)
 }
 
+#[cfg(test)]
 fn parse_refresh_http_response(
     status: StatusCode,
     text: &str,
@@ -367,14 +463,6 @@ fn parse_refresh_http_response(
         );
     }
     parse_refresh_response(text)
-}
-
-fn is_fallback_refresh_error(error: &anyhow::Error) -> bool {
-    let text = error.to_string();
-    text.contains("request failed")
-        || text.contains("status 5")
-        || text.contains("status 404")
-        || text.contains("status 405")
 }
 
 fn parse_refresh_response(text: &str) -> anyhow::Result<RefreshedClaudeToken> {
@@ -441,7 +529,7 @@ fn parse_refresh_response(text: &str) -> anyhow::Result<RefreshedClaudeToken> {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ClaudeCodeCredentialStore {
-    credentials_path: PathBuf,
+    credentials_path: Option<PathBuf>,
     keychain_reader: Arc<dyn ClaudeKeychainReader>,
     refresh_transport: Arc<dyn ClaudeTokenRefreshTransport>,
 }
@@ -452,7 +540,7 @@ impl Default for ClaudeCodeCredentialStore {
             std::env::var_os(CLAUDE_CODE_CREDENTIALS_PATH_ENV).filter(|value| !value.is_empty())
         {
             return Self {
-                credentials_path: PathBuf::from(path),
+                credentials_path: Some(PathBuf::from(path)),
                 keychain_reader: Arc::new(DisabledKeychainReader),
                 refresh_transport: Arc::new(ReqwestClaudeTokenRefreshTransport),
             };
@@ -476,7 +564,7 @@ impl ClaudeCodeCredentialStore {
     #[cfg(test)]
     pub(crate) fn with_credentials_path(path: PathBuf) -> Self {
         Self {
-            credentials_path: path,
+            credentials_path: Some(path),
             keychain_reader: Arc::new(NoopKeychainReader),
             refresh_transport: Arc::new(ReqwestClaudeTokenRefreshTransport),
         }
@@ -489,7 +577,7 @@ impl ClaudeCodeCredentialStore {
         refresh_transport: Arc<dyn ClaudeTokenRefreshTransport>,
     ) -> Self {
         Self {
-            credentials_path: path,
+            credentials_path: Some(path),
             keychain_reader,
             refresh_transport,
         }
@@ -504,17 +592,20 @@ impl ClaudeCodeCredentialStore {
             )
             .map(Some);
         }
-        match fs::read_to_string(&self.credentials_path) {
+        let Some(path) = &self.credentials_path else {
+            return Ok(None);
+        };
+        match fs::read_to_string(path) {
             Ok(text) => parse_oauth_credential_json(
                 &text,
-                ClaudeCredentialSource::File(self.credentials_path.clone()),
+                ClaudeCredentialSource::File(path.clone()),
                 Arc::new(self.clone()),
             )
             .map(Some),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(anyhow::anyhow!(
                 "failed reading Claude Code credentials at {}: {error}",
-                self.credentials_path.display()
+                path.display()
             )),
         }
     }
@@ -743,6 +834,9 @@ fn parse_oauth_credential_json(
     })
 }
 
+pub(crate) fn missing_claude_code_auth_message() -> String {
+    "provider 'claude-code' requires Claude Code OAuth credentials from macOS Keychain service 'Claude Code-credentials' or ~/.claude/.credentials.json, or explicit provider-keyed API key auth in magi-code auth.json; API-key fallback bills Anthropic API credits".to_string()
+}
 pub(crate) fn is_oauth_token(token: &str) -> bool {
     (token.starts_with("sk-ant-") && !token.starts_with("sk-ant-api"))
         || token.starts_with("eyJ")
@@ -754,10 +848,6 @@ pub(crate) fn is_api_key_token(token: &str) -> bool {
     token.starts_with("sk-ant-api")
 }
 
-pub(crate) fn missing_claude_code_auth_message() -> String {
-    "provider 'claude-code' requires Claude Code OAuth credentials from macOS Keychain service 'Claude Code-credentials' or ~/.claude/.credentials.json, or explicit provider-keyed API key auth in magi-code auth.json; API-key fallback bills Anthropic API credits".to_string()
-}
-
 fn source_label(source: &ClaudeCredentialSource) -> String {
     match source {
         ClaudeCredentialSource::Keychain => "macOS Keychain".to_string(),
@@ -765,11 +855,8 @@ fn source_label(source: &ClaudeCredentialSource) -> String {
     }
 }
 
-fn default_credentials_path() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("~"))
-        .join(".claude")
-        .join(".credentials.json")
+fn default_credentials_path() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(".claude").join(".credentials.json"))
 }
 
 fn redacted_snippet(text: &str) -> String {
@@ -814,7 +901,67 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use crate::agent::cancellation::{AgentCancellation, is_run_canceled};
+    use std::{
+        io::Write,
+        net::TcpListener,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+        thread,
+        time::Instant,
+    };
+
+    fn spawn_stalled_oauth_server(
+        send_headers: bool,
+    ) -> (String, Arc<AtomicBool>, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/oauth/token", listener.local_addr().unwrap());
+        let released = Arc::new(AtomicBool::new(false));
+        let server_released = Arc::clone(&released);
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            if send_headers {
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 128\r\n\r\n{\"access_token\":\"partial")
+                    .unwrap();
+            }
+            while !server_released.load(Ordering::SeqCst) {
+                thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        });
+        (url, released, server)
+    }
+
+    fn assert_refresh_cancels_during_stalled_request(send_headers: bool) {
+        let (url, released, server) = spawn_stalled_oauth_server(send_headers);
+        let (cancellation, handle) = AgentCancellation::default().child_token();
+        let started = Instant::now();
+        let canceler = thread::spawn(move || {
+            thread::sleep(std::time::Duration::from_millis(50));
+            handle.cancel();
+        });
+        let error = post_refresh_token(&url, "synthetic-refresh-token", &cancellation)
+            .unwrap_err()
+            .error;
+        canceler.join().unwrap();
+        released.store(true, Ordering::SeqCst);
+        server.join().unwrap();
+        assert!(is_run_canceled(&error));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn oauth_refresh_cancels_before_response_headers() {
+        assert_refresh_cancels_during_stalled_request(false);
+    }
+
+    #[test]
+    fn oauth_refresh_cancels_during_stalled_response_body() {
+        assert_refresh_cancels_during_stalled_request(true);
+    }
 
     #[derive(Debug)]
     struct ScriptedKeychainReader {
@@ -1276,5 +1423,48 @@ mod tests {
         auth.refresh_if_needed(&crate::agent::cancellation::AgentCancellation::default())
             .unwrap();
         assert_eq!(*calls.lock().unwrap(), 0);
+    }
+    #[test]
+    fn oauth_refresh_fallback_classification_is_typed_and_narrow() {
+        assert!(
+            RefreshAttemptError {
+                category: RefreshFailureCategory::Transport,
+                error: anyhow::anyhow!("transport"),
+            }
+            .fallback_allowed()
+        );
+        for status in [404, 405, 500, 599] {
+            assert!(
+                RefreshAttemptError {
+                    category: RefreshFailureCategory::HttpStatus(status),
+                    error: anyhow::anyhow!("status"),
+                }
+                .fallback_allowed()
+            );
+        }
+        for category in [
+            RefreshFailureCategory::HttpStatus(400),
+            RefreshFailureCategory::Body,
+            RefreshFailureCategory::Parse,
+            RefreshFailureCategory::Canceled,
+        ] {
+            assert!(
+                !RefreshAttemptError {
+                    category,
+                    error: anyhow::anyhow!("failure"),
+                }
+                .fallback_allowed()
+            );
+        }
+    }
+
+    #[test]
+    fn missing_default_credentials_path_does_not_read_relative_tilde_path() {
+        let store = ClaudeCodeCredentialStore {
+            credentials_path: None,
+            keychain_reader: Arc::new(NoopKeychainReader),
+            refresh_transport: Arc::new(ReqwestClaudeTokenRefreshTransport),
+        };
+        assert!(store.read_oauth_credential().unwrap().is_none());
     }
 }

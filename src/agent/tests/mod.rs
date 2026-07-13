@@ -392,6 +392,15 @@ impl HttpTransport for AnthropicPendingToolMessageStopTransport {
         )?;
         on_chunk("data: {\"type\":\"message_stop\"}\n\n")
     }
+    fn stream_json_cancellable_with_semantic_deadline(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        _semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, cancellation, on_chunk)
+    }
 }
 
 struct AnthropicHiddenToolProgressTransport {
@@ -437,6 +446,15 @@ impl HttpTransport for AnthropicHiddenToolProgressTransport {
             "provider stream no semantic progress before timeout",
         )
         .into())
+    }
+    fn stream_json_cancellable_with_semantic_deadline(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        _semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, cancellation, on_chunk)
     }
 }
 

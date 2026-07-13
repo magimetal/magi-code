@@ -25,7 +25,6 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 struct NoopTransport;
-
 fn compressed_tool_request() -> ProviderRequest {
     ProviderRequest::from_conversation(
         "model-a",
@@ -163,6 +162,15 @@ impl HttpTransport for ChunkTransport {
             on_chunk(chunk)?;
         }
         Ok(())
+    }
+    fn stream_json_cancellable_with_semantic_deadline(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        _semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, cancellation, on_chunk)
     }
 }
 
