@@ -2003,3 +2003,35 @@ fn custom_provider_missing_env_is_not_selectable_from_stale_cache() {
     assert!(saved.selected_model.provider.is_none());
     assert!(saved.selected_model.model.is_none());
 }
+
+#[test]
+fn models_dev_refresh_clears_removed_reasoning_capability() {
+    let mut entry = ModelCatalogEntry::new("local-ai", "gpt-test");
+    entry.supports_reasoning = Some(true);
+    entry.reasoning_efforts = Some(ThinkingLevel::EFFORT_GENERIC.to_vec());
+    let entries = enrich_with_models_dev_namespace(
+        vec![entry],
+        &serde_json::json!({"openai": {"models": {"gpt-test": {"reasoning": false}}}}),
+        "openai",
+    );
+    assert_eq!(entries[0].supports_reasoning, Some(false));
+    assert_eq!(entries[0].reasoning_efforts, None);
+}
+
+#[test]
+fn models_dev_source_reports_partial_match_diagnostics() {
+    let lookup = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
+        attempted: true,
+        value: Some(serde_json::json!({"openai": {"models": {"gpt-test": {}}}})),
+    });
+    let source = models_dev_source(
+        &[
+            ModelCatalogEntry::new("local-ai", "gpt-test"),
+            ModelCatalogEntry::new("local-ai", "missing"),
+        ],
+        Some(&lookup),
+        "openai",
+    );
+    assert!(matches!(source, CatalogSource::LivePartialMatch { .. }));
+    assert!(source.notice().unwrap().contains("missing"));
+}

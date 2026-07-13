@@ -496,7 +496,11 @@ fn run_provider_once_streaming_inner(
         &selection.provider,
         &selection.model,
     );
-    if cached_thinking_metadata.is_none() && selected_custom_provider.is_some() {
+    if selected_custom_provider.is_some_and(|_| {
+        cached_thinking_metadata.as_ref().is_none_or(|metadata| {
+            metadata.supports_reasoning.is_none() && metadata.reasoning_efforts.is_none()
+        })
+    }) {
         let _ =
             crate::model_catalog::refresh_catalog_for_provider(&config.paths, &selection.provider);
         cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(

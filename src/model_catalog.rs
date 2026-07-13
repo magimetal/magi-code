@@ -175,6 +175,11 @@ pub enum CatalogSource {
         models: Vec<String>,
     },
     FreshCache,
+    LivePartialMatch {
+        namespace: String,
+        matched: Vec<String>,
+        unmatched: Vec<String>,
+    },
     StaleCache {
         diagnostic: String,
     },
@@ -187,6 +192,15 @@ impl CatalogSource {
             Self::LiveNoMatch { namespace, models } => Some(format!(
                 "models.dev returned no match for namespace '{namespace}' and model(s): {}",
                 models.join(", ")
+            )),
+            Self::LivePartialMatch {
+                namespace,
+                matched,
+                unmatched,
+            } => Some(format!(
+                "models.dev partially matched namespace '{namespace}'; matched: {}, unmatched: {}",
+                matched.join(", "),
+                unmatched.join(", ")
             )),
             Self::FreshCache => None,
             Self::StaleCache { diagnostic } => Some(diagnostic.clone()),
@@ -829,6 +843,9 @@ fn enrich_with_models_dev_namespace(
     namespace: &str,
 ) -> Vec<ModelCatalogEntry> {
     for entry in &mut entries {
+        entry.reasoning_efforts = None;
+        entry.supports_reasoning = None;
+        entry.legacy_supports_reasoning_effort = None;
         let Some(model) = value
             .get(namespace)
             .and_then(|provider| provider.get("models"))
@@ -853,12 +870,11 @@ fn enrich_with_models_dev_namespace(
                 .max_output_tokens
                 .or_else(|| limit.get("output").and_then(serde_json::Value::as_u64));
         }
-        if let Some(efforts) = explicit_reasoning_efforts(model) {
-            entry.reasoning_efforts = entry.reasoning_efforts.take().or(Some(efforts));
-        }
-        if supports_reasoning(model) {
-            entry.supports_reasoning = entry.supports_reasoning.or(Some(true));
-        }
+        entry.reasoning_efforts = explicit_reasoning_efforts(model);
+        entry.supports_reasoning = model
+            .get("reasoning")
+            .and_then(serde_json::Value::as_bool)
+            .or_else(|| supports_reasoning(model).then_some(true));
         if let Some(cost) = model.get("cost") {
             entry.input_cost = entry
                 .input_cost
@@ -901,17 +917,26 @@ fn models_dev_source(
         .and_then(|provider| provider.get("models"));
     let matched = entries
         .iter()
-        .any(|entry| models.and_then(|models| models.get(&entry.model)).is_some());
+        .filter(|entry| models.and_then(|models| models.get(&entry.model)).is_some())
+        .map(|entry| entry.model.clone())
+        .take(8)
+        .collect::<Vec<_>>();
     let unmatched = entries
         .iter()
         .filter(|entry| models.and_then(|models| models.get(&entry.model)).is_none())
         .map(|entry| entry.model.clone())
         .take(8)
         .collect::<Vec<_>>();
-    if !matched && !unmatched.is_empty() {
+    if matched.is_empty() && !unmatched.is_empty() {
         CatalogSource::LiveNoMatch {
             namespace: namespace.to_string(),
             models: unmatched,
+        }
+    } else if !matched.is_empty() && !unmatched.is_empty() {
+        CatalogSource::LivePartialMatch {
+            namespace: namespace.to_string(),
+            matched,
+            unmatched,
         }
     } else {
         CatalogSource::Live
@@ -950,25 +975,43 @@ fn explicit_reasoning_efforts(model: &serde_json::Value) -> Option<Vec<ThinkingL
     let normalized = crate::thinking::normalize_thinking_levels(&levels);
     (normalized != crate::thinking::default_thinking_levels()).then_some(normalized)
 }
+
 pub(crate) fn refresh_catalog_for_provider(paths: &McPaths, provider: &str) -> Result<(), String> {
     let settings =
         read_settings(paths).map_err(|error| format!("settings read failed: {error}"))?;
     let auth =
         crate::config::read_auth(paths).map_err(|error| format!("auth read failed: {error}"))?;
     if let Some(custom) = settings.custom_providers.get(provider) {
-        let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom) else {
-            return Ok(());
-        };
+        let credential = crate::config::resolve_provider_credential(
+            provider,
+            &auth,
+            None,
+            &settings.custom_providers,
+        )
+        .map_err(|error| format!("credential resolution failed: {error}"))?;
+        let api_key = custom_provider_catalog_api_key(provider, credential.as_ref())?;
         let models_dev = SharedModelsDevLookup::default();
         let value = models_dev
             .get()
             .map_err(|error| format!("models.dev enrichment fetch failed: {error}"))?;
-        let entries = enrich_custom_provider_catalog_with_models_dev_value(
-            cached.entries,
-            provider,
-            custom,
-            value,
-        );
+        let entries = crate::providers::OpenAiCompatibleProvider::custom(
+            provider.to_string(),
+            providers::DEFAULT_CODEX_MODEL,
+            api_key,
+            custom.base_url.clone(),
+            custom.use_responses_endpoint,
+            ReqwestHttpTransport,
+        )
+        .discover_model_catalog()
+        .map_err(|error| format!("custom provider discovery failed: {error}"))
+        .and_then(|entries| {
+            let entries = enrich_custom_provider_catalog_with_models_dev_value(
+                entries, provider, custom, value,
+            );
+            let extra_models = crate::config::normalized_extra_models(&custom.extra_models)
+                .map_err(|error| error.to_string())?;
+            merge_custom_provider_extra_models(entries, provider, &extra_models)
+        })?;
         write_custom_provider_catalog_cache(paths, provider, custom, &entries)
             .map_err(|error| format!("catalog cache write failed: {error}"))?;
         return Ok(());
