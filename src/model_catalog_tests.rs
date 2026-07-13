@@ -630,11 +630,10 @@ fn models_dev_fetch_uses_observable_request_timeout() {
         std::time::Duration::from_millis(100),
         std::time::Duration::from_millis(100),
     )
-    .unwrap_err()
-    .to_string();
+    .unwrap_err();
 
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
-    assert!(error.contains("sending request"), "{error}");
+    assert_eq!(error, ModelsDevFetchError::Timeout);
     handle.join().unwrap();
 }
 
@@ -667,11 +666,10 @@ fn models_dev_fetch_rejects_oversized_success_body() {
         std::time::Duration::from_millis(100),
         std::time::Duration::from_secs(5),
     )
-    .unwrap_err()
-    .to_string();
+    .unwrap_err();
     handle.join().unwrap();
 
-    assert!(error.contains("response exceeded"), "{error}");
+    assert_eq!(error, ModelsDevFetchError::BodyLimit);
 }
 
 #[test]
@@ -713,11 +711,35 @@ fn models_dev_fetch_rejects_http_error_before_decoding_json() {
         std::time::Duration::from_millis(100),
         std::time::Duration::from_secs(1),
     )
-    .unwrap_err()
-    .to_string();
+    .unwrap_err();
     handle.join().unwrap();
 
-    assert!(error.contains("503"), "{error}");
+    assert_eq!(error, ModelsDevFetchError::HttpStatus(503));
+}
+
+#[test]
+fn models_dev_failure_categories_are_granular_and_sanitized() {
+    assert_eq!(
+        ModelsDevFetchError::Transport.category(),
+        CatalogRefreshFailureCategory::ModelsDevTransport
+    );
+    assert_eq!(
+        ModelsDevFetchError::Timeout.category(),
+        CatalogRefreshFailureCategory::ModelsDevTimeout
+    );
+    assert_eq!(
+        ModelsDevFetchError::HttpStatus(503).category(),
+        CatalogRefreshFailureCategory::ModelsDevHttpStatus
+    );
+    assert_eq!(
+        ModelsDevFetchError::BodyLimit.category(),
+        CatalogRefreshFailureCategory::ModelsDevBodyLimit
+    );
+    assert_eq!(
+        ModelsDevFetchError::JsonDecode.category(),
+        CatalogRefreshFailureCategory::ModelsDevJsonDecode
+    );
+    assert!(!ModelsDevFetchError::Transport.to_string().contains("http"));
 }
 
 #[test]
@@ -2111,6 +2133,16 @@ fn automatic_refresh_failure_gate_bounds_retries_per_provider() {
     assert!(crate::model_catalog::automatic_refresh_allowed(
         "another-refresh-provider"
     ));
+}
+
+#[test]
+fn automatic_refresh_no_match_gate_bounds_retries_without_affecting_explicit_refresh() {
+    let provider = "automatic-no-match-test-provider";
+    assert!(automatic_refresh_allowed(provider));
+    automatic_refresh_suppressed(provider);
+    assert!(!automatic_refresh_allowed(provider));
+    automatic_refresh_failed_at(provider, Instant::now() - AUTOMATIC_REFRESH_COOLDOWN);
+    assert!(automatic_refresh_allowed(provider));
 }
 
 #[test]

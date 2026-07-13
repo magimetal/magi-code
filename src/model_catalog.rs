@@ -241,27 +241,50 @@ impl ModelsDevLookup {
 
 #[derive(Debug, Default)]
 struct SharedModelsDevLookup {
-    value: OnceLock<anyhow::Result<serde_json::Value>>,
+    value: OnceLock<Result<serde_json::Value, ModelsDevFetchError>>,
 }
 
 impl SharedModelsDevLookup {
     fn from_seeded(lookup: &ModelsDevLookup) -> Self {
         let shared = Self::default();
         if lookup.attempted {
-            let result = lookup
-                .value
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("models.dev lookup failed before enrichment"));
+            let result = lookup.value.clone().ok_or(ModelsDevFetchError::Transport);
             let _ = shared.value.set(result);
         }
         shared
     }
 
-    fn get(&self) -> anyhow::Result<&serde_json::Value> {
+    fn get(&self) -> Result<&serde_json::Value, ModelsDevFetchError> {
         self.value
-            .get_or_init(|| fetch_models_dev_catalog().map_err(|error| anyhow::anyhow!(error)))
+            .get_or_init(fetch_models_dev_catalog)
             .as_ref()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))
+            .map_err(Clone::clone)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+enum ModelsDevFetchError {
+    #[error("models.dev request transport failed")]
+    Transport,
+    #[error("models.dev request timed out")]
+    Timeout,
+    #[error("models.dev returned HTTP status {0}")]
+    HttpStatus(u16),
+    #[error("models.dev response exceeded configured body limit")]
+    BodyLimit,
+    #[error("models.dev returned invalid JSON")]
+    JsonDecode,
+}
+
+impl ModelsDevFetchError {
+    fn category(self) -> CatalogRefreshFailureCategory {
+        match self {
+            Self::Transport => CatalogRefreshFailureCategory::ModelsDevTransport,
+            Self::Timeout => CatalogRefreshFailureCategory::ModelsDevTimeout,
+            Self::HttpStatus(_) => CatalogRefreshFailureCategory::ModelsDevHttpStatus,
+            Self::BodyLimit => CatalogRefreshFailureCategory::ModelsDevBodyLimit,
+            Self::JsonDecode => CatalogRefreshFailureCategory::ModelsDevJsonDecode,
+        }
     }
 }
 
@@ -287,6 +310,9 @@ fn automatic_refresh_allowed_at(provider: &str, now: Instant) -> bool {
 
 pub(crate) fn automatic_refresh_failed(provider: &str) {
     automatic_refresh_failed_at(provider, Instant::now());
+}
+pub(crate) fn automatic_refresh_suppressed(provider: &str) {
+    automatic_refresh_failed(provider);
 }
 
 fn automatic_refresh_failed_at(provider: &str, now: Instant) {
@@ -723,52 +749,6 @@ fn fetch_live_openai_codex_catalog_with_models_dev(
         })
 }
 
-pub fn load_anthropic_catalog(
-    paths: &McPaths,
-    auth_state: &AuthState,
-    preference: CachePreference,
-) -> Result<CatalogLoadResult, String> {
-    if let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
-        && cached.expires_at > Utc::now()
-    {
-        return Ok(CatalogLoadResult {
-            entries: cached.entries,
-            source: CatalogSource::FreshCache,
-        });
-    }
-
-    let live_result = fetch_live_anthropic_catalog(auth_state).and_then(|entries| {
-        write_catalog_cache(paths, providers::ANTHROPIC_PROVIDER, &entries)
-            .map_err(|error| format!("anthropic model catalog cache write failed: {error}"))?;
-        Ok(entries)
-    });
-
-    match live_result {
-        Ok(entries) => Ok(CatalogLoadResult {
-            entries,
-            source: CatalogSource::Live,
-        }),
-        Err(error) => {
-            if preference == CachePreference::AllowStale
-                && let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
-                && !cached.entries.is_empty()
-            {
-                return Ok(CatalogLoadResult {
-                    entries: cached.entries,
-                    source: CatalogSource::StaleCache {
-                        diagnostic: format!(
-                            "using stale anthropic model catalog; live refresh failed: {error}"
-                        ),
-                    },
-                });
-            }
-            Err(format!(
-                "anthropic model discovery unavailable: {error}; set ANTHROPIC_API_KEY and retry /setmodel when network access is available"
-            ))
-        }
-    }
-}
-
 fn fetch_live_anthropic_catalog(auth_state: &AuthState) -> Result<Vec<ModelCatalogEntry>, String> {
     let AuthState::Ready {
         provider,
@@ -795,8 +775,51 @@ fn fetch_live_anthropic_catalog(auth_state: &AuthState) -> Result<Vec<ModelCatal
     .discover_model_catalog()
     .map_err(|error| error.to_string())
 }
+pub fn load_anthropic_catalog(
+    paths: &McPaths,
+    auth_state: &AuthState,
+    preference: CachePreference,
+) -> Result<CatalogLoadResult, String> {
+    if let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
+        && cached.expires_at > Utc::now()
+    {
+        return Ok(CatalogLoadResult {
+            entries: cached.entries,
+            source: CatalogSource::FreshCache,
+        });
+    }
+    let live_result = fetch_live_anthropic_catalog(auth_state).and_then(|entries| {
+        write_catalog_cache(paths, providers::ANTHROPIC_PROVIDER, &entries)
+            .map_err(|error| format!("anthropic model catalog cache write failed: {error}"))?;
+        Ok(entries)
+    });
+    match live_result {
+        Ok(entries) => Ok(CatalogLoadResult {
+            entries,
+            source: CatalogSource::Live,
+        }),
+        Err(error) => {
+            if preference == CachePreference::AllowStale
+                && let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
+                && !cached.entries.is_empty()
+            {
+                return Ok(CatalogLoadResult {
+                    entries: cached.entries,
+                    source: CatalogSource::StaleCache {
+                        diagnostic: format!(
+                            "using stale anthropic model catalog; live refresh failed: {error}"
+                        ),
+                    },
+                });
+            }
+            Err(format!(
+                "anthropic model discovery unavailable: {error}; set ANTHROPIC_API_KEY and retry /setmodel when network access is available"
+            ))
+        }
+    }
+}
 
-fn fetch_models_dev_catalog() -> anyhow::Result<serde_json::Value> {
+fn fetch_models_dev_catalog() -> Result<serde_json::Value, ModelsDevFetchError> {
     fetch_models_dev_catalog_with_timeouts(
         "https://models.dev/api.json",
         MODEL_CATALOG_CONNECT_TIMEOUT,
@@ -808,21 +831,45 @@ fn fetch_models_dev_catalog_with_timeouts(
     url: &str,
     connect_timeout: StdDuration,
     request_timeout: StdDuration,
-) -> anyhow::Result<serde_json::Value> {
+) -> Result<serde_json::Value, ModelsDevFetchError> {
     let response = reqwest::blocking::Client::builder()
         .connect_timeout(connect_timeout)
         .timeout(request_timeout)
-        .build()?
+        .build()
+        .map_err(|error| {
+            if error.is_timeout() {
+                ModelsDevFetchError::Timeout
+            } else {
+                ModelsDevFetchError::Transport
+            }
+        })?
         .get(url)
         .header("accept", "application/json")
         .header(
             "user-agent",
             format!("magi-code/{}", env!("CARGO_PKG_VERSION")),
         )
-        .send()?;
-    let response = response.error_for_status()?;
-    let text = read_bounded_response_text(response, MODELS_DEV_BODY_MAX_BYTES)?;
-    Ok(serde_json::from_str::<serde_json::Value>(&text)?)
+        .send()
+        .map_err(|error| {
+            if error.is_timeout() {
+                ModelsDevFetchError::Timeout
+            } else {
+                ModelsDevFetchError::Transport
+            }
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(ModelsDevFetchError::HttpStatus(status.as_u16()));
+    }
+    let text =
+        read_bounded_response_text(response, MODELS_DEV_BODY_MAX_BYTES).map_err(|error| {
+            if error.to_string().contains("response exceeded") {
+                ModelsDevFetchError::BodyLimit
+            } else {
+                ModelsDevFetchError::Transport
+            }
+        })?;
+    serde_json::from_str::<serde_json::Value>(&text).map_err(|_| ModelsDevFetchError::JsonDecode)
 }
 
 fn enrich_with_models_dev(
@@ -1019,7 +1066,11 @@ fn explicit_reasoning_efforts(model: &serde_json::Value) -> Option<Vec<ThinkingL
 pub(crate) enum CatalogRefreshFailureCategory {
     Settings,
     Auth,
-    ModelsDev,
+    ModelsDevTransport,
+    ModelsDevTimeout,
+    ModelsDevHttpStatus,
+    ModelsDevBodyLimit,
+    ModelsDevJsonDecode,
     ProviderDiscovery,
     Cache,
 }
@@ -1029,7 +1080,11 @@ impl CatalogRefreshFailureCategory {
         match self {
             Self::Settings => "settings",
             Self::Auth => "auth",
-            Self::ModelsDev => "models.dev",
+            Self::ModelsDevTransport => "models.dev transport",
+            Self::ModelsDevTimeout => "models.dev timeout",
+            Self::ModelsDevHttpStatus => "models.dev HTTP status",
+            Self::ModelsDevBodyLimit => "models.dev body limit",
+            Self::ModelsDevJsonDecode => "models.dev JSON decode",
             Self::ProviderDiscovery => "provider discovery",
             Self::Cache => "catalog cache",
         }
@@ -1066,10 +1121,32 @@ impl fmt::Display for CatalogRefreshError {
     }
 }
 
+fn catalog_refresh_failure_category(error: &str) -> CatalogRefreshFailureCategory {
+    if error.contains("timed out") {
+        CatalogRefreshFailureCategory::ModelsDevTimeout
+    } else if error.contains("HTTP status") {
+        CatalogRefreshFailureCategory::ModelsDevHttpStatus
+    } else if error.contains("body limit") {
+        CatalogRefreshFailureCategory::ModelsDevBodyLimit
+    } else if error.contains("invalid JSON") {
+        CatalogRefreshFailureCategory::ModelsDevJsonDecode
+    } else if error.contains("models.dev") {
+        CatalogRefreshFailureCategory::ModelsDevTransport
+    } else {
+        CatalogRefreshFailureCategory::ProviderDiscovery
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CatalogRefreshOutcome {
+    Updated,
+    NoMatch,
+}
+
 pub(crate) fn refresh_catalog_for_provider(
     paths: &McPaths,
     provider: &str,
-) -> Result<(), CatalogRefreshError> {
+) -> Result<CatalogRefreshOutcome, CatalogRefreshError> {
     let settings = read_settings(paths)
         .map_err(|_| CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Settings))?;
     let auth = crate::config::read_auth(paths)
@@ -1085,9 +1162,9 @@ pub(crate) fn refresh_catalog_for_provider(
         let api_key = custom_provider_catalog_api_key(provider, credential.as_ref())
             .map_err(|_| CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Auth))?;
         let models_dev = SharedModelsDevLookup::default();
-        let value = models_dev.get().map_err(|_| {
-            CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::ModelsDev)
-        })?;
+        let value = models_dev
+            .get()
+            .map_err(|error| CatalogRefreshError::new(provider, error.category()))?;
         let entries = crate::providers::OpenAiCompatibleProvider::custom(
             provider.to_string(),
             providers::DEFAULT_CODEX_MODEL,
@@ -1118,7 +1195,17 @@ pub(crate) fn refresh_catalog_for_provider(
         write_custom_provider_catalog_cache(paths, provider, custom, &entries).map_err(|_| {
             CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Cache)
         })?;
-        return Ok(());
+        let outcome = matches!(
+            models_dev_source(
+                &entries,
+                Some(&models_dev),
+                effective_custom_provider_models_dev_namespace(provider, custom),
+            ),
+            CatalogSource::LiveNoMatch { .. }
+        )
+        .then_some(CatalogRefreshOutcome::NoMatch)
+        .unwrap_or(CatalogRefreshOutcome::Updated);
+        return Ok(outcome);
     }
     let credential = crate::config::resolve_provider_credential(
         provider,
@@ -1139,18 +1226,21 @@ pub(crate) fn refresh_catalog_for_provider(
             CachePreference::AllowStale,
             Some(&SharedModelsDevLookup::default()),
         )
-        .map(|_| ())
-        .map_err(|_| {
-            CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::ProviderDiscovery)
+        .map(|result| match result.source {
+            CatalogSource::LiveNoMatch { .. } => CatalogRefreshOutcome::NoMatch,
+            _ => CatalogRefreshOutcome::Updated,
+        })
+        .map_err(|error| {
+            CatalogRefreshError::new(provider, catalog_refresh_failure_category(&error))
         })
     } else if provider == providers::ANTHROPIC_PROVIDER {
         load_anthropic_catalog(paths, &auth_state, CachePreference::AllowStale)
-            .map(|_| ())
+            .map(|_| CatalogRefreshOutcome::Updated)
             .map_err(|_| {
                 CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::ProviderDiscovery)
             })
     } else {
-        Ok(())
+        Ok(CatalogRefreshOutcome::Updated)
     }
 }
 pub(crate) fn cached_model_thinking_metadata(

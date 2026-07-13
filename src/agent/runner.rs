@@ -505,8 +505,14 @@ fn run_provider_once_streaming_inner(
         {
             crate::model_catalog::refresh_catalog_for_provider(&config.paths, &selection.provider)
         } else {
-            Ok(())
+            Ok(crate::model_catalog::CatalogRefreshOutcome::Updated)
         };
+        if matches!(
+            &refresh_result,
+            Ok(crate::model_catalog::CatalogRefreshOutcome::NoMatch)
+        ) {
+            crate::model_catalog::automatic_refresh_suppressed(&selection.provider);
+        }
         if let Err(error) = refresh_result {
             crate::model_catalog::automatic_refresh_failed(&selection.provider);
             let message = format!(
