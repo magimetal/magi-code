@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.57.1] - 2026-07-13
+
 ### Fixed
 
 - Hardened agent durability and replay: encrypted reasoning content is excluded from persisted response items, tool calls are durable before dispatch, steering input is retained until persistence succeeds, and provider-driven tool continuations are bounded at 64 per turn.

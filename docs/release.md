@@ -45,6 +45,25 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.57.1`
+
+`v0.57.1` is a patch release hardening agent durability, Codex replay, Claude OAuth refresh, Anthropic streamed tool metadata, worker bounds, and transport deadline forwarding.
+
+Before tagging `v0.57.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.57.1"` and README badges or version references match.
+2. Confirm the `v0.57.1` changelog calls out:
+   - Hardened agent durability and replay: encrypted reasoning content excluded from persisted response items, tool calls durable before dispatch, steering retained until persistence succeeds, and provider-driven tool continuations bounded at 64 per turn.
+   - Fixed Codex store=false session resume failures by stripping stale server-generated reasoning/function-call item `id` and `status` fields while preserving replay-required content.
+   - Hardened provider reliability: cancellation-aware Claude OAuth refresh, typed fallback classification, no literal-tilde credential fallback, strict Anthropic streamed tool metadata, bounded detachable workers, and production transport semantic deadlines.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.57.1`.
+5. Commit with subject `release: v0.57.1`.
+6. Create and push the immutable annotated tag `v0.57.1`.
+7. Publish a GitHub Release for `v0.57.1` using the changelog notes.
+
+Do not tag `v0.57.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.57.0`
 
 `v0.57.0` is a minor release reducing hot-path runtime overhead and fixing provider cache accounting, compaction fixtures, browser recovery, stale-lock/LSP/rewind diagnostics.
