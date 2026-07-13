@@ -45,6 +45,22 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.57.2`
+
+`v0.57.2` is a patch release fixing models.dev metadata acquisition, current reasoning parsing, cache lifecycle, diagnostics, selected-model refresh recovery, and bounded retry behavior for issue #307.
+
+Before tagging `v0.57.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.57.2"` and README badges or version references match.
+2. Confirm the `v0.57.2` changelog calls out source-specific bounded models.dev fetches, current reasoning metadata parsing, typed/sanitized diagnostics, stale/incompatible cache invalidation, safe capability replacement, selected-model refresh recovery, bounded retries, no-match suppression, and regression coverage.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.57.2`.
+5. Commit with subject `release: v0.57.2`.
+6. Create and push the immutable annotated tag `v0.57.2`.
+7. Publish a stable, non-draft, non-prerelease GitHub Release for `v0.57.2` using changelog notes.
+
+Do not tag `v0.57.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.57.1`
 
 `v0.57.1` is a patch release hardening agent durability, Codex replay, Claude OAuth refresh, Anthropic streamed tool metadata, worker bounds, and transport deadline forwarding.

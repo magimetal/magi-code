@@ -6,6 +6,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.57.2] - 2026-07-13
+
+### Fixed
+
+- Fixed models.dev enrichment for current payload sizes with a source-specific bounded fetch policy, preserving shared response limits for unrelated HTTP consumers.
+- Parsed current top-level reasoning metadata and ordered effort options, including explicit handling for unknown, duplicate, empty, and `none` values without inferring capability outside metadata.
+- Added typed, sanitized enrichment diagnostics and cache-state reporting for live fetches, parsing, fresh cache, stale fallback, no-match results, and bounded refresh failures.
+- Invalidated stale or incompatible capability cache entries and replaced null/legacy metadata after successful refresh; selected-model refresh now recovers with bounded retries and suppresses repeated no-match work.
+
+### Documentation
+
+- Added regression coverage for models.dev fetch, parsing, cache invalidation, refresh recovery, and metadata-gated reasoning capability behavior.
+
 ## [0.57.1] - 2026-07-13
 
 ### Fixed
