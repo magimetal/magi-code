@@ -507,11 +507,12 @@ fn run_provider_once_streaming_inner(
         } else {
             Ok(())
         };
-        if let Err(_error) = refresh_result {
+        if let Err(error) = refresh_result {
             crate::model_catalog::automatic_refresh_failed(&selection.provider);
             let message = format!(
-                "models.dev metadata refresh failed for provider '{}'; automatic retry temporarily suppressed",
-                selection.provider
+                "metadata refresh failed for provider '{}' (category: {}); automatic retry temporarily suppressed",
+                selection.provider,
+                error.category().as_str()
             );
             let _ = crate::sessions::try_record_session_event(
                 options.session,

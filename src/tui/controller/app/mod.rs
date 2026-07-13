@@ -1727,18 +1727,19 @@ mod tests {
         );
         app.pending_model_catalog_consumer = Some(PendingModelCatalogConsumer::ModelsModal);
         let mut drain = DrainResult::default();
-        drain.model_catalog_loaded.push((
-            1,
-            Ok(catalog(vec![
-                crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a"),
-            ])),
-            5,
-        ));
+        ui_state.provider = crate::providers::OPENAI_CODEX_PROVIDER.to_string();
+        ui_state.model = "gpt-a".to_string();
+        let mut enriched = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a");
+        enriched.supports_reasoning = Some(true);
+        drain
+            .model_catalog_loaded
+            .push((1, Ok(catalog(vec![enriched])), 5));
 
         assert!(app.handle_model_catalog_drain(&mut ui_state, &drain));
         let modal = ui_state.modals.models_modal.as_ref().unwrap();
         assert!(!modal.loading);
         assert_eq!(modal.rows[0].id, "openai-codex/gpt-a");
+        assert!(ui_state.thinking_levels.len() > 1);
 
         ui_state.close_models_modal();
         app.pending_model_catalog_consumer = Some(PendingModelCatalogConsumer::ModelsModal);

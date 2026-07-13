@@ -2112,3 +2112,34 @@ fn automatic_refresh_failure_gate_bounds_retries_per_provider() {
         "another-refresh-provider"
     ));
 }
+
+#[test]
+fn automatic_refresh_recovery_gate_is_deterministic_without_sleeping() {
+    let provider = "deterministic-refresh-provider";
+    let failed_at = Instant::now();
+    automatic_refresh_failed_at(provider, failed_at);
+    assert!(!automatic_refresh_allowed_at(provider, failed_at));
+    assert!(!automatic_refresh_allowed_at(
+        provider,
+        failed_at + AUTOMATIC_REFRESH_COOLDOWN - StdDuration::from_millis(1)
+    ));
+    assert!(automatic_refresh_allowed_at(
+        provider,
+        failed_at + AUTOMATIC_REFRESH_COOLDOWN
+    ));
+}
+
+#[test]
+fn refresh_failure_reports_safe_settings_category() {
+    let temp = TempDir::new().unwrap();
+    fs::create_dir_all(&temp.path().join("mc")).unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    fs::write(&paths.settings_file, "not json").unwrap();
+
+    let error = refresh_catalog_for_provider(&paths, "custom-provider").unwrap_err();
+    assert_eq!(error.category(), CatalogRefreshFailureCategory::Settings);
+    assert_eq!(
+        error.to_string(),
+        "settings refresh failed for provider 'custom-provider'"
+    );
+}

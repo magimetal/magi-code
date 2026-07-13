@@ -740,6 +740,26 @@ impl MissionControlApp {
             self.model_catalog_loading = false;
             match result {
                 Ok(catalog) => {
+                    if let Some(entry) = catalog.entries.iter().find(|entry| {
+                        entry.provider == ui_state.provider && entry.model == ui_state.model
+                    }) {
+                        let metadata = crate::thinking::CatalogThinkingMetadata {
+                            reasoning_efforts: entry.reasoning_efforts.clone(),
+                            supports_reasoning: entry
+                                .supports_reasoning
+                                .or(entry.legacy_supports_reasoning_effort),
+                        };
+                        let levels = crate::thinking::available_thinking_levels(
+                            &entry.provider,
+                            &entry.model,
+                            Some(&metadata),
+                            crate::thinking::capability_scope_for_provider(
+                                &self.config.custom_providers,
+                                &entry.provider,
+                            ),
+                        );
+                        ui_state.refresh_thinking_levels(self.config.thinking_level, levels);
+                    }
                     self.model_catalog_cache = Some(catalog.clone());
                     match self.pending_model_catalog_consumer.take() {
                         Some(super::PendingModelCatalogConsumer::ModelsModal)

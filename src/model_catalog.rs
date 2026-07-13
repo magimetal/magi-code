@@ -271,6 +271,10 @@ static AUTOMATIC_REFRESH_FAILURES: OnceLock<std::sync::Mutex<Vec<(String, Instan
     OnceLock::new();
 
 pub(crate) fn automatic_refresh_allowed(provider: &str) -> bool {
+    automatic_refresh_allowed_at(provider, Instant::now())
+}
+
+fn automatic_refresh_allowed_at(provider: &str, now: Instant) -> bool {
     let failures = AUTOMATIC_REFRESH_FAILURES.get_or_init(|| std::sync::Mutex::new(Vec::new()));
     let Ok(failures) = failures.lock() else {
         return false;
@@ -278,15 +282,18 @@ pub(crate) fn automatic_refresh_allowed(provider: &str) -> bool {
     failures
         .iter()
         .find(|(name, _)| name == provider)
-        .is_none_or(|(_, failed_at)| failed_at.elapsed() >= AUTOMATIC_REFRESH_COOLDOWN)
+        .is_none_or(|(_, failed_at)| now.duration_since(*failed_at) >= AUTOMATIC_REFRESH_COOLDOWN)
 }
 
 pub(crate) fn automatic_refresh_failed(provider: &str) {
+    automatic_refresh_failed_at(provider, Instant::now());
+}
+
+fn automatic_refresh_failed_at(provider: &str, now: Instant) {
     let failures = AUTOMATIC_REFRESH_FAILURES.get_or_init(|| std::sync::Mutex::new(Vec::new()));
     let Ok(mut failures) = failures.lock() else {
         return;
     };
-    let now = Instant::now();
     if let Some((_, failed_at)) = failures.iter_mut().find(|(name, _)| name == provider) {
         *failed_at = now;
         return;
@@ -1008,11 +1015,65 @@ fn explicit_reasoning_efforts(model: &serde_json::Value) -> Option<Vec<ThinkingL
     (normalized != crate::thinking::default_thinking_levels()).then_some(normalized)
 }
 
-pub(crate) fn refresh_catalog_for_provider(paths: &McPaths, provider: &str) -> Result<(), String> {
-    let settings =
-        read_settings(paths).map_err(|error| format!("settings read failed: {error}"))?;
-    let auth =
-        crate::config::read_auth(paths).map_err(|error| format!("auth read failed: {error}"))?;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CatalogRefreshFailureCategory {
+    Settings,
+    Auth,
+    ModelsDev,
+    ProviderDiscovery,
+    Cache,
+}
+
+impl CatalogRefreshFailureCategory {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Settings => "settings",
+            Self::Auth => "auth",
+            Self::ModelsDev => "models.dev",
+            Self::ProviderDiscovery => "provider discovery",
+            Self::Cache => "catalog cache",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CatalogRefreshError {
+    provider: String,
+    category: CatalogRefreshFailureCategory,
+}
+
+impl CatalogRefreshError {
+    fn new(provider: &str, category: CatalogRefreshFailureCategory) -> Self {
+        Self {
+            provider: provider.to_string(),
+            category,
+        }
+    }
+
+    pub(crate) fn category(&self) -> CatalogRefreshFailureCategory {
+        self.category
+    }
+}
+
+impl fmt::Display for CatalogRefreshError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} refresh failed for provider '{}'",
+            self.category.as_str(),
+            self.provider
+        )
+    }
+}
+
+pub(crate) fn refresh_catalog_for_provider(
+    paths: &McPaths,
+    provider: &str,
+) -> Result<(), CatalogRefreshError> {
+    let settings = read_settings(paths)
+        .map_err(|_| CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Settings))?;
+    let auth = crate::config::read_auth(paths)
+        .map_err(|_| CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Auth))?;
     if let Some(custom) = settings.custom_providers.get(provider) {
         let credential = crate::config::resolve_provider_credential(
             provider,
@@ -1020,12 +1081,13 @@ pub(crate) fn refresh_catalog_for_provider(paths: &McPaths, provider: &str) -> R
             None,
             &settings.custom_providers,
         )
-        .map_err(|error| format!("credential resolution failed: {error}"))?;
-        let api_key = custom_provider_catalog_api_key(provider, credential.as_ref())?;
+        .map_err(|_| CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Auth))?;
+        let api_key = custom_provider_catalog_api_key(provider, credential.as_ref())
+            .map_err(|_| CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Auth))?;
         let models_dev = SharedModelsDevLookup::default();
-        let value = models_dev
-            .get()
-            .map_err(|error| format!("models.dev enrichment fetch failed: {error}"))?;
+        let value = models_dev.get().map_err(|_| {
+            CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::ModelsDev)
+        })?;
         let entries = crate::providers::OpenAiCompatibleProvider::custom(
             provider.to_string(),
             providers::DEFAULT_CODEX_MODEL,
@@ -1035,17 +1097,27 @@ pub(crate) fn refresh_catalog_for_provider(paths: &McPaths, provider: &str) -> R
             ReqwestHttpTransport,
         )
         .discover_model_catalog()
-        .map_err(|error| format!("custom provider discovery failed: {error}"))
+        .map_err(|_| {
+            CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::ProviderDiscovery)
+        })
         .and_then(|entries| {
             let entries = enrich_custom_provider_catalog_with_models_dev_value(
                 entries, provider, custom, value,
             );
             let extra_models = crate::config::normalized_extra_models(&custom.extra_models)
-                .map_err(|error| error.to_string())?;
-            merge_custom_provider_extra_models(entries, provider, &extra_models)
+                .map_err(|_| {
+                    CatalogRefreshError::new(
+                        provider,
+                        CatalogRefreshFailureCategory::ProviderDiscovery,
+                    )
+                })?;
+            merge_custom_provider_extra_models(entries, provider, &extra_models).map_err(|_| {
+                CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::ProviderDiscovery)
+            })
         })?;
-        write_custom_provider_catalog_cache(paths, provider, custom, &entries)
-            .map_err(|error| format!("catalog cache write failed: {error}"))?;
+        write_custom_provider_catalog_cache(paths, provider, custom, &entries).map_err(|_| {
+            CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Cache)
+        })?;
         return Ok(());
     }
     let credential = crate::config::resolve_provider_credential(
@@ -1054,7 +1126,7 @@ pub(crate) fn refresh_catalog_for_provider(paths: &McPaths, provider: &str) -> R
         None,
         &settings.custom_providers,
     )
-    .map_err(|error| format!("credential resolution failed: {error}"))?;
+    .map_err(|_| CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Auth))?;
     let auth_state = AuthState::for_provider_with_custom(
         provider,
         credential.as_ref(),
@@ -1068,8 +1140,15 @@ pub(crate) fn refresh_catalog_for_provider(paths: &McPaths, provider: &str) -> R
             Some(&SharedModelsDevLookup::default()),
         )
         .map(|_| ())
+        .map_err(|_| {
+            CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::ProviderDiscovery)
+        })
     } else if provider == providers::ANTHROPIC_PROVIDER {
-        load_anthropic_catalog(paths, &auth_state, CachePreference::AllowStale).map(|_| ())
+        load_anthropic_catalog(paths, &auth_state, CachePreference::AllowStale)
+            .map(|_| ())
+            .map_err(|_| {
+                CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::ProviderDiscovery)
+            })
     } else {
         Ok(())
     }

@@ -184,20 +184,45 @@ fn start_local_sse_server() -> LocalSseServer {
         .set_nonblocking(true)
         .expect("set nonblocking listener");
     let base_url = format!("http://{}/v1", listener.local_addr().expect("local addr"));
-    let responses = vec![tool_call_sse(), final_answer_sse()];
+    let requests = vec![
+        ("GET /v1/models ", None),
+        ("POST /v1/chat/completions ", Some(tool_call_sse())),
+        ("POST /v1/chat/completions ", Some(final_answer_sse())),
+    ];
     let handle = thread::spawn(move || {
-        for body in responses {
+        for (expected_prefix, body) in requests {
             let mut stream = accept_with_deadline(&listener);
             let request = read_http_request(&mut stream);
             assert!(
-                request.starts_with("POST /v1/chat/completions "),
+                request.starts_with(expected_prefix),
                 "unexpected provider request: {request}"
             );
-            write_sse_response(&mut stream, &body);
+            match body {
+                Some(body) => write_sse_response(&mut stream, &body),
+                None => write_models_response(&mut stream),
+            }
         }
     });
 
     LocalSseServer { base_url, handle }
+}
+
+fn write_models_response(stream: &mut TcpStream) {
+    let body = serde_json::json!({
+        "data": [{"id": "smoke-model", "object": "model"}]
+    })
+    .to_string();
+    let headers = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    stream
+        .write_all(headers.as_bytes())
+        .expect("write models headers");
+    stream
+        .write_all(body.as_bytes())
+        .expect("write models body");
+    stream.flush().expect("flush models response");
 }
 
 fn accept_with_deadline(listener: &TcpListener) -> TcpStream {
