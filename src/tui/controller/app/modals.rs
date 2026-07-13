@@ -364,7 +364,11 @@ impl MissionControlApp {
         terminal_area: ratatui::layout::Rect,
     ) {
         let scope = SettingsScope::Global;
-        if self.model_catalog_cache.is_some() {
+        if self
+            .model_catalog_cache
+            .as_ref()
+            .is_some_and(|catalog| catalog.notice.is_none())
+        {
             let rows = match self.model_rows_for_scope(scope) {
                 Ok(rows) => rows,
                 Err(error) => {

@@ -491,11 +491,20 @@ fn run_provider_once_streaming_inner(
         selected_custom_provider,
     );
     let model = selection.model.clone();
-    let cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
+    let mut cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
         &config.paths,
         &selection.provider,
         &selection.model,
     );
+    if cached_thinking_metadata.is_none() && selected_custom_provider.is_some() {
+        let _ =
+            crate::model_catalog::refresh_catalog_for_provider(&config.paths, &selection.provider);
+        cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
+            &config.paths,
+            &selection.provider,
+            &selection.model,
+        );
+    }
     let capability_scope = match selected_custom_provider {
         Some(custom) => crate::thinking::ThinkingCapabilityScope::Custom(custom.reasoning_protocol),
         None => crate::thinking::ThinkingCapabilityScope::BuiltIn,

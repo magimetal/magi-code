@@ -170,8 +170,28 @@ struct CachedCatalog {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatalogSource {
     Live,
+    LiveNoMatch {
+        namespace: String,
+        models: Vec<String>,
+    },
     FreshCache,
-    StaleCache { diagnostic: String },
+    StaleCache {
+        diagnostic: String,
+    },
+}
+
+impl CatalogSource {
+    fn notice(&self) -> Option<String> {
+        match self {
+            Self::Live => None,
+            Self::LiveNoMatch { namespace, models } => Some(format!(
+                "models.dev returned no match for namespace '{namespace}' and model(s): {}",
+                models.join(", ")
+            )),
+            Self::FreshCache => None,
+            Self::StaleCache { diagnostic } => Some(diagnostic.clone()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,7 +217,7 @@ impl ModelsDevLookup {
         &mut self,
         fetch: impl FnOnce() -> anyhow::Result<serde_json::Value>,
     ) -> Option<&serde_json::Value> {
-        if !self.attempted {
+        if !self.attempted || self.value.is_none() {
             self.attempted = true;
             self.value = fetch().ok();
         }
@@ -406,7 +426,6 @@ fn load_aggregated_catalog_with_models_dev(
                 Err(_) => Err("model catalog worker panicked".to_string()),
             }));
         }
-
         let mut results = base_handles
             .into_iter()
             .map(|handle| match handle.join() {
@@ -422,9 +441,16 @@ fn load_aggregated_catalog_with_models_dev(
         match result {
             Ok(result) => {
                 entries.extend(result.entries);
-                if let CatalogSource::StaleCache { diagnostic } = result.source {
-                    stale = true;
-                    notices.push(diagnostic);
+                match result.source {
+                    CatalogSource::StaleCache { diagnostic } => {
+                        stale = true;
+                        notices.push(diagnostic);
+                    }
+                    source => {
+                        if let Some(notice) = source.notice() {
+                            notices.push(notice);
+                        }
+                    }
                 }
             }
             Err(error) => notices.push(error),
@@ -515,10 +541,14 @@ fn load_custom_provider_catalog_with_models_dev(
         Ok(items)
     });
     match live {
-        Ok(entries) => Ok(CatalogLoadResult {
-            entries,
-            source: CatalogSource::Live,
-        }),
+        Ok(entries) => {
+            let namespace = effective_custom_provider_models_dev_namespace(provider, custom);
+            Ok(CatalogLoadResult {
+                source: models_dev_source(&entries, models_dev, namespace),
+                entries,
+            })
+        }
+
         Err(error) => {
             if preference == CachePreference::AllowStale
                 && let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom)
@@ -575,8 +605,8 @@ fn load_openai_codex_catalog_with_models_dev(
 
     match live_result {
         Ok(entries) => Ok(CatalogLoadResult {
+            source: models_dev_source(&entries, models_dev, "openai"),
             entries,
-            source: CatalogSource::Live,
         }),
         Err(error) => {
             if preference == CachePreference::AllowStale
@@ -833,11 +863,11 @@ fn enrich_with_models_dev_namespace(
             entry.input_cost = entry
                 .input_cost
                 .take()
-                .or_else(|| cost.get("input").map(|v| v.to_string()));
+                .or_else(|| cost.get("input").map(|value| value.to_string()));
             entry.output_cost = entry
                 .output_cost
                 .take()
-                .or_else(|| cost.get("output").map(|v| v.to_string()));
+                .or_else(|| cost.get("output").map(|value| value.to_string()));
         }
         entry.modalities = entry.modalities.take().or_else(|| {
             model
@@ -855,6 +885,38 @@ fn enrich_with_models_dev_namespace(
     entries
 }
 
+fn models_dev_source(
+    entries: &[ModelCatalogEntry],
+    lookup: Option<&SharedModelsDevLookup>,
+    namespace: &str,
+) -> CatalogSource {
+    let Some(lookup) = lookup else {
+        return CatalogSource::Live;
+    };
+    let Ok(value) = lookup.get() else {
+        return CatalogSource::Live;
+    };
+    let models = value
+        .get(namespace)
+        .and_then(|provider| provider.get("models"));
+    let matched = entries
+        .iter()
+        .any(|entry| models.and_then(|models| models.get(&entry.model)).is_some());
+    let unmatched = entries
+        .iter()
+        .filter(|entry| models.and_then(|models| models.get(&entry.model)).is_none())
+        .map(|entry| entry.model.clone())
+        .take(8)
+        .collect::<Vec<_>>();
+    if !matched && !unmatched.is_empty() {
+        CatalogSource::LiveNoMatch {
+            namespace: namespace.to_string(),
+            models: unmatched,
+        }
+    } else {
+        CatalogSource::Live
+    }
+}
 fn explicit_reasoning_efforts(model: &serde_json::Value) -> Option<Vec<ThinkingLevel>> {
     let efforts = (model.get("reasoning").and_then(serde_json::Value::as_bool) == Some(true))
         .then(|| {
@@ -888,7 +950,55 @@ fn explicit_reasoning_efforts(model: &serde_json::Value) -> Option<Vec<ThinkingL
     let normalized = crate::thinking::normalize_thinking_levels(&levels);
     (normalized != crate::thinking::default_thinking_levels()).then_some(normalized)
 }
-
+pub(crate) fn refresh_catalog_for_provider(paths: &McPaths, provider: &str) -> Result<(), String> {
+    let settings =
+        read_settings(paths).map_err(|error| format!("settings read failed: {error}"))?;
+    let auth =
+        crate::config::read_auth(paths).map_err(|error| format!("auth read failed: {error}"))?;
+    if let Some(custom) = settings.custom_providers.get(provider) {
+        let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom) else {
+            return Ok(());
+        };
+        let models_dev = SharedModelsDevLookup::default();
+        let value = models_dev
+            .get()
+            .map_err(|error| format!("models.dev enrichment fetch failed: {error}"))?;
+        let entries = enrich_custom_provider_catalog_with_models_dev_value(
+            cached.entries,
+            provider,
+            custom,
+            value,
+        );
+        write_custom_provider_catalog_cache(paths, provider, custom, &entries)
+            .map_err(|error| format!("catalog cache write failed: {error}"))?;
+        return Ok(());
+    }
+    let credential = crate::config::resolve_provider_credential(
+        provider,
+        &auth,
+        None,
+        &settings.custom_providers,
+    )
+    .map_err(|error| format!("credential resolution failed: {error}"))?;
+    let auth_state = AuthState::for_provider_with_custom(
+        provider,
+        credential.as_ref(),
+        &settings.custom_providers,
+    );
+    if provider == providers::OPENAI_CODEX_PROVIDER {
+        load_openai_codex_catalog_with_models_dev(
+            paths,
+            &auth_state,
+            CachePreference::AllowStale,
+            Some(&SharedModelsDevLookup::default()),
+        )
+        .map(|_| ())
+    } else if provider == providers::ANTHROPIC_PROVIDER {
+        load_anthropic_catalog(paths, &auth_state, CachePreference::AllowStale).map(|_| ())
+    } else {
+        Ok(())
+    }
+}
 pub(crate) fn cached_model_thinking_metadata(
     paths: &McPaths,
     provider: &str,
@@ -1030,11 +1140,7 @@ pub fn switch_model(
         anyhow::bail!("model '{model_id}' is not available in the discovered provider catalog");
     }
     persist_selected_model(paths, model_id.provider(), model_id.model())?;
-    let notice = match catalog.source {
-        CatalogSource::StaleCache { diagnostic } => Some(diagnostic),
-        CatalogSource::Live => Some("model catalog refreshed".to_string()),
-        CatalogSource::FreshCache => None,
-    };
+    let notice = catalog.source.notice();
     Ok((
         model_id.provider().to_string(),
         model_id.model().to_string(),

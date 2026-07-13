@@ -736,10 +736,13 @@ fn models_dev_lookup_fetches_at_most_once_per_instance() {
     );
     assert!(
         failed_lookup
-            .get_or_fetch(|| panic!("models.dev fetch repeated after failure"))
-            .is_none()
+            .get_or_fetch(|| {
+                failed_calls.set(failed_calls.get() + 1);
+                Ok(serde_json::json!({"openai": {"models": {}}}))
+            })
+            .is_some()
     );
-    assert_eq!(failed_calls.get(), 1);
+    assert_eq!(failed_calls.get(), 2);
 }
 
 #[test]

@@ -93,7 +93,9 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
-        if let Some(catalog) = &self.model_catalog_cache {
+        if let Some(catalog) = &self.model_catalog_cache
+            && catalog.notice.is_none()
+        {
             let disabled = crate::config::read_settings(&self.config.paths)
                 .map(|settings| crate::config::disabled_model_ids_from_settings(&settings))
                 .unwrap_or_default();
