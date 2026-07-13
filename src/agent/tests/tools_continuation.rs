@@ -185,6 +185,48 @@ fn steering_update_injects_after_tool_result_and_persists_as_user_input() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn steering_persistence_failure_retains_queue_and_blocks_continuation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let sessions_root = temp.path().join("sessions");
+    let session = crate::sessions::SessionManager::new(sessions_root.clone())
+        .create()
+        .unwrap();
+    let steering = AgentSteering::new();
+    steering.try_enqueue("must survive".to_string()).unwrap();
+    std::fs::set_permissions(&sessions_root, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+    let persistence = SessionPersistence::new(Some(&session), temp.path());
+    let mut turn_state = AgentTurnState::default();
+    let mut output_sink = None;
+    let error = super::super::inject_steering_update_at_continuation_boundary(
+        Some(&steering),
+        &mut turn_state,
+        &persistence,
+        &mut output_sink,
+    )
+    .unwrap_err()
+    .to_string();
+
+    std::fs::set_permissions(&sessions_root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(error.contains("failed to persist steering input before provider continuation"));
+    assert_eq!(steering.pending_count(), 1);
+    assert_eq!(
+        steering.observe_collapsed().unwrap().text,
+        "Steering update from user while current run was active:\n\nmust survive"
+    );
+    assert!(
+        !session
+            .read_events()
+            .unwrap()
+            .iter()
+            .any(|event| event.event_type == "user_input")
+    );
+}
+
 #[test]
 fn empty_steering_queue_does_not_inject_or_persist_mid_turn_input() {
     let temp = tempfile::TempDir::new().unwrap();

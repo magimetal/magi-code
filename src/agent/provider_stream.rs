@@ -18,6 +18,29 @@ use crate::{
     },
     sessions::SessionEventKind,
 };
+
+fn sanitize_provider_response_item(mut item: serde_json::Value) -> serde_json::Value {
+    fn remove_encrypted_content(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(object) => {
+                object.remove("encrypted_content");
+                for child in object.values_mut() {
+                    remove_encrypted_content(child);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    remove_encrypted_content(item);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    remove_encrypted_content(&mut item);
+    item
+}
+
 use serde_json::json;
 
 pub(super) struct ProviderEventCollector<'a, 'sink, 'run> {
@@ -355,7 +378,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                     }
                     collector.session_persistence.try_record(
                         SessionEventKind::ProviderResponseItem,
-                        json!({"item": item}),
+                        json!({"item": sanitize_provider_response_item(item.clone())}),
                         collector.output_sink,
                     )?;
                 }

@@ -815,11 +815,12 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
     for (tool_index, call) in run.tool_calls.into_iter().enumerate() {
         run.cancellation.check()?;
         run.turn_state.register_tool_call(&call)?;
-        run.session_persistence.try_record(
-            SessionEventKind::ToolCall,
-            json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
-            run.output_sink,
-        )?;
+        run.session_persistence
+            .record_required(
+                SessionEventKind::ToolCall,
+                json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
+            )
+            .map_err(|error| anyhow::anyhow!("failed to persist tool call before dispatch: {error}"))?;
         run.turn_state.append_function_call_if_missing(&call);
         let activity = emit_tool_started(
             run.output_sink,

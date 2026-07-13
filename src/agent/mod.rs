@@ -64,33 +64,38 @@ use std::{
     time::Duration,
 };
 
+const MAX_PROVIDER_TOOL_CONTINUATIONS: usize = 64;
+
 fn inject_steering_update_at_continuation_boundary(
     steering: Option<&AgentSteering>,
     turn_state: &mut AgentTurnState,
     session_persistence: &SessionPersistence<'_>,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
 ) -> anyhow::Result<bool> {
-    let Some(steering_text) = steering.and_then(AgentSteering::drain_collapsed) else {
+    let Some(batch) = steering.and_then(AgentSteering::observe_collapsed) else {
         return Ok(false);
     };
 
     session_persistence
         .record_required(
             SessionEventKind::UserInput,
-            json!({"text": steering_text.clone()}),
+            json!({"text": batch.text.clone()}),
         )
         .map_err(|error| {
             anyhow::anyhow!(
                 "failed to persist steering input before provider continuation: {error}"
             )
         })?;
+    if let Some(steering) = steering {
+        steering.acknowledge(batch.count);
+    }
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::UserPrompt {
-            text: steering_text.clone(),
+            text: batch.text.clone(),
         })?;
     }
     turn_state.append_provider_context_items([ProviderConversationItem::Message(
-        ChatMessage::user(steering_text),
+        ChatMessage::user(batch.text),
     )]);
     Ok(true)
 }
@@ -803,12 +808,18 @@ impl AgentSession {
         self.record_initial_user_input_and_cache(&mut prepared, &mut run)?;
         let title_guard = self.start_title_generation_guard(&mut run, cancellation.clone());
         self.emit_initial_user_prompt_and_replay_diagnostics(&mut run, &prepared)?;
-
         let mut state = self.start_print_turn_state(prepared, &run, title_guard);
-        let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
         let mut ttsr_retry_count = 0_u8;
+
+        let mut completed_provider_tool_continuations = 0_usize;
+        let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
         let mut auto_continue_used = false;
         loop {
+            if completed_provider_tool_continuations >= MAX_PROVIDER_TOOL_CONTINUATIONS {
+                return Err(anyhow::anyhow!(
+                    "provider tool continuation limit of {MAX_PROVIDER_TOOL_CONTINUATIONS} reached"
+                ));
+            }
             cancellation.check()?;
             let (request, request_sequence, request_input_tokens, request_turn_item_count) =
                 self.build_turn_request_and_emit_context_usage(&mut state, &mut run)?;
@@ -932,6 +943,8 @@ impl AgentSession {
                 self.record_cancelled_terminal_status(&mut state, &mut run)?;
                 return Err(error);
             }
+            completed_provider_tool_continuations =
+                completed_provider_tool_continuations.saturating_add(1);
             inject_steering_update_at_continuation_boundary(
                 steering.as_ref(),
                 &mut state.turn_state,

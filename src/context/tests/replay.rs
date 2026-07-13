@@ -666,7 +666,7 @@ fn conversation_replay_ignores_reasoning_summary_but_keeps_reasoning_item() {
         "id":"rs_1",
         "type":"reasoning",
         "summary":[{"type":"summary_text","text":"provider summary"}],
-        "encrypted_content":"opaque"
+        "encrypted_content":{"nested":[{"encrypted_content":"CACHE_OPAQUE"}]}
     });
     for (event_type, payload) in [
         ("user_input", json!({"text":"hello"})),
@@ -691,11 +691,9 @@ fn conversation_replay_ignores_reasoning_summary_but_keeps_reasoning_item() {
     let material = conversation_cache_material("p", "m", "sys", &replay.items);
 
     assert!(!material.contains("reasoning_summary"));
-    assert!(replay.items.iter().any(|item| matches!(
-        item,
-        ProviderConversationItem::ResponseItem(value)
-            if value.get("encrypted_content").and_then(Value::as_str) == Some("opaque")
-    )));
+    let replay_serialized = serde_json::to_string(&replay.items).unwrap();
+    assert!(replay_serialized.contains("\"type\":\"reasoning"));
+    assert!(!replay_serialized.contains("CACHE_OPAQUE"));
 }
 
 #[test]

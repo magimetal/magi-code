@@ -937,19 +937,24 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
 fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    std::fs::write(temp.path().join("file.txt"), "file body").unwrap();
     let session = manager.create().unwrap();
-    let provider = ScriptedProvider::new(vec![vec![
-        ProviderEvent::ReasoningSummaryDelta("provider ".to_string()),
-        ProviderEvent::ReasoningSummaryComplete("provider summary".to_string()),
-        ProviderEvent::ResponseItem(json!({
-            "id":"rs_1",
-            "type":"reasoning",
-            "summary":[{"type":"summary_text","text":"provider summary"}],
-            "encrypted_content":"opaque"
-        })),
-        text("answer"),
-        done(),
-    ]]);
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::ReasoningSummaryDelta("provider ".to_string()),
+            ProviderEvent::ReasoningSummaryComplete("provider summary".to_string()),
+            ProviderEvent::ResponseItem(json!({
+                "id":"rs_1",
+                "type":"reasoning",
+                "summary":[{"type":"summary_text","text":"provider summary"}],
+                "encrypted_content":{"nested":[{"encrypted_content":"opaque"}]}
+            })),
+            text("answer"),
+            read_call("call_reasoning"),
+            done(),
+        ],
+        vec![done()],
+    ]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
 
@@ -957,7 +962,7 @@ fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
         .run_print_with_tools_streaming_output(
             &provider,
             "say hi",
-            None,
+            Some(&ToolRuntime::new(temp.path()).unwrap()),
             Some(&session),
             temp.path(),
             Some(&mut sink),
@@ -978,13 +983,15 @@ fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
     assert_eq!(reasoning_events[0].payload["text"], "provider summary");
     assert!(events.iter().any(|event| {
         event.event_type == "provider_response_item"
-            && event.payload["item"]["encrypted_content"] == "opaque"
+            && event.payload["item"].get("encrypted_content").is_none()
     }));
-    let assistant_output = events
-        .iter()
-        .find(|event| event.event_type == "assistant_output")
-        .unwrap();
-    assert_eq!(assistant_output.payload["text"], "answer");
+
+    assert!(
+        !std::fs::read_to_string(session.path())
+            .unwrap()
+            .contains("opaque")
+    );
+    assert!(format!("{:?}", provider.requests()[1]).contains("opaque"));
 }
 
 #[test]

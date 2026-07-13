@@ -20,6 +20,12 @@ pub(crate) struct SteeringQueued {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SteeringBatch {
+    pub(crate) text: String,
+    pub(crate) count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SteeringRejected {
     Empty,
     Full { capacity: usize },
@@ -53,16 +59,25 @@ impl AgentSteering {
         })
     }
 
-    pub(crate) fn drain_collapsed(&self) -> Option<String> {
-        let messages = {
-            let mut queue = self.lock_queue();
-            if queue.messages.is_empty() {
-                return None;
-            }
-            std::mem::take(&mut queue.messages)
-        };
+    pub(crate) fn observe_collapsed(&self) -> Option<SteeringBatch> {
+        let queue = self.lock_queue();
+        (!queue.messages.is_empty()).then(|| SteeringBatch {
+            text: collapse_steering_messages(&queue.messages),
+            count: queue.messages.len(),
+        })
+    }
 
-        Some(collapse_steering_messages(&messages))
+    pub(crate) fn acknowledge(&self, count: usize) {
+        let mut queue = self.lock_queue();
+        let acknowledged = count.min(queue.messages.len());
+        queue.messages.drain(..acknowledged);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drain_collapsed(&self) -> Option<String> {
+        let batch = self.observe_collapsed()?;
+        self.acknowledge(batch.count);
+        Some(batch.text)
     }
 
     pub(crate) fn pending_count(&self) -> usize {
@@ -195,6 +210,23 @@ mod tests {
             })
         );
         assert_eq!(steering.pending_count(), MAX_PENDING_STEERING_MESSAGES);
+    }
+
+    #[test]
+    fn acknowledge_observed_prefix_preserves_concurrent_append() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("first".to_string()).unwrap();
+        steering.try_enqueue("second".to_string()).unwrap();
+        let batch = steering.observe_collapsed().unwrap();
+
+        steering.try_enqueue("later".to_string()).unwrap();
+        steering.acknowledge(batch.count);
+
+        assert_eq!(steering.pending_count(), 1);
+        assert_eq!(
+            steering.drain_collapsed(),
+            Some("Steering update from user while current run was active:\n\nlater".to_string())
+        );
     }
 
     #[test]

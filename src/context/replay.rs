@@ -34,6 +34,28 @@ const FAILED_TURN_RECOVERY_TOOL_OUTPUT_CHAR_LIMIT: usize = 3_000;
 const CHILD_SESSION_RECOVERY_MAX_LINES: usize = 200;
 const CHILD_SESSION_RECOVERY_MAX_BYTES: usize = 128 * 1024;
 
+fn sanitize_provider_response_item(mut item: Value) -> Value {
+    fn remove_encrypted_content(value: &mut Value) {
+        match value {
+            Value::Object(object) => {
+                object.remove("encrypted_content");
+                for child in object.values_mut() {
+                    remove_encrypted_content(child);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    remove_encrypted_content(item);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    remove_encrypted_content(&mut item);
+    item
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ConversationReplayLimits {
     pub(crate) max_lines: usize,
@@ -219,7 +241,12 @@ impl ConversationReplayBuilder {
             }
             Some(SessionEventKind::ProviderResponseItem) => {
                 self.flush_assistant_chunks();
-                if let Some(item) = event.payload.get("item").cloned() {
+                if let Some(item) = event
+                    .payload
+                    .get("item")
+                    .cloned()
+                    .map(sanitize_provider_response_item)
+                {
                     let item_type = item.get("type").and_then(Value::as_str);
                     if item_type == Some("function_call")
                         && let Some(call_id) = item.get("call_id").and_then(Value::as_str)

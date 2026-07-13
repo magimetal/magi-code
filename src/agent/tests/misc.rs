@@ -500,6 +500,58 @@ fn required_user_input_append_failure_blocks_provider_run() {
     assert_eq!(provider.requests().len(), 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn required_tool_call_append_failure_blocks_dispatch_and_side_effects() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let sessions_root = temp.path().join("sessions");
+    let session = crate::sessions::SessionManager::new(sessions_root.clone())
+        .create()
+        .unwrap();
+    std::fs::set_permissions(&sessions_root, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let mut persistence = SessionPersistence::new(Some(&session), temp.path());
+    let mut turn_state = AgentTurnState::default();
+    let mut output = AgentRunOutput::default();
+    let mut capture = CapturingOutputSink::default();
+    let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut capture);
+    let cancellation = AgentCancellation::default();
+
+    let error = crate::agent::tool_lifecycle::run_tool_lifecycle(ToolLifecycleRun {
+        tool_calls: vec![ToolCall {
+            id: "call_durable".to_string(),
+            name: "write".to_string(),
+            arguments: json!({"path": "should-not-exist.txt", "content": "blocked"}),
+        }],
+        tools: Some(&tools),
+        hooks: None,
+        herdr_reporter: None,
+        output_sink: &mut output_sink,
+        cancellation: &cancellation,
+        turn_state: &mut turn_state,
+        output: &mut output,
+        session_persistence: &mut persistence,
+        hook_context: HookContextMetadata::new(InvocationMode::Print),
+        subdir_instruction_state: None,
+    })
+    .unwrap_err()
+    .to_string();
+
+    std::fs::set_permissions(&sessions_root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(error.contains("failed to persist tool call before dispatch"));
+    assert!(!temp.path().join("should-not-exist.txt").exists());
+    assert!(capture.outputs.is_empty());
+    assert!(
+        session
+            .read_events()
+            .unwrap()
+            .iter()
+            .all(|event| event.event_type != "tool_call")
+    );
+}
+
 #[test]
 fn old_plan_before_recent_slice_remains_provider_visible() {
     let temp = tempfile::TempDir::new().unwrap();

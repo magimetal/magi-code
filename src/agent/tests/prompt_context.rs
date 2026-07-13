@@ -669,6 +669,49 @@ fn agent_continues_past_former_provider_tool_budget() {
 }
 
 #[test]
+fn provider_tool_continuation_boundary_rejects_attempt_65_after_64_durable_lifecycles() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let responses = (0..65)
+        .map(|index| vec![read_call(&format!("call_{index}")), done()])
+        .chain(std::iter::once(text_done("unreachable")))
+        .collect::<Vec<_>>();
+    let provider = ScriptedProvider::new(responses);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let error = agent
+        .run_print_with_tools(&provider, "loop", Some(&tools), Some(&session), temp.path())
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(error, "provider tool continuation limit of 64 reached");
+    assert_eq!(provider.requests().len(), 64);
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "tool_call")
+            .count(),
+        64
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "tool_result")
+            .count(),
+        64
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.payload.to_string().contains("call_64"))
+    );
+}
+
+#[test]
 fn resumed_session_replays_prior_history_before_current_prompt() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
