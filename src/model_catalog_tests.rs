@@ -74,23 +74,48 @@ fn model_usage_mentions_claude_code() {
 }
 
 #[test]
-fn model_catalog_parses_exact_reasoning_efforts_in_canonical_order() {
+fn model_catalog_parses_current_reasoning_options_and_none_as_default() {
+    let model = serde_json::json!({
+        "reasoning": true,
+        "reasoning_options": [{"type": "effort", "values": ["none", "low", "high", "high", "unknown", "xhigh", "max"]}]
+    });
+    assert_eq!(
+        explicit_reasoning_efforts(&model),
+        Some(vec![
+            ThinkingLevel::Default,
+            ThinkingLevel::Low,
+            ThinkingLevel::High,
+            ThinkingLevel::XHigh,
+            ThinkingLevel::Max
+        ])
+    );
+    assert!(supports_reasoning(&model));
+    assert_eq!(
+        explicit_reasoning_efforts(&serde_json::json!({"reasoning_options": []})),
+        None
+    );
+}
+
+#[test]
+fn model_catalog_parses_legacy_reasoning_efforts_in_canonical_order() {
     let model = serde_json::json!({"reasoning": {"efforts": ["max", "unknown", "high", "high"]}});
     assert_eq!(
         explicit_reasoning_efforts(&model),
         Some(vec![
-            crate::thinking::ThinkingLevel::Default,
-            crate::thinking::ThinkingLevel::High,
-            crate::thinking::ThinkingLevel::Max,
+            ThinkingLevel::Default,
+            ThinkingLevel::High,
+            ThinkingLevel::Max
         ])
     );
     let model = serde_json::json!({"reasoning": {"efforts": ["medium", "low", "high"]}});
     assert_eq!(
         explicit_reasoning_efforts(&model),
-        Some(crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec())
+        Some(ThinkingLevel::EFFORT_GENERIC.to_vec())
     );
-    let model = serde_json::json!({"reasoning": {"efforts": ["unknown"]}});
-    assert_eq!(explicit_reasoning_efforts(&model), None);
+    assert_eq!(
+        explicit_reasoning_efforts(&serde_json::json!({"reasoning": {"efforts": ["unknown"]}})),
+        None
+    );
 }
 
 #[test]
@@ -581,7 +606,7 @@ fn models_dev_fetch_rejects_oversized_success_body() {
     let address = listener.local_addr().unwrap();
     let body = format!(
         r#"{{"openai":{{"models":{{}}}},"padding":"{}"}}"#,
-        "x".repeat(crate::http_body::DEFAULT_BOUNDED_BODY_MAX_BYTES as usize + 1)
+        "x".repeat(MODELS_DEV_BODY_MAX_BYTES as usize + 1)
     );
     let handle = std::thread::spawn(move || {
         use std::io::{Read, Write};

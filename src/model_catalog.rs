@@ -21,10 +21,11 @@ use std::{
 };
 
 const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+const MODELS_DEV_BODY_MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
-// Version 6 splits explicit reasoning efforts from boolean reasoning support.
-const CACHE_SCHEMA_VERSION: u32 = 6;
-const ENRICHMENT_VERSION: u32 = 1;
+// Cache schema 7 invalidates catalogs built before current models.dev reasoning metadata.
+const CACHE_SCHEMA_VERSION: u32 = 7;
+const ENRICHMENT_VERSION: u32 = 2;
 const CATALOG_TTL_HOURS: i64 = 24;
 const MAX_CUSTOM_PROVIDER_CATALOG_WORKERS: usize = 4;
 
@@ -205,22 +206,27 @@ impl ModelsDevLookup {
 
 #[derive(Debug, Default)]
 struct SharedModelsDevLookup {
-    value: OnceLock<Option<serde_json::Value>>,
+    value: OnceLock<anyhow::Result<serde_json::Value>>,
 }
 
 impl SharedModelsDevLookup {
     fn from_seeded(lookup: &ModelsDevLookup) -> Self {
         let shared = Self::default();
         if lookup.attempted {
-            let _ = shared.value.set(lookup.value.clone());
+            let result = lookup
+                .value
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("models.dev lookup failed before enrichment"));
+            let _ = shared.value.set(result);
         }
         shared
     }
 
-    fn get(&self) -> Option<&serde_json::Value> {
+    fn get(&self) -> anyhow::Result<&serde_json::Value> {
         self.value
-            .get_or_init(|| fetch_models_dev_catalog().ok())
+            .get_or_init(|| fetch_models_dev_catalog().map_err(|error| anyhow::anyhow!(error)))
             .as_ref()
+            .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 }
 
@@ -490,14 +496,14 @@ fn load_custom_provider_catalog_with_models_dev(
         crate::providers::ReqwestHttpTransport,
     )
     .discover_model_catalog()
-    .map(|items| match models_dev {
-        Some(lookup) => match lookup.get() {
-            Some(value) => {
+    .and_then(|items| match models_dev {
+        Some(lookup) => lookup
+            .get()
+            .map(|value| {
                 enrich_custom_provider_catalog_with_models_dev_value(items, provider, custom, value)
-            }
-            None => items,
-        },
-        None => enrich_custom_provider_catalog(items, provider, custom),
+            })
+            .map_err(|error| anyhow::anyhow!("models.dev enrichment fetch failed: {error}")),
+        None => Ok(enrich_custom_provider_catalog(items, provider, custom)),
     })
     .and_then(|items| {
         merge_custom_provider_extra_models(items, provider, &extra_models)
@@ -623,12 +629,12 @@ fn fetch_live_openai_codex_catalog_with_models_dev(
     provider
         .discover_model_catalog()
         .map_err(|error| error.to_string())
-        .map(|entries| match models_dev {
-            Some(lookup) => match lookup.get() {
-                Some(value) => enrich_with_models_dev_namespace(entries, value, "openai"),
-                None => entries,
-            },
-            None => enrich_with_models_dev(entries),
+        .and_then(|entries| match models_dev {
+            Some(lookup) => lookup
+                .get()
+                .map(|value| enrich_with_models_dev_namespace(entries, value, "openai"))
+                .map_err(|error| format!("models.dev enrichment fetch failed: {error}")),
+            None => Ok(enrich_with_models_dev(entries)),
         })
 }
 
@@ -729,7 +735,7 @@ fn fetch_models_dev_catalog_with_timeouts(
             format!("magi-code/{}", env!("CARGO_PKG_VERSION")),
         )
         .send()?;
-    let text = read_bounded_response_text(response, DEFAULT_BOUNDED_BODY_MAX_BYTES)?;
+    let text = read_bounded_response_text(response, MODELS_DEV_BODY_MAX_BYTES)?;
     Ok(serde_json::from_str::<serde_json::Value>(&text)?)
 }
 
@@ -847,19 +853,63 @@ fn enrich_with_models_dev_namespace(
 }
 
 fn explicit_reasoning_efforts(model: &serde_json::Value) -> Option<Vec<ThinkingLevel>> {
-    if let Some(efforts) = model
-        .pointer("/reasoning/efforts")
+    let efforts = model
+        .pointer("/reasoning_options")
         .and_then(serde_json::Value::as_array)
-    {
-        let levels = efforts
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .filter_map(|level| level.parse::<ThinkingLevel>().ok())
-            .collect::<Vec<_>>();
-        let normalized = crate::thinking::normalize_thinking_levels(&levels);
-        return (normalized != crate::thinking::default_thinking_levels()).then_some(normalized);
+        .and_then(|options| {
+            options.iter().find_map(|option| {
+                (option.get("type").and_then(serde_json::Value::as_str) == Some("effort"))
+                    .then(|| option.get("values"))
+                    .flatten()
+                    .and_then(serde_json::Value::as_array)
+            })
+        })
+        .or_else(|| {
+            model
+                .pointer("/reasoning/efforts")
+                .and_then(serde_json::Value::as_array)
+        })?;
+    let levels = efforts
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter_map(|level| {
+            (level == "none")
+                .then_some(ThinkingLevel::Default)
+                .or_else(|| level.parse().ok())
+        })
+        .collect::<Vec<_>>();
+    let normalized = crate::thinking::normalize_thinking_levels(&levels);
+    (normalized != crate::thinking::default_thinking_levels()).then_some(normalized)
+}
+
+pub(crate) fn cached_model_thinking_metadata(
+    paths: &McPaths,
+    provider: &str,
+    model: &str,
+) -> Option<crate::thinking::CatalogThinkingMetadata> {
+    if provider == providers::CLAUDE_CODE_PROVIDER {
+        return claude_code_static_catalog()
+            .into_iter()
+            .find(|entry| entry.model == model)
+            .map(|entry| crate::thinking::CatalogThinkingMetadata {
+                reasoning_efforts: entry.reasoning_efforts,
+                supports_reasoning: entry.supports_reasoning,
+            });
     }
-    None
+    let cache = read_catalog_cache_for_configured_provider(paths, provider)?;
+    if cache.expires_at <= Utc::now() {
+        return None;
+    }
+    cache
+        .entries
+        .iter()
+        .find(|entry| entry.provider == provider && entry.model == model)
+        .map(|entry| crate::thinking::CatalogThinkingMetadata {
+            reasoning_efforts: entry.reasoning_efforts.clone(),
+            supports_reasoning: entry
+                .supports_reasoning
+                .or(entry.legacy_supports_reasoning_effort),
+        })
 }
 
 fn supports_reasoning(model: &serde_json::Value) -> bool {
@@ -894,22 +944,6 @@ pub fn cached_model_max_output_tokens(paths: &McPaths, provider: &str, model: &s
         .and_then(|entry| entry.max_output_tokens)
 }
 
-pub(crate) fn cached_model_thinking_metadata(
-    paths: &McPaths,
-    provider: &str,
-    model: &str,
-) -> Option<crate::thinking::CatalogThinkingMetadata> {
-    let cached = metadata_entries_for_provider(paths, provider)?;
-    cached
-        .iter()
-        .find(|entry| entry.provider == provider && entry.model == model)
-        .map(|entry| crate::thinking::CatalogThinkingMetadata {
-            reasoning_efforts: entry.reasoning_efforts.clone(),
-            supports_reasoning: entry
-                .supports_reasoning
-                .or(entry.legacy_supports_reasoning_effort),
-        })
-}
 fn normalize_switch_model_id(model_id: ModelId) -> Result<ModelId, ModelIdError> {
     if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
         let normalized = providers::normalize_codex_model(model_id.model());
