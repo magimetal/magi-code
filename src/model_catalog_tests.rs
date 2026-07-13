@@ -2136,6 +2136,31 @@ fn automatic_refresh_failure_gate_bounds_retries_per_provider() {
 }
 
 #[test]
+fn automatic_refresh_outcome_tracks_selected_model_after_partial_match() {
+    let matched = {
+        let mut entry = ModelCatalogEntry::new("local-ai", "matched");
+        entry.supports_reasoning = Some(true);
+        entry
+    };
+    let unmatched = ModelCatalogEntry::new("local-ai", "selected-unmatched");
+    let entries = vec![matched, unmatched];
+
+    assert_eq!(
+        catalog_refresh_outcome_for_selected_model(&entries, "local-ai", "selected-unmatched"),
+        CatalogRefreshOutcome::NoMatch
+    );
+    assert_eq!(
+        catalog_refresh_outcome_for_selected_model(&entries, "local-ai", "matched"),
+        CatalogRefreshOutcome::Updated
+    );
+
+    let provider = "selected-model-partial-match-provider";
+    assert!(automatic_refresh_allowed(provider));
+    automatic_refresh_suppressed(provider);
+    assert!(!automatic_refresh_allowed(provider));
+}
+
+#[test]
 fn automatic_refresh_no_match_gate_bounds_retries_without_affecting_explicit_refresh() {
     let provider = "automatic-no-match-test-provider";
     assert!(automatic_refresh_allowed(provider));
@@ -2168,7 +2193,8 @@ fn refresh_failure_reports_safe_settings_category() {
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::write(&paths.settings_file, "not json").unwrap();
 
-    let error = refresh_catalog_for_provider(&paths, "custom-provider").unwrap_err();
+    let error =
+        refresh_catalog_for_provider(&paths, "custom-provider", "selected-model").unwrap_err();
     assert_eq!(error.category(), CatalogRefreshFailureCategory::Settings);
     assert_eq!(
         error.to_string(),

@@ -503,7 +503,11 @@ fn run_provider_once_streaming_inner(
     }) {
         let refresh_result = if crate::model_catalog::automatic_refresh_allowed(&selection.provider)
         {
-            crate::model_catalog::refresh_catalog_for_provider(&config.paths, &selection.provider)
+            crate::model_catalog::refresh_catalog_for_provider(
+                &config.paths,
+                &selection.provider,
+                &selection.model,
+            )
         } else {
             Ok(crate::model_catalog::CatalogRefreshOutcome::Updated)
         };

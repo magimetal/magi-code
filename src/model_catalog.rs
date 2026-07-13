@@ -1146,6 +1146,7 @@ pub(crate) enum CatalogRefreshOutcome {
 pub(crate) fn refresh_catalog_for_provider(
     paths: &McPaths,
     provider: &str,
+    selected_model: &str,
 ) -> Result<CatalogRefreshOutcome, CatalogRefreshError> {
     let settings = read_settings(paths)
         .map_err(|_| CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Settings))?;
@@ -1195,16 +1196,8 @@ pub(crate) fn refresh_catalog_for_provider(
         write_custom_provider_catalog_cache(paths, provider, custom, &entries).map_err(|_| {
             CatalogRefreshError::new(provider, CatalogRefreshFailureCategory::Cache)
         })?;
-        let outcome = matches!(
-            models_dev_source(
-                &entries,
-                Some(&models_dev),
-                effective_custom_provider_models_dev_namespace(provider, custom),
-            ),
-            CatalogSource::LiveNoMatch { .. }
-        )
-        .then_some(CatalogRefreshOutcome::NoMatch)
-        .unwrap_or(CatalogRefreshOutcome::Updated);
+        let outcome =
+            catalog_refresh_outcome_for_selected_model(&entries, provider, selected_model);
         return Ok(outcome);
     }
     let credential = crate::config::resolve_provider_credential(
@@ -1226,9 +1219,8 @@ pub(crate) fn refresh_catalog_for_provider(
             CachePreference::AllowStale,
             Some(&SharedModelsDevLookup::default()),
         )
-        .map(|result| match result.source {
-            CatalogSource::LiveNoMatch { .. } => CatalogRefreshOutcome::NoMatch,
-            _ => CatalogRefreshOutcome::Updated,
+        .map(|result| {
+            catalog_refresh_outcome_for_selected_model(&result.entries, provider, selected_model)
         })
         .map_err(|error| {
             CatalogRefreshError::new(provider, catalog_refresh_failure_category(&error))
@@ -1243,6 +1235,20 @@ pub(crate) fn refresh_catalog_for_provider(
         Ok(CatalogRefreshOutcome::Updated)
     }
 }
+
+fn catalog_refresh_outcome_for_selected_model(
+    entries: &[ModelCatalogEntry],
+    provider: &str,
+    selected_model: &str,
+) -> CatalogRefreshOutcome {
+    entries
+        .iter()
+        .find(|entry| entry.provider == provider && entry.model == selected_model)
+        .filter(|entry| entry.supports_reasoning.is_some() || entry.reasoning_efforts.is_some())
+        .map(|_| CatalogRefreshOutcome::Updated)
+        .unwrap_or(CatalogRefreshOutcome::NoMatch)
+}
+
 pub(crate) fn cached_model_thinking_metadata(
     paths: &McPaths,
     provider: &str,
