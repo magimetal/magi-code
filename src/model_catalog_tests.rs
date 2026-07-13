@@ -675,6 +675,36 @@ fn models_dev_fetch_rejects_oversized_success_body() {
 }
 
 #[test]
+fn models_dev_fetch_accepts_body_just_under_source_specific_limit() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let body = format!(
+        r#"{{"openai":{{"models":{{}}}},"padding":"{}"}}"#,
+        "x".repeat(MODELS_DEV_BODY_MAX_BYTES as usize - 128)
+    );
+    let handle = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0_u8; 1024];
+        let _ = stream.read(&mut request);
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+            body.len(), body
+        )
+        .unwrap();
+    });
+    let value = fetch_models_dev_catalog_with_timeouts(
+        &format!("http://{address}/api.json"),
+        std::time::Duration::from_millis(100),
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    handle.join().unwrap();
+    assert_eq!(value["openai"]["models"], serde_json::json!({}));
+}
+
+#[test]
 fn models_dev_fetch_rejects_http_error_before_decoding_json() {
     let (url, handle) =
         spawn_delayed_model_catalog_server(None, 503, std::time::Duration::ZERO, None);
@@ -878,6 +908,42 @@ fn custom_provider_openai_enriches_from_fixture_and_preserves_provider_id() {
         enriched.modalities,
         Some(vec!["text".to_string(), "image".to_string()])
     );
+}
+
+#[test]
+fn custom_provider_openai_current_fixture_covers_all_gpt56_models() {
+    let models = ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"];
+    let fixture = serde_json::json!({
+        "openai": {
+            "models": {
+                "gpt-5.6-sol": {"reasoning": true, "reasoning_options": [{"type": "effort", "values": ["none", "low", "medium", "high", "xhigh", "max"]}]},
+                "gpt-5.6-terra": {"reasoning": true, "reasoning_options": [{"type": "effort", "values": ["none", "low", "medium", "high", "xhigh", "max"]}]},
+                "gpt-5.6-luna": {"reasoning": true, "reasoning_options": [{"type": "effort", "values": ["none", "low", "medium", "high", "xhigh", "max"]}]}
+            }
+        }
+    });
+    let entries = enrich_with_models_dev_namespace(
+        models
+            .iter()
+            .map(|model| ModelCatalogEntry::new("openai", *model))
+            .collect(),
+        &fixture,
+        "openai",
+    );
+    for entry in entries {
+        assert_eq!(entry.supports_reasoning, Some(true));
+        assert_eq!(
+            entry.reasoning_efforts,
+            Some(vec![
+                ThinkingLevel::Default,
+                ThinkingLevel::Low,
+                ThinkingLevel::Medium,
+                ThinkingLevel::High,
+                ThinkingLevel::XHigh,
+                ThinkingLevel::Max,
+            ])
+        );
+    }
 }
 
 #[test]
@@ -2034,4 +2100,15 @@ fn models_dev_source_reports_partial_match_diagnostics() {
     );
     assert!(matches!(source, CatalogSource::LivePartialMatch { .. }));
     assert!(source.notice().unwrap().contains("missing"));
+}
+
+#[test]
+fn automatic_refresh_failure_gate_bounds_retries_per_provider() {
+    let provider = "automatic-refresh-test-provider";
+    assert!(crate::model_catalog::automatic_refresh_allowed(provider));
+    crate::model_catalog::automatic_refresh_failed(provider);
+    assert!(!crate::model_catalog::automatic_refresh_allowed(provider));
+    assert!(crate::model_catalog::automatic_refresh_allowed(
+        "another-refresh-provider"
+    ));
 }

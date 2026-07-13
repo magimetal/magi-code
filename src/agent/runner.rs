@@ -501,8 +501,31 @@ fn run_provider_once_streaming_inner(
             metadata.supports_reasoning.is_none() && metadata.reasoning_efforts.is_none()
         })
     }) {
-        let _ =
-            crate::model_catalog::refresh_catalog_for_provider(&config.paths, &selection.provider);
+        let refresh_result = if crate::model_catalog::automatic_refresh_allowed(&selection.provider)
+        {
+            crate::model_catalog::refresh_catalog_for_provider(&config.paths, &selection.provider)
+        } else {
+            Ok(())
+        };
+        if let Err(_error) = refresh_result {
+            crate::model_catalog::automatic_refresh_failed(&selection.provider);
+            let message = format!(
+                "models.dev metadata refresh failed for provider '{}'; automatic retry temporarily suppressed",
+                selection.provider
+            );
+            let _ = crate::sessions::try_record_session_event(
+                options.session,
+                options.cwd,
+                crate::sessions::SessionEventKind::Diagnostic,
+                serde_json::json!({"level":"warning", "message": message.clone()}),
+            );
+            if let Some(sink) = options.output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::Diagnostic {
+                    level: "warning".to_string(),
+                    message,
+                })?;
+            }
+        }
         cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
             &config.paths,
             &selection.provider,

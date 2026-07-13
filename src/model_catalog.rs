@@ -17,7 +17,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},
     thread,
-    time::Duration as StdDuration,
+    time::{Duration as StdDuration, Instant},
 };
 
 const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
@@ -263,6 +263,38 @@ impl SharedModelsDevLookup {
             .as_ref()
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
+}
+
+const AUTOMATIC_REFRESH_COOLDOWN: StdDuration = StdDuration::from_secs(30);
+const MAX_AUTOMATIC_REFRESH_PROVIDERS: usize = 32;
+static AUTOMATIC_REFRESH_FAILURES: OnceLock<std::sync::Mutex<Vec<(String, Instant)>>> =
+    OnceLock::new();
+
+pub(crate) fn automatic_refresh_allowed(provider: &str) -> bool {
+    let failures = AUTOMATIC_REFRESH_FAILURES.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    let Ok(failures) = failures.lock() else {
+        return false;
+    };
+    failures
+        .iter()
+        .find(|(name, _)| name == provider)
+        .is_none_or(|(_, failed_at)| failed_at.elapsed() >= AUTOMATIC_REFRESH_COOLDOWN)
+}
+
+pub(crate) fn automatic_refresh_failed(provider: &str) {
+    let failures = AUTOMATIC_REFRESH_FAILURES.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    let Ok(mut failures) = failures.lock() else {
+        return;
+    };
+    let now = Instant::now();
+    if let Some((_, failed_at)) = failures.iter_mut().find(|(name, _)| name == provider) {
+        *failed_at = now;
+        return;
+    }
+    if failures.len() >= MAX_AUTOMATIC_REFRESH_PROVIDERS {
+        failures.remove(0);
+    }
+    failures.push((provider.to_string(), now));
 }
 
 pub fn validate_openai_codex_active(auth_state: &AuthState) -> Result<(), String> {
