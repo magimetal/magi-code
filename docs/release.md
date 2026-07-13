@@ -45,6 +45,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.57.0`
+
+`v0.57.0` is a minor release reducing hot-path runtime overhead and fixing provider cache accounting, compaction fixtures, browser recovery, stale-lock/LSP/rewind diagnostics.
+
+Before tagging `v0.57.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.57.0"` and README badges or version references match.
+2. Confirm the `v0.57.0` changelog calls out:
+   - Reduced hot-path work: batched streamed session persistence, eviction-proportional transcript-cap bookkeeping, and incremental hash-edit snapshot byte/LRU accounting.
+   - Fixed compaction end-to-end regression fixtures to consume complete local HTTP requests deterministically and recovered browser operations after internal mutex poisoning instead of panicking.
+   - Corrected provider cache accounting and opt-in behavior: nested OpenAI cache-write telemetry parses, Claude Code cached usage calibrates like Anthropic, cache controls stay absent unless configured, obsolete one-hour beta headers removed, and audit/docs report Codex cache-key scope as unverified.
+   - Fixed orphaned stale-lock recovery guards, canceled LSP requests retaining pending entries, and rewind results dropping bounded redacted filesystem diagnostics.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.57.0`.
+5. Commit with subject `release: v0.57.0`.
+6. Create and push the immutable annotated tag `v0.57.0`.
+7. Publish a GitHub Release for `v0.57.0` using the changelog notes.
+
+Do not tag `v0.57.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.56.3`
 
 `v0.56.3` is a patch release hardening MCP HTTP credential transport and fixing prompt-read bounds, MCP SSE shutdown, subagent lifecycle durability, provider stream timeouts, TUI backpressure, and Claude Code static catalog metadata.

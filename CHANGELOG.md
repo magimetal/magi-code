@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-07-12
+
 ### Changed
 
 - Reduced hot-path work by batching streamed session persistence, making transcript-cap eviction bookkeeping proportional to evicted entries, and maintaining hash-edit snapshot byte/LRU accounting incrementally.
