@@ -382,6 +382,19 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         collector.output_sink,
                     )?;
                 }
+                ProviderEvent::ResponseIdentity(identity) => {
+                    collector.session_persistence.try_record(
+                        SessionEventKind::ProviderStreamTrace,
+                        json!({"response_identity": identity}),
+                        collector.output_sink,
+                    )?;
+                    if let Some(sink) = collector.output_sink.as_deref_mut() {
+                        sink.output_event(OutputEvent::Diagnostic {
+                            level: "info".to_string(),
+                            message: format!("OpenAI Responses attempt {} observed provider-reported model metadata", identity.attempt),
+                        })?;
+                    }
+                }
                 ProviderEvent::Done => {
                     if let Some(event) = projection_tracker.force_event_if_changed()
                         && let Some(sink) = collector.output_sink.as_deref_mut()

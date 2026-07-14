@@ -496,6 +496,7 @@ fn codex_session_expired_401_refreshes_and_retries_once() {
 
     assert_eq!(*attempts.lock().unwrap(), 2);
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+    events.retain(|event| !matches!(event, ProviderEvent::ResponseIdentity(_)));
     assert_eq!(events, vec![ProviderEvent::Done]);
     let requests = requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
@@ -624,6 +625,7 @@ fn codex_session_expired_401_after_semantic_progress_does_not_refresh_or_retry()
     assert_eq!(*attempts.lock().unwrap(), 1);
     assert_eq!(refreshes.load(Ordering::SeqCst), 0);
     assert!(error.contains("Your ChatGPT session expired"), "{error}");
+    events.retain(|event| !matches!(event, ProviderEvent::ResponseIdentity(_)));
     assert_eq!(
         events,
         vec![ProviderEvent::TextDelta("partial".to_string())]
@@ -648,6 +650,7 @@ fn provider_retries_failed_stream_response_before_events() {
         .unwrap();
 
     assert_eq!(*attempts.lock().unwrap(), 2);
+    events.retain(|event| !matches!(event, ProviderEvent::ResponseIdentity(_)));
     assert_eq!(events, vec![ProviderEvent::Done]);
 }
 
@@ -697,6 +700,7 @@ fn provider_no_progress_timeout_ignores_sse_comments_and_empty_events() {
         .to_string();
 
     assert_eq!(*attempts.lock().unwrap(), 3);
+    events.retain(|event| !matches!(event, ProviderEvent::ResponseIdentity(_)));
     assert!(error.contains("no semantic progress"), "{error}");
     assert!(events.is_empty());
 }
@@ -728,6 +732,7 @@ fn provider_no_progress_timeout_can_be_extended_per_request() {
         .unwrap();
 
     assert_eq!(*attempts.lock().unwrap(), 1);
+    events.retain(|event| !matches!(event, ProviderEvent::ResponseIdentity(_)));
     assert_eq!(events[0], ProviderEvent::TextDelta("ok".to_string()));
     assert!(events.contains(&ProviderEvent::Done));
 }

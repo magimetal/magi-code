@@ -176,6 +176,23 @@ pub trait HttpTransport {
         semantic_deadline: &std::sync::atomic::AtomicU64,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()>;
+
+    fn stream_json_cancellable_with_response_metadata(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_response_id: &mut dyn FnMut(Option<String>),
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let _ = on_response_id;
+        self.stream_json_cancellable_with_semantic_deadline(
+            request,
+            cancellation,
+            semantic_deadline,
+            on_chunk,
+        )
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -211,6 +228,23 @@ impl HttpTransport for ReqwestHttpTransport {
         semantic_deadline: &std::sync::atomic::AtomicU64,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        self.stream_json_cancellable_with_response_metadata(
+            request,
+            cancellation,
+            semantic_deadline,
+            &mut |_| {},
+            on_chunk,
+        )
+    }
+
+    fn stream_json_cancellable_with_response_metadata(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_response_id: &mut dyn FnMut(Option<String>),
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let HttpRequest {
             method,
             url,
@@ -232,6 +266,12 @@ impl HttpTransport for ReqwestHttpTransport {
             PROVIDER_READ_IDLE_TIMEOUT,
             cancellation,
         )?;
+        let request_id = response
+            .headers()
+            .get("x-request-id")
+            .and_then(|value| value.to_str().ok())
+            .map(crate::providers::error::bounded_response_identity_string);
+        on_response_id(request_id);
         if !response.status().is_success() {
             let status = response.status();
             let body = read_bounded_redacted_response_body(response);

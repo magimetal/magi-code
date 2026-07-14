@@ -41,6 +41,10 @@ pub(super) trait ProviderStreamParser {
     ) -> anyhow::Result<crate::providers::stream::StreamParseOutcome>;
 
     fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>>;
+
+    fn response_model(&self) -> Option<String> {
+        None
+    }
 }
 
 impl ProviderStreamParser for crate::providers::stream::StreamParser {
@@ -53,6 +57,9 @@ impl ProviderStreamParser for crate::providers::stream::StreamParser {
 
     fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
         self.finish()
+    }
+    fn response_model(&self) -> Option<String> {
+        crate::providers::stream::StreamParser::response_model(self)
     }
 }
 
@@ -163,6 +170,7 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
             semantic_progress_timeout,
             &mut parser,
             on_event,
+            attempt,
         ) {
             Ok(()) => return Ok(()),
             Err(attempt_error)
@@ -203,7 +211,6 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
         unsafe_recovery_progress: false,
     })
 }
-
 fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     transport: &T,
     http_request: HttpRequest,
@@ -211,16 +218,31 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     semantic_progress_timeout: Duration,
     parser: &mut P,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    attempt: usize,
 ) -> Result<(), StreamAttemptError> {
     let mut made_semantic_progress = false;
-    let mut unsafe_recovery_progress = false;
     let mut last_semantic_progress = Instant::now();
+    let mut unsafe_recovery_progress = false;
     let semantic_deadline =
         AtomicU64::new(provider_stream_deadline_after(semantic_progress_timeout));
-    let stream_result = transport.stream_json_cancellable_with_semantic_deadline(
+    let is_responses = http_request.url.contains("/responses");
+    let requested_model = http_request
+        .body
+        .get("model")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let provider = if http_request.url.contains("chatgpt.com") {
+        "openai-codex"
+    } else {
+        "openai-compatible"
+    };
+    let mut request_id = None;
+    let stream_result = transport.stream_json_cancellable_with_response_metadata(
         http_request,
         cancellation,
         &semantic_deadline,
+        &mut |id| request_id = id,
         &mut |chunk| {
             cancellation.check()?;
             let outcome = parser.push_chunk_outcome(chunk)?;
@@ -233,12 +255,11 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
                     Ordering::SeqCst,
                 );
             } else if last_semantic_progress.elapsed() >= semantic_progress_timeout {
-                return Err(crate::providers::error::ProviderError::stream_terminal(
+                return Err(ProviderError::stream_terminal(
                     "provider stream no semantic progress before timeout",
                 )
                 .into());
             }
-            cancellation.check()?;
             for event in outcome.events {
                 on_event(event)?;
                 cancellation.check()?;
@@ -248,8 +269,25 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         },
     );
     if let Err(error) = stream_result {
+        let error =
+            incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
+        if is_responses {
+            emit_response_identity(
+                on_event,
+                response_identity(
+                    provider,
+                    attempt,
+                    &requested_model,
+                    parser.response_model(),
+                    request_id,
+                    "error",
+                ),
+                made_semantic_progress,
+                unsafe_recovery_progress,
+            )?;
+        }
         return Err(StreamAttemptError {
-            error: incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress),
+            error,
             made_semantic_progress,
             unsafe_recovery_progress,
         });
@@ -257,37 +295,88 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     let finish_events = match parser.finish() {
         Ok(events) => events,
         Err(error) => {
-            return Err(StreamAttemptError {
-                error: incomplete_stream_error(
-                    error,
+            let error =
+                incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
+            if is_responses {
+                emit_response_identity(
+                    on_event,
+                    response_identity(
+                        provider,
+                        attempt,
+                        &requested_model,
+                        parser.response_model(),
+                        request_id,
+                        "error",
+                    ),
                     made_semantic_progress,
                     unsafe_recovery_progress,
-                ),
+                )?;
+            }
+            return Err(StreamAttemptError {
+                error,
                 made_semantic_progress,
                 unsafe_recovery_progress,
             });
         }
     };
-    if !finish_events.is_empty() {
-        made_semantic_progress = true;
-    }
+    made_semantic_progress |= !finish_events.is_empty();
     for event in finish_events {
-        if let Err(error) = on_event(event) {
-            return Err(StreamAttemptError {
-                error,
-                made_semantic_progress,
-                unsafe_recovery_progress,
-            });
-        }
-        if let Err(error) = cancellation.check() {
-            return Err(StreamAttemptError {
-                error,
-                made_semantic_progress,
-                unsafe_recovery_progress,
-            });
-        }
+        on_event(event).map_err(|error| StreamAttemptError {
+            error,
+            made_semantic_progress,
+            unsafe_recovery_progress,
+        })?;
+    }
+    if is_responses {
+        emit_response_identity(
+            on_event,
+            response_identity(
+                provider,
+                attempt,
+                &requested_model,
+                parser.response_model(),
+                request_id,
+                "success",
+            ),
+            made_semantic_progress,
+            unsafe_recovery_progress,
+        )?;
     }
     Ok(())
+}
+
+fn response_identity(
+    provider: &str,
+    attempt: usize,
+    requested_model: &str,
+    provider_response_model: Option<String>,
+    request_id: Option<String>,
+    outcome: &str,
+) -> crate::providers::error::ResponseAttemptIdentity {
+    crate::providers::error::ResponseAttemptIdentity {
+        schema_version: 1,
+        provider: provider.to_string(),
+        attempt,
+        requested_model: crate::providers::error::bounded_response_identity_string(requested_model),
+        provider_response_model: provider_response_model
+            .map(|value| crate::providers::error::bounded_response_identity_string(&value)),
+        request_id: request_id
+            .map(|value| crate::providers::error::bounded_response_identity_string(&value)),
+        outcome: crate::providers::error::bounded_response_identity_string(outcome),
+    }
+}
+
+fn emit_response_identity(
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    identity: crate::providers::error::ResponseAttemptIdentity,
+    made_semantic_progress: bool,
+    unsafe_recovery_progress: bool,
+) -> Result<(), StreamAttemptError> {
+    on_event(ProviderEvent::ResponseIdentity(identity)).map_err(|error| StreamAttemptError {
+        error,
+        made_semantic_progress,
+        unsafe_recovery_progress,
+    })
 }
 
 fn incomplete_stream_error(
