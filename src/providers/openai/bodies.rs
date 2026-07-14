@@ -25,15 +25,35 @@ pub(crate) fn openai_compatible_chat_completions_body_with_protocol(
     body
 }
 
-pub(crate) fn openai_compatible_responses_body_with_protocol(
+pub(crate) fn openai_compatible_responses_body_with_support(
+    supports_text_verbosity: bool,
     model: &str,
     request: &ProviderRequest,
     protocol: CustomReasoningProtocol,
     max_output_tokens: Option<u64>,
 ) -> Value {
     let mut body = openai_compatible_responses_body(model, request);
+    if supports_text_verbosity && let Some(verbosity) = request.text_verbosity() {
+        body["text"] = json!({"verbosity": verbosity.as_api_str()});
+    }
     apply_custom_reasoning(&mut body, request, protocol, max_output_tokens);
     body
+}
+
+#[cfg(test)]
+pub(crate) fn openai_compatible_responses_body_with_protocol(
+    model: &str,
+    request: &ProviderRequest,
+    protocol: CustomReasoningProtocol,
+    max_output_tokens: Option<u64>,
+) -> Value {
+    openai_compatible_responses_body_with_support(
+        false,
+        model,
+        request,
+        protocol,
+        max_output_tokens,
+    )
 }
 
 fn apply_custom_reasoning(
@@ -367,7 +387,7 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
         "stream": true,
         "instructions": instructions,
         "input": state.input,
-        "text": {"verbosity": request.text_verbosity().as_api_str()},
+        "text": {"verbosity": request.text_verbosity().unwrap_or_default().as_api_str()},
         "include": ["reasoning.encrypted_content"],
     });
     if let Some(prompt_cache_key) = request.prompt_cache_key() {

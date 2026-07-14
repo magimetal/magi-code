@@ -163,7 +163,7 @@ pub struct ProviderRequest {
     pub stream: bool,
     pub tool_mode: ProviderToolMode,
     pub thinking_level: ThinkingLevel,
-    text_verbosity: TextVerbosity,
+    text_verbosity: Option<TextVerbosity>,
     send_default_reasoning_summary: bool,
     semantic_progress_timeout: Option<Duration>,
     prompt_cache_key: Option<String>,
@@ -337,12 +337,12 @@ impl ProviderRequest {
         self
     }
 
-    pub fn with_text_verbosity(mut self, text_verbosity: TextVerbosity) -> Self {
+    pub fn with_text_verbosity(mut self, text_verbosity: Option<TextVerbosity>) -> Self {
         self.text_verbosity = text_verbosity;
         self
     }
 
-    pub fn text_verbosity(&self) -> TextVerbosity {
+    pub fn text_verbosity(&self) -> Option<TextVerbosity> {
         self.text_verbosity
     }
 
@@ -458,7 +458,7 @@ impl ProviderRequest {
             stream: true,
             tool_mode,
             thinking_level: ThinkingLevel::Default,
-            text_verbosity: TextVerbosity::Low,
+            text_verbosity: None,
             send_default_reasoning_summary: false,
             semantic_progress_timeout: None,
             prompt_cache_key: None,
@@ -683,12 +683,15 @@ mod tests {
     #[test]
     fn provider_request_text_verbosity_defaults_and_owned_clone_preserves_value() {
         let default = ProviderRequest::new("model", vec![ChatMessage::user("hello")]);
-        assert_eq!(default.text_verbosity(), crate::config::TextVerbosity::Low);
+        assert_eq!(default.text_verbosity(), None);
 
         let high = default
-            .with_text_verbosity(crate::config::TextVerbosity::High)
+            .with_text_verbosity(Some(crate::config::TextVerbosity::High))
             .to_owned_request();
-        assert_eq!(high.text_verbosity(), crate::config::TextVerbosity::High);
+        assert_eq!(
+            high.text_verbosity(),
+            Some(crate::config::TextVerbosity::High)
+        );
     }
 
     #[test]
@@ -703,6 +706,7 @@ mod tests {
                 api_key_env_var: None,
                 models_dev_provider: None,
                 use_responses_endpoint: false,
+                supports_text_verbosity: false,
                 reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                 extra_models: Vec::new(),
             },

@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Retained bounded, local-only OpenAI Responses attempt metadata (requested/provider-reported models and `x-request-id`) across retries for diagnostics without replaying it to providers.
+- Added issue #309 OpenAI Responses text verbosity configuration with shared-over-legacy Codex precedence and explicit custom-provider capability gating; unsupported/default custom requests omit `text.verbosity`.
 
 ## [0.57.2] - 2026-07-13
 

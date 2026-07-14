@@ -2169,6 +2169,7 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: false,
+            supports_text_verbosity: false,
             reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             extra_models: Vec::new(),
         },

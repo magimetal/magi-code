@@ -523,6 +523,7 @@ mod custom_provider_regression_tests {
             api_key_env_var: None,
             models_dev_provider: Some("old-models".to_string()),
             use_responses_endpoint: true,
+            supports_text_verbosity: false,
             reasoning_protocol: CustomReasoningProtocol::AnthropicLike,
             extra_models: vec!["old-model".to_string()],
         };

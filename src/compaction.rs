@@ -67,7 +67,7 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
         model: &selection.model,
         provider: provider.as_ref(),
         context_budget: &budget,
-        text_verbosity: job.settings.openai_codex.text_verbosity,
+        text_verbosity: job.settings.text_verbosity_for(&selection.provider),
         cancellation: &job.cancellation,
         custom_instructions: job.custom_instructions.as_deref(),
     })
@@ -138,7 +138,7 @@ pub(crate) struct CompactionProviderRun<'a> {
     pub(crate) model: &'a str,
     pub(crate) provider: &'a dyn Provider,
     pub(crate) context_budget: &'a ContextBudget,
-    pub(crate) text_verbosity: TextVerbosity,
+    pub(crate) text_verbosity: Option<TextVerbosity>,
     pub(crate) cancellation: &'a AgentCancellation,
     pub(crate) custom_instructions: Option<&'a str>,
 }
@@ -800,7 +800,7 @@ mod tests {
             model: "compact-model",
             provider: &provider,
             context_budget: &ContextBudget::default(),
-            text_verbosity: TextVerbosity::Medium,
+            text_verbosity: Some(TextVerbosity::Medium),
             cancellation: &AgentCancellation::default(),
             custom_instructions: None,
         })
@@ -808,7 +808,7 @@ mod tests {
         .unwrap();
 
         let request = provider.request.lock().unwrap().clone().unwrap();
-        assert_eq!(request.text_verbosity(), TextVerbosity::Medium);
+        assert_eq!(request.text_verbosity(), Some(TextVerbosity::Medium));
     }
 
     #[test]
@@ -837,7 +837,7 @@ mod tests {
             model: "compact-model",
             provider: &provider,
             context_budget: &ContextBudget::default(),
-            text_verbosity: TextVerbosity::Low,
+            text_verbosity: Some(TextVerbosity::Low),
             cancellation: &AgentCancellation::default(),
             custom_instructions: None,
         })
@@ -881,7 +881,7 @@ mod tests {
             model: "compact-model",
             provider: &provider,
             context_budget: &ContextBudget::default(),
-            text_verbosity: TextVerbosity::Low,
+            text_verbosity: Some(TextVerbosity::Low),
             cancellation: &AgentCancellation::default(),
             custom_instructions: None,
         })
@@ -919,7 +919,7 @@ mod tests {
                 model: "compact-model",
                 provider: &empty_provider,
                 context_budget: &ContextBudget::default(),
-                text_verbosity: TextVerbosity::Low,
+                text_verbosity: Some(TextVerbosity::Low),
                 cancellation: &AgentCancellation::default(),
                 custom_instructions: None,
             })
@@ -942,7 +942,7 @@ mod tests {
                 model: "compact-model",
                 provider: &error_provider,
                 context_budget: &ContextBudget::default(),
-                text_verbosity: TextVerbosity::Low,
+                text_verbosity: Some(TextVerbosity::Low),
                 cancellation: &AgentCancellation::default(),
                 custom_instructions: None,
             })
@@ -984,7 +984,7 @@ mod tests {
             model: "compact-model",
             provider: &provider,
             context_budget: &budget,
-            text_verbosity: TextVerbosity::Low,
+            text_verbosity: Some(TextVerbosity::Low),
             cancellation: &AgentCancellation::default(),
             custom_instructions: None,
         })
@@ -1018,7 +1018,7 @@ mod tests {
             model: "compact-model",
             provider: &provider,
             context_budget: &ContextBudget::default(),
-            text_verbosity: TextVerbosity::Low,
+            text_verbosity: Some(TextVerbosity::Low),
             cancellation: &AgentCancellation::new(canceled),
             custom_instructions: None,
         })

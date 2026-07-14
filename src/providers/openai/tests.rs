@@ -343,6 +343,33 @@ fn request_construction_selects_custom_chat_or_responses_endpoint_mode() {
 }
 
 #[test]
+fn capable_custom_responses_provider_serializes_text_verbosity() {
+    let request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")])
+        .with_text_verbosity(Some(TextVerbosity::Medium));
+    let capable = OpenAiCompatibleProvider::custom(
+        "local-ai",
+        "model-a",
+        None,
+        "http://localhost:8080/v1",
+        true,
+        NoopTransport,
+    )
+    .with_text_verbosity_support(true)
+    .build_http_request(&request);
+    assert_eq!(capable.body["text"], json!({"verbosity": "medium"}));
+
+    let unsupported = OpenAiCompatibleProvider::custom(
+        "local-ai",
+        "model-a",
+        None,
+        "http://localhost:8080/v1",
+        true,
+        NoopTransport,
+    )
+    .build_http_request(&request);
+    assert!(unsupported.body.get("text").is_none());
+}
+#[test]
 fn prompt_cache_responses_and_codex_bodies_include_key_when_present() {
     let base_request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")]);
     let request = base_request
@@ -969,7 +996,7 @@ fn openai_codex_text_verbosity_defaults_to_low_in_body() {
 #[test]
 fn openai_codex_text_verbosity_uses_configured_medium_in_body() {
     let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("hello")])
-        .with_text_verbosity(TextVerbosity::Medium);
+        .with_text_verbosity(Some(TextVerbosity::Medium));
     let body = codex_responses_body("gpt-5", &request);
 
     assert_eq!(body["text"]["verbosity"], "medium");
@@ -978,7 +1005,7 @@ fn openai_codex_text_verbosity_uses_configured_medium_in_body() {
 #[test]
 fn openai_codex_text_verbosity_uses_configured_high_in_body() {
     let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("hello")])
-        .with_text_verbosity(TextVerbosity::High);
+        .with_text_verbosity(Some(TextVerbosity::High));
     let body = codex_responses_body("gpt-5", &request);
 
     assert_eq!(body["text"]["verbosity"], "high");

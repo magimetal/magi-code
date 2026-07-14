@@ -2175,6 +2175,7 @@ mod tests {
                     api_key_env_var: Some("LOCAL_AI_REQUIRED_KEY".to_string()),
                     models_dev_provider: None,
                     use_responses_endpoint: false,
+                    supports_text_verbosity: false,
                     reasoning_protocol: CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
                 },

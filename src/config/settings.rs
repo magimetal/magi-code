@@ -71,6 +71,18 @@ impl TextVerbosity {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct OpenAiResponsesSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_verbosity: Option<TextVerbosity>,
+}
+
+impl OpenAiResponsesSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct OpenAiCodexSettings {
     #[serde(default)]
     pub text_verbosity: TextVerbosity,
@@ -97,6 +109,8 @@ pub struct Settings {
     pub selected_model: SelectedModelSettings,
     #[serde(default, skip_serializing_if = "OpenAiCodexSettings::is_default")]
     pub openai_codex: OpenAiCodexSettings,
+    #[serde(default, skip_serializing_if = "OpenAiResponsesSettings::is_default")]
+    pub openai_responses: OpenAiResponsesSettings,
     pub no_color: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anthropic_cache_ttl: Option<AnthropicCacheTtl>,
@@ -143,6 +157,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            openai_responses: OpenAiResponsesSettings::default(),
             selected_model: SelectedModelSettings::default(),
             openai_codex: OpenAiCodexSettings::default(),
             no_color: None,
@@ -166,6 +181,23 @@ impl Default for Settings {
             ttsr: TtsrSettings::default(),
             selected_primary_agent: None,
         }
+    }
+}
+
+impl Settings {
+    pub(crate) fn text_verbosity_for(&self, provider: &str) -> Option<TextVerbosity> {
+        if provider == crate::providers::OPENAI_CODEX_PROVIDER {
+            return Some(
+                self.openai_responses
+                    .text_verbosity
+                    .unwrap_or(self.openai_codex.text_verbosity),
+            );
+        }
+        self.custom_providers.get(provider).and_then(|custom| {
+            (custom.use_responses_endpoint && custom.supports_text_verbosity)
+                .then_some(self.openai_responses.text_verbosity)
+                .flatten()
+        })
     }
 }
 
@@ -995,6 +1027,8 @@ struct SettingsWire {
     #[serde(default)]
     openai_codex: OpenAiCodexSettings,
     #[serde(default)]
+    openai_responses: OpenAiResponsesSettings,
+    #[serde(default)]
     provider: Option<String>,
     #[serde(default)]
     model: Option<String>,
@@ -1074,6 +1108,7 @@ impl<'de> Deserialize<'de> for Settings {
         let settings = Self {
             selected_model: wire.selected_model,
             openai_codex: wire.openai_codex,
+            openai_responses: wire.openai_responses,
             no_color: wire.no_color,
             anthropic_cache_ttl: wire.anthropic_cache_ttl,
             file_autocomplete_respects_gitignore: wire.file_autocomplete_respects_gitignore,
@@ -2270,6 +2305,46 @@ mod tests {
     }
 
     #[test]
+    fn openai_responses_text_verbosity_resolves_shared_and_capability_rules() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{
+                "openai_responses": {"text_verbosity": "medium"},
+                "openai_codex": {"text_verbosity": "high"},
+                "custom_providers": {
+                    "capable": {
+                        "label": "Capable",
+                        "base_url": "http://localhost:8080/v1",
+                        "use_responses_endpoint": true,
+                        "supports_text_verbosity": true
+                    },
+                    "unsupported": {
+                        "label": "Unsupported",
+                        "base_url": "http://localhost:8081/v1",
+                        "use_responses_endpoint": true
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            settings.text_verbosity_for(crate::providers::OPENAI_CODEX_PROVIDER),
+            Some(TextVerbosity::Medium)
+        );
+        assert_eq!(
+            settings.text_verbosity_for("capable"),
+            Some(TextVerbosity::Medium)
+        );
+        assert_eq!(settings.text_verbosity_for("unsupported"), None);
+        assert_eq!(settings.text_verbosity_for("missing"), None);
+
+        settings.openai_responses.text_verbosity = None;
+        assert_eq!(
+            settings.text_verbosity_for(crate::providers::OPENAI_CODEX_PROVIDER),
+            Some(TextVerbosity::High)
+        );
+    }
+
+    #[test]
     fn anthropic_cache_ttl_settings_parse_serialize_and_validate_schema() {
         let settings: Settings = serde_json::from_str(r#"{"anthropic_cache_ttl":"1h"}"#).unwrap();
         assert_eq!(
@@ -2473,6 +2548,7 @@ mod tests {
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: false,
+                    supports_text_verbosity: false,
                     reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
                 },
@@ -2504,6 +2580,7 @@ mod tests {
                 api_key_env_var: None,
                 models_dev_provider: None,
                 use_responses_endpoint: false,
+                supports_text_verbosity: false,
                 reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                 extra_models: Vec::new(),
             },
