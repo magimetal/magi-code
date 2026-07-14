@@ -13,7 +13,7 @@ use super::{
     Provider,
     bodies::{
         openai_compatible_chat_completions_body_with_protocol,
-        openai_compatible_responses_body_with_protocol,
+        openai_compatible_responses_body_with_support,
     },
     catalog::{
         fetch_model_catalog_response_text_cancellable,
@@ -35,6 +35,7 @@ pub struct OpenAiCompatibleProvider<T> {
     transport: T,
     reasoning_protocol: CustomReasoningProtocol,
     max_output_tokens: Option<u64>,
+    supports_text_verbosity: bool,
 }
 
 impl<T: fmt::Debug> fmt::Debug for OpenAiCompatibleProvider<T> {
@@ -73,10 +74,15 @@ impl<T> OpenAiCompatibleProvider<T> {
             provider_id: provider_id.into(),
             reasoning_protocol: CustomReasoningProtocol::GptLike,
             max_output_tokens: None,
+            supports_text_verbosity: false,
             transport,
         }
     }
 
+    pub fn with_text_verbosity_support(mut self, supported: bool) -> Self {
+        self.supports_text_verbosity = supported;
+        self
+    }
     pub fn with_reasoning_protocol(
         mut self,
         protocol: CustomReasoningProtocol,
@@ -91,7 +97,8 @@ impl<T> OpenAiCompatibleProvider<T> {
         let (url, body) = if self.use_responses_endpoint {
             (
                 self.responses_url.clone(),
-                openai_compatible_responses_body_with_protocol(
+                openai_compatible_responses_body_with_support(
+                    self.supports_text_verbosity,
                     &self.model,
                     request,
                     self.reasoning_protocol,

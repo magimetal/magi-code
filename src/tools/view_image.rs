@@ -79,6 +79,7 @@ struct VisionConfig {
     provider: String,
     model: String,
     provider_kind: VisionProvider,
+    text_verbosity: Option<crate::config::TextVerbosity>,
 }
 
 impl ToolRuntime {
@@ -200,6 +201,7 @@ impl ToolRuntime {
                 provider,
                 model,
                 provider_kind: VisionProvider::Anthropic { api_key: key },
+                text_verbosity: None,
             });
         }
         if provider == OPENAI_CODEX_PROVIDER {
@@ -219,6 +221,7 @@ impl ToolRuntime {
                     access_token: access,
                     account_id,
                 },
+                text_verbosity: Some(self.view_image_codex_text_verbosity),
             });
         }
         if provider == "openai" {
@@ -230,6 +233,7 @@ impl ToolRuntime {
                     responses_url: OPENAI_RESPONSES_URL.to_string(),
                     api_key,
                 },
+                text_verbosity: self.view_image_text_verbosity,
             });
         }
         if provider == CLAUDE_CODE_PROVIDER {
@@ -244,6 +248,7 @@ impl ToolRuntime {
                 provider,
                 model,
                 provider_kind: VisionProvider::ClaudeCode { auth },
+                text_verbosity: None,
             });
         }
         let Some(custom) = self.view_image_custom_providers.get(&provider) else {
@@ -281,6 +286,11 @@ impl ToolRuntime {
                 api_key,
                 use_responses_endpoint: custom.use_responses_endpoint,
             },
+            text_verbosity: custom
+                .use_responses_endpoint
+                .then_some(self.view_image_text_verbosity)
+                .flatten()
+                .filter(|_| custom.supports_text_verbosity),
         })
     }
 
@@ -393,6 +403,7 @@ fn build_vision_request(
                         prompt,
                         media_type,
                         base64,
+                        config.text_verbosity,
                     ),
                 };
             }
@@ -414,7 +425,14 @@ fn build_vision_request(
         } => VisionHttpRequest {
             url: CODEX_RESPONSES_URL.to_string(),
             headers: codex_sse_headers(access_token, account_id),
-            body: codex_view_image_body(&config.model, system_prompt, prompt, media_type, base64),
+            body: codex_view_image_body(
+                &config.model,
+                system_prompt,
+                prompt,
+                media_type,
+                base64,
+                config.text_verbosity,
+            ),
         },
         VisionProvider::OpenAiResponses {
             responses_url,
@@ -431,6 +449,7 @@ fn build_vision_request(
                     prompt,
                     media_type,
                     base64,
+                    config.text_verbosity,
                 ),
             }
         }
@@ -516,6 +535,7 @@ fn codex_view_image_body(
     prompt: &str,
     media_type: &str,
     base64: String,
+    text_verbosity: Option<crate::config::TextVerbosity>,
 ) -> String {
     let model = json_string(model);
     let system_prompt = json_string(system_prompt);
@@ -531,9 +551,13 @@ fn codex_view_image_body(
     body.push_str(&prompt);
     body.push_str("},{\"type\":\"input_image\",\"image_url\":");
     push_data_url_json_string(&mut body, media_type, &base64);
-    body.push_str(
-        "}]}],\"text\":{\"verbosity\":\"low\"},\"include\":[\"reasoning.encrypted_content\"]}",
-    );
+    body.push_str("}]}]");
+    if let Some(text_verbosity) = text_verbosity {
+        body.push_str(",\"text\":{\"verbosity\":");
+        body.push_str(&json_string(text_verbosity.as_api_str()));
+        body.push('}');
+    }
+    body.push_str(",\"include\":[\"reasoning.encrypted_content\"]}");
     body
 }
 
@@ -543,6 +567,7 @@ fn responses_view_image_body(
     prompt: &str,
     media_type: &str,
     base64: String,
+    text_verbosity: Option<crate::config::TextVerbosity>,
 ) -> String {
     let model = json_string(model);
     let system_prompt = json_string(system_prompt);
@@ -558,7 +583,13 @@ fn responses_view_image_body(
     body.push_str(&prompt);
     body.push_str("},{\"type\":\"input_image\",\"image_url\":");
     push_data_url_json_string(&mut body, media_type, &base64);
-    body.push_str("}]}]}");
+    body.push_str("}]}]");
+    if let Some(text_verbosity) = text_verbosity {
+        body.push_str(",\"text\":{\"verbosity\":");
+        body.push_str(&json_string(text_verbosity.as_api_str()));
+        body.push('}');
+    }
+    body.push('}');
     body
 }
 
@@ -1152,6 +1183,7 @@ mod tests {
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: false,
+                    supports_text_verbosity: false,
                     reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
                 },
@@ -1164,6 +1196,7 @@ mod tests {
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: true,
+                    supports_text_verbosity: false,
                     reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
                 },
@@ -1494,6 +1527,7 @@ mod tests {
             provider_kind: VisionProvider::Anthropic {
                 api_key: "secret-key".to_string(),
             },
+            text_verbosity: None,
         };
         let request = build_vision_request(
             &config,
@@ -1523,6 +1557,7 @@ mod tests {
                 responses_url: OPENAI_RESPONSES_URL.to_string(),
                 api_key: "secret-key".to_string(),
             },
+            text_verbosity: None,
         };
         let request = build_vision_request(
             &config,
@@ -1546,6 +1581,37 @@ mod tests {
             body["input"][0]["content"][1]["image_url"],
             "data:image/png;base64,QUJD"
         );
+    }
+
+    #[test]
+    fn responses_request_body_serializes_each_optional_text_verbosity() {
+        for (verbosity, expected) in [
+            (crate::config::TextVerbosity::Low, "low"),
+            (crate::config::TextVerbosity::Medium, "medium"),
+            (crate::config::TextVerbosity::High, "high"),
+        ] {
+            let body = responses_view_image_body(
+                "gpt-vision",
+                "system",
+                "prompt",
+                "image/png",
+                "QUJD".to_string(),
+                Some(verbosity),
+            );
+            let body = serde_json::from_str::<Value>(&body).unwrap();
+            assert_eq!(body["text"]["verbosity"], expected);
+        }
+
+        let body = responses_view_image_body(
+            "gpt-vision",
+            "system",
+            "prompt",
+            "image/png",
+            "QUJD".to_string(),
+            None,
+        );
+        let body = serde_json::from_str::<Value>(&body).unwrap();
+        assert!(body.get("text").is_none());
     }
 
     #[test]
@@ -1598,6 +1664,7 @@ mod tests {
                     ),
                 }),
             },
+            text_verbosity: None,
         };
         let request = build_vision_request(
             &config,
@@ -1651,6 +1718,7 @@ mod tests {
                     key: "sk-ant-api-key".to_string(),
                 },
             },
+            text_verbosity: None,
         };
         let request = build_vision_request(
             &config,
@@ -1765,6 +1833,7 @@ mod tests {
             provider: CLAUDE_CODE_PROVIDER.to_string(),
             model: "sonnet".to_string(),
             provider_kind: VisionProvider::ClaudeCode { auth },
+            text_verbosity: None,
         };
         let request =
             build_vision_request(&config, "system", "prompt", "image/png", "QUJD".to_string());

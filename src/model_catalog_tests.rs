@@ -225,6 +225,7 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
                         api_key_env_var: None,
                         models_dev_provider: Some("provider-a-meta".to_string()),
                         use_responses_endpoint: false,
+                        supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
                     },
@@ -237,6 +238,7 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
                         api_key_env_var: None,
                         models_dev_provider: Some("provider-b-meta".to_string()),
                         use_responses_endpoint: false,
+                        supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
                     },
@@ -329,6 +331,7 @@ fn aggregated_catalog_loads_custom_providers_in_parallel() {
                         api_key_env_var: None,
                         models_dev_provider: Some("provider-a-meta".to_string()),
                         use_responses_endpoint: false,
+                        supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
                     },
@@ -341,6 +344,7 @@ fn aggregated_catalog_loads_custom_providers_in_parallel() {
                         api_key_env_var: None,
                         models_dev_provider: Some("provider-b-meta".to_string()),
                         use_responses_endpoint: false,
+                        supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
                     },
@@ -412,6 +416,7 @@ fn aggregated_catalog_bounds_custom_provider_worker_concurrency() {
                 api_key_env_var: None,
                 models_dev_provider: None,
                 use_responses_endpoint: false,
+                supports_text_verbosity: false,
                 reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                 extra_models: Vec::new(),
             },
@@ -478,6 +483,7 @@ fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
                         api_key_env_var: None,
                         models_dev_provider: None,
                         use_responses_endpoint: false,
+                        supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
                     },
@@ -490,6 +496,7 @@ fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
                         api_key_env_var: None,
                         models_dev_provider: None,
                         use_responses_endpoint: false,
+                        supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
                     },
@@ -904,6 +911,7 @@ fn custom_provider_openai_enriches_from_fixture_and_preserves_provider_id() {
         api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
         models_dev_provider: Some("openai".to_string()),
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     };
@@ -988,6 +996,7 @@ fn custom_provider_missing_models_dev_provider_falls_back_to_provider_id() {
         api_key_env_var: Some("HOSTED_PROVIDER_API_KEY".to_string()),
         models_dev_provider: None,
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     };
@@ -1029,6 +1038,7 @@ fn custom_provider_invalid_base_url_falls_back_to_provider_id_namespace() {
         api_key_env_var: None,
         models_dev_provider: None,
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     };
@@ -1074,6 +1084,7 @@ fn custom_provider_openai_base_does_not_override_provider_id_fallback() {
         api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
         models_dev_provider: None,
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     };
@@ -1117,6 +1128,7 @@ fn custom_provider_id_openai_falls_back_to_openai_namespace() {
         api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
         models_dev_provider: None,
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     };
@@ -1169,6 +1181,7 @@ fn custom_provider_explicit_models_dev_provider_overrides_provider_id_fallback()
         api_key_env_var: Some("HOSTED_PROVIDER_API_KEY".to_string()),
         models_dev_provider: Some("openrouter".to_string()),
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     };
@@ -1200,6 +1213,7 @@ fn custom_provider_config_with_models_dev_provider(
         api_key_env_var: None,
         models_dev_provider: models_dev_provider.map(str::to_string),
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     }
@@ -1220,6 +1234,7 @@ fn model_catalog_cache_ignores_custom_provider_endpoint_mode() {
 
     let responses_mode = CustomProviderConfig {
         use_responses_endpoint: true,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
         ..chat_mode
@@ -1271,6 +1286,7 @@ fn custom_provider_cache_rejects_legacy_none_fingerprint_for_provider_id_fallbac
         api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
         models_dev_provider: None,
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     };
@@ -1301,6 +1317,7 @@ fn custom_provider_cache_rejects_old_openai_base_namespace_when_provider_id_diff
         api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
         models_dev_provider: None,
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     };
@@ -1445,6 +1462,7 @@ fn custom_provider_catalog_includes_extra_models_and_dedupes_live_models() {
         api_key_env_var: None,
         models_dev_provider: None,
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: vec!["glm-5.2".to_string(), "glm-5.1".to_string()],
     };
@@ -1571,6 +1589,7 @@ fn custom_provider_catalog_skips_unknown_models_dev_namespace() {
         api_key_env_var: None,
         models_dev_provider: None,
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     };
@@ -1963,6 +1982,7 @@ fn custom_model_switch_uses_target_fresh_cache_without_live_discovery() {
                         api_key_env_var: None,
                         models_dev_provider: None,
                         use_responses_endpoint: false,
+                        supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
                     },
@@ -1975,6 +1995,7 @@ fn custom_model_switch_uses_target_fresh_cache_without_live_discovery() {
                         api_key_env_var: None,
                         models_dev_provider: None,
                         use_responses_endpoint: false,
+                        supports_text_verbosity: false,
                         reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                         extra_models: Vec::new(),
                     },
@@ -2038,6 +2059,7 @@ fn custom_provider_missing_env_is_not_selectable_from_stale_cache() {
                     api_key_env_var: Some(env_var.to_string()),
                     models_dev_provider: None,
                     use_responses_endpoint: false,
+                    supports_text_verbosity: false,
                     reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
                 },

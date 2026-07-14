@@ -30,6 +30,8 @@ pub struct CustomProviderConfig {
     pub models_dev_provider: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub use_responses_endpoint: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub supports_text_verbosity: bool,
     #[serde(default, skip_serializing_if = "is_gpt_like")]
     pub reasoning_protocol: CustomReasoningProtocol,
     #[serde(
@@ -273,6 +275,7 @@ pub fn make_custom_provider_config(
         api_key_env_var: validate_optional_env_var_name(api_key_env_var)?,
         models_dev_provider: None,
         use_responses_endpoint: false,
+        supports_text_verbosity: false,
         reasoning_protocol: CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     })

@@ -843,6 +843,7 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: false,
+                    supports_text_verbosity: false,
                     reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
                     extra_models: Vec::new(),
                 },
@@ -2839,6 +2840,7 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
         api_key_env_var: None,
         models_dev_provider: Some("local-models".to_string()),
         use_responses_endpoint: true,
+        supports_text_verbosity: false,
         reasoning_protocol: crate::config::CustomReasoningProtocol::AnthropicLike,
         extra_models: vec!["extra-model".to_string()],
     };
@@ -3104,6 +3106,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
             models_dev_provider: None,
             reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             use_responses_endpoint: false,
+            supports_text_verbosity: false,
             extra_models: Vec::new(),
         },
     );

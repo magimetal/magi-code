@@ -146,6 +146,7 @@ fn custom_provider_from_config<T>(
         custom.use_responses_endpoint,
         transport,
     )
+    .with_text_verbosity_support(custom.supports_text_verbosity)
     .with_reasoning_protocol(
         custom.reasoning_protocol,
         crate::model_catalog::cached_model_max_output_tokens(paths, provider_id, model),
@@ -593,7 +594,7 @@ fn run_provider_once_streaming_inner(
         };
     let agent_config = AgentSessionConfig::new(selection.provider.clone(), model.clone())
         .with_thinking_level(thinking_level)
-        .with_text_verbosity(settings.openai_codex.text_verbosity)
+        .with_text_verbosity(settings.text_verbosity_for(&selection.provider))
         .with_thinking_levels(thinking_levels)
         .with_default_reasoning_summary(send_default_reasoning_summary)
         .with_context_budget(context_budget)
@@ -853,6 +854,7 @@ mod primary_agent_tests {
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: false,
+            supports_text_verbosity: false,
             reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             extra_models: Vec::new(),
         };
@@ -862,6 +864,7 @@ mod primary_agent_tests {
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: true,
+            supports_text_verbosity: false,
             reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
             extra_models: Vec::new(),
         };
@@ -907,6 +910,7 @@ mod primary_agent_tests {
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: false,
+            supports_text_verbosity: false,
             reasoning_protocol: crate::config::CustomReasoningProtocol::AnthropicLike,
             extra_models: Vec::new(),
         };

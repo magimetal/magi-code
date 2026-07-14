@@ -15,6 +15,9 @@
     }
   ],
   "no_color": false,
+  "openai_responses": {
+    "text_verbosity": "medium"
+  },
   "file_autocomplete_respects_gitignore": true,
   "integrations": {
     "herdr": {
@@ -49,6 +52,7 @@
       "api_key_env_var": "HOSTED_PROVIDER_API_KEY",
       "models_dev_provider": "openrouter",
       "use_responses_endpoint": true,
+      "supports_text_verbosity": true,
       "reasoning_protocol": "gpt-like",
       "extra_models": ["unlisted-model-name"]
     }

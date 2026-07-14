@@ -322,14 +322,17 @@ pub(super) fn child_agent_with_profile_overrides(
         };
         let resolved = (override_context.resolve_provider)(&selection, cwd)?;
         provider = resolved.provider;
+        let settings = crate::config::read_settings(&override_context.paths)?;
         let thinking_levels =
             subagent_model_thinking_levels(&override_context.paths, &selection, resolved.scope);
-        agent = agent.with_provider_model_reasoning(
-            selection.provider,
-            selection.model,
-            thinking_levels,
-            profile.reasoning,
-        );
+        agent = agent
+            .with_provider_model_reasoning(
+                selection.provider.clone(),
+                selection.model,
+                thinking_levels,
+                profile.reasoning,
+            )
+            .with_text_verbosity(settings.text_verbosity_for(&selection.provider));
     } else if let Some(reasoning) = profile.reasoning {
         agent = agent.with_reasoning_override(reasoning);
     }

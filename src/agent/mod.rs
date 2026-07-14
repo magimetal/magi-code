@@ -170,7 +170,7 @@ pub struct AgentSession {
     system_prompt: String,
     context_budget: ContextBudget,
     thinking_level: crate::thinking::ThinkingLevel,
-    text_verbosity: TextVerbosity,
+    text_verbosity: Option<TextVerbosity>,
     thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     send_default_reasoning_summary: bool,
     context_cache_dir: Option<PathBuf>,
@@ -182,7 +182,7 @@ pub(crate) struct AgentSessionConfig {
     model: String,
     context_budget: ContextBudget,
     thinking_level: crate::thinking::ThinkingLevel,
-    text_verbosity: TextVerbosity,
+    text_verbosity: Option<TextVerbosity>,
     thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     send_default_reasoning_summary: bool,
     context_cache_dir: Option<PathBuf>,
@@ -195,7 +195,7 @@ impl AgentSessionConfig {
             model: normalize_agent_identifier(model.into(), "model"),
             context_budget: ContextBudget::default(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            text_verbosity: TextVerbosity::Low,
+            text_verbosity: None,
             thinking_levels: crate::thinking::default_thinking_levels(),
             send_default_reasoning_summary: false,
             context_cache_dir: None,
@@ -224,7 +224,7 @@ impl AgentSessionConfig {
         self
     }
 
-    pub(crate) fn with_text_verbosity(mut self, text_verbosity: TextVerbosity) -> Self {
+    pub(crate) fn with_text_verbosity(mut self, text_verbosity: Option<TextVerbosity>) -> Self {
         self.text_verbosity = text_verbosity;
         self
     }
@@ -652,7 +652,7 @@ impl AgentSession {
         self
     }
 
-    pub(crate) fn with_text_verbosity(mut self, text_verbosity: TextVerbosity) -> Self {
+    pub(crate) fn with_text_verbosity(mut self, text_verbosity: Option<TextVerbosity>) -> Self {
         self.text_verbosity = text_verbosity;
         self
     }

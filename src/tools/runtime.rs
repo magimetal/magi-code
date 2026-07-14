@@ -22,6 +22,8 @@ pub struct ToolRuntime {
     pub(super) view_image_vision_model: Option<crate::config::ViewImageVisionModelSettings>,
     pub(super) view_image_custom_providers: BTreeMap<String, crate::config::CustomProviderConfig>,
     pub(super) view_image_paths: Option<crate::config::McPaths>,
+    pub(super) view_image_text_verbosity: Option<crate::config::TextVerbosity>,
+    pub(super) view_image_codex_text_verbosity: crate::config::TextVerbosity,
     pub(super) session_manager: Arc<SessionManager>,
     pub(super) checkpoint_context: Arc<Mutex<Option<crate::checkpoints::SnapshotContext>>>,
     pub(super) hashline_absolute_paths: bool,
@@ -132,6 +134,8 @@ impl ToolRuntime {
             view_image_vision_model: settings.view_image.vision_model.clone(),
             view_image_custom_providers: BTreeMap::new(),
             view_image_paths: None,
+            view_image_text_verbosity: None,
+            view_image_codex_text_verbosity: crate::config::TextVerbosity::Low,
             session_manager: Arc::new(SessionManager::new(
                 cwd_canonical.join(".magi-code/sessions"),
             )),
@@ -176,7 +180,13 @@ impl ToolRuntime {
         let mcp_servers = settings.mcp_servers.clone();
         let custom_providers = settings.custom_providers.clone();
         let lsp_settings = settings.lsp.clone();
+        let shared_text_verbosity = settings.openai_responses.text_verbosity;
+        let codex_text_verbosity = settings
+            .text_verbosity_for(crate::providers::OPENAI_CODEX_PROVIDER)
+            .expect("Codex text verbosity always resolves");
         let mut runtime = Self::new_with_settings(cwd, settings.tools)?;
+        runtime.view_image_text_verbosity = shared_text_verbosity;
+        runtime.view_image_codex_text_verbosity = codex_text_verbosity;
         if lsp_settings.enabled {
             runtime.lsp_manager = Some(Arc::new(LspManager::new(
                 lsp_settings,
@@ -289,6 +299,8 @@ impl ToolRuntime {
             view_image_vision_model: self.view_image_vision_model.clone(),
             view_image_custom_providers: self.view_image_custom_providers.clone(),
             view_image_paths: self.view_image_paths.clone(),
+            view_image_text_verbosity: self.view_image_text_verbosity,
+            view_image_codex_text_verbosity: self.view_image_codex_text_verbosity,
             session_manager: Arc::clone(&self.session_manager),
             checkpoint_context: Arc::clone(&self.checkpoint_context),
             hashline_absolute_paths: self.hashline_absolute_paths,
