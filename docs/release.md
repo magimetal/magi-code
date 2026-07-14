@@ -45,6 +45,22 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.57.3`
+
+`v0.57.3` is a patch release improving OpenAI Responses diagnostics across retries and adding capability-gated text verbosity configuration for Codex and custom Responses providers.
+
+Before tagging `v0.57.3`:
+
+1. Confirm `Cargo.toml` has `version = "0.57.3"` and README badges or version references match.
+2. Confirm the `v0.57.3` changelog calls out bounded local-only attempt metadata across retries, requested/provider-reported model and `x-request-id` diagnostics, shared-over-legacy Codex text verbosity precedence, and explicit custom-provider capability gating.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.57.3`.
+5. Commit with subject `release: v0.57.3`.
+6. Create and push the immutable annotated tag `v0.57.3`.
+7. Publish a stable, non-draft, non-prerelease GitHub Release for `v0.57.3` using changelog notes.
+
+Do not tag `v0.57.3` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.57.2`
 
 `v0.57.2` is a patch release fixing models.dev metadata acquisition, current reasoning parsing, cache lifecycle, diagnostics, selected-model refresh recovery, and bounded retry behavior for issue #307.

@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.57.3] - 2026-07-14
+
 ### Fixed
 
 - Retained bounded, local-only OpenAI Responses attempt metadata (requested/provider-reported models and `x-request-id`) across retries for diagnostics without replaying it to providers.
