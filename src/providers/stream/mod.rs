@@ -46,6 +46,7 @@ pub enum ProviderEvent {
     Usage(Usage),
     UsagePartial(Usage),
     Done,
+    ResponseIdentity(crate::providers::error::ResponseAttemptIdentity),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -72,6 +73,7 @@ pub(crate) struct StreamParser {
     thinking_complete: bool,
     gemma_inline_tool_calls_enabled: bool,
     gemma_inline_tool_call_counter: u64,
+    response_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -205,6 +207,18 @@ impl StreamParser {
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        self.response_model = self.response_model.clone().or_else(|| {
+            value
+                .pointer("/response/model")
+                .and_then(Value::as_str)
+                .map(crate::providers::error::bounded_response_identity_string)
+                .or_else(|| {
+                    value
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .map(crate::providers::error::bounded_response_identity_string)
+                })
+        });
         if is_whole_response_failure(&value, item_type) {
             return Err(ProviderError::stream_failed_incomplete(format!(
                 "provider stream ended with failed or incomplete response: {}",
@@ -413,6 +427,9 @@ impl StreamParser {
         }
         pending.arguments_text = arguments_text;
         Ok(true)
+    }
+    pub(crate) fn response_model(&self) -> Option<String> {
+        self.response_model.clone()
     }
 }
 
@@ -1852,5 +1869,15 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("conflicting duplicate provider tool call id"));
+    }
+    #[test]
+    fn response_identity_model_is_retained_without_raw_event() {
+        let mut parser = StreamParser::default();
+        parser
+            .push_chunk(
+                "data: {\"type\":\"response.created\",\"response\":{\"model\":\"gpt-test\"}}\n\n",
+            )
+            .unwrap();
+        assert_eq!(parser.response_model().as_deref(), Some("gpt-test"));
     }
 }

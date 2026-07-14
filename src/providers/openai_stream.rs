@@ -32,6 +32,7 @@ pub(super) struct StreamAttemptError {
     pub(super) error: anyhow::Error,
     pub(super) made_semantic_progress: bool,
     pub(super) unsafe_recovery_progress: bool,
+    pub(super) attempts_used: usize,
 }
 
 pub(super) trait ProviderStreamParser {
@@ -41,6 +42,10 @@ pub(super) trait ProviderStreamParser {
     ) -> anyhow::Result<crate::providers::stream::StreamParseOutcome>;
 
     fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>>;
+
+    fn response_model(&self) -> Option<String> {
+        None
+    }
 }
 
 impl ProviderStreamParser for crate::providers::stream::StreamParser {
@@ -54,8 +59,12 @@ impl ProviderStreamParser for crate::providers::stream::StreamParser {
     fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
         self.finish()
     }
+    fn response_model(&self) -> Option<String> {
+        crate::providers::stream::StreamParser::response_model(self)
+    }
 }
 
+#[cfg(test)]
 pub(super) fn stream_with_transport<T: HttpTransport>(
     transport: &T,
     http_request: HttpRequest,
@@ -99,13 +108,37 @@ pub(super) fn stream_with_transport_attempt_result<T: HttpTransport>(
     semantic_progress_timeout: Duration,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> Result<(), StreamAttemptError> {
-    stream_with_transport_attempt_result_with_parser::<T, crate::providers::stream::StreamParser>(
+    stream_with_transport_attempt_result_with_attempt_offset(
+        transport,
+        http_request,
+        cancellation,
+        semantic_progress_timeout,
+        0,
+        on_event,
+    )
+}
+
+pub(super) fn stream_with_transport_attempt_result_with_attempt_offset<T: HttpTransport>(
+    transport: &T,
+    http_request: HttpRequest,
+    cancellation: &AgentCancellation,
+    semantic_progress_timeout: Duration,
+    attempt_offset: usize,
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+) -> Result<(), StreamAttemptError> {
+    stream_with_transport_attempt_result_with_parser_and_sleep::<
+        T,
+        crate::providers::stream::StreamParser,
+        _,
+    >(
         transport,
         http_request,
         cancellation,
         semantic_progress_timeout,
         crate::providers::stream::StreamParser::default(),
+        attempt_offset,
         on_event,
+        &mut sleep_cancellable,
     )
 }
 
@@ -127,11 +160,13 @@ fn stream_with_transport_attempt_result_with_parser<
         cancellation,
         semantic_progress_timeout,
         parser,
+        0,
         on_event,
         &mut sleep,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stream_with_transport_attempt_result_with_parser_and_sleep<
     T: HttpTransport,
     P: ProviderStreamParser + Default,
@@ -142,17 +177,20 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
     cancellation: &AgentCancellation,
     semantic_progress_timeout: Duration,
     parser: P,
+    attempt_offset: usize,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     sleep: &mut S,
 ) -> Result<(), StreamAttemptError> {
     let mut last_retryable_error = None;
     let mut first_attempt_parser = Some(parser);
-    for attempt in 1..=RATE_LIMIT_MAX_ATTEMPTS {
+    for local_attempt in 1..=RATE_LIMIT_MAX_ATTEMPTS {
+        let attempt = attempt_offset + local_attempt;
         if let Err(error) = cancellation.check() {
             return Err(StreamAttemptError {
                 error,
                 made_semantic_progress: false,
                 unsafe_recovery_progress: false,
+                attempts_used: local_attempt,
             });
         }
         let mut parser = first_attempt_parser.take().unwrap_or_default();
@@ -163,13 +201,14 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
             semantic_progress_timeout,
             &mut parser,
             on_event,
+            attempt,
         ) {
             Ok(()) => return Ok(()),
             Err(attempt_error)
                 if !attempt_error.made_semantic_progress
                     && retryable_provider_error(&attempt_error.error) =>
             {
-                let Some(backoff) = provider_retry_backoff_for(&attempt_error.error, attempt)
+                let Some(backoff) = provider_retry_backoff_for(&attempt_error.error, local_attempt)
                 else {
                     let error = attempt_error.error;
                     return Err(StreamAttemptError {
@@ -178,6 +217,7 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
                         ),
                         made_semantic_progress: false,
                         unsafe_recovery_progress: false,
+                        attempts_used: local_attempt,
                     });
                 };
                 last_retryable_error = Some(attempt_error.error);
@@ -186,10 +226,14 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
                         error,
                         made_semantic_progress: false,
                         unsafe_recovery_progress: false,
+                        attempts_used: local_attempt,
                     });
                 }
             }
-            Err(attempt_error) => return Err(attempt_error),
+            Err(mut attempt_error) => {
+                attempt_error.attempts_used = local_attempt;
+                return Err(attempt_error);
+            }
         }
     }
     let error = last_retryable_error
@@ -197,10 +241,11 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
         .unwrap_or_else(|| "unknown provider retry failure".to_string());
     Err(StreamAttemptError {
         error: anyhow::anyhow!(
-            "provider request failed after {RATE_LIMIT_MAX_ATTEMPTS} attempts: {error}"
+            "provider request failed after {attempt_offset} + {RATE_LIMIT_MAX_ATTEMPTS} attempts: {error}"
         ),
         made_semantic_progress: false,
         unsafe_recovery_progress: false,
+        attempts_used: RATE_LIMIT_MAX_ATTEMPTS,
     })
 }
 
@@ -211,16 +256,31 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     semantic_progress_timeout: Duration,
     parser: &mut P,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    attempt: usize,
 ) -> Result<(), StreamAttemptError> {
     let mut made_semantic_progress = false;
-    let mut unsafe_recovery_progress = false;
     let mut last_semantic_progress = Instant::now();
+    let mut unsafe_recovery_progress = false;
     let semantic_deadline =
         AtomicU64::new(provider_stream_deadline_after(semantic_progress_timeout));
-    let stream_result = transport.stream_json_cancellable_with_semantic_deadline(
+    let is_responses = http_request.url.contains("/responses");
+    let requested_model = http_request
+        .body
+        .get("model")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let provider = if http_request.url.contains("chatgpt.com") {
+        "openai-codex"
+    } else {
+        "openai-compatible"
+    };
+    let mut request_id = None;
+    let stream_result = transport.stream_json_cancellable_with_response_metadata(
         http_request,
         cancellation,
         &semantic_deadline,
+        &mut |id| request_id = id,
         &mut |chunk| {
             cancellation.check()?;
             let outcome = parser.push_chunk_outcome(chunk)?;
@@ -233,12 +293,11 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
                     Ordering::SeqCst,
                 );
             } else if last_semantic_progress.elapsed() >= semantic_progress_timeout {
-                return Err(crate::providers::error::ProviderError::stream_terminal(
+                return Err(ProviderError::stream_terminal(
                     "provider stream no semantic progress before timeout",
                 )
                 .into());
             }
-            cancellation.check()?;
             for event in outcome.events {
                 on_event(event)?;
                 cancellation.check()?;
@@ -248,46 +307,118 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         },
     );
     if let Err(error) = stream_result {
+        let error =
+            incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
+        if is_responses {
+            emit_response_identity(
+                on_event,
+                response_identity(
+                    provider,
+                    attempt,
+                    &requested_model,
+                    parser.response_model(),
+                    request_id,
+                    "error",
+                ),
+                made_semantic_progress,
+                unsafe_recovery_progress,
+            )?;
+        }
         return Err(StreamAttemptError {
-            error: incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress),
+            error,
             made_semantic_progress,
             unsafe_recovery_progress,
+            attempts_used: 1,
         });
     }
     let finish_events = match parser.finish() {
         Ok(events) => events,
         Err(error) => {
-            return Err(StreamAttemptError {
-                error: incomplete_stream_error(
-                    error,
+            let error =
+                incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
+            if is_responses {
+                emit_response_identity(
+                    on_event,
+                    response_identity(
+                        provider,
+                        attempt,
+                        &requested_model,
+                        parser.response_model(),
+                        request_id,
+                        "error",
+                    ),
                     made_semantic_progress,
                     unsafe_recovery_progress,
-                ),
+                )?;
+            }
+            return Err(StreamAttemptError {
+                error,
                 made_semantic_progress,
                 unsafe_recovery_progress,
+                attempts_used: 1,
             });
         }
     };
-    if !finish_events.is_empty() {
-        made_semantic_progress = true;
-    }
+    made_semantic_progress |= !finish_events.is_empty();
     for event in finish_events {
-        if let Err(error) = on_event(event) {
-            return Err(StreamAttemptError {
-                error,
-                made_semantic_progress,
-                unsafe_recovery_progress,
-            });
-        }
-        if let Err(error) = cancellation.check() {
-            return Err(StreamAttemptError {
-                error,
-                made_semantic_progress,
-                unsafe_recovery_progress,
-            });
-        }
+        on_event(event).map_err(|error| StreamAttemptError {
+            error,
+            made_semantic_progress,
+            unsafe_recovery_progress,
+            attempts_used: 1,
+        })?;
+    }
+    if is_responses {
+        emit_response_identity(
+            on_event,
+            response_identity(
+                provider,
+                attempt,
+                &requested_model,
+                parser.response_model(),
+                request_id,
+                "success",
+            ),
+            made_semantic_progress,
+            unsafe_recovery_progress,
+        )?;
     }
     Ok(())
+}
+
+fn response_identity(
+    provider: &str,
+    attempt: usize,
+    requested_model: &str,
+    provider_response_model: Option<String>,
+    request_id: Option<String>,
+    outcome: &str,
+) -> crate::providers::error::ResponseAttemptIdentity {
+    crate::providers::error::ResponseAttemptIdentity {
+        schema_version: 1,
+        provider: provider.to_string(),
+        attempt,
+        requested_model: crate::providers::error::bounded_response_identity_string(requested_model),
+        provider_response_model: provider_response_model
+            .map(|value| crate::providers::error::bounded_response_identity_string(&value)),
+        request_id: request_id
+            .map(|value| crate::providers::error::bounded_response_identity_string(&value)),
+        outcome: crate::providers::error::bounded_response_identity_string(outcome),
+    }
+}
+
+fn emit_response_identity(
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    identity: crate::providers::error::ResponseAttemptIdentity,
+    made_semantic_progress: bool,
+    unsafe_recovery_progress: bool,
+) -> Result<(), StreamAttemptError> {
+    on_event(ProviderEvent::ResponseIdentity(identity)).map_err(|error| StreamAttemptError {
+        error,
+        made_semantic_progress,
+        unsafe_recovery_progress,
+        attempts_used: 1,
+    })
 }
 
 fn incomplete_stream_error(
@@ -907,6 +1038,7 @@ mod tests {
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
             crate::providers::stream::StreamParser::default(),
+            0,
             &mut |event| {
                 events.push(event);
                 Ok(())
@@ -951,6 +1083,7 @@ mod tests {
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
             crate::providers::stream::StreamParser::default(),
+            0,
             &mut |_| Ok(()),
             &mut |duration, _| {
                 sleeps.push(duration);

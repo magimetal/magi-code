@@ -17,6 +17,34 @@ pub(crate) struct ProviderStreamTrace {
     pub(crate) pending_tools: Vec<ProviderStreamTracePendingTool>,
 }
 
+const RESPONSE_IDENTITY_STRING_MAX_BYTES: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ResponseAttemptIdentity {
+    pub(crate) schema_version: u64,
+    pub(crate) provider: String,
+    pub(crate) attempt: usize,
+    pub(crate) requested_model: String,
+    pub(crate) provider_response_model: Option<String>,
+    pub(crate) request_id: Option<String>,
+    pub(crate) outcome: String,
+}
+
+pub(crate) fn bounded_response_identity_string(value: &str) -> String {
+    let value = crate::output::redact_sensitive_text(value);
+    let end = value
+        .as_bytes()
+        .get(..RESPONSE_IDENTITY_STRING_MAX_BYTES)
+        .map_or(value.len(), |prefix| {
+            let mut end = prefix.len();
+            while end > 0 && !value.is_char_boundary(end) {
+                end -= 1;
+            }
+            end
+        });
+    value[..end].to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct ProviderStreamTraceEvent {
     pub(crate) seq: u64,
@@ -180,9 +208,9 @@ pub(crate) fn provider_stream_trace_from_error(
 mod tests {
     use super::{
         CODEX_SESSION_EXPIRED_MESSAGE, ProviderError, ProviderStreamTrace,
-        ProviderStreamTracePendingTool, provider_stream_trace_from_error,
+        ProviderStreamTracePendingTool, bounded_response_identity_string,
+        provider_stream_trace_from_error,
     };
-
     #[test]
     fn incomplete_semantic_progress_timeout_recovery_is_narrow() {
         assert!(ProviderError::stream_failed_incomplete(
@@ -251,5 +279,21 @@ mod tests {
         assert_eq!(error.to_string(), "wrapped");
         assert!(!error.to_string().contains("toolu_1"));
         assert_eq!(provider_stream_trace_from_error(&error), Some(trace));
+    }
+    #[test]
+    fn response_identity_values_are_bounded_and_redacted() {
+        let value = bounded_response_identity_string(&format!("prefix {}", "x".repeat(400)));
+        assert!(value.len() <= 256);
+        let redacted = bounded_response_identity_string("api_key=secret-token");
+        assert!(redacted.contains("<redacted>"));
+        assert!(!redacted.contains("secret-token"));
+    }
+
+    #[test]
+    fn response_identity_byte_limit_preserves_utf8() {
+        let value = bounded_response_identity_string(&"é".repeat(200));
+        assert_eq!(value.len(), 256);
+        assert!(value.is_char_boundary(value.len()));
+        assert_eq!(value.chars().count(), 128);
     }
 }
