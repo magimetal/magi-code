@@ -70,13 +70,15 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
         job.config.provider.as_str(),
         job.config.model.as_str(),
     )?;
+    let settings = crate::config::read_settings(&job.paths)?;
     let selection = ProviderSelection::from_config(&config)?;
     let provider = crate::agent::runner::provider_from_selection(&config, &selection, &job.cwd)?;
     job.cancellation.check()?;
-    let Some(title) = generate_title_cancellable(
+    let Some(title) = generate_title_cancellable_with_verbosity(
         provider.as_ref(),
         &selection.model,
         title_context(&job),
+        settings.text_verbosity_for(&selection.provider),
         &job.cancellation,
     )?
     else {
@@ -143,10 +145,20 @@ fn sanitize_title_diagnostic(message: &str) -> String {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn generate_title_cancellable(
     provider: &dyn Provider,
     model: &str,
     first_prompt: &str,
+    cancellation: &AgentCancellation,
+) -> anyhow::Result<Option<String>> {
+    generate_title_cancellable_with_verbosity(provider, model, first_prompt, None, cancellation)
+}
+fn generate_title_cancellable_with_verbosity(
+    provider: &dyn Provider,
+    model: &str,
+    first_prompt: &str,
+    text_verbosity: Option<crate::config::TextVerbosity>,
     cancellation: &AgentCancellation,
 ) -> anyhow::Result<Option<String>> {
     cancellation.check()?;
@@ -164,7 +176,8 @@ pub(crate) fn generate_title_cancellable(
                 "Infer a title from this initial user request:\n\n{bounded_context}"
             )),
         ],
-    );
+    )
+    .with_text_verbosity(text_verbosity);
     let mut raw = String::new();
     provider.stream_cancellable(request, cancellation, &mut |event| {
         cancellation.check()?;
