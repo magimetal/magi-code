@@ -6,7 +6,10 @@ use crate::{
         CODEX_MODELS_URL, CODEX_RESPONSES_URL, HttpRequest, HttpTransport, ProviderEvent,
         ProviderRequest,
         error::codex_session_expired_provider_error,
-        openai_stream::{stream_with_transport, stream_with_transport_attempt_result},
+        openai_stream::{
+            stream_with_transport_attempt_result,
+            stream_with_transport_attempt_result_with_attempt_offset,
+        },
     },
 };
 use serde_json::Value;
@@ -185,6 +188,7 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
                     &request,
                     cancellation,
                     semantic_progress_timeout,
+                    attempt_error.attempts_used,
                     on_event,
                 )
             }
@@ -203,6 +207,7 @@ impl<T: HttpTransport + Send + Sync> OpenAiCodexProvider<T> {
         request: &ProviderRequest,
         cancellation: &AgentCancellation,
         semantic_progress_timeout: Duration,
+        attempt_offset: usize,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let Some(refresh) = &self.auth_refresh else {
@@ -224,13 +229,15 @@ impl<T: HttpTransport + Send + Sync> OpenAiCodexProvider<T> {
             &refreshed.access_token,
             &refreshed.account_id,
         )?;
-        stream_with_transport(
+        stream_with_transport_attempt_result_with_attempt_offset(
             &self.transport,
             retry_request,
             cancellation,
             semantic_progress_timeout,
+            attempt_offset,
             on_event,
         )
+        .map_err(|attempt_error| attempt_error.error)
         .map_err(|error| {
             anyhow::anyhow!(
                 "automatic openai-codex session refresh/retry failed; {OPENAI_CODEX_RELOGIN_GUIDANCE}: {error}"

@@ -496,6 +496,14 @@ fn codex_session_expired_401_refreshes_and_retries_once() {
 
     assert_eq!(*attempts.lock().unwrap(), 2);
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+    let identities = events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ResponseIdentity(identity) => Some(identity.attempt),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(identities, vec![1, 2]);
     events.retain(|event| !matches!(event, ProviderEvent::ResponseIdentity(_)));
     assert_eq!(events, vec![ProviderEvent::Done]);
     let requests = requests.lock().unwrap();

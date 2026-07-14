@@ -32,10 +32,17 @@ pub(crate) struct ResponseAttemptIdentity {
 
 pub(crate) fn bounded_response_identity_string(value: &str) -> String {
     let value = crate::output::redact_sensitive_text(value);
-    value
-        .chars()
-        .take(RESPONSE_IDENTITY_STRING_MAX_BYTES)
-        .collect()
+    let end = value
+        .as_bytes()
+        .get(..RESPONSE_IDENTITY_STRING_MAX_BYTES)
+        .map_or(value.len(), |prefix| {
+            let mut end = prefix.len();
+            while end > 0 && !value.is_char_boundary(end) {
+                end -= 1;
+            }
+            end
+        });
+    value[..end].to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -81,7 +88,6 @@ pub(crate) struct ProviderError {
     kind: ProviderErrorKind,
     message: String,
     stream_trace: Option<ProviderStreamTrace>,
-    response_attempts: Vec<ResponseAttemptIdentity>,
 }
 
 impl ProviderError {
@@ -90,7 +96,6 @@ impl ProviderError {
             kind: ProviderErrorKind::HttpStatus { status },
             message: message.into(),
             stream_trace: None,
-            response_attempts: Vec::new(),
         }
     }
 
@@ -99,7 +104,6 @@ impl ProviderError {
             kind: ProviderErrorKind::Transport,
             message: message.into(),
             stream_trace: None,
-            response_attempts: Vec::new(),
         }
     }
 
@@ -108,7 +112,6 @@ impl ProviderError {
             kind: ProviderErrorKind::StreamTerminal,
             message: message.into(),
             stream_trace: None,
-            response_attempts: Vec::new(),
         }
     }
 
@@ -117,7 +120,6 @@ impl ProviderError {
             kind: ProviderErrorKind::StreamFailedIncomplete,
             message: message.into(),
             stream_trace: None,
-            response_attempts: Vec::new(),
         }
     }
 
@@ -285,5 +287,13 @@ mod tests {
         let redacted = bounded_response_identity_string("api_key=secret-token");
         assert!(redacted.contains("<redacted>"));
         assert!(!redacted.contains("secret-token"));
+    }
+
+    #[test]
+    fn response_identity_byte_limit_preserves_utf8() {
+        let value = bounded_response_identity_string(&"é".repeat(200));
+        assert_eq!(value.len(), 256);
+        assert!(value.is_char_boundary(value.len()));
+        assert_eq!(value.chars().count(), 128);
     }
 }
