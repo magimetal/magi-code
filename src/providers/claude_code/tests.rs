@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent::cancellation::AgentCancellation;
 use crate::config::AnthropicCacheTtl;
-use crate::providers::{ChatMessage, Provider, ProviderToolResult};
+use crate::providers::{ChatMessage, Provider, ProviderConversationItem, ProviderToolResult};
 use serde_json::json;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
@@ -640,6 +640,93 @@ fn claude_code_body_preserves_tool_continuation() {
         http.body["messages"][2]["content"][0]["type"],
         "tool_result"
     );
+}
+
+#[test]
+fn claude_code_body_drops_codex_reasoning_and_preserves_visible_history_and_tool_continuation() {
+    let provider = ClaudeCodeProvider::new(
+        "sonnet",
+        ClaudeCodeAuth::ApiKey {
+            key: "test-key".to_string(),
+        },
+        CapturingTransport::default(),
+    );
+    let request = ProviderRequest::from_conversation(
+        "ignored",
+        vec![
+            ProviderConversationItem::Message(ChatMessage::user("before")),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "reasoning",
+                "id": "rs_codex",
+                "summary": [],
+                "status": "completed"
+            })),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "message",
+                "role": "assistant",
+                "content": "visible reply"
+            })),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": "call_codex",
+                "name": "read",
+                "arguments": "{\"path\":\"a.txt\"}"
+            })),
+            ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: "call_codex".to_string(),
+                tool_name: "read".to_string(),
+                success: true,
+                output: "file text".to_string(),
+            }),
+            ProviderConversationItem::Message(ChatMessage::user("after")),
+        ],
+    );
+
+    let http = provider.build_http_request(&request).unwrap();
+    let messages = http.body["messages"].as_array().unwrap();
+    let blocks = messages
+        .iter()
+        .flat_map(|message| message["content"].as_array().unwrap())
+        .collect::<Vec<_>>();
+
+    assert!(blocks.iter().all(|block| block["type"] != "reasoning"));
+    assert!(!http.body.to_string().contains("rs_codex"));
+
+    assert!(messages.iter().any(|message| {
+        message["role"] == "assistant"
+            && message["content"].as_array().is_some_and(|content| {
+                content.iter().any(|block| block["text"] == "visible reply")
+                    && content.iter().any(|block| block["type"] == "tool_use")
+            })
+    }));
+    let before_index = blocks
+        .iter()
+        .position(|block| block["text"] == "before")
+        .unwrap();
+
+    let visible_index = blocks
+        .iter()
+        .position(|block| block["text"] == "visible reply")
+        .unwrap();
+    assert!(before_index < visible_index);
+    let tool_use_index = blocks
+        .iter()
+        .position(|block| block["type"] == "tool_use")
+        .unwrap();
+    assert!(visible_index < tool_use_index);
+    assert_eq!(blocks[tool_use_index]["id"], "call_codex");
+
+    let tool_result_index = blocks
+        .iter()
+        .position(|block| block["type"] == "tool_result")
+        .unwrap();
+    assert!(tool_use_index < tool_result_index);
+    assert_eq!(blocks[tool_result_index]["tool_use_id"], "call_codex");
+    let after_index = blocks
+        .iter()
+        .position(|block| block["text"] == "after")
+        .unwrap();
+    assert!(tool_result_index < after_index);
 }
 
 #[test]

@@ -427,6 +427,14 @@ struct ResponseInputBuildState {
 
 impl ResponseInputBuildState {
     fn append_codex_conversation_item(&mut self, item: &ProviderConversationItem) {
+        if let ProviderConversationItem::ResponseItem(item) = item
+            && matches!(
+                item.get("type").and_then(Value::as_str),
+                Some("thinking" | "redacted_thinking")
+            )
+        {
+            return;
+        }
         self.append_response_conversation_item(item, sanitize_codex_replayed_response_item);
     }
 
@@ -541,7 +549,9 @@ fn insert_reasoning(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::{ChatMessage, ProviderRequest};
+    use crate::providers::{
+        ChatMessage, ProviderConversationItem, ProviderRequest, ProviderToolResult,
+    };
     use crate::thinking::ThinkingLevel;
 
     fn request(level: ThinkingLevel, summary: bool) -> ProviderRequest {
@@ -609,6 +619,71 @@ mod tests {
             codex_body["tools"].as_array().unwrap().last().unwrap()["name"],
             "mcp__mock__echo"
         );
+    }
+
+    #[test]
+    fn codex_body_omits_anthropic_thinking_items_but_preserves_replay_items() {
+        let request = ProviderRequest::from_conversation(
+            "gpt-5",
+            vec![
+                ProviderConversationItem::Message(ChatMessage::user("before")),
+                ProviderConversationItem::ResponseItem(json!({
+                    "type": "thinking",
+                    "thinking": "synthetic private thought",
+                    "signature": "placeholder-signature"
+                })),
+                ProviderConversationItem::ResponseItem(json!({
+                    "type": "redacted_thinking",
+                    "data": "placeholder-redacted"
+                })),
+                ProviderConversationItem::ResponseItem(json!({
+                    "id": "rs_codex",
+                    "type": "reasoning",
+                    "summary": [],
+                    "status": "completed"
+                })),
+                ProviderConversationItem::ResponseItem(json!({
+                    "type": "function_call",
+                    "call_id": "call_codex",
+                    "name": "read",
+                    "arguments": "{}"
+                })),
+                ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: "call_codex".to_string(),
+                    tool_name: "read".to_string(),
+                    success: true,
+                    output: "synthetic result".to_string(),
+                }),
+                ProviderConversationItem::Message(ChatMessage::user("after")),
+            ],
+        );
+
+        let body = codex_responses_body("gpt-5", &request);
+        let input = body["input"].as_array().unwrap();
+
+        assert!(input.iter().all(|item| {
+            !matches!(
+                item.get("type").and_then(Value::as_str),
+                Some("thinking" | "redacted_thinking")
+            )
+        }));
+        assert_eq!(
+            input
+                .iter()
+                .map(|item| item["type"].as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                None,
+                Some("reasoning"),
+                Some("function_call"),
+                Some("function_call_output"),
+                None
+            ]
+        );
+        assert!(input[1].get("id").is_none());
+        assert!(input[1].get("status").is_none());
+        assert_eq!(input[2]["call_id"], input[3]["call_id"]);
+        assert_eq!(input[4]["content"], "after");
     }
 
     #[test]
