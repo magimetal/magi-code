@@ -45,6 +45,22 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.57.4`
+
+`v0.57.4` is a patch release fixing Claude Code ↔ Codex provider-switch replay compatibility.
+
+Before tagging `v0.57.4`:
+
+1. Confirm `Cargo.toml` has `version = "0.57.4"` and README badges or version references match.
+2. Confirm the `v0.57.4` changelog calls out Codex omission of Anthropic-only `thinking` and `redacted_thinking` response items while preserving visible history and tool continuations.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.57.4`.
+5. Commit with subject `release: v0.57.4`.
+6. Create and push the immutable annotated tag `v0.57.4`.
+7. Publish a stable, non-draft, non-prerelease GitHub Release for `v0.57.4` using changelog notes.
+
+Do not tag `v0.57.4` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.57.3`
 
 `v0.57.3` is a patch release improving OpenAI Responses diagnostics across retries and adding capability-gated text verbosity configuration for Codex and custom Responses providers.

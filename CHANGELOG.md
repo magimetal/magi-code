@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+
+## [0.57.4] - 2026-07-16
+
 ### Fixed
 
 - Fixed Claude Code ↔ Codex provider-switch replay: Codex now omits Anthropic-only `thinking` and `redacted_thinking` response items while preserving visible history and tool continuations.
