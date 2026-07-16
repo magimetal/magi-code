@@ -270,6 +270,46 @@ fn streaming_sink_error_returns_after_provider_callback_without_final_output() {
 }
 
 #[test]
+fn checkpoint_context_failure_records_one_failed_terminal_status_after_user_input() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new_with_full_settings_and_mcp(
+        temp.path(),
+        crate::config::McPaths::from_root(temp.path().join("mc")),
+        crate::config::Settings::default(),
+        None,
+    )
+    .unwrap();
+    tools.poison_checkpoint_context_lock();
+    let provider = ScriptedProvider::new(vec![text_done("must not run")]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "checkpoint failure",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(error, "checkpoint context lock poisoned");
+    assert!(provider.requests().is_empty());
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.event_type.as_str())
+            .collect::<Vec<_>>(),
+        vec!["user_input", "turn_status"]
+    );
+    assert_eq!(events[1].payload["status"], "failed");
+}
+#[test]
 fn streaming_preserves_usage_accounting() {
     let provider = ScriptedProvider::new(vec![vec![
         text("hello"),
@@ -467,7 +507,7 @@ fn sink_error_during_activity_started_stops_before_dispatch() {
 
     assert_eq!(error, "sink activity broke");
     assert_eq!(provider.requests().len(), 1);
-    assert_event_types(&session, &["user_input", "tool_call"]);
+    assert_event_types(&session, &["user_input", "tool_call", "turn_status"]);
 }
 
 #[test]

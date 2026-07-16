@@ -623,92 +623,37 @@ fn claude_code_context_projection_calibrates_next_request_from_provider_usage() 
 fn agent_continues_past_former_provider_tool_budget() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-    let mut responses = (0..40)
-        .map(|index| vec![read_call(&format!("call_{index}")), done()])
-        .collect::<Vec<_>>();
-    responses.push(text_done("done"));
-    let provider = ScriptedProvider::new(responses);
-    let tools = ToolRuntime::new(temp.path()).unwrap();
-    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
-
-    let output = agent
-        .run_print_with_tools(&provider, "loop", Some(&tools), None, temp.path())
-        .unwrap();
-
-    assert_eq!(output.text, "done");
-    assert_eq!(output.tool_results.len(), 40);
-    assert!(output.tool_results.iter().all(|result| result.success));
-    let requests = provider.requests();
-    assert_eq!(requests.len(), 41);
-    let continuation_call_ids = requests
-        .iter()
-        .skip(1)
-        .map(|request| request.tool_results().last().unwrap().call_id.clone())
-        .collect::<Vec<_>>();
-    let expected_call_ids = (0..40)
-        .map(|index| format!("call_{index}"))
-        .collect::<Vec<_>>();
-    assert_eq!(continuation_call_ids, expected_call_ids);
-    assert_eq!(
-        requests[32].tool_results().last().unwrap().call_id,
-        "call_31"
-    );
-    assert_eq!(
-        requests[33].tool_results().last().unwrap().call_id,
-        "call_32"
-    );
-    assert!(requests[33].response_items().len() >= requests[32].response_items().len());
-    assert!(requests[33].response_items().iter().any(|item| {
-        item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
-            && item.get("call_id").and_then(serde_json::Value::as_str) == Some("call_32")
-    }));
-    assert!(requests[33].response_items().iter().any(|item| {
-        item.get("type").and_then(serde_json::Value::as_str) == Some("function_call_output")
-            && item.get("call_id").and_then(serde_json::Value::as_str) == Some("call_32")
-    }));
-}
-
-#[test]
-fn provider_tool_continuation_boundary_rejects_attempt_65_after_64_durable_lifecycles() {
-    let temp = tempfile::TempDir::new().unwrap();
-    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
     let responses = (0..65)
         .map(|index| vec![read_call(&format!("call_{index}")), done()])
-        .chain(std::iter::once(text_done("unreachable")))
+        .chain(std::iter::once(text_done("done")))
         .collect::<Vec<_>>();
     let provider = ScriptedProvider::new(responses);
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
-    let error = agent
+    let output = agent
         .run_print_with_tools(&provider, "loop", Some(&tools), Some(&session), temp.path())
-        .unwrap_err()
-        .to_string();
+        .unwrap();
 
-    assert_eq!(error, "provider tool continuation limit of 64 reached");
-    assert_eq!(provider.requests().len(), 64);
-    let events = session.read_events().unwrap();
+    assert_eq!(output.text, "done");
+    assert_eq!(output.tool_results.len(), 65);
+    assert!(output.tool_results.iter().all(|result| result.success));
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 66);
     assert_eq!(
-        events
-            .iter()
-            .filter(|event| event.event_type == "tool_call")
-            .count(),
-        64
+        requests[65].tool_results().last().unwrap().call_id,
+        "call_64"
     );
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| event.event_type == "tool_result")
-            .count(),
-        64
-    );
-    assert!(
-        !events
-            .iter()
-            .any(|event| event.payload.to_string().contains("call_64"))
-    );
+    assert!(requests[65].response_items().iter().any(|item| {
+        item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
+            && item.get("call_id").and_then(serde_json::Value::as_str) == Some("call_64")
+    }));
+    assert!(requests[65].response_items().iter().any(|item| {
+        item.get("type").and_then(serde_json::Value::as_str) == Some("function_call_output")
+            && item.get("call_id").and_then(serde_json::Value::as_str) == Some("call_64")
+    }));
 }
 
 #[test]

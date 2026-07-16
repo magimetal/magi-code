@@ -174,3 +174,26 @@ fn ttsr_retry_exhaustion_records_failed_turn() {
         })
     );
 }
+
+#[test]
+fn invalid_ttsr_config_fails_before_durable_turn_start() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![text_done("unreachable")]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut request = ttsr_run_request("say", temp.path(), Some(&session), None);
+    request.ttsr.rules.push(crate::config::TtsrRuleSetting {
+        pattern: "[".to_string(),
+        reminder: "invalid".to_string(),
+    });
+
+    let error = agent
+        .run_print_with_tools_streaming_output_cancellable(&provider, request)
+        .unwrap_err();
+
+    assert!(error.to_string().contains("regex"));
+    assert!(provider.requests().is_empty());
+    assert!(session.read_events().unwrap().is_empty());
+}

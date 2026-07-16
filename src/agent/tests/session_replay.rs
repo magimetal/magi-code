@@ -894,6 +894,7 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
             "hook_lifecycle",
             "hook_lifecycle",
             "hook_diagnostic",
+            "turn_status",
         ]
     );
     let hook_event = events
@@ -1758,4 +1759,69 @@ fn bash_mode_hook_diagnostic_stays_transient_to_session() {
     ));
     let events = session.read_events().unwrap();
     assert!(events.is_empty(), "events: {events:?}");
+}
+
+#[test]
+fn oversized_failed_turn_replays_completed_tool_pairs_and_excludes_unpaired_calls() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let append = |event_type: &str, payload: serde_json::Value| {
+        session
+            .append(&SessionEvent::new(
+                event_type,
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            ))
+            .unwrap();
+    };
+    let output = "x".repeat(70_000);
+    append("user_input", json!({"text":"inspect large files"}));
+    for (call_id, tool_name) in [("call_1", "read"), ("call_2", "grep")] {
+        append(
+            "tool_call",
+            json!({"id":call_id,"name":tool_name,"arguments":{"path":"file.txt"}}),
+        );
+        append(
+            "tool_result",
+            json!({"call_id":call_id,"result":{"tool_name":tool_name,"success":true,"content":output}}),
+        );
+    }
+    append(
+        "tool_call",
+        json!({"id":"call_unpaired","name":"write","arguments":{"path":"danger.txt"}}),
+    );
+    append(
+        "turn_status",
+        json!({"status":"failed","assistant_text":""}),
+    );
+
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    let call_ids = replay
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::ResponseItem(value) if value["type"] == "function_call" => {
+                value["call_id"].as_str()
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(call_ids, vec!["call_1", "call_2"]);
+    assert_eq!(
+        replay
+            .items
+            .iter()
+            .filter(|item| matches!(item, ProviderConversationItem::ToolResult(_)))
+            .count(),
+        2
+    );
+    assert!(
+        !replay
+            .replay_diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.contains("skipped_partial_historical_turn"))
+    );
 }

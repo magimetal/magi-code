@@ -371,6 +371,16 @@ impl ToolRuntime {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn poison_checkpoint_context_lock(&self) {
+        let checkpoint_context = Arc::clone(&self.checkpoint_context);
+        let _ = std::thread::spawn(move || {
+            let _guard = checkpoint_context.lock().expect("checkpoint context lock");
+            panic!("poison checkpoint context lock");
+        })
+        .join();
+    }
+
     pub(crate) fn checkpoint_context(&self) -> Option<crate::checkpoints::SnapshotContext> {
         self.checkpoint_context
             .lock()
