@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+
+## [0.57.5] - 2026-07-16
+
 ### Fixed
 
 - Removed accidental fixed provider tool-continuation cutoff; valid sequences now stop only through normal completion, cancellation, context protection, or real runtime/provider/tool errors.
