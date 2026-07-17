@@ -13,7 +13,191 @@ pub(crate) fn prepare_session_root(root: &Path) -> anyhow::Result<()> {
         fs::create_dir_all(root)?;
         set_mode(root, SESSION_ROOT_MODE)?;
     }
+    #[cfg(unix)]
+    {
+        let metadata = fs::symlink_metadata(root)?;
+        if is_legacy_mode_candidate(&metadata) {
+            return Err(legacy_permission_error(root));
+        }
+    }
     validate_session_root(root)
+}
+
+#[cfg(unix)]
+fn is_legacy_mode_candidate(metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    !metadata.file_type().is_symlink()
+        && metadata.file_type().is_dir()
+        && metadata.uid() == unsafe { libc::geteuid() }
+        && metadata.mode() & 0o077 != 0
+}
+
+#[cfg(unix)]
+fn legacy_permission_error(root: &Path) -> anyhow::Error {
+    match legacy_repair_command(root) {
+        Ok(command) => anyhow::anyhow!(
+            "session root permissions are not owner-private: {}\nRun this command to repair recognized legacy session permissions:\n{}\nmagi-code did not change any permissions itself.",
+            root.display(),
+            command
+        ),
+        Err(()) => anyhow::anyhow!(
+            "session root permissions are not owner-private: {}\nRemediation command withheld because session layout could not be verified; inspect ownership and layout manually. magi-code did not change any permissions itself.",
+            root.display()
+        ),
+    }
+}
+
+#[cfg(unix)]
+fn legacy_repair_command(root: &Path) -> Result<String, ()> {
+    let root_metadata = fs::symlink_metadata(root).map_err(|_| ())?;
+    if !is_legacy_mode_candidate(&root_metadata) {
+        return Err(());
+    }
+
+    let mut directories = vec![root.to_path_buf()];
+    let mut files = Vec::new();
+    collect_legacy_store(root, &mut directories, &mut files, true)?;
+    directories.sort_by(|left, right| left.as_os_str().cmp(right.as_os_str()));
+    files.sort_by(|left, right| left.as_os_str().cmp(right.as_os_str()));
+
+    let mut command = format!("chmod 700 {}", quote_shell_path(root)?);
+    for directory in directories.into_iter().filter(|path| path != root) {
+        command.push(' ');
+        command.push_str(&quote_shell_path(&directory)?);
+    }
+    if !files.is_empty() {
+        command.push_str(" && chmod 600");
+        for file in files {
+            command.push(' ');
+            command.push_str(&quote_shell_path(&file)?);
+        }
+    }
+    Ok(command)
+}
+
+#[cfg(unix)]
+fn collect_legacy_store(
+    root: &Path,
+    directories: &mut Vec<PathBuf>,
+    files: &mut Vec<PathBuf>,
+    allow_subagents: bool,
+) -> Result<(), ()> {
+    for (name, path) in read_legacy_entries(root).map_err(|_| ())? {
+        if name == "subagents" || name == ".history" {
+            validate_legacy_directory(&path)?;
+            directories.push(path.clone());
+            if name == "subagents" {
+                if !allow_subagents {
+                    return Err(());
+                }
+                collect_legacy_store(&path, directories, files, false)?;
+            } else {
+                for (session_id, session_path) in read_legacy_entries(&path).map_err(|_| ())? {
+                    validate_session_id(session_id).map_err(|_| ())?;
+                    validate_legacy_directory(&session_path)?;
+                    directories.push(session_path.clone());
+                    for (generation, archive_path) in
+                        read_legacy_entries(&session_path).map_err(|_| ())?
+                    {
+                        if generation
+                            .strip_suffix(".jsonl")
+                            .and_then(|value| value.parse::<u64>().ok())
+                            .is_none()
+                        {
+                            return Err(());
+                        }
+                        validate_legacy_archive(&archive_path)?;
+                        files.push(archive_path);
+                    }
+                }
+            }
+        } else {
+            validate_legacy_file(&path)?;
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn validate_legacy_directory(path: &Path) -> Result<(), ()> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = fs::symlink_metadata(path).map_err(|_| ())?;
+    if metadata.file_type().is_symlink()
+        || !metadata.file_type().is_dir()
+        || metadata.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_legacy_entries(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-UTF-8 session entry"))?;
+        entries.push((name, entry.path()));
+    }
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(entries)
+}
+
+#[cfg(unix)]
+fn validate_legacy_archive(path: &Path) -> Result<(), ()> {
+    use std::os::unix::fs::MetadataExt;
+    let name = path.file_name().and_then(|name| name.to_str()).ok_or(())?;
+    if name
+        .strip_suffix(".jsonl")
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_none()
+    {
+        return Err(());
+    }
+    let metadata = fs::symlink_metadata(path).map_err(|_| ())?;
+    if metadata.file_type().is_symlink()
+        || !metadata.file_type().is_file()
+        || metadata.nlink() != 1
+        || metadata.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn validate_legacy_file(path: &Path) -> Result<(), ()> {
+    use std::os::unix::fs::MetadataExt;
+    let name = path.file_name().and_then(|name| name.to_str()).ok_or(())?;
+    let id = name
+        .strip_suffix(".metadata.json")
+        .or_else(|| name.strip_suffix(".jsonl"))
+        .ok_or(())?;
+    validate_session_id(id.to_string()).map_err(|_| ())?;
+    let metadata = fs::symlink_metadata(path).map_err(|_| ())?;
+    if metadata.file_type().is_symlink()
+        || !metadata.file_type().is_file()
+        || metadata.nlink() != 1
+        || metadata.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn quote_shell_path(path: &Path) -> Result<String, ()> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_err(|_| ())?.join(path)
+    };
+    let path = absolute.to_str().ok_or(())?;
+    Ok(format!("'{}'", path.replace('\'', "'\"'\"'")))
 }
 
 pub(crate) fn validate_session_root(root: &Path) -> anyhow::Result<()> {
@@ -582,6 +766,174 @@ fn arm_directory_replacement() {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+    #[cfg(unix)]
+    #[test]
+    fn broad_legacy_root_reports_complete_sorted_repair_command_without_mutation() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("root with ' quote");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("z.jsonl"), b"z").unwrap();
+        fs::write(root.join("a.metadata.json"), b"a").unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(root.join("z.jsonl"), fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(
+            root.join("a.metadata.json"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+
+        let root_mode = fs::symlink_metadata(&root).unwrap().mode() & 0o777;
+        let error = prepare_session_root(&root).unwrap_err().to_string();
+
+        assert!(error.contains("session root permissions are not owner-private"));
+        assert!(
+            error.contains("Run this command to repair recognized legacy session permissions:")
+        );
+        assert!(error.contains("chmod 700 '") && !error.contains("chmod 700 --"));
+        assert!(error.contains("root with '\"'\"' quote"));
+        assert!(error.contains("chmod 600 '") && !error.contains("chmod 600 --"));
+        assert!(error.contains("a.metadata.json"));
+        assert_eq!(
+            fs::symlink_metadata(&root).unwrap().mode() & 0o777,
+            root_mode
+        );
+        assert!(!error.contains('*'));
+        assert!(error.contains("did not change any permissions itself"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broad_legacy_root_includes_bounded_compaction_history_targets() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let history = root.join(".history").join("session-id");
+        let child_history = root.join("subagents").join(".history").join("child-id");
+        fs::create_dir_all(&history).unwrap();
+        fs::create_dir_all(&child_history).unwrap();
+        fs::write(root.join("session-id.jsonl"), b"session").unwrap();
+        fs::write(history.join("1.jsonl"), b"archive").unwrap();
+        fs::write(child_history.join("2.jsonl"), b"archive").unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(root.join(".history"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&history, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let error = prepare_session_root(&root).unwrap_err().to_string();
+        assert!(error.contains(".history") && error.contains("1.jsonl"));
+        assert!(error.contains("subagents/.history") && error.contains("2.jsonl"));
+        assert!(!error.contains("chmod 700 --") && !error.contains("chmod 600 --"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broad_legacy_root_withholds_history_hard_link() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let history = root.join(".history").join("session-id");
+        fs::create_dir_all(&history).unwrap();
+        fs::write(history.join("source"), b"archive").unwrap();
+        fs::hard_link(history.join("source"), history.join("1.jsonl")).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let error = prepare_session_root(&root).unwrap_err().to_string();
+        assert!(error.contains("Remediation command withheld"));
+        assert!(!error.contains("chmod"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broad_empty_legacy_root_has_directory_only_command() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("empty");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let error = prepare_session_root(&root).unwrap_err().to_string();
+        assert!(error.contains("chmod 700 '") && !error.contains("chmod 600"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broad_legacy_root_reports_subagents_and_secure_state_is_idempotent() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let child = root.join("subagents");
+        fs::create_dir_all(&child).unwrap();
+        for path in [root.join("parent.jsonl"), root.join("parent.metadata.json")] {
+            fs::write(&path, b"session").unwrap();
+        }
+        for path in [child.join("child.jsonl"), child.join("child.metadata.json")] {
+            fs::write(&path, b"session").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&child, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let error = prepare_session_root(&root).unwrap_err().to_string();
+        assert!(error.contains("subagents"));
+        assert_eq!(error.matches("chmod").count(), 2);
+        for path in [root.join("parent.jsonl"), root.join("parent.metadata.json")] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        fs::set_permissions(&child, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        for path in [child.join("child.jsonl"), child.join("child.metadata.json")] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        prepare_session_root(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nested_subagents_withholds_repair_command_without_mutation() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let child = root.join("subagents");
+        let nested = child.join("subagents");
+        fs::create_dir_all(&nested).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&child, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let root_mode = fs::symlink_metadata(&root).unwrap().mode() & 0o777;
+        let error = prepare_session_root(&root).unwrap_err().to_string();
+
+        assert!(error.contains("Remediation command withheld"));
+        assert!(!error.contains("chmod"));
+        assert_eq!(
+            fs::symlink_metadata(&root).unwrap().mode() & 0o777,
+            root_mode
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unsafe_legacy_entry_withholds_repair_command() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("session.jsonl"), b"session").unwrap();
+        fs::write(root.join(".history"), b"archive").unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let error = prepare_session_root(&root).unwrap_err().to_string();
+
+        assert!(error.contains("Remediation command withheld"));
+        assert!(!error.contains("chmod"));
+    }
 
     #[cfg(unix)]
     #[test]

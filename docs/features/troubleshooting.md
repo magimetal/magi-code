@@ -33,6 +33,8 @@ Diagnose common launch, update, authentication, provider, session, context, and 
 ### Session, context, and skill problems
 
 - Resume fails: verify the session id exists under `~/.magi-code/sessions`.
+
+- Broad session permissions on Unix: normal startup keeps fail-closed behavior. If root plus every recognized flat file and bounded `.history/<session-id>/<generation>.jsonl` archive under root or `subagents` pass ownership, type, link-count, and name checks, error prints one quoted command for exact verified targets. Review and run it manually; no permissions change happens automatically. If command is withheld, inspect ownership and layout manually; do not use recursive or glob-based repair. After `magi-code --update`, rerun normal `magi-code` so startup can report any pending session permission problem.
 - Broken skills: validate each `SKILL.md` is readable and located under a supported skill root.
 - Unexpected instructions: check both `~/.magi-code/AGENTS.md` and `AGENTS.md` in the directory where you launched `magi-code`.
 

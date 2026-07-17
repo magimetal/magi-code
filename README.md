@@ -194,6 +194,8 @@ When enabled, successful `write`/`hash_edit` calls can append a redacted `DIAGNO
 
 See [Security notes](docs/features/security.md) and [Tools and safety model](docs/features/tools-and-safety.md) for full boundaries.
 
+If normal startup reports broad session permissions, it may print one quoted command covering only verified legacy session-root files and optional `subagents` files. Review and run that command manually; magi-code never changes permissions automatically. Unknown, symlinked, foreign-owned, hard-linked, or otherwise unsafe layouts withhold command and require manual inspection. See [sessions, context, and cache](docs/features/sessions-context-cache.md) and [troubleshooting](docs/features/troubleshooting.md).
+
 ## Repository layout
 
 ```text
