@@ -9,9 +9,13 @@ pub(crate) const SESSION_ROOT_MODE: u32 = 0o700;
 pub(crate) const SESSION_FILE_MODE: u32 = 0o600;
 
 pub(crate) fn prepare_session_root(root: &Path) -> anyhow::Result<()> {
-    if !root.exists() {
-        fs::create_dir_all(root)?;
-        set_mode(root, SESSION_ROOT_MODE)?;
+    match fs::symlink_metadata(root) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(root)?;
+            set_mode(root, SESSION_ROOT_MODE)?;
+        }
+        Err(error) => return Err(error.into()),
     }
     #[cfg(unix)]
     {
@@ -34,102 +38,271 @@ fn is_legacy_mode_candidate(metadata: &fs::Metadata) -> bool {
 
 #[cfg(unix)]
 fn legacy_permission_error(root: &Path) -> anyhow::Error {
-    match legacy_repair_command(root) {
-        Ok(command) => anyhow::anyhow!(
-            "session root permissions are not owner-private: {}\nRun this command to repair recognized legacy session permissions:\n{}\nmagi-code did not change any permissions itself.",
-            root.display(),
-            command
-        ),
-        Err(()) => anyhow::anyhow!(
-            "session root permissions are not owner-private: {}\nRemediation command withheld because session layout could not be verified; inspect ownership and layout manually. magi-code did not change any permissions itself.",
+    if discover_repair_plan(root).is_ok() {
+        anyhow::anyhow!(
+            "session root permissions are not owner-private: {}. Run `magi-code sessions repair-permissions`; magi-code did not change any permissions itself.",
             root.display()
-        ),
+        )
+    } else {
+        anyhow::anyhow!(
+            "session root permissions are not owner-private: {}. Layout is unsafe, unreadable, or unrecognized; inspect it manually. magi-code did not change any permissions itself.",
+            root.display()
+        )
     }
 }
 
 #[cfg(unix)]
-fn legacy_repair_command(root: &Path) -> Result<String, ()> {
-    let root_metadata = fs::symlink_metadata(root).map_err(|_| ())?;
-    if !is_legacy_mode_candidate(&root_metadata) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RepairPlan {
+    pub(crate) root: PathBuf,
+    targets: Vec<RepairTarget>,
+}
+
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RepairTarget {
+    relative: PathBuf,
+    dev: u64,
+    ino: u64,
+    is_dir: bool,
+    uid: u32,
+    nlink: u64,
+}
+
+#[cfg(unix)]
+impl RepairPlan {
+    pub(crate) fn target_count(&self) -> usize {
+        self.targets.len()
+    }
+}
+
+#[cfg(unix)]
+fn target_mode(is_dir: bool) -> u32 {
+    if is_dir {
+        SESSION_ROOT_MODE
+    } else {
+        SESSION_FILE_MODE
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn discover_repair_plan(root: &Path) -> Result<RepairPlan, ()> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = fs::symlink_metadata(root).map_err(|_| ())?;
+    if !metadata.file_type().is_dir()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != unsafe { libc::geteuid() }
+    {
         return Err(());
     }
-
-    let mut directories = vec![root.to_path_buf()];
-    let mut files = Vec::new();
-    collect_legacy_store(root, &mut directories, &mut files, true)?;
-    directories.sort_by(|left, right| left.as_os_str().cmp(right.as_os_str()));
-    files.sort_by(|left, right| left.as_os_str().cmp(right.as_os_str()));
-
-    let mut command = format!("chmod 700 {}", quote_shell_path(root)?);
-    for directory in directories.into_iter().filter(|path| path != root) {
-        command.push(' ');
-        command.push_str(&quote_shell_path(&directory)?);
-    }
-    if !files.is_empty() {
-        command.push_str(" && chmod 600");
-        for file in files {
-            command.push(' ');
-            command.push_str(&quote_shell_path(&file)?);
-        }
-    }
-    Ok(command)
+    let mut targets = Vec::new();
+    add_repair_target(PathBuf::new(), &metadata, true, &mut targets)?;
+    collect_repair_entries(root, Path::new(""), &mut targets, true)?;
+    targets.sort_by(|a, b| a.relative.cmp(&b.relative));
+    Ok(RepairPlan {
+        root: root.to_path_buf(),
+        targets,
+    })
 }
 
 #[cfg(unix)]
-fn collect_legacy_store(
+fn add_repair_target(
+    relative: PathBuf,
+    metadata: &fs::Metadata,
+    is_dir: bool,
+    targets: &mut Vec<RepairTarget>,
+) -> Result<(), ()> {
+    use std::os::unix::fs::MetadataExt;
+    if metadata.file_type().is_symlink()
+        || (is_dir && !metadata.file_type().is_dir())
+        || (!is_dir && !metadata.file_type().is_file())
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || (!is_dir && metadata.nlink() != 1)
+        || (!is_dir && metadata.mode() & 0o400 == 0)
+    {
+        return Err(());
+    }
+    targets.push(RepairTarget {
+        relative,
+        dev: metadata.dev(),
+        ino: metadata.ino(),
+        is_dir,
+        uid: metadata.uid(),
+        nlink: metadata.nlink(),
+    });
+    Ok(())
+}
+
+#[cfg(unix)]
+fn collect_repair_entries(
     root: &Path,
-    directories: &mut Vec<PathBuf>,
-    files: &mut Vec<PathBuf>,
+    prefix: &Path,
+    targets: &mut Vec<RepairTarget>,
     allow_subagents: bool,
 ) -> Result<(), ()> {
-    for (name, path) in read_legacy_entries(root).map_err(|_| ())? {
+    for (name, path) in read_legacy_entries(&root.join(prefix)).map_err(|_| ())? {
+        let relative = prefix.join(&name);
         if name == "subagents" || name == ".history" {
-            validate_legacy_directory(&path)?;
-            directories.push(path.clone());
+            let metadata = fs::symlink_metadata(&path).map_err(|_| ())?;
+            add_repair_target(relative.clone(), &metadata, true, targets)?;
             if name == "subagents" {
                 if !allow_subagents {
                     return Err(());
                 }
-                collect_legacy_store(&path, directories, files, false)?;
+                collect_repair_entries(root, &relative, targets, false)?;
             } else {
                 for (session_id, session_path) in read_legacy_entries(&path).map_err(|_| ())? {
-                    validate_session_id(session_id).map_err(|_| ())?;
-                    validate_legacy_directory(&session_path)?;
-                    directories.push(session_path.clone());
+                    validate_session_id(session_id.clone()).map_err(|_| ())?;
+                    let session_relative = relative.join(&session_id);
+                    let session_metadata = fs::symlink_metadata(&session_path).map_err(|_| ())?;
+                    add_repair_target(session_relative.clone(), &session_metadata, true, targets)?;
                     for (generation, archive_path) in
                         read_legacy_entries(&session_path).map_err(|_| ())?
                     {
                         if generation
                             .strip_suffix(".jsonl")
-                            .and_then(|value| value.parse::<u64>().ok())
+                            .and_then(|v| v.parse::<u64>().ok())
                             .is_none()
                         {
                             return Err(());
                         }
-                        validate_legacy_archive(&archive_path)?;
-                        files.push(archive_path);
+                        let archive_metadata =
+                            fs::symlink_metadata(&archive_path).map_err(|_| ())?;
+                        add_repair_target(
+                            session_relative.join(generation),
+                            &archive_metadata,
+                            false,
+                            targets,
+                        )?;
                     }
                 }
             }
         } else {
+            let metadata = fs::symlink_metadata(&path).map_err(|_| ())?;
             validate_legacy_file(&path)?;
-            files.push(path);
+            add_repair_target(relative, &metadata, false, targets)?;
         }
     }
     Ok(())
 }
 
 #[cfg(unix)]
-fn validate_legacy_directory(path: &Path) -> Result<(), ()> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = fs::symlink_metadata(path).map_err(|_| ())?;
-    if metadata.file_type().is_symlink()
-        || !metadata.file_type().is_dir()
-        || metadata.uid() != unsafe { libc::geteuid() }
-    {
-        return Err(());
+pub(crate) fn apply_repair_plan(plan: &RepairPlan) -> anyhow::Result<usize> {
+    let current = discover_repair_plan(&plan.root)
+        .map_err(|_| anyhow::anyhow!("session layout changed; refusing permission repair"))?;
+    if current != *plan {
+        anyhow::bail!("session layout changed; refusing permission repair")
     }
-    Ok(())
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let root_file = open_repair_root(&plan.root)?;
+    let mut files = Vec::new();
+    for target in &plan.targets {
+        let (fd, metadata) =
+            open_repair_target(root_file.as_raw_fd(), &target.relative, target.is_dir).map_err(
+                |error| {
+                    anyhow::anyhow!(
+                        "cannot safely open repair target {}: {error}",
+                        target.relative.display()
+                    )
+                },
+            )?;
+        use std::os::unix::fs::MetadataExt;
+        if metadata.dev() != target.dev
+            || metadata.ino() != target.ino
+            || metadata.uid() != target.uid
+            || metadata.nlink() != target.nlink
+            || (metadata.file_type().is_dir() != target.is_dir)
+            || (!target.is_dir && metadata.nlink() != 1)
+        {
+            // SAFETY: fd was returned by open_repair_target and must be closed on rejection.
+            unsafe { libc::close(fd) };
+            anyhow::bail!("session layout changed; refusing permission repair")
+        }
+        // SAFETY: fd is a unique, successfully opened descriptor transferred to File.
+        let file = unsafe { fs::File::from_raw_fd(fd) };
+        files.push((file, target_mode(target.is_dir), target.relative.clone()));
+    }
+    let mut changed = 0;
+    for (file, mode, relative) in files {
+        // SAFETY: file owns valid descriptor; fchmod changes only that opened object.
+        let result = unsafe { libc::fchmod(file.as_raw_fd(), mode as libc::mode_t) };
+        if result != 0 {
+            return Err(anyhow::anyhow!(
+                "permission repair partially completed: changed {changed} of {} targets; failed target {}: {}",
+                plan.target_count(),
+                relative.display(),
+                io::Error::last_os_error()
+            ));
+        }
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+#[cfg(unix)]
+fn open_repair_root(root: &Path) -> anyhow::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = fs::OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    Ok(options.open(root)?)
+}
+
+#[cfg(unix)]
+fn open_repair_target(
+    root_fd: std::os::fd::RawFd,
+    relative: &Path,
+    is_dir: bool,
+) -> anyhow::Result<(std::os::fd::RawFd, fs::Metadata)> {
+    use std::os::fd::{FromRawFd, IntoRawFd};
+    let mut directory = unsafe { libc::dup(root_fd) };
+    if directory < 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    let components = relative.components().collect::<Vec<_>>();
+    for (index, component) in components.iter().enumerate() {
+        let name = component
+            .as_os_str()
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("invalid session entry"))?;
+        let c_name =
+            std::ffi::CString::new(name).map_err(|_| anyhow::anyhow!("invalid session entry"))?;
+        let last = index + 1 == components.len();
+        let flags = if last {
+            libc::O_RDONLY | if is_dir { libc::O_DIRECTORY } else { 0 }
+        } else {
+            libc::O_RDONLY | libc::O_DIRECTORY
+        };
+        let fd = unsafe {
+            libc::openat(
+                directory,
+                c_name.as_ptr(),
+                flags | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        // SAFETY: directory is either dup'd or returned by openat and remains owned here.
+        unsafe { libc::close(directory) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        directory = fd;
+    }
+    if components.is_empty() {
+        let duplicate = unsafe { libc::dup(directory) };
+        if duplicate < 0 {
+            // SAFETY: directory is owned by this function.
+            unsafe { libc::close(directory) };
+            return Err(io::Error::last_os_error().into());
+        }
+        // SAFETY: duplicate is valid and transferred to File for metadata only.
+        let metadata = unsafe { fs::File::from_raw_fd(duplicate) }.metadata()?;
+        return Ok((directory, metadata));
+    }
+    // SAFETY: directory is a valid descriptor owned by this function.
+    let file = unsafe { fs::File::from_raw_fd(directory) };
+    let metadata = file.metadata()?;
+    Ok((file.into_raw_fd(), metadata))
 }
 
 #[cfg(unix)]
@@ -145,28 +318,6 @@ fn read_legacy_entries(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     }
     entries.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(entries)
-}
-
-#[cfg(unix)]
-fn validate_legacy_archive(path: &Path) -> Result<(), ()> {
-    use std::os::unix::fs::MetadataExt;
-    let name = path.file_name().and_then(|name| name.to_str()).ok_or(())?;
-    if name
-        .strip_suffix(".jsonl")
-        .and_then(|value| value.parse::<u64>().ok())
-        .is_none()
-    {
-        return Err(());
-    }
-    let metadata = fs::symlink_metadata(path).map_err(|_| ())?;
-    if metadata.file_type().is_symlink()
-        || !metadata.file_type().is_file()
-        || metadata.nlink() != 1
-        || metadata.uid() != unsafe { libc::geteuid() }
-    {
-        return Err(());
-    }
-    Ok(())
 }
 
 #[cfg(unix)]
@@ -187,17 +338,6 @@ fn validate_legacy_file(path: &Path) -> Result<(), ()> {
         return Err(());
     }
     Ok(())
-}
-
-#[cfg(unix)]
-fn quote_shell_path(path: &Path) -> Result<String, ()> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir().map_err(|_| ())?.join(path)
-    };
-    let path = absolute.to_str().ok_or(())?;
-    Ok(format!("'{}'", path.replace('\'', "'\"'\"'")))
 }
 
 pub(crate) fn validate_session_root(root: &Path) -> anyhow::Result<()> {
@@ -768,173 +908,141 @@ mod tests {
     use tempfile::TempDir;
     #[cfg(unix)]
     #[test]
-    fn broad_legacy_root_reports_complete_sorted_repair_command_without_mutation() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
-        let temp = TempDir::new().unwrap();
-        let root = temp.path().join("root with ' quote");
-        fs::create_dir(&root).unwrap();
-        fs::write(root.join("z.jsonl"), b"z").unwrap();
-        fs::write(root.join("a.metadata.json"), b"a").unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(root.join("z.jsonl"), fs::Permissions::from_mode(0o644)).unwrap();
-        fs::set_permissions(
-            root.join("a.metadata.json"),
-            fs::Permissions::from_mode(0o644),
-        )
-        .unwrap();
-
-        let root_mode = fs::symlink_metadata(&root).unwrap().mode() & 0o777;
-        let error = prepare_session_root(&root).unwrap_err().to_string();
-
-        assert!(error.contains("session root permissions are not owner-private"));
-        assert!(
-            error.contains("Run this command to repair recognized legacy session permissions:")
-        );
-        assert!(error.contains("chmod 700 '") && !error.contains("chmod 700 --"));
-        assert!(error.contains("root with '\"'\"' quote"));
-        assert!(error.contains("chmod 600 '") && !error.contains("chmod 600 --"));
-        assert!(error.contains("a.metadata.json"));
-        assert_eq!(
-            fs::symlink_metadata(&root).unwrap().mode() & 0o777,
-            root_mode
-        );
-        assert!(!error.contains('*'));
-        assert!(error.contains("did not change any permissions itself"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn broad_legacy_root_includes_bounded_compaction_history_targets() {
+    fn broad_root_has_shared_repair_plan_and_concise_startup_error() {
         use std::os::unix::fs::PermissionsExt;
-
-        let temp = TempDir::new().unwrap();
-        let root = temp.path().join("sessions");
-        let history = root.join(".history").join("session-id");
-        let child_history = root.join("subagents").join(".history").join("child-id");
-        fs::create_dir_all(&history).unwrap();
-        fs::create_dir_all(&child_history).unwrap();
-        fs::write(root.join("session-id.jsonl"), b"session").unwrap();
-        fs::write(history.join("1.jsonl"), b"archive").unwrap();
-        fs::write(child_history.join("2.jsonl"), b"archive").unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(root.join(".history"), fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(&history, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let error = prepare_session_root(&root).unwrap_err().to_string();
-        assert!(error.contains(".history") && error.contains("1.jsonl"));
-        assert!(error.contains("subagents/.history") && error.contains("2.jsonl"));
-        assert!(!error.contains("chmod 700 --") && !error.contains("chmod 600 --"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn broad_legacy_root_withholds_history_hard_link() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let temp = TempDir::new().unwrap();
-        let root = temp.path().join("sessions");
-        let history = root.join(".history").join("session-id");
-        fs::create_dir_all(&history).unwrap();
-        fs::write(history.join("source"), b"archive").unwrap();
-        fs::hard_link(history.join("source"), history.join("1.jsonl")).unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let error = prepare_session_root(&root).unwrap_err().to_string();
-        assert!(error.contains("Remediation command withheld"));
-        assert!(!error.contains("chmod"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn broad_empty_legacy_root_has_directory_only_command() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let temp = TempDir::new().unwrap();
-        let root = temp.path().join("empty");
-        fs::create_dir(&root).unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let error = prepare_session_root(&root).unwrap_err().to_string();
-        assert!(error.contains("chmod 700 '") && !error.contains("chmod 600"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn broad_legacy_root_reports_subagents_and_secure_state_is_idempotent() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let temp = TempDir::new().unwrap();
-        let root = temp.path().join("sessions");
-        let child = root.join("subagents");
-        fs::create_dir_all(&child).unwrap();
-        for path in [root.join("parent.jsonl"), root.join("parent.metadata.json")] {
-            fs::write(&path, b"session").unwrap();
-        }
-        for path in [child.join("child.jsonl"), child.join("child.metadata.json")] {
-            fs::write(&path, b"session").unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        }
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(&child, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let error = prepare_session_root(&root).unwrap_err().to_string();
-        assert!(error.contains("subagents"));
-        assert_eq!(error.matches("chmod").count(), 2);
-        for path in [root.join("parent.jsonl"), root.join("parent.metadata.json")] {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
-        }
-        fs::set_permissions(&child, fs::Permissions::from_mode(0o700)).unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-        for path in [child.join("child.jsonl"), child.join("child.metadata.json")] {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
-        }
-        prepare_session_root(&root).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn nested_subagents_withholds_repair_command_without_mutation() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
-        let temp = TempDir::new().unwrap();
-        let root = temp.path().join("sessions");
-        let child = root.join("subagents");
-        let nested = child.join("subagents");
-        fs::create_dir_all(&nested).unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(&child, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(&nested, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let root_mode = fs::symlink_metadata(&root).unwrap().mode() & 0o777;
-        let error = prepare_session_root(&root).unwrap_err().to_string();
-
-        assert!(error.contains("Remediation command withheld"));
-        assert!(!error.contains("chmod"));
-        assert_eq!(
-            fs::symlink_metadata(&root).unwrap().mode() & 0o777,
-            root_mode
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn unsafe_legacy_entry_withholds_repair_command() {
-        use std::os::unix::fs::PermissionsExt;
-
         let temp = TempDir::new().unwrap();
         let root = temp.path().join("sessions");
         fs::create_dir(&root).unwrap();
         fs::write(root.join("session.jsonl"), b"session").unwrap();
-        fs::write(root.join(".history"), b"archive").unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-
+        fs::set_permissions(
+            root.join("session.jsonl"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        let plan = discover_repair_plan(&root).unwrap();
+        assert_eq!(plan.target_count(), 2);
         let error = prepare_session_root(&root).unwrap_err().to_string();
-
-        assert!(error.contains("Remediation command withheld"));
+        assert!(error.contains("magi-code sessions repair-permissions"));
         assert!(!error.contains("chmod"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn repair_plan_repairs_legacy_metadata_file_mode() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        fs::create_dir(&root).unwrap();
+        let session = root.join("session.jsonl");
+        let metadata = root.join("session.metadata.json");
+        fs::write(&session, b"session").unwrap();
+        fs::write(&metadata, b"metadata").unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&session, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&metadata, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let plan = discover_repair_plan(&root).unwrap();
+        assert_eq!(plan.target_count(), 3);
+        apply_repair_plan(&plan).unwrap();
+        assert_eq!(fs::symlink_metadata(&root).unwrap().mode() & 0o777, 0o700);
+        assert_eq!(
+            fs::symlink_metadata(&session).unwrap().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::symlink_metadata(&metadata).unwrap().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair_plan_rejects_file_without_owner_read_with_diagnostic() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("session.jsonl");
+        fs::write(&path, b"session").unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o044)).unwrap();
+        assert!(discover_repair_plan(&root).is_err());
+        let error = prepare_session_root(&root).unwrap_err().to_string();
+        assert!(!error.contains("magi-code sessions repair-permissions"));
+        assert!(error.contains("unsafe, unreadable, or unrecognized"));
+        assert_eq!(fs::symlink_metadata(&root).unwrap().mode() & 0o777, 0o755);
+        assert_eq!(fs::symlink_metadata(&path).unwrap().mode() & 0o777, 0o044);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair_plan_covers_subagents_and_history() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let history = root.join(".history").join("parent");
+        let child_history = root.join("subagents").join(".history").join("child");
+        fs::create_dir_all(&history).unwrap();
+        fs::create_dir_all(&child_history).unwrap();
+        fs::write(root.join("parent.jsonl"), b"parent").unwrap();
+        fs::write(history.join("1.jsonl"), b"archive").unwrap();
+        fs::write(root.join("subagents/child.jsonl"), b"child").unwrap();
+        fs::write(child_history.join("2.jsonl"), b"archive").unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        let plan = discover_repair_plan(&root).unwrap();
+        assert_eq!(plan.target_count(), 10);
+        apply_repair_plan(&plan).unwrap();
+        assert_eq!(fs::symlink_metadata(&root).unwrap().mode() & 0o777, 0o700);
+        for target in &plan.targets {
+            let path = if target.relative.as_os_str().is_empty() {
+                root.clone()
+            } else {
+                root.join(&target.relative)
+            };
+            let metadata = fs::symlink_metadata(path).unwrap();
+            assert_eq!(
+                metadata.mode() & 0o777,
+                if target.is_dir { 0o700 } else { 0o600 }
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unsafe_symlink_rejects_without_mutation() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        let outside = temp.path().join("outside.jsonl");
+        fs::write(&outside, b"outside").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("id.jsonl")).unwrap();
+        assert!(discover_repair_plan(&root).is_err());
+        assert_eq!(fs::symlink_metadata(&root).unwrap().mode() & 0o777, 0o755);
+        assert_eq!(fs::symlink_metadata(outside).unwrap().mode() & 0o777, 0o644);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacement_after_preview_causes_no_mutation() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("id.jsonl");
+        fs::write(&path, b"original").unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let plan = discover_repair_plan(&root).unwrap();
+        fs::rename(&path, root.join("saved")).unwrap();
+        fs::write(&path, b"replacement").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(apply_repair_plan(&plan).is_err());
+        assert_eq!(fs::symlink_metadata(&root).unwrap().mode() & 0o777, 0o755);
+        assert_eq!(fs::symlink_metadata(&path).unwrap().mode() & 0o777, 0o644);
+    }
     #[cfg(unix)]
     #[test]
     fn primary_rejects_hard_links() {

@@ -31,6 +31,8 @@ pub(crate) use scope::resolve_session_scope_path;
 pub(crate) use store::prepare_session_root;
 #[cfg(test)]
 pub(crate) use store::secure_test_session_root;
+#[cfg(unix)]
+pub(crate) use store::{apply_repair_plan, discover_repair_plan};
 #[cfg(test)]
 pub(crate) use write::record_session_compaction;
 pub(crate) use write::{

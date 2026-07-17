@@ -1,3 +1,5 @@
+> Superseded by `docs/plans/session-permissions-repair-command.md`; retained as historical planning context. The shipped repair path is built-in and no longer emits shell remediation.
+
 # Session Permission Remediation Plan
 
 ## Objective

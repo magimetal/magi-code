@@ -113,6 +113,15 @@ magi-code --update
 
 Common slash commands: `/help`, `/login`, `/logout`, `/setmodel`, `/models`, `/usage`, `/new`, `/changes`, `/rewind [--to <turn>] [--dry-run]`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, Mission Control modal keys, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
 
+Repair broad legacy session permissions without shell commands:
+
+```sh
+magi-code sessions repair-permissions --dry-run
+magi-code sessions repair-permissions
+```
+
+Use `--yes` for automation. Command resolves `MC_HOME`, changes only validated legacy session objects, and fails closed on unsafe layouts.
+
 Maintainer/debug prompt fixture dump:
 
 ```sh
@@ -194,7 +203,7 @@ When enabled, successful `write`/`hash_edit` calls can append a redacted `DIAGNO
 
 See [Security notes](docs/features/security.md) and [Tools and safety model](docs/features/tools-and-safety.md) for full boundaries.
 
-If normal startup reports broad session permissions, it may print one quoted command covering only verified legacy session-root files and optional `subagents` files. Review and run that command manually; magi-code never changes permissions automatically. Unknown, symlinked, foreign-owned, hard-linked, or otherwise unsafe layouts withhold command and require manual inspection. See [sessions, context, and cache](docs/features/sessions-context-cache.md) and [troubleshooting](docs/features/troubleshooting.md).
+If normal startup reports broad session permissions, run `magi-code sessions repair-permissions --dry-run`, then use interactive mode or `--yes`. Command resolves `MC_HOME`, repairs only validated legacy objects, never follows links or recurses, and fails closed on unsafe layouts. See [sessions, context, and cache](docs/features/sessions-context-cache.md) and [troubleshooting](docs/features/troubleshooting.md).
 
 ## Repository layout
 

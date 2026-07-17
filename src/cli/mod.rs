@@ -17,6 +17,7 @@ mod interactive;
 mod mcp;
 mod output;
 mod print;
+mod sessions;
 mod validation;
 
 use output::CliOutputSink;
@@ -156,10 +157,30 @@ pub struct CliArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum CliCommand {
+    #[command(about = "Repair or inspect session storage")]
+    Sessions {
+        #[command(subcommand)]
+        command: SessionsCommand,
+    },
     #[command(about = "Diagnose configured MCP servers")]
     Mcp {
         #[command(subcommand)]
         command: McpCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SessionsCommand {
+    #[command(about = "Repair recognized legacy session permissions")]
+    RepairPermissions {
+        #[arg(long, conflicts_with = "dry_run", help = "Apply without confirmation")]
+        yes: bool,
+        #[arg(
+            long,
+            conflicts_with = "yes",
+            help = "Preview without changing permissions"
+        )]
+        dry_run: bool,
     },
 }
 
@@ -307,6 +328,12 @@ pub fn run(args: CliArgs) -> AppResult<()> {
 
 fn run_subcommand(command: &CliCommand) -> Result<()> {
     match command {
+        CliCommand::Sessions { command } => match command {
+            SessionsCommand::RepairPermissions { yes, dry_run } => {
+                let paths = McPaths::resolve()?;
+                sessions::run(&paths.sessions, *yes, *dry_run)
+            }
+        },
         CliCommand::Mcp { command } => {
             let stdout = io::stdout();
             let stderr = io::stderr();

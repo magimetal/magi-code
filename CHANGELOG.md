@@ -10,7 +10,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Fixed issue #312 (ADR-0052): `/compact` now rotates active JSONL history into immutable session-scoped archives while keeping replay input physically bounded; legacy oversized sessions receive bounded recovery diagnostics without rewriting durable history.
 - Fixed issue #313: session roots, JSONL files, and metadata sidecars now require owner-private regular objects with validated session-ID paths; append failures report rollback versus uncertain on-disk state, and metadata-only failures remain distinguishable.
-- Fixed session startup permission failures: recognized legacy session roots now emit one deterministic, safely quoted, non-recursive manual `chmod` command without changing permissions automatically; unsafe layouts withhold remediation guidance.
+- Added built-in `magi-code sessions repair-permissions` with interactive, `--yes`, and `--dry-run` modes; replaces inline shell remediation and fails closed on unsafe layouts.
+
 ## [0.57.5] - 2026-07-16
 
 ### Fixed
