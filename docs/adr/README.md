@@ -96,7 +96,7 @@ Maintain in `docs/adr/README.md`:
 | 0027 | Inherited Hooks for Subagent Runs | Accepted | 2026-05-26 |
 | 0028 | Versioned Hook Context Envelope and Payload Capture | Accepted | 2026-05-26 |
 | 0029 | Use TachyonFX for Configurable Mission Control Effects | Superseded by ADR-0040 | 2026-05-27 |
-| 0030 | Session Compaction Checkpoints | Accepted | 2026-05-27 |
+| 0030 | Session Compaction Checkpoints | Superseded by ADR-0052 | 2026-05-27 |
 | 0031 | Custom Provider Endpoint Selection Config | Accepted | 2026-05-28 |
 | 0032 | Display-Only Derived Transcript Cards | Accepted; TachyonFX details removed by ADR-0040 | 2026-05-31 |
 | 0033 | Tokenizer-Backed Live TUI Context Projection | Accepted | 2026-06-01 |
@@ -118,3 +118,4 @@ Maintain in `docs/adr/README.md`:
 | 0049 | Provider-Wide GPT-Like Reasoning Capability | Superseded by ADR-0051 | 2026-07-11 |
 | 0050 | Isolate Async Runtime for MCP HTTP GET-SSE Cancellation | Accepted | 2026-07-10 |
 | 0051 | Metadata-Gated Custom GPT-Like Reasoning Capability | Accepted | 2026-07-11 |
+| 0052 | Physical Session History Rotation | Accepted | 2026-07-11 |

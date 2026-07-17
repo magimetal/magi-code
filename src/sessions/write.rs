@@ -11,10 +11,11 @@ use crate::{
 };
 use anyhow::Context;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::Write,
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
 };
@@ -130,6 +131,7 @@ pub(crate) fn sanitize_compaction_summary(raw: &str) -> Option<String> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn record_session_compaction(
     session: &Session,
     cwd: &Path,
@@ -137,6 +139,37 @@ pub(crate) fn record_session_compaction(
     provider: &str,
     model: &str,
     cutoff_event_count: usize,
+) -> anyhow::Result<()> {
+    let bytes = session
+        .path
+        .exists()
+        .then(|| fs::read(&session.path))
+        .transpose()?
+        .unwrap_or_default();
+    let offset = bytes
+        .split_inclusive(|byte| *byte == b'\n')
+        .take(cutoff_event_count)
+        .map(|line| line.len())
+        .sum::<usize>();
+    record_session_compaction_at_byte_offset_with_snapshot(
+        session,
+        cwd,
+        summary,
+        provider,
+        model,
+        offset as u64,
+        capture_session_snapshot(&session.path)?,
+    )
+}
+
+pub(crate) fn record_session_compaction_at_byte_offset_with_snapshot(
+    session: &Session,
+    cwd: &Path,
+    summary: &str,
+    provider: &str,
+    model: &str,
+    cutoff_byte_offset: u64,
+    snapshot: Option<SessionSnapshot>,
 ) -> anyhow::Result<()> {
     let Some(summary) = sanitize_compaction_summary(summary) else {
         anyhow::bail!("compaction summary is empty after sanitization");
@@ -146,21 +179,262 @@ pub(crate) fn record_session_compaction(
     if provider.is_empty() || model.is_empty() {
         anyhow::bail!("compaction provider and model must be non-empty");
     }
-    session.append(&SessionEvent::new_kind(
+    rotate_session_history(
+        session,
+        cwd,
+        &summary,
+        provider,
+        model,
+        cutoff_byte_offset,
+        snapshot,
+    )
+}
+
+fn rotate_session_history(
+    session: &Session,
+    cwd: &Path,
+    summary: &str,
+    provider: &str,
+    model: &str,
+    cutoff_byte_offset: u64,
+    snapshot: Option<SessionSnapshot>,
+) -> anyhow::Result<()> {
+    // Snapshot captured before provider work; validation under both locks rejects rotation/prune replacement.
+    validate_session_id(session.id.clone())?;
+    let parent = session
+        .path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("session file has no parent directory"))?;
+    ensure_directory(parent)?;
+    let append_lock = session_append_lock(&session.path)?;
+    let _append_guard = append_lock
+        .lock()
+        .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
+    let _file_guard = CrossProcessFileLock::acquire(&session.path)?;
+    validate_session_snapshot(&session.path, snapshot.as_ref())?;
+    let previous_metadata = if session.path.exists() {
+        match super::metadata::read_complete_session_metadata(session)? {
+            Some(record) => Some(record),
+            None => Some(super::metadata::rebuild_session_metadata_from_jsonl(
+                session,
+            )?),
+        }
+    } else {
+        None
+    };
+    let old_len = session
+        .path
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    let suffix_start = cutoff_byte_offset.min(old_len);
+    let checkpoint = SessionEvent::new_kind(
         SessionEventKind::Compaction,
-        session.id().to_string(),
+        session.id.to_string(),
         cwd.to_path_buf(),
-        serde_json::json!({
-            "schema_version": COMPACTION_SCHEMA_VERSION,
-            "summary": summary,
-            "provider": provider,
-            "model": model,
-            "cutoff_event_count": cutoff_event_count,
-        }),
-    ))
+        serde_json::json!({"schema_version": COMPACTION_SCHEMA_VERSION, "summary": summary, "provider": provider, "model": model, "cutoff_event_count": 0, "aggregate": previous_metadata.as_ref().map(|record| record.checkpoint_aggregate()).unwrap_or_else(|| serde_json::json!({}))}),
+    );
+    let history_parent = parent.join(".history");
+    ensure_directory_or_create(&history_parent)?;
+    let history_root = history_parent.join(&session.id);
+    ensure_directory_or_create(&history_root)?;
+    remove_stale_rotation_temps(parent, &session.id)?;
+    let generation = fs::read_dir(&history_root)?
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_suffix(".jsonl"))
+                .and_then(|name| name.parse::<u64>().ok())
+        })
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    remove_stale_rotation_archive_temps(&history_root, generation)?;
+    let archive = history_root.join(format!("{generation}.jsonl"));
+    let archive_temp = history_root.join(format!(".{generation}.jsonl.compact-tmp"));
+    let archive_result = (|| -> anyhow::Result<()> {
+        let mut archive_file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&archive_temp)?;
+        if session.path.exists() {
+            let mut source = fs::File::open(&session.path)?;
+            std::io::copy(&mut source, &mut archive_file)?;
+        }
+        archive_file.sync_all()?;
+        fs::rename(&archive_temp, &archive)?;
+        sync_session_parent_dir(&history_root)?;
+        Ok(())
+    })();
+    if let Err(error) = archive_result {
+        remove_validated_rotation_temp(&archive_temp);
+        return Err(error);
+    }
+    let checkpoint_line = serialize_session_event_line(&checkpoint)?;
+    let temporary = parent.join(format!(
+        ".{}.jsonl.compact-{}-{}",
+        session.id,
+        std::process::id(),
+        generation
+    ));
+    let mut active_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
+    active_file.write_all(&checkpoint_line)?;
+    if session.path.exists() {
+        let mut source = fs::File::open(&session.path)?;
+        source.seek(std::io::SeekFrom::Start(suffix_start))?;
+        std::io::copy(&mut source, &mut active_file)?;
+    }
+    active_file.sync_all()?;
+    if let Err(error) = fs::rename(&temporary, &session.path) {
+        remove_validated_rotation_temp(&temporary);
+        return Err(error.into());
+    }
+    sync_session_parent_dir(parent).context("active session replacement committed but directory sync failed; active JSONL remains recoverable")?;
+    if let Some(previous) = previous_metadata
+        && let Err(error) =
+            super::metadata::write_rotated_session_metadata(session, previous, &checkpoint)
+    {
+        report_session_diagnostic(
+            super::metadata::SessionDiagnosticOperation::Metadata,
+            &metadata_path_for_session(session),
+            error,
+        );
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub(crate) struct SessionSnapshot {
+    len: u64,
+    prefix: Vec<u8>,
+    digest: [u8; 32],
+    identity: Option<(u64, u64)>,
+}
+
+pub(crate) fn capture_session_snapshot(path: &Path) -> anyhow::Result<Option<SessionSnapshot>> {
+    let Ok(metadata) = fs::metadata(path) else {
+        return Ok(None);
+    };
+    let mut file = fs::File::open(path)?;
+    let mut prefix = vec![0; usize::try_from(metadata.len().min(4096)).unwrap_or(4096)];
+    file.read_exact(&mut prefix)?;
+    let mut digest = Sha256::new();
+    digest.update(&prefix);
+    let mut remaining = metadata.len().saturating_sub(prefix.len() as u64);
+    let mut buffer = [0u8; 8192];
+    while remaining > 0 {
+        let read_len = usize::try_from(remaining.min(buffer.len() as u64)).unwrap_or(buffer.len());
+        file.read_exact(&mut buffer[..read_len])?;
+        digest.update(&buffer[..read_len]);
+        remaining -= read_len as u64;
+    }
+    Ok(Some(SessionSnapshot {
+        len: metadata.len(),
+        prefix,
+        digest: digest.finalize().into(),
+        identity: file_identity(&metadata),
+    }))
+}
+
+fn validate_session_snapshot(
+    path: &Path,
+    snapshot: Option<&SessionSnapshot>,
+) -> anyhow::Result<()> {
+    let current = capture_session_snapshot(path)?;
+    match (snapshot, current.as_ref()) {
+        (None, None) => Ok(()),
+        (Some(expected), Some(actual))
+            if actual.len >= expected.len
+                && actual.prefix.starts_with(&expected.prefix)
+                && (expected.identity == actual.identity
+                    || (expected.identity.is_none()
+                        && actual.len == expected.len
+                        && actual.digest == expected.digest)) =>
+        {
+            Ok(())
+        }
+        _ => anyhow::bail!(
+            "session changed during compaction; rotation aborted safely (snapshot/current generation mismatch)"
+        ),
+    }
+}
+
+fn file_identity(metadata: &fs::Metadata) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((metadata.dev(), metadata.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        None
+    }
+}
+
+fn remove_validated_rotation_temp(path: &Path) {
+    if let Ok(metadata) = fs::symlink_metadata(path)
+        && metadata.file_type().is_file()
+        && !metadata.file_type().is_symlink()
+    {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn ensure_directory(path: &Path) -> anyhow::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_dir() || metadata.file_type().is_symlink() {
+        anyhow::bail!("session history path is not a directory");
+    }
+    Ok(())
+}
+
+fn ensure_directory_or_create(path: &Path) -> anyhow::Result<()> {
+    if !path.exists() {
+        fs::create_dir(path)?;
+        if let Some(parent) = path.parent() {
+            sync_session_parent_dir(parent)?;
+        }
+    }
+    ensure_directory(path)
+}
+
+fn remove_stale_rotation_temps(parent: &Path, id: &str) -> anyhow::Result<()> {
+    let prefix = format!(".{id}.jsonl.compact-");
+    for entry in fs::read_dir(parent)? {
+        let entry = entry?;
+        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+            continue;
+        }
+        fs::remove_file(entry.path())?;
+    }
+    Ok(())
+}
+fn remove_stale_rotation_archive_temps(history_root: &Path, generation: u64) -> anyhow::Result<()> {
+    let prefix = format!(".{generation}.jsonl.compact-tmp");
+    for entry in fs::read_dir(history_root)? {
+        let entry = entry?;
+        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+            continue;
+        }
+        fs::remove_file(entry.path())?;
+    }
+    Ok(())
 }
 const MAX_REDACTION_DEPTH: usize = 128;
-
 fn redact_json_value(value: Value) -> Value {
     redact_json_value_at_depth(value, 0)
 }
@@ -239,7 +513,11 @@ fn rollback_session_append(
     path: &Path,
 ) {
     if let Err(error) = writer.set_len_durable(pre_append_len) {
-        report_session_diagnostic("JSONL append rollback", path, error);
+        report_session_diagnostic(
+            super::metadata::SessionDiagnosticOperation::Metadata,
+            path,
+            error,
+        );
     }
 }
 
@@ -356,7 +634,7 @@ impl Session {
             update_session_metadata_after_append_batch(self, previous_metadata, &events)
         {
             report_session_diagnostic(
-                "metadata sidecar update",
+                super::metadata::SessionDiagnosticOperation::Metadata,
                 &metadata_path_for_session(self),
                 &error,
             );
@@ -414,6 +692,76 @@ mod tests {
         assert_eq!(events[0].event_type, "user_input");
         assert_eq!(events[0].payload["text"], "hello");
         assert_eq!(events[0].session_path.as_deref(), Some(temp.path()));
+    }
+
+    #[test]
+    fn compaction_rotates_history_and_keeps_active_suffix_bounded() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"before"}),
+            ))
+            .unwrap();
+        let original = fs::read(session.path()).unwrap();
+        record_session_compaction(&session, temp.path(), "summary", "p", "m", 1).unwrap();
+
+        let history = temp
+            .path()
+            .join("sessions/.history")
+            .join(session.id())
+            .join("1.jsonl");
+        assert_eq!(fs::read(history).unwrap(), original);
+        let active = session.read_events().unwrap();
+        assert_eq!(active[0].event_type, "compaction");
+        assert_eq!(active[0].payload["cutoff_event_count"], 0);
+
+        assert_eq!(active.len(), 1);
+
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"after"}),
+            ))
+            .unwrap();
+        record_session_compaction(&session, temp.path(), "summary 2", "p", "m", 2).unwrap();
+        assert!(
+            temp.path()
+                .join("sessions/.history")
+                .join(session.id())
+                .join("2.jsonl")
+                .exists()
+        );
+        assert!(
+            manager
+                .list()
+                .unwrap()
+                .iter()
+                .all(|item| item.id() == session.id())
+        );
+    }
+    #[test]
+    fn snapshot_rejects_replacement_with_shared_prefix_and_growth() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("session.jsonl");
+        fs::write(&path, b"shared prefix\noriginal generation\n").unwrap();
+        let snapshot = capture_session_snapshot(&path).unwrap();
+        let backup = temp.path().join("session.backup");
+        fs::rename(&path, backup).unwrap();
+        fs::write(
+            &path,
+            b"shared prefix\nreplacement generation with growth\n",
+        )
+        .unwrap();
+
+        let error = validate_session_snapshot(&path, Some(snapshot.as_ref().unwrap())).unwrap_err();
+        assert!(error.to_string().contains("generation mismatch"));
     }
 
     #[test]

@@ -168,12 +168,11 @@ fn conversation_replay_rejects_oversized_jsonl_without_materializing_all_events(
     .to_string();
 
     assert!(
-        error.contains("session JSONL tolerant read limit exceeded"),
+        error.contains("session replay exceeded bounded history budget"),
         "{error}"
     );
-    assert!(error.contains("bytes > 128 bytes"), "{error}");
+    assert!(error.contains("start /new"), "{error}");
 }
-
 #[test]
 fn context_cache_key_uses_ordered_conversation_material() {
     let first = vec![

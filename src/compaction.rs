@@ -13,7 +13,10 @@ use crate::{
         ChatMessage, Provider, ProviderConversationItem, ProviderEvent, ProviderRequest,
         ProviderSelection,
     },
-    sessions::{Session, SessionEvent, record_session_compaction, sanitize_compaction_summary},
+    sessions::{
+        Session, SessionEvent, capture_session_snapshot,
+        record_session_compaction_at_byte_offset_with_snapshot, sanitize_compaction_summary,
+    },
 };
 use std::path::{Path, PathBuf};
 
@@ -146,19 +149,17 @@ pub(crate) struct CompactionProviderRun<'a> {
 pub(crate) fn compact_session_with_provider(
     run: CompactionProviderRun<'_>,
 ) -> anyhow::Result<Option<CompactionResult>> {
-    run.cancellation.check()?;
-    let snapshot = run
-        .session
-        .read_events_tolerant_bounded(
-            ConversationReplayLimits::default().max_lines,
-            ConversationReplayLimits::default().max_bytes,
-        )?
-        .events;
-    let cutoff_event_count = snapshot.len();
+    let session_snapshot = capture_session_snapshot(run.session.path())?;
+    let snapshot = run.session.read_events_tolerant_bounded(
+        ConversationReplayLimits::default().max_lines,
+        ConversationReplayLimits::default().max_bytes,
+    )?;
+    let cutoff_byte_offset = snapshot.cutoff_bytes;
+    let snapshot_events = snapshot.events;
     let request = build_compaction_request_from_events(
         run.paths,
         run.session.id(),
-        &snapshot,
+        &snapshot_events,
         run.model,
         run.custom_instructions,
     )?
@@ -181,13 +182,14 @@ pub(crate) fn compact_session_with_provider(
     let Some(summary) = sanitize_compaction_summary(&raw_summary) else {
         return Ok(None);
     };
-    record_session_compaction(
+    record_session_compaction_at_byte_offset_with_snapshot(
         run.session,
         run.cwd,
         &summary,
         run.provider_id,
         run.model,
-        cutoff_event_count,
+        cutoff_byte_offset,
+        session_snapshot,
     )?;
     Ok(Some(CompactionResult {
         session_id: run.session.id().to_string(),
@@ -855,9 +857,10 @@ mod tests {
         assert!(material.contains("SNAPSHOT_ONLY"));
         assert!(!material.contains("CONCURRENT_APPEND_AFTER_SNAPSHOT"));
         let events = session.read_events().unwrap();
-        assert_eq!(events.len(), 3);
-        assert_eq!(events.last().unwrap().event_type, "compaction");
-        assert_eq!(events.last().unwrap().payload["cutoff_event_count"], 1);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events.last().unwrap().event_type, "user_input");
+        assert_eq!(events[0].event_type, "compaction");
+        assert_eq!(events[0].payload["cutoff_event_count"], 0);
     }
 
     #[test]
@@ -894,7 +897,7 @@ mod tests {
         assert_eq!(events.last().unwrap().payload["summary"], "summary text");
         assert_eq!(events.last().unwrap().payload["provider"], "local");
         assert_eq!(events.last().unwrap().payload["model"], "compact-model");
-        assert_eq!(events.last().unwrap().payload["cutoff_event_count"], 1);
+        assert_eq!(events.last().unwrap().payload["cutoff_event_count"], 0);
     }
 
     #[test]

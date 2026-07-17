@@ -24,7 +24,10 @@ pub(crate) use tokens::{
 
 #[cfg(test)]
 pub(crate) use crate::providers::{ChatMessage, ProviderConversationItem, ProviderToolResult};
-use crate::sessions::{Session, SessionEvent, SessionEventKind, SessionReadDiagnostic};
+use crate::sessions::{
+    Session, SessionDiagnosticOperation, SessionEvent, SessionEventKind, SessionReadDiagnostic,
+    report_session_diagnostic,
+};
 use serde_json::Value;
 #[cfg(test)]
 pub(crate) use serde_json::json;
@@ -53,11 +56,19 @@ pub fn recent_events_context_report(
 ) -> anyhow::Result<RecentEventsContext> {
     let mut selected = Vec::new();
     let mut tokens = 0;
-    let recent = session.read_recent_events_tolerant_tail(
-        RECENT_EVENTS_CONTEXT_MAX_EVENTS,
-        RECENT_EVENTS_CONTEXT_MAX_BYTES,
-        RECENT_EVENTS_CONTEXT_MAX_READ_BYTES,
-    )?;
+    let recent = session
+        .read_recent_events_tolerant_tail(
+            RECENT_EVENTS_CONTEXT_MAX_EVENTS,
+            RECENT_EVENTS_CONTEXT_MAX_BYTES,
+            RECENT_EVENTS_CONTEXT_MAX_READ_BYTES,
+        )
+        .inspect_err(|error| {
+            report_session_diagnostic(
+                SessionDiagnosticOperation::RecentContext,
+                session.path(),
+                error,
+            );
+        })?;
     for event in recent.events.into_iter().rev() {
         if !is_provider_visible_session_event(&event) {
             continue;
@@ -86,7 +97,14 @@ pub(crate) fn is_local_only_session_event(event: &SessionEvent) -> bool {
 }
 
 pub(crate) fn event_line(event: &SessionEvent) -> String {
-    let compact_payload = if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+    let compact_payload = if event.kind() == Some(SessionEventKind::Compaction) {
+        event
+            .payload
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or("[invalid compaction summary]")
+            .to_string()
+    } else if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
         text.to_string()
     } else if let Some(message) = event.payload.get("message").and_then(Value::as_str) {
         message.to_string()
