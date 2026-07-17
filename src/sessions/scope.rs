@@ -1,40 +1,83 @@
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     process::Command,
+    sync::{LazyLock, Mutex},
 };
 
+// Worktree topology is treated as stable for process lifetime; a new process rediscovers it.
+static SCOPE_CACHE: LazyLock<Mutex<HashMap<PathBuf, PathBuf>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 pub(crate) fn resolve_session_scope_path(cwd: &Path) -> PathBuf {
-    if is_inside_git_worktree(cwd)
-        && let Some(path) = primary_worktree_path(cwd)
+    let mut cache = SCOPE_CACHE.lock().expect("session scope cache poisoned");
+    resolve_session_scope_path_with_cache(cwd, &mut cache, &mut run_git_command)
+}
+
+fn resolve_session_scope_path_with_cache(
+    cwd: &Path,
+    cache: &mut HashMap<PathBuf, PathBuf>,
+    run_git: &mut impl FnMut(&Path, &[&str]) -> Option<GitCommandResult>,
+) -> PathBuf {
+    if let Some(path) = cache.get(cwd) {
+        return path.clone();
+    }
+
+    let path = discover_session_scope_path(cwd, run_git);
+    cache.insert(cwd.to_path_buf(), path.clone());
+    path
+}
+
+fn discover_session_scope_path(
+    cwd: &Path,
+    run_git: &mut impl FnMut(&Path, &[&str]) -> Option<GitCommandResult>,
+) -> PathBuf {
+    if is_inside_git_worktree(cwd, run_git)
+        && let Some(path) = primary_worktree_path(cwd, run_git)
     {
         return canonicalize_or_original(path);
     }
     cwd.to_path_buf()
 }
 
-fn is_inside_git_worktree(cwd: &Path) -> bool {
+fn run_git_command(cwd: &Path, args: &[&str]) -> Option<GitCommandResult> {
     let output = Command::new("git")
         .args(["-C"])
         .arg(cwd)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output();
-    let Ok(output) = output else {
-        return false;
-    };
-    output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true"
-}
-
-fn primary_worktree_path(cwd: &Path) -> Option<PathBuf> {
-    let output = Command::new("git")
-        .args(["-C"])
-        .arg(cwd)
-        .args(["worktree", "list", "--porcelain"])
+        .args(args)
         .output()
         .ok()?;
-    if !output.status.success() {
+    Some(GitCommandResult {
+        success: output.status.success(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+    })
+}
+
+struct GitCommandResult {
+    success: bool,
+    stdout: String,
+}
+
+fn is_inside_git_worktree(
+    cwd: &Path,
+    run_git: &mut impl FnMut(&Path, &[&str]) -> Option<GitCommandResult>,
+) -> bool {
+    let Some(output) = run_git(cwd, &["rev-parse", "--is-inside-work-tree"]) else {
+        return false;
+    };
+    output.success && output.stdout.trim() == "true"
+}
+
+fn primary_worktree_path(
+    cwd: &Path,
+    run_git: &mut impl FnMut(&Path, &[&str]) -> Option<GitCommandResult>,
+) -> Option<PathBuf> {
+    let output = run_git(cwd, &["worktree", "list", "--porcelain"])?;
+    if !output.success {
         return None;
     }
-    String::from_utf8_lossy(&output.stdout)
+    output
+        .stdout
         .lines()
         .find_map(|line| line.strip_prefix("worktree ").map(PathBuf::from))
 }
@@ -46,88 +89,133 @@ fn canonicalize_or_original(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use tempfile::TempDir;
+
+    fn result(success: bool, stdout: &str) -> GitCommandResult {
+        GitCommandResult {
+            success,
+            stdout: stdout.to_owned(),
+        }
+    }
 
     #[test]
     fn non_git_directory_returns_literal_cwd() {
         let temp = TempDir::new().unwrap();
         let cwd = temp.path().join("plain");
         std::fs::create_dir(&cwd).unwrap();
+        let mut cache = HashMap::new();
+        let mut run_git = |_: &Path, _: &[&str]| None;
 
-        assert_eq!(resolve_session_scope_path(&cwd), cwd);
+        assert_eq!(
+            resolve_session_scope_path_with_cache(&cwd, &mut cache, &mut run_git),
+            cwd
+        );
     }
 
     #[test]
     fn git_command_failure_returns_cwd() {
         let temp = TempDir::new().unwrap();
         let cwd = temp.path().join("missing");
+        let mut cache = HashMap::new();
+        let mut run_git = |_: &Path, _: &[&str]| Some(result(false, ""));
 
-        assert_eq!(resolve_session_scope_path(&cwd), cwd);
+        assert_eq!(
+            resolve_session_scope_path_with_cache(&cwd, &mut cache, &mut run_git),
+            cwd
+        );
     }
 
     #[test]
-    fn git_worktrees_resolve_to_primary_worktree() {
-        if Command::new("git").arg("--version").output().is_err() {
-            return;
-        }
+    fn primary_worktree_is_canonicalized() {
         let temp = TempDir::new().unwrap();
-        let repo = temp.path().join("repo");
-        let linked = temp.path().join("linked");
-        std::fs::create_dir(&repo).unwrap();
-        let init = Command::new("git").arg("init").arg(&repo).output().unwrap();
-        if !init.status.success() {
-            return;
-        }
-        assert!(
-            Command::new("git")
-                .args(["-C"])
-                .arg(&repo)
-                .args(["config", "user.email", "test@example.invalid"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            Command::new("git")
-                .args(["-C"])
-                .arg(&repo)
-                .args(["config", "user.name", "Test User"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        std::fs::write(repo.join("file.txt"), "hello").unwrap();
-        assert!(
-            Command::new("git")
-                .args(["-C"])
-                .arg(&repo)
-                .args(["add", "."])
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            Command::new("git")
-                .args(["-C"])
-                .arg(&repo)
-                .args(["commit", "-m", "init"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        let worktree = Command::new("git")
-            .args(["-C"])
-            .arg(&repo)
-            .args(["worktree", "add", "-b", "linked-branch"])
-            .arg(&linked)
-            .output()
-            .unwrap();
-        if !worktree.status.success() {
-            return;
-        }
+        let cwd = temp.path().join("linked");
+        let primary = temp.path().join("repo");
+        std::fs::create_dir(&cwd).unwrap();
+        std::fs::create_dir(&primary).unwrap();
+        let mut cache = HashMap::new();
+        let mut run_git = |_: &Path, args: &[&str]| {
+            Some(if args[0] == "rev-parse" {
+                result(true, "true\n")
+            } else {
+                result(true, &format!("worktree {}\n", primary.display()))
+            })
+        };
 
-        let primary = repo.canonicalize().unwrap();
-        assert_eq!(resolve_session_scope_path(&repo), primary);
-        assert_eq!(resolve_session_scope_path(&linked), primary);
+        assert_eq!(
+            resolve_session_scope_path_with_cache(&cwd, &mut cache, &mut run_git),
+            primary.canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn linked_worktree_fixture_preserves_primary_path() {
+        let temp = TempDir::new().unwrap();
+        let cwd = temp.path().join("linked");
+        let primary = temp.path().join("repo");
+        std::fs::create_dir(&cwd).unwrap();
+        let mut cache = HashMap::new();
+        let mut run_git = |_: &Path, args: &[&str]| {
+            Some(if args[0] == "rev-parse" {
+                result(true, "true\n")
+            } else {
+                result(
+                    true,
+                    &format!(
+                        "worktree {}\nworktree {}\n",
+                        primary.display(),
+                        cwd.display()
+                    ),
+                )
+            })
+        };
+
+        assert_eq!(
+            resolve_session_scope_path_with_cache(&cwd, &mut cache, &mut run_git),
+            primary
+        );
+    }
+
+    #[test]
+    fn missing_primary_path_uses_literal_path() {
+        let temp = TempDir::new().unwrap();
+        let cwd = temp.path().join("linked");
+        let primary = temp.path().join("missing-primary");
+        let mut cache = HashMap::new();
+        let mut run_git = |_: &Path, args: &[&str]| {
+            Some(if args[0] == "rev-parse" {
+                result(true, "true")
+            } else {
+                result(true, &format!("worktree {}\n", primary.display()))
+            })
+        };
+
+        assert_eq!(
+            resolve_session_scope_path_with_cache(&cwd, &mut cache, &mut run_git),
+            primary
+        );
+    }
+
+    #[test]
+    fn repeated_resolution_uses_cached_result() {
+        let temp = TempDir::new().unwrap();
+        let cwd = temp.path().join("repo");
+        let primary = temp.path().join("primary");
+        let calls = Cell::new(0);
+        let mut cache = HashMap::new();
+        let mut run_git = |_: &Path, args: &[&str]| {
+            calls.set(calls.get() + 1);
+            Some(if args[0] == "rev-parse" {
+                result(true, "true")
+            } else {
+                result(true, &format!("worktree {}\n", primary.display()))
+            })
+        };
+
+        let first = resolve_session_scope_path_with_cache(&cwd, &mut cache, &mut run_git);
+        let second = resolve_session_scope_path_with_cache(&cwd, &mut cache, &mut run_git);
+
+        assert_eq!(first, second);
+        assert_eq!(calls.get(), 2);
     }
 }
