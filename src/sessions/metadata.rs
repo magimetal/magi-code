@@ -731,7 +731,7 @@ mod tests {
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
 
-        assert_eq!(latest_session_title(&session).unwrap(), None);
+        assert_eq!(session_title_metadata(&session).unwrap().latest_title, None);
         assert_eq!(
             sanitize_session_title(" \"Fix parser\"\nnow "),
             Some("Fix parser now".to_string())
@@ -770,11 +770,13 @@ mod tests {
         assert_eq!(events[0].payload["model"], "model-a");
         assert!(events[0].payload.get("access_token").is_none());
         assert_eq!(
-            latest_session_title(&session).unwrap().as_deref(),
+            session_title_metadata(&session)
+                .unwrap()
+                .latest_title
+                .as_deref(),
             Some("Second title")
         );
     }
-
     #[test]
     fn session_user_input_count_supports_first_message_trigger() {
         let temp = TempDir::new().unwrap();
@@ -930,7 +932,10 @@ mod tests {
         assert_eq!(metadata.user_input_count, 1);
         assert_eq!(metadata.first_user_input_text.as_deref(), Some("one"));
         assert_eq!(
-            latest_session_title(&session).unwrap().as_deref(),
+            session_title_metadata(&session)
+                .unwrap()
+                .latest_title
+                .as_deref(),
             Some("Latest title")
         );
         assert_eq!(session_user_input_count(&session).unwrap(), 1);

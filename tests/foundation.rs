@@ -2,7 +2,7 @@ use magi_code::{
     ChatMessage, MessageRole, ThinkingLevel, Usage,
     config::{McPaths, Settings},
     context::{ContextBudget, estimate_messages_tokens, usage_input_tokens},
-    sessions::{SessionManager, validate_session_id},
+    sessions::{SessionManager, latest_session_title, validate_session_id},
 };
 
 #[test]
@@ -28,9 +28,20 @@ fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
     assert_eq!(ThinkingLevel::Low.to_string(), "low");
 
     let paths = McPaths::from_root(std::path::PathBuf::from("/tmp/magi-code-foundation"));
-    let _session_manager = SessionManager::new(paths.sessions);
+    let session_manager = SessionManager::new(paths.sessions);
     assert_eq!(
         validate_session_id("safe-session_1".to_string()).unwrap(),
         "safe-session_1"
     );
+    assert_eq!(
+        latest_session_title(&session_manager.open("safe-session").unwrap()).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn supported_session_api_inventory_is_explicit() {
+    let manager = SessionManager::new(std::path::PathBuf::from("/tmp/magi-code-foundation"));
+    let session = manager.open("safe-session").unwrap();
+    assert_eq!(session.id(), "safe-session");
 }

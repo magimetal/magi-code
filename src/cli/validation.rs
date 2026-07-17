@@ -64,6 +64,20 @@ pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
     Ok(())
 }
 
+pub(super) fn validate_session_launch(args: &CliArgs) -> AppResult<()> {
+    if args.no_session && (args.continue_session || args.resume.is_some()) {
+        return Err(usage_error(
+            "--no-session cannot be combined with --continue or --resume",
+        ));
+    }
+    if args.continue_session && args.resume.is_some() {
+        return Err(usage_error(
+            "--continue cannot be combined with --resume; choose one session target",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn validate_update_launch(args: &CliArgs) -> AppResult<()> {
     if !args.update {
         return Ok(());

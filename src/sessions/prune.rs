@@ -16,12 +16,24 @@ pub(crate) const PRUNE_SESSIONS_DEFAULT_DAYS: u64 = 30;
 pub(crate) const PRUNE_SESSIONS_USAGE: &str =
     "usage: /prune-sessions [days]; days must be a positive integer";
 
+const MAX_PRUNE_SUMMARY_CHARS: usize = 4096;
+const MAX_PRUNE_FAILURES: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PruneDeletionFailure {
+    pub(crate) session_id: String,
+    pub(crate) category: &'static str,
+    pub(crate) detail: &'static str,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PruneSessionsReport {
     pub(crate) retention_days: u64,
     pub(crate) deleted_ids: Vec<String>,
     pub(crate) skipped_active_id: Option<String>,
     pub(crate) failed_ids: Vec<String>,
+    pub(crate) failures: Vec<PruneDeletionFailure>,
+    pub(crate) omitted_failures: usize,
     pub(crate) diagnostics: Vec<SessionInternalDiagnostic>,
 }
 
@@ -36,13 +48,38 @@ impl PruneSessionsReport {
             parts.push("skipped active session".to_string());
         }
         if !self.failed_ids.is_empty() {
+            let mut failures = self
+                .failures
+                .iter()
+                .map(|failure| {
+                    format!(
+                        "{} ({}: {})",
+                        failure.session_id, failure.category, failure.detail
+                    )
+                })
+                .collect::<Vec<_>>();
+            if self.omitted_failures > 0 {
+                failures.push(format!(
+                    "omitted {} additional failures",
+                    self.omitted_failures
+                ));
+            }
             parts.push(format!(
                 "failed to delete {} sessions: {}",
                 self.failed_ids.len(),
-                self.failed_ids.join(", ")
+                failures.join(", ")
             ));
         }
-        parts.join("; ")
+        let summary = parts.join("; ");
+        if summary.chars().count() <= MAX_PRUNE_SUMMARY_CHARS {
+            return summary;
+        }
+        let mut bounded = summary
+            .chars()
+            .take(MAX_PRUNE_SUMMARY_CHARS - 32)
+            .collect::<String>();
+        bounded.push_str("; output truncated");
+        bounded
     }
 }
 
@@ -65,6 +102,33 @@ pub(crate) fn parse_prune_sessions_days(arg: Option<&str>) -> Result<u64, &'stat
     }
 }
 
+fn prune_delete_error_category(kind: std::io::ErrorKind) -> (&'static str, &'static str) {
+    match kind {
+        std::io::ErrorKind::PermissionDenied => ("permission_denied", "permission denied"),
+        std::io::ErrorKind::NotFound => ("not_found", "session file was not found"),
+        std::io::ErrorKind::IsADirectory
+        | std::io::ErrorKind::NotADirectory
+        | std::io::ErrorKind::InvalidInput => ("wrong_type", "session path has wrong type"),
+        _ => ("filesystem", "filesystem deletion failed"),
+    }
+}
+
+fn record_prune_failure(
+    report: &mut PruneSessionsReport,
+    session_id: String,
+    category: &'static str,
+    detail: &'static str,
+) {
+    report.failed_ids.push(session_id.clone());
+    if report.failures.len() < MAX_PRUNE_FAILURES {
+        report.failures.push(PruneDeletionFailure {
+            session_id,
+            category,
+            detail,
+        });
+    }
+}
+
 #[derive(Debug, Clone)]
 struct PruneCandidate {
     session: Session,
@@ -74,6 +138,8 @@ struct PruneCandidate {
 struct PruneCandidatesReport {
     candidates: Vec<PruneCandidate>,
     diagnostics: Vec<SessionInternalDiagnostic>,
+    failed_ids: Vec<String>,
+    failures: Vec<PruneDeletionFailure>,
 }
 
 fn validated_history_path(root: &Path, id: &str) -> Option<std::path::PathBuf> {
@@ -137,10 +203,18 @@ impl SessionManager {
             deleted_ids: Vec::new(),
             skipped_active_id: None,
             failed_ids: Vec::new(),
+            failures: Vec::new(),
+            omitted_failures: 0,
             diagnostics: Vec::new(),
         };
         let candidates_report = self.prune_candidates()?;
         report.diagnostics = candidates_report.diagnostics;
+        report.failed_ids.extend(candidates_report.failed_ids);
+        report.failures = candidates_report.failures;
+        report.omitted_failures = report
+            .failed_ids
+            .len()
+            .saturating_sub(report.failures.len());
         for candidate in candidates_report.candidates {
             let id = candidate.session.id().to_string();
             if candidate.activity_time >= cutoff {
@@ -152,34 +226,34 @@ impl SessionManager {
             }
             let _lock_guard = match CrossProcessFileLock::acquire(candidate.session.path()) {
                 Ok(guard) => guard,
-                Err(error) => {
-                    push_session_diagnostic(
-                        &mut report.diagnostics,
-                        Some(id.clone()),
-                        format!("failed to acquire session lock for prune: {error}"),
+                Err(_) => {
+                    record_prune_failure(
+                        &mut report,
+                        id,
+                        "lock",
+                        "could not lock session for deletion",
                     );
-                    report.failed_ids.push(id);
                     continue;
                 }
             };
             if validate_path_file(&self.root, &id, candidate.session.path()).is_err() {
-                push_session_diagnostic(
-                    &mut report.diagnostics,
-                    Some(id.clone()),
-                    "session changed before prune".to_string(),
+                record_prune_failure(
+                    &mut report,
+                    id,
+                    "changed",
+                    "session changed before deletion",
                 );
-                report.failed_ids.push(id);
                 continue;
             }
             let current_metadata = match session_metadata_for_listing(&candidate.session) {
                 Ok(metadata) => metadata,
-                Err(error) => {
-                    push_session_diagnostic(
-                        &mut report.diagnostics,
-                        Some(id.clone()),
-                        format!("failed to re-check session metadata under lock: {error}"),
+                Err(_) => {
+                    record_prune_failure(
+                        &mut report,
+                        id,
+                        "metadata",
+                        "session metadata could not be rechecked",
                     );
-                    report.failed_ids.push(id);
                     continue;
                 }
             };
@@ -211,9 +285,16 @@ impl SessionManager {
                     }
                     report.deleted_ids.push(id);
                 }
-                Err(_) => report.failed_ids.push(id),
+                Err(error) => {
+                    let (category, detail) = prune_delete_error_category(error.kind());
+                    record_prune_failure(&mut report, id, category, detail);
+                }
             }
         }
+        report.omitted_failures = report
+            .failed_ids
+            .len()
+            .saturating_sub(report.failures.len());
         Ok(report)
     }
 
@@ -222,22 +303,17 @@ impl SessionManager {
             return Ok(PruneCandidatesReport {
                 candidates: Vec::new(),
                 diagnostics: Vec::new(),
+                failed_ids: Vec::new(),
+                failures: Vec::new(),
             });
         }
         let mut candidates = Vec::new();
         let mut diagnostics = Vec::new();
-        for entry in fs::read_dir(&self.root)? {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    push_session_diagnostic(
-                        &mut diagnostics,
-                        None,
-                        format!("failed to read session directory entry: {error}"),
-                    );
-                    continue;
-                }
-            };
+        let mut failed_ids = Vec::new();
+        let mut failures = Vec::new();
+        let mut entries = fs::read_dir(&self.root)?.collect::<Result<Vec<_>, _>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
             let Ok(file_type) = entry.file_type() else {
                 push_session_diagnostic(
                     &mut diagnostics,
@@ -282,11 +358,14 @@ impl SessionManager {
                         &metadata_path_for_session(&session),
                         &error,
                     );
-                    push_session_diagnostic(
-                        &mut diagnostics,
-                        Some(session.id.clone()),
-                        format!("failed to load session metadata for prune: {error}"),
-                    );
+                    failed_ids.push(session.id.clone());
+                    if failures.len() < MAX_PRUNE_FAILURES {
+                        failures.push(PruneDeletionFailure {
+                            session_id: session.id.clone(),
+                            category: "metadata",
+                            detail: "session metadata could not be loaded",
+                        });
+                    }
                     continue;
                 }
             };
@@ -298,6 +377,8 @@ impl SessionManager {
         Ok(PruneCandidatesReport {
             candidates,
             diagnostics,
+            failed_ids,
+            failures,
         })
     }
 
@@ -416,7 +497,6 @@ mod tests {
         assert!(equal.path().exists());
         assert!(malformed_then_recent.path().exists());
     }
-
     #[test]
     fn prune_sessions_reports_partial_delete_failures_and_continues() {
         let temp = TempDir::new().unwrap();
@@ -439,6 +519,8 @@ mod tests {
                 }
             })
             .unwrap();
+        assert_eq!(report.failures[0].category, "permission_denied");
+        assert_eq!(report.failures[0].detail, "permission denied");
 
         assert_eq!(report.deleted_ids, vec!["delete-session"]);
         assert_eq!(report.failed_ids, vec!["fail-session"]);
@@ -446,7 +528,7 @@ mod tests {
         assert!(!delete.path().exists());
         assert_eq!(
             report.summary(),
-            "pruned 1 sessions older than 30 days; failed to delete 1 sessions: fail-session"
+            "pruned 1 sessions older than 30 days; failed to delete 1 sessions: fail-session (permission_denied: permission denied)"
         );
     }
 

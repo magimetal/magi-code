@@ -43,6 +43,13 @@ impl SessionManager {
         })
     }
 
+    pub(crate) fn open_existing(&self, id: impl Into<String>) -> anyhow::Result<Session> {
+        let session = self.open(id)?;
+        super::store::open_existing_primary(&self.root, &session.id)?
+            .ok_or_else(|| anyhow::anyhow!("session JSONL is missing"))?;
+        Ok(session)
+    }
+
     pub fn list(&self) -> anyhow::Result<Vec<Session>> {
         Ok(self
             .list_metadata_summaries()?
@@ -52,8 +59,12 @@ impl SessionManager {
     }
 
     pub fn most_recent(&self) -> anyhow::Result<Option<Session>> {
-        Ok(self
-            .list_metadata_summaries()?
+        let report = self.list_metadata_report()?;
+        if !report.diagnostics.is_empty() {
+            anyhow::bail!("session discovery found unreadable or unsafe history");
+        }
+        Ok(report
+            .summaries
             .into_iter()
             .last()
             .map(|summary| summary.session))

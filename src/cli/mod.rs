@@ -22,8 +22,8 @@ mod validation;
 
 use output::CliOutputSink;
 use validation::{
-    validate_dump_prompt_launch, validate_subcommand_launch, validate_tui_launch,
-    validate_update_launch,
+    validate_dump_prompt_launch, validate_session_launch, validate_subcommand_launch,
+    validate_tui_launch, validate_update_launch,
 };
 
 pub(crate) type AppResult<T> = std::result::Result<T, AppError>;
@@ -82,6 +82,27 @@ impl From<Error> for AppError {
 
 fn runtime<T>(result: Result<T>) -> AppResult<T> {
     result.map_err(AppError::runtime)
+}
+
+fn prepare_session_for_launch(
+    session: crate::sessions::Session,
+) -> AppResult<crate::sessions::Session> {
+    let replay = session
+        .read_events_tolerant_bounded(
+            crate::context::REPLAY_JSONL_MAX_LINES,
+            crate::context::REPLAY_JSONL_MAX_BYTES,
+        )
+        .map_err(|_| {
+            AppError::runtime(anyhow::anyhow!(
+                "cannot attach session: history is unreadable or exceeds bounded replay limits; use --compact or start a new session"
+            ))
+        })?;
+    if !replay.diagnostics.is_empty() {
+        return Err(AppError::runtime(anyhow::anyhow!(
+            "cannot attach session: history contains unreadable events; use --compact or start a new session"
+        )));
+    }
+    Ok(session)
 }
 
 #[derive(Debug, Parser)]
@@ -224,6 +245,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         ));
     }
     validate_tui_launch(&args)?;
+    validate_session_launch(&args)?;
     if args.api_key.is_some() {
         eprintln!(
             "warning: --api-key is deprecated because command-line arguments can be exposed by process listings; prefer provider-specific environment variables or /login"
@@ -260,18 +282,22 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     let active_session = if args.no_session {
         None
     } else if let Some(id) = args.resume {
-        let session = runtime(manager.open(id))?;
-        if !session.path().exists() {
-            return Err(AppError::runtime(anyhow::anyhow!(
-                "session does not exist: {}",
-                session.id()
-            )));
-        }
-        Some(session)
+        let id = crate::sessions::validate_session_id(id).map_err(AppError::usage)?;
+        let session = manager.open_existing(id).map_err(|_| {
+            AppError::runtime(anyhow::anyhow!(
+                "cannot resume session: session is missing, unreadable, or unsafe; use --continue or start a new session"
+            ))
+        })?;
+        Some(prepare_session_for_launch(session)?)
     } else if args.continue_session {
-        match runtime(manager.most_recent())? {
-            Some(session) => Some(session),
-            None => Some(runtime(manager.create())?),
+        match manager.most_recent() {
+            Ok(Some(session)) => Some(prepare_session_for_launch(session)?),
+            Ok(None) => Some(runtime(manager.create())?),
+            Err(_) => {
+                return Err(AppError::runtime(anyhow::anyhow!(
+                    "cannot continue session: history discovery failed; use --resume with a valid session or start a new session"
+                )));
+            }
         }
     } else {
         Some(runtime(manager.create())?)

@@ -1,3 +1,7 @@
+//! Supported public session API: `SessionManager`, `Session`, `SessionEvent`, the bounded read
+//! result types, session-ID validation, and append/title helpers. Storage, diagnostics, pruning,
+//! metadata, and repair helpers remain crate-private implementation details.
+
 pub(crate) mod titles;
 
 mod event;

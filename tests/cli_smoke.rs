@@ -65,6 +65,160 @@ fn version_flag_prints_package_version() {
 }
 
 #[test]
+fn resume_validation_and_missing_session_fail_before_provider_dispatch() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    fs::create_dir_all(&mc_home).expect("create mc home");
+
+    let invalid = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["--print", "--resume", "../unsafe", "hello"])
+        .output()
+        .expect("run invalid resume");
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+    let invalid_stderr = String::from_utf8(invalid.stderr).expect("stderr utf8");
+    assert!(invalid_stderr.contains("session id"), "{invalid_stderr}");
+    assert!(!invalid_stderr.contains("../unsafe"), "{invalid_stderr}");
+
+    let missing = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["--print", "--resume", "missing-session", "hello"])
+        .output()
+        .expect("run missing resume");
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    let missing_stderr = String::from_utf8(missing.stderr).expect("stderr utf8");
+    assert!(
+        missing_stderr.contains("cannot resume session"),
+        "{missing_stderr}"
+    );
+    assert!(
+        !missing_stderr.contains("missing-session.jsonl"),
+        "{missing_stderr}"
+    );
+    assert!(!fs::read_dir(mc_home.join("sessions"))
+        .expect("read sessions")
+        .any(|entry| entry.expect("session entry").path().extension() == Some("jsonl".as_ref())));
+}
+
+#[test]
+fn resume_existing_session_runs_binary_turn_with_history_attached() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    fs::create_dir_all(mc_home.join("sessions")).expect("create sessions");
+    #[cfg(unix)]
+    fs::set_permissions(
+        mc_home.join("sessions"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("secure sessions");
+    seed_session(&mc_home, "resume-attachment", "seed resume history");
+    let server = start_attachment_server("seed resume history");
+    write_local_fixture_settings(&mc_home, &server.base_url);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["--print", "--resume", "resume-attachment", "resume prompt"])
+        .output()
+        .expect("run resume attachment");
+    server.join();
+
+    assert!(output.status.success(), "status: {}", output.status);
+    assert!(
+        output.stderr.is_empty(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("stdout utf8");
+    assert!(stdout.contains("ATTACHED_DONE"), "stdout: {stdout}");
+    let history = fs::read_to_string(mc_home.join("sessions/resume-attachment.jsonl"))
+        .expect("read resumed session");
+    assert!(
+        history.contains("seed resume history"),
+        "history: {history}"
+    );
+    assert!(history.contains("resume prompt"), "history: {history}");
+    assert!(history.contains("ATTACHED_DONE"), "history: {history}");
+}
+
+#[test]
+fn continue_existing_session_runs_binary_turn_with_history_attached() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    fs::create_dir_all(mc_home.join("sessions")).expect("create sessions");
+    #[cfg(unix)]
+    fs::set_permissions(
+        mc_home.join("sessions"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("secure sessions");
+    seed_session(&mc_home, "continue-attachment", "seed continue history");
+    let server = start_attachment_server("seed continue history");
+    write_local_fixture_settings(&mc_home, &server.base_url);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["--print", "--continue", "continue prompt"])
+        .output()
+        .expect("run continue attachment");
+    server.join();
+
+    assert!(output.status.success(), "status: {}", output.status);
+    assert!(
+        output.stderr.is_empty(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("stdout utf8");
+    assert!(stdout.contains("ATTACHED_DONE"), "stdout: {stdout}");
+    let history = fs::read_to_string(mc_home.join("sessions/continue-attachment.jsonl"))
+        .expect("read continued session");
+    assert!(
+        history.contains("seed continue history"),
+        "history: {history}"
+    );
+    assert!(history.contains("continue prompt"), "history: {history}");
+    assert!(history.contains("ATTACHED_DONE"), "history: {history}");
+}
+
+#[test]
+fn continue_rejects_history_over_provider_replay_limit_before_dispatch() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    let sessions = mc_home.join("sessions");
+    fs::create_dir_all(&sessions).expect("create sessions");
+    #[cfg(unix)]
+    fs::set_permissions(
+        &sessions,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("secure sessions");
+    fs::write(
+        sessions.join("oversized-history.jsonl"),
+        vec![b'x'; 32 * 1024 * 1024 + 1],
+    )
+    .expect("write oversized history");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["--print", "--continue", "hello"])
+        .output()
+        .expect("run continue");
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).expect("stderr utf8");
+    assert!(stderr.contains("cannot attach session") || stderr.contains("cannot continue session"));
+    assert!(!stderr.contains("oversized-history.jsonl"));
+}
+
+#[test]
 fn print_mode_streams_and_persists_session_with_local_provider() {
     let temp = tempfile::TempDir::new().expect("tempdir");
     let workdir = temp.path().join("workdir");
@@ -207,6 +361,86 @@ fn start_local_sse_server() -> LocalSseServer {
     LocalSseServer { base_url, handle }
 }
 
+fn start_attachment_server(expected_history: &'static str) -> LocalSseServer {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local attachment fixture");
+    listener
+        .set_nonblocking(true)
+        .expect("set nonblocking listener");
+    let base_url = format!("http://{}/v1", listener.local_addr().expect("local addr"));
+    let handle = thread::spawn(move || {
+        let mut stream = accept_with_deadline(&listener);
+        let request = read_http_request(&mut stream);
+        assert!(
+            request.starts_with("GET /v1/models "),
+            "unexpected provider request: {request}"
+        );
+        write_models_response(&mut stream);
+
+        let mut stream = accept_with_deadline(&listener);
+        let request = read_http_request(&mut stream);
+        assert!(
+            request.starts_with("POST /v1/chat/completions "),
+            "unexpected provider request: {request}"
+        );
+        assert!(
+            request.contains(expected_history),
+            "history missing from provider request: {request}"
+        );
+        write_sse_response(&mut stream, &final_answer_sse_text("ATTACHED_DONE"));
+    });
+
+    LocalSseServer { base_url, handle }
+}
+
+fn write_local_fixture_settings(mc_home: &std::path::Path, base_url: &str) {
+    let settings = serde_json::json!({
+        "provider": "local-fixture",
+        "model": "smoke-model",
+        "custom_providers": {
+            "local-fixture": {
+                "label": "Local Fixture",
+                "base_url": base_url,
+            }
+        }
+    });
+    fs::write(
+        mc_home.join("settings.json"),
+        serde_json::to_string_pretty(&settings).expect("settings json"),
+    )
+    .expect("write settings");
+}
+
+fn seed_session(mc_home: &std::path::Path, id: &str, text: &str) {
+    let cwd = mc_home.to_string_lossy();
+    let event = |event_type: &str, payload| {
+        serde_json::json!({
+            "event_type": event_type,
+            "timestamp": "2026-01-01T00:00:00Z",
+            "session_id": id,
+            "cwd": cwd,
+            "payload": payload,
+        })
+    };
+    let lines = [
+        event("user_input", serde_json::json!({"text": text})),
+        event(
+            "assistant_output",
+            serde_json::json!({"text": "seed answer"}),
+        ),
+    ]
+    .into_iter()
+    .map(|event| serde_json::to_string(&event).expect("session event json"))
+    .collect::<Vec<_>>();
+    let path = mc_home.join(format!("sessions/{id}.jsonl"));
+    fs::write(path, format!("{}\n", lines.join("\n"))).expect("write seed session");
+    #[cfg(unix)]
+    fs::set_permissions(
+        mc_home.join(format!("sessions/{id}.jsonl")),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .expect("secure seed session");
+}
+
 fn write_models_response(stream: &mut TcpStream) {
     let body = serde_json::json!({
         "data": [{"id": "smoke-model", "object": "model"}]
@@ -336,9 +570,13 @@ fn tool_call_sse() -> String {
 }
 
 fn final_answer_sse() -> String {
+    final_answer_sse_text("SMOKE_DONE")
+}
+
+fn final_answer_sse_text(text: &str) -> String {
     format!(
         "data: {}\n\ndata: [DONE]\n\n",
-        serde_json::json!({"choices": [{"delta": {"content": "SMOKE_DONE"}}]})
+        serde_json::json!({"choices": [{"delta": {"content": text}}]})
     )
 }
 
