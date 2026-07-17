@@ -11,7 +11,8 @@ use super::{
     worker::{
         SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, SUBAGENT_RESULT_ERROR_CHAR_LIMIT,
         SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT, SUBAGENT_TRUNCATION_MARKER,
-        changed_files_from_tool_results, child_agent_for_task, failed_result, subagent_prompt,
+        changed_files_from_tool_results, child_agent_for_task, failed_result,
+        failed_result_with_session_and_output, failed_subagent_session_snapshot, subagent_prompt,
         truncate_string_field, truncate_subagents_output,
     },
 };
@@ -24,6 +25,7 @@ use crate::{
         ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus, OutputEvent,
     },
     providers::{Provider, ProviderEvent, ProviderRequest, ToolCall, Usage},
+    sessions::{SessionEvent, SessionManager},
     skills::{Skill, SkillDiscovery, filter_enabled_skills},
     tools::{ToolResult, ToolRuntime},
 };
@@ -871,6 +873,50 @@ fn failed_subagent_result_includes_partial_session_snapshot() {
             .as_ref()
             .is_some_and(|path| path.exists())
     );
+}
+
+#[test]
+fn failed_subagent_result_uses_authoritative_output_once() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let events = [
+        SessionEvent::new(
+            "assistant_chunk",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"generated assistant text"}),
+        ),
+        SessionEvent::new(
+            "assistant_output",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"generated assistant text"}),
+        ),
+    ];
+    for event in &events {
+        session.append(event).unwrap();
+    }
+
+    let output = failed_subagent_session_snapshot(Some(&session)).unwrap();
+    let result = failed_result_with_session_and_output(
+        "child".to_string(),
+        SubagentTask {
+            intent: "failed child".to_string(),
+            agent: None,
+            identity: None,
+            context: None,
+            cwd: None,
+        },
+        temp.path().to_path_buf(),
+        Some(session.id().to_string()),
+        Some(session.path().to_path_buf()),
+        "planned failure".to_string(),
+        Some(output),
+    );
+
+    assert_eq!(result.output.matches("generated assistant text").count(), 1);
 }
 
 #[test]

@@ -565,7 +565,9 @@ pub(super) fn format_duration(duration: Duration) -> String {
     format!("{:.3}s", duration.as_secs_f64())
 }
 
-fn failed_subagent_session_snapshot(session: Option<&crate::sessions::Session>) -> Option<String> {
+pub(super) fn failed_subagent_session_snapshot(
+    session: Option<&crate::sessions::Session>,
+) -> Option<String> {
     const SNAPSHOT_EVENT_LIMIT: usize = 200;
     const SNAPSHOT_BYTE_LIMIT: usize = 256 * 1024;
     let session = session?;
@@ -573,13 +575,19 @@ fn failed_subagent_session_snapshot(session: Option<&crate::sessions::Session>) 
         .read_recent_events_tolerant(SNAPSHOT_EVENT_LIMIT, SNAPSHOT_BYTE_LIMIT)
         .ok()?
         .events;
-    let mut assistant = String::new();
+    let mut assistant_chunks = String::new();
+    let mut authoritative_assistant_output = None;
     let mut recovery = Vec::new();
     for event in events {
         match event.kind() {
-            Some(SessionEventKind::AssistantChunk | SessionEventKind::AssistantOutput) => {
+            Some(SessionEventKind::AssistantChunk) => {
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
-                    assistant.push_str(text);
+                    assistant_chunks.push_str(text);
+                }
+            }
+            Some(SessionEventKind::AssistantOutput) => {
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+                    authoritative_assistant_output = Some(text.to_string());
                 }
             }
             Some(SessionEventKind::ReasoningSummary) => {
@@ -593,6 +601,9 @@ fn failed_subagent_session_snapshot(session: Option<&crate::sessions::Session>) 
             _ => {}
         }
     }
+    let assistant = authoritative_assistant_output
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or(assistant_chunks);
     let mut snapshot = String::new();
     if !assistant.trim().is_empty() {
         snapshot.push_str("Partial subagent output before failure:\n");
