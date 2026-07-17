@@ -9,7 +9,8 @@ pub(crate) use replay::{
     build_conversation_replay_with_limits, compact_historical_tool_output,
 };
 pub(crate) use replay::{
-    ConversationReplayLimits, build_conversation_replay, build_conversation_replay_from_events,
+    ConversationReplayLimits, REPLAY_JSONL_MAX_BYTES, REPLAY_JSONL_MAX_LINES,
+    build_conversation_replay, build_conversation_replay_from_events,
 };
 #[cfg(test)]
 pub(crate) use tokens::estimate_provider_request_input_tokens;

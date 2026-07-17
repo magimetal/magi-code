@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed issue #315: session resume now distinguishes usage errors from missing or unsafe storage, and prune continues after deletion failures while reporting bounded redacted failure categories across shell and Mission Control.
+
 ## [0.58.0] - 2026-07-17
 
 ### Added

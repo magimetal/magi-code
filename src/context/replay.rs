@@ -25,8 +25,8 @@ pub(crate) struct ConversationReplay {
 }
 
 pub(crate) const REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT: usize = 24_000;
-const REPLAY_JSONL_MAX_LINES: usize = 100_000;
-const REPLAY_JSONL_MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const REPLAY_JSONL_MAX_LINES: usize = 100_000;
+pub(crate) const REPLAY_JSONL_MAX_BYTES: usize = 32 * 1024 * 1024;
 const UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT: usize = 128_000;
 const FAILED_TURN_RECOVERY_SUMMARY_CHAR_LIMIT: usize = 12_000;
 const FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT: usize = 4_000;
