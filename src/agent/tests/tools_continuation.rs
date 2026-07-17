@@ -579,6 +579,8 @@ fn post_tool_continuation_no_progress_error_preserves_tool_result_output() {
         requests: RecordedRequests::default(),
     };
     let tools = ToolRuntime::new(temp.path()).unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
 
@@ -587,7 +589,7 @@ fn post_tool_continuation_no_progress_error_preserves_tool_result_output() {
             &provider,
             "read final file",
             Some(&tools),
-            None,
+            Some(&session),
             temp.path(),
             Some(&mut sink),
         )
@@ -609,6 +611,24 @@ fn post_tool_continuation_no_progress_error_preserves_tool_result_output() {
         item,
         ProviderConversationItem::ToolResult(result)
             if result.call_id == "call_final" && result.output == "final tool text"
+    )));
+    let events = session.read_events().unwrap();
+    let statuses = events
+        .iter()
+        .filter(|event| event.event_type == "turn_status")
+        .collect::<Vec<_>>();
+    assert_eq!(statuses.len(), 1);
+    assert_eq!(statuses[0].payload["status"], "failed");
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User
+                && message.content == "read final file"
+    )));
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::ToolResult(result) if result.call_id == "call_final"
     )));
 }
 
@@ -1409,7 +1429,10 @@ fn sink_error_during_activity_finished_stops_without_continuation() {
         .into_iter()
         .map(|event| event.event_type)
         .collect::<Vec<_>>();
-    assert_eq!(event_types, vec!["user_input", "tool_call", "tool_result"]);
+    assert_eq!(
+        event_types,
+        vec!["user_input", "tool_call", "tool_result", "turn_status"]
+    );
 }
 
 #[test]
@@ -1443,7 +1466,28 @@ fn sink_error_during_tool_result_stops_without_continuation() {
         .into_iter()
         .map(|event| event.event_type)
         .collect::<Vec<_>>();
-    assert_eq!(event_types, vec!["user_input", "tool_call", "tool_result"]);
+    assert_eq!(
+        event_types,
+        vec!["user_input", "tool_call", "tool_result", "turn_status"]
+    );
+    let events = session.read_events().unwrap();
+    let statuses = events
+        .iter()
+        .filter(|event| event.event_type == "turn_status")
+        .collect::<Vec<_>>();
+    assert_eq!(statuses.len(), 1);
+    assert_eq!(statuses[0].payload["status"], "failed");
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User
+                && message.content == "read file"
+    )));
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::ToolResult(result) if result.call_id == "call_1"
+    )));
 }
 
 #[test]
@@ -1479,7 +1523,7 @@ fn sink_error_during_tool_turn_assistant_complete_flushes_assistant_chunk() {
             .iter()
             .map(|event| event.event_type.as_str())
             .collect::<Vec<_>>(),
-        vec!["user_input", "assistant_chunk"]
+        vec!["user_input", "assistant_chunk", "turn_status"]
     );
 }
 

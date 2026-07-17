@@ -64,8 +64,6 @@ use std::{
     time::Duration,
 };
 
-const MAX_PROVIDER_TOOL_CONTINUATIONS: usize = 64;
-
 fn inject_steering_update_at_continuation_boundary(
     steering: Option<&AgentSteering>,
     turn_state: &mut AgentTurnState,
@@ -804,25 +802,36 @@ impl AgentSession {
         let cancellation = run.cancellation.clone();
         cancellation.check()?;
 
+        let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
         let mut prepared = self.prepare_initial_run(&run)?;
         self.record_initial_user_input_and_cache(&mut prepared, &mut run)?;
         let title_guard = self.start_title_generation_guard(&mut run, cancellation.clone());
-        self.emit_initial_user_prompt_and_replay_diagnostics(&mut run, &prepared)?;
+        let replay_diagnostics = prepared
+            .initial_conversation
+            .session_read_diagnostics
+            .clone();
         let mut state = self.start_print_turn_state(prepared, &run, title_guard);
         let mut ttsr_retry_count = 0_u8;
-
-        let mut completed_provider_tool_continuations = 0_usize;
-        let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
         let mut auto_continue_used = false;
+        macro_rules! terminal_try {
+            ($expression:expr) => {
+                match $expression {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let _ = self.record_terminal_failure(&mut state, &mut run, &error);
+                        return Err(error);
+                    }
+                }
+            };
+        }
+        terminal_try!(self.update_tool_checkpoint_context(&run));
+        terminal_try!(
+            self.emit_initial_user_prompt_and_replay_diagnostics(&mut run, &replay_diagnostics,)
+        );
         loop {
-            if completed_provider_tool_continuations >= MAX_PROVIDER_TOOL_CONTINUATIONS {
-                return Err(anyhow::anyhow!(
-                    "provider tool continuation limit of {MAX_PROVIDER_TOOL_CONTINUATIONS} reached"
-                ));
-            }
-            cancellation.check()?;
+            terminal_try!(cancellation.check());
             let (request, request_sequence, request_input_tokens, request_turn_item_count) =
-                self.build_turn_request_and_emit_context_usage(&mut state, &mut run)?;
+                terminal_try!(self.build_turn_request_and_emit_context_usage(&mut state, &mut run));
 
             let (request_cancellation, request_cancel_handle) = cancellation.child_token();
             let stream_result = match self.collect_provider_turn(
@@ -841,33 +850,33 @@ impl AgentSession {
                     stream_result
                 }
                 Err(failure) if failure.ttsr_match.is_some() && ttsr_retry_count < 3 => {
-                    cancellation.check()?;
+                    terminal_try!(cancellation.check());
                     ttsr_retry_count = ttsr_retry_count.saturating_add(1);
-                    self.record_ttsr_injection_and_retry(
+                    let _ = self.record_ttsr_injection_and_retry(
                         &failure,
                         &mut state,
                         &mut run,
                         request_sequence,
-                    )?;
+                    );
                     if let Some(ttsr_rules) = ttsr_rules.as_mut() {
                         ttsr_rules.reset_stream_buffer();
                     }
                     continue;
                 }
                 Err(failure) if failure.ttsr_match.is_some() => {
-                    self.record_ttsr_retry_exhaustion(&failure, &mut state, &mut run)?;
-                    self.record_provider_stream_failure(&failure, &mut state, &mut run)?;
+                    let _ = self.record_ttsr_retry_exhaustion(&failure, &mut state, &mut run);
+                    self.record_provider_stream_failure(&failure, &mut state, &mut run);
                     return Err(failure.error);
                 }
                 Err(failure) if !auto_continue_used && failure.eligible_for_auto_continue() => {
-                    self.record_auto_continue_decision(
+                    let _ = self.record_auto_continue_decision(
                         &failure,
                         "continuing",
                         None,
                         &mut state,
                         &mut run,
-                    )?;
-                    self.auto_continue_after_incomplete_stream(&mut state, &mut run)?;
+                    );
+                    terminal_try!(self.auto_continue_after_incomplete_stream(&mut state, &mut run));
                     auto_continue_used = true;
                     continue;
                 }
@@ -878,11 +887,11 @@ impl AgentSession {
                         failure.auto_continue_block_reason()
                     };
                     if failure.recovery_diagnostic_relevant() {
-                        self.record_auto_continue_decision(
+                        let _ = self.record_auto_continue_decision(
                             &failure, "blocked", reason, &mut state, &mut run,
-                        )?;
+                        );
                     }
-                    self.record_provider_stream_failure(&failure, &mut state, &mut run)?;
+                    self.record_provider_stream_failure(&failure, &mut state, &mut run);
                     return Err(failure.error);
                 }
             };
@@ -892,9 +901,7 @@ impl AgentSession {
                 &mut run,
                 &cancellation,
             ) {
-                if is_run_canceled(&error) {
-                    self.record_cancelled_terminal_status(&mut state, &mut run)?;
-                }
+                let _ = self.record_terminal_failure(&mut state, &mut run, &error);
                 return Err(error);
             }
 
@@ -908,24 +915,28 @@ impl AgentSession {
                 && !stream_result.reasoning_summaries.is_empty()
                 && !auto_continue_used
             {
-                self.auto_continue_after_reasoning_only_turn(&mut state, &mut run)?;
+                terminal_try!(self.auto_continue_after_reasoning_only_turn(&mut state, &mut run));
                 auto_continue_used = true;
                 continue;
             }
             if stream_result.tool_calls.is_empty() {
-                self.complete_assistant_turn_without_tools(&mut state, &mut run, &cancellation)?;
-                cancellation.check()?;
+                terminal_try!(self.complete_assistant_turn_without_tools(
+                    &mut state,
+                    &mut run,
+                    &cancellation,
+                ));
+                terminal_try!(cancellation.check());
                 if steering
                     .as_ref()
                     .is_some_and(|steering| steering.pending_count() > 0)
                 {
                     state.turn_state.finish_text_action_for_continuation();
-                    if inject_steering_update_at_continuation_boundary(
+                    if terminal_try!(inject_steering_update_at_continuation_boundary(
                         steering.as_ref(),
                         &mut state.turn_state,
                         &state.session_persistence,
                         &mut run.output_sink,
-                    )? {
+                    )) {
                         continue;
                     }
                 }
@@ -933,24 +944,22 @@ impl AgentSession {
                 break;
             }
 
-            self.run_tool_turn_and_maybe_emit_assistant_complete(
+            terminal_try!(self.run_tool_turn_and_maybe_emit_assistant_complete(
                 stream_result.tool_calls,
                 &mut state,
                 &mut run,
                 &cancellation,
-            )?;
+            ));
             if let Err(error) = cancellation.check() {
-                self.record_cancelled_terminal_status(&mut state, &mut run)?;
+                let _ = self.record_cancelled_terminal_status(&mut state, &mut run);
                 return Err(error);
             }
-            completed_provider_tool_continuations =
-                completed_provider_tool_continuations.saturating_add(1);
-            inject_steering_update_at_continuation_boundary(
+            terminal_try!(inject_steering_update_at_continuation_boundary(
                 steering.as_ref(),
                 &mut state.turn_state,
                 &state.session_persistence,
                 &mut run.output_sink,
-            )?;
+            ));
         }
         state.title_guard.finish();
         Ok(state.output)
@@ -1036,7 +1045,7 @@ impl AgentSession {
             .map_err(|error| {
                 anyhow::anyhow!("failed to persist user input before provider run: {error}")
             })?;
-        self.update_tool_checkpoint_context(run)
+        Ok(())
     }
 
     fn update_tool_checkpoint_context(&self, run: &AgentRunRequest<'_, '_>) -> anyhow::Result<()> {
@@ -1083,19 +1092,15 @@ impl AgentSession {
     fn emit_initial_user_prompt_and_replay_diagnostics(
         &self,
         run: &mut AgentRunRequest<'_, '_>,
-        prepared: &PreparedInitialRun<'_>,
+        diagnostics: &[SessionReadDiagnostic],
     ) -> anyhow::Result<()> {
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::UserPrompt {
                 text: run.prompt.to_string(),
             })?;
         }
-        emit_replay_diagnostics(
-            &mut run.output_sink,
-            &prepared.initial_conversation.session_read_diagnostics,
-        )
+        emit_replay_diagnostics(&mut run.output_sink, diagnostics)
     }
-
     fn build_hook_context(&self, run: &AgentRunRequest<'_, '_>) -> HookContextMetadata {
         HookContextMetadata {
             session_id: run.session.map(|session| session.id().to_string()),
@@ -1299,8 +1304,36 @@ impl AgentSession {
         failure: &ProviderStreamFailure,
         state: &mut PrintTurnState<'_>,
         run: &mut AgentRunRequest<'_, '_>,
-    ) -> anyhow::Result<()> {
+    ) {
         let status = if failure.cancelled {
+            "cancelled"
+        } else {
+            "failed"
+        };
+        let _ = state.session_persistence.record_terminal_status(
+            status,
+            &state.output.text,
+            &mut run.output_sink,
+        );
+        if let Some(payload) = failure.provider_stream_trace_payload() {
+            let _ = state
+                .session_persistence
+                .record_provider_stream_trace(payload, &mut run.output_sink);
+        }
+        if let Some(payload) = failure.recovery_payload() {
+            let _ = state
+                .session_persistence
+                .record_abort_recovery(payload, &mut run.output_sink);
+        }
+    }
+
+    fn record_terminal_failure(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+        error: &anyhow::Error,
+    ) -> anyhow::Result<()> {
+        let status = if is_run_canceled(error) {
             "cancelled"
         } else {
             "failed"
@@ -1309,18 +1342,7 @@ impl AgentSession {
             status,
             &state.output.text,
             &mut run.output_sink,
-        )?;
-        if let Some(payload) = failure.provider_stream_trace_payload() {
-            state
-                .session_persistence
-                .record_provider_stream_trace(payload, &mut run.output_sink)?;
-        }
-        if let Some(payload) = failure.recovery_payload() {
-            state
-                .session_persistence
-                .record_abort_recovery(payload, &mut run.output_sink)?;
-        }
-        Ok(())
+        )
     }
 
     fn record_cancelled_terminal_status(

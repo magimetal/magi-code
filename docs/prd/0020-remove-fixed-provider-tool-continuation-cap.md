@@ -78,8 +78,10 @@ Users who explicitly ask for long-running tasks do not want a hard provider/tool
 ## Completion Note
 
 Completed on 2026-05-19 after implementation and execution review PASS. Implementation removed `MAX_PROVIDER_TOOL_CONTINUATIONS` and the fixed-cap diagnostic branch from `src/agent/mod.rs` while keeping the iteration value for activity IDs. Regression coverage added `agent_continues_past_former_provider_tool_budget`, exercising 40 tool-continuation cycles, 41 provider requests, all 40 tool results, and post-boundary request payload assertions. Focused tests, `cargo fmt`, and full `cargo test` passed; `cargo clippy` was attempted and failed only on an unrelated existing warning in `src/tools/mod.rs`.
+Restoration completed on 2026-07-16 after review PASS. The accidental 64-cycle cutoff was removed, terminal failure status persistence was hardened, and replay now preserves completed paired tool-call/result history from failed or cancelled turns, including oversized turns, while retaining safeguards for incomplete or unpaired activity. Verification reported 2705 tests passed, 17 ignored; formatting, check, and diff validation passed.
 
 ## Revision History
 
+- 2026-07-16: Documented restoration of PRD-0020 behavior and durable completed tool-lifecycle replay after the regression fix; status remains Completed.
 - 2026-05-19: Marked completed after implementation and execution review PASS.
 - 2026-05-19: Draft created for removing the fixed provider/tool continuation iteration budget.

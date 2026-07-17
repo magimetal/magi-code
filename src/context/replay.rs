@@ -417,19 +417,16 @@ impl ConversationReplayBuilder {
         if committed || (eof && turn.has_ttsr_retry_context) {
             self.items.extend(turn.items);
         } else if turn.provider_activity_after_user {
-            if turn_partial_terminal && !oversized {
+            if turn_partial_terminal {
+                self.items
+                    .extend(safe_durable_pre_failure_items(&turn.items));
                 if unsafe_tool_call_repair_failure {
-                    self.items
-                        .extend(safe_durable_pre_failure_items(&turn.items));
                     self.replay_diagnostics.push(format!(
                         "replayed_partial_historical_turn_without_recovery_summary unsafe_tool_call_progress=true cancelled={} failed={} chars={}",
                         turn.saw_turn_cancelled_marker,
                         turn.saw_turn_failed_marker,
                         turn.original_provider_visible_chars
                     ));
-                } else {
-                    self.items
-                        .extend(pending_user_and_assistant_items(&turn.items));
                 }
                 if !unsafe_tool_call_repair_failure
                     && turn_needs_recovery_summary(&turn, self.sessions_root.as_deref())
@@ -505,12 +502,6 @@ impl ConversationReplayBuilder {
                 self.replay_diagnostics.push(format!(
                     "dropped_incomplete_historical_turn provider_activity_after_user=true chars={}",
                     turn.original_provider_visible_chars
-                ));
-            } else if turn_partial_terminal && oversized {
-                self.replay_diagnostics.push(format!(
-                    "skipped_partial_historical_turn oversized=true chars={} limit={}",
-                    turn.original_provider_visible_chars,
-                    UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT
                 ));
             }
         } else if turn_incomplete {
@@ -716,9 +707,22 @@ fn auto_recovery_continue(event: &SessionEvent) -> bool {
         && event.payload.get("text").and_then(Value::as_str) == Some("Continue")
 }
 
-fn pending_user_and_assistant_items(
+fn safe_durable_pre_failure_items(
     items: &[ProviderConversationItem],
 ) -> Vec<ProviderConversationItem> {
+    let completed_call_ids = items
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::ToolResult(result) => Some(result.call_id.as_str()),
+            ProviderConversationItem::ResponseItem(value)
+                if value.get("type").and_then(Value::as_str) == Some("function_call_output") =>
+            {
+                value.get("call_id").and_then(Value::as_str)
+            }
+            _ => None,
+        })
+        .collect::<std::collections::HashSet<_>>();
+
     items
         .iter()
         .filter_map(|item| match item {
@@ -730,34 +734,23 @@ fn pending_user_and_assistant_items(
             {
                 Some(ProviderConversationItem::Message(message.clone()))
             }
-            _ => None,
-        })
-        .collect()
-}
-
-fn safe_durable_pre_failure_items(
-    items: &[ProviderConversationItem],
-) -> Vec<ProviderConversationItem> {
-    let completed_call_ids = items
-        .iter()
-        .filter_map(|item| match item {
-            ProviderConversationItem::ToolResult(result) => Some(result.call_id.as_str()),
-            _ => None,
-        })
-        .collect::<std::collections::HashSet<_>>();
-
-    items
-        .iter()
-        .filter_map(|item| match item {
             ProviderConversationItem::ResponseItem(value)
-                if value.get("type").and_then(Value::as_str) == Some("function_call") =>
+                if matches!(
+                    value.get("type").and_then(Value::as_str),
+                    Some("function_call" | "function_call_output")
+                ) =>
             {
                 let call_id = value.get("call_id").and_then(Value::as_str)?;
                 completed_call_ids
                     .contains(call_id)
                     .then(|| ProviderConversationItem::ResponseItem(value.clone()))
             }
-            _ => Some(item.clone()),
+            ProviderConversationItem::ToolResult(result)
+                if completed_call_ids.contains(result.call_id.as_str()) =>
+            {
+                Some(item.clone())
+            }
+            _ => None,
         })
         .collect()
 }
@@ -878,7 +871,7 @@ fn failed_turn_recovery_summary(
         "Session recovery summary for failed historical turn; not exact structured replay.\n",
     );
     summary.push_str(
-        "Structured tool calls/results from this failed turn were not replayed; use this as best-effort context only.\n",
+        "Completed paired tool calls/results are replayed; unpaired or unsafe structured progress is summarized as best-effort context only.\n",
     );
     if !turn.abort_recoveries.is_empty() {
         summary.push_str("Abort recovery facts:\n");

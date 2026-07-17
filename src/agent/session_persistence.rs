@@ -14,6 +14,7 @@ pub(super) struct SessionPersistence<'a> {
     cwd: &'a Path,
     warning_emitted: bool,
     incomplete_marker_attempted: bool,
+    terminal_status_recorded: bool,
 }
 
 impl<'a> SessionPersistence<'a> {
@@ -23,6 +24,7 @@ impl<'a> SessionPersistence<'a> {
             cwd,
             warning_emitted: false,
             incomplete_marker_attempted: false,
+            terminal_status_recorded: false,
         }
     }
 
@@ -74,11 +76,16 @@ impl<'a> SessionPersistence<'a> {
         assistant_text: &str,
         output_sink: &mut Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<()> {
-        self.try_record(
+        if self.terminal_status_recorded {
+            return Ok(());
+        }
+        self.terminal_status_recorded = true;
+        let _ = self.try_record(
             SessionEventKind::TurnStatus,
             serde_json::json!({"status": status, "assistant_text": assistant_text}),
             output_sink,
-        )
+        );
+        Ok(())
     }
 
     pub(super) fn record_abort_recovery(

@@ -9,6 +9,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed issue #312 (ADR-0052): `/compact` now rotates active JSONL history into immutable session-scoped archives while keeping replay input physically bounded; legacy oversized sessions receive bounded recovery diagnostics without rewriting durable history.
+## [0.57.5] - 2026-07-16
+
+### Fixed
+
+- Removed accidental fixed provider tool-continuation cutoff; valid sequences now stop only through normal completion, cancellation, context protection, or real runtime/provider/tool errors.
+- Preserved completed durable tool-call/result pairs during failed or cancelled session replay, including oversized turns; incomplete and unpaired activity remains excluded.
 
 ## [0.57.4] - 2026-07-16
 
