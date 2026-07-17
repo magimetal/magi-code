@@ -45,6 +45,22 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.58.0`
+
+`v0.58.0` is a minor release adding built-in session permission repair and hardening bounded compaction history, session filesystem boundaries, and persistence diagnostics.
+
+Before tagging `v0.58.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.58.0"` and README badges or version references match.
+2. Confirm the `v0.58.0` changelog calls out bounded `/compact` archive rotation (issue #312, ADR-0052), owner-private regular session objects and validated session-ID paths (issue #313), and built-in `sessions repair-permissions` interactive, `--yes`, and `--dry-run` modes.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.58.0`.
+5. Commit with subject `release: v0.58.0`.
+6. Create and push the immutable annotated tag `v0.58.0`.
+7. Publish a stable, non-draft, non-prerelease GitHub Release for `v0.58.0` using changelog notes.
+
+Do not tag `v0.58.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.57.5`
 
 `v0.57.5` is a patch release restoring unbounded provider tool continuation and preserving completed durable tool-call/result pairs during failed or cancelled session replay.
