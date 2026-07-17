@@ -11,6 +11,7 @@ mod write;
 pub use event::SessionEvent;
 pub use manager::{Session, SessionManager};
 pub use metadata::{latest_session_title, session_user_input_count};
+pub(crate) use read::BoundedReadError;
 pub use read::{SessionReadDiagnostic, TolerantSessionEvents, validate_session_id};
 pub(crate) use write::try_record_session_event_batch;
 pub use write::{
@@ -20,10 +21,15 @@ pub use write::{
 
 pub(crate) use event::SessionEventKind;
 pub(crate) use metadata::{
-    SessionTitleMetadata, latest_valid_compaction_checkpoint, report_session_diagnostic,
-    session_title_metadata,
+    SessionDiagnosticOperation, SessionTitleMetadata, latest_valid_compaction_checkpoint,
+    report_session_diagnostic, session_title_metadata,
 };
 pub(crate) use prune::parse_prune_sessions_days;
 pub(crate) use read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES};
 pub(crate) use scope::resolve_session_scope_path;
-pub(crate) use write::{record_session_compaction, sanitize_compaction_summary};
+#[cfg(test)]
+pub(crate) use write::record_session_compaction;
+pub(crate) use write::{
+    capture_session_snapshot, record_session_compaction_at_byte_offset_with_snapshot,
+    sanitize_compaction_summary,
+};

@@ -75,6 +75,28 @@ struct PruneCandidatesReport {
     diagnostics: Vec<SessionInternalDiagnostic>,
 }
 
+fn validated_history_path(root: &Path, id: &str) -> Option<std::path::PathBuf> {
+    validate_session_id(id.to_string()).ok()?;
+    let root_metadata = fs::symlink_metadata(root).ok()?;
+    if root_metadata.file_type().is_symlink() || !root_metadata.file_type().is_dir() {
+        return None;
+    }
+    let history_parent = root.join(".history");
+    let history_metadata = fs::symlink_metadata(&history_parent).ok()?;
+    if history_metadata.file_type().is_symlink() || !history_metadata.file_type().is_dir() {
+        return None;
+    }
+    let history = history_parent.join(id);
+    let metadata = fs::symlink_metadata(&history).ok()?;
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+        return None;
+    }
+    if !history.starts_with(root) {
+        return None;
+    }
+    Some(history)
+}
+
 impl SessionManager {
     pub(crate) fn prune_sessions(
         &self,
@@ -149,7 +171,15 @@ impl SessionManager {
             }
             match remove_file(candidate.session.path()) {
                 Ok(()) => {
-                    let _ = fs::remove_file(metadata_path_for_session(&candidate.session));
+                    if let Some(history) = validated_history_path(&self.root, &id)
+                        && let Err(error) = fs::remove_dir_all(history)
+                    {
+                        push_session_diagnostic(
+                            &mut report.diagnostics,
+                            Some(id.clone()),
+                            format!("failed to prune archived session history: {error}"),
+                        );
+                    }
                     if let Some(parent) = self.root.parent() {
                         let store =
                             crate::checkpoints::CheckpointStore::new(parent.join("checkpoints"));
@@ -195,10 +225,7 @@ impl SessionManager {
                 push_session_diagnostic(
                     &mut diagnostics,
                     None,
-                    format!(
-                        "failed to read session file type at {}",
-                        entry.path().display()
-                    ),
+                    "failed to inspect session file type".to_string(),
                 );
                 continue;
             };
@@ -215,7 +242,7 @@ impl SessionManager {
                     push_session_diagnostic(
                         &mut diagnostics,
                         None,
-                        format!("ignored invalid session file {}: {error}", path.display()),
+                        format!("ignored invalid session file: {error}"),
                     );
                     continue;
                 }
@@ -225,10 +252,7 @@ impl SessionManager {
                 push_session_diagnostic(
                     &mut diagnostics,
                     Some(id),
-                    format!(
-                        "ignored session file with unexpected path {}",
-                        path.display()
-                    ),
+                    "ignored session file with unexpected path".to_string(),
                 );
                 continue;
             }
@@ -237,7 +261,7 @@ impl SessionManager {
                 Ok(metadata) => metadata,
                 Err(error) => {
                     report_session_diagnostic(
-                        "metadata load for prune",
+                        super::metadata::SessionDiagnosticOperation::Listing,
                         &metadata_path_for_session(&session),
                         &error,
                     );

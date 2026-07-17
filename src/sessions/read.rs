@@ -49,6 +49,24 @@ pub(crate) fn latest_valid_event_timestamp_streaming(session: &Session) -> Optio
     latest
 }
 
+#[derive(Debug)]
+pub(crate) enum BoundedReadError {
+    BudgetExceeded(String),
+}
+
+impl std::fmt::Display for BoundedReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BudgetExceeded(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for BoundedReadError {}
+
+fn budget_error(message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(BoundedReadError::BudgetExceeded(message.into()))
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionReadDiagnostic {
     pub line: usize,
@@ -59,6 +77,7 @@ pub struct SessionReadDiagnostic {
 pub struct TolerantSessionEvents {
     pub events: Vec<SessionEvent>,
     pub diagnostics: Vec<SessionReadDiagnostic>,
+    pub(crate) cutoff_bytes: u64,
 }
 
 const MAX_TOLERANT_READ_DIAGNOSTICS: usize = 64;
@@ -145,12 +164,12 @@ impl Session {
         max_bytes: usize,
     ) -> anyhow::Result<TolerantSessionEvents> {
         let mut events = Vec::new();
-        let diagnostics = self.visit_events_tolerant_bounded(max_lines, max_bytes, |event| {
-            events.push(event);
-        })?;
+        let (diagnostics, cutoff_bytes) =
+            self.visit_events_tolerant_bounded(max_lines, max_bytes, |event| events.push(event))?;
         Ok(TolerantSessionEvents {
             events,
             diagnostics,
+            cutoff_bytes: cutoff_bytes as u64,
         })
     }
 
@@ -159,81 +178,73 @@ impl Session {
         max_lines: usize,
         max_bytes: usize,
         mut visit: impl FnMut(SessionEvent),
-    ) -> anyhow::Result<Vec<SessionReadDiagnostic>> {
+    ) -> anyhow::Result<(Vec<SessionReadDiagnostic>, usize)> {
         validate_session_id(self.id.clone())?;
         if !self.path.exists() {
-            return Ok(Vec::new());
-        }
-        let metadata_len = fs::metadata(&self.path)
-            .map(|metadata| usize::try_from(metadata.len()).unwrap_or(usize::MAX))?;
-        if metadata_len > max_bytes {
-            anyhow::bail!(
-                "session JSONL tolerant read limit exceeded at {}: {} bytes > {} bytes",
-                self.path.display(),
-                metadata_len,
-                max_bytes
-            );
+            return Ok((Vec::new(), 0));
         }
         let file = fs::File::open(&self.path)?;
+        let mut reader = BufReader::new(file);
         let mut diagnostics = Vec::new();
         let mut omitted_diagnostics = 0usize;
         let mut total_bytes = 0usize;
-        for (index, line) in BufReader::new(file).lines().enumerate() {
-            let line_number = index + 1;
-            if line_number > max_lines {
-                anyhow::bail!(
-                    "session JSONL tolerant read limit exceeded at {}: {} lines > {} lines",
-                    self.path.display(),
-                    line_number,
-                    max_lines
-                );
-            }
-            match line {
-                Ok(line) => {
-                    let line_bytes = line.len() + 1;
-                    total_bytes = total_bytes.saturating_add(line_bytes);
-                    if total_bytes > max_bytes {
-                        anyhow::bail!(
-                            "session JSONL tolerant read limit exceeded at {} line {}: {} bytes > {} bytes",
-                            self.path.display(),
-                            line_number,
-                            total_bytes,
-                            max_bytes
-                        );
-                    }
-                    match serde_json::from_str::<SessionEvent>(&line) {
-                        Ok(event) => visit(event),
-                        Err(error) => push_tolerant_read_diagnostic(
-                            &mut diagnostics,
-                            &mut omitted_diagnostics,
-                            SessionReadDiagnostic {
-                                line: line_number,
-                                message: format!(
-                                    "failed to parse session JSONL at {} line {}: {error}",
-                                    self.path.display(),
-                                    line_number
-                                ),
-                            },
-                        ),
-                    }
+        let mut line = Vec::new();
+        for line_number in 1..=max_lines {
+            line.clear();
+            let remaining = max_bytes.saturating_sub(total_bytes);
+            if remaining == 0 {
+                if !reader.fill_buf()?.is_empty() {
+                    return Err(budget_error(format!(
+                        "session JSONL tolerant read limit exceeded: {max_bytes} bytes"
+                    )));
                 }
-                Err(error) => push_tolerant_read_diagnostic(
+                break;
+            }
+            let read = (&mut reader)
+                .take(
+                    u64::try_from(remaining)
+                        .unwrap_or(u64::MAX)
+                        .saturating_add(1),
+                )
+                .read_until(b'\n', &mut line)?;
+            if read == 0 {
+                break;
+            }
+            if read > remaining {
+                return Err(budget_error(format!(
+                    "session JSONL tolerant read limit exceeded at line {line_number}: {max_bytes} bytes"
+                )));
+            }
+            total_bytes = total_bytes.saturating_add(read);
+            if line.last() == Some(&b'\n') {
+                line.pop();
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+            }
+            let text = String::from_utf8_lossy(&line);
+            match serde_json::from_str::<SessionEvent>(&text) {
+                Ok(event) => visit(event),
+                Err(_) => push_tolerant_read_diagnostic(
                     &mut diagnostics,
                     &mut omitted_diagnostics,
                     SessionReadDiagnostic {
                         line: line_number,
                         message: format!(
-                            "failed to read session JSONL at {} line {}: {error}",
-                            self.path.display(),
-                            line_number
+                            "operation=replay category=session_jsonl failed to parse session JSONL at line {line_number}"
                         ),
                     },
                 ),
             }
         }
-        Ok(finalize_tolerant_read_diagnostics(
-            diagnostics,
-            omitted_diagnostics,
+        if !reader.fill_buf()?.is_empty() {
+            return Err(budget_error(format!(
+                "session JSONL tolerant read limit exceeded: more than {max_lines} lines or {max_bytes} bytes"
+            )));
+        }
+        Ok((
+            finalize_tolerant_read_diagnostics(diagnostics, omitted_diagnostics),
+            total_bytes,
         ))
     }
 
@@ -247,6 +258,7 @@ impl Session {
             return Ok(TolerantSessionEvents {
                 events: Vec::new(),
                 diagnostics: Vec::new(),
+                cutoff_bytes: 0,
             });
         }
         let file = fs::File::open(&self.path)?;
@@ -273,6 +285,7 @@ impl Session {
             return Ok(TolerantSessionEvents {
                 events: Vec::new(),
                 diagnostics: Vec::new(),
+                cutoff_bytes: 0,
             });
         }
         let metadata = fs::File::open(&self.path)?.metadata()?;
@@ -304,10 +317,7 @@ impl Session {
             SessionReadDiagnostic {
                 line: 0,
                 message: format!(
-                    "omitted older session JSONL lines before bounded tail window at {}; read final {} of {} bytes",
-                    self.path.display(),
-                    max_read_bytes,
-                    file_len
+                    "operation=recent_context category=session_jsonl bounded tail window; omitted older lines; read final {max_read_bytes} of {file_len} bytes"
                 ),
             },
         );
@@ -341,15 +351,11 @@ impl Session {
                                 }
                             }
                         }
-                        Err(error) => {
+                        Err(_) => {
                             malformed_bytes = malformed_bytes.saturating_add(line_bytes);
                             if malformed_bytes > max_bytes {
                                 anyhow::bail!(
-                                    "session JSONL tolerant recent read limit exceeded at {} line {}: {} malformed bytes > {} bytes",
-                                    self.path.display(),
-                                    line_number,
-                                    malformed_bytes,
-                                    max_bytes
+                                    "operation=recent_context category=session_jsonl tolerant recent read limit exceeded: malformed bytes > {max_bytes}"
                                 );
                             }
                             push_tolerant_read_diagnostic(
@@ -358,24 +364,20 @@ impl Session {
                                 SessionReadDiagnostic {
                                     line: line_number,
                                     message: format!(
-                                        "failed to parse session JSONL at {} line {}: {error}",
-                                        self.path.display(),
-                                        line_number
+                                        "operation=recent_context category=session_jsonl failed to parse session JSONL at line {line_number}"
                                     ),
                                 },
                             );
                         }
                     }
                 }
-                Err(error) => push_tolerant_read_diagnostic(
+                Err(_) => push_tolerant_read_diagnostic(
                     &mut diagnostics,
                     &mut omitted_diagnostics,
                     SessionReadDiagnostic {
                         line: line_number,
                         message: format!(
-                            "failed to read session JSONL at {} line {}: {error}",
-                            self.path.display(),
-                            line_number
+                            "operation=recent_context category=session_jsonl read failure at line {line_number}"
                         ),
                     },
                 ),
@@ -384,6 +386,7 @@ impl Session {
         Ok(TolerantSessionEvents {
             events: retained.into_iter().map(|(event, _)| event).collect(),
             diagnostics: finalize_tolerant_read_diagnostics(diagnostics, omitted_diagnostics),
+            cutoff_bytes: 0,
         })
     }
 

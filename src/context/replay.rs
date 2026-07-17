@@ -3,7 +3,7 @@ use crate::{
     output::redact_sensitive_text,
     providers::{ChatMessage, ProviderConversationItem, ProviderToolResult},
     sessions::{
-        Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
+        BoundedReadError, Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
         latest_valid_compaction_checkpoint,
     },
 };
@@ -89,7 +89,15 @@ pub(crate) fn build_conversation_replay_with_limits(
             replay_diagnostics: Vec::new(),
         });
     };
-    let tolerant = session.read_events_tolerant_bounded(limits.max_lines, limits.max_bytes)?;
+    let tolerant = session
+        .read_events_tolerant_bounded(limits.max_lines, limits.max_bytes)
+        .map_err(|error| {
+            if error.downcast_ref::<BoundedReadError>().is_some() {
+                anyhow::anyhow!("session replay exceeded bounded history budget; durable session history was preserved; start /new and inspect or back up session data")
+            } else {
+                error
+            }
+        })?;
     let sessions_root = session.path().parent().map(Path::to_path_buf);
     let mut replay = build_conversation_replay_from_events_with_sessions_root(
         session.id(),

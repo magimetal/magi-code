@@ -656,6 +656,50 @@ fn hook_context_injection_audit_is_local_only_but_provider_context_replays() {
     assert!(!material.contains("hook_context_injection"));
     assert!(!recent.contains("hook_context_injection"));
 }
+#[test]
+fn recent_context_exposes_only_compaction_summary_not_checkpoint_aggregate() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "compaction",
+        json!({
+            "schema_version": 1,
+            "summary": "intended summary boundary",
+            "provider": "provider-marker",
+            "model": "model-marker",
+            "aggregate": {
+                "first_user_input_text": "first-user-marker",
+                "session_path": "session-path-marker",
+                "latest_title": "title-marker",
+                "aggregate_marker": "aggregate-marker",
+                "secret": "sk-compaction-secret-marker"
+            },
+            "cutoff_event_count": 0
+        }),
+    );
+
+    let recent =
+        recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+    let replay_payload = serde_json::to_string(&replay.items).unwrap();
+    for value in [recent, replay_payload] {
+        assert!(value.contains("intended summary boundary"));
+        for marker in [
+            "first-user-marker",
+            "session-path-marker",
+            "title-marker",
+            "aggregate-marker",
+            "sk-compaction-secret-marker",
+            "provider-marker",
+            "model-marker",
+        ] {
+            assert!(!value.contains(marker), "leaked marker: {marker}");
+        }
+    }
+}
 
 #[test]
 fn conversation_replay_ignores_reasoning_summary_but_keeps_reasoning_item() {

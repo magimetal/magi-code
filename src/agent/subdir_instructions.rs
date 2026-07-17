@@ -42,7 +42,11 @@ impl SubdirInstructionState {
         {
             Ok(events) => events,
             Err(error) => {
-                report_session_diagnostic("subdir instruction replay", session.path(), &error);
+                report_session_diagnostic(
+                    crate::sessions::SessionDiagnosticOperation::Replay,
+                    session.path(),
+                    &error,
+                );
                 return;
             }
         };

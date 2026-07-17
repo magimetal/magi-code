@@ -10,49 +10,62 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+const MAX_SESSION_METADATA_BYTES: u64 = 64 * 1024;
 const MAX_SESSION_INTERNAL_DIAGNOSTICS: usize = 64;
-
 pub(crate) fn push_session_diagnostic(
     diagnostics: &mut Vec<SessionInternalDiagnostic>,
     session_id: Option<String>,
     message: String,
 ) {
     if diagnostics.len() < MAX_SESSION_INTERNAL_DIAGNOSTICS {
+        let redacted = redact_sensitive_text(&message);
+        let mut chars = redacted.chars();
+        let mut bounded = chars.by_ref().take(500).collect::<String>();
+        if chars.next().is_some() {
+            bounded.push('…');
+        }
         diagnostics.push(SessionInternalDiagnostic {
             session_id,
-            message: redact_sensitive_text(&message),
+            message: bounded,
         });
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SessionDiagnosticOperation {
+    Replay,
+    Metadata,
+    Listing,
+    Title,
+    RecentContext,
+}
+
+impl SessionDiagnosticOperation {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Replay => "replay",
+            Self::Metadata => "metadata",
+            Self::Listing => "listing",
+            Self::Title => "title",
+            Self::RecentContext => "recent_context",
+        }
+    }
+}
+
 pub(crate) fn report_session_diagnostic(
-    operation: &str,
-    path: &Path,
-    error: impl std::fmt::Display,
+    operation: SessionDiagnosticOperation,
+    _path: &Path,
+    _error: impl std::fmt::Display,
 ) {
-    let raw = format!(
-        "warning: session {operation} failed at {}: {error}",
-        path.display()
+    eprintln!(
+        "warning: session operation={} category=session_jsonl failed",
+        operation.as_str()
     );
-    let redacted = redact_sensitive_text(&raw);
-    let single_line = redacted
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut chars = single_line.chars();
-    let mut bounded = chars.by_ref().take(500).collect::<String>();
-    if chars.next().is_some() {
-        bounded.push('…');
-    }
-    if !bounded.is_empty() {
-        eprintln!("{bounded}");
-    }
 }
 const SESSION_METADATA_SCHEMA_VERSION: u64 = 3;
 const SESSION_METADATA_EXTENSION: &str = "metadata.json";
@@ -64,6 +77,8 @@ pub(in crate::sessions) struct SessionMetadataRecord {
     latest_activity_timestamp: Option<DateTime<Utc>>,
     latest_title: Option<String>,
     session_path: Option<PathBuf>,
+    #[serde(default)]
+    first_user_input_text: Option<String>,
     user_input_count: usize,
     jsonl_len: u64,
     jsonl_modified_ns: Option<u128>,
@@ -86,6 +101,7 @@ impl SessionMetadataRecord {
             latest_activity_timestamp: None,
             latest_title: None,
             session_path: None,
+            first_user_input_text: None,
             user_input_count: 0,
             jsonl_len: marker.len,
             jsonl_modified_ns: marker.modified_ns,
@@ -108,12 +124,57 @@ impl SessionMetadataRecord {
                 {
                     self.latest_title = Some(title);
                 }
+                self.first_user_input_text = None;
             }
             Some(SessionEventKind::UserInput) => {
                 self.user_input_count = self.user_input_count.saturating_add(1);
+                if self.first_user_input_text.is_none()
+                    && let Some(text) = event.payload.get("text").and_then(Value::as_str)
+                    && !text.trim().is_empty()
+                {
+                    self.first_user_input_text = Some(text.to_string());
+                }
+            }
+            Some(SessionEventKind::Compaction) => {
+                if let Some(aggregate) = event.payload.get("aggregate") {
+                    if let Some(title) = aggregate.get("latest_title").and_then(Value::as_str) {
+                        self.latest_title = sanitize_session_title(title);
+                    }
+                    if let Some(count) = aggregate.get("user_input_count").and_then(Value::as_u64)
+                        && let Ok(count) = usize::try_from(count)
+                    {
+                        self.user_input_count = count;
+                    }
+                    self.first_user_input_text = aggregate
+                        .get("first_user_input_text")
+                        .and_then(Value::as_str)
+                        .map(|text| redact_sensitive_text(text).chars().take(4_000).collect());
+                    if let Some(path) = aggregate.get("session_path").and_then(Value::as_str) {
+                        self.session_path = Some(PathBuf::from(path));
+                    }
+                    if let Some(timestamp) = aggregate.get("latest_activity_timestamp")
+                        && let Ok(timestamp) =
+                            serde_json::from_value::<chrono::DateTime<Utc>>(timestamp.clone())
+                    {
+                        self.latest_activity_timestamp = Some(
+                            self.latest_activity_timestamp
+                                .map_or(timestamp, |current| current.max(timestamp)),
+                        );
+                    }
+                }
             }
             _ => {}
         }
+    }
+
+    pub(crate) fn checkpoint_aggregate(&self) -> Value {
+        serde_json::json!({
+            "latest_title": self.latest_title,
+            "user_input_count": self.user_input_count,
+            "first_user_input_text": self.first_user_input_text.as_deref().map(|text| redact_sensitive_text(text).chars().take(4_000).collect::<String>()),
+            "session_path": self.session_path.as_ref().map(|path| path.to_string_lossy().to_string()),
+            "latest_activity_timestamp": self.latest_activity_timestamp,
+        })
     }
 
     pub(crate) fn activity_time(&self, session: &Session) -> SystemTime {
@@ -237,9 +298,13 @@ fn read_session_metadata_with_policy(
     if !path.exists() || !session.path.exists() {
         return Ok(None);
     }
-    let Ok(bytes) = fs::read(&path) else {
+    let mut bytes = Vec::new();
+    let file = fs::File::open(&path)?;
+    file.take(MAX_SESSION_METADATA_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_SESSION_METADATA_BYTES {
         return Ok(None);
-    };
+    }
     let Ok(record) = serde_json::from_slice::<SessionMetadataRecord>(&bytes) else {
         return Ok(None);
     };
@@ -254,6 +319,12 @@ fn read_session_metadata_with_policy(
         return Ok(None);
     }
     Ok(Some(record))
+}
+
+pub(crate) fn read_complete_session_metadata(
+    session: &Session,
+) -> anyhow::Result<Option<SessionMetadataRecord>> {
+    read_session_metadata(session)
 }
 
 fn read_session_metadata(session: &Session) -> anyhow::Result<Option<SessionMetadataRecord>> {
@@ -271,11 +342,13 @@ fn write_session_metadata(session: &Session, record: &SessionMetadataRecord) -> 
     atomic_write(&metadata_path_for_session(session), &bytes)
 }
 
-fn rebuild_session_metadata_from_jsonl(session: &Session) -> anyhow::Result<SessionMetadataRecord> {
+pub(crate) fn rebuild_session_metadata_from_jsonl(
+    session: &Session,
+) -> anyhow::Result<SessionMetadataRecord> {
     validate_session_id(session.id.clone())?;
     let initial_marker = jsonl_marker(session)?;
     let mut record = SessionMetadataRecord::empty(session, initial_marker, true);
-    session.visit_events_tolerant_bounded(
+    let (_, _) = session.visit_events_tolerant_bounded(
         MAX_METADATA_VISIT_LINES,
         MAX_METADATA_VISIT_BYTES,
         |event| {
@@ -290,12 +363,25 @@ fn rebuild_session_metadata_from_jsonl(session: &Session) -> anyhow::Result<Sess
     record.complete = initial_marker == final_marker;
     if let Err(error) = write_session_metadata(session, &record) {
         report_session_diagnostic(
-            "metadata sidecar write",
+            SessionDiagnosticOperation::Metadata,
             &metadata_path_for_session(session),
             &error,
         );
     }
     Ok(record)
+}
+
+pub(crate) fn write_rotated_session_metadata(
+    session: &Session,
+    mut record: SessionMetadataRecord,
+    checkpoint: &SessionEvent,
+) -> anyhow::Result<()> {
+    record.apply_event(checkpoint);
+    let final_marker = jsonl_marker(session)?;
+    record.jsonl_len = final_marker.len;
+    record.jsonl_modified_ns = final_marker.modified_ns;
+    record.complete = true;
+    write_session_metadata(session, &record)
 }
 
 pub(crate) fn session_metadata_for_listing(
@@ -305,25 +391,6 @@ pub(crate) fn session_metadata_for_listing(
         return Ok(record);
     }
     rebuild_session_metadata_from_jsonl(session)
-}
-
-pub(crate) fn update_session_metadata_after_append_batch(
-    session: &Session,
-    previous: Option<SessionMetadataRecord>,
-    events: &[SessionEvent],
-) -> anyhow::Result<()> {
-    let mut record = if let Some(record) = previous {
-        record
-    } else {
-        SessionMetadataRecord::empty(session, jsonl_marker(session)?, false)
-    };
-    for event in events {
-        record.apply_event(event);
-    }
-    let marker = jsonl_marker(session)?;
-    record.jsonl_len = marker.len;
-    record.jsonl_modified_ns = marker.modified_ns;
-    write_session_metadata(session, &record)
 }
 
 fn session_metadata_summary(session: Session) -> anyhow::Result<SessionMetadataSummary> {
@@ -343,6 +410,23 @@ pub(crate) struct CompactionCheckpoint {
     pub(crate) model: String,
     pub(crate) cutoff_event_count: usize,
     pub(crate) event_index: usize,
+}
+pub(crate) fn update_session_metadata_after_append_batch(
+    session: &Session,
+    previous: Option<SessionMetadataRecord>,
+    events: &[SessionEvent],
+) -> anyhow::Result<()> {
+    let mut record = match previous {
+        Some(record) => record,
+        None => SessionMetadataRecord::empty(session, jsonl_marker(session)?, false),
+    };
+    for event in events {
+        record.apply_event(event);
+    }
+    let marker = jsonl_marker(session)?;
+    record.jsonl_len = marker.len;
+    record.jsonl_modified_ns = marker.modified_ns;
+    write_session_metadata(session, &record)
 }
 
 pub(crate) fn latest_valid_compaction_checkpoint(
@@ -442,30 +526,44 @@ pub(crate) struct SessionTitleMetadata {
 }
 
 pub(crate) fn session_title_metadata(session: &Session) -> anyhow::Result<SessionTitleMetadata> {
+    if let Some(record) = read_session_metadata(session)? {
+        return Ok(SessionTitleMetadata {
+            latest_title: record.latest_title,
+            user_input_count: record.user_input_count,
+            first_user_input_text: record.first_user_input_text,
+        });
+    }
     let mut metadata = SessionTitleMetadata::default();
-    session.visit_events_tolerant_bounded(
-        MAX_METADATA_VISIT_LINES,
-        MAX_METADATA_VISIT_BYTES,
-        |event| match event.kind() {
-            Some(SessionEventKind::SessionTitle) => {
-                if let Some(title) = event.payload.get("title").and_then(Value::as_str)
-                    && let Some(title) = sanitize_session_title(title)
-                {
-                    metadata.latest_title = Some(title);
+    session
+        .visit_events_tolerant_bounded(
+            MAX_METADATA_VISIT_LINES,
+            MAX_METADATA_VISIT_BYTES,
+            |event| match event.kind() {
+                Some(SessionEventKind::SessionTitle) => {
+                    if let Some(title) = event
+                        .payload
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .and_then(sanitize_session_title)
+                    {
+                        metadata.latest_title = Some(title);
+                    }
                 }
-            }
-            Some(SessionEventKind::UserInput) => {
-                metadata.user_input_count = metadata.user_input_count.saturating_add(1);
-                if metadata.first_user_input_text.is_none()
-                    && let Some(text) = event.payload.get("text").and_then(Value::as_str)
-                    && !text.trim().is_empty()
-                {
-                    metadata.first_user_input_text = Some(text.to_string());
+                Some(SessionEventKind::UserInput) => {
+                    metadata.user_input_count = metadata.user_input_count.saturating_add(1);
+                    if metadata.first_user_input_text.is_none()
+                        && let Some(text) = event.payload.get("text").and_then(Value::as_str)
+                        && !text.trim().is_empty()
+                    {
+                        metadata.first_user_input_text = Some(text.to_string());
+                    }
                 }
-            }
-            _ => {}
-        },
-    )?;
+                _ => {}
+            },
+        )
+        .inspect_err(|error| {
+            report_session_diagnostic(SessionDiagnosticOperation::Title, session.path(), error);
+        })?;
     Ok(metadata)
 }
 
