@@ -1,10 +1,11 @@
 use super::event::{SessionEvent, SessionEventKind};
 use super::manager::{Session, SessionInternalDiagnostic, SessionListReport, SessionManager};
 use super::read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES, validate_session_id};
+use super::store::{open_existing_named, validate_existing_file, validate_path_file};
 use super::write::{
     COMPACTION_SCHEMA_VERSION, sanitize_compaction_summary, sanitize_session_title,
 };
-use crate::{output::redact_sensitive_text, persistence::atomic_write};
+use crate::{output::redact_sensitive_text, persistence::atomic_write_with_permissions};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -202,6 +203,7 @@ impl SessionManager {
                 diagnostics: Vec::new(),
             });
         }
+        super::store::validate_session_root(&self.root)?;
         let mut summaries = Vec::new();
         let mut diagnostics = Vec::new();
         for entry in fs::read_dir(&self.root)? {
@@ -231,6 +233,14 @@ impl SessionManager {
                     continue;
                 }
             };
+            if validate_path_file(&self.root, &id, &path).is_err() {
+                push_session_diagnostic(
+                    &mut diagnostics,
+                    Some(id),
+                    "ignored unsafe session file".to_string(),
+                );
+                continue;
+            }
             let session = Session { id, path };
             match session_metadata_summary(session) {
                 Ok(summary) => summaries.push(summary),
@@ -269,7 +279,14 @@ pub(crate) fn metadata_path_for_session(session: &Session) -> PathBuf {
 }
 
 fn jsonl_marker(session: &Session) -> anyhow::Result<JsonlMarker> {
-    let metadata = fs::metadata(&session.path)?;
+    let root = session
+        .path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
+    let Some(file) = super::store::open_existing_primary(root, &session.id)? else {
+        anyhow::bail!("session JSONL is missing");
+    };
+    let metadata = file.metadata()?;
     Ok(JsonlMarker {
         len: metadata.len(),
         modified_ns: metadata.modified().ok().map(system_time_ns),
@@ -277,11 +294,12 @@ fn jsonl_marker(session: &Session) -> anyhow::Result<JsonlMarker> {
 }
 
 fn jsonl_modified_time(session: &Session) -> Option<SystemTime> {
-    session
-        .path
-        .metadata()
-        .and_then(|metadata| metadata.modified())
+    let root = session.path.parent()?;
+    super::store::open_existing_primary(root, &session.id)
         .ok()
+        .flatten()
+        .and_then(|file| file.metadata().ok())
+        .and_then(|metadata| metadata.modified().ok())
 }
 
 fn system_time_ns(time: SystemTime) -> u128 {
@@ -295,11 +313,21 @@ fn read_session_metadata_with_policy(
     require_complete: bool,
 ) -> anyhow::Result<Option<SessionMetadataRecord>> {
     let path = metadata_path_for_session(session);
-    if !path.exists() || !session.path.exists() {
+    let root = session
+        .path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("metadata path has no filename"))?
+        .to_string_lossy();
+    if !session.path.exists() {
         return Ok(None);
     }
+    let Some(file) = open_existing_named(root, &name)? else {
+        return Ok(None);
+    };
     let mut bytes = Vec::new();
-    let file = fs::File::open(&path)?;
     file.take(MAX_SESSION_METADATA_BYTES.saturating_add(1))
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_SESSION_METADATA_BYTES {
@@ -336,10 +364,11 @@ pub(crate) fn read_session_metadata_for_append(
 ) -> anyhow::Result<Option<SessionMetadataRecord>> {
     read_session_metadata_with_policy(session, false)
 }
-
 fn write_session_metadata(session: &Session, record: &SessionMetadataRecord) -> anyhow::Result<()> {
+    let path = metadata_path_for_session(session);
+    validate_existing_file(&path)?;
     let bytes = serde_json::to_vec_pretty(record)?;
-    atomic_write(&metadata_path_for_session(session), &bytes)
+    atomic_write_with_permissions(&path, &bytes, Some(super::store::SESSION_FILE_MODE))
 }
 
 pub(crate) fn rebuild_session_metadata_from_jsonl(
@@ -827,6 +856,7 @@ mod tests {
             .unwrap()
             .set_len((MAX_METADATA_VISIT_BYTES as u64) + 1)
             .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         let error = session_title_metadata(&session).unwrap_err().to_string();
 
@@ -848,6 +878,7 @@ mod tests {
             .unwrap()
             .set_len((MAX_METADATA_VISIT_BYTES as u64) + 1)
             .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         let error = session_metadata_for_listing(&session)
             .unwrap_err()
@@ -891,6 +922,7 @@ mod tests {
             ),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         assert!(session.read_events().is_err());
         let metadata = session_title_metadata(&session).unwrap();
@@ -932,6 +964,7 @@ mod tests {
             ),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(temp.path().join("sessions").as_path());
 
         let sessions = manager.list().unwrap();
         assert_eq!(sessions.last().unwrap().id(), "aaaa");
@@ -960,6 +993,7 @@ mod tests {
             ),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(newer.path().parent().unwrap());
 
         let sessions = manager.list().unwrap();
 
@@ -987,6 +1021,7 @@ mod tests {
             ),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         assert_eq!(
             latest_valid_event_timestamp_streaming(&session),
@@ -1105,6 +1140,7 @@ mod tests {
             format!("{}\n", serde_json::to_string(&legacy_event).unwrap()),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(legacy.path().parent().unwrap());
 
         let legacy_record = session_metadata_for_listing(&legacy).unwrap();
         assert_eq!(legacy_record.session_path, None);
@@ -1122,6 +1158,7 @@ mod tests {
             format!("{}\n", serde_json::to_string(&event).unwrap()),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
         let mut record = rebuild_session_metadata_from_jsonl(&session).unwrap();
         fs::write(
             session.path(),
@@ -1151,6 +1188,7 @@ mod tests {
         )
         .unwrap();
         fs::write(metadata_path_for_session(&session), "{not json").unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         let sessions = manager.list().unwrap();
         let rebuilt: SessionMetadataRecord =
@@ -1168,6 +1206,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         fs::create_dir_all(temp.path().join("sessions")).unwrap();
+        crate::sessions::store::secure_test_session_root(temp.path().join("sessions").as_path());
         let valid = manager.open("valid-session").unwrap();
         append_event_at(&valid, temp.path(), 2024, 2, 1);
         fs::write(temp.path().join("sessions/bad.name.jsonl"), "{}").unwrap();
@@ -1197,6 +1236,7 @@ mod tests {
             format!("{}\n", serde_json::to_string(&old_title).unwrap()),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         session
             .append(&SessionEvent::new(
@@ -1276,6 +1316,7 @@ mod tests {
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.open("metadata-fails").unwrap();
         fs::create_dir_all(metadata_path_for_session(&session)).unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         session
             .append(&SessionEvent::new(

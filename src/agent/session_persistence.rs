@@ -109,7 +109,7 @@ impl<'a> SessionPersistence<'a> {
         kind: SessionEventKind,
         payload: Value,
     ) -> anyhow::Result<()> {
-        record_session_event(self.session, self.cwd, kind, payload)
+        record_session_event(self.session, self.cwd, kind, payload).map(|_| ())
     }
 }
 

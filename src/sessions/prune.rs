@@ -4,6 +4,7 @@ use super::metadata::{
     session_from_entry, session_metadata_for_listing,
 };
 use super::read::validate_session_id;
+use super::store::{remove_primary, validate_path_file};
 use crate::persistence::CrossProcessFileLock;
 use std::{
     fs,
@@ -107,7 +108,14 @@ impl SessionManager {
             SystemTime::now(),
             retention_days,
             active_session_id,
-            |path| fs::remove_file(path),
+            |path| {
+                let id = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.strip_suffix(".jsonl"))
+                    .unwrap_or_default();
+                remove_primary(&self.root, id)
+            },
         )
     }
 
@@ -154,6 +162,15 @@ impl SessionManager {
                     continue;
                 }
             };
+            if validate_path_file(&self.root, &id, candidate.session.path()).is_err() {
+                push_session_diagnostic(
+                    &mut report.diagnostics,
+                    Some(id.clone()),
+                    "session changed before prune".to_string(),
+                );
+                report.failed_ids.push(id);
+                continue;
+            }
             let current_metadata = match session_metadata_for_listing(&candidate.session) {
                 Ok(metadata) => metadata,
                 Err(error) => {
@@ -331,6 +348,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         fs::create_dir_all(temp.path().join("sessions/nested")).unwrap();
+        crate::sessions::store::secure_test_session_root(temp.path().join("sessions").as_path());
         let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
         let old = manager.open("old-session").unwrap();
         let active = manager.open("active-session").unwrap();
@@ -386,6 +404,9 @@ mod tests {
             ),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(
+            malformed_then_recent.path().parent().unwrap(),
+        );
 
         let report = manager
             .prune_sessions_for_test(now, 30, None, |path| fs::remove_file(path))

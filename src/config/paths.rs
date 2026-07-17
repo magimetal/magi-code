@@ -91,7 +91,7 @@ impl McPaths {
     pub fn ensure_runtime_dirs(&self) -> anyhow::Result<()> {
         fs::create_dir_all(&self.cache)?;
         fs::create_dir_all(&self.state)?;
-        fs::create_dir_all(&self.sessions)?;
+        crate::sessions::prepare_session_root(&self.sessions)?;
         fs::create_dir_all(&self.checkpoints)?;
         Ok(())
     }

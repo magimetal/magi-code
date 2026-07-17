@@ -1023,6 +1023,7 @@ mod tests {
             format!("not json\n{}\n", serde_json::to_string(&prompt).unwrap()),
         )
         .unwrap();
+        crate::sessions::secure_test_session_root(target.path().parent().unwrap());
         let (sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
@@ -1085,6 +1086,7 @@ mod tests {
             .collect::<Vec<_>>();
         lines.push(serde_json::to_string(&prompt).unwrap());
         fs::write(target.path(), format!("{}\n", lines.join("\n"))).unwrap();
+        crate::sessions::secure_test_session_root(target.path().parent().unwrap());
         let (sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
@@ -1140,8 +1142,8 @@ mod tests {
                 serde_json::json!({}),
             ))
             .unwrap();
-        fs::create_dir_all(target.path().parent().unwrap()).unwrap();
         fs::write(target.path(), "x".repeat(SESSION_SWITCH_MAX_BYTES + 1)).unwrap();
+        crate::sessions::secure_test_session_root(target.path().parent().unwrap());
         let (sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,

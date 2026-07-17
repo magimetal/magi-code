@@ -85,5 +85,6 @@ impl<'a> AssistantChunkBatch<'a> {
             SessionEventKind::AssistantChunk,
             std::iter::once(json!({"text": text})),
         )
+        .map(|_| ())
     }
 }

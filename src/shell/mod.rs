@@ -267,6 +267,7 @@ fn append_shell_diagnostic(state: &ShellState, message: &str) -> anyhow::Result<
         SessionEventKind::Diagnostic,
         json!({"level":"error", "message": message}),
     )
+    .map(|_| ())
 }
 
 fn handle_builtin_interactive(

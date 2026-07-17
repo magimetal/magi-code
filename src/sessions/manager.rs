@@ -1,9 +1,7 @@
 use super::metadata::SessionMetadataSummary;
 use super::read::validate_session_id;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use super::store::{prepare_session_root, primary_path};
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,11 +28,10 @@ impl SessionManager {
     }
 
     pub fn create(&self) -> anyhow::Result<Session> {
-        fs::create_dir_all(&self.root)?;
+        prepare_session_root(&self.root)?;
         let id = Uuid::new_v4().to_string();
         let path = self.path_for_valid_id(&id)?;
-        // Do not create the JSONL file until the first event is appended. This
-        // keeps abandoned interactive shells from leaving orphan session files.
+        // Do not create JSONL until first event append; avoids orphan session files.
         Ok(Session { id, path })
     }
 
@@ -63,8 +60,7 @@ impl SessionManager {
     }
 
     pub(crate) fn path_for_valid_id(&self, id: &str) -> anyhow::Result<PathBuf> {
-        let id = validate_session_id(id.to_string())?;
-        Ok(self.root.join(format!("{id}.jsonl")))
+        primary_path(&self.root, id)
     }
 }
 
