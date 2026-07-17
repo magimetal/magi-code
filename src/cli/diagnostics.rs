@@ -10,4 +10,5 @@ pub(super) fn record_error(session: Option<&Session>, cwd: &Path, message: &str)
         SessionEventKind::Diagnostic,
         json!({"level":"error", "message": message}),
     )
+    .map(|_| ())
 }

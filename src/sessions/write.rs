@@ -61,30 +61,25 @@ pub fn record_session_event(
     cwd: &Path,
     event_type: impl AsRef<str>,
     payload: Value,
-) -> anyhow::Result<()> {
-    if let Some(session) = session {
-        session.append(&SessionEvent::new(
-            event_type.as_ref(),
-            session.id().to_string(),
-            cwd.to_path_buf(),
-            payload,
-        ))?;
-    }
-    Ok(())
+) -> anyhow::Result<SessionAppendOutcome> {
+    let Some(session) = session else {
+        return Ok(SessionAppendOutcome::Durable);
+    };
+    session.append_with_outcome(&SessionEvent::new(
+        event_type.as_ref(),
+        session.id().to_string(),
+        cwd.to_path_buf(),
+        payload,
+    ))
 }
 
 /// Best-effort session event recording for runtime telemetry.
-///
-/// Use this for provider streaming chunks, tool call/result telemetry, automatic context cache
-/// events, and other agent-internal events that must not abort an in-flight provider/tool run.
-///
-/// Returns append failures so callers can surface one bounded warning while continuing execution.
 pub fn try_record_session_event(
     session: Option<&Session>,
     cwd: &Path,
     event_type: impl AsRef<str>,
     payload: Value,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<SessionAppendOutcome> {
     record_session_event(session, cwd, event_type, payload)
 }
 
@@ -637,40 +632,45 @@ impl Session {
         event: &SessionEvent,
     ) -> anyhow::Result<SessionAppendOutcome> {
         self.append_owned_batch(vec![event.clone()])
+            .map_err(anyhow::Error::new)
     }
 
     fn append_owned_batch(
         &self,
         mut events: Vec<SessionEvent>,
-    ) -> anyhow::Result<SessionAppendOutcome> {
-        validate_session_id(self.id.clone())?;
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
-        super::store::prepare_session_root(parent)?;
+    ) -> Result<SessionAppendOutcome, SessionAppendError> {
+        let not_written =
+            |error: &dyn std::fmt::Display| SessionAppendError::NotWritten(error.to_string());
+        validate_session_id(self.id.clone()).map_err(|error| not_written(&error))?;
+        let parent = self.path.parent().ok_or_else(|| {
+            SessionAppendError::NotWritten("session file has no parent".to_string())
+        })?;
+        super::store::prepare_session_root(parent).map_err(|error| not_written(&error))?;
         let mut line = Vec::new();
         for event in &mut events {
-            validate_session_id(event.session_id.clone())?;
+            validate_session_id(event.session_id.clone()).map_err(|error| not_written(&error))?;
             if event.session_id != self.id {
-                anyhow::bail!("event session id does not match session");
+                return Err(SessionAppendError::NotWritten(
+                    "event session id does not match session".to_string(),
+                ));
             }
             event.payload = redact_json_value(std::mem::take(&mut event.payload));
-            line.extend(serialize_session_event_line(event)?);
+            line.extend(serialize_session_event_line(event).map_err(|error| not_written(&error))?);
         }
-        let append_lock = session_append_lock(&self.path)?;
-        let _append_guard = append_lock
-            .lock()
-            .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
-        let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
+        let append_lock = session_append_lock(&self.path).map_err(|error| not_written(&error))?;
+        let _append_guard = append_lock.lock().map_err(|_| {
+            SessionAppendError::NotWritten("session append lock was poisoned".to_string())
+        })?;
+        let _file_guard =
+            CrossProcessFileLock::acquire(&self.path).map_err(|error| not_written(&error))?;
         let previous_metadata = read_session_metadata_for_append(self).ok().flatten();
-        let (mut file, is_new_session_file) = super::store::open_primary(parent, &self.id)?;
-        let pre_append_len = file.metadata()?.len();
-        append_event_line_durably(&mut file, &line, pre_append_len)
-            .context("failed to append session JSONL")?;
+        let (mut file, is_new_session_file) =
+            super::store::open_primary(parent, &self.id).map_err(|error| not_written(&error))?;
+        let pre_append_len = file.metadata().map_err(|error| not_written(&error))?.len();
+        append_event_line_durably(&mut file, &line, pre_append_len)?;
         if is_new_session_file {
             sync_session_parent_dir(parent)
-                .context("failed to sync session JSONL parent directory")?;
+                .map_err(|error| SessionAppendError::Uncertain(error.to_string()))?;
         }
         if let Err(error) =
             update_session_metadata_after_append_batch(self, previous_metadata, &events)
@@ -685,15 +685,14 @@ impl Session {
         Ok(SessionAppendOutcome::Durable)
     }
 }
-
 pub(crate) fn try_record_session_event_batch(
     session: Option<&Session>,
     cwd: &Path,
     event_type: impl AsRef<str>,
     payloads: impl IntoIterator<Item = Value>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<SessionAppendOutcome> {
     let Some(session) = session else {
-        return Ok(());
+        return Ok(SessionAppendOutcome::Durable);
     };
     let event_type = event_type.as_ref();
     let events = payloads
@@ -707,7 +706,9 @@ pub(crate) fn try_record_session_event_batch(
             )
         })
         .collect();
-    session.append_owned_batch(events).map(|_| ())
+    session
+        .append_owned_batch(events)
+        .map_err(anyhow::Error::new)
 }
 
 #[cfg(test)]
@@ -1064,10 +1065,14 @@ mod tests {
             b"{\"event_type\":\"new\",\"payload\":{}}\n",
             original.len() as u64,
         )
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
 
-        assert!(error.contains("failed to write session JSONL event"));
+        assert!(matches!(error, SessionAppendError::RolledBack(_)));
+        assert!(
+            error
+                .to_string()
+                .contains("failed to write session JSONL event")
+        );
         assert_eq!(writer.bytes, original);
     }
 
@@ -1090,6 +1095,7 @@ mod tests {
         }
         let mut writer = UnrecoverableWriter;
         let error = append_event_line_durably(&mut writer, b"line\n", 0).unwrap_err();
+        assert!(matches!(error, SessionAppendError::Uncertain(_)));
         assert!(error.to_string().contains("on-disk state uncertain"));
     }
     #[test]
@@ -1158,6 +1164,10 @@ mod tests {
         .unwrap_err();
 
         assert!(error.to_string().contains("must not contain '..'"));
+        assert!(matches!(
+            error.downcast_ref::<SessionAppendError>(),
+            Some(SessionAppendError::NotWritten(_))
+        ));
         assert!(!invalid_session.path().exists());
     }
 }

@@ -1723,6 +1723,6 @@ impl AgentSession {
         if let Some(error) = error {
             payload["error"] = json!(error);
         }
-        try_record_session_event(session, cwd, SessionEventKind::ContextCache, payload)
+        try_record_session_event(session, cwd, SessionEventKind::ContextCache, payload).map(|_| ())
     }
 }

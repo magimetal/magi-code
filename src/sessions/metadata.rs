@@ -279,8 +279,14 @@ pub(crate) fn metadata_path_for_session(session: &Session) -> PathBuf {
 }
 
 fn jsonl_marker(session: &Session) -> anyhow::Result<JsonlMarker> {
-    let metadata = validate_existing_file(&session.path)?
-        .ok_or_else(|| anyhow::anyhow!("session JSONL is missing"))?;
+    let root = session
+        .path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
+    let Some(file) = super::store::open_existing_primary(root, &session.id)? else {
+        anyhow::bail!("session JSONL is missing");
+    };
+    let metadata = file.metadata()?;
     Ok(JsonlMarker {
         len: metadata.len(),
         modified_ns: metadata.modified().ok().map(system_time_ns),
@@ -288,11 +294,12 @@ fn jsonl_marker(session: &Session) -> anyhow::Result<JsonlMarker> {
 }
 
 fn jsonl_modified_time(session: &Session) -> Option<SystemTime> {
-    session
-        .path
-        .metadata()
-        .and_then(|metadata| metadata.modified())
+    let root = session.path.parent()?;
+    super::store::open_existing_primary(root, &session.id)
         .ok()
+        .flatten()
+        .and_then(|file| file.metadata().ok())
+        .and_then(|metadata| metadata.modified().ok())
 }
 
 fn system_time_ns(time: SystemTime) -> u128 {
