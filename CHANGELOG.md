@@ -8,7 +8,6 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
-- Fixed issue #315: session resume now distinguishes usage errors from missing or unsafe storage, and prune continues after deletion failures while reporting bounded redacted failure categories across shell and Mission Control.
 - Fixed issue #316: session scope discovery is cached per process, with deterministic non-skipping coverage for Git/worktree resolution and macOS verification.
 
 ## [0.58.0] - 2026-07-17
