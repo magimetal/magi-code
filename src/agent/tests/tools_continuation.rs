@@ -1250,6 +1250,9 @@ fn before_hook_block_prevents_target_tool_dispatch() {
 #[test]
 fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
     let provider = ScriptedProvider::new(vec![
         read_done("call_1"),
@@ -1276,7 +1279,7 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
                 prompt: "read file",
                 tools: Some(&tools),
                 hooks: Some(&hooks),
-                session: None,
+                session: Some(&session),
                 cwd: temp.path(),
                 output_sink: None,
                 cancellation: AgentCancellation::default(),
@@ -1294,6 +1297,17 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
     assert!(error.contains("after_tool"));
     assert!(!error.contains("after-secret"));
     assert_eq!(provider.requests().len(), 1);
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "turn_status" && event.payload["status"] == "failed")
+            .count(),
+        1
+    );
+    assert!(events.iter().any(|event| {
+        event.event_type == "tool_result" && event.payload["result"]["content"] == "hello"
+    }));
 }
 
 #[test]
@@ -2180,4 +2194,49 @@ fn continuation_over_window_fails_before_provider_dispatch() {
 
     assert!(error.contains("no history was omitted"));
     assert_eq!(provider.requests().len(), 1);
+}
+
+#[test]
+fn before_hook_fail_records_one_failed_terminal_status() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![vec![read_call("call_1"), done()], vec![done()]]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        before_tool_hook(
+            "strict",
+            "exit 4",
+            Some(crate::config::HookFailurePolicy::Fail),
+        ),
+        true,
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: Some(&hooks),
+                session: Some(&session),
+                cwd: temp.path(),
+                ..run_request("read file", temp.path())
+            },
+        )
+        .unwrap_err();
+
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "turn_status" && event.payload["status"] == "failed")
+            .count(),
+        1
+    );
+    assert!(!events.iter().any(|event| event.event_type == "tool_result"));
 }

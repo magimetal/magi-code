@@ -1036,26 +1036,37 @@ fn child_session_file_recovery_snapshot(result: &Value, sessions_root: &Path) ->
         CHILD_SESSION_RECOVERY_MAX_BYTES,
     )?;
 
-    let mut snapshot = String::new();
+    let mut assistant_chunks = String::new();
+    let mut authoritative_output = None;
+    let mut abort_recoveries = Vec::new();
     for line in lines {
         let Ok(event) = serde_json::from_str::<SessionEvent>(&line) else {
             continue;
         };
         match event.kind() {
-            Some(SessionEventKind::AssistantChunk | SessionEventKind::AssistantOutput) => {
+            Some(SessionEventKind::AssistantChunk) => {
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
-                    snapshot.push_str(text);
+                    assistant_chunks.push_str(text);
+                }
+            }
+            Some(SessionEventKind::AssistantOutput) => {
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+                    authoritative_output = Some(text.to_string());
                 }
             }
             Some(SessionEventKind::AbortRecovery) => {
-                if !snapshot.is_empty() {
-                    snapshot.push('\n');
-                }
-                snapshot.push_str("abort recovery: ");
-                snapshot.push_str(&event.payload.to_string());
+                abort_recoveries.push(event.payload.to_string());
             }
             _ => {}
         }
+    }
+    let mut snapshot = authoritative_output.unwrap_or(assistant_chunks);
+    for recovery in abort_recoveries {
+        if !snapshot.is_empty() {
+            snapshot.push('\n');
+        }
+        snapshot.push_str("abort recovery: ");
+        snapshot.push_str(&recovery);
     }
     let snapshot = sanitize_recovery_text(&snapshot, FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT);
     (!snapshot.trim().is_empty()).then_some(snapshot)
