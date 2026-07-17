@@ -253,6 +253,130 @@ pub(crate) fn secure_test_session_root(root: &Path) {
     }
 }
 
+#[cfg(unix)]
+fn create_quarantine(
+    root_file: &std::fs::File,
+    name: &str,
+) -> io::Result<(String, std::os::fd::RawFd)> {
+    use std::os::fd::AsRawFd;
+
+    for _ in 0..16 {
+        let quarantine_name = format!(
+            ".{name}.prune-{}",
+            NEXT_QUARANTINE.fetch_add(1, Ordering::Relaxed)
+        );
+        let quarantine_c =
+            std::ffi::CString::new(quarantine_name.as_str()).expect("generated quarantine name");
+        let mkdir_result = unsafe {
+            libc::mkdirat(
+                root_file.as_raw_fd(),
+                quarantine_c.as_ptr(),
+                SESSION_ROOT_MODE as libc::mode_t,
+            )
+        };
+        if mkdir_result == 0 {
+            let quarantine_fd = unsafe {
+                libc::openat(
+                    root_file.as_raw_fd(),
+                    quarantine_c.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+                )
+            };
+            if quarantine_fd >= 0 {
+                return Ok((quarantine_name, quarantine_fd));
+            }
+            let error = io::Error::last_os_error();
+            unsafe {
+                libc::unlinkat(
+                    root_file.as_raw_fd(),
+                    quarantine_c.as_ptr(),
+                    libc::AT_REMOVEDIR,
+                );
+            }
+            return Err(error);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::AlreadyExists {
+            return Err(error);
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "unable to allocate session removal quarantine",
+    ))
+}
+
+#[cfg(unix)]
+fn stat_relative(
+    directory_fd: &std::os::fd::RawFd,
+    name: &std::ffi::CStr,
+) -> io::Result<(u64, u64, bool)> {
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    let result = unsafe {
+        libc::fstatat(
+            *directory_fd,
+            name.as_ptr(),
+            stat.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let stat = unsafe { stat.assume_init() };
+    Ok((
+        stat.st_dev as u64,
+        stat.st_ino,
+        stat.st_mode & libc::S_IFMT == libc::S_IFDIR,
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn rename_noreplace(
+    source_dir: std::os::fd::RawFd,
+    source: &std::ffi::CStr,
+    target_dir: std::os::fd::RawFd,
+    target: &std::ffi::CStr,
+) -> io::Result<()> {
+    let result = unsafe {
+        libc::renameat2(
+            source_dir,
+            source.as_ptr(),
+            target_dir,
+            target.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn rename_noreplace(
+    source_dir: std::os::fd::RawFd,
+    source: &std::ffi::CStr,
+    target_dir: std::os::fd::RawFd,
+    target: &std::ffi::CStr,
+) -> io::Result<()> {
+    let result = unsafe {
+        libc::renameatx_np(
+            source_dir,
+            source.as_ptr(),
+            target_dir,
+            target.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
     let id = validate_session_id(id.to_string())
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
@@ -283,42 +407,11 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
         replace_primary_after_validation(root, &name)?;
 
         // POSIX has no conditional unlink-by-identity. Move pathname into a private,
-        // newly-created directory, then inspect moved object. On mismatch, hard-link it
-        // back with no-overwrite semantics; this never unlinks a replacement.
-        let quarantine_name = format!(
-            ".{name}.prune-{}",
-            NEXT_QUARANTINE.fetch_add(1, Ordering::Relaxed)
-        );
+        // newly-created directory, then inspect moved object. On mismatch, rename it
+        // back with no-overwrite semantics; this preserves every entry type.
+        let (quarantine_name, quarantine_fd) = create_quarantine(&root_file, &name)?;
         let quarantine_c =
             std::ffi::CString::new(quarantine_name.as_str()).expect("generated quarantine name");
-        let mkdir_result = unsafe {
-            libc::mkdirat(
-                root_file.as_raw_fd(),
-                quarantine_c.as_ptr(),
-                SESSION_ROOT_MODE as libc::mode_t,
-            )
-        };
-        if mkdir_result != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let quarantine_fd = unsafe {
-            libc::openat(
-                root_file.as_raw_fd(),
-                quarantine_c.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-            )
-        };
-        if quarantine_fd < 0 {
-            let error = io::Error::last_os_error();
-            unsafe {
-                libc::unlinkat(
-                    root_file.as_raw_fd(),
-                    quarantine_c.as_ptr(),
-                    libc::AT_REMOVEDIR,
-                )
-            };
-            return Err(error);
-        }
         let entry_c = std::ffi::CString::new("entry").unwrap();
         let moved = unsafe {
             libc::renameat(
@@ -341,25 +434,38 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
             return Err(error);
         }
 
-        let moved_fd = unsafe {
-            libc::openat(
-                quarantine_fd,
-                entry_c.as_ptr(),
-                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-            )
+        let (moved_dev, moved_ino, moved_is_dir) = match stat_relative(&quarantine_fd, &entry_c) {
+            Ok(stat) => stat,
+            Err(error) => {
+                let restored =
+                    rename_noreplace(quarantine_fd, &entry_c, root_file.as_raw_fd(), &name_c);
+                unsafe { libc::close(quarantine_fd) };
+                if restored.is_ok() {
+                    unsafe {
+                        libc::unlinkat(
+                            root_file.as_raw_fd(),
+                            quarantine_c.as_ptr(),
+                            libc::AT_REMOVEDIR,
+                        );
+                    }
+                    return Err(error);
+                }
+                return Err(io::Error::other(
+                    "session store removal could not inspect or restore moved object",
+                ));
+            }
         };
-        if moved_fd < 0 {
-            let error = io::Error::last_os_error();
-            unsafe { libc::close(quarantine_fd) };
-            return Err(error);
-        }
-        let moved_file = unsafe { fs::File::from_raw_fd(moved_fd) };
-        let moved_metadata = moved_file.metadata()?;
-        let same_object = candidate_metadata.dev() == moved_metadata.dev()
-            && candidate_metadata.ino() == moved_metadata.ino();
+        let same_object =
+            candidate_metadata.dev() == moved_dev && candidate_metadata.ino() == moved_ino;
 
         if same_object {
-            let result = unsafe { libc::unlinkat(quarantine_fd, entry_c.as_ptr(), 0) };
+            let result = unsafe {
+                libc::unlinkat(
+                    quarantine_fd,
+                    entry_c.as_ptr(),
+                    if moved_is_dir { libc::AT_REMOVEDIR } else { 0 },
+                )
+            };
             if result != 0 {
                 let error = io::Error::last_os_error();
                 unsafe { libc::close(quarantine_fd) };
@@ -380,31 +486,25 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
             };
         }
 
-        let restored = unsafe {
-            libc::linkat(
-                quarantine_fd,
-                entry_c.as_ptr(),
-                root_file.as_raw_fd(),
-                name_c.as_ptr(),
-                0,
-            )
-        };
-        if restored != 0 {
-            let error = io::Error::last_os_error();
-            unsafe { libc::close(quarantine_fd) };
+        let restored = rename_noreplace(quarantine_fd, &entry_c, root_file.as_raw_fd(), &name_c);
+        unsafe { libc::close(quarantine_fd) };
+        if let Err(error) = restored {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                return Err(io::Error::other(
+                    "session store object changed during removal; original path occupied",
+                ));
+            }
             return Err(error);
         }
-        let result = unsafe { libc::unlinkat(quarantine_fd, entry_c.as_ptr(), 0) };
-        unsafe { libc::close(quarantine_fd) };
-        if result != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        unsafe {
+        let result = unsafe {
             libc::unlinkat(
                 root_file.as_raw_fd(),
                 quarantine_c.as_ptr(),
                 libc::AT_REMOVEDIR,
-            );
+            )
+        };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
         }
         Err(io::Error::other(
             "session store object changed during removal",
@@ -426,25 +526,56 @@ static NEXT_QUARANTINE: AtomicU64 = AtomicU64::new(0);
 #[cfg(test)]
 #[cfg(unix)]
 fn replace_primary_after_validation(root: &Path, name: &str) -> io::Result<()> {
-    if !REPLACE_PRIMARY_AFTER_VALIDATION.swap(false, Ordering::Relaxed) {
+    let replacement = REPLACE_PRIMARY_AFTER_VALIDATION.swap(0, Ordering::Relaxed);
+    if replacement == 0 {
         return Ok(());
     }
     let original = root.join(name);
     let saved = root.join(format!("{name}.validated-object"));
     fs::rename(&original, saved)?;
-    fs::write(&original, b"replacement")?;
-    set_mode(&original, SESSION_FILE_MODE).map_err(io::Error::from)
+    match replacement {
+        1 => {
+            fs::write(&original, b"replacement")?;
+            set_mode(&original, SESSION_FILE_MODE).map_err(io::Error::from)
+        }
+        2 => {
+            let target = root.join("replacement-target");
+            fs::write(&target, b"symlink replacement")?;
+            std::os::unix::fs::symlink("replacement-target", original)
+        }
+        3 => {
+            fs::create_dir(&original)?;
+            fs::write(original.join("contents"), b"directory replacement")
+        }
+        _ => unreachable!(),
+    }
 }
 
 #[cfg(test)]
 #[cfg(unix)]
-static REPLACE_PRIMARY_AFTER_VALIDATION: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static REPLACE_PRIMARY_AFTER_VALIDATION: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(test)]
+#[cfg(unix)]
+static TEST_REPLACEMENT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 #[cfg(unix)]
 fn arm_primary_replacement() {
-    REPLACE_PRIMARY_AFTER_VALIDATION.store(true, Ordering::Relaxed);
+    REPLACE_PRIMARY_AFTER_VALIDATION.store(1, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+fn arm_symlink_replacement() {
+    REPLACE_PRIMARY_AFTER_VALIDATION.store(2, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+fn arm_directory_replacement() {
+    REPLACE_PRIMARY_AFTER_VALIDATION.store(3, Ordering::Relaxed);
 }
 
 #[cfg(test)]
@@ -487,6 +618,8 @@ mod tests {
         prepare_session_root(&root).unwrap();
         fs::write(root.join("old.jsonl"), b"session").unwrap();
         set_mode(&root.join("old.jsonl"), SESSION_FILE_MODE).unwrap();
+        #[cfg(unix)]
+        let _test_guard = TEST_REPLACEMENT_LOCK.lock().unwrap();
         remove_primary(&root, "old").unwrap();
         assert!(!root.join("old.jsonl").exists());
     }
@@ -501,6 +634,7 @@ mod tests {
         fs::write(&path, b"validated").unwrap();
         set_mode(&path, SESSION_FILE_MODE).unwrap();
 
+        let _test_guard = TEST_REPLACEMENT_LOCK.lock().unwrap();
         arm_primary_replacement();
         let error = remove_primary(&root, "raced").unwrap_err();
 
@@ -508,6 +642,60 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"replacement");
         assert_eq!(
             fs::read(root.join("raced.jsonl.validated-object")).unwrap(),
+            b"validated"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn production_remove_retains_symlink_replacement_after_validation_race() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        prepare_session_root(&root).unwrap();
+        let path = root.join("raced-symlink.jsonl");
+        fs::write(&path, b"validated").unwrap();
+        set_mode(&path, SESSION_FILE_MODE).unwrap();
+
+        let _test_guard = TEST_REPLACEMENT_LOCK.lock().unwrap();
+        arm_symlink_replacement();
+        let error = remove_primary(&root, "raced-symlink").unwrap_err();
+
+        assert!(error.to_string().contains("changed during removal"));
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"symlink replacement");
+        assert_eq!(
+            fs::read(root.join("raced-symlink.jsonl.validated-object")).unwrap(),
+            b"validated"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn production_remove_retains_directory_replacement_after_validation_race() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        prepare_session_root(&root).unwrap();
+        let path = root.join("raced-directory.jsonl");
+        fs::write(&path, b"validated").unwrap();
+        set_mode(&path, SESSION_FILE_MODE).unwrap();
+
+        let _test_guard = TEST_REPLACEMENT_LOCK.lock().unwrap();
+        arm_directory_replacement();
+        let error = remove_primary(&root, "raced-directory").unwrap_err();
+
+        assert!(error.to_string().contains("changed during removal"));
+        assert!(fs::symlink_metadata(&path).unwrap().file_type().is_dir());
+        assert_eq!(
+            fs::read(path.join("contents")).unwrap(),
+            b"directory replacement"
+        );
+        assert_eq!(
+            fs::read(root.join("raced-directory.jsonl.validated-object")).unwrap(),
             b"validated"
         );
     }
