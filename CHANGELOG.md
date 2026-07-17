@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed issue #312 (ADR-0052): `/compact` now rotates active JSONL history into immutable session-scoped archives while keeping replay input physically bounded; legacy oversized sessions receive bounded recovery diagnostics without rewriting durable history.
+- Fixed issue #313: session roots, JSONL files, and metadata sidecars now require owner-private regular objects with validated session-ID paths; append failures report rollback versus uncertain on-disk state, and metadata-only failures remain distinguishable.
 ## [0.57.5] - 2026-07-16
 
 ### Fixed

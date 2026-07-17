@@ -156,6 +156,7 @@ fn conversation_replay_rejects_oversized_jsonl_without_materializing_all_events(
         format!("{}\n", serde_json::to_string(&event).unwrap()),
     )
     .unwrap();
+    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
 
     let error = build_conversation_replay_with_limits(
         Some(&session),

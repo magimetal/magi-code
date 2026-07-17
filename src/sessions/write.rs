@@ -9,6 +9,12 @@ use crate::{
     output::{is_credential_like_key, redact_sensitive_text},
     persistence::CrossProcessFileLock,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionAppendOutcome {
+    Durable,
+    DurableJsonlMetadataUpdateFailed,
+}
 use anyhow::Context;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -255,10 +261,14 @@ fn rotate_session_history(
     let archive = history_root.join(format!("{generation}.jsonl"));
     let archive_temp = history_root.join(format!(".{generation}.jsonl.compact-tmp"));
     let archive_result = (|| -> anyhow::Result<()> {
-        let mut archive_file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&archive_temp)?;
+        let mut archive_file = fs::OpenOptions::new();
+        archive_file.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            archive_file.mode(super::store::SESSION_FILE_MODE);
+        }
+        let mut archive_file = archive_file.open(&archive_temp)?;
         if session.path.exists() {
             let mut source = fs::File::open(&session.path)?;
             std::io::copy(&mut source, &mut archive_file)?;
@@ -279,10 +289,14 @@ fn rotate_session_history(
         std::process::id(),
         generation
     ));
-    let mut active_file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
+    let mut active_file = fs::OpenOptions::new();
+    active_file.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        active_file.mode(super::store::SESSION_FILE_MODE);
+    }
+    let mut active_file = active_file.open(&temporary)?;
     active_file.write_all(&checkpoint_line)?;
     if session.path.exists() {
         let mut source = fs::File::open(&session.path)?;
@@ -507,37 +521,32 @@ fn serialize_session_event_line(event: &SessionEvent) -> anyhow::Result<Vec<u8>>
     Ok(line)
 }
 
-fn rollback_session_append(
-    writer: &mut dyn DurableSessionWriter,
-    pre_append_len: u64,
-    path: &Path,
-) {
-    if let Err(error) = writer.set_len_durable(pre_append_len) {
-        report_session_diagnostic(
-            super::metadata::SessionDiagnosticOperation::Metadata,
-            path,
-            error,
-        );
-    }
+fn rollback_session_append(writer: &mut dyn DurableSessionWriter, pre_append_len: u64) -> bool {
+    writer.set_len_durable(pre_append_len).is_ok()
 }
 
 fn append_event_line_durably(
     writer: &mut dyn DurableSessionWriter,
     line: &[u8],
     pre_append_len: u64,
-    path: &Path,
 ) -> anyhow::Result<()> {
+    let append = |writer: &mut dyn DurableSessionWriter, error: std::io::Error, stage: &str| {
+        if rollback_session_append(writer, pre_append_len) {
+            anyhow::anyhow!("failed to {stage} session JSONL event; append rolled back: {error}")
+        } else {
+            anyhow::anyhow!(
+                "failed to {stage} session JSONL event; on-disk state uncertain: {error}"
+            )
+        }
+    };
     if let Err(error) = writer.write_all_durable(line) {
-        rollback_session_append(writer, pre_append_len, path);
-        return Err(error).context("failed to write session JSONL event");
+        return Err(append(writer, error, "write"));
     }
     if let Err(error) = writer.flush_durable() {
-        rollback_session_append(writer, pre_append_len, path);
-        return Err(error).context("failed to flush session JSONL event");
+        return Err(append(writer, error, "flush"));
     }
     if let Err(error) = writer.sync_data_durable() {
-        rollback_session_append(writer, pre_append_len, path);
-        return Err(error).context("failed to sync session JSONL event");
+        return Err(append(writer, error, "sync"));
     }
     Ok(())
 }
@@ -585,23 +594,31 @@ fn normalize_session_append_lock_path(path: &Path) -> PathBuf {
 
 impl Session {
     pub fn append(&self, event: &SessionEvent) -> anyhow::Result<()> {
+        self.append_with_outcome(event).map(|_| ())
+    }
+
+    pub fn append_with_outcome(
+        &self,
+        event: &SessionEvent,
+    ) -> anyhow::Result<SessionAppendOutcome> {
         self.append_owned_batch(vec![event.clone()])
     }
 
-    fn append_owned_batch(&self, mut events: Vec<SessionEvent>) -> anyhow::Result<()> {
+    fn append_owned_batch(
+        &self,
+        mut events: Vec<SessionEvent>,
+    ) -> anyhow::Result<SessionAppendOutcome> {
         validate_session_id(self.id.clone())?;
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
+        super::store::prepare_session_root(parent)?;
         let mut line = Vec::new();
         for event in &mut events {
             validate_session_id(event.session_id.clone())?;
             if event.session_id != self.id {
-                anyhow::bail!(
-                    "event session id {} does not match session {}",
-                    event.session_id,
-                    self.id
-                );
+                anyhow::bail!("event session id does not match session");
             }
             event.payload = redact_json_value(std::mem::take(&mut event.payload));
             line.extend(serialize_session_event_line(event)?);
@@ -612,23 +629,13 @@ impl Session {
             .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
         let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
         let previous_metadata = read_session_metadata_for_append(self).ok().flatten();
-        let is_new_session_file = !self.path.exists();
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .with_context(|| format!("failed to open session JSONL at {}", self.path.display()))?;
+        let (mut file, is_new_session_file) = super::store::open_primary(parent, &self.id)?;
         let pre_append_len = file.metadata()?.len();
-        append_event_line_durably(&mut file, &line, pre_append_len, &self.path).with_context(
-            || format!("failed to append session JSONL at {}", self.path.display()),
-        )?;
-        if is_new_session_file && let Some(parent) = self.path.parent() {
-            sync_session_parent_dir(parent).with_context(|| {
-                format!(
-                    "failed to sync session JSONL parent directory at {}",
-                    parent.display()
-                )
-            })?;
+        append_event_line_durably(&mut file, &line, pre_append_len)
+            .context("failed to append session JSONL")?;
+        if is_new_session_file {
+            sync_session_parent_dir(parent)
+                .context("failed to sync session JSONL parent directory")?;
         }
         if let Err(error) =
             update_session_metadata_after_append_batch(self, previous_metadata, &events)
@@ -638,8 +645,9 @@ impl Session {
                 &metadata_path_for_session(self),
                 &error,
             );
+            return Ok(SessionAppendOutcome::DurableJsonlMetadataUpdateFailed);
         }
-        Ok(())
+        Ok(SessionAppendOutcome::Durable)
     }
 }
 
@@ -664,7 +672,7 @@ pub(crate) fn try_record_session_event_batch(
             )
         })
         .collect();
-    session.append_owned_batch(events)
+    session.append_owned_batch(events).map(|_| ())
 }
 
 #[cfg(test)]
@@ -686,6 +694,22 @@ mod tests {
             json!({"text":"hello"}),
         );
         session.append(&event).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::symlink_metadata(session.path().parent().unwrap())
+                    .unwrap()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                fs::symlink_metadata(session.path()).unwrap().mode() & 0o777,
+                0o600
+            );
+        }
 
         let events = session.read_events().unwrap();
         assert_eq!(events.len(), 1);
@@ -855,6 +879,7 @@ mod tests {
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.open("metadata-fails").unwrap();
         fs::create_dir_all(metadata_path_for_session(&session)).unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         session
             .append(&SessionEvent::new(
@@ -1001,7 +1026,6 @@ mod tests {
             &mut writer,
             b"{\"event_type\":\"new\",\"payload\":{}}\n",
             original.len() as u64,
-            Path::new("session.jsonl"),
         )
         .unwrap_err()
         .to_string();
@@ -1010,6 +1034,27 @@ mod tests {
         assert_eq!(writer.bytes, original);
     }
 
+    #[test]
+    fn session_append_reports_uncertain_state_when_rollback_fails() {
+        struct UnrecoverableWriter;
+        impl DurableSessionWriter for UnrecoverableWriter {
+            fn write_all_durable(&mut self, _: &[u8]) -> std::io::Result<()> {
+                Err(std::io::Error::other("write"))
+            }
+            fn flush_durable(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn sync_data_durable(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn set_len_durable(&mut self, _: u64) -> std::io::Result<()> {
+                Err(std::io::Error::other("rollback"))
+            }
+        }
+        let mut writer = UnrecoverableWriter;
+        let error = append_event_line_durably(&mut writer, b"line\n", 0).unwrap_err();
+        assert!(error.to_string().contains("on-disk state uncertain"));
+    }
     #[test]
     fn session_append_flushes_and_syncs_event_line() {
         #[derive(Default)]
@@ -1051,7 +1096,7 @@ mod tests {
         let mut writer = RecordingWriter::default();
 
         let line = serialize_session_event_line(&event).unwrap();
-        append_event_line_durably(&mut writer, &line, 0, temp.path()).unwrap();
+        append_event_line_durably(&mut writer, &line, 0).unwrap();
 
         assert!(writer.flushed);
         assert!(writer.synced);

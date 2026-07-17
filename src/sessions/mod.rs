@@ -6,6 +6,7 @@ mod metadata;
 mod prune;
 mod read;
 mod scope;
+mod store;
 mod write;
 
 pub use event::SessionEvent;
@@ -15,8 +16,8 @@ pub(crate) use read::BoundedReadError;
 pub use read::{SessionReadDiagnostic, TolerantSessionEvents, validate_session_id};
 pub(crate) use write::try_record_session_event_batch;
 pub use write::{
-    SESSION_TITLE_EVENT, record_session_event, record_session_title, sanitize_session_title,
-    try_record_session_event,
+    SESSION_TITLE_EVENT, SessionAppendOutcome, record_session_event, record_session_title,
+    sanitize_session_title, try_record_session_event,
 };
 
 pub(crate) use event::SessionEventKind;
@@ -27,6 +28,9 @@ pub(crate) use metadata::{
 pub(crate) use prune::parse_prune_sessions_days;
 pub(crate) use read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES};
 pub(crate) use scope::resolve_session_scope_path;
+pub(crate) use store::prepare_session_root;
+#[cfg(test)]
+pub(crate) use store::secure_test_session_root;
 #[cfg(test)]
 pub(crate) use write::record_session_compaction;
 pub(crate) use write::{

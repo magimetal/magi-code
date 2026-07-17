@@ -896,6 +896,7 @@ fn conversation_replay_tolerates_truncated_session_tail() {
         ),
     )
     .unwrap();
+    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
 
     let replay = build_conversation_replay(Some(&session)).unwrap();
 
@@ -935,6 +936,7 @@ fn recent_events_context_tolerates_malformed_legacy_line() {
         ),
     )
     .unwrap();
+    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
 
     let report =
         recent_events_context_report(&session, ContextBudget::default().keep_recent_tokens)
@@ -998,6 +1000,7 @@ fn recent_events_context_tail_omits_older_large_session_and_reports_diagnostic()
         ),
     )
     .unwrap();
+    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
 
     let report = recent_events_context_report(&session, usize::MAX).unwrap();
 
@@ -1032,6 +1035,7 @@ fn recent_events_context_report_surfaces_malformed_tail_diagnostics_without_text
         ),
     )
     .unwrap();
+    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
 
     let report = recent_events_context_report(&session, usize::MAX).unwrap();
 
@@ -1513,6 +1517,7 @@ fn conversation_replay_recovery_summary_redacts_secrets() {
             .join("\n"),
     )
     .unwrap();
+    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
 
     let replay = build_conversation_replay(Some(&session)).unwrap();
     let material = replay_material(&replay);
@@ -1572,6 +1577,7 @@ fn conversation_replay_recovery_summary_tolerates_malformed_jsonl() {
         ),
     )
     .unwrap();
+    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
 
     let replay = build_conversation_replay(Some(&session)).unwrap();
     let material = replay_material(&replay);

@@ -66,6 +66,7 @@ fn session_replay_read_diagnostics_emit_local_warning_without_provider_leak() {
         ),
     )
     .unwrap();
+    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
     let provider = ScriptedProvider::new(vec![text_done("done")]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();

@@ -29,6 +29,15 @@ pub fn validate_session_id(id: String) -> anyhow::Result<String> {
     }
     Ok(id)
 }
+
+fn open_session_file(session: &Session) -> anyhow::Result<fs::File> {
+    let root = session
+        .path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
+    super::store::open_existing_primary(root, &session.id)?
+        .ok_or_else(|| anyhow::anyhow!("session JSONL is missing"))
+}
 #[cfg(test)]
 pub(crate) fn latest_valid_event_timestamp_streaming(session: &Session) -> Option<SystemTime> {
     let file = fs::File::open(&session.path).ok()?;
@@ -183,7 +192,7 @@ impl Session {
         if !self.path.exists() {
             return Ok((Vec::new(), 0));
         }
-        let file = fs::File::open(&self.path)?;
+        let file = open_session_file(self)?;
         let mut reader = BufReader::new(file);
         let mut diagnostics = Vec::new();
         let mut omitted_diagnostics = 0usize;
@@ -261,7 +270,7 @@ impl Session {
                 cutoff_bytes: 0,
             });
         }
-        let file = fs::File::open(&self.path)?;
+        let file = open_session_file(self)?;
         let lines = BufReader::new(file)
             .lines()
             .enumerate()
@@ -288,15 +297,14 @@ impl Session {
                 cutoff_bytes: 0,
             });
         }
-        let metadata = fs::File::open(&self.path)?.metadata()?;
+        let metadata = open_session_file(self)?.metadata()?;
         let file_len = metadata.len();
         let max_read_bytes_u64 = u64::try_from(max_read_bytes).unwrap_or(u64::MAX);
         if file_len <= max_read_bytes_u64 {
             return self.read_recent_events_tolerant(max_events, max_retained_bytes);
         }
-
         let start = file_len - max_read_bytes_u64;
-        let mut file = fs::File::open(&self.path)?;
+        let mut file = open_session_file(self)?;
         file.seek(SeekFrom::Start(start))?;
         let mut tail = Vec::with_capacity(max_read_bytes);
         file.take(max_read_bytes_u64).read_to_end(&mut tail)?;
@@ -406,7 +414,7 @@ impl Session {
     fn read_event_lines_streaming(
         &self,
     ) -> anyhow::Result<impl Iterator<Item = anyhow::Result<(SessionEvent, usize)>> + '_> {
-        let file = fs::File::open(&self.path)?;
+        let file = open_session_file(self)?;
         Ok(BufReader::new(file)
             .lines()
             .enumerate()
@@ -520,6 +528,7 @@ mod tests {
         let recent_line = serde_json::to_string(&recent).unwrap();
         fs::create_dir_all(session.path().parent().unwrap()).unwrap();
         fs::write(session.path(), format!("{padded_line}\n{recent_line}\n")).unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         let max_bytes = padded_compact_len + recent_line.len() + 2;
         let events = session.read_recent_events(10, max_bytes).unwrap();
@@ -555,6 +564,7 @@ mod tests {
             ),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         assert!(session.read_events().is_err());
         let tolerant = session.read_events_tolerant().unwrap();
@@ -579,6 +589,7 @@ mod tests {
             lines.push(format!("not json {index}"));
         }
         fs::write(session.path(), lines.join("\n")).unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         let tolerant = session.read_events_tolerant().unwrap();
 
@@ -623,6 +634,7 @@ mod tests {
             ),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         let tolerant = session.read_recent_events_tolerant(10, 4096).unwrap();
 
@@ -650,6 +662,7 @@ mod tests {
             format!("{}\n{malformed}\n", serde_json::to_string(&valid).unwrap()),
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         let error = session
             .read_recent_events_tolerant(10, 64)
