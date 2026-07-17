@@ -260,6 +260,8 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::fs::MetadataExt;
+
         let root_file = open_root(root).map_err(|error| io::Error::other(error.to_string()))?;
         let name_c = std::ffi::CString::new(name.clone()).expect("validated session filename");
         let fd = unsafe {
@@ -273,19 +275,176 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
         let candidate = unsafe { fs::File::from_raw_fd(fd) };
-        validate_file_metadata(&candidate.metadata()?)
+        let candidate_metadata = candidate.metadata()?;
+        validate_file_metadata(&candidate_metadata)
             .map_err(|error| io::Error::other(error.to_string()))?;
-        let result = unsafe { libc::unlinkat(root_file.as_raw_fd(), name_c.as_ptr(), 0) };
+
+        #[cfg(test)]
+        replace_primary_after_validation(root, &name)?;
+
+        // POSIX has no conditional unlink-by-identity. Move pathname into a private,
+        // newly-created directory, then inspect moved object. On mismatch, hard-link it
+        // back with no-overwrite semantics; this never unlinks a replacement.
+        let quarantine_name = format!(
+            ".{name}.prune-{}",
+            NEXT_QUARANTINE.fetch_add(1, Ordering::Relaxed)
+        );
+        let quarantine_c =
+            std::ffi::CString::new(quarantine_name.as_str()).expect("generated quarantine name");
+        let mkdir_result = unsafe {
+            libc::mkdirat(
+                root_file.as_raw_fd(),
+                quarantine_c.as_ptr(),
+                SESSION_ROOT_MODE as libc::mode_t,
+            )
+        };
+        if mkdir_result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let quarantine_fd = unsafe {
+            libc::openat(
+                root_file.as_raw_fd(),
+                quarantine_c.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        if quarantine_fd < 0 {
+            let error = io::Error::last_os_error();
+            unsafe {
+                libc::unlinkat(
+                    root_file.as_raw_fd(),
+                    quarantine_c.as_ptr(),
+                    libc::AT_REMOVEDIR,
+                )
+            };
+            return Err(error);
+        }
+        let entry_c = std::ffi::CString::new("entry").unwrap();
+        let moved = unsafe {
+            libc::renameat(
+                root_file.as_raw_fd(),
+                name_c.as_ptr(),
+                quarantine_fd,
+                entry_c.as_ptr(),
+            )
+        };
+        if moved != 0 {
+            let error = io::Error::last_os_error();
+            unsafe {
+                libc::close(quarantine_fd);
+                libc::unlinkat(
+                    root_file.as_raw_fd(),
+                    quarantine_c.as_ptr(),
+                    libc::AT_REMOVEDIR,
+                );
+            }
+            return Err(error);
+        }
+
+        let moved_fd = unsafe {
+            libc::openat(
+                quarantine_fd,
+                entry_c.as_ptr(),
+                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        if moved_fd < 0 {
+            let error = io::Error::last_os_error();
+            unsafe { libc::close(quarantine_fd) };
+            return Err(error);
+        }
+        let moved_file = unsafe { fs::File::from_raw_fd(moved_fd) };
+        let moved_metadata = moved_file.metadata()?;
+        let same_object = candidate_metadata.dev() == moved_metadata.dev()
+            && candidate_metadata.ino() == moved_metadata.ino();
+
+        if same_object {
+            let result = unsafe { libc::unlinkat(quarantine_fd, entry_c.as_ptr(), 0) };
+            if result != 0 {
+                let error = io::Error::last_os_error();
+                unsafe { libc::close(quarantine_fd) };
+                return Err(error);
+            }
+            unsafe { libc::close(quarantine_fd) };
+            let result = unsafe {
+                libc::unlinkat(
+                    root_file.as_raw_fd(),
+                    quarantine_c.as_ptr(),
+                    libc::AT_REMOVEDIR,
+                )
+            };
+            return if result == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            };
+        }
+
+        let restored = unsafe {
+            libc::linkat(
+                quarantine_fd,
+                entry_c.as_ptr(),
+                root_file.as_raw_fd(),
+                name_c.as_ptr(),
+                0,
+            )
+        };
+        if restored != 0 {
+            let error = io::Error::last_os_error();
+            unsafe { libc::close(quarantine_fd) };
+            return Err(error);
+        }
+        let result = unsafe { libc::unlinkat(quarantine_fd, entry_c.as_ptr(), 0) };
+        unsafe { libc::close(quarantine_fd) };
         if result != 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(())
+        unsafe {
+            libc::unlinkat(
+                root_file.as_raw_fd(),
+                quarantine_c.as_ptr(),
+                libc::AT_REMOVEDIR,
+            );
+        }
+        Err(io::Error::other(
+            "session store object changed during removal",
+        ))
     }
     #[cfg(not(unix))]
     {
         open_root(root).map_err(|error| io::Error::other(error.to_string()))?;
         fs::remove_file(root.join(name))
     }
+}
+
+#[cfg(unix)]
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(unix)]
+static NEXT_QUARANTINE: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+#[cfg(unix)]
+fn replace_primary_after_validation(root: &Path, name: &str) -> io::Result<()> {
+    if !REPLACE_PRIMARY_AFTER_VALIDATION.swap(false, Ordering::Relaxed) {
+        return Ok(());
+    }
+    let original = root.join(name);
+    let saved = root.join(format!("{name}.validated-object"));
+    fs::rename(&original, saved)?;
+    fs::write(&original, b"replacement")?;
+    set_mode(&original, SESSION_FILE_MODE).map_err(io::Error::from)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+static REPLACE_PRIMARY_AFTER_VALIDATION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+#[cfg(unix)]
+fn arm_primary_replacement() {
+    REPLACE_PRIMARY_AFTER_VALIDATION.store(true, Ordering::Relaxed);
 }
 
 #[cfg(test)]
@@ -330,6 +489,27 @@ mod tests {
         set_mode(&root.join("old.jsonl"), SESSION_FILE_MODE).unwrap();
         remove_primary(&root, "old").unwrap();
         assert!(!root.join("old.jsonl").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn production_remove_retains_replacement_after_validation_race() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        prepare_session_root(&root).unwrap();
+        let path = root.join("raced.jsonl");
+        fs::write(&path, b"validated").unwrap();
+        set_mode(&path, SESSION_FILE_MODE).unwrap();
+
+        arm_primary_replacement();
+        let error = remove_primary(&root, "raced").unwrap_err();
+
+        assert!(error.to_string().contains("changed during removal"));
+        assert_eq!(fs::read(&path).unwrap(), b"replacement");
+        assert_eq!(
+            fs::read(root.join("raced.jsonl.validated-object")).unwrap(),
+            b"validated"
+        );
     }
 
     #[cfg(unix)]
