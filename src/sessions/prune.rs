@@ -4,7 +4,7 @@ use super::metadata::{
     session_from_entry, session_metadata_for_listing,
 };
 use super::read::validate_session_id;
-use super::store::validate_path_file;
+use super::store::{remove_primary, validate_path_file};
 use crate::persistence::CrossProcessFileLock;
 use std::{
     fs,
@@ -108,7 +108,14 @@ impl SessionManager {
             SystemTime::now(),
             retention_days,
             active_session_id,
-            |path| fs::remove_file(path),
+            |path| {
+                let id = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.strip_suffix(".jsonl"))
+                    .unwrap_or_default();
+                remove_primary(&self.root, id)
+            },
         )
     }
 

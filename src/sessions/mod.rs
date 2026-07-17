@@ -16,8 +16,8 @@ pub(crate) use read::BoundedReadError;
 pub use read::{SessionReadDiagnostic, TolerantSessionEvents, validate_session_id};
 pub(crate) use write::try_record_session_event_batch;
 pub use write::{
-    SESSION_TITLE_EVENT, SessionAppendOutcome, record_session_event, record_session_title,
-    sanitize_session_title, try_record_session_event,
+    SESSION_TITLE_EVENT, SessionAppendError, SessionAppendOutcome, record_session_event,
+    record_session_title, sanitize_session_title, try_record_session_event,
 };
 
 pub(crate) use event::SessionEventKind;

@@ -40,7 +40,8 @@ fn open_session_file(session: &Session) -> anyhow::Result<fs::File> {
 }
 #[cfg(test)]
 pub(crate) fn latest_valid_event_timestamp_streaming(session: &Session) -> Option<SystemTime> {
-    let file = fs::File::open(&session.path).ok()?;
+    let root = session.path.parent()?;
+    let file = super::store::open_existing_primary(root, &session.id).ok()??;
     let mut latest = None;
     for line in BufReader::new(file).lines() {
         let Ok(line) = line else {

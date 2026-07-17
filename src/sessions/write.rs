@@ -15,6 +15,30 @@ pub enum SessionAppendOutcome {
     Durable,
     DurableJsonlMetadataUpdateFailed,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionAppendError {
+    NotWritten(String),
+    RolledBack(String),
+    Uncertain(String),
+}
+
+impl std::fmt::Display for SessionAppendError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotWritten(message) => write!(formatter, "session append not written: {message}"),
+            Self::RolledBack(message) => write!(formatter, "session append rolled back: {message}"),
+            Self::Uncertain(message) => {
+                write!(
+                    formatter,
+                    "session append outcome uncertain: on-disk state uncertain: {message}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for SessionAppendError {}
 use anyhow::Context;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -228,10 +252,10 @@ fn rotate_session_history(
     } else {
         None
     };
-    let old_len = session
-        .path
-        .metadata()
-        .map(|metadata| metadata.len())
+    let old_len = open_secure_session_path(&session.path)?
+        .as_ref()
+        .map(|file| file.metadata().map(|metadata| metadata.len()))
+        .transpose()?
         .unwrap_or(0);
     let suffix_start = cutoff_byte_offset.min(old_len);
     let checkpoint = SessionEvent::new_kind(
@@ -269,8 +293,7 @@ fn rotate_session_history(
             archive_file.mode(super::store::SESSION_FILE_MODE);
         }
         let mut archive_file = archive_file.open(&archive_temp)?;
-        if session.path.exists() {
-            let mut source = fs::File::open(&session.path)?;
+        if let Some(mut source) = open_secure_session_path(&session.path)? {
             std::io::copy(&mut source, &mut archive_file)?;
         }
         archive_file.sync_all()?;
@@ -298,8 +321,7 @@ fn rotate_session_history(
     }
     let mut active_file = active_file.open(&temporary)?;
     active_file.write_all(&checkpoint_line)?;
-    if session.path.exists() {
-        let mut source = fs::File::open(&session.path)?;
+    if let Some(mut source) = open_secure_session_path(&session.path)? {
         source.seek(std::io::SeekFrom::Start(suffix_start))?;
         std::io::copy(&mut source, &mut active_file)?;
     }
@@ -322,6 +344,20 @@ fn rotate_session_history(
     Ok(())
 }
 
+fn open_secure_session_path(path: &Path) -> anyhow::Result<Option<fs::File>> {
+    let root = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| anyhow::anyhow!("session file has no filename"))?;
+    let id = name
+        .strip_suffix(".jsonl")
+        .ok_or_else(|| anyhow::anyhow!("session file has unexpected name"))?;
+    super::store::open_existing_primary(root, id)
+}
+
 #[derive(Debug)]
 pub(crate) struct SessionSnapshot {
     len: u64,
@@ -331,10 +367,10 @@ pub(crate) struct SessionSnapshot {
 }
 
 pub(crate) fn capture_session_snapshot(path: &Path) -> anyhow::Result<Option<SessionSnapshot>> {
-    let Ok(metadata) = fs::metadata(path) else {
+    let Some(mut file) = open_secure_session_path(path)? else {
         return Ok(None);
     };
-    let mut file = fs::File::open(path)?;
+    let metadata = file.metadata()?;
     let mut prefix = vec![0; usize::try_from(metadata.len().min(4096)).unwrap_or(4096)];
     file.read_exact(&mut prefix)?;
     let mut digest = Sha256::new();
@@ -529,14 +565,13 @@ fn append_event_line_durably(
     writer: &mut dyn DurableSessionWriter,
     line: &[u8],
     pre_append_len: u64,
-) -> anyhow::Result<()> {
+) -> Result<(), SessionAppendError> {
     let append = |writer: &mut dyn DurableSessionWriter, error: std::io::Error, stage: &str| {
+        let message = format!("failed to {stage} session JSONL event: {error}");
         if rollback_session_append(writer, pre_append_len) {
-            anyhow::anyhow!("failed to {stage} session JSONL event; append rolled back: {error}")
+            SessionAppendError::RolledBack(message)
         } else {
-            anyhow::anyhow!(
-                "failed to {stage} session JSONL event; on-disk state uncertain: {error}"
-            )
+            SessionAppendError::Uncertain(message)
         }
     };
     if let Err(error) = writer.write_all_durable(line) {
@@ -775,6 +810,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let path = temp.path().join("session.jsonl");
         fs::write(&path, b"shared prefix\noriginal generation\n").unwrap();
+        crate::sessions::store::secure_test_session_root(temp.path());
         let snapshot = capture_session_snapshot(&path).unwrap();
         let backup = temp.path().join("session.backup");
         fs::rename(&path, backup).unwrap();
@@ -783,6 +819,7 @@ mod tests {
             b"shared prefix\nreplacement generation with growth\n",
         )
         .unwrap();
+        crate::sessions::store::secure_test_session_root(temp.path());
 
         let error = validate_session_snapshot(&path, Some(snapshot.as_ref().unwrap())).unwrap_err();
         assert!(error.to_string().contains("generation mismatch"));

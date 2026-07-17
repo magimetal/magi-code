@@ -1,7 +1,7 @@
 use super::event::{SessionEvent, SessionEventKind};
 use super::manager::{Session, SessionInternalDiagnostic, SessionListReport, SessionManager};
 use super::read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES, validate_session_id};
-use super::store::{validate_existing_file, validate_path_file};
+use super::store::{open_existing_named, validate_existing_file, validate_path_file};
 use super::write::{
     COMPACTION_SCHEMA_VERSION, sanitize_compaction_summary, sanitize_session_title,
 };
@@ -306,11 +306,21 @@ fn read_session_metadata_with_policy(
     require_complete: bool,
 ) -> anyhow::Result<Option<SessionMetadataRecord>> {
     let path = metadata_path_for_session(session);
-    if !session.path.exists() || validate_existing_file(&path)?.is_none() {
+    let root = session
+        .path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("metadata path has no filename"))?
+        .to_string_lossy();
+    if !session.path.exists() {
         return Ok(None);
     }
+    let Some(file) = open_existing_named(root, &name)? else {
+        return Ok(None);
+    };
     let mut bytes = Vec::new();
-    let file = std::fs::File::open(&path)?;
     file.take(MAX_SESSION_METADATA_BYTES.saturating_add(1))
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_SESSION_METADATA_BYTES {
@@ -347,14 +357,11 @@ pub(crate) fn read_session_metadata_for_append(
 ) -> anyhow::Result<Option<SessionMetadataRecord>> {
     read_session_metadata_with_policy(session, false)
 }
-
 fn write_session_metadata(session: &Session, record: &SessionMetadataRecord) -> anyhow::Result<()> {
+    let path = metadata_path_for_session(session);
+    validate_existing_file(&path)?;
     let bytes = serde_json::to_vec_pretty(record)?;
-    atomic_write_with_permissions(
-        &metadata_path_for_session(session),
-        &bytes,
-        Some(super::store::SESSION_FILE_MODE),
-    )
+    atomic_write_with_permissions(&path, &bytes, Some(super::store::SESSION_FILE_MODE))
 }
 
 pub(crate) fn rebuild_session_metadata_from_jsonl(

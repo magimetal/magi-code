@@ -18,6 +18,10 @@ pub(crate) fn prepare_session_root(root: &Path) -> anyhow::Result<()> {
 
 pub(crate) fn validate_session_root(root: &Path) -> anyhow::Result<()> {
     let metadata = fs::symlink_metadata(root)?;
+    validate_root_metadata(&metadata)
+}
+
+fn validate_root_metadata(metadata: &fs::Metadata) -> anyhow::Result<()> {
     if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
         anyhow::bail!("session root must be a non-symlink directory");
     }
@@ -45,34 +49,119 @@ pub(crate) fn validate_existing_file(path: &Path) -> anyhow::Result<Option<fs::M
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    if path_metadata.file_type().is_symlink() || !path_metadata.file_type().is_file() {
-        anyhow::bail!("session store object is not a regular file");
-    }
     validate_file_metadata(&path_metadata)?;
     Ok(Some(path_metadata))
 }
 
-pub(crate) fn open_primary(root: &Path, id: &str) -> anyhow::Result<(fs::File, bool)> {
-    validate_session_root(root)?;
-    let path = primary_path(root, id)?;
-    let existed = validate_existing_file(&path)?.is_some();
-    let mut options = fs::OpenOptions::new();
-    options.create(true).append(true).read(true);
+fn validate_file_metadata(metadata: &fs::Metadata) -> anyhow::Result<()> {
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+        anyhow::bail!("session store object is not a regular file");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            anyhow::bail!("session store object has unexpected hard links");
+        }
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            anyhow::bail!("session store object owner is not current user");
+        }
+        if metadata.mode() & 0o077 != 0 {
+            anyhow::bail!("session store object permissions are not owner-private");
+        }
+    }
+    Ok(())
+}
+
+fn open_root(root: &Path) -> anyhow::Result<fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
         options
-            .mode(SESSION_FILE_MODE)
-            .custom_flags(libc::O_NOFOLLOW);
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
+        let file = options.open(root)?;
+        validate_root_metadata(&file.metadata()?)?;
+        Ok(file)
     }
-    let file = options.open(&path)?;
-    let opened = file.metadata()?;
-    validate_file_metadata(&opened)?;
-    let current = fs::symlink_metadata(&path)?;
-    if !same_identity(&opened, &current) {
-        anyhow::bail!("session store object changed during open");
+    #[cfg(not(unix))]
+    {
+        validate_session_root(root)?;
+        Ok(fs::File::open(root)?)
     }
+}
+
+fn open_relative(root: &Path, name: &str, write: bool, create: bool) -> anyhow::Result<fs::File> {
+    #[cfg(unix)]
+    let root_file = open_root(root)?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let mut flags = if write {
+            libc::O_WRONLY | libc::O_APPEND
+        } else {
+            libc::O_RDONLY
+        };
+        flags |= libc::O_CLOEXEC | libc::O_NOFOLLOW;
+        if create {
+            flags |= libc::O_CREAT;
+        }
+        let mode = SESSION_FILE_MODE as libc::mode_t;
+        let name = std::ffi::CString::new(name)
+            .map_err(|_| anyhow::anyhow!("invalid session filename"))?;
+        let fd = unsafe {
+            libc::openat(
+                root_file.as_raw_fd(),
+                name.as_ptr(),
+                flags,
+                mode as libc::c_uint,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        let file = unsafe { fs::File::from_raw_fd(fd) };
+        validate_file_metadata(&file.metadata()?)?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        let path = root.join(name);
+        let mut options = fs::OpenOptions::new();
+        options
+            .read(!write)
+            .write(write)
+            .create(create)
+            .append(write);
+        let file = options.open(path)?;
+        validate_file_metadata(&file.metadata()?)?;
+        Ok(file)
+    }
+}
+
+pub(crate) fn open_primary(root: &Path, id: &str) -> anyhow::Result<(fs::File, bool)> {
+    let id = validate_session_id(id.to_string())?;
+    let name = format!("{id}.jsonl");
+    let existed = validate_existing_file(&root.join(&name))?.is_some();
+    let file = open_relative(root, &name, true, true)?;
     Ok((file, !existed))
+}
+
+pub(crate) fn open_existing_primary(root: &Path, id: &str) -> anyhow::Result<Option<fs::File>> {
+    let id = validate_session_id(id.to_string())?;
+    let name = format!("{id}.jsonl");
+    if validate_existing_file(&root.join(&name))?.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(open_relative(root, &name, false, false)?))
+}
+
+pub(crate) fn open_existing_named(root: &Path, name: &str) -> anyhow::Result<Option<fs::File>> {
+    if validate_existing_file(&root.join(name))?.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(open_relative(root, name, false, false)?))
 }
 
 pub(crate) fn validate_path_file(
@@ -88,35 +177,6 @@ pub(crate) fn validate_path_file(
     validate_existing_file(path)?.ok_or_else(|| anyhow::anyhow!("session store object is missing"))
 }
 
-fn validate_file_metadata(metadata: &fs::Metadata) -> anyhow::Result<()> {
-    if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
-        anyhow::bail!("session store object is not a regular file");
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.uid() != unsafe { libc::geteuid() } {
-            anyhow::bail!("session store object owner is not current user");
-        }
-        if metadata.mode() & 0o077 != 0 {
-            anyhow::bail!("session store object permissions are not owner-private");
-        }
-    }
-    Ok(())
-}
-
-fn same_identity(left: &fs::Metadata, right: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        left.dev() == right.dev() && left.ino() == right.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        left.len() == right.len() && left.modified().ok() == right.modified().ok()
-    }
-}
-
 fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -127,26 +187,6 @@ fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn open_existing_primary(root: &Path, id: &str) -> anyhow::Result<Option<fs::File>> {
-    validate_session_root(root)?;
-    let path = primary_path(root, id)?;
-    let Some(expected) = validate_existing_file(&path)? else {
-        return Ok(None);
-    };
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    let file = options.open(&path)?;
-    let opened = file.metadata()?;
-    if !same_identity(&expected, &opened) {
-        anyhow::bail!("session store object changed during open");
-    }
-    Ok(Some(file))
-}
 #[cfg(test)]
 pub(crate) fn secure_test_session_root(root: &Path) {
     fs::create_dir_all(root).unwrap();
@@ -159,5 +199,35 @@ pub(crate) fn secure_test_session_root(root: &Path) {
         {
             set_mode(&entry.path(), SESSION_FILE_MODE).unwrap();
         }
+    }
+}
+
+pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
+    let id = validate_session_id(id.to_string())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let name = std::ffi::CString::new(format!("{id}.jsonl"))
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    #[cfg(unix)]
+    let root_file = open_root(root).map_err(|error| io::Error::other(error.to_string()))?;
+    #[cfg(not(unix))]
+    let _ = open_root(root).map_err(|error| io::Error::other(error.to_string()))?;
+    #[cfg(not(unix))]
+    {
+        fs::remove_file(root.join(name.to_string_lossy().as_ref()))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        if validate_existing_file(&root.join(name.to_string_lossy().as_ref()))
+            .map_err(|error| io::Error::other(error.to_string()))?
+            .is_none()
+        {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        let result = unsafe { libc::unlinkat(root_file.as_raw_fd(), name.as_ptr(), 0) };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 }
