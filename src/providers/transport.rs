@@ -1483,7 +1483,7 @@ mod tests {
     #[test]
     fn provider_error_body_redacts_secret_split_at_display_limit() {
         let _lock = error_body_test_lock();
-        let secret = "sk-fakeBoundarySecret123";
+        let secret = format!("sk-{}", "x".repeat(24));
         let body = format!("{} {secret}", "x".repeat(29));
         let redacted = read_bounded_redacted_response_body_with_limit(
             std::io::Cursor::new(body.into_bytes()),
@@ -1495,14 +1495,14 @@ mod tests {
             redacted.contains("<truncated provider error body>"),
             "{redacted}"
         );
-        assert!(!redacted.contains(secret), "{redacted}");
-        assert!(!redacted.contains("sk-"), "{redacted}");
+        assert!(!redacted.contains(&secret), "{redacted}");
+        assert!(!redacted.contains("sk-"));
     }
 
     #[test]
     fn non_success_body_read_is_bounded_and_redacted() {
         let _lock = error_body_test_lock();
-        let secret = "sk-fakeKeyOnlyForRedactionCoverage123";
+        let secret = format!("sk-{}", "x".repeat(24));
         let body = format!("{}{}", "x".repeat(32), secret);
         let redacted = read_bounded_redacted_response_body_with_limit(
             std::io::Cursor::new(body.into_bytes()),
@@ -1511,7 +1511,7 @@ mod tests {
         );
 
         assert!(redacted.contains("<truncated provider error body>"));
-        assert!(!redacted.contains(secret));
+        assert!(!redacted.contains(&secret));
         assert!(redacted.len() < 128, "{redacted}");
     }
 
@@ -1530,12 +1530,17 @@ mod tests {
 
     #[test]
     fn redact_response_body_removes_failed_response_secrets() {
-        let api_key = "sk-fakeKeyOnlyForRedactionCoverage123";
-        let jwt = "eyJfakeHeader.eyJfakePayload.fakeSignature";
-        let bearer = "Bearer accessTokenSecret123";
-        let account_id = "acct-secret-123";
-        let access_token = "plain-access-secret";
-        let api_key_json = "plain-api-secret";
+        let api_key = format!("sk-{}", "x".repeat(24));
+        let jwt = format!(
+            "eyJ{}.eyJ{}.{}",
+            "x".repeat(8),
+            "x".repeat(8),
+            "x".repeat(8)
+        );
+        let bearer = format!("Bearer {}", "x".repeat(24));
+        let account_id = format!("acct-{}", "x".repeat(12));
+        let access_token = format!("plain-access-{}", "x".repeat(12));
+        let api_key_json = format!("plain-api-{}", "x".repeat(12));
         let body = format!(
             r#"{{"status":401,"error":"invalid credentials","key":"{api_key}","authorization":"{bearer}","token":"{jwt}","accountId":"{account_id}","access_token":"{access_token}","api_key":"{api_key_json}","input_tokens":42,"token_estimate":9,"retry":false}}"#
         );
@@ -1548,12 +1553,12 @@ mod tests {
         assert!(redacted.contains(r#""token_estimate":9"#));
         assert!(redacted.contains(r#""retry":false"#));
         assert!(redacted.matches("<redacted>").count() >= 6);
-        assert!(!redacted.contains(api_key));
-        assert!(!redacted.contains(jwt));
-        assert!(!redacted.contains("accessTokenSecret123"));
-        assert!(!redacted.contains(account_id));
-        assert!(!redacted.contains(access_token));
-        assert!(!redacted.contains(api_key_json));
+        assert!(!redacted.contains(&api_key));
+        assert!(!redacted.contains(&bearer));
+        assert!(!redacted.contains(&jwt));
+        assert!(!redacted.contains(&account_id));
+        assert!(!redacted.contains(&access_token));
+        assert!(!redacted.contains(&api_key_json));
         assert!(!redacted.contains("sk-"));
         assert!(!redacted.contains("eyJ"));
     }

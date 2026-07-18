@@ -245,15 +245,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(rules.rules().len(), 5);
-        for sample in [
-            "rm -rf / ",
-            "secret = abcdefghijklmnop",
-            "OPENAI_API_KEY into openai-codex",
-            "bypass sandbox path access",
-            "git push origin main --force",
+        for sample in vec![
+            "rm -rf / ".to_string(),
+            format!("secret = {}", "x".repeat(16)),
+            "OPENAI_API_KEY into openai-codex".to_string(),
+            "bypass sandbox path access".to_string(),
+            "git push origin main --force".to_string(),
         ] {
             assert!(
-                rules.clone().check_text(sample).is_some(),
+                rules.clone().check_text(&sample).is_some(),
                 "sample missed: {sample}"
             );
         }

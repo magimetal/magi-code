@@ -1475,12 +1475,16 @@ fn conversation_replay_recovery_summary_redacts_secrets() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.open("safe").unwrap();
+    let user_api_key = format!("sk-{}", "x".repeat(24));
+    let tool_bearer = format!("Bearer {}", "x".repeat(24));
+    let tool_api_key = format!("sk-{}", "x".repeat(24));
+    let diagnostic_bearer = format!("Bearer {}", "x".repeat(24));
     let raw_events = [
         SessionEvent::new(
             "user_input",
             session.id().to_string(),
             temp.path().to_path_buf(),
-            json!({"text":"recover without leaking api_key=sk-rawSecret123"}),
+            json!({"text":format!("recover without leaking api_key={user_api_key}")}),
         ),
         SessionEvent::new(
             "tool_call",
@@ -1492,13 +1496,13 @@ fn conversation_replay_recovery_summary_redacts_secrets() {
             "tool_result",
             session.id().to_string(),
             temp.path().to_path_buf(),
-            json!({"call_id":"secret_call","result":{"tool_name":"subagents","success":true,"content":"PASS bearer rawBearerToken999 api_key=sk-toolSecret456 code=SECRETCODE"}}),
+            json!({"call_id":"secret_call","result":{"tool_name":"subagents","success":true,"content":format!("PASS {tool_bearer} api_key={tool_api_key} code=SECRETCODE")}}),
         ),
         SessionEvent::new(
             "diagnostic",
             session.id().to_string(),
             temp.path().to_path_buf(),
-            json!({"message":"request body failed Authorization: Bearer rawDiagnosticToken999"}),
+            json!({"message":format!("request body failed Authorization: {diagnostic_bearer}")}),
         ),
         SessionEvent::new(
             "user_input",
@@ -1524,12 +1528,12 @@ fn conversation_replay_recovery_summary_redacts_secrets() {
 
     assert!(material.contains("<redacted>"));
     for secret in [
-        "sk-rawSecret123",
-        "rawBearerToken999",
-        "sk-toolSecret456",
-        "rawDiagnosticToken999",
+        user_api_key.as_str(),
+        tool_bearer.as_str(),
+        tool_api_key.as_str(),
+        diagnostic_bearer.as_str(),
     ] {
-        assert!(!material.contains(secret), "leaked {secret}");
+        assert!(!material.contains(secret), "leaked generated fixture");
     }
     assert!(material.contains("code=SECRETCODE"));
 }

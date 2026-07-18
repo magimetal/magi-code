@@ -4,7 +4,7 @@
 
 ## Merge-ready crates.io preparation
 
-- Keep `Cargo.toml` at intentional version `0.60.0` until operator chooses release version.
+- Keep `Cargo.toml` at intentional version `0.61.0` for this first crates.io publication.
 - Review `cargo package --list`, generated archive, LICENSE, README, prompts, and runtime assets.
 - Confirm archive and docs identify Apache License 2.0 plus Commons Clause as source-available and non-OSI: modification, free redistribution, and free sublicensing remain allowed when required notices are retained; internal commercial use remains allowed; paid sale of magi-code or a substantially functionality-derived paid product/service is prohibited. Cargo metadata must retain `license-file = "LICENSE"` and omit a combined SPDX expression.
 - Run `cargo package --locked` and `cargo publish --dry-run --locked`; dry-run is non-publishing verification.
@@ -42,8 +42,7 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --
 
 ## Merge verification handoff
 
-Because merge preparation runs on a dirty working tree, Cargo package checks use `--allow-dirty`. After committing this change, before merge, rerun clean-tree package gates from repository root:
-
+After committing this change, run clean-tree package gates from repository root:
 ```sh
 cargo package --list
 cargo package --locked
@@ -59,6 +58,19 @@ Do not run `cargo publish`; only a later operator may publish after merge and ap
 - Every stable release needs matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+
+## Release `v0.61.0`
+
+`v0.61.0` is the first crates.io publication, moving normal installation to Cargo while retaining immutable GitHub source/release references.
+
+Before publication:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.61.0`, `CHANGELOG.md` has a non-empty `0.61.0` section, and README install/update guidance is aligned.
+2. Confirm package metadata retains `license-file = "LICENSE"`; terms are Apache License 2.0 plus Commons Clause, source-available and non-OSI.
+3. Verify with `cargo fmt --check`, `cargo check --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, locked help/version checks, package/archive inspection, and `cargo publish --dry-run --locked`.
+4. After explicit human confirmation, publish once with `cargo publish --locked`; do not reuse or republish this version.
+
+Do not publish `v0.61.0` from a dirty tree, before legal/business approval, or before confirming crates.io name ownership and Cargo authentication without exposing credentials.
 
 ## Release `v0.60.0`
 

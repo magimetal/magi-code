@@ -284,16 +284,21 @@ mod tests {
     fn write_redacts_persisted_messages_and_input_material_without_changing_key_metadata() {
         let temp_dir = tempfile::tempdir().expect("temp dir");
         let cache = ContextCache::new(temp_dir.path().to_path_buf());
+        let message_bearer = format!("Bearer message{}", "x".repeat(24));
+        let provider_token = format!("sk-{}", "x".repeat(24));
+        let input_bearer = format!("Bearer input{}", "x".repeat(24));
+        let input_api_key = "input-secret";
+        let message_api_key = "message-secret";
         let entry = ContextCacheEntry {
             key: "a".repeat(64),
             token_estimate: 42,
             messages: vec![
-                ChatMessage::user("api_key='message-secret' Bearer messageBearerSecret"),
-                ChatMessage::assistant("provider token sk-messageSecret123456789"),
+                ChatMessage::user(format!("api_key='{message_api_key}' {message_bearer}")),
+                ChatMessage::assistant(format!("provider token {provider_token}")),
             ],
-            input_material:
-                "input api_key=input-secret Bearer inputBearerSecret sk-inputSecret123456789"
-                    .to_string(),
+            input_material: format!(
+                "input api_key={input_api_key} {input_bearer} {provider_token}"
+            ),
         };
 
         cache.write(&entry).expect("write cache entry");
@@ -305,18 +310,15 @@ mod tests {
             "{persisted}"
         );
         assert!(persisted.contains("\"token_estimate\": 42"), "{persisted}");
-        assert!(!persisted.contains("message-secret"), "{persisted}");
-        assert!(!persisted.contains("messageBearerSecret"), "{persisted}");
-        assert!(
-            !persisted.contains("sk-messageSecret123456789"),
-            "{persisted}"
-        );
-        assert!(!persisted.contains("input-secret"), "{persisted}");
-        assert!(!persisted.contains("inputBearerSecret"), "{persisted}");
-        assert!(
-            !persisted.contains("sk-inputSecret123456789"),
-            "{persisted}"
-        );
+        for secret in [
+            message_api_key,
+            message_bearer.as_str(),
+            provider_token.as_str(),
+            input_api_key,
+            input_bearer.as_str(),
+        ] {
+            assert!(!persisted.contains(secret), "{persisted}");
+        }
         assert!(
             persisted.contains("<redacted>") || persisted.contains("[REDACTED]"),
             "{persisted}"

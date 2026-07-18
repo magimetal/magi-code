@@ -194,7 +194,7 @@ while True:
     elif method in ('initialized','textDocument/didOpen','textDocument/didChange'):
         pass
     elif method == 'textDocument/references':
-        send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32000,'message':'api_key=sk-lspSecret123456 token=plain-secret'}})
+        send({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32000,'message':'api_key=' + 'sk-' + ('x' * 24) + ' token=' + ('x' * 16)}})
     elif method == 'shutdown':
         send({'jsonrpc':'2.0','id':msg['id'],'result':None})
     elif method == 'exit':
@@ -208,6 +208,8 @@ while True:
         let temp = tempfile::TempDir::new().unwrap();
         let path = temp.path().join("lib.rs");
         fs::write(&path, "fn main() {}\n").unwrap();
+        let api_key = format!("sk-{}", "x".repeat(24));
+        let token = "x".repeat(16);
         let mut settings = Settings {
             lsp: LspSettings {
                 enabled: true,
@@ -240,7 +242,7 @@ while True:
 
         assert!(!result.success);
         assert!(result.content.contains("<redacted>"), "{}", result.content);
-        assert!(!result.content.contains("sk-lspSecret123456"));
-        assert!(!result.content.contains("plain-secret"));
+        assert!(!result.content.contains(&api_key));
+        assert!(!result.content.contains(&token));
     }
 }

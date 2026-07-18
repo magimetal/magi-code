@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn subagents_rendering_does_not_leak_child_secret_payloads() {
-        let secret = "sk-childSecret123456";
+        let secret = format!("sk-{}", "x".repeat(24));
         let summary = tool_display_summary(
             &call(
                 "subagents",
@@ -674,18 +674,18 @@ mod tests {
                 ("failed".to_string(), "1".to_string()),
             ]
         );
-        assert!(!format!("{summary:?}").contains(secret));
+        assert!(!format!("{summary:?}").contains(&secret));
     }
 
     #[test]
     fn activity_renderer_redacts_secret_values() {
-        let secret = "sk-testSecret123456";
+        let secret = format!("sk-{}", "x".repeat(24));
         let summary = tool_display_summary(
             &call("bash", json!({"command": format!("echo {secret}")})),
             &result("bash", true, "ok", json!({})),
         );
         assert!(summary.label.contains("<redacted>"));
-        assert!(!summary.label.contains(secret));
+        assert!(!summary.label.contains(&secret));
     }
 
     #[test]

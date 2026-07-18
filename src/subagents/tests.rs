@@ -931,11 +931,11 @@ fn failed_subagent_result_redacts_sensitive_error_text() {
             cwd: None,
         },
         PathBuf::from("."),
-        "child failed with api_key = sk-subagentSecret123456".to_string(),
+        format!("child failed with api_key = sk-{}", "x".repeat(24)),
     );
 
     let error = result.error.as_deref().unwrap();
-    assert!(!error.contains("sk-subagentSecret123456"));
+    assert!(!error.contains(&format!("sk-{}", "x".repeat(24))));
     assert!(error.contains("<redacted>"), "{error}");
 }
 

@@ -280,7 +280,7 @@ fn custom_provider_debug_redacts_api_key() {
     let provider = OpenAiCompatibleProvider::custom(
         "local-ai",
         "model-a",
-        Some("sk-test-FAKE".to_string()),
+        Some("<API_KEY>".to_string()),
         "http://localhost:8080/v1",
         false,
         NoopTransport,
@@ -292,7 +292,7 @@ fn custom_provider_debug_redacts_api_key() {
     assert!(debug.contains("model-a"));
     assert!(debug.contains("http://localhost:8080/v1/chat/completions"));
     assert!(debug.contains("<redacted>"));
-    assert!(!debug.contains("sk-test-FAKE"));
+    assert!(!debug.contains("<API_KEY>"));
 }
 
 #[test]
@@ -662,15 +662,15 @@ fn codex_responses_body_strips_chat_tool_calls_from_replayed_response_items() {
 
 #[test]
 fn custom_responses_failure_diagnostic_redacts_secrets() {
-    let api_key = "runtime-header-secret";
-    let body_secret = ["sk", "fakeKeyOnlyForRedactionCoverage123"].join("-");
-    let jwt = "eyJfakeHeader.eyJfakePayload.fakeSignature";
-    let bearer = ["Bearer", "bodySecret123"].join(" ");
-    let account_id = "acct-secret-123";
+    let api_key = "<RUNTIME_HEADER_SECRET>".to_string();
+    let body_secret = "<BODY_SECRET>".to_string();
+    let jwt = "<JWT>".to_string();
+    let bearer = "<BEARER>".to_string();
+    let account_id = "<ACCOUNT_ID>".to_string();
     let mut body_json = serde_json::Map::new();
     body_json.insert("error".to_string(), Value::String("invalid".to_string()));
     body_json.insert("api_key".to_string(), Value::String(body_secret.clone()));
-    body_json.insert("authorization".to_string(), Value::String(bearer));
+    body_json.insert("authorization".to_string(), Value::String(bearer.clone()));
     body_json.insert("token".to_string(), Value::String(jwt.to_string()));
     body_json.insert(
         "accountId".to_string(),
@@ -714,23 +714,23 @@ fn custom_responses_failure_diagnostic_redacts_secrets() {
     assert!(error.contains("/v1/responses"), "{error}");
     assert!(error.contains("401 Unauthorized"), "{error}");
     assert!(error.contains("invalid"), "{error}");
-    assert!(!error.contains(api_key), "{error}");
+    assert!(!error.contains(&api_key), "{error}");
     assert!(!error.contains(&body_secret), "{error}");
-    assert!(!error.contains("bodySecret123"), "{error}");
-    assert!(!error.contains(jwt), "{error}");
-    assert!(!error.contains(account_id), "{error}");
+    assert!(!error.contains(&bearer), "{error}");
+    assert!(!error.contains(&jwt), "{error}");
+    assert!(!error.contains(&account_id), "{error}");
 }
 
 #[test]
 fn model_catalog_failure_body_is_bounded() {
-    let secret = "sk-fakeKeyOnlyForRedactionCoverage123";
+    let secret = "<API_KEY>".to_string();
     let body = format!(
         r#"{{"error":"invalid","api_key":"{secret}","detail":"{}"}}"#,
         "x".repeat(crate::providers::transport::PROVIDER_ERROR_BODY_MAX_BYTES + 512)
     );
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
-        "http://127.0.0.1:{}/v1/models?api_key=query-secret#fragment",
+        "http://127.0.0.1:{}/v1/models?api_key=fixture#fragment",
         listener.local_addr().unwrap().port()
     );
     let response_body = body.clone();
@@ -764,9 +764,9 @@ fn model_catalog_failure_body_is_bounded() {
     assert!(error.contains("local-ai model discovery failed"), "{error}");
     assert!(error.contains("500 Internal Server Error"), "{error}");
     assert!(error.contains("http://127.0.0.1:"), "{error}");
-    assert!(!error.contains("query-secret"), "{error}");
+    assert!(!error.contains("fixture"), "{error}");
     assert!(!error.contains("fragment"), "{error}");
-    assert!(!error.contains(secret), "{error}");
+    assert!(!error.contains(&secret), "{error}");
     assert!(error.contains("<truncated provider error body>"), "{error}");
     assert!(
         error.len() < crate::providers::transport::PROVIDER_ERROR_BODY_MAX_BYTES + 1024,
@@ -777,7 +777,7 @@ fn model_catalog_failure_body_is_bounded() {
 
 #[test]
 fn model_catalog_send_error_sanitizes_credential_url() {
-    let secret = "sk-test-FAKE";
+    let secret = "<API_KEY>".to_string();
     let request = HttpRequest {
         method: "GET".to_string(),
         url: format!("http://user:password@127.0.0.1:9/v1/models?api_key={secret}#frag"),
@@ -798,7 +798,7 @@ fn model_catalog_send_error_sanitizes_credential_url() {
         "{error}"
     );
     assert!(error.contains("http://127.0.0.1:9/v1/models"), "{error}");
-    assert!(!error.contains(secret), "{error}");
+    assert!(!error.contains(&secret), "{error}");
     assert!(!error.contains("user"), "{error}");
     assert!(!error.contains("password"), "{error}");
     assert!(!error.contains("api_key"), "{error}");
@@ -923,12 +923,8 @@ fn no_tools_requests_omit_tool_fields_from_provider_bodies() {
     assert!(responses_body.get("tool_choice").is_none());
     assert!(responses_body.get("parallel_tool_calls").is_none());
 
-    let codex_provider = OpenAiCodexProvider::new(
-        "gpt-5",
-        "not-a-real-token",
-        Some("acct".to_string()),
-        NoopTransport,
-    );
+    let codex_provider =
+        OpenAiCodexProvider::new("gpt-5", "<TOKEN>", Some("acct".to_string()), NoopTransport);
     let codex_body = codex_provider.build_http_request(&request).unwrap().body;
     assert!(codex_body.get("tools").is_none());
     assert!(codex_body.get("tool_choice").is_none());

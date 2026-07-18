@@ -160,7 +160,7 @@ fn activity_detail_omits_visible_preview_truncation_marker() {
 fn activity_detail_renders_subagent_prompt_detail() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("call_subagents/g1");
-    let secret = "sk-testSecret123456";
+    let secret = format!("sk-{}", "x".repeat(24));
     let prompt = format!(
         "Subagent g1 task intent:\ninspect detail\n\nAgent label/persona: issue-43-plan\n\nTask context:\nvisible context line\napi_key={secret}\nfinal context line\n"
     );
@@ -184,7 +184,7 @@ fn activity_detail_renders_subagent_prompt_detail() {
     );
     assert!(detail.contains("visible context line"), "{detail}");
     assert!(detail.contains("final context line"), "{detail}");
-    assert!(!detail.contains(secret), "{detail}");
+    assert!(!detail.contains(&secret), "{detail}");
     assert!(detail.contains("api_key=<redacted>"), "{detail}");
 }
 
@@ -1027,8 +1027,11 @@ fn preview_is_sanitized_without_truncating_detail_content() {
     let id = ActivityId::new("n");
     state.apply_activity_event(ActivityEvent::Delta {
         id: id.clone(),
-        preview: "\u{1b}[31msecret=abc123456789012345678901234 bearer sk-test123456789\u{1b}[0m"
-            .to_string(),
+        preview: format!(
+            "\u{1b}[31msecret={} bearer sk-{}\u{1b}[0m",
+            "x".repeat(24),
+            "x".repeat(24)
+        ),
     });
     let preview = &state.nodes.get(&id).unwrap().preview;
     assert!(!preview.contains("\u{1b}"));

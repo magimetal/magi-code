@@ -62,6 +62,12 @@ Install from crates.io after first publication:
 cargo install magi-code --locked
 ```
 
+For this release, install exact version with:
+
+```sh
+cargo install magi-code --version 0.61.0 --locked
+```
+
 Before first publication, crates.io installation is unavailable; install from this checkout instead:
 
 ```sh
