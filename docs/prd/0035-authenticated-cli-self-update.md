@@ -1,6 +1,6 @@
 # PRD-0035: Authenticated CLI Self-Update
 
-- **Status:** Completed
+- **Status:** Superseded by ADR-0053
 - **Date:** 2026-05-22
 - **Author:** Magi Metal
 - **Related:** [PRD-0034](0034-mission-control-version-display-update-notification.md), [Release Process](../release.md)
@@ -117,11 +117,16 @@ For distribution where the repository or install endpoint requires authenticatio
 - Displayed updater output is bounded and sanitized before truncation/display, with no raw stdout/stderr passthrough and no provider credential reuse for install authentication.
 - README, release documentation, and PRD-0034 update-copy references were aligned to the authenticated SSH self-update path.
 - Implementation review passed after fixing sanitizer ordering. No ADR was required because the scoped implementation did not introduce durable install credentials, package-manager abstraction, or a broader distribution architecture.
+
+## Supersession Note
+
+This self-update scope is superseded by ADR-0053. Users install and update through crates.io with explicit Cargo commands; no `--update` command remains.
 - Verification passed: `cargo fmt --check`, `cargo check`, `cargo test self_update`, `cargo test update_check`, `cargo test cli::tests::update`, and `cargo clippy -- -D warnings`; implementation pass also reported full `cargo test` and `magi-code --help` checks passed.
 
 ## Revision History
 
 - 2026-05-22: Completed after implementation/review PASS; acceptance criteria checked, README/release documentation updated, and no ADR required for the scoped authenticated SSH Cargo self-update path.
+- 2026-07-11: Superseded by ADR-0053 after crates.io became the normal distribution channel and self-update code was removed.
 - 2026-05-22: Draft created.
 - 2026-05-22: Clarified authenticated install source as SSH Git remote `ssh://git@github.com/magimetal/magi-code.git`; retained immutable tag default over `--branch main` per release policy.
 - 2026-05-22: Activated after implementation plan review passed.

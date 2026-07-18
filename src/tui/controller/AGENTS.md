@@ -8,7 +8,7 @@ Main event loop, event drain, input dispatch, worker lifecycle, and side-effectf
 ```text
 src/tui/controller/
 ├── mod.rs             # module boundary, re-exports
-├── app_support.rs     # picker sizing, update check spawn, browser open, activity namespace
+├── app_support.rs     # picker sizing, browser open, activity namespace
 ├── drain.rs           # DrainResult and event application
 ├── pacing.rs          # RedrawIntent, cursor blink, timer math, mouse scroll coalescing
 └── app/               # MissionControlApp struct + split impl blocks

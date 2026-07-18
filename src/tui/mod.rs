@@ -64,7 +64,6 @@ use crate::{
     sessions::{Session, SessionEventKind, SessionManager, record_session_event},
     shell::ShellState,
     skills::{SkillDiscovery, filter_enabled_skills},
-    update_check::UpdateCheckResult,
 };
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -146,7 +145,6 @@ pub(crate) enum TuiEvent {
         session_id: String,
         title: String,
     },
-    UpdateCheck(UpdateCheckResult),
     SessionPreviewLoaded {
         request_id: u64,
         session_id: String,
@@ -184,7 +182,6 @@ pub(crate) struct TuiStartupLoaded {
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
 const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const FOOTER_GIT_BRANCH_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
-const UPDATE_CHECK_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) const INLINE_SEPARATOR_CHAR: char = '•';
 pub(crate) const PADDED_INLINE_SEPARATOR: &str = " • ";

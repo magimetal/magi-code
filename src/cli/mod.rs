@@ -23,9 +23,8 @@ mod validation;
 use output::CliOutputSink;
 use validation::{
     validate_dump_prompt_launch, validate_session_launch, validate_subcommand_launch,
-    validate_tui_launch, validate_update_launch,
+    validate_tui_launch,
 };
-
 pub(crate) type AppResult<T> = std::result::Result<T, AppError>;
 
 #[derive(Debug)]
@@ -113,12 +112,6 @@ fn prepare_session_for_launch(
     after_long_help = "Slash commands (interactive shell / Mission Control): /help, /login, /logout, /setmodel, /models, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /prune-sessions, /sessions, /skills, /tools, /subagents, /mcp, /system-prompt, /quit"
 )]
 pub struct CliArgs {
-    #[arg(
-        long,
-        help = "Update magi-code from the authenticated SSH Git release source and exit"
-    )]
-    pub update: bool,
-
     #[arg(long, help = "Run a single prompt and print the assistant response")]
     pub print: bool,
 
@@ -221,12 +214,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     if let Some(command) = &args.command {
         validate_subcommand_launch(&args)?;
         return runtime(run_subcommand(command));
-    }
-
-    if args.update {
-        validate_update_launch(&args)?;
-        let mut stderr = io::stderr();
-        return runtime(crate::self_update::run(&mut stderr));
     }
 
     let cwd = env::current_dir().map_err(AppError::runtime)?;
@@ -470,14 +457,6 @@ mod tests {
     }
 
     #[test]
-    fn validation_errors_map_to_usage_exit_code() {
-        let args = CliArgs::parse_from(["magi-code", "--update", "hello"]);
-        let err = validate_update_launch(&args).unwrap_err();
-        assert_eq!(err.exit_code(), std::process::ExitCode::from(2));
-        assert!(err.to_string().contains("PROMPT"));
-    }
-
-    #[test]
     fn clap_definition_is_valid() {
         <CliArgs as clap::CommandFactory>::command().debug_assert();
     }
@@ -494,53 +473,10 @@ mod tests {
     }
 
     #[test]
-    fn update_launch_rejects_session_provider_and_prompt_conflicts() {
-        for (argv, expected) in [
-            (vec!["magi-code", "--update", "--print"], "--print"),
-            (vec!["magi-code", "--update", "--tui"], "--tui"),
-            (
-                vec!["magi-code", "--update", "--tui-experimental"],
-                "--tui-experimental",
-            ),
-            (vec!["magi-code", "--update", "--continue"], "--continue"),
-            (vec!["magi-code", "--update", "--resume", "abc"], "--resume"),
-            (
-                vec!["magi-code", "--update", "--no-session"],
-                "--no-session",
-            ),
-            (
-                vec!["magi-code", "--update", "--provider", "local"],
-                "--provider",
-            ),
-            (vec!["magi-code", "--update", "--model", "gpt"], "--model"),
-            (
-                vec!["magi-code", "--update", "--api-key", "placeholder"],
-                "--api-key",
-            ),
-            (vec!["magi-code", "--update", "hello"], "PROMPT"),
-        ] {
-            let args = CliArgs::parse_from(argv);
-            let err = validate_update_launch(&args).unwrap_err().to_string();
-            assert!(err.contains(expected), "{err} should contain {expected}");
-        }
-    }
-
-    #[test]
-    fn update_flag_parses_without_other_startup_mode() {
-        let args = CliArgs::parse_from(["magi-code", "--update"]);
-        assert!(args.update);
-        validate_update_launch(&args).unwrap();
-    }
-
-    #[test]
-    fn tui_launch_rejects_print_update_and_trailing_prompt_before_tty_gate() {
+    fn tui_launch_rejects_print_and_trailing_prompt_before_tty_gate() {
         let args = CliArgs::parse_from(["magi-code", "--tui", "--print"]);
         let err = validate_tui_launch(&args).unwrap_err().to_string();
         assert!(err.contains("--tui cannot be combined with --print"));
-
-        let args = CliArgs::parse_from(["magi-code", "--tui", "--update"]);
-        let err = validate_tui_launch(&args).unwrap_err().to_string();
-        assert!(err.contains("--tui cannot be combined with --update"));
 
         let args = CliArgs::parse_from(["magi-code", "--tui", "hello"]);
         let err = validate_tui_launch(&args).unwrap_err().to_string();
@@ -563,13 +499,6 @@ mod tests {
         let args = CliArgs::parse_from(["magi-code", "--tui", "--tui-experimental"]);
         let err = validate_tui_launch(&args).unwrap_err().to_string();
         assert!(err.contains("--tui and --tui-experimental cannot be combined"));
-    }
-
-    #[test]
-    fn tui_experimental_launch_rejects_update_before_tty_gate() {
-        let args = CliArgs::parse_from(["magi-code", "--tui-experimental", "--update"]);
-        let err = validate_tui_launch(&args).unwrap_err().to_string();
-        assert!(err.contains("--tui-experimental cannot be combined with --update"));
     }
 
     #[test]

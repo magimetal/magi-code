@@ -21,7 +21,6 @@ use crate::rendering::DisplayLine;
 use crate::rendering::plain_projection;
 use crate::tool_display::format_tool_activity_detail_block;
 use crate::tui::{PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators};
-use crate::update_check::UpdateCheckResult;
 use ratatui::layout::Position;
 #[cfg(test)]
 use ratatui::text::Line;
@@ -208,7 +207,6 @@ pub(crate) struct MissionControlState {
 
     // footer/status and provider display state
     pub(crate) status: String,
-    pub(crate) update_notice: Option<String>,
     pub(crate) footer_session: String,
     pub(crate) footer_session_id: Option<String>,
     pub(crate) footer_cwd: String,
@@ -761,21 +759,6 @@ impl MissionControlState {
             ToastSeverity::Success,
             now,
         ));
-    }
-
-    pub(crate) fn apply_update_check_result(&mut self, result: UpdateCheckResult, now: Instant) {
-        if let UpdateCheckResult::Available(notice) = result {
-            let message = format!("Update available: {}", notice.tag);
-            self.update_notice = Some(message.clone());
-            self.toast = Some(ToastState::new(
-                format!(
-                    "Update available: {} ({}). Run: {}",
-                    notice.tag, notice.version, notice.command
-                ),
-                ToastSeverity::Success,
-                now,
-            ));
-        }
     }
 
     pub(crate) fn expire_toast(&mut self, now: Instant) -> bool {

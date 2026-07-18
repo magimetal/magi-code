@@ -161,7 +161,6 @@ pub(crate) struct MissionControlApp {
     pending_session_switch: Option<PendingSessionSwitch>,
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
-    update_check_handle: Option<JoinHandle<()>>,
     #[cfg(any(test, debug_assertions))]
     tui_perf_enabled: bool,
 }
@@ -226,7 +225,6 @@ impl MissionControlApp {
             pending_session_switch: None,
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
-            update_check_handle: None,
             #[cfg(any(test, debug_assertions))]
             tui_perf_enabled: crate::tui::perf::TuiPerfCounters::from_env().enabled(),
         }
@@ -525,10 +523,6 @@ impl MissionControlApp {
         draw_initial_frame(&mut terminal, &mut state)?;
         let startup_request_id = self.start_startup_loader();
         state.pending_startup_request_id = Some(startup_request_id);
-        self.update_check_handle = Some(spawn_startup_update_check(
-            self.events.clone(),
-            crate::update_check::check_github_for_update,
-        ));
         let mut redraw_intent = RedrawIntent::Immediate;
         let mut pending_input_events = VecDeque::new();
         let mut last_area = ratatui::layout::Rect::default();
@@ -835,10 +829,8 @@ impl MissionControlApp {
         }
         self.cancel_active_worker(&mut state);
         if !self.join_worker_with_timeout(&mut state, WORKER_EXIT_JOIN_TIMEOUT) {
-            self.join_update_check_with_timeout(UPDATE_CHECK_JOIN_TIMEOUT);
             return Err(anyhow::anyhow!(state.status.clone()));
         }
-        self.join_update_check_with_timeout(UPDATE_CHECK_JOIN_TIMEOUT);
         Ok(())
     }
     pub(crate) fn sync_steering_feedback(

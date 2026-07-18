@@ -38,7 +38,7 @@ license-files = [
 ]
 
 [licenses.private]
-# magi-code is marked publish=false and uses a custom owner-retained license;
+# magi-code uses Apache License 2.0 plus Commons Clause in an included license file;
 # dependency license policy still applies to crates from public sources.
 ignore = true
 registries = []
