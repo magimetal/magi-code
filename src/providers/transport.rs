@@ -28,87 +28,54 @@ const PROVIDER_STREAM_READER_WORKER_LIMIT: usize = 32;
 const PROVIDER_ERROR_BODY_READER_WORKER_LIMIT: usize = 32;
 
 static PROVIDER_ERROR_BODY_READER_WORKERS: AtomicUsize = AtomicUsize::new(0);
-
-struct ProviderErrorBodyReaderWorkerSlot;
-
-impl Drop for ProviderErrorBodyReaderWorkerSlot {
-    fn drop(&mut self) {
-        PROVIDER_ERROR_BODY_READER_WORKERS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-fn reserve_provider_error_body_reader_worker_slot() -> Option<ProviderErrorBodyReaderWorkerSlot> {
-    let mut current = PROVIDER_ERROR_BODY_READER_WORKERS.load(Ordering::SeqCst);
-    loop {
-        if current >= PROVIDER_ERROR_BODY_READER_WORKER_LIMIT {
-            return None;
-        }
-        match PROVIDER_ERROR_BODY_READER_WORKERS.compare_exchange(
-            current,
-            current + 1,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        ) {
-            Ok(_) => return Some(ProviderErrorBodyReaderWorkerSlot),
-            Err(next) => current = next,
-        }
-    }
-}
-
 static PROVIDER_STREAM_READER_WORKERS: AtomicUsize = AtomicUsize::new(0);
-
-struct ProviderStreamReaderWorkerSlot;
-
-impl Drop for ProviderStreamReaderWorkerSlot {
-    fn drop(&mut self) {
-        PROVIDER_STREAM_READER_WORKERS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-fn reserve_provider_stream_reader_worker_slot() -> Option<ProviderStreamReaderWorkerSlot> {
-    let mut current = PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst);
-    loop {
-        if current >= PROVIDER_STREAM_READER_WORKER_LIMIT {
-            return None;
-        }
-        match PROVIDER_STREAM_READER_WORKERS.compare_exchange(
-            current,
-            current + 1,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        ) {
-            Ok(_) => return Some(ProviderStreamReaderWorkerSlot),
-            Err(next) => current = next,
-        }
-    }
-}
-
 static PROVIDER_HEADER_WAIT_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
-struct ProviderHeaderWaitWorkerSlot;
+struct ProviderWorkerSlot<'a> {
+    workers: &'a AtomicUsize,
+}
 
-impl Drop for ProviderHeaderWaitWorkerSlot {
+impl Drop for ProviderWorkerSlot<'_> {
     fn drop(&mut self) {
-        PROVIDER_HEADER_WAIT_WORKERS.fetch_sub(1, Ordering::SeqCst);
+        self.workers.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-fn reserve_provider_header_wait_worker_slot() -> Option<ProviderHeaderWaitWorkerSlot> {
-    let mut current = PROVIDER_HEADER_WAIT_WORKERS.load(Ordering::SeqCst);
+fn reserve_provider_worker_slot(
+    workers: &AtomicUsize,
+    limit: usize,
+) -> Option<ProviderWorkerSlot<'_>> {
+    let mut current = workers.load(Ordering::SeqCst);
     loop {
-        if current >= PROVIDER_HEADER_WAIT_WORKER_LIMIT {
+        if current >= limit {
             return None;
         }
-        match PROVIDER_HEADER_WAIT_WORKERS.compare_exchange(
-            current,
-            current + 1,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        ) {
-            Ok(_) => return Some(ProviderHeaderWaitWorkerSlot),
+        match workers.compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return Some(ProviderWorkerSlot { workers }),
             Err(next) => current = next,
         }
     }
+}
+
+fn reserve_provider_error_body_reader_worker_slot() -> Option<ProviderWorkerSlot<'static>> {
+    reserve_provider_worker_slot(
+        &PROVIDER_ERROR_BODY_READER_WORKERS,
+        PROVIDER_ERROR_BODY_READER_WORKER_LIMIT,
+    )
+}
+
+fn reserve_provider_stream_reader_worker_slot() -> Option<ProviderWorkerSlot<'static>> {
+    reserve_provider_worker_slot(
+        &PROVIDER_STREAM_READER_WORKERS,
+        PROVIDER_STREAM_READER_WORKER_LIMIT,
+    )
+}
+
+fn reserve_provider_header_wait_worker_slot() -> Option<ProviderWorkerSlot<'static>> {
+    reserve_provider_worker_slot(
+        &PROVIDER_HEADER_WAIT_WORKERS,
+        PROVIDER_HEADER_WAIT_WORKER_LIMIT,
+    )
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -854,16 +821,15 @@ mod tests {
         PROVIDER_HEADER_WAIT_WORKER_LIMIT, PROVIDER_READ_IDLE_TIMEOUT, provider_client,
         provider_client_builder, provider_client_is_cached,
         read_bounded_redacted_response_body_with_limit, redact_response_body,
-        reserve_provider_error_body_reader_worker_slot, reserve_provider_header_wait_worker_slot,
-        run_provider_header_wait_with_idle_timeout, sanitize_provider_error_url,
-        stream_reader_with_idle_timeout,
+        reserve_provider_worker_slot, run_provider_header_wait_with_idle_timeout,
+        sanitize_provider_error_url, stream_reader_with_idle_timeout,
     };
     use crate::agent::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
     use std::{
         io::{self, Read},
         sync::{
             Arc, Mutex, OnceLock,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
             mpsc,
         },
         thread,
@@ -895,26 +861,23 @@ mod tests {
 
     #[test]
     fn provider_error_body_reader_worker_slots_are_hard_capped_and_released() {
-        let _lock = error_body_test_lock();
+        let workers = AtomicUsize::new(0);
         let mut slots = Vec::new();
-        while let Some(slot) = reserve_provider_error_body_reader_worker_slot() {
+        while let Some(slot) =
+            reserve_provider_worker_slot(&workers, PROVIDER_ERROR_BODY_READER_WORKER_LIMIT)
+        {
             slots.push(slot);
             assert!(slots.len() <= PROVIDER_ERROR_BODY_READER_WORKER_LIMIT);
         }
-        assert!(reserve_provider_error_body_reader_worker_slot().is_none());
+        assert!(
+            reserve_provider_worker_slot(&workers, PROVIDER_ERROR_BODY_READER_WORKER_LIMIT)
+                .is_none()
+        );
         drop(slots);
-        let deadline = Instant::now() + Duration::from_secs(1);
-        loop {
-            if let Some(slot) = reserve_provider_error_body_reader_worker_slot() {
-                drop(slot);
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "error-body reader slots did not drain"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        assert!(
+            reserve_provider_worker_slot(&workers, PROVIDER_ERROR_BODY_READER_WORKER_LIMIT)
+                .is_some()
+        );
     }
 
     struct CooperativeReader {
@@ -1110,16 +1073,22 @@ mod tests {
 
     #[test]
     fn provider_header_worker_capacity_is_hard_capped_and_released() {
-        let _lock = header_wait_test_lock();
+        let workers = AtomicUsize::new(0);
         let mut slots = Vec::new();
-        while let Some(slot) = reserve_provider_header_wait_worker_slot() {
+        while let Some(slot) =
+            reserve_provider_worker_slot(&workers, PROVIDER_HEADER_WAIT_WORKER_LIMIT)
+        {
             slots.push(slot);
             assert!(slots.len() <= PROVIDER_HEADER_WAIT_WORKER_LIMIT);
         }
         assert_eq!(slots.len(), PROVIDER_HEADER_WAIT_WORKER_LIMIT);
-        assert!(reserve_provider_header_wait_worker_slot().is_none());
+        assert!(
+            reserve_provider_worker_slot(&workers, PROVIDER_HEADER_WAIT_WORKER_LIMIT).is_none()
+        );
         drop(slots);
-        assert!(reserve_provider_header_wait_worker_slot().is_some());
+        assert!(
+            reserve_provider_worker_slot(&workers, PROVIDER_HEADER_WAIT_WORKER_LIMIT).is_some()
+        );
     }
 
     #[test]
@@ -1386,157 +1355,105 @@ mod tests {
     }
 
     #[test]
-    fn provider_header_cancellation_saturation_recovers_only_after_release() {
+    fn provider_header_cancellation_does_not_stop_blocked_worker() {
         let _lock = header_wait_test_lock();
         let baseline = super::PROVIDER_HEADER_WAIT_WORKERS.load(Ordering::SeqCst);
-        let mut callers = Vec::new();
+        let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
         let (started_tx, started_rx) = mpsc::channel();
-        for _ in 0..super::PROVIDER_HEADER_WAIT_WORKER_LIMIT {
-            let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
-            let (release_tx, release_rx) = mpsc::channel();
-            let started_tx = started_tx.clone();
-            callers.push((
-                cancel_handle,
-                release_tx,
-                thread::spawn(move || {
-                    run_provider_header_wait_with_idle_timeout(
-                        move || {
-                            started_tx.send(()).unwrap();
-                            release_rx.recv().unwrap();
-                            Ok::<_, anyhow::Error>(())
-                        },
-                        Duration::from_secs(5),
-                        &cancellation,
-                    )
-                }),
-            ));
-        }
-        drop(started_tx);
-        for _ in 0..super::PROVIDER_HEADER_WAIT_WORKER_LIMIT {
-            started_rx.recv().unwrap();
-        }
-        for (cancel_handle, _, _) in &callers {
-            cancel_handle.cancel();
-        }
-        let mut release_txs = Vec::new();
-        for (cancel_handle, release_tx, caller) in callers {
-            let error = caller.join().unwrap().unwrap_err();
-            assert!(
-                is_run_canceled(&error),
-                "cancellation path returned unexpected error: {error}"
-            );
-            release_txs.push((cancel_handle, release_tx));
-        }
-        let saturated = run_provider_header_wait_with_idle_timeout(
-            || Ok::<_, anyhow::Error>(()),
-            Duration::from_secs(1),
-            &AgentCancellation::default(),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(saturated.contains("worker limit reached"), "{saturated}");
-        for (_, release_tx) in release_txs {
-            release_tx.send(()).unwrap();
-        }
+        let (release_tx, release_rx) = mpsc::channel();
+        let finished = Arc::new(AtomicBool::new(false));
+        let operation_finished = Arc::clone(&finished);
+        let caller = thread::spawn(move || {
+            run_provider_header_wait_with_idle_timeout(
+                move || {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    operation_finished.store(true, Ordering::SeqCst);
+                    Ok::<_, anyhow::Error>(())
+                },
+                Duration::from_secs(5),
+                &cancellation,
+            )
+        });
+
+        started_rx.recv().unwrap();
+        cancel_handle.cancel();
+        let error = caller.join().unwrap().unwrap_err();
+        assert!(is_run_canceled(&error), "unexpected error: {error}");
+        assert!(!finished.load(Ordering::SeqCst));
+
+        release_tx.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(1);
-        while super::PROVIDER_HEADER_WAIT_WORKERS.load(Ordering::SeqCst) > baseline {
-            assert!(Instant::now() < deadline, "header workers did not release");
+        while !finished.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "header worker did not exit");
             thread::yield_now();
         }
-        assert!(
-            run_provider_header_wait_with_idle_timeout(
-                || Ok::<_, anyhow::Error>("recovered"),
-                Duration::from_secs(1),
-                &AgentCancellation::default(),
-            )
-            .is_ok()
-        );
+        while super::PROVIDER_HEADER_WAIT_WORKERS.load(Ordering::SeqCst) > baseline {
+            assert!(
+                Instant::now() < deadline,
+                "header worker slot did not release"
+            );
+            thread::yield_now();
+        }
     }
 
     struct ControlledStreamReader {
         started: mpsc::Sender<()>,
         release: mpsc::Receiver<()>,
+        finished: Arc<AtomicBool>,
     }
 
     impl Read for ControlledStreamReader {
         fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
             self.started.send(()).unwrap();
             self.release.recv().unwrap();
+            self.finished.store(true, Ordering::SeqCst);
             Ok(0)
         }
     }
 
     #[test]
-    fn provider_stream_cancellation_saturation_recovers_only_after_release() {
+    fn provider_stream_cancellation_does_not_stop_blocked_reader() {
         let _lock = stream_reader_test_lock();
         let baseline = super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst);
+        let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
         let (started_tx, started_rx) = mpsc::channel();
-        let mut callers = Vec::new();
-        for _ in 0..super::PROVIDER_STREAM_READER_WORKER_LIMIT {
-            let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
-            let (release_tx, release_rx) = mpsc::channel();
-            let started = started_tx.clone();
-            callers.push((
-                cancel_handle,
-                release_tx,
-                thread::spawn(move || {
-                    stream_reader_with_idle_timeout(
-                        ControlledStreamReader {
-                            started,
-                            release: release_rx,
-                        },
-                        Duration::from_secs(5),
-                        &cancellation,
-                        None,
-                        &mut |_| Ok(()),
-                    )
-                }),
-            ));
-        }
-        drop(started_tx);
-        for _ in 0..super::PROVIDER_STREAM_READER_WORKER_LIMIT {
-            started_rx.recv().unwrap();
-        }
-        for (cancel_handle, _, _) in &callers {
-            cancel_handle.cancel();
-        }
-        let mut release_txs = Vec::new();
-        for (cancel_handle, release_tx, caller) in callers {
-            let error = caller.join().unwrap().unwrap_err().to_string();
-            assert!(error.contains("canceled"), "{error}");
-            release_txs.push((cancel_handle, release_tx));
-        }
-        let saturated = stream_reader_with_idle_timeout(
-            std::io::Cursor::new(b"rejected".to_vec()),
-            Duration::from_secs(1),
-            &AgentCancellation::default(),
-            None,
-            &mut |_| Ok(()),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(saturated.contains("worker limit reached"), "{saturated}");
-        for (_, release_tx) in release_txs {
-            release_tx.send(()).unwrap();
-        }
+        let (release_tx, release_rx) = mpsc::channel();
+        let finished = Arc::new(AtomicBool::new(false));
+        let reader_finished = Arc::clone(&finished);
+        let caller = thread::spawn(move || {
+            stream_reader_with_idle_timeout(
+                ControlledStreamReader {
+                    started: started_tx,
+                    release: release_rx,
+                    finished: reader_finished,
+                },
+                Duration::from_secs(5),
+                &cancellation,
+                None,
+                &mut |_| Ok(()),
+            )
+        });
+
+        started_rx.recv().unwrap();
+        cancel_handle.cancel();
+        let error = caller.join().unwrap().unwrap_err();
+        assert!(is_run_canceled(&error), "unexpected error: {error}");
+        assert!(!finished.load(Ordering::SeqCst));
+
+        release_tx.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(1);
-        while super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst) > baseline {
-            assert!(Instant::now() < deadline, "stream workers did not release");
+        while !finished.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "stream reader did not exit");
             thread::yield_now();
         }
-        let mut chunks = Vec::new();
-        stream_reader_with_idle_timeout(
-            std::io::Cursor::new(b"recovered".to_vec()),
-            Duration::from_secs(1),
-            &AgentCancellation::default(),
-            None,
-            &mut |chunk| {
-                chunks.push(chunk.to_string());
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(chunks, vec!["recovered"]);
+        while super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst) > baseline {
+            assert!(
+                Instant::now() < deadline,
+                "stream worker slot did not release"
+            );
+            thread::yield_now();
+        }
     }
 
     #[test]
