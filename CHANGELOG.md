@@ -11,6 +11,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed issue #316: session scope discovery is cached per process, with deterministic non-skipping coverage for Git/worktree resolution and macOS verification.
 - Fixed issue #318: rich CLI keeps divergent authoritative reasoning, Mission Control hydrates persisted diagnostics, and failed/canceled session previews use latest visible assistant text.
 - Fixed issue #319: narrowed transcript redaction assignment detection so generic `key` and `code` fields remain unchanged while credential names stay protected across streaming and persisted sessions.
+- Removed Mission Control's dedicated Git diff pane and pane-only state, rendering, refresh, and input wiring; shared Git footer, prompt injection, autocomplete, and generic diff activity behavior remain.
 - Fixed issue #321: replaced unsafe grep mmap reads with bounded buffered reads, preserving byte limits while handling mutable workspace files safely.
 - Fixed issue #322: reduced streamed transcript rendering work with incremental thinking updates, borrowed assistant deltas, batched rich writes, and bounded thinking flushes while preserving output and redaction semantics.
 

@@ -184,7 +184,6 @@ impl MissionControlState {
         self.activity_scroll = 0;
         self.activity_follow_tail = false;
         self.detail_scroll = 0;
-        self.clear_git_pane();
         self.help_scroll = 0;
         self.modals.system_prompt_modal = None;
         self.modals.skills_modal = None;

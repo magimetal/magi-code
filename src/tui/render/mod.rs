@@ -1,5 +1,4 @@
 pub(in crate::tui) mod activity;
-mod git;
 mod header;
 mod modals;
 mod prompt;
@@ -8,10 +7,8 @@ pub(in crate::tui) mod transcript;
 pub(crate) use super::layout::{TuiPane, layout_for};
 #[cfg(test)]
 use super::state::CustomProviderSetupStep;
-use super::{
-    state::{MissionControlState, RightColumnTab},
-    theme::MATRIX_GREEN,
-};
+use super::state::MissionControlState;
+use super::theme::MATRIX_GREEN;
 #[cfg(test)]
 pub(in crate::tui::render) use modals::{PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect};
 pub(crate) use modals::{
@@ -31,19 +28,9 @@ use ratatui::{
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     let layout = layout_for(frame.area(), state);
     frame.render_widget(Block::default().style(MATRIX_GREEN.app()), frame.area());
-
     transcript::draw_transcript(frame, layout.transcript, state);
-    draw_right_tabs(frame, layout.right_tabs, state);
-    match state.right_column_tab() {
-        RightColumnTab::Activity => {
-            activity::draw_tree(frame, layout.activity_tree, state);
-            activity::draw_detail(frame, layout.detail, state);
-        }
-        RightColumnTab::Git => {
-            git::draw_file_list(frame, layout.activity_tree, state);
-            git::draw_diff_detail(frame, layout.detail, state);
-        }
-    }
+    activity::draw_tree(frame, layout.activity_tree, state);
+    activity::draw_detail(frame, layout.detail, state);
 
     prompt::draw_prompt(frame, layout.prompt, state);
     prompt::draw_autocomplete(frame, frame.area(), layout.prompt, state);
@@ -68,63 +55,6 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     modals::draw_active_login(frame, frame.area(), state);
     modals::draw_custom_provider_replacement_confirmation(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
-}
-
-fn draw_right_tabs(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    if area.height == 0 || area.width == 0 {
-        return;
-    }
-    let activity_active = state.right_column_tab() == RightColumnTab::Activity;
-    let git_active = state.right_column_tab() == RightColumnTab::Git;
-    let (activity, git) = right_tab_labels(state);
-    let line = Line::from(vec![
-        Span::styled(activity, MATRIX_GREEN.right_tab(activity_active)),
-        Span::raw(" "),
-        Span::styled(git, MATRIX_GREEN.right_tab(git_active)),
-    ]);
-    frame.render_widget(
-        Paragraph::new(line)
-            .style(MATRIX_GREEN.app())
-            .alignment(Alignment::Right),
-        area,
-    );
-}
-
-fn right_tab_labels(state: &MissionControlState) -> (String, String) {
-    (
-        format!("[Tab] Activity {}", state.nodes.len()),
-        format!("[Tab] Git {}", state.git_changed_count()),
-    )
-}
-
-pub(crate) fn right_tab_at_column(
-    column: u16,
-    area: Rect,
-    state: &MissionControlState,
-) -> Option<RightColumnTab> {
-    if area.height == 0
-        || area.width == 0
-        || column < area.x
-        || column >= area.x.saturating_add(area.width)
-    {
-        return None;
-    }
-    let (activity, git) = right_tab_labels(state);
-    let activity_width = activity.len() as u16;
-    let git_width = git.len() as u16;
-    let total_width = activity_width.saturating_add(1).saturating_add(git_width);
-    let start = area.x + area.width.saturating_sub(total_width);
-    let activity_end = start.saturating_add(activity_width);
-    let git_start = activity_end.saturating_add(1);
-    let git_end = git_start.saturating_add(git_width);
-
-    if column >= start && column < activity_end {
-        Some(RightColumnTab::Activity)
-    } else if column >= git_start && column < git_end {
-        Some(RightColumnTab::Git)
-    } else {
-        None
-    }
 }
 
 fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -207,7 +137,6 @@ pub(super) fn padded_title_text(text: impl Into<String>, style: Style) -> Line<'
     };
     Line::styled(padded, style)
 }
-
 pub(super) fn themed_block(title: impl Into<String>, active: bool) -> Block<'static> {
     bordered_block()
         .border_style(MATRIX_GREEN.border(active))
@@ -274,7 +203,7 @@ pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
 }
 
 pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
-    if matches!(pane, TuiPane::Status | TuiPane::RightTabs) {
+    if matches!(pane, TuiPane::Status) {
         return area;
     }
     if matches!(pane, TuiPane::Transcript) {
@@ -284,7 +213,7 @@ pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
     match pane {
         TuiPane::ActivityTree | TuiPane::Detail | TuiPane::Prompt => pane_text_area(block_inner),
         TuiPane::Help => overlay_text_area(block_inner),
-        TuiPane::Transcript | TuiPane::Status | TuiPane::RightTabs => area,
+        TuiPane::Transcript | TuiPane::Status => area,
     }
 }
 
