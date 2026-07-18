@@ -12,6 +12,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed issue #318: rich CLI keeps divergent authoritative reasoning, Mission Control hydrates persisted diagnostics, and failed/canceled session previews use latest visible assistant text.
 - Fixed issue #319: narrowed transcript redaction assignment detection so generic `key` and `code` fields remain unchanged while credential names stay protected across streaming and persisted sessions.
 
+### Changed
+
+- Improved test failure isolation and scoped reruns by separating root library, binary, integration, doctest, and eval commands in CI; added maintainer commands for focused module execution. This does not claim a serial aggregate wall-time reduction.
+
+### Documentation
+
+- Documented deterministic test partitions, Cargo filter scope limitations, and focused maintainer test commands.
+
 ## [0.58.0] - 2026-07-17
 
 ### Added

@@ -477,17 +477,27 @@ fn accept_with_deadline(listener: &TcpListener) -> TcpStream {
 
 fn read_http_request(stream: &mut TcpStream) -> String {
     stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
+        .set_read_timeout(Some(Duration::from_millis(100)))
         .expect("set request read timeout");
+    let deadline = Instant::now() + Duration::from_secs(10);
     let mut bytes = Vec::new();
     let mut buffer = [0_u8; 4096];
     let mut body_start = None;
     let mut content_length = 0_usize;
 
     loop {
-        let read = stream
-            .read(&mut buffer)
-            .expect("read local provider request");
+        let read = match stream.read(&mut buffer) {
+            Ok(read) => read,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) && Instant::now() < deadline =>
+            {
+                continue;
+            }
+            Err(error) => panic!("read local provider request: {error}"),
+        };
         if read == 0 {
             break;
         }
