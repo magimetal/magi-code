@@ -6,7 +6,7 @@ use super::{
     turn_state::AgentTurnState,
 };
 use crate::{
-    agent::cancellation::AgentCancellation,
+    agent::cancellation::{AgentCancellation, AgentRunCanceled},
     config::{InjectedContentSettings, InjectedContentStyle},
     herdr::HerdrReporter,
     hooks::{
@@ -149,6 +149,10 @@ pub(crate) fn execute_tool_call(
         let outcome = hooks.run_before_with_activity(&call, &context);
         emit_hook_lifecycle_records(session_persistence, output_sink, &outcome.lifecycle_records)?;
         let mut phase_diagnostics = outcome.diagnostics;
+        if outcome.canceled {
+            emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
+            return Err(AgentRunCanceled.into());
+        }
         match outcome.action {
             HookAction::Continue => {
                 emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
@@ -286,6 +290,9 @@ pub(crate) fn execute_tool_call(
             }
         }
         emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
+        if outcome.canceled {
+            return Err(AgentRunCanceled.into());
+        }
     }
 
     Ok(ToolExecutionOutcome::Dispatched {
@@ -790,6 +797,9 @@ pub(super) fn run_message_phase_hooks(
         }
     }
     emit_hook_diagnostics(session_persistence, output_sink, &diagnostics)?;
+    if outcome.canceled {
+        return Err(AgentRunCanceled.into());
+    }
     Ok(MessageHookOutcome {
         context_items: outcome.context_items,
         failure,

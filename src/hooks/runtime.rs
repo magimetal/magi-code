@@ -370,6 +370,42 @@ impl HookRuntime {
                     }
                 }
                 Err(error) => {
+                    if crate::agent::cancellation::is_run_canceled(&error) {
+                        let diagnostic = self.diagnostic(
+                            phase,
+                            call,
+                            hook,
+                            HookFailureCategory::Runner,
+                            phase.is_after_event(),
+                            format!("hook runner canceled: {error}"),
+                        );
+                        lifecycle_records.push(
+                            started_record
+                                .failed(&diagnostic, Some(run_started.elapsed().as_millis())),
+                        );
+                        emit_hook_activity_failed(&activity, phase, call, &diagnostic);
+                        diagnostics.push(diagnostic);
+                        drop(payload_artifacts);
+                        for warning in drain_payload_cleanup_warnings(&payload_cleanup_warnings) {
+                            diagnostics.push(HookDiagnostic {
+                                phase,
+                                tool_name: call.name.clone(),
+                                label: hook.effective_label(),
+                                category: HookFailureCategory::Runner,
+                                policy: HookFailurePolicy::Warn,
+                                target_ran: phase.is_after_event(),
+                                message: warning,
+                            });
+                        }
+                        return HookOutcome {
+                            action: HookAction::Continue,
+                            diagnostics,
+                            lifecycle_records,
+                            context_items,
+                            context_injection_records,
+                            canceled: true,
+                        };
+                    }
                     if let Some(outcome) = self.handle_hook_failure(HookFailureInput {
                         phase,
                         call,
@@ -408,6 +444,7 @@ impl HookRuntime {
             lifecycle_records,
             context_items,
             context_injection_records,
+            canceled: false,
         }
     }
 
@@ -502,6 +539,7 @@ impl HookRuntime {
                 lifecycle_records,
                 context_items,
                 context_injection_records,
+                canceled: false,
             },
             HookFailurePolicy::Warn => {
                 diagnostics.push(diagnostic);
@@ -511,6 +549,7 @@ impl HookRuntime {
                     lifecycle_records,
                     context_items,
                     context_injection_records,
+                    canceled: false,
                 }
             }
             HookFailurePolicy::Block => HookOutcome {
@@ -519,6 +558,7 @@ impl HookRuntime {
                 lifecycle_records,
                 context_items: Vec::new(),
                 context_injection_records,
+                canceled: false,
             },
             HookFailurePolicy::Fail => HookOutcome {
                 action: HookAction::Fail(diagnostic),
@@ -526,6 +566,7 @@ impl HookRuntime {
                 lifecycle_records,
                 context_items: Vec::new(),
                 context_injection_records,
+                canceled: false,
             },
         }
     }
@@ -623,12 +664,8 @@ impl HookRuntime {
         let mut stdin_completion_observed = false;
         let mut stdin_error = None;
         let mut observed_status = None;
+        let mut completed_before_cancellation = false;
         let cleanup = loop {
-            if let Some(cancellation) = cancellation
-                && cancellation.is_canceled()
-            {
-                break crate::tools::process::terminate_child_tree_and_wait(&mut child)?;
-            }
             if !stdin_done && stdin_error.is_none() {
                 match stdin_rx.try_recv() {
                     Ok(Ok(())) => {
@@ -653,7 +690,11 @@ impl HookRuntime {
                 observed_status = child.try_wait()?;
             }
             if observed_status.is_some() && stdin_done {
+                completed_before_cancellation = true;
                 break crate::tools::process::CleanupOutcome::completed(observed_status);
+            }
+            if cancellation.is_some_and(|cancellation| cancellation.is_canceled()) {
+                break crate::tools::process::terminate_child_tree_and_wait(&mut child)?;
             }
             if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed)
             {
@@ -665,12 +706,6 @@ impl HookRuntime {
             }
             thread::sleep(Duration::from_millis(20));
         };
-        if let Some(cancellation) = cancellation
-            && cancellation.is_canceled()
-        {
-            let _ = crate::tools::process::terminate_child_tree_and_wait(&mut child);
-            return Err(crate::agent::cancellation::AgentRunCanceled.into());
-        }
         let stdin_join_timed_out = if !stdin_done && stdin_error.is_none() {
             match recv_thread_completion_with_timeout(&stdin_rx, PIPE_READER_JOIN_TIMEOUT) {
                 Some(Ok(())) => {
@@ -717,8 +752,27 @@ impl HookRuntime {
         if stderr_result.join_timed_out {
             reader_warnings.push("stderr pipe reader thread did not exit within grace period");
         }
-        let cleanup_warning =
+        let mut cleanup_warning =
             combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
+        if let Some(error) = stdin_error.as_deref() {
+            let warning = format!("hook stdin cleanup: {}", redact_sensitive_text(error));
+            cleanup_warning = Some(match cleanup_warning {
+                Some(existing) => format!("{existing}; {warning}"),
+                None => warning,
+            });
+        }
+        if cancellation.is_some_and(|cancellation| cancellation.is_canceled())
+            && !completed_before_cancellation
+        {
+            let error: anyhow::Error = crate::agent::cancellation::AgentRunCanceled.into();
+            return Err(match cleanup_warning {
+                Some(warning) => error.context(format!(
+                    "hook cleanup diagnostics: {}",
+                    redact_sensitive_text(&warning)
+                )),
+                None => error,
+            });
+        }
         Ok(HookRun {
             exit_code: if timed_out {
                 None
