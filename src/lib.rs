@@ -22,7 +22,6 @@ mod primary_agents;
 mod prompt_file;
 mod providers;
 mod rendering;
-mod self_update;
 pub mod sessions;
 mod shell;
 mod skills;
@@ -34,7 +33,6 @@ mod tool_display;
 mod tools;
 mod tui;
 mod tui2;
-mod update_check;
 
 // Intentional public API surface for the CLI crate. Keep this surface non-breaking unless a
 // SemVer-major plan explicitly changes it:

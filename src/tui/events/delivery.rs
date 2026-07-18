@@ -49,7 +49,6 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
     match event {
         TuiEvent::Output(event) => output_event_delivery(event),
         TuiEvent::Activity(event) => activity_event_delivery(event),
-        TuiEvent::UpdateCheck(_) => EventDelivery::BestEffort,
         TuiEvent::Error(_)
         | TuiEvent::ModelCatalog { .. }
         | TuiEvent::LoginInstructions(_)
@@ -142,12 +141,6 @@ mod tests {
 
     #[test]
     fn tui_delivery_keeps_completion_and_errors_critical() {
-        assert_eq!(
-            tui_event_delivery(&TuiEvent::UpdateCheck(
-                crate::update_check::UpdateCheckResult::UpToDate
-            )),
-            EventDelivery::BestEffort
-        );
         assert_eq!(tui_event_delivery(&TuiEvent::Done), EventDelivery::Critical);
         assert_eq!(
             tui_event_delivery(&TuiEvent::Error("boom".into())),

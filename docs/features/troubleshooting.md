@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Diagnose common launch, update, authentication, provider, session, context, and skill problems.
+Diagnose common launch, authentication, provider, session, context, and skill problems.
 
 ## Details
 
@@ -14,9 +14,6 @@ Diagnose common launch, update, authentication, provider, session, context, and 
 - `magi-code: command not found`: run through Cargo, install with `cargo install --path . --locked`, or add `~/.cargo/bin` to `PATH`.
 - Alias runs in the wrong project: use `--manifest-path /absolute/path/to/magi-code/Cargo.toml` in the alias and keep the trailing `--` before CLI flags.
 - `rg: command not found`: install ripgrep for faster `ffgrep`; fallback search still works without it.
-- `magi-code --update` fails with `current version is not stable SemVer`: install or run a stable `vMAJOR.MINOR.PATCH` release before using the stable self-update path.
-- `magi-code --update` fails with Cargo/Git/SSH output: confirm `cargo --version`, GitHub SSH key access, and that `ssh -T git@github.com` succeeds for the account with repository access. Provider login does not grant Git install access.
-- `magi-code --update` appears to succeed but behavior did not change: verify Cargo's bin directory is earlier on `PATH` than any source-checkout or other installed binary.
 
 ### Auth and provider problems
 

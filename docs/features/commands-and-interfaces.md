@@ -22,7 +22,6 @@ magi-code --version               # print the installed magi-code version and ex
 magi-code --color <auto|always|never> # ANSI color: flag > settings.no_color > NO_COLOR > auto TTY
 magi-code --print "Prompt"        # one-shot prompt with plain streamed output
 magi-code "Prompt"                # same one-shot behavior using a trailing prompt
-magi-code --update                # update installed Cargo binary from authenticated SSH release source
 magi-code --tui                   # opt-in Mission Control TUI; requires TTY stdin/stdout
 ```
 

@@ -25,8 +25,6 @@ fn help_lists_stable_cli_modes_and_session_flags() {
     for expected in [
         "Local CLI coding agent MVP foundation",
         "Usage: magi-code [OPTIONS] [PROMPT]...",
-        "--update",
-        "--print",
         "--tui",
         "--model <MODEL>",
         "--provider <PROVIDER>",
@@ -41,6 +39,8 @@ fn help_lists_stable_cli_modes_and_session_flags() {
             "missing {expected:?} in help output"
         );
     }
+
+    assert!(!stdout.contains("--update"));
 }
 
 #[test]

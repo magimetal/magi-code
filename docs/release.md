@@ -1,48 +1,63 @@
 # Release Process
 
-`magi-code` uses a single-channel, Git-first release model. Stable user installs target immutable SemVer Git tags. `main` stays available for development snapshots, but it is not the default user install target.
+`magi-code` uses crates.io as normal package distribution channel after first manual publication. GitHub tags and releases remain source and release references. `main` is development-only.
 
-## User install and update commands
+## Merge-ready crates.io preparation
 
-After the first public release is tagged, install the latest release from GitHub over authenticated SSH by replacing `vX.Y.Z` with an existing release tag:
+- Keep `Cargo.toml` at intentional version `0.60.0` until operator chooses release version.
+- Review `cargo package --list`, generated archive, LICENSE, README, prompts, and runtime assets.
+- Confirm archive and docs identify Apache License 2.0 plus Commons Clause as source-available and non-OSI: modification, free redistribution, and free sublicensing remain allowed when required notices are retained; internal commercial use remains allowed; paid sale of magi-code or a substantially functionality-derived paid product/service is prohibited. Cargo metadata must retain `license-file = "LICENSE"` and omit a combined SPDX expression.
+- Run `cargo package --locked` and `cargo publish --dry-run --locked`; dry-run is non-publishing verification.
+- Do not read Cargo credentials. Do not run `cargo publish` during implementation or merge preparation.
+- Confirm `magi-code --help` omits `--update`; update means manual Cargo reinstall.
+
+## Manual first crates.io publish — later operator action only
+
+Hard stop: perform this section only after merge, legal/business approval, intentional exact version/tag decision, and clean main branch. This task does not publish.
+
+1. Confirm exact `Cargo.toml` version, matching `Cargo.lock`, changelog, README, and GitHub tag/release plan.
+2. Re-run full merge checks and inspect archive contents for required runtime files, LICENSE, README, and absence of credentials/private fixtures.
+3. Confirm crate name/version availability and account ownership in Cargo/crates.io UI without exposing credentials.
+4. Manually run `cargo publish --locked` once. Never automate publication or add Trusted Publishing.
+5. Record crates.io URL and published version.
+6. Verify exact-version install in isolated environment: `cargo install magi-code --version X.Y.Z --locked`, then run `magi-code --help` and `magi-code --version`.
+7. Review crates.io license/archive presentation and GitHub release/tag alignment.
+
+## User install and manual update commands
+
+After publication:
+
+```sh
+cargo install magi-code --version X.Y.Z --locked
+cargo install magi-code --version X.Y.Z --locked --force
+```
+
+GitHub source fallback remains:
 
 ```sh
 cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked magi-code
 ```
 
-Update to the newest stable release with the built-in authenticated self-update path:
+`magi-code` has no self-update command. GitHub tags remain immutable release references. Do not document `main` as normal install target.
+
+## Merge verification handoff
+
+Because merge preparation runs on a dirty working tree, Cargo package checks use `--allow-dirty`. After committing this change, before merge, rerun clean-tree package gates from repository root:
 
 ```sh
-magi-code --update
+cargo package --list
+cargo package --locked
+cargo publish --dry-run --locked
 ```
 
-`magi-code --update` discovers the latest immutable stable SemVer tag and runs the Cargo install equivalent of:
-
-```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code
-```
-
-If an older installed updater exits with Cargo's multiple binary package ambiguity, run that command once with the desired release tag, then use `magi-code --update` again for future releases.
-
-`--locked` tells Cargo to use the repository `Cargo.lock` for reproducible dependency resolution. `--force` replaces the currently installed `magi-code` binary in Cargo's active install root/bin directory for the invoking environment; PATH ordering or source-checkout binaries may still select another executable.
-
-SSH authentication is delegated to the user's existing Git/GitHub SSH setup. Provider credentials, Codex OAuth tokens, `OPENAI_API_KEY`, `MC_API_KEY`, custom-provider keys, and `--api-key` are not install credentials and are not reused by the updater.
-
-Do not document `main` as the normal install or update target. Users who explicitly accept development snapshots can install it with:
-
-```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force magi-code
-```
+Do not run `cargo publish`; only a later operator may publish after merge and approval.
 
 ## Release policy
 
-- One public channel: the latest immutable `vMAJOR.MINOR.PATCH` release tag.
-- No separate development-snapshot release channel and no mutable `latest` tag.
-- Never move, delete, or retag a published release tag.
-- Patch releases are for fixes, documentation corrections, and small non-breaking polish.
-- Minor releases are for user-visible capabilities, commands, configuration additions, or notable UX changes.
-- Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
-- Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
+- One stable package version and matching immutable `vMAJOR.MINOR.PATCH` GitHub release.
+- Never move, delete, or retag published release tags.
+- Every stable release needs matching `CHANGELOG.md` entry and GitHub Release notes.
+
 
 
 ## Release `v0.60.0`
@@ -940,7 +955,6 @@ Before tagging `v0.40.5`:
 2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.40.5] - YYYY-MM-DD` section.
 3. Confirm the `v0.40.5` changelog calls out:
    - TUI duplicate assistant message around tool calls fix.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.40.5`.
 7. Create and push the immutable annotated tag `v0.40.5`.
@@ -963,7 +977,6 @@ Before tagging `v0.40.4`:
    - Paste-burst Enter heuristic guard against active modals.
    - Paste CRLF normalization and multi-line paste burst detection on Windows.
    - Regenerated hierarchical AGENTS.md docs.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.40.4`.
 7. Create and push the immutable annotated tag `v0.40.4`.
@@ -982,7 +995,6 @@ Before tagging `v0.40.3`:
 3. Confirm the `v0.40.3` changelog calls out:
    - `context.model_overrides` per-provider/model context budget overrides for normal runs and `/compact` checks.
    - EvalForge upload wiring for the eval harness, including `eval-core` 0.4, `--upload-project-id`, and `EVALFORGE_API_KEY` guidance.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.40.3`.
 7. Create and push the immutable annotated tag `v0.40.3`.
@@ -1007,7 +1019,6 @@ Before tagging `v0.40.2`:
    - bounded streaming redactor buffering, custom-provider catalog discovery concurrency limits, and prompt manual OAuth fallback cleanup.
    - redaction hardening for unknown-tool scalar arguments and update-check diagnostics.
    - best-effort Herdr reporting contract clarification.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.40.2`.
 7. Create and push the immutable annotated tag `v0.40.2`.
@@ -1026,7 +1037,6 @@ Before tagging `v0.40.1`:
 3. Confirm the `v0.40.1` changelog calls out:
    - diffusiongemma/vLLM inline Hermes-style tool-call parsing.
    - tolerant parsing for trailing empty `{}` argument chunks and extra-quoted values.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.40.1`.
 7. Create and push the immutable annotated tag `v0.40.1`.
@@ -1045,7 +1055,6 @@ Before tagging `v0.40.0`:
 3. Confirm the `v0.40.0` changelog calls out:
    - qwen/vLLM tool-call ID promotion fix.
    - inline `<think>` reasoning tag stripping.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.40.0`.
 7. Create and push the immutable annotated tag `v0.40.0`.
@@ -1062,8 +1071,6 @@ Before tagging `v0.39.10`:
 1. Confirm `Cargo.toml` has `version = "0.39.10"` and README badges or version references match.
 2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.39.10] - YYYY-MM-DD` section.
 3. Confirm the `v0.39.10` changelog calls out:
-   - Windows `--update` detached cargo spawn fix.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.39.10`.
 7. Create and push the immutable annotated tag `v0.39.10`.
@@ -1093,7 +1100,6 @@ Before tagging `v0.39.9`:
    - Interactive OpenAI Codex login worker cleanup.
    - Fire-and-forget helper-thread contract documentation, help text `LazyLock` caching, `--locked` CI, skill frontmatter storage/metadata-only TUI config, and shell auth/compaction module refactor.
    - Tools audit remediation plan documentation.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.39.9`.
 7. Create and push the immutable annotated tag `v0.39.9`.
@@ -1116,7 +1122,6 @@ Before tagging `v0.39.8`:
    - Print-mode, context replay, hook runtime, provider tests/SSE helper, settings, command, logout/model-selection, and Markdown renderer refactors.
    - Print-mode title-generation hang fix, auth/settings hardening, instruction discovery, hook execution, skill reference, session metadata/listing, Markdown rendering, provider reliability/security, and MCP stdio shutdown fixes.
    - Eval harness documentation updates and audit/remediation plan additions.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.39.8`.
 7. Create and push the immutable annotated tag `v0.39.8`.
@@ -1135,7 +1140,6 @@ Before tagging `v0.39.6`:
 3. Confirm the `v0.39.6` changelog calls out:
    - Built-in tool list rendering now uses tool descriptions directly instead of duplicating canonical tool names.
    - Prompt-guidance eval cases avoid wording that biases tool selection while preserving expected argument coverage.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.39.6`.
 7. Create and push the immutable annotated tag `v0.39.6`.
@@ -1158,7 +1162,6 @@ Before tagging `v0.39.5`:
    - MCP diagnostics (`mcp list`, `mcp test`, `mcp login`, `mcp logout`) and secure settings/token handling.
    - Provider stream timeout, Codex replay, cargo-deny, auth-read, test, and HTTP-client-cache fixes.
    - Provider-visible prompt guidance cleanup.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
 6. Commit with subject `release: v0.39.5`.
 7. Create and push the immutable annotated tag `v0.39.5`.
@@ -1199,7 +1202,6 @@ Before tagging `v0.38.2`:
    - Provider-visible tool descriptions for all built-in tools use consistent structured `<Tool>` blocks with explicit parameter lists, bounds, and enums matching runtime schemas.
    - The base system prompt, skills/tools wrappers, and subagent-identity wrapper are tightened to match actual tool and dispatch names.
    - Stale generated `prompts/AGENTS.md` documentation is removed from the prompts tree.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.38.2`.
@@ -1221,7 +1223,6 @@ Before tagging `v0.38.1`:
    - Cancelled or failed partial assistant text is persisted and replayed instead of being dropped.
    - Streaming, Anthropic tool-use handling, SSE parsing, usage-token totals, transport cancellation, session locks, JSONL durability, and tool-result persistence are hardened.
    - OpenAI-compatible eval adapter fixtures no longer send `null` tool names, and the Foundry matrix entry points at the live model endpoint.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.38.1`.
@@ -1245,7 +1246,6 @@ Before tagging `v0.38.0`:
    - Dependency upgrades include reqwest 0.13, sha2 0.11, tiktoken-rs 0.12, dirs 6.0, ratatui-family crates, and current patch releases.
    - Per-model thinking-level selection exposes exact supported levels for `openai-codex/gpt-5.5` and Z.ai `glm-5.2`.
    - `view_image` `openai-codex` routing uses the ChatGPT Codex backend instead of the public OpenAI Responses API.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.38.0`.
@@ -1266,7 +1266,6 @@ Before tagging `v0.37.0`:
    - Classic shell and `--print` behavior remain unchanged.
    - `after_assistant` and `after_reasoning` hooks support opt-in provider context injection through the bounded `context_items` JSON stdout contract.
    - Mission Control live transcript reconciliation no longer duplicates or overwrites assistant/reasoning cards across interleaved reasoning/content streams.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.37.0`.
@@ -1285,7 +1284,6 @@ Before tagging `v0.36.2`:
 3. Confirm the `v0.36.2` changelog calls out:
    - Successful `after_tool` hooks can opt in to provider-visible follow-up context by returning bounded `context_items` JSON.
    - Hook stdout remains local-only by default unless the explicit injection path is used.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.36.2`.
@@ -1304,7 +1302,6 @@ Before tagging `v0.36.1`:
 3. Confirm the `v0.36.1` changelog calls out:
    - Mission Control reasoning summaries no longer fragment into multiple activity roots during reasoning-capable Chat Completions multi-step turns; primary reasoning groups into one turn-scoped activity with an accumulated `reasoning summaries ×N` label and detail, matching the existing subagent reasoning grouping pattern, and session replay groups reasoning per user turn using history-scoped IDs without changing the JSONL schema.
    - Mission Control tool transcript rows no longer appear before their matching activity tree node; `ActivityEvent::Started` is emitted before `OutputEvent::ToolStarted`, reducing lazy-fallback pop and visual ordering churn.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.36.1`.
@@ -1327,7 +1324,6 @@ Before tagging `v0.36.0`:
    - Mission Control transcript row, selection, border, control-character, activity-label, and `parallel_subagents` preview rendering fixes aligned with Ratatui grapheme behavior.
    - Codex Responses replay sanitization for `content: null` assistant tool-call messages after model switches.
    - Interrupted provider turn recovery after stream idle timeouts and bounded provider response-header waits.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.36.0`.
@@ -1348,7 +1344,6 @@ Before tagging `v0.35.2`:
    - Custom providers support `extra_models` override entries for provider-local model ids omitted by upstream `/models` responses.
    - Override entries are normalized, deduped against live `/models` results, and included in the catalog cache fingerprint.
    - `extra_models` documentation was added to `README.md`, `docs/features/configuration.md`, and `docs/features/provider-authentication.md`.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.35.2`.
@@ -1370,7 +1365,6 @@ Before tagging `v0.35.1`:
    - Pinned `cargo-deny` CI installation to version 0.19.8.
    - Duplicate dependency policy now denies by default with exact documented exceptions.
    - ADR-0039 documents deferred `cargo-vet` adoption until real audit metadata can be maintained.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.35.1`.
@@ -1393,7 +1387,6 @@ Before tagging `v0.35.0`:
    - `syntect` now uses the pure-Rust `regex-fancy` backend instead of native Oniguruma.
    - The RustSec `bincode` advisory ignore is narrowed to the retained `syntect` packdump path.
    - Hierarchical `AGENTS.md` guidance was regenerated.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.35.0`.
@@ -1419,7 +1412,6 @@ Before tagging `v0.34.0`:
    - Provider continuation and token projection allocation reductions.
    - Mission Control Git refresh coalescing, unified slash-command parsing, read/search tool line slicing/path-policy fixes, and parallel model catalog discovery.
    - Generated settings schema documentation updates.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.34.0`.
@@ -1442,7 +1434,6 @@ Before tagging `v0.33.1`:
    - Tightened dependency feature posture, direct `thiserror` v2, and trimmed `syntect` loader features removing the `yaml-rust` advisory path.
    - Hardened `MC_HOME`, OAuth callback decoding, tolerant session reads, auth/settings/session persistence races, provider/subagent/self-update cleanup, Mission Control Git/model-catalog refreshes, browser tool locking, and square transcript borders.
    - ADR-0036 and completed audit repair documentation updates.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.33.1`.
@@ -1465,7 +1456,6 @@ Before tagging `v0.33.0`:
    - Mission Control subagent reasoning summaries grouped into one expandable Activity row.
    - OpenCode-style OpenAI-compatible streamed tool calls executing when streams finish with `stop` or `[DONE]`.
    - Reliability fixes for test environment mutation, model-catalog body bounds, tolerant session replay, search limits, and incomplete-turn persistence.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.33.0`.
@@ -1487,7 +1477,6 @@ Before tagging `v0.32.0`:
    - Redesigned Mission Control selected Activity detail pane with sticky summary, scrollable rich body rendering, improved metadata, and synchronized keyboard/mouse scroll bounds.
    - Focused internal test-module and diagnostic profiling harness splits.
    - Condensed repo-specific agent guidance.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.32.0`.
@@ -1507,7 +1496,6 @@ Before tagging `v0.31.2`:
    - Internal command execution, tool dispatch/result handling, context cache/token logic, OpenAI stream transport, output display metadata, and Mission Control viewport state refactors preserve runtime behavior.
    - Mission Control display labels no longer duplicate thinking-token and Activity/Git pane border counts while right-tab counts remain visible.
    - Root README is slimmer while retaining detailed feature-documentation links.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.31.2`.
@@ -1526,7 +1514,6 @@ Before tagging `v0.31.1`:
 3. Confirm the `v0.31.1` changelog calls out:
    - Bash Mode inline response cards in Mission Control show full local command output.
    - Assistant-initiated bash tool calls still keep compact previews.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.31.1`.
@@ -1550,7 +1537,6 @@ Before tagging `v0.31.0`:
    - Custom provider model catalog cache invalidation for models.dev namespace changes.
    - Primary reasoning summary line-items in the Mission Control Activity tree.
    - Built-in tool capability descriptions moved into bundled `prompts/tools/*.md` sources while preserving provider schema output.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.31.0`.
@@ -1572,7 +1558,6 @@ Before tagging `v0.30.0`:
    - Mission Control Prompt focus shortcut changed from `Ctrl-P` to `Alt-P`, while `Esc` remains the prompt-focus alias.
    - Provider/TUI CPU churn reductions, bang-prefixed bash-mode persistence/auth fixes, and subprocess pipe-reader cleanup tolerance under load.
    - CPU benchmark history documentation for issue #48 comparisons.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.30.0`.
@@ -1592,7 +1577,6 @@ Before tagging `v0.29.4`:
    - Bang-prefixed bash mode runs prompts beginning with `!` through the local bash tool without provider authentication.
    - Herdr follow-up turn status reporting keeps process-monotonic sequence values across reporter instances.
    - Session title generation reliably creates one title per session and flushes background title jobs in print mode without blocking interactive modes.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.29.4`.
@@ -1611,8 +1595,6 @@ Before tagging `v0.29.3`:
 3. Confirm the `v0.29.3` changelog calls out:
    - Mission Control `Ctrl-P` as the reliable global Prompt focus shortcut.
    - `Esc` remains the compatibility prompt-focus alias.
-   - Release documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.29.3`.
@@ -1633,7 +1615,6 @@ Before tagging `v0.29.2`:
    - CI Rust checks for formatting, build, tests, clippy warnings, and pull-request SemVer validation.
    - Deprecated `--api-key` guidance in favor of provider-specific environment variables or `/login`.
    - Mission Control Alt prompt focus, cancellation propagation, whitespace-only assistant replay, and Rust quality fixes.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.29.2`.
@@ -1653,7 +1634,6 @@ Before tagging `v0.29.1`:
    - Delegated subagents receive the available subagent identity list when `parallel_subagents` remains enabled.
    - Parent prompts do not need to repeat available identities for child identity selection.
    - Depth-limited nested subagents do not inherit identity lists after the `parallel_subagents` schema is hidden.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.29.1`.
@@ -1673,7 +1653,6 @@ Before tagging `v0.29.0`:
    - Production `ffgrep` now uses FFF-first content search.
    - Fallback to existing `rg`/Rust behavior remains available.
    - Schema, cwd-relative `path:line:content`, hard visible limits, safe metadata, and documented deterministic ordering/context differences are preserved.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.29.0`.
@@ -1695,7 +1674,6 @@ Before tagging `v0.28.5`:
    - Mission Control Git tab counter refresh after subagent changes and run completion.
    - Mission Control transcript header fixed-width context percentage and thinking-token values.
    - Dynamic `AGENTS.md` context delimiter wrappers and regenerated repository agent guidance docs.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.28.5`.
@@ -1718,7 +1696,6 @@ Before tagging `v0.28.4`:
    - Orphaned or duplicate tool results downgrading to bounded legacy replay notes.
    - Oversized session JSONL, SSE event buffers, and tool-call arguments failing with bounded sanitized errors.
    - Mission Control standalone Alt prompt focus working while modal overlays are active.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.28.4`.
@@ -1738,7 +1715,6 @@ Before tagging `v0.28.3`:
    - Custom OpenAI-compatible Responses providers requesting provider-authored reasoning summaries.
    - Completed reasoning summary stream events surfacing correctly.
    - Encrypted reasoning continuation data remaining preserved for provider replay.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.28.3`.
@@ -1760,7 +1736,6 @@ Before tagging `v0.28.2`:
    - Fallback estimates for unsupported providers/models.
    - Provider exact usage winning when available.
    - Missing input/prompt usage fields no longer zeroing known nonzero context usage.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.28.2`.
@@ -1779,7 +1754,6 @@ Before tagging `v0.28.1`:
 3. Confirm the `v0.28.1` changelog calls out:
    - Session replay recovery for semantic-progress provider timeouts.
    - Completed tool results being summarized safely instead of replaying orphaned structured tool state.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.28.1`.
@@ -1800,7 +1774,6 @@ Before tagging `v0.28.0`:
    - Mission Control focus-label refresh using `Alt-1` and `Alt-2` for the right-column panes.
    - Mission Control Git tab untracked-file detail rendering.
    - Mission Control slash-command autocomplete registry alignment for `/prune-sessions`.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.28.0`.
@@ -1821,9 +1794,7 @@ Before tagging `v0.27.0`:
    - Issue #47 CPU churn reduction across Mission Control and related hot paths.
    - Mission Control label polish for separators, emoji transcript card roles, and compact context status.
    - Markdown table row rendering fix.
-   - `magi-code --update` install-package selection fix.
    - Mission Control copy, Git refresh, subagent reasoning, and emoji wrapping fixes.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.27.0`.
@@ -1845,7 +1816,6 @@ Before tagging `v0.26.0`:
    - Running/cancel status moved into the prompt lower-left border.
    - Footer cwd/branch plus version/update text.
    - `/help` slash command opening the Mission Control help overlay.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.26.0`.
@@ -1866,7 +1836,6 @@ Before tagging `v0.25.0`:
    - Display-only changed-file counts and Git file list.
    - Selected diff view plus tab/click switching.
    - Bounded redacted Git collection outside render code.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.25.0`.
@@ -1889,7 +1858,6 @@ Before tagging `v0.24.0`:
    - `tools.bash.shell_expansion` setting for normal shell expansion with strict preflight opt-out.
    - Mission Control visual intake smoothing for streamed assistant text and queued activity rows.
    - Skill prompt injection fix for frontmatter descriptions in `{{SKILLS_LIST}}`.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.24.0`.
@@ -1911,7 +1879,6 @@ Before tagging `v0.23.0`:
    - Mission Control visible hotkey label/header polish.
    - Subagent parent activity details showing full child prompt/context with redaction.
    - Grouped one-level skill discovery across direct skill roots.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.23.0`.
@@ -1931,7 +1898,6 @@ Before tagging `v0.22.0`:
    - Mission Control `/sessions` two-column switcher with selected-session preview, modal-local list/preview focus, keyboard preview scrolling, mouse preview scrolling, and documentation updates.
    - CLI `magi-code --version` output for local release verification and installed-version checks.
    - `parallel_subagents` runtime validation allowing omitted `identity` while still rejecting explicit invalid identities before child execution.
-4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run the release verification commands from the checklist below.
 6. Commit the release metadata.
 7. Create and push the immutable annotated tag `v0.22.0`.
@@ -1983,19 +1949,3 @@ git push origin vX.Y.Z
 ```
 
 Do not tag from a dirty working tree. Do not create a release tag while `CHANGELOG.md` still leaves that release's shipped changes only under `Unreleased`.
-
-## Update-check behavior
-
-Mission Control (`magi-code --tui`) checks for updates once on startup in a best-effort background path. It discovers the latest immutable public stable release from GitHub Releases, compares it with the version embedded by Cargo, and shows a concise header notice for a newer stable tag, for example `MAGI-CODE vX.Y.Z · Update available: vA.B.C`. Use the explicit updater for the install action:
-
-```sh
-magi-code --update
-```
-
-The updater runs the Cargo install equivalent of:
-
-```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code
-```
-
-The check treats `main` as irrelevant for stable user updates, ignores prerelease and non-SemVer tags, avoids GitHub authentication, never uses provider credentials/API keys, and fails non-fatally if the network or GitHub is unavailable. `magi-code --update` is still a separate explicit path using the same authenticated SSH Cargo install source.

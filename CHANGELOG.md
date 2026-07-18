@@ -5,7 +5,13 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Changed
 
+- Changed normal distribution and updates to crates.io package installation and manual version-pinned Cargo reinstalls; GitHub tags remain source/release references.
+
+### Documentation
+
+- Documented crates.io-first packaging, Apache License 2.0 plus Commons Clause terms, allowed modification/free redistribution/free sublicensing with required notices, prohibited paid sale of magi-code or substantially functionality-derived paid services, archive asset requirements, and the post-commit clean-tree package verification handoff (ADR-0054).
 ## [0.60.0] - 2026-07-18
 
 ### Fixed

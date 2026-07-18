@@ -8,7 +8,7 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 
 | Feature doc | Covers |
 | --- | --- |
-| [Installation and updates](installation-and-updates.md) | Requirements, quick start, Cargo/source installs, GitHub installs, self-update, aliases. |
+| [Installation and updates](installation-and-updates.md) | Requirements, quick start, Cargo/source installs, GitHub tags, manual versioned updates, aliases. |
 | [Configuration](configuration.md) | `MC_HOME`, `settings.json`, precedence, context settings, session titles, autocomplete, env/auth boundaries. |
 | [Provider authentication](provider-authentication.md) | Custom OpenAI-compatible providers and OpenAI Codex OAuth login/logout. |
 | [Prompt-cache audit scripts](prompt-cache-audit-scripts.md) | Maintainer static audit and opt-in live cold/warm checker for provider prompt-cache readiness. |
@@ -30,7 +30,7 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | [Tool-call bash hooks](tool-call-hooks.md) | Before/after hook settings, payloads, failure policies, script examples, privacy. |
 | [Parallel subagents](parallel-subagents.md) | Delegation limits, concurrency, inherited context, identity profiles. |
 | [Troubleshooting](troubleshooting.md) | Build/launch, auth/provider, session/context/skill fixes. |
-| [Security notes](security.md) | Credential handling, update credential boundary, auth-file permissions, shell limits. |
+| [Security notes](security.md) | Credential handling, package/update credential boundary, auth-file permissions, shell limits. |
 
 ## Maintainer notes
 

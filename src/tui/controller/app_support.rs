@@ -38,21 +38,6 @@ pub(crate) fn auth_picker_visible_rows(
     picker_visible_rows(render::auth_picker_list_area(terminal_area, has_notice))
 }
 
-pub(crate) fn spawn_startup_update_check<F>(sender: Sender<TuiEvent>, check_fn: F) -> JoinHandle<()>
-where
-    F: FnOnce() -> UpdateCheckResult + Send + 'static,
-{
-    // Startup update check reports through the TUI event channel; caller owns the join handle.
-    thread::spawn(move || {
-        let result = check_fn();
-        if matches!(result, UpdateCheckResult::Available(_))
-            && let Err(error) = send_tui_event(&sender, TuiEvent::UpdateCheck(result))
-        {
-            let _ = sender.try_send(TuiEvent::Error(error.to_string()));
-        }
-    })
-}
-
 pub(crate) fn codex_refresh_error_message(error: impl std::fmt::Display) -> String {
     let error = error.to_string();
     if error.contains("run /login openai-codex") {

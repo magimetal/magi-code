@@ -10,15 +10,15 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.60.0" src="https://img.shields.io/badge/version-0.60.0-blue">
-  <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
+  <img alt="Version pre-1.0" src="https://img.shields.io/badge/version-pre--1.0-blue">
+  <img alt="License: Apache 2.0 plus Commons Clause" src="https://img.shields.io/badge/license-Apache%202.0%20%2B%20Commons%20Clause-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20Anthropic%20%7C%20custom-412991"></a>
   <a href="docs/features/mission-control-tui.md"><img alt="TUI" src="https://img.shields.io/badge/TUI-Mission%20Control-8A2BE2"></a>
   <a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2/badge.svg"></a>
 </p>
 
-> **TL;DR:** install latest stable release tag, run `magi-code`, use `/login` to connect provider, then launch from repository you want agent to work in.
+> **TL;DR:** install published versions with Cargo after first crates.io release, run `magi-code`, use `/login` to connect provider, then launch from repository you want agent to work in.
 
 ---
 
@@ -56,11 +56,19 @@ File `read` defaults local files to hashline mode: `[path#TAG]` header plus `LIN
 
 Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex`, `anthropic`, or configured custom provider. Content search runs in-process; external ripgrep is not required.
 
-Install latest stable release tag:
+Install from crates.io after first publication:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.60.0 --locked magi-code
+cargo install magi-code --locked
 ```
+
+Before first publication, crates.io installation is unavailable; install from this checkout instead:
+
+```sh
+cargo install --path . --locked
+```
+
+After publication, the generic command above installs the latest published version. Use an exact `X.Y.Z` only when intentionally selecting a known published version.
 
 Run from target repository:
 
@@ -105,10 +113,10 @@ Map repository layout first. #tree
 
 `#git-status` and `#tree` work in `--print`, classic shell, and Mission Control. Commands run from active cwd through guarded bash; failures become bounded context blocks instead of aborting prompt.
 
-Update installed binary. Updater resolves newest stable tag to authenticated git commit SHA, then installs with `--rev` under scrubbed Cargo/Git environment:
+Update installed binary by reinstalling desired crates.io version:
 
 ```sh
-magi-code --update
+cargo install magi-code --version X.Y.Z --locked --force
 ```
 
 Common slash commands: `/help`, `/login`, `/logout`, `/setmodel`, `/models`, `/usage`, `/new`, `/changes`, `/rewind [--to <turn>] [--dry-run]`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, Mission Control modal keys, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
@@ -134,7 +142,7 @@ User customization/auth files live under `MC_HOME` when set, otherwise `~/.magi-
 
 Provider-visible local prompt sources use bounded byte reads with per-file and startup aggregate limits; profile and skill symlinks are rejected. Details: [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
 
-See [Installation and updates](docs/features/installation-and-updates.md) for release-tag installs, stable `magi-code --update`, built binaries, and aliases.
+See [Installation and updates](docs/features/installation-and-updates.md) for crates.io installs, manual versioned updates, source-checkout installs, and aliases.
 
 ## Feature documentation
 
@@ -195,8 +203,7 @@ When enabled, successful `write`/`hash_edit` calls can append a redacted `DIAGNO
 
 ## Security essentials
 
-- Never commit credentials, tokens, account ids, transcripts containing secrets, or live auth output.
-- Provider credentials are assistant transport credentials only; `magi-code --update` uses Git/GitHub SSH authentication.
+- Provider credentials are assistant transport credentials only; Cargo installation uses Cargo's own authentication and is not performed by magi-code.
 - `bash` / `shell` has guardrails but no OS-level isolation; sandbox hostile repositories separately.
 - `settings.json` is non-secret. Use environment references for sensitive MCP HTTP headers; keep OAuth tokens under `$MC_HOME/mcp-tokens/<server>.json`.
 - Search tools require `EXA_API_KEY` from process environment only.
@@ -261,9 +268,7 @@ cargo test --manifest-path evals/magi-code-evals/Cargo.toml --locked
 
 `--lib` limits execution to unit tests in `src`; it excludes integration tests, binary tests, and doctests. Cargo filters use substring matching; trailing `::` is a module-qualified convenience scope, not ownership-exact. Current `cargo test --locked --lib <filter> -- --list` counts are: `agent::` 246, `providers::` 295, `tools::` 344, `tui::` 777, `mcp::` 109, `config::` 168, `sessions::` 141, and `context::` 122. Known cross-domain matches include 3 `cli::mcp` tests in `mcp::`, 50 `cli`/`tui` tests in `sessions::`, and 32 `agent` prompt-context tests in `context::`; inspect `--list` output when exact ownership matters. Counts are test-list evidence, not coverage claims. CI runs root library, binary, `foundation`, `cli_smoke`, doctests, and eval tests as serial steps for failure isolation and scoped reruns; partitioning is not claimed to reduce aggregate wall time.
 
-## License
-
-This project uses custom owner-retained recipient-use license. Copyright and ownership remain with owner, while authorized recipients are allowed broad use, modification, copying, deployment, hosted/SaaS operation for third-party access, and commercial use. Providing copies, redistribution, and sublicensing require express written permission. See [LICENSE](LICENSE).
+This project uses Apache License 2.0 with Commons Clause. It is source-available and not an OSI-approved open-source license or plain Apache-2.0. Apache permissions allow modification, derivative works, free redistribution, and free sublicensing when attribution, license, modification, and Commons Clause notices are retained; internal commercial use remains allowed. Commons Clause prohibits selling magi-code itself or offering a paid product or service whose value derives entirely or substantially from magi-code functionality. See [LICENSE](LICENSE).
 
 ---
 

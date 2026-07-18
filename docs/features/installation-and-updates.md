@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Install, run, update, and alias the `magi-code` binary from a source checkout, Cargo install, or GitHub release tag.
+Install, run, and manually update `magi-code` from crates.io, a source checkout, or a GitHub release tag.
 
 ## Requirements
 
@@ -95,33 +95,31 @@ Make sure Cargo's bin directory is on `PATH`:
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
+### Install from crates.io
+
+After first publication, install exact version:
+
+```sh
+cargo install magi-code --version X.Y.Z --locked
+```
+
+Update by choosing and reinstalling an exact version:
+
+```sh
+cargo install magi-code --version X.Y.Z --locked --force
+```
+
+Publication and updates are manual operator actions. `magi-code` has no self-update command and does not access Cargo credentials.
+
 ### Install from GitHub
 
-Install a release tag when one is available. The authenticated SSH form is recommended for protected distribution:
+GitHub tags remain release references and source-install fallback:
 
 ```sh
 cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked magi-code
 ```
 
-Update an installed Cargo binary to the latest stable release with:
-
-```sh
-magi-code --update
-```
-
-`magi-code --update` discovers newest stable SemVer release tag, resolves that tag through authenticated SSH `git ls-remote`, then installs pinned commit SHA equivalent of:
-
-```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --rev <commit-sha> --locked --force magi-code
-```
-
-Tag stays user-facing for clarity; install target is immutable commit SHA. Updater subprocess clears inherited environment, then re-adds only Cargo/Git/SSH/toolchain essentials such as `PATH`, `HOME`, `CARGO_HOME`, `RUSTUP_HOME`, `SSH_AUTH_SOCK`, temp, shell/user, and locale values.
-
-If an older installed updater exits with Cargo's multiple binary package ambiguity, run tagged install once with desired release tag, then use `magi-code --update` again for future releases.
-
-SSH authentication is delegated to your existing Git/GitHub SSH setup. Provider credentials such as Codex OAuth tokens, `OPENAI_API_KEY`, `MC_API_KEY`, custom-provider keys, and `--api-key` are not install credentials and are not reused for updates.
-
-The command reinstalls into Cargo's active install root/bin directory for the invoking environment. If you are running a source-checkout binary, or another `magi-code` appears earlier on `PATH`, the next shell invocation may still use that other binary.
+Do not use `main` as normal install target.
 
 For a moving development snapshot:
 

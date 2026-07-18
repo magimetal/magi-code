@@ -1,6 +1,6 @@
 # PRD-0034: Mission Control Version Display and Update Notification
 
-- **Status:** Completed
+- **Status:** Superseded by ADR-0053
 - **Date:** 2026-05-22
 - **Author:** Magi Metal
 - **Related:** [Release Process](../release.md)
@@ -98,10 +98,15 @@ Mission Control currently identifies the app in the header as `MAGI-CODE` and sh
 - Newer stable releases surface a non-disruptive TUI notice with the immutable tag-based `cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code` command; prereleases, invalid SemVer, branches, and `main` are ignored.
 - README and release documentation describe the header version display, startup network behavior, stable-release-only rule, update command, and non-fatal failure semantics.
 - Implementation review passed after fixing leading-zero SemVer parsing.
+
+## Supersession Note
+
+The GitHub startup update-notification scope is superseded by ADR-0053's crates.io-first distribution policy. The version display remains historical implementation context; no active self-update behavior remains.
 - Verification passed: `cargo fmt --check`, `cargo check`, `cargo test update_check`, `cargo test render_header`, and `cargo clippy -- -D warnings`; a prior full `cargo test` also reported passed.
 
 ## Revision History
 
 - 2026-05-22: Completed after implementation/review PASS; acceptance criteria checked, README/release documentation updated, and no ADR required for the scoped display-only update check.
+- 2026-07-11: Superseded by ADR-0053 when crates.io became the normal distribution channel and Git-first update behavior was removed.
 - 2026-05-22: Status changed to Active after implementation plan review passed.
 - 2026-05-22: Draft created.

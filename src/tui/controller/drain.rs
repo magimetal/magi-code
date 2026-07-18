@@ -249,9 +249,6 @@ pub(crate) fn apply_control_event_to_state(
         TuiEvent::SessionTitleUpdated { session_id, title } => {
             state.apply_session_title_update(&session_id, &title);
         }
-        TuiEvent::UpdateCheck(result_value) => {
-            state.apply_update_check_result(result_value, Instant::now());
-        }
         TuiEvent::StartupLoaded {
             request_id,
             result: loaded,

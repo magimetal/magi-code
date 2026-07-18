@@ -1,8 +1,5 @@
 use super::{overlay_block, render_overlay_fill};
-use crate::{
-    tui::{PADDED_INLINE_SEPARATOR, input, state::MissionControlState, theme::MATRIX_GREEN},
-    update_check::CURRENT_VERSION,
-};
+use crate::tui::{PADDED_INLINE_SEPARATOR, input, state::MissionControlState, theme::MATRIX_GREEN};
 use ratatui::{
     Frame,
     layout::{Alignment, Rect},
@@ -42,11 +39,7 @@ fn footer_left_text(state: &MissionControlState) -> String {
 }
 
 fn footer_right_text(state: &MissionControlState) -> String {
-    let base = if state.update_notice.is_some() {
-        "Update available! run `--update`".to_string()
-    } else {
-        format!("🤘MAGI-CODE v{CURRENT_VERSION}🤘")
-    };
+    let base = format!("🤘MAGI-CODE v{}🤘", env!("CARGO_PKG_VERSION"));
     #[cfg(any(test, debug_assertions))]
     {
         if let Some(perf) = state.perf.footer_text() {
@@ -58,11 +51,7 @@ fn footer_right_text(state: &MissionControlState) -> String {
 
 fn footer_right_line(state: &MissionControlState) -> Line<'static> {
     let text = footer_right_text(state);
-    if state.update_notice.is_some() {
-        Line::from(Span::styled(text, MATRIX_GREEN.status_line()))
-    } else {
-        Line::from(Span::styled(text, MATRIX_GREEN.accent(false)))
-    }
+    Line::from(Span::styled(text, MATRIX_GREEN.accent(false)))
 }
 
 pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -174,16 +163,5 @@ mod tests {
         let text = footer_right_text(&state);
         assert!(text.contains("perf drain 0.4/0.4ms draw 2.1/2.1ms cards 1 backlog 3/2/1"));
         assert!(text.contains("MAGI-CODE v"));
-    }
-
-    #[test]
-    fn footer_right_shows_update_action_when_update_available() {
-        let text = render_status_text(MissionControlState {
-            footer_cwd: "/repo".to_string(),
-            update_notice: Some("Update available: v9.9.9".to_string()),
-            ..Default::default()
-        });
-        assert!(text.contains("Update available! run `--update`"), "{text}");
-        assert!(!text.contains("MAGI-CODE v"), "{text}");
     }
 }

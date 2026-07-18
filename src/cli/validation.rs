@@ -6,11 +6,6 @@ fn usage_error(message: impl Into<String>) -> AppError {
 }
 
 pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
-    if args.update {
-        return Err(usage_error(
-            "subcommands cannot be combined with --update; use one mode per invocation",
-        ));
-    }
     if args.print {
         return Err(usage_error(
             "subcommands cannot be combined with --print; use one mode per invocation",
@@ -73,63 +68,6 @@ pub(super) fn validate_session_launch(args: &CliArgs) -> AppResult<()> {
     if args.continue_session && args.resume.is_some() {
         return Err(usage_error(
             "--continue cannot be combined with --resume; choose one session target",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_update_launch(args: &CliArgs) -> AppResult<()> {
-    if !args.update {
-        return Ok(());
-    }
-    if args.dump_prompt {
-        return Err(usage_error(
-            "--update cannot be combined with --dump-prompt; use one mode per invocation",
-        ));
-    }
-    if args.print {
-        return Err(usage_error(
-            "--update cannot be combined with --print; use one mode per invocation",
-        ));
-    }
-    if args.tui || args.tui_experimental {
-        return Err(usage_error(
-            "--update cannot be combined with --tui or --tui-experimental; use one mode per invocation",
-        ));
-    }
-    if args.continue_session {
-        return Err(usage_error(
-            "--update cannot be combined with --continue; updater does not attach to sessions",
-        ));
-    }
-    if args.resume.is_some() {
-        return Err(usage_error(
-            "--update cannot be combined with --resume; updater does not attach to sessions",
-        ));
-    }
-    if args.no_session {
-        return Err(usage_error(
-            "--update cannot be combined with --no-session; updater never creates sessions",
-        ));
-    }
-    if args.provider.is_some() {
-        return Err(usage_error(
-            "--update cannot be combined with --provider; provider credentials are not install credentials",
-        ));
-    }
-    if args.model.is_some() {
-        return Err(usage_error(
-            "--update cannot be combined with --model; model selection is not used for updates",
-        ));
-    }
-    if args.api_key.is_some() {
-        return Err(usage_error(
-            "--update cannot be combined with --api-key; provider API keys are not install credentials",
-        ));
-    }
-    if !args.prompt.is_empty() {
-        return Err(usage_error(
-            "--update does not accept trailing PROMPT arguments; run only `magi-code --update`",
         ));
     }
     Ok(())
@@ -204,11 +142,6 @@ pub(super) fn validate_tui_launch(args: &CliArgs) -> AppResult<()> {
     if args.print {
         return Err(usage_error(format!(
             "{mode} cannot be combined with --print; use one mode per invocation"
-        )));
-    }
-    if args.update {
-        return Err(usage_error(format!(
-            "{mode} cannot be combined with --update; use one mode per invocation"
         )));
     }
     if !args.prompt.is_empty() {
