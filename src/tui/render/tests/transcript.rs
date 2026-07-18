@@ -79,7 +79,7 @@ fn render_transcript_shows_scroll_position_on_top_right_title_strip() {
     assert_eq!(latest.1, layout.transcript.y);
     assert!(latest.0 > layout.transcript.x + layout.transcript.width / 2);
 
-    state.transcript_scroll = 3;
+    state.set_scroll_offset(&state.scroll_views.transcript, 3);
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
     let scrolled = find_text(buffer, "3 lines above latest").unwrap();

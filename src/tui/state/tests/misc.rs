@@ -496,7 +496,7 @@ fn prompt_cursor_auto_reveal_supports_explicit_newlines() {
     };
 
     state.ensure_prompt_cursor_visible(2, 10);
-    assert_eq!(state.prompt_scroll, 1);
+    assert_eq!(state.prompt_offset(), 1);
 }
 
 #[test]
@@ -504,15 +504,14 @@ fn prompt_cursor_auto_reveal_scrolls_above_and_below_fold() {
     let mut state = MissionControlState {
         input: "x".repeat(20),
         prompt_cursor: 0,
-        prompt_scroll: 3,
         ..Default::default()
     };
 
     state.ensure_prompt_cursor_visible(2, 4);
-    assert_eq!(state.prompt_scroll, 0);
+    assert_eq!(state.prompt_offset(), 0);
     state.prompt_cursor = 18;
     state.ensure_prompt_cursor_visible(2, 4);
-    assert_eq!(state.prompt_scroll, 3);
+    assert_eq!(state.prompt_offset(), 3);
 }
 
 #[test]
@@ -520,35 +519,34 @@ fn prompt_submit_or_clear_resets_display_only_editor_state() {
     let mut state = MissionControlState {
         input: "hello".to_string(),
         prompt_cursor: 2,
-        prompt_scroll: 2,
         prompt_target_column: Some(1),
         ..Default::default()
     };
     assert_eq!(state.take_prompt_for_submit(), "hello");
     assert_eq!(state.prompt_cursor, 0);
-    assert_eq!(state.prompt_scroll, 0);
+    assert_eq!(state.prompt_offset(), 0);
     assert_eq!(state.prompt_target_column, None);
 
     state.input = "again".to_string();
     state.prompt_cursor = 4;
-    state.prompt_scroll = 1;
+    state.set_scroll_offset(&state.scroll_views.prompt, 1);
     state.prompt_target_column = Some(2);
     state.clear_prompt_input();
     assert!(state.input.is_empty());
     assert_eq!(state.prompt_cursor, 0);
-    assert_eq!(state.prompt_scroll, 0);
+    assert_eq!(state.prompt_offset(), 0);
     assert_eq!(state.prompt_target_column, None);
 }
 
 #[test]
-fn help_scroll_stays_zero_without_overflow() {
+fn help_stays_zero_without_overflow() {
     let mut state = MissionControlState::default();
     let help_text = "short help";
 
-    assert_eq!(state.help_scroll_overflow(10, 80, help_text), 0);
+    assert_eq!(state.help_overflow(10, 80, help_text), 0);
     assert!(!state.scroll_help_down_by(MOUSE_WHEEL_SCROLL_ROWS, 10, 80, help_text));
-    assert_eq!(state.help_scroll, 0);
-    assert_eq!(state.help_render_scroll(10, 80, help_text), 0);
+    assert_eq!(state.help_offset(), 0);
+    assert_eq!(state.help_render_offset(10, 80, help_text), 0);
 }
 
 #[test]

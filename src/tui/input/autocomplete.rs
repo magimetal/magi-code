@@ -238,11 +238,7 @@ pub(crate) fn dismiss_for_current_token(
 
 pub(crate) fn move_selection_up(autocomplete: &mut Option<AutocompleteState>) {
     if let Some(autocomplete) = autocomplete {
-        if autocomplete.candidates.is_empty() {
-            autocomplete.selected = 0;
-        } else {
-            autocomplete.selected = autocomplete.selected.saturating_sub(1);
-        }
+        autocomplete.selected = autocomplete.selected.saturating_sub(1);
     }
 }
 

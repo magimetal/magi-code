@@ -2,27 +2,26 @@ use super::{PICKER_MODAL, draw_modal_panel, picker_modal_list_area};
 use crate::tui::{state::MissionControlState, theme::MATRIX_GREEN};
 use ratatui::{
     Frame,
-    layout::Rect,
-    text::{Line, Span},
+    layout::{Rect, Size},
+    text::Line,
     widgets::{List, ListItem, ListState, Paragraph},
 };
-
+use tui_scrollview::{ScrollView, ScrollbarVisibility};
 pub(crate) fn mcp_modal_list_area(area: Rect) -> Option<Rect> {
     picker_modal_list_area(area, "MCP Servers", 1)
 }
-
 pub(in crate::tui::render) fn draw_mcp_modal(
     frame: &mut Frame<'_>,
     area: Rect,
     state: &MissionControlState,
 ) {
-    let Some(modal_state) = &state.modals.mcp_modal else {
+    let Some(m) = &state.modals.mcp_modal else {
         return;
     };
-    let Some(text_area) = draw_modal_panel(frame, area, "MCP Servers", PICKER_MODAL) else {
+    let Some(a) = draw_modal_panel(frame, area, "MCP Servers", PICKER_MODAL) else {
         return;
     };
-    if text_area.height == 0 {
+    if a.height == 0 {
         return;
     }
     frame.render_widget(
@@ -31,45 +30,47 @@ pub(in crate::tui::render) fn draw_mcp_modal(
             MATRIX_GREEN.muted(false),
         ))
         .style(MATRIX_GREEN.muted(false)),
-        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+        Rect::new(a.x, a.y, a.width, 1),
     );
-    let list_y = text_area.y.saturating_add(1);
-    let list_height = text_area
-        .y
-        .saturating_add(text_area.height)
-        .saturating_sub(list_y);
-    if list_height == 0 {
+    let y = a.y + 1;
+    let h = a.y + a.height - y;
+    if h == 0 {
         return;
     }
-    if modal_state.rows.is_empty() {
+    if m.rows.is_empty() {
         frame.render_widget(
             Paragraph::new("No MCP servers configured").style(MATRIX_GREEN.pane()),
-            Rect::new(text_area.x, list_y, text_area.width, list_height),
+            Rect::new(a.x, y, a.width, h),
         );
         return;
     }
-    let visible = modal_state
+    let ch = super::super::usize_to_u16_saturating(m.rows.len().max(usize::from(h)));
+    let mut v =
+        ScrollView::new(Size::new(a.width, ch)).scrollbars_visibility(ScrollbarVisibility::Never);
+    let items = m
         .rows
         .iter()
-        .skip(modal_state.scroll)
-        .take(list_height as usize)
-        .map(|row| {
-            let mark = if row.enabled { "[x]" } else { "[ ]" };
-            ListItem::new(Line::from(vec![Span::raw(format!(
-                "{mark} {} ({})",
-                row.name, row.kind
-            ))]))
+        .map(|r| {
+            ListItem::new(Line::from(format!(
+                "{} {} ({})",
+                if r.enabled { "[x]" } else { "[ ]" },
+                r.name,
+                r.kind
+            )))
         })
         .collect::<Vec<_>>();
-    let mut list_state = ListState::default().with_selected(Some(
-        modal_state.selected.saturating_sub(modal_state.scroll),
-    ));
-    frame.render_stateful_widget(
-        List::new(visible)
+    let mut ls = ListState::default().with_selected(Some(m.selected));
+    v.render_stateful_widget(
+        List::new(items)
             .style(MATRIX_GREEN.pane())
             .highlight_style(MATRIX_GREEN.selection())
             .highlight_symbol("> "),
-        Rect::new(text_area.x, list_y, text_area.width, list_height),
-        &mut list_state,
+        Rect::new(0, 0, a.width, ch),
+        &mut ls,
+    );
+    frame.render_stateful_widget(
+        v,
+        Rect::new(a.x, y, a.width, h),
+        &mut *state.scroll_views.mcp_modal.borrow_mut(),
     );
 }

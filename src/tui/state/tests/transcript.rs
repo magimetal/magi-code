@@ -797,7 +797,7 @@ fn activity_tree_render_scroll_keeps_viewport_when_selection_is_offscreen() {
         });
     }
     state.selected = 0;
-    state.activity_scroll = 5;
+    state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
 
     assert_eq!(state.activity_tree_render_scroll(3), 5);
     assert_eq!(state.selected_activity_id().unwrap().as_str(), "tool-0");
@@ -1434,7 +1434,7 @@ fn transcript_render_scroll_tails_overflow_and_supports_manual_scrollback() {
 
     assert!(state.scroll_transcript_mouse_up(4, 80));
     assert_eq!(
-        state.transcript_scroll,
+        state.transcript_scroll_offset(),
         usize::from(MOUSE_WHEEL_SCROLL_ROWS)
     );
     assert_eq!(
@@ -1443,7 +1443,7 @@ fn transcript_render_scroll_tails_overflow_and_supports_manual_scrollback() {
     );
 
     assert!(state.scroll_transcript_mouse_down(4, 80));
-    assert_eq!(state.transcript_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
     assert_eq!(state.transcript_render_scroll(4, 80), expected_overflow);
 }
 

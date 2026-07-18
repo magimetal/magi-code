@@ -2930,7 +2930,7 @@ fn render_scenario_scroll() -> RenderScenarioSummary {
         Rect::new(0, 0, 120, 36),
         18,
         seed_render_heavy_transcript_state(24),
-        |state, frame, _| state.transcript_scroll = frame % 16,
+        |state, frame, _| state.set_scroll_offset(&state.scroll_views.transcript, frame % 16),
     )
 }
 

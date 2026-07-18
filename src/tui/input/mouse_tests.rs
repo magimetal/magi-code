@@ -58,7 +58,7 @@ fn mouse_scroll_batch_classifies_same_target_batches_and_excludes_clicks() {
 }
 
 #[test]
-fn batched_mouse_scroll_applies_row_delta_and_clamps_detail_scroll() {
+fn batched_mouse_scroll_applies_row_delta_and_clamps_detail() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state::MissionControlState::default();
     state.apply_activity_event(crate::output::ActivityEvent::Started {
@@ -86,11 +86,11 @@ fn batched_mouse_scroll_applies_row_delta_and_clamps_detail_scroll() {
         &mut state,
         rows,
     ));
-    assert_eq!(state.detail_scroll, usize::from(rows));
+    assert_eq!(state.detail_offset(), usize::from(rows));
 
     let body_rows = state.detail_body_viewport_rows(text.height, text.width.max(1));
-    let full_pane_overflow = state.detail_scroll_overflow(text.height, text.width.max(1));
-    let overflow = state.detail_scroll_overflow(body_rows, text.width.max(1));
+    let full_pane_overflow = state.detail_overflow(text.height, text.width.max(1));
+    let overflow = state.detail_overflow(body_rows, text.width.max(1));
     assert!(overflow > full_pane_overflow);
     assert!(handle_mouse_event_with_scroll_rows(
         mouse(crossterm::event::MouseEventKind::ScrollDown, text.x, text.y,),
@@ -98,7 +98,7 @@ fn batched_mouse_scroll_applies_row_delta_and_clamps_detail_scroll() {
         &mut state,
         u16::MAX,
     ));
-    assert_eq!(state.detail_scroll, overflow);
+    assert_eq!(state.detail_offset(), overflow);
 }
 
 #[test]
@@ -144,14 +144,14 @@ fn system_prompt_modal_mouse_wheel_scrolls_content_and_blocks_fallthrough() {
         &mut state,
     ));
     assert_eq!(
-        state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
-        state::MOUSE_WHEEL_SCROLL_ROWS
+        state.scroll_offset(&state.scroll_views.system_prompt),
+        usize::from(state::MOUSE_WHEEL_SCROLL_ROWS)
     );
-    assert_eq!(state.transcript_scroll, 0);
-    assert_eq!(state.prompt_scroll, 0);
-    assert_eq!(state.activity_scroll, 0);
-    assert_eq!(state.detail_scroll, 0);
-    assert_eq!(state.help_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.prompt_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
+    assert_eq!(state.help_offset(), 0);
 
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
@@ -163,18 +163,15 @@ fn system_prompt_modal_mouse_wheel_scrolls_content_and_blocks_fallthrough() {
         area,
         &mut state,
     ));
-    assert_eq!(
-        state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
-        0
-    );
+    assert_eq!(state.scroll_offset(&state.scroll_views.system_prompt), 0);
 
     let before = (
-        state.transcript_scroll,
-        state.prompt_scroll,
-        state.activity_scroll,
-        state.detail_scroll,
-        state.help_scroll,
-        state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
+        state.transcript_scroll_offset(),
+        state.prompt_offset(),
+        state.activity_scroll_offset(),
+        state.detail_offset(),
+        state.help_offset(),
+        state.scroll_offset(&state.scroll_views.system_prompt),
     );
     assert!(!handle_mouse_event(
         crossterm::event::MouseEvent {
@@ -189,12 +186,12 @@ fn system_prompt_modal_mouse_wheel_scrolls_content_and_blocks_fallthrough() {
     assert_eq!(
         before,
         (
-            state.transcript_scroll,
-            state.prompt_scroll,
-            state.activity_scroll,
-            state.detail_scroll,
-            state.help_scroll,
-            state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
+            state.transcript_scroll_offset(),
+            state.prompt_offset(),
+            state.activity_scroll_offset(),
+            state.detail_offset(),
+            state.help_offset(),
+            state.scroll_offset(&state.scroll_views.system_prompt),
         )
     );
 }
@@ -234,7 +231,7 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         &mut state,
     ));
     assert_eq!(
-        state.detail_scroll,
+        state.detail_offset(),
         usize::from(state::MOUSE_WHEEL_SCROLL_ROWS)
     );
 
@@ -248,7 +245,7 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         area,
         &mut state,
     ));
-    assert_eq!(state.detail_scroll, 0);
+    assert_eq!(state.detail_offset(), 0);
     assert!(!handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollUp,
@@ -272,8 +269,8 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
     state.selected = 0;
     let selected_before = state.selected_activity_id();
     let detail_before = state.selected_activity_text();
-    state.activity_scroll = 0;
-    state.detail_scroll = 2;
+    state.set_scroll_offset(&state.scroll_views.activity_tree, 0);
+    state.set_scroll_offset(&state.scroll_views.detail, 2);
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollDown,
@@ -285,13 +282,13 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         &mut state,
     ));
     assert_eq!(
-        state.activity_scroll,
+        state.activity_scroll_offset(),
         usize::from(state::MOUSE_WHEEL_SCROLL_ROWS)
     );
     assert_eq!(state.selected, 0);
     assert_eq!(state.selected_activity_id(), selected_before);
     assert_eq!(state.selected_activity_text(), detail_before);
-    assert_eq!(state.detail_scroll, 2);
+    assert_eq!(state.detail_offset(), 2);
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollUp,
@@ -302,9 +299,9 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         area,
         &mut state,
     ));
-    assert_eq!(state.activity_scroll, 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
     assert_eq!(state.selected, 0);
-    assert_eq!(state.detail_scroll, 2);
+    assert_eq!(state.detail_offset(), 2);
 
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
@@ -317,7 +314,7 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         &mut state,
     ));
     assert_eq!(
-        state.transcript_scroll,
+        state.transcript_scroll_offset(),
         usize::from(state::MOUSE_WHEEL_SCROLL_ROWS)
     );
 
@@ -331,7 +328,7 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         area,
         &mut state,
     ));
-    assert_eq!(state.transcript_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
     assert!(!handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollDown,
@@ -358,11 +355,11 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         &mut state,
     ));
     assert_eq!(
-        state.prompt_scroll,
+        state.prompt_offset(),
         usize::from(state::MOUSE_WHEEL_SCROLL_ROWS)
     );
     assert_eq!(state.prompt_cursor, 0);
-    assert_eq!(state.detail_scroll, 2);
+    assert_eq!(state.detail_offset(), 2);
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollUp,
@@ -373,7 +370,7 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         area,
         &mut state,
     ));
-    assert_eq!(state.prompt_scroll, 0);
+    assert_eq!(state.prompt_offset(), 0);
 
     state.show_help = true;
     let help = render::layout_for(area, &state)
@@ -390,11 +387,11 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         &mut state,
     ));
     assert_eq!(
-        state.help_scroll,
+        state.help_offset(),
         usize::from(state::MOUSE_WHEEL_SCROLL_ROWS)
     );
-    assert_eq!(state.transcript_scroll, 0);
-    assert_eq!(state.activity_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollUp,
@@ -405,7 +402,7 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         area,
         &mut state,
     ));
-    assert_eq!(state.help_scroll, 0);
+    assert_eq!(state.help_offset(), 0);
 
     assert!(!handle_mouse_event(
         crossterm::event::MouseEvent {
@@ -825,16 +822,13 @@ fn session_picker_mouse_wheel_scrolls_list_and_blocks_fallthrough() {
     );
     assert!(result.changed);
     assert_eq!(state.modals.session_picker.as_ref().unwrap().selected, 1);
-    assert_eq!(state.transcript_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
 }
 
 #[test]
 fn session_picker_mouse_wheel_at_bounds_is_bounded() {
     let mut state = state::MissionControlState {
         transcript: vec!["hello\nworld\nagain".to_string()].into(),
-        activity_scroll: 4,
-        detail_scroll: 5,
-        help_scroll: 6,
         ..Default::default()
     };
     state.open_session_picker(
@@ -863,11 +857,11 @@ fn session_picker_mouse_wheel_at_bounds_is_bounded() {
     );
     assert!(!at_top.changed);
     assert_eq!(state.modals.session_picker.as_ref().unwrap().selected, 0);
-    assert_eq!(state.modals.session_picker.as_ref().unwrap().scroll, 0);
-    assert_eq!(state.transcript_scroll, 0);
-    assert_eq!(state.activity_scroll, 4);
-    assert_eq!(state.detail_scroll, 5);
-    assert_eq!(state.help_scroll, 6);
+    assert_eq!(state.scroll_offset(&state.scroll_views.session_list), 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
+    assert_eq!(state.help_offset(), 0);
 
     for _ in 0..4 {
         let _ = handle_mouse_event(
@@ -883,11 +877,11 @@ fn session_picker_mouse_wheel_at_bounds_is_bounded() {
     }
     let picker = state.modals.session_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 2);
-    assert_eq!(picker.scroll, 0);
-    assert_eq!(state.transcript_scroll, 0);
-    assert_eq!(state.activity_scroll, 4);
-    assert_eq!(state.detail_scroll, 5);
-    assert_eq!(state.help_scroll, 6);
+    assert_eq!(state.scroll_offset(&state.scroll_views.session_list), 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
+    assert_eq!(state.help_offset(), 0);
 }
 
 #[test]
@@ -934,11 +928,11 @@ fn session_picker_preview_mouse_wheel_scrolls_preview_and_blocks_fallthrough() {
     assert!(result.changed);
     let picker = state.modals.session_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 0);
-    assert!(picker.preview_scroll > 0);
-    assert_eq!(state.transcript_scroll, 0);
-    assert_eq!(state.activity_scroll, 0);
-    assert_eq!(state.detail_scroll, 0);
-    assert_eq!(state.help_scroll, 0);
+    assert!(state.scroll_offset(&state.scroll_views.session_preview) > 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
+    assert_eq!(state.help_offset(), 0);
 }
 
 #[test]
@@ -966,5 +960,5 @@ fn skills_modal_mouse_blocks_fallthrough() {
         &mut state,
     );
     assert!(!result.changed);
-    assert_eq!(state.transcript_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
 }

@@ -1,3 +1,4 @@
+use super::super::render_scroll_view_persistent_state;
 use super::{SYSTEM_PROMPT_MODAL, draw_modal_panel, modal_text_area};
 use crate::tui::{state::MissionControlState, theme::MATRIX_GREEN};
 use ratatui::{
@@ -49,12 +50,16 @@ pub(in crate::tui::render) fn draw_system_prompt_modal(
     if content_area.height == 0 {
         return;
     }
-    let scroll = state.system_prompt_render_scroll(content_area.height, content_area.width.max(1));
-    frame.render_widget(
+    render_scroll_view_persistent_state(
+        frame,
+        content_area,
+        super::super::usize_to_u16_saturating(crate::tui::transcript::ratatui_wrapped_visual_rows(
+            &modal_state.content,
+            content_area.width.max(1),
+        )),
         Paragraph::new(modal_state.content.clone())
             .style(MATRIX_GREEN.pane())
-            .wrap(Wrap { trim: false })
-            .scroll((scroll, 0)),
-        content_area,
+            .wrap(Wrap { trim: false }),
+        &state.scroll_views.system_prompt,
     );
 }

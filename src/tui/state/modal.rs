@@ -18,7 +18,6 @@ pub(crate) enum AuthPickerMode {
 pub(crate) struct LoginPickerState {
     pub(crate) entries: Vec<LoginProviderEntry>,
     pub(crate) selected: usize,
-    pub(crate) scroll: usize,
     pub(crate) notice: Option<String>,
     pub(crate) mode: AuthPickerMode,
 }
@@ -63,37 +62,13 @@ pub(crate) struct CustomProviderReplacementConfirmationState {
     pub(crate) api_key_env_var: Option<String>,
 }
 
-fn clamp_picker_window(
-    item_count: usize,
-    selected: &mut usize,
-    scroll: &mut usize,
-    visible_rows: usize,
-) {
-    if item_count == 0 {
-        *selected = 0;
-        *scroll = 0;
-        return;
-    }
-    *selected = (*selected).min(item_count - 1);
-    let visible_rows = visible_rows.max(1);
-    if *selected < *scroll {
-        *scroll = *selected;
-    }
-    let bottom = (*scroll).saturating_add(visible_rows);
-    if *selected >= bottom {
-        *scroll = (*selected).saturating_add(1).saturating_sub(visible_rows);
-    }
-    *scroll = (*scroll).min(item_count.saturating_sub(visible_rows));
-}
-
 impl LoginPickerState {
-    pub(super) fn clamp(&mut self, visible_rows: usize) {
-        clamp_picker_window(
-            self.entries.len(),
-            &mut self.selected,
-            &mut self.scroll,
-            visible_rows,
-        );
+    pub(super) fn clamp(&mut self) {
+        if self.entries.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.entries.len() - 1);
+        }
     }
 }
 
@@ -101,19 +76,17 @@ impl LoginPickerState {
 pub(crate) struct ModelPickerState {
     pub(crate) entries: Vec<crate::model_catalog::ModelCatalogEntry>,
     pub(crate) selected: usize,
-    pub(crate) scroll: usize,
     pub(crate) current_model_id: String,
     pub(crate) notice: Option<String>,
 }
 
 impl ModelPickerState {
-    pub(super) fn clamp(&mut self, visible_rows: usize) {
-        clamp_picker_window(
-            self.entries.len(),
-            &mut self.selected,
-            &mut self.scroll,
-            visible_rows,
-        );
+    pub(super) fn clamp(&mut self) {
+        if self.entries.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.entries.len() - 1);
+        }
     }
 }
 
@@ -162,19 +135,15 @@ pub(crate) struct SessionPickerRow {
 pub(crate) struct SessionPickerState {
     pub(crate) rows: Vec<SessionPickerRow>,
     pub(crate) selected: usize,
-    pub(crate) scroll: usize,
     pub(crate) focus: SessionPickerFocus,
-    pub(crate) preview_scroll: usize,
 }
-
 impl SessionPickerState {
-    pub(super) fn clamp(&mut self, visible_rows: usize) {
-        clamp_picker_window(
-            self.rows.len(),
-            &mut self.selected,
-            &mut self.scroll,
-            visible_rows,
-        );
+    pub(super) fn clamp(&mut self) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.rows.len() - 1);
+        }
     }
 }
 
@@ -218,19 +187,17 @@ pub(crate) struct SubagentProfileToggleRow {
 pub(crate) struct SkillsModalState {
     pub(crate) rows: Vec<SkillToggleRow>,
     pub(crate) selected: usize,
-    pub(crate) scroll: usize,
     pub(crate) settings_scope: SettingsScope,
     pub(crate) scope_label: String,
 }
 
 impl SkillsModalState {
-    pub(super) fn clamp(&mut self, visible_rows: usize) {
-        clamp_picker_window(
-            self.rows.len(),
-            &mut self.selected,
-            &mut self.scroll,
-            visible_rows,
-        );
+    pub(super) fn clamp(&mut self) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.rows.len() - 1);
+        }
     }
 }
 
@@ -238,17 +205,15 @@ impl SkillsModalState {
 pub(crate) struct McpModalState {
     pub(crate) rows: Vec<McpServerToggleRow>,
     pub(crate) selected: usize,
-    pub(crate) scroll: usize,
 }
 
 impl McpModalState {
-    pub(super) fn clamp(&mut self, visible_rows: usize) {
-        clamp_picker_window(
-            self.rows.len(),
-            &mut self.selected,
-            &mut self.scroll,
-            visible_rows,
-        );
+    pub(super) fn clamp(&mut self) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.rows.len() - 1);
+        }
     }
 }
 
@@ -256,19 +221,17 @@ impl McpModalState {
 pub(crate) struct ToolsModalState {
     pub(crate) rows: Vec<ToolToggleRow>,
     pub(crate) selected: usize,
-    pub(crate) scroll: usize,
     pub(crate) settings_scope: SettingsScope,
     pub(crate) scope_label: String,
 }
 
 impl ToolsModalState {
-    pub(super) fn clamp(&mut self, visible_rows: usize) {
-        clamp_picker_window(
-            self.rows.len(),
-            &mut self.selected,
-            &mut self.scroll,
-            visible_rows,
-        );
+    pub(super) fn clamp(&mut self) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.rows.len() - 1);
+        }
     }
 }
 
@@ -276,54 +239,47 @@ impl ToolsModalState {
 pub(crate) struct SubagentsModalState {
     pub(crate) rows: Vec<SubagentProfileToggleRow>,
     pub(crate) selected: usize,
-    pub(crate) scroll: usize,
     pub(crate) settings_scope: SettingsScope,
     pub(crate) scope_label: String,
+}
+
+impl SubagentsModalState {
+    pub(super) fn clamp(&mut self) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.rows.len() - 1);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModelsModalState {
     pub(crate) rows: Vec<ModelToggleRow>,
     pub(crate) selected: usize,
-    pub(crate) scroll: usize,
     pub(crate) settings_scope: SettingsScope,
     pub(crate) scope_label: String,
     pub(crate) loading: bool,
 }
-
-impl SubagentsModalState {
-    pub(super) fn clamp(&mut self, visible_rows: usize) {
-        clamp_picker_window(
-            self.rows.len(),
-            &mut self.selected,
-            &mut self.scroll,
-            visible_rows,
-        );
-    }
-}
-
 impl ModelsModalState {
-    pub(super) fn clamp(&mut self, visible_rows: usize) {
-        clamp_picker_window(
-            self.rows.len(),
-            &mut self.selected,
-            &mut self.scroll,
-            visible_rows,
-        );
+    pub(super) fn clamp(&mut self) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.rows.len() - 1);
+        }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SystemPromptModalState {
     pub(crate) content: String,
-    pub(crate) scroll: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UsageModalState {
     pub(crate) loading: bool,
     pub(crate) result: Option<crate::tui::usage::UsageLoadResult>,
-    pub(crate) scroll: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,7 +289,6 @@ pub(crate) struct RewindModalState {
     pub(crate) plans: Vec<crate::checkpoints::RestorePlan>,
     pub(crate) selected: usize,
     pub(crate) dry_run: bool,
-    pub(crate) scroll: usize,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -423,16 +378,20 @@ impl MissionControlState {
         self.modals.is_active()
     }
 
-    pub(crate) fn open_session_picker(&mut self, rows: Vec<SessionPickerRow>, visible_rows: usize) {
+    pub(crate) fn open_session_picker(
+        &mut self,
+        rows: Vec<SessionPickerRow>,
+        _visible_rows: usize,
+    ) {
         let mut picker = SessionPickerState {
             rows,
             selected: 0,
-            scroll: 0,
             focus: SessionPickerFocus::List,
-            preview_scroll: 0,
         };
-        picker.clamp(visible_rows);
+        picker.clamp();
         self.modals.session_picker = Some(picker);
+        self.set_scroll_offset(&self.scroll_views.session_list, 0);
+        self.set_scroll_offset(&self.scroll_views.session_preview, 0);
         self.hide_autocomplete();
     }
 
@@ -445,66 +404,82 @@ impl MissionControlState {
     }
 
     pub(crate) fn session_picker_up(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.modals.session_picker else {
+        let Some(picker) = self.modals.session_picker.as_mut() else {
             return false;
         };
-        let before = (picker.selected, picker.scroll);
+        let before_selected = picker.selected;
         picker.selected = picker.selected.saturating_sub(1);
-        picker.clamp(visible_rows);
-        let changed = before != (picker.selected, picker.scroll);
-        if changed {
-            picker.preview_scroll = 0;
+        picker.clamp();
+        let selected = picker.selected;
+        let before_offset = self.scroll_offset(&self.scroll_views.session_list);
+        self.clamp_session_picker_scroll(visible_rows);
+        let changed = before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.session_list);
+        if changed && before_selected != selected {
+            self.set_scroll_offset(&self.scroll_views.session_preview, 0);
         }
         changed
     }
 
     pub(crate) fn session_picker_down(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.modals.session_picker else {
+        let Some(picker) = self.modals.session_picker.as_mut() else {
             return false;
         };
-        let before = (picker.selected, picker.scroll);
+        let before_selected = picker.selected;
         if !picker.rows.is_empty() {
             picker.selected = picker.selected.saturating_add(1).min(picker.rows.len() - 1);
         }
-        picker.clamp(visible_rows);
-        let changed = before != (picker.selected, picker.scroll);
-        if changed {
-            picker.preview_scroll = 0;
+        picker.clamp();
+        let selected = picker.selected;
+        let before_offset = self.scroll_offset(&self.scroll_views.session_list);
+        self.clamp_session_picker_scroll(visible_rows);
+        let changed = before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.session_list);
+        if changed && before_selected != selected {
+            self.set_scroll_offset(&self.scroll_views.session_preview, 0);
         }
         changed
     }
 
     pub(crate) fn session_picker_page_up(&mut self, visible_rows: usize) -> bool {
         let rows = visible_rows.max(1);
-        let Some(picker) = &mut self.modals.session_picker else {
+        let Some(picker) = self.modals.session_picker.as_mut() else {
             return false;
         };
-        let before = (picker.selected, picker.scroll);
+        let before_selected = picker.selected;
         picker.selected = picker.selected.saturating_sub(rows);
-        picker.clamp(rows);
-        let changed = before != (picker.selected, picker.scroll);
-        if changed {
-            picker.preview_scroll = 0;
+        picker.clamp();
+        let selected = picker.selected;
+        let before_offset = self.scroll_offset(&self.scroll_views.session_list);
+        self.clamp_session_picker_scroll(rows);
+        let changed = before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.session_list);
+        if changed && before_selected != selected {
+            self.set_scroll_offset(&self.scroll_views.session_preview, 0);
         }
         changed
     }
 
     pub(crate) fn session_picker_page_down(&mut self, visible_rows: usize) -> bool {
         let rows = visible_rows.max(1);
-        let Some(picker) = &mut self.modals.session_picker else {
+        let Some(picker) = self.modals.session_picker.as_mut() else {
             return false;
         };
-        let before = (picker.selected, picker.scroll);
+        let before_selected = picker.selected;
         if !picker.rows.is_empty() {
             picker.selected = picker
                 .selected
                 .saturating_add(rows)
                 .min(picker.rows.len() - 1);
         }
-        picker.clamp(rows);
-        let changed = before != (picker.selected, picker.scroll);
-        if changed {
-            picker.preview_scroll = 0;
+        picker.clamp();
+        let selected = picker.selected;
+        let before_offset = self.scroll_offset(&self.scroll_views.session_list);
+        self.clamp_session_picker_scroll(rows);
+        let changed = before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.session_list);
+        if changed && before_selected != selected {
+            self.set_scroll_offset(&self.scroll_views.session_preview, 0);
         }
         changed
     }
@@ -530,15 +505,13 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.session_picker_preview_render_scroll(visible_rows, wrap_width);
+        let before = self.scroll_offset(&self.scroll_views.session_preview);
         let overflow = self.session_picker_preview_scroll_overflow(visible_rows, wrap_width);
-        if let Some(picker) = &mut self.modals.session_picker {
-            picker.preview_scroll = picker
-                .preview_scroll
-                .saturating_sub(usize::from(rows))
-                .min(overflow);
-        }
-        self.session_picker_preview_render_scroll(visible_rows, wrap_width) != before
+        self.set_scroll_offset(
+            &self.scroll_views.session_preview,
+            before.saturating_sub(usize::from(rows)).min(overflow),
+        );
+        self.scroll_offset(&self.scroll_views.session_preview) != before
     }
 
     pub(crate) fn session_picker_preview_down_by(
@@ -547,33 +520,13 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.session_picker_preview_render_scroll(visible_rows, wrap_width);
+        let before = self.scroll_offset(&self.scroll_views.session_preview);
         let overflow = self.session_picker_preview_scroll_overflow(visible_rows, wrap_width);
-        if let Some(picker) = &mut self.modals.session_picker {
-            picker.preview_scroll = picker
-                .preview_scroll
-                .saturating_add(usize::from(rows))
-                .min(overflow);
-        }
-        self.session_picker_preview_render_scroll(visible_rows, wrap_width) != before
-    }
-
-    pub(crate) fn session_picker_preview_render_scroll(
-        &self,
-        visible_rows: u16,
-        wrap_width: u16,
-    ) -> u16 {
-        self.modals
-            .session_picker
-            .as_ref()
-            .map(|picker| {
-                transcript::usize_to_u16_saturating(
-                    picker
-                        .preview_scroll
-                        .min(self.session_picker_preview_scroll_overflow(visible_rows, wrap_width)),
-                )
-            })
-            .unwrap_or(0)
+        self.set_scroll_offset(
+            &self.scroll_views.session_preview,
+            before.saturating_add(usize::from(rows)).min(overflow),
+        );
+        self.scroll_offset(&self.scroll_views.session_preview) != before
     }
 
     pub(crate) fn session_picker_preview_scroll_overflow(
@@ -611,6 +564,9 @@ impl MissionControlState {
         };
         let changed = row.preview.as_ref() != Some(&preview);
         row.preview = Some(preview);
+        if changed {
+            self.set_scroll_offset(&self.scroll_views.session_preview, 0);
+        }
         changed
     }
 
@@ -622,29 +578,46 @@ impl MissionControlState {
             .filter(|row| row.preview.is_none())
             .map(|row| row.id.clone())
     }
+    fn clamp_session_picker_scroll(&self, visible_rows: usize) {
+        let Some(picker) = &self.modals.session_picker else {
+            return;
+        };
+        let visible_rows = visible_rows.max(1);
+        let max_offset = picker.rows.len().saturating_sub(visible_rows);
+        let mut offset = self
+            .scroll_offset(&self.scroll_views.session_list)
+            .min(max_offset);
+        if picker.selected < offset {
+            offset = picker.selected;
+        } else if picker.selected >= offset.saturating_add(visible_rows) {
+            offset = picker.selected + 1 - visible_rows;
+        }
+        self.set_scroll_offset(&self.scroll_views.session_list, offset.min(max_offset));
+    }
 
     pub(crate) fn session_picker_select_visible_row(
         &mut self,
         visible_index: usize,
-        visible_rows: usize,
+        _visible_rows: usize,
     ) -> bool {
-        let Some(picker) = &mut self.modals.session_picker else {
+        let target = self
+            .scroll_offset(&self.scroll_views.session_list)
+            .saturating_add(visible_index);
+        let Some(picker) = self.modals.session_picker.as_mut() else {
             return false;
         };
-        let target = picker.scroll.saturating_add(visible_index);
         if target >= picker.rows.len() {
             return false;
         }
-        let before = (picker.selected, picker.scroll);
+        let before_selected = picker.selected;
         picker.selected = target;
-        picker.clamp(visible_rows);
-        let changed = before != (picker.selected, picker.scroll);
-        if changed {
-            picker.preview_scroll = 0;
+        picker.clamp();
+        let selected = picker.selected;
+        if before_selected != selected {
+            self.set_scroll_offset(&self.scroll_views.session_preview, 0);
         }
-        changed
+        before_selected != selected
     }
-
     pub(crate) fn selected_session_id(&self) -> Option<String> {
         self.modals
             .session_picker
@@ -654,372 +627,346 @@ impl MissionControlState {
     }
 
     #[cfg(test)]
-    pub(crate) fn open_skills_modal(&mut self, rows: Vec<SkillToggleRow>, visible_rows: usize) {
-        self.open_skills_modal_scoped(
+    pub(crate) fn open_skills_modal(&mut self, rows: Vec<SkillToggleRow>, visible: usize) {
+        self.open_skills_modal_scoped(rows, visible, SettingsScope::Global, "Global".to_string());
+    }
+    pub(crate) fn open_skills_modal_scoped(
+        &mut self,
+        rows: Vec<SkillToggleRow>,
+        _visible: usize,
+        scope: SettingsScope,
+        label: String,
+    ) {
+        let mut m = SkillsModalState {
             rows,
-            visible_rows,
+            selected: 0,
+            settings_scope: scope,
+            scope_label: label,
+        };
+        m.clamp();
+        self.modals.skills_modal = Some(m);
+        self.set_scroll_offset(&self.scroll_views.skills_modal, 0);
+        self.hide_autocomplete();
+    }
+    #[cfg(test)]
+    pub(crate) fn open_tools_modal(&mut self, rows: Vec<ToolToggleRow>, visible: usize) {
+        self.open_tools_modal_scoped(rows, visible, SettingsScope::Global, "Global".to_string());
+    }
+    pub(crate) fn open_tools_modal_scoped(
+        &mut self,
+        rows: Vec<ToolToggleRow>,
+        _visible: usize,
+        scope: SettingsScope,
+        label: String,
+    ) {
+        let mut m = ToolsModalState {
+            rows,
+            selected: 0,
+            settings_scope: scope,
+            scope_label: label,
+        };
+        m.clamp();
+        self.modals.tools_modal = Some(m);
+        self.set_scroll_offset(&self.scroll_views.tools_modal, 0);
+        self.hide_autocomplete();
+    }
+    #[cfg(test)]
+    pub(crate) fn open_subagents_modal(
+        &mut self,
+        rows: Vec<SubagentProfileToggleRow>,
+        visible: usize,
+    ) {
+        self.open_subagents_modal_scoped(
+            rows,
+            visible,
             SettingsScope::Global,
             "Global".to_string(),
         );
     }
-
-    pub(crate) fn open_skills_modal_scoped(
+    pub(crate) fn open_subagents_modal_scoped(
         &mut self,
-        rows: Vec<SkillToggleRow>,
-        visible_rows: usize,
-        settings_scope: SettingsScope,
-        scope_label: String,
+        rows: Vec<SubagentProfileToggleRow>,
+        _visible: usize,
+        scope: SettingsScope,
+        label: String,
     ) {
-        let mut modal = SkillsModalState {
+        let mut m = SubagentsModalState {
             rows,
             selected: 0,
-            scroll: 0,
-            settings_scope,
-            scope_label,
+            settings_scope: scope,
+            scope_label: label,
         };
-        modal.clamp(visible_rows);
-        self.modals.skills_modal = Some(modal);
+        m.clamp();
+        self.modals.subagents_modal = Some(m);
+        self.set_scroll_offset(&self.scroll_views.subagents_modal, 0);
         self.hide_autocomplete();
     }
-
     pub(crate) fn skills_modal_scope(&self) -> Option<SettingsScope> {
         self.modals
             .skills_modal
             .as_ref()
             .map(|modal| modal.settings_scope)
     }
-
     pub(crate) fn set_skills_modal_scope_rows(
         &mut self,
-        settings_scope: SettingsScope,
-        scope_label: String,
+        scope: SettingsScope,
+        label: String,
         rows: Vec<SkillToggleRow>,
-        visible_rows: usize,
+        _visible: usize,
     ) {
-        if let Some(modal) = &mut self.modals.skills_modal {
-            modal.settings_scope = settings_scope;
-            modal.scope_label = scope_label;
-            modal.rows = rows;
-            modal.clamp(visible_rows);
+        if let Some(m) = &mut self.modals.skills_modal {
+            m.settings_scope = scope;
+            m.scope_label = label;
+            m.rows = rows;
+            m.clamp();
         }
+        self.set_scroll_offset(&self.scroll_views.skills_modal, 0);
     }
-
     pub(crate) fn close_skills_modal(&mut self) -> bool {
         self.modals.skills_modal.take().is_some()
     }
-
     pub(crate) fn skills_modal_visible(&self) -> bool {
         self.modals.skills_modal.is_some()
     }
-
     pub(crate) fn skills_modal_up(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.modals.skills_modal else {
-            return false;
-        };
-        let before = (modal.selected, modal.scroll);
-        modal.selected = modal.selected.saturating_sub(1);
-        modal.clamp(visible_rows);
-        before != (modal.selected, modal.scroll)
+        self.move_skill_selection(false, visible_rows)
     }
-
     pub(crate) fn skills_modal_down(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.modals.skills_modal else {
+        self.move_skill_selection(true, visible_rows)
+    }
+    fn move_skill_selection(&mut self, down: bool, visible_rows: usize) -> bool {
+        let before_offset = self.scroll_offset(&self.scroll_views.skills_modal);
+        let Some(m) = &mut self.modals.skills_modal else {
             return false;
         };
-        let before = (modal.selected, modal.scroll);
-        if !modal.rows.is_empty() {
-            modal.selected = modal.selected.saturating_add(1).min(modal.rows.len() - 1);
+        let before = m.selected;
+        if down && !m.rows.is_empty() {
+            m.selected = m.selected.saturating_add(1).min(m.rows.len() - 1);
+        } else if !down {
+            m.selected = m.selected.saturating_sub(1);
         }
-        modal.clamp(visible_rows);
-        before != (modal.selected, modal.scroll)
+        m.clamp();
+        let selected = m.selected;
+        let visible_rows = visible_rows.max(1);
+        let max_offset = m.rows.len().saturating_sub(visible_rows);
+        let mut offset = before_offset.min(max_offset);
+        if selected < offset {
+            offset = selected;
+        } else if selected >= offset + visible_rows {
+            offset = selected + 1 - visible_rows;
+        }
+        self.set_scroll_offset(&self.scroll_views.skills_modal, offset.min(max_offset));
+        before != selected || before_offset != self.scroll_offset(&self.scroll_views.skills_modal)
     }
-
     pub(crate) fn toggle_selected_skill(&mut self) -> Option<(String, bool)> {
-        let modal = self.modals.skills_modal.as_mut()?;
-        let row = modal.rows.get_mut(modal.selected)?;
-        row.enabled = !row.enabled;
-        Some((row.name.clone(), row.enabled))
+        let m = self.modals.skills_modal.as_mut()?;
+        let r = m.rows.get_mut(m.selected)?;
+        r.enabled = !r.enabled;
+        Some((r.name.clone(), r.enabled))
     }
-
     pub(crate) fn set_skill_row_enabled(&mut self, name: &str, enabled: bool) {
-        if let Some(modal) = &mut self.modals.skills_modal
-            && let Some(row) = modal.rows.iter_mut().find(|row| row.name == name)
+        if let Some(m) = &mut self.modals.skills_modal
+            && let Some(r) = m.rows.iter_mut().find(|r| r.name == name)
         {
-            row.enabled = enabled;
+            r.enabled = enabled;
         }
     }
 
-    pub(crate) fn open_mcp_modal(&mut self, rows: Vec<McpServerToggleRow>, visible_rows: usize) {
-        let mut modal = McpModalState {
-            rows,
-            selected: 0,
-            scroll: 0,
-        };
-        modal.clamp(visible_rows);
-        self.modals.mcp_modal = Some(modal);
+    pub(crate) fn open_mcp_modal(&mut self, rows: Vec<McpServerToggleRow>, _visible: usize) {
+        let mut m = McpModalState { rows, selected: 0 };
+        m.clamp();
+        self.modals.mcp_modal = Some(m);
+        self.set_scroll_offset(&self.scroll_views.mcp_modal, 0);
         self.hide_autocomplete();
     }
-
     pub(crate) fn close_mcp_modal(&mut self) -> bool {
         self.modals.mcp_modal.take().is_some()
     }
-
     pub(crate) fn mcp_modal_visible(&self) -> bool {
         self.modals.mcp_modal.is_some()
     }
-
     pub(crate) fn mcp_modal_up(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.modals.mcp_modal else {
-            return false;
-        };
-        let before = (modal.selected, modal.scroll);
-        modal.selected = modal.selected.saturating_sub(1);
-        modal.clamp(visible_rows);
-        before != (modal.selected, modal.scroll)
+        self.move_mcp_selection(false, visible_rows)
     }
-
     pub(crate) fn mcp_modal_down(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.modals.mcp_modal else {
+        self.move_mcp_selection(true, visible_rows)
+    }
+    fn move_mcp_selection(&mut self, down: bool, visible_rows: usize) -> bool {
+        let before_offset = self.scroll_offset(&self.scroll_views.mcp_modal);
+        let Some(m) = &mut self.modals.mcp_modal else {
             return false;
         };
-        let before = (modal.selected, modal.scroll);
-        if !modal.rows.is_empty() {
-            modal.selected = modal.selected.saturating_add(1).min(modal.rows.len() - 1);
+        let before = m.selected;
+        if down && !m.rows.is_empty() {
+            m.selected = m.selected.saturating_add(1).min(m.rows.len() - 1);
+        } else if !down {
+            m.selected = m.selected.saturating_sub(1);
         }
-        modal.clamp(visible_rows);
-        before != (modal.selected, modal.scroll)
+        m.clamp();
+        let selected = m.selected;
+        let visible_rows = visible_rows.max(1);
+        let max_offset = m.rows.len().saturating_sub(visible_rows);
+        let mut offset = before_offset.min(max_offset);
+        if selected < offset {
+            offset = selected;
+        } else if selected >= offset + visible_rows {
+            offset = selected + 1 - visible_rows;
+        }
+        self.set_scroll_offset(&self.scroll_views.mcp_modal, offset.min(max_offset));
+        before != selected || before_offset != self.scroll_offset(&self.scroll_views.mcp_modal)
     }
-
     pub(crate) fn toggle_selected_mcp_server(&mut self) -> Option<(String, bool)> {
-        let modal = self.modals.mcp_modal.as_mut()?;
-        let row = modal.rows.get_mut(modal.selected)?;
-        row.enabled = !row.enabled;
-        Some((row.name.clone(), row.enabled))
+        let m = self.modals.mcp_modal.as_mut()?;
+        let r = m.rows.get_mut(m.selected)?;
+        r.enabled = !r.enabled;
+        Some((r.name.clone(), r.enabled))
     }
-
     pub(crate) fn set_mcp_server_row_enabled(&mut self, name: &str, enabled: bool) {
-        if let Some(modal) = &mut self.modals.mcp_modal
-            && let Some(row) = modal.rows.iter_mut().find(|row| row.name == name)
+        if let Some(m) = &mut self.modals.mcp_modal
+            && let Some(r) = m.rows.iter_mut().find(|r| r.name == name)
         {
-            row.enabled = enabled;
+            r.enabled = enabled;
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn open_tools_modal(&mut self, rows: Vec<ToolToggleRow>, visible_rows: usize) {
-        self.open_tools_modal_scoped(
-            rows,
-            visible_rows,
-            SettingsScope::Global,
-            "Global".to_string(),
-        );
-    }
-
-    pub(crate) fn open_tools_modal_scoped(
-        &mut self,
-        rows: Vec<ToolToggleRow>,
-        visible_rows: usize,
-        settings_scope: SettingsScope,
-        scope_label: String,
-    ) {
-        let mut modal = ToolsModalState {
-            rows,
-            selected: 0,
-            scroll: 0,
-            settings_scope,
-            scope_label,
-        };
-        modal.clamp(visible_rows);
-        self.modals.tools_modal = Some(modal);
-        self.hide_autocomplete();
     }
 
     pub(crate) fn tools_modal_scope(&self) -> Option<SettingsScope> {
-        self.modals
-            .tools_modal
-            .as_ref()
-            .map(|modal| modal.settings_scope)
+        self.modals.tools_modal.as_ref().map(|m| m.settings_scope)
     }
-
     pub(crate) fn set_tools_modal_scope_rows(
         &mut self,
-        settings_scope: SettingsScope,
-        scope_label: String,
+        scope: SettingsScope,
+        label: String,
         rows: Vec<ToolToggleRow>,
-        visible_rows: usize,
+        _visible: usize,
     ) {
-        if let Some(modal) = &mut self.modals.tools_modal {
-            modal.settings_scope = settings_scope;
-            modal.scope_label = scope_label;
-            modal.rows = rows;
-            modal.clamp(visible_rows);
+        if let Some(m) = &mut self.modals.tools_modal {
+            m.settings_scope = scope;
+            m.scope_label = label;
+            m.rows = rows;
+            m.clamp();
         }
+        self.set_scroll_offset(&self.scroll_views.tools_modal, 0);
     }
-
     pub(crate) fn close_tools_modal(&mut self) -> bool {
         self.modals.tools_modal.take().is_some()
     }
-
     pub(crate) fn tools_modal_visible(&self) -> bool {
         self.modals.tools_modal.is_some()
     }
-
     pub(crate) fn tools_modal_up(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.modals.tools_modal else {
-            return false;
-        };
-        let before = (modal.selected, modal.scroll);
-        modal.selected = modal.selected.saturating_sub(1);
-        modal.clamp(visible_rows);
-        before != (modal.selected, modal.scroll)
+        self.move_tools_selection(false, visible_rows)
     }
-
     pub(crate) fn tools_modal_down(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.modals.tools_modal else {
+        self.move_tools_selection(true, visible_rows)
+    }
+    fn move_tools_selection(&mut self, down: bool, visible_rows: usize) -> bool {
+        let before_offset = self.scroll_offset(&self.scroll_views.tools_modal);
+        let Some(m) = &mut self.modals.tools_modal else {
             return false;
         };
-        let before = (modal.selected, modal.scroll);
-        if !modal.rows.is_empty() {
-            modal.selected = modal.selected.saturating_add(1).min(modal.rows.len() - 1);
+        let before = m.selected;
+        if down && !m.rows.is_empty() {
+            m.selected = m.selected.saturating_add(1).min(m.rows.len() - 1);
+        } else if !down {
+            m.selected = m.selected.saturating_sub(1);
         }
-        modal.clamp(visible_rows);
-        before != (modal.selected, modal.scroll)
+        m.clamp();
+        let selected = m.selected;
+        let visible_rows = visible_rows.max(1);
+        let max_offset = m.rows.len().saturating_sub(visible_rows);
+        let mut offset = before_offset.min(max_offset);
+        if selected < offset {
+            offset = selected;
+        } else if selected >= offset + visible_rows {
+            offset = selected + 1 - visible_rows;
+        }
+        self.set_scroll_offset(&self.scroll_views.tools_modal, offset.min(max_offset));
+        before != selected || before_offset != self.scroll_offset(&self.scroll_views.tools_modal)
     }
-
     pub(crate) fn toggle_selected_tool(&mut self) -> Option<(String, bool)> {
-        let modal = self.modals.tools_modal.as_mut()?;
-        let row = modal.rows.get_mut(modal.selected)?;
-        row.enabled = !row.enabled;
-        Some((row.name.clone(), row.enabled))
+        let m = self.modals.tools_modal.as_mut()?;
+        let r = m.rows.get_mut(m.selected)?;
+        r.enabled = !r.enabled;
+        Some((r.name.clone(), r.enabled))
     }
-
     pub(crate) fn set_tool_row_enabled(&mut self, name: &str, enabled: bool) {
-        if let Some(modal) = &mut self.modals.tools_modal
-            && let Some(row) = modal.rows.iter_mut().find(|row| row.name == name)
+        if let Some(m) = &mut self.modals.tools_modal
+            && let Some(r) = m.rows.iter_mut().find(|r| r.name == name)
         {
-            row.enabled = enabled;
+            r.enabled = enabled;
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn open_subagents_modal(
-        &mut self,
-        rows: Vec<SubagentProfileToggleRow>,
-        visible_rows: usize,
-    ) {
-        self.open_subagents_modal_scoped(
-            rows,
-            visible_rows,
-            SettingsScope::Global,
-            "Global".to_string(),
-        );
-    }
-
-    pub(crate) fn open_subagents_modal_scoped(
-        &mut self,
-        rows: Vec<SubagentProfileToggleRow>,
-        visible_rows: usize,
-        settings_scope: SettingsScope,
-        scope_label: String,
-    ) {
-        let mut modal = SubagentsModalState {
-            rows,
-            selected: 0,
-            scroll: 0,
-            settings_scope,
-            scope_label,
-        };
-        modal.clamp(visible_rows);
-        self.modals.subagents_modal = Some(modal);
-        self.hide_autocomplete();
     }
 
     pub(crate) fn subagents_modal_scope(&self) -> Option<SettingsScope> {
         self.modals
             .subagents_modal
             .as_ref()
-            .map(|modal| modal.settings_scope)
+            .map(|m| m.settings_scope)
     }
-
     pub(crate) fn set_subagents_modal_scope_rows(
         &mut self,
-        settings_scope: SettingsScope,
-        scope_label: String,
+        scope: SettingsScope,
+        label: String,
         rows: Vec<SubagentProfileToggleRow>,
-        visible_rows: usize,
+        _visible: usize,
     ) {
-        if let Some(modal) = &mut self.modals.subagents_modal {
-            modal.settings_scope = settings_scope;
-            modal.scope_label = scope_label;
-            modal.rows = rows;
-            modal.clamp(visible_rows);
+        if let Some(m) = &mut self.modals.subagents_modal {
+            m.settings_scope = scope;
+            m.scope_label = label;
+            m.rows = rows;
+            m.clamp();
         }
+        self.set_scroll_offset(&self.scroll_views.subagents_modal, 0);
     }
-
     pub(crate) fn close_subagents_modal(&mut self) -> bool {
         self.modals.subagents_modal.take().is_some()
     }
-
     pub(crate) fn subagents_modal_visible(&self) -> bool {
         self.modals.subagents_modal.is_some()
     }
-
     pub(crate) fn subagents_modal_up(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.modals.subagents_modal else {
-            return false;
-        };
-        let before = (modal.selected, modal.scroll);
-        modal.selected = modal.selected.saturating_sub(1);
-        modal.clamp(visible_rows);
-        before != (modal.selected, modal.scroll)
+        self.move_subagents_selection(false, visible_rows)
     }
-
     pub(crate) fn subagents_modal_down(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.modals.subagents_modal else {
+        self.move_subagents_selection(true, visible_rows)
+    }
+    fn move_subagents_selection(&mut self, down: bool, visible_rows: usize) -> bool {
+        let before_offset = self.scroll_offset(&self.scroll_views.subagents_modal);
+        let Some(m) = &mut self.modals.subagents_modal else {
             return false;
         };
-        let before = (modal.selected, modal.scroll);
-        if !modal.rows.is_empty() {
-            modal.selected = modal.selected.saturating_add(1).min(modal.rows.len() - 1);
+        let before = m.selected;
+        if down && !m.rows.is_empty() {
+            m.selected = m.selected.saturating_add(1).min(m.rows.len() - 1);
+        } else if !down {
+            m.selected = m.selected.saturating_sub(1);
         }
-        modal.clamp(visible_rows);
-        before != (modal.selected, modal.scroll)
+        m.clamp();
+        let selected = m.selected;
+        let visible_rows = visible_rows.max(1);
+        let max_offset = m.rows.len().saturating_sub(visible_rows);
+        let mut offset = before_offset.min(max_offset);
+        if selected < offset {
+            offset = selected;
+        } else if selected >= offset + visible_rows {
+            offset = selected + 1 - visible_rows;
+        }
+        self.set_scroll_offset(&self.scroll_views.subagents_modal, offset.min(max_offset));
+        before != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.subagents_modal)
     }
-
     pub(crate) fn toggle_selected_subagent_profile(&mut self) -> Option<(String, bool)> {
-        let modal = self.modals.subagents_modal.as_mut()?;
-        let row = modal.rows.get_mut(modal.selected)?;
-        row.enabled = !row.enabled;
-        Some((row.id.clone(), row.enabled))
+        let m = self.modals.subagents_modal.as_mut()?;
+        let r = m.rows.get_mut(m.selected)?;
+        r.enabled = !r.enabled;
+        Some((r.id.clone(), r.enabled))
     }
-
     pub(crate) fn set_subagent_profile_row_enabled(&mut self, id: &str, enabled: bool) {
-        if let Some(modal) = &mut self.modals.subagents_modal
-            && let Some(row) = modal.rows.iter_mut().find(|row| row.id == id)
+        if let Some(m) = &mut self.modals.subagents_modal
+            && let Some(r) = m.rows.iter_mut().find(|r| r.id == id)
         {
-            row.enabled = enabled;
+            r.enabled = enabled;
         }
-    }
-
-    pub(crate) fn open_models_modal_scoped(
-        &mut self,
-        rows: Vec<ModelToggleRow>,
-        visible_rows: usize,
-        settings_scope: SettingsScope,
-        scope_label: String,
-        loading: bool,
-    ) {
-        let mut modal = ModelsModalState {
-            rows,
-            selected: 0,
-            scroll: 0,
-            settings_scope,
-            scope_label,
-            loading,
-        };
-        modal.clamp(visible_rows);
-        self.modals.models_modal = Some(modal);
-        self.hide_autocomplete();
     }
 
     pub(crate) fn models_modal_scope(&self) -> Option<SettingsScope> {
@@ -1034,15 +981,16 @@ impl MissionControlState {
         settings_scope: SettingsScope,
         scope_label: String,
         rows: Vec<ModelToggleRow>,
-        visible_rows: usize,
+        _visible_rows: usize,
     ) {
         if let Some(modal) = &mut self.modals.models_modal {
             modal.settings_scope = settings_scope;
             modal.scope_label = scope_label;
             modal.rows = rows;
             modal.loading = false;
-            modal.clamp(visible_rows);
+            modal.clamp();
         }
+        self.clamp_models_modal_scroll(_visible_rows);
     }
 
     pub(crate) fn set_models_rows(
@@ -1060,8 +1008,9 @@ impl MissionControlState {
                 modal.selected = index;
             }
             modal.loading = loading;
-            modal.clamp(visible_rows);
+            modal.clamp();
         }
+        self.clamp_models_modal_scroll(visible_rows);
     }
 
     pub(crate) fn close_models_modal(&mut self) -> bool {
@@ -1076,22 +1025,45 @@ impl MissionControlState {
         let Some(modal) = &mut self.modals.models_modal else {
             return false;
         };
-        let before = (modal.selected, modal.scroll);
+        let before_selected = modal.selected;
         modal.selected = modal.selected.saturating_sub(1);
-        modal.clamp(visible_rows);
-        before != (modal.selected, modal.scroll)
+        modal.clamp();
+        let selected = modal.selected;
+        let before_offset = self.scroll_offset(&self.scroll_views.models_modal);
+        self.clamp_models_modal_scroll(visible_rows);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.models_modal)
     }
 
     pub(crate) fn models_modal_down(&mut self, visible_rows: usize) -> bool {
         let Some(modal) = &mut self.modals.models_modal else {
             return false;
         };
-        let before = (modal.selected, modal.scroll);
-        if !modal.rows.is_empty() {
-            modal.selected = modal.selected.saturating_add(1).min(modal.rows.len() - 1);
+        let before_selected = modal.selected;
+        modal.selected = modal.selected.saturating_add(1);
+        modal.clamp();
+        let selected = modal.selected;
+        let before_offset = self.scroll_offset(&self.scroll_views.models_modal);
+        self.clamp_models_modal_scroll(visible_rows);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.models_modal)
+    }
+
+    fn clamp_models_modal_scroll(&self, visible_rows: usize) {
+        let Some(modal) = &self.modals.models_modal else {
+            return;
+        };
+        let visible_rows = visible_rows.max(1);
+        let max_offset = modal.rows.len().saturating_sub(visible_rows);
+        let mut offset = self
+            .scroll_offset(&self.scroll_views.models_modal)
+            .min(max_offset);
+        if modal.selected < offset {
+            offset = modal.selected;
+        } else if modal.selected >= offset.saturating_add(visible_rows) {
+            offset = modal.selected + 1 - visible_rows;
         }
-        modal.clamp(visible_rows);
-        before != (modal.selected, modal.scroll)
+        self.set_scroll_offset(&self.scroll_views.models_modal, offset.min(max_offset));
     }
 
     pub(crate) fn toggle_selected_model_enabled(&mut self) -> Option<(String, bool)> {
@@ -1116,7 +1088,6 @@ impl MissionControlState {
         self.modals.usage_modal = Some(UsageModalState {
             loading: true,
             result: None,
-            scroll: 0,
         });
         self.hide_autocomplete();
     }
@@ -1128,10 +1099,10 @@ impl MissionControlState {
         let Some(modal) = &mut self.modals.usage_modal else {
             return false;
         };
-        let changed = modal.loading || modal.result.as_ref() != Some(&result) || modal.scroll != 0;
+        let changed = modal.loading || modal.result.as_ref() != Some(&result);
         modal.loading = false;
         modal.result = Some(result);
-        modal.scroll = 0;
+        self.set_scroll_offset(&self.scroll_views.usage_modal, 0);
         changed
     }
 
@@ -1150,12 +1121,13 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.usage_render_scroll(visible_rows, wrap_width);
+        let before = self.scroll_offset(&self.scroll_views.usage_modal);
         let overflow = self.usage_scroll_overflow(visible_rows, wrap_width);
-        if let Some(modal) = &mut self.modals.usage_modal {
-            modal.scroll = modal.scroll.saturating_sub(usize::from(rows)).min(overflow);
-        }
-        self.usage_render_scroll(visible_rows, wrap_width) != before
+        self.set_scroll_offset(
+            &self.scroll_views.usage_modal,
+            before.saturating_sub(usize::from(rows)).min(overflow),
+        );
+        self.scroll_offset(&self.scroll_views.usage_modal) != before
     }
 
     pub(crate) fn scroll_usage_down_by(
@@ -1164,26 +1136,13 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.usage_render_scroll(visible_rows, wrap_width);
+        let before = self.scroll_offset(&self.scroll_views.usage_modal);
         let overflow = self.usage_scroll_overflow(visible_rows, wrap_width);
-        if let Some(modal) = &mut self.modals.usage_modal {
-            modal.scroll = modal.scroll.saturating_add(usize::from(rows)).min(overflow);
-        }
-        self.usage_render_scroll(visible_rows, wrap_width) != before
-    }
-
-    pub(crate) fn usage_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        self.modals
-            .usage_modal
-            .as_ref()
-            .map(|modal| {
-                transcript::usize_to_u16_saturating(
-                    modal
-                        .scroll
-                        .min(self.usage_scroll_overflow(visible_rows, wrap_width)),
-                )
-            })
-            .unwrap_or(0)
+        self.set_scroll_offset(
+            &self.scroll_views.usage_modal,
+            before.saturating_add(usize::from(rows)).min(overflow),
+        );
+        self.scroll_offset(&self.scroll_views.usage_modal) != before
     }
 
     pub(crate) fn usage_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
@@ -1195,7 +1154,8 @@ impl MissionControlState {
     }
 
     pub(crate) fn open_system_prompt_modal(&mut self, content: String) {
-        self.modals.system_prompt_modal = Some(SystemPromptModalState { content, scroll: 0 });
+        self.modals.system_prompt_modal = Some(SystemPromptModalState { content });
+        self.set_scroll_offset(&self.scroll_views.system_prompt, 0);
         self.hide_autocomplete();
     }
 
@@ -1213,12 +1173,13 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.system_prompt_render_scroll(visible_rows, wrap_width);
+        let before = self.scroll_offset(&self.scroll_views.system_prompt);
         let overflow = self.system_prompt_scroll_overflow(visible_rows, wrap_width);
-        if let Some(modal) = &mut self.modals.system_prompt_modal {
-            modal.scroll = modal.scroll.saturating_sub(usize::from(rows)).min(overflow);
-        }
-        self.system_prompt_render_scroll(visible_rows, wrap_width) != before
+        self.set_scroll_offset(
+            &self.scroll_views.system_prompt,
+            before.saturating_sub(usize::from(rows)).min(overflow),
+        );
+        self.scroll_offset(&self.scroll_views.system_prompt) != before
     }
 
     pub(crate) fn scroll_system_prompt_down_by(
@@ -1227,26 +1188,13 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.system_prompt_render_scroll(visible_rows, wrap_width);
+        let before = self.scroll_offset(&self.scroll_views.system_prompt);
         let overflow = self.system_prompt_scroll_overflow(visible_rows, wrap_width);
-        if let Some(modal) = &mut self.modals.system_prompt_modal {
-            modal.scroll = modal.scroll.saturating_add(usize::from(rows)).min(overflow);
-        }
-        self.system_prompt_render_scroll(visible_rows, wrap_width) != before
-    }
-
-    pub(crate) fn system_prompt_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        self.modals
-            .system_prompt_modal
-            .as_ref()
-            .map(|modal| {
-                transcript::usize_to_u16_saturating(
-                    modal
-                        .scroll
-                        .min(self.system_prompt_scroll_overflow(visible_rows, wrap_width)),
-                )
-            })
-            .unwrap_or(0)
+        self.set_scroll_offset(
+            &self.scroll_views.system_prompt,
+            before.saturating_add(usize::from(rows)).min(overflow),
+        );
+        self.scroll_offset(&self.scroll_views.system_prompt) != before
     }
 
     pub(crate) fn system_prompt_scroll_overflow(
@@ -1273,8 +1221,8 @@ impl MissionControlState {
             plans: Vec::new(),
             selected: 0,
             dry_run,
-            scroll: 0,
         });
+        self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
         self.hide_autocomplete();
     }
 
@@ -1289,37 +1237,43 @@ impl MissionControlState {
             plans,
             selected: 0,
             dry_run: false,
-            scroll: 0,
         });
+        self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
         self.hide_autocomplete();
     }
 
     pub(crate) fn rewind_picker_up(&mut self) -> bool {
-        let Some(modal) = &mut self.modals.rewind_modal else {
-            return false;
+        let changed = {
+            let Some(modal) = &mut self.modals.rewind_modal else {
+                return false;
+            };
+            if modal.plans.is_empty() {
+                return false;
+            }
+            let before = modal.selected;
+            modal.selected = modal.selected.saturating_sub(1);
+            modal.content = crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
+            before != modal.selected
         };
-        if modal.plans.is_empty() {
-            return false;
-        }
-        let before = modal.selected;
-        modal.selected = modal.selected.saturating_sub(1);
-        modal.content = crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
-        modal.scroll = 0;
-        before != modal.selected
+        self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
+        changed
     }
 
     pub(crate) fn rewind_picker_down(&mut self) -> bool {
-        let Some(modal) = &mut self.modals.rewind_modal else {
-            return false;
+        let changed = {
+            let Some(modal) = &mut self.modals.rewind_modal else {
+                return false;
+            };
+            if modal.plans.is_empty() {
+                return false;
+            }
+            let before = modal.selected;
+            modal.selected = modal.selected.saturating_add(1).min(modal.plans.len() - 1);
+            modal.content = crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
+            before != modal.selected
         };
-        if modal.plans.is_empty() {
-            return false;
-        }
-        let before = modal.selected;
-        modal.selected = modal.selected.saturating_add(1).min(modal.plans.len() - 1);
-        modal.content = crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
-        modal.scroll = 0;
-        before != modal.selected
+        self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
+        changed
     }
 
     pub(crate) fn close_rewind_modal(&mut self) -> bool {
@@ -1344,12 +1298,13 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.rewind_render_scroll(visible_rows, wrap_width);
+        let before = self.scroll_offset(&self.scroll_views.rewind_modal);
         let overflow = self.rewind_scroll_overflow(visible_rows, wrap_width);
-        if let Some(modal) = &mut self.modals.rewind_modal {
-            modal.scroll = modal.scroll.saturating_sub(usize::from(rows)).min(overflow);
-        }
-        self.rewind_render_scroll(visible_rows, wrap_width) != before
+        self.set_scroll_offset(
+            &self.scroll_views.rewind_modal,
+            before.saturating_sub(usize::from(rows)).min(overflow),
+        );
+        self.scroll_offset(&self.scroll_views.rewind_modal) != before
     }
 
     pub(crate) fn scroll_rewind_down_by(
@@ -1358,26 +1313,13 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.rewind_render_scroll(visible_rows, wrap_width);
+        let before = self.scroll_offset(&self.scroll_views.rewind_modal);
         let overflow = self.rewind_scroll_overflow(visible_rows, wrap_width);
-        if let Some(modal) = &mut self.modals.rewind_modal {
-            modal.scroll = modal.scroll.saturating_add(usize::from(rows)).min(overflow);
-        }
-        self.rewind_render_scroll(visible_rows, wrap_width) != before
-    }
-
-    pub(crate) fn rewind_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        self.modals
-            .rewind_modal
-            .as_ref()
-            .map(|modal| {
-                transcript::usize_to_u16_saturating(
-                    modal
-                        .scroll
-                        .min(self.rewind_scroll_overflow(visible_rows, wrap_width)),
-                )
-            })
-            .unwrap_or(0)
+        self.set_scroll_offset(
+            &self.scroll_views.rewind_modal,
+            before.saturating_add(usize::from(rows)).min(overflow),
+        );
+        self.scroll_offset(&self.scroll_views.rewind_modal) != before
     }
 
     pub(crate) fn rewind_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
@@ -1544,18 +1486,18 @@ impl MissionControlState {
         &mut self,
         entries: Vec<LoginProviderEntry>,
         notice: Option<String>,
-        visible_rows: usize,
+        _visible_rows: usize,
         mode: AuthPickerMode,
     ) {
         let mut picker = LoginPickerState {
             entries,
             selected: 0,
-            scroll: 0,
             notice,
             mode,
         };
-        picker.clamp(visible_rows);
+        picker.clamp();
         self.modals.login_picker = Some(picker);
+        self.set_scroll_offset(&self.scroll_views.login_picker, 0);
         self.hide_autocomplete();
     }
 
@@ -1567,22 +1509,45 @@ impl MissionControlState {
         let Some(picker) = &mut self.modals.login_picker else {
             return false;
         };
-        let before = (picker.selected, picker.scroll);
+        let before_selected = picker.selected;
         picker.selected = picker.selected.saturating_sub(1);
-        picker.clamp(visible_rows);
-        before != (picker.selected, picker.scroll)
+        picker.clamp();
+        let selected = picker.selected;
+        let before_offset = self.scroll_offset(&self.scroll_views.login_picker);
+        self.clamp_login_picker_scroll(visible_rows);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.login_picker)
     }
 
     pub(crate) fn login_picker_down(&mut self, visible_rows: usize) -> bool {
         let Some(picker) = &mut self.modals.login_picker else {
             return false;
         };
-        let before = (picker.selected, picker.scroll);
-        if !picker.entries.is_empty() {
-            picker.selected = (picker.selected + 1).min(picker.entries.len() - 1);
+        let before_selected = picker.selected;
+        picker.selected = picker.selected.saturating_add(1);
+        picker.clamp();
+        let selected = picker.selected;
+        let before_offset = self.scroll_offset(&self.scroll_views.login_picker);
+        self.clamp_login_picker_scroll(visible_rows);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.login_picker)
+    }
+
+    fn clamp_login_picker_scroll(&self, visible_rows: usize) {
+        let Some(picker) = &self.modals.login_picker else {
+            return;
+        };
+        let visible_rows = visible_rows.max(1);
+        let max_offset = picker.entries.len().saturating_sub(visible_rows);
+        let mut offset = self
+            .scroll_offset(&self.scroll_views.login_picker)
+            .min(max_offset);
+        if picker.selected < offset {
+            offset = picker.selected;
+        } else if picker.selected >= offset.saturating_add(visible_rows) {
+            offset = picker.selected + 1 - visible_rows;
         }
-        picker.clamp(visible_rows);
-        before != (picker.selected, picker.scroll)
+        self.set_scroll_offset(&self.scroll_views.login_picker, offset.min(max_offset));
     }
 
     pub(crate) fn selected_login_provider_id(&self) -> Option<String> {
@@ -1598,7 +1563,7 @@ impl MissionControlState {
         entries: Vec<crate::model_catalog::ModelCatalogEntry>,
         disabled_ids: std::collections::BTreeSet<String>,
         notice: Option<String>,
-        visible_rows: usize,
+        _visible_rows: usize,
     ) {
         let current_model_id = format!("{}/{}", self.provider, self.model);
         let entries = entries
@@ -1612,12 +1577,12 @@ impl MissionControlState {
         let mut picker = ModelPickerState {
             entries,
             selected,
-            scroll: 0,
             current_model_id,
             notice,
         };
-        picker.clamp(visible_rows);
+        picker.clamp();
         self.modals.model_picker = Some(picker);
+        self.set_scroll_offset(&self.scroll_views.model_picker, 0);
         self.hide_autocomplete();
     }
 
@@ -1629,22 +1594,45 @@ impl MissionControlState {
         let Some(picker) = &mut self.modals.model_picker else {
             return false;
         };
-        let before = (picker.selected, picker.scroll);
+        let before_selected = picker.selected;
         picker.selected = picker.selected.saturating_sub(1);
-        picker.clamp(visible_rows);
-        before != (picker.selected, picker.scroll)
+        picker.clamp();
+        let selected = picker.selected;
+        let before_offset = self.scroll_offset(&self.scroll_views.model_picker);
+        self.clamp_model_picker_scroll(visible_rows);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.model_picker)
     }
 
     pub(crate) fn model_picker_down(&mut self, visible_rows: usize) -> bool {
         let Some(picker) = &mut self.modals.model_picker else {
             return false;
         };
-        let before = (picker.selected, picker.scroll);
-        if !picker.entries.is_empty() {
-            picker.selected = (picker.selected + 1).min(picker.entries.len() - 1);
+        let before_selected = picker.selected;
+        picker.selected = picker.selected.saturating_add(1);
+        picker.clamp();
+        let selected = picker.selected;
+        let before_offset = self.scroll_offset(&self.scroll_views.model_picker);
+        self.clamp_model_picker_scroll(visible_rows);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.model_picker)
+    }
+
+    fn clamp_model_picker_scroll(&self, visible_rows: usize) {
+        let Some(picker) = &self.modals.model_picker else {
+            return;
+        };
+        let visible_rows = visible_rows.max(1);
+        let max_offset = picker.entries.len().saturating_sub(visible_rows);
+        let mut offset = self
+            .scroll_offset(&self.scroll_views.model_picker)
+            .min(max_offset);
+        if picker.selected < offset {
+            offset = picker.selected;
+        } else if picker.selected >= offset.saturating_add(visible_rows) {
+            offset = picker.selected + 1 - visible_rows;
         }
-        picker.clamp(visible_rows);
-        before != (picker.selected, picker.scroll)
+        self.set_scroll_offset(&self.scroll_views.model_picker, offset.min(max_offset));
     }
 
     pub(crate) fn selected_model_picker_id(&self) -> Option<String> {
@@ -1653,6 +1641,26 @@ impl MissionControlState {
             .as_ref()
             .and_then(|picker| picker.entries.get(picker.selected))
             .map(|entry| entry.id.clone())
+    }
+    pub(crate) fn open_models_modal_scoped(
+        &mut self,
+        rows: Vec<ModelToggleRow>,
+        _visible: usize,
+        scope: SettingsScope,
+        label: String,
+        loading: bool,
+    ) {
+        let mut modal = ModelsModalState {
+            rows,
+            selected: 0,
+            settings_scope: scope,
+            scope_label: label,
+            loading,
+        };
+        modal.clamp();
+        self.modals.models_modal = Some(modal);
+        self.set_scroll_offset(&self.scroll_views.models_modal, 0);
+        self.hide_autocomplete();
     }
 }
 
@@ -1686,8 +1694,7 @@ mod tests {
         assert!(modal.loading);
         assert!(modal.rows.is_empty());
         assert_eq!(modal.selected, 0);
-        assert_eq!(modal.scroll, 0);
-        assert!(state.models_modal_visible());
+        assert_eq!(state.scroll_offset(&state.scroll_views.models_modal), 0);
 
         state.set_models_rows(Vec::new(), false, 5);
         let modal = state.modals.models_modal.as_ref().unwrap();
@@ -1754,11 +1761,11 @@ mod tests {
         state.set_usage_modal_result(crate::tui::usage::UsageLoadResult::Loaded(report));
 
         assert!(state.scroll_usage_down_by(100, 3, 80));
-        assert_eq!(state.modals.usage_modal.as_ref().unwrap().scroll, 8);
+        assert_eq!(state.scroll_offset(&state.scroll_views.usage_modal), 8);
         assert!(state.scroll_usage_up_by(2, 3, 80));
-        assert_eq!(state.modals.usage_modal.as_ref().unwrap().scroll, 6);
+        assert_eq!(state.scroll_offset(&state.scroll_views.usage_modal), 6);
         assert!(state.scroll_usage_up_by(u16::MAX, 3, 80));
-        assert_eq!(state.modals.usage_modal.as_ref().unwrap().scroll, 0);
+        assert_eq!(state.scroll_offset(&state.scroll_views.usage_modal), 0);
     }
 
     #[test]
@@ -1783,8 +1790,7 @@ mod tests {
         assert!(!state.models_modal_down(2));
         let modal = state.modals.models_modal.as_ref().unwrap();
         assert_eq!(modal.selected, 2);
-        assert!(modal.selected >= modal.scroll);
-        assert!(modal.selected < modal.scroll + 2);
+        assert_eq!(state.scroll_offset(&state.scroll_views.models_modal), 1);
     }
 
     #[test]
@@ -1838,7 +1844,7 @@ mod tests {
         assert_eq!(modal.scope_label, "Project");
         assert_eq!(modal.rows, vec![row("openai/z", false)]);
         assert_eq!(modal.selected, 0);
-        assert_eq!(modal.scroll, 0);
+        assert_eq!(state.scroll_offset(&state.scroll_views.models_modal), 0);
         assert!(!modal.loading);
     }
 }

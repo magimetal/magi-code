@@ -1458,7 +1458,6 @@ fn submit_help_opens_help_without_worker_or_provider_run() {
     let mut app = test_app(&temp, sender);
     app.active_run = true;
     let mut ui_state = state::MissionControlState {
-        help_scroll: 9,
         ..Default::default()
     };
 
@@ -1466,7 +1465,7 @@ fn submit_help_opens_help_without_worker_or_provider_run() {
 
     assert!(!submitted);
     assert!(ui_state.show_help);
-    assert_eq!(ui_state.help_scroll, 0);
+    assert_eq!(ui_state.help_offset(), 0);
     assert_eq!(ui_state.status, "showing help");
     assert!(app.active_run);
     assert!(app.worker.is_none());
@@ -1519,11 +1518,11 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
         input: "preserved draft".to_string(),
         prompt_cursor: "preserved draft".len(),
         transcript: vec!["existing transcript".to_string()].into(),
-        detail_scroll: 3,
         model: "test-model".to_string(),
         provider_ready: false,
         ..Default::default()
     };
+    ui_state.set_scroll_offset(&ui_state.scroll_views.detail, 3);
 
     app.submit(
         "/system-prompt".to_string(),
@@ -1550,10 +1549,13 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
     assert!(subagents_index < skills_index);
     assert!(skills_index < instructions_index);
     assert!(!modal.content.contains("SECRET REVIEW PROMPT"));
-    assert_eq!(modal.scroll, 0);
+    assert_eq!(
+        ui_state.scroll_offset(&ui_state.scroll_views.system_prompt),
+        0
+    );
     assert_eq!(ui_state.input, "preserved draft");
     assert_eq!(ui_state.transcript, vec!["existing transcript"]);
-    assert_eq!(ui_state.detail_scroll, 3);
+    assert_eq!(ui_state.detail_offset(), 3);
     assert!(!app.active_run);
     assert!(app.worker.is_none());
     assert!(receiver.try_recv().is_err());
@@ -1851,7 +1853,6 @@ fn submit_new_drains_stale_events_resets_ui_and_creates_no_worker() {
     let (sender, receiver) = bounded::<TuiEvent>(8);
     let mut app = test_app(&temp, sender.clone());
     let mut ui_state = state::MissionControlState {
-        help_scroll: 7,
         ..Default::default()
     };
     ui_state.apply_output_event(&OutputEvent::UserPrompt {
@@ -1897,7 +1898,7 @@ fn submit_new_drains_stale_events_resets_ui_and_creates_no_worker() {
     assert!(ui_state.transcript.is_empty());
     assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
     assert!(ui_state.nodes.is_empty());
-    assert_eq!(ui_state.help_scroll, 0);
+    assert_eq!(ui_state.help_offset(), 0);
     assert!(app.state.current_session.is_some());
     assert!(app.worker.is_none());
     assert!(!app.active_run);

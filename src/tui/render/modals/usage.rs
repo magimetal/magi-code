@@ -1,3 +1,4 @@
+use super::super::render_scroll_view_persistent_state;
 use super::{ModalHeight, ModalSpec, draw_modal_panel, modal_text_area};
 use crate::tui::{
     state::MissionControlState,
@@ -9,10 +10,11 @@ use crate::tui::{
 };
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Rect, Size},
     text::{Line, Span},
     widgets::{Gauge, Paragraph, Wrap},
 };
+use tui_scrollview::{ScrollView, ScrollbarVisibility};
 
 const USAGE_MODAL: ModalSpec = ModalSpec {
     min_width: 24,
@@ -52,6 +54,9 @@ pub(in crate::tui::render) fn draw_usage_modal(
     if text_area.height == 0 {
         return;
     }
+    let Some(body) = body_area(text_area) else {
+        return;
+    };
     frame.render_widget(
         Paragraph::new(super::super::hotkey_line(
             "[Esc]/[q] close • [Up]/[Down] scroll • [PgUp]/[PgDn] page",
@@ -60,31 +65,35 @@ pub(in crate::tui::render) fn draw_usage_modal(
         .style(MATRIX_GREEN.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
-    let Some(body) = body_area(text_area) else {
-        return;
-    };
-    let scroll = state.usage_render_scroll(body.height, body.width);
     if let Some(text) = usage_text_content(modal_state.loading, modal_state.result.as_ref()) {
-        frame.render_widget(
+        render_scroll_view_persistent_state(
+            frame,
+            body,
+            super::super::usize_to_u16_saturating(
+                crate::tui::transcript::ratatui_wrapped_visual_rows(&text, body.width.max(1)),
+            ),
             Paragraph::new(text)
                 .style(MATRIX_GREEN.pane())
-                .wrap(Wrap { trim: false })
-                .scroll((scroll, 0)),
-            body,
+                .wrap(Wrap { trim: false }),
+            &state.scroll_views.usage_modal,
         );
         return;
     }
     let rows = usage_rows(modal_state.result.as_ref());
-    for (offset, row) in rows
-        .into_iter()
-        .skip(scroll as usize)
-        .take(body.height as usize)
-        .enumerate()
-    {
-        let row_area = Rect::new(body.x, body.y.saturating_add(offset as u16), body.width, 1);
+    let content_height =
+        super::super::usize_to_u16_saturating(rows.len().max(usize::from(body.height)));
+    let mut view = ScrollView::new(Size::new(body.width, content_height))
+        .scrollbars_visibility(ScrollbarVisibility::Never);
+    for (offset, row) in rows.into_iter().enumerate() {
+        let row_area = Rect::new(
+            0,
+            super::super::usize_to_u16_saturating(offset),
+            body.width,
+            1,
+        );
         match row {
             UsageRenderRow::Text(line) => {
-                frame.render_widget(Paragraph::new(line).style(MATRIX_GREEN.pane()), row_area);
+                view.render_widget(Paragraph::new(line).style(MATRIX_GREEN.pane()), row_area)
             }
             UsageRenderRow::Gauge(gauge) => {
                 let ratio = f64::from(gauge.basis_points.min(10_000)) / 10_000.0;
@@ -95,7 +104,7 @@ pub(in crate::tui::render) fn draw_usage_modal(
                 } else {
                     MATRIX_GREEN.transcript_error_body()
                 };
-                frame.render_widget(
+                view.render_widget(
                     Gauge::default()
                         .gauge_style(style)
                         .label(gauge.label)
@@ -105,6 +114,11 @@ pub(in crate::tui::render) fn draw_usage_modal(
             }
         }
     }
+    frame.render_stateful_widget(
+        view,
+        body,
+        &mut *state.scroll_views.usage_modal.borrow_mut(),
+    );
 }
 
 fn body_area(text_area: Rect) -> Option<Rect> {

@@ -1,4 +1,4 @@
-use super::{overlay_block, render_overlay_fill};
+use super::{overlay_block, render_overlay_fill, render_scroll_view_persistent};
 use crate::tui::{PADDED_INLINE_SEPARATOR, input, state::MissionControlState, theme::MATRIX_GREEN};
 use ratatui::{
     Frame,
@@ -61,13 +61,19 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
     frame.render_widget(block, area);
     let text_area = render_overlay_fill(frame, inner);
     let help_text = input::help_text();
-    let scroll = state.help_render_scroll(text_area.height, text_area.width.max(1), help_text);
-    frame.render_widget(
+    let scroll = state.help_render_offset(text_area.height, text_area.width.max(1), help_text);
+    render_scroll_view_persistent(
+        frame,
+        text_area,
+        super::usize_to_u16_saturating(scroll),
+        super::usize_to_u16_saturating(crate::tui::transcript::ratatui_wrapped_visual_rows(
+            help_text,
+            text_area.width.max(1),
+        )),
         Paragraph::new(help_text)
             .style(MATRIX_GREEN.panel_alt())
-            .wrap(Wrap { trim: false })
-            .scroll((crate::tui::transcript::usize_to_u16_saturating(scroll), 0)),
-        text_area,
+            .wrap(Wrap { trim: false }),
+        &state.scroll_views.help,
     );
 }
 

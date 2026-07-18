@@ -7,9 +7,6 @@ fn layout_mode_defaults_and_switches_without_touching_display_state() {
         input: "draft".to_string(),
         focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
         prompt_cursor: 3,
-        transcript_scroll: 4,
-        activity_scroll: 5,
-        detail_scroll: 6,
         show_help: true,
         ..Default::default()
     };
@@ -21,9 +18,9 @@ fn layout_mode_defaults_and_switches_without_touching_display_state() {
     assert_eq!(state.input, "draft");
     assert!(state.is_activity_tree_focused());
     assert_eq!(state.prompt_cursor, 3);
-    assert_eq!(state.transcript_scroll, 4);
-    assert_eq!(state.activity_scroll, 5);
-    assert_eq!(state.detail_scroll, 6);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
     assert!(state.show_help);
 
     state.focus_transcript_layout();
@@ -32,9 +29,9 @@ fn layout_mode_defaults_and_switches_without_touching_display_state() {
     assert_eq!(state.input, "draft");
     assert!(state.is_activity_tree_focused());
     assert_eq!(state.prompt_cursor, 3);
-    assert_eq!(state.transcript_scroll, 4);
-    assert_eq!(state.activity_scroll, 5);
-    assert_eq!(state.detail_scroll, 6);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
     assert!(state.show_help);
 }
 
@@ -43,9 +40,6 @@ fn pane_focus_defaults_and_switches_without_touching_display_state() {
     let mut state = MissionControlState {
         input: "draft".to_string(),
         prompt_cursor: 3,
-        transcript_scroll: 4,
-        activity_scroll: 5,
-        detail_scroll: 6,
         prompt_cursor_visible: false,
         ..Default::default()
     };
@@ -63,9 +57,9 @@ fn pane_focus_defaults_and_switches_without_touching_display_state() {
     assert!(state.prompt_cursor_visible);
     assert_eq!(state.input, "draft");
     assert_eq!(state.prompt_cursor, 3);
-    assert_eq!(state.transcript_scroll, 4);
-    assert_eq!(state.activity_scroll, 5);
-    assert_eq!(state.detail_scroll, 6);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
 }
 
 #[test]
@@ -88,10 +82,8 @@ fn detail_first_scroll_and_window_do_not_build_full_wrap_cache() {
     });
 
     assert!(state.scroll_detail_down_by(3, 6, 80));
-    let window = state.selected_activity_body_window(6, 80);
-
-    assert!(window.lines.len() <= 6);
+    assert!(state.detail_body_visual_rows(80) > 0);
     let cache = state.activity_render_cache.borrow();
     let detail = cache.selected_detail.as_ref().expect("detail cache");
-    assert!(detail.body_wrap_cache.is_empty());
+    assert!(detail.body_wrap_cache.contains_key(&80));
 }

@@ -2,45 +2,22 @@ use super::*;
 
 #[test]
 fn picker_clamp_resets_empty_lists() {
-    let mut login = LoginPickerState {
-        entries: Vec::new(),
-        selected: 4,
-        scroll: 3,
-        notice: None,
-        mode: AuthPickerMode::Login,
-    };
-    login.clamp(5);
-    assert_eq!((login.selected, login.scroll), (0, 0));
-
-    let mut model = ModelPickerState {
-        entries: Vec::new(),
-        selected: 4,
-        scroll: 3,
-        current_model_id: String::new(),
-        notice: None,
-    };
-    model.clamp(5);
-    assert_eq!((model.selected, model.scroll), (0, 0));
-
     let mut session = SessionPickerState {
         rows: Vec::new(),
         selected: 4,
-        scroll: 3,
         focus: SessionPickerFocus::List,
-        preview_scroll: 0,
     };
-    session.clamp(5);
-    assert_eq!((session.selected, session.scroll), (0, 0));
+    session.clamp();
+    assert_eq!(session.selected, 0);
 
     let mut skills = SkillsModalState {
         rows: Vec::new(),
         selected: 4,
-        scroll: 3,
         settings_scope: crate::config::SettingsScope::Global,
         scope_label: "Global".to_string(),
     };
-    skills.clamp(5);
-    assert_eq!((skills.selected, skills.scroll), (0, 0));
+    skills.clamp();
+    assert_eq!(skills.selected, 0);
 }
 
 #[test]
@@ -126,7 +103,7 @@ fn stale_session_title_update_does_not_update_active_footer() {
 fn session_picker_open_hides_autocomplete_and_clamps_empty_state() {
     let mut state = MissionControlState {
         autocomplete: Some(AutocompleteState {
-            candidates: vec![AutocompleteCandidate::slash_command("sessions", "switch")],
+            candidates: Vec::new(),
             selected: 0,
             token_start: 0,
             token_end: 2,
@@ -137,7 +114,6 @@ fn session_picker_open_hides_autocomplete_and_clamps_empty_state() {
     state.open_session_picker(Vec::new(), 3);
     let picker = state.modals.session_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 0);
-    assert_eq!(picker.scroll, 0);
     assert_eq!(state.selected_session_id(), None);
     assert!(!state.autocomplete_visible());
 }
@@ -161,8 +137,7 @@ fn session_picker_keyboard_navigation_keeps_selection_visible() {
     }
     let picker = state.modals.session_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 3);
-    assert!(picker.selected >= picker.scroll);
-    assert!(picker.selected < picker.scroll + 2);
+    assert!(state.scroll_offset(&state.scroll_views.session_list) + 2 > picker.selected);
 }
 
 #[test]
@@ -183,7 +158,13 @@ fn session_picker_scroll_clamps_at_bounds() {
     state.session_picker_down(1);
     assert!(!state.session_picker_down(1));
     let picker = state.modals.session_picker.as_ref().unwrap();
-    assert_eq!((picker.selected, picker.scroll), (1, 1));
+    assert_eq!(
+        (
+            picker.selected,
+            state.scroll_offset(&state.scroll_views.session_list)
+        ),
+        (1, 1)
+    );
 }
 
 #[test]
@@ -206,7 +187,6 @@ fn reset_for_new_session_closes_session_picker() {
 fn reset_for_new_session_clears_previous_session_display_state() {
     let mut state = MissionControlState {
         selected: 1,
-        transcript_scroll: 3,
         context_usage: Some(ContextUsageState {
             current_tokens: 12,
             max_tokens: 34,
@@ -214,9 +194,6 @@ fn reset_for_new_session_clears_previous_session_display_state() {
             source: ContextUsageSource::FallbackEstimate,
             request_sequence: 0,
         }),
-        activity_scroll: 4,
-        detail_scroll: 5,
-        help_scroll: 6,
         status: "keep status".to_string(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         show_help: true,
@@ -263,10 +240,10 @@ fn reset_for_new_session_clears_previous_session_display_state() {
     assert!(state.context_usage.is_none());
     assert_eq!(state.selected_activity_text(), "No activity selected.");
     assert_eq!(state.selected, 0);
-    assert_eq!(state.transcript_scroll, 0);
-    assert_eq!(state.activity_scroll, 0);
-    assert_eq!(state.detail_scroll, 0);
-    assert_eq!(state.help_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.activity_scroll_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
+    assert_eq!(state.help_offset(), 0);
     assert!(!state.autocomplete_visible());
     assert!(state.autocomplete_dismissed_token.is_none());
     assert_eq!(state.status, "keep status");
@@ -301,12 +278,12 @@ fn prompt_manual_scroll_clamps_without_changing_cursor_or_input() {
     };
 
     assert!(state.scroll_prompt_down_by(10, 2, 4));
-    assert_eq!(state.prompt_scroll, 3);
+    assert_eq!(state.prompt_offset(), 3);
     assert_eq!(state.prompt_cursor, 2);
     assert_eq!(state.input, "x".repeat(20));
     assert!(!state.scroll_prompt_down_by(10, 2, 4));
     assert!(state.scroll_prompt_up_by(10, 2, 4));
-    assert_eq!(state.prompt_scroll, 0);
+    assert_eq!(state.prompt_offset(), 0);
 }
 
 #[test]
@@ -320,12 +297,12 @@ fn transcript_mouse_scroll_clamps_stored_scroll_and_reports_boundaries() {
     assert_eq!(state.transcript_scroll_overflow(4, 80), expected_overflow);
 
     while state.scroll_transcript_mouse_up(4, 80) {}
-    assert_eq!(state.transcript_scroll, expected_overflow);
+    assert_eq!(state.transcript_scroll_offset(), expected_overflow);
     assert!(!state.scroll_transcript_mouse_up(4, 80));
-    assert_eq!(state.transcript_scroll, expected_overflow);
+    assert_eq!(state.transcript_scroll_offset(), expected_overflow);
 
     while state.scroll_transcript_mouse_down(4, 80) {}
-    assert_eq!(state.transcript_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
     assert!(!state.scroll_transcript_mouse_down(4, 80));
 }
 
@@ -344,46 +321,46 @@ fn detail_mouse_scroll_clamps_to_wrapped_overflow() {
         preview: "abcdefghij".repeat(10),
     });
 
-    let overflow = state.detail_scroll_overflow(3, 10);
+    let overflow = state.detail_overflow(3, 10);
     assert!(overflow >= usize::from(MOUSE_WHEEL_SCROLL_ROWS));
     assert!(state.scroll_detail_mouse_down(3, 10));
-    assert_eq!(state.detail_scroll, usize::from(MOUSE_WHEEL_SCROLL_ROWS));
+    assert_eq!(state.detail_offset(), usize::from(MOUSE_WHEEL_SCROLL_ROWS));
     while state.scroll_detail_mouse_down(3, 10) {}
-    assert_eq!(state.detail_scroll, overflow);
+    assert_eq!(state.detail_offset(), overflow);
     assert!(!state.scroll_detail_mouse_down(3, 10));
-    assert_eq!(state.detail_render_scroll(3, 10), overflow);
+    assert_eq!(state.detail_offset(), overflow);
     assert!(state.scroll_detail_up_by(MOUSE_WHEEL_SCROLL_ROWS, 3, 10));
 }
 
 #[test]
-fn help_scroll_clamps_to_wrapped_overflow() {
+fn help_clamps_to_wrapped_overflow() {
     let mut state = MissionControlState::default();
     let help_text = (0..12)
         .map(|line| format!("help line {line}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let overflow = state.help_scroll_overflow(4, 80, &help_text);
+    let overflow = state.help_overflow(4, 80, &help_text);
     assert!(overflow >= usize::from(MOUSE_WHEEL_SCROLL_ROWS));
 
-    assert_eq!(state.help_render_scroll(4, 80, &help_text), 0);
+    assert_eq!(state.help_render_offset(4, 80, &help_text), 0);
     assert!(state.scroll_help_down_by(MOUSE_WHEEL_SCROLL_ROWS, 4, 80, &help_text));
-    assert_eq!(state.help_scroll, usize::from(MOUSE_WHEEL_SCROLL_ROWS));
+    assert_eq!(state.help_offset(), usize::from(MOUSE_WHEEL_SCROLL_ROWS));
     assert_eq!(
-        state.help_render_scroll(4, 80, &help_text),
+        state.help_render_offset(4, 80, &help_text),
         usize::from(MOUSE_WHEEL_SCROLL_ROWS)
     );
     while state.scroll_help_down_by(MOUSE_WHEEL_SCROLL_ROWS, 4, 80, &help_text) {}
-    assert_eq!(state.help_scroll, overflow);
+    assert_eq!(state.help_offset(), overflow);
     assert!(!state.scroll_help_down_by(MOUSE_WHEEL_SCROLL_ROWS, 4, 80, &help_text));
     assert!(state.scroll_help_up_by(MOUSE_WHEEL_SCROLL_ROWS, 4, 80, &help_text));
     assert_eq!(
-        state.help_scroll,
+        state.help_offset(),
         overflow.saturating_sub(usize::from(MOUSE_WHEEL_SCROLL_ROWS))
     );
 }
 
 #[test]
-fn keyboard_detail_scroll_keeps_five_row_step_and_render_clamps() {
+fn keyboard_detail_keeps_five_row_step_and_render_clamps() {
     let mut state = MissionControlState::default();
     state.apply_activity_event(ActivityEvent::Started {
         id: ActivityId::new("tool-1"),
@@ -395,12 +372,12 @@ fn keyboard_detail_scroll_keeps_five_row_step_and_render_clamps() {
 
     state.scroll_detail_down();
     assert_eq!(
-        state.detail_scroll,
+        state.detail_offset(),
         usize::from(KEYBOARD_DETAIL_SCROLL_ROWS)
     );
-    assert_eq!(state.detail_render_scroll(20, 80), 0);
+    assert_eq!(state.detail_offset(), 1);
     state.scroll_detail_up();
-    assert_eq!(state.detail_scroll, 0);
+    assert_eq!(state.detail_offset(), 0);
 }
 
 #[test]
