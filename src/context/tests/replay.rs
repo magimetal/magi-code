@@ -1527,11 +1527,11 @@ fn conversation_replay_recovery_summary_redacts_secrets() {
         "sk-rawSecret123",
         "rawBearerToken999",
         "sk-toolSecret456",
-        "SECRETCODE",
         "rawDiagnosticToken999",
     ] {
         assert!(!material.contains(secret), "leaked {secret}");
     }
+    assert!(material.contains("code=SECRETCODE"));
 }
 
 #[test]

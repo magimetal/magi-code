@@ -67,6 +67,16 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         Ok(())
     }
 
+    fn drain_assistant(&mut self) -> anyhow::Result<()> {
+        let text = self.assistant_redactor.drain();
+        self.write_assistant_visible(&text)?;
+        if self.assistant_unflushed_bytes > 0 || !text.is_empty() {
+            self.writer.flush()?;
+            self.assistant_unflushed_bytes = 0;
+        }
+        Ok(())
+    }
+
     pub(super) fn flush_assistant(&mut self) -> anyhow::Result<()> {
         let text = self.assistant_redactor.flush();
         self.write_assistant_visible(&text)?;
@@ -80,7 +90,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
     fn note_assistant_delta_for_flush(&mut self, text: &str) -> anyhow::Result<()> {
         self.assistant_unflushed_bytes = self.assistant_unflushed_bytes.saturating_add(text.len());
         if text.contains('\n') || self.assistant_unflushed_bytes >= ASSISTANT_FLUSH_BYTE_THRESHOLD {
-            self.flush_assistant()?;
+            self.drain_assistant()?;
         }
         Ok(())
     }
@@ -208,7 +218,8 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         let emitted = self.active_thinking_redactor.push(text);
         self.write_thinking_visible(&emitted)?;
         if text.contains('\n') {
-            self.flush_active_thinking_redactor()?;
+            let text = self.active_thinking_redactor.drain();
+            self.write_thinking_visible(&text)?;
         }
         self.writer.flush()?;
         Ok(())
@@ -409,6 +420,30 @@ mod tests {
 
         assert!(!text.contains("Authoritative thinking summary"), "{text}");
         assert_eq!(text.matches("same").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn rich_renderer_drains_split_quoted_secrets_on_newline_and_threshold() {
+        for (first, second) in [
+            ("api_key=\"first\n", "second\" suffix"),
+            ("api_key='first\n", "second' suffix"),
+            (&format!("api_key=\"{}", "x".repeat(1024)), "tail\" suffix"),
+            (&format!("api_key='{}", "x".repeat(1024)), "tail' suffix"),
+        ] {
+            let text = render(&[
+                OutputEvent::AssistantDelta {
+                    text: first.to_string(),
+                },
+                OutputEvent::AssistantDelta {
+                    text: second.to_string(),
+                },
+            ]);
+            assert_eq!(text.matches("<redacted>").count(), 1, "{text}");
+            assert!(!text.contains("first"), "{text}");
+            assert!(!text.contains("second"), "{text}");
+            assert!(!text.contains(&"x".repeat(1024)), "{text}");
+            assert!(text.contains("suffix"), "{text}");
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Fixed issue #316: session scope discovery is cached per process, with deterministic non-skipping coverage for Git/worktree resolution and macOS verification.
 - Fixed issue #318: rich CLI keeps divergent authoritative reasoning, Mission Control hydrates persisted diagnostics, and failed/canceled session previews use latest visible assistant text.
+- Fixed issue #319: narrowed transcript redaction assignment detection so generic `key` and `code` fields remain unchanged while credential names stay protected across streaming and persisted sessions.
 
 ## [0.58.0] - 2026-07-17
 
