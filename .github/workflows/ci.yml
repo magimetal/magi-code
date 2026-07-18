@@ -18,12 +18,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo --locked fmt --check
       - run: cargo check --locked
-      - run: cargo test --locked
+      - name: Test root library
+        run: cargo test --locked --quiet --lib
+      - name: Test root binary
+        run: cargo test --locked --quiet --bin magi-code
+      - name: Test foundation integration contract
+        run: cargo test --locked --quiet --test foundation
+      - name: Test CLI smoke integration contract
+        run: cargo test --locked --quiet --test cli_smoke
+      - name: Test root doctests
+        run: cargo test --locked --quiet --doc
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Check evals crate
         run: |
           cargo check --manifest-path evals/magi-code-evals/Cargo.toml --locked
-          cargo test --manifest-path evals/magi-code-evals/Cargo.toml --locked
+          cargo test --manifest-path evals/magi-code-evals/Cargo.toml --locked --quiet
       - name: Install cargo-deny
         env:
           CARGO_DENY_VERSION: 0.19.8

@@ -1034,7 +1034,8 @@ mod tests {
     }
 
     fn read_http_request(stream: &mut TcpStream) -> String {
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+        let deadline = Instant::now() + Duration::from_secs(10);
         let mut bytes = Vec::new();
         let mut buf = [0u8; 8192];
         loop {
@@ -1045,11 +1046,11 @@ mod tests {
                     if matches!(
                         error.kind(),
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
+                    ) && Instant::now() < deadline =>
                 {
-                    break;
+                    continue;
                 }
-                Err(_) => break,
+                Err(error) => panic!("read mock MCP request: {error}"),
             };
             bytes.extend_from_slice(&buf[..n]);
             let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {

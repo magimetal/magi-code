@@ -239,6 +239,28 @@ Public Rust API compatibility is guarded in CI with `cargo semver-checks` on pul
 
 Maintainer evals cover prompt-fixture dumps, tool-choice cases, native skill benches, candidate skill gates, and SkillOpt bridge artifacts. See [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md) and [Eval crate README](evals/magi-code-evals/README.md).
 
+## Maintainer test commands
+
+Use narrow convenience scopes while changing one ownership domain, then run full checks before merge:
+
+```sh
+cargo test --locked --lib agent::
+cargo test --locked --lib providers::
+cargo test --locked --lib tools::
+cargo test --locked --lib tui::
+cargo test --locked --lib mcp::
+cargo test --locked --lib config::
+cargo test --locked --lib sessions::
+cargo test --locked --lib context::
+cargo test --locked --bin magi-code
+cargo test --locked --test foundation
+cargo test --locked --test cli_smoke
+cargo test --locked --doc
+cargo test --manifest-path evals/magi-code-evals/Cargo.toml --locked
+```
+
+`--lib` limits execution to unit tests in `src`; it excludes integration tests, binary tests, and doctests. Cargo filters use substring matching; trailing `::` is a module-qualified convenience scope, not ownership-exact. Current `cargo test --locked --lib <filter> -- --list` counts are: `agent::` 246, `providers::` 295, `tools::` 344, `tui::` 777, `mcp::` 109, `config::` 168, `sessions::` 141, and `context::` 122. Known cross-domain matches include 3 `cli::mcp` tests in `mcp::`, 50 `cli`/`tui` tests in `sessions::`, and 32 `agent` prompt-context tests in `context::`; inspect `--list` output when exact ownership matters. Counts are test-list evidence, not coverage claims. CI runs root library, binary, `foundation`, `cli_smoke`, doctests, and eval tests as serial steps for failure isolation and scoped reruns; partitioning is not claimed to reduce aggregate wall time.
+
 ## License
 
 This project uses custom owner-retained recipient-use license. Copyright and ownership remain with owner, while authorized recipients are allowed broad use, modification, copying, deployment, hosted/SaaS operation for third-party access, and commercial use. Providing copies, redistribution, and sublicensing require express written permission. See [LICENSE](LICENSE).

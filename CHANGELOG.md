@@ -15,6 +15,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed issue #321: replaced unsafe grep mmap reads with bounded buffered reads, preserving byte limits while handling mutable workspace files safely.
 - Fixed issue #322: reduced streamed transcript rendering work with incremental thinking updates, borrowed assistant deltas, batched rich writes, and bounded thinking flushes while preserving output and redaction semantics.
 
+### Changed
+
+- Improved test failure isolation and scoped reruns by separating root library, binary, integration, doctest, and eval commands in CI; added maintainer commands for focused module execution. This does not claim a serial aggregate wall-time reduction.
+
+### Documentation
+
+- Documented deterministic test partitions, Cargo filter scope limitations, and focused maintainer test commands.
+
 ## [0.58.0] - 2026-07-17
 
 ### Added

@@ -860,7 +860,7 @@ fn replace_primary_after_validation(root: &Path, name: &str) -> io::Result<()> {
     match replacement {
         1 => {
             fs::write(&original, b"replacement")?;
-            set_mode(&original, SESSION_FILE_MODE).map_err(io::Error::from)
+            set_mode(&original, SESSION_FILE_MODE)
         }
         2 => {
             let target = root.join("replacement-target");

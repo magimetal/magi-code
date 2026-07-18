@@ -37,11 +37,8 @@ fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
         latest_session_title(&session_manager.open("safe-session").unwrap()).unwrap(),
         None
     );
-}
-
-#[test]
-fn supported_session_api_inventory_is_explicit() {
-    let manager = SessionManager::new(std::path::PathBuf::from("/tmp/magi-code-foundation"));
-    let session = manager.open("safe-session").unwrap();
-    assert_eq!(session.id(), "safe-session");
+    assert_eq!(
+        session_manager.open("safe-session").unwrap().id(),
+        "safe-session"
+    );
 }

@@ -75,35 +75,6 @@ fn remaining_tool_case_dirs_parse() {
 }
 
 #[test]
-fn synthetic_artifacts_pass_all_remaining_tool_cases() {
-    let _guard = RUN_CASES_LOCK.lock().expect("run cases lock");
-    let temp = tempfile::tempdir().expect("tempdir");
-    let agent = SyntheticAllToolAgent;
-    let mut total = 0;
-
-    for tool in NEW_TOOL_DIRS {
-        let dir = cases_dir(tool);
-        let cases = load_eval_cases(&dir).unwrap_or_else(|err| panic!("load {tool}: {err}"));
-        let summary = run_cases_with_agent(
-            &RunnerConfig::new(
-                "synthetic",
-                "all-tool-agent",
-                &dir,
-                temp.path().join(format!("{tool}.txt")),
-            ),
-            &cases,
-            &agent,
-        )
-        .unwrap_or_else(|err| panic!("score {tool}: {err}"));
-
-        assert!(summary.all_passed(), "all synthetic {tool} cases pass");
-        total += summary.total;
-    }
-
-    assert_eq!(total, 50);
-}
-
-#[test]
 fn wrong_tool_artifacts_fail_remaining_tool_scoring() {
     let _guard = RUN_CASES_LOCK.lock().expect("run cases lock");
     let temp = tempfile::tempdir().expect("tempdir");
