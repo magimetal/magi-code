@@ -210,8 +210,16 @@ impl StreamingControlSanitizer {
                     }
                 }
                 ControlState::String { escape } => {
-                    if *escape || ch == '\u{7}' {
+                    if ch == '\u{7}' {
                         self.state = ControlState::Normal;
+                    } else if *escape {
+                        self.state = if ch == '\\' {
+                            ControlState::Normal
+                        } else if ch == '\u{1b}' {
+                            ControlState::String { escape: true }
+                        } else {
+                            ControlState::String { escape: false }
+                        };
                     } else if ch == '\u{1b}' {
                         *escape = true;
                     }

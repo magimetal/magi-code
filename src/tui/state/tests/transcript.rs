@@ -1746,3 +1746,41 @@ fn thinking_control_sequences_are_safe_when_split_by_byte() {
         assert!(split.iter().all(|line| !line.contains("31m")));
     }
 }
+
+#[test]
+fn streamed_osc_payload_stays_hidden_across_non_backslash_escape_chunks() {
+    let source = "safe \u{1b}]hidden\u{1b}Xtail\u{7}visible";
+    let coarse_chunks = vec!["safe ", "\u{1b}]hidden\u{1b}", "Xtail\u{7}", "visible"];
+    let byte_chunks = source
+        .chars()
+        .map(|character| character.to_string())
+        .collect::<Vec<_>>();
+
+    let stream = |chunks: Vec<String>| {
+        let mut state = MissionControlState::default();
+        for chunk in chunks {
+            state.apply_output_event(&OutputEvent::ThinkingSummaryDelta { text: chunk });
+            assert!(
+                state
+                    .transcript
+                    .iter()
+                    .all(|entry| !entry.contains("hidden") && !entry.contains("tail"))
+            );
+        }
+        state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+            text: source.to_string(),
+        });
+        state.transcript
+    };
+
+    let coarse = stream(
+        coarse_chunks
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>(),
+    );
+    let bytewise = stream(byte_chunks);
+
+    assert_eq!(coarse, vec!["thinking: safe visible"]);
+    assert_eq!(bytewise, coarse);
+}
