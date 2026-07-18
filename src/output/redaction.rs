@@ -146,18 +146,25 @@ impl StreamingRedactor {
     }
 
     pub(crate) fn flush(&mut self) -> String {
-        if self.pending.is_empty() {
+        if self.suppressing_secret_until.is_some() {
+            let mut emitted = String::new();
+            if self.redaction_marker_pending {
+                emitted.push_str(&self.start_pending_secret());
+            }
+            self.drain_suppressed_secret();
             if self.suppressing_secret_until.is_some() {
+                self.pending.clear();
                 self.suppressing_secret_until = None;
                 self.redaction_marker_pending = false;
+                return emitted;
             }
-            return String::new();
+            if !self.pending.is_empty() {
+                let pending = std::mem::take(&mut self.pending);
+                emitted.push_str(&redact_sensitive_text(&pending));
+            }
+            return emitted;
         }
         let pending = std::mem::take(&mut self.pending);
-        if self.suppressing_secret_until.is_some() {
-            self.suppressing_secret_until = None;
-            return String::new();
-        }
         redact_sensitive_text(&pending)
     }
 }
@@ -516,6 +523,41 @@ mod tests {
             streamed.push_str(&redactor.flush());
             assert_eq!(streamed, expected, "{prefix:?}");
             assert!(!streamed.contains(value), "{prefix:?}: {streamed:?}");
+        }
+    }
+
+    #[test]
+    fn single_push_flush_preserves_redaction_marker_and_suffix() {
+        for (input, secret) in [
+            (
+                format!(
+                    "Bearer {}bearer-secret after",
+                    " ".repeat(StreamingRedactor::MAX_PENDING_CHARS + 1)
+                ),
+                "bearer-secret",
+            ),
+            (
+                format!(
+                    "api_key={}api-secret next",
+                    " ".repeat(StreamingRedactor::MAX_PENDING_CHARS + 1)
+                ),
+                "api-secret",
+            ),
+            (
+                format!(
+                    "api_key = \"{}quoted-secret with spaces\" next",
+                    " ".repeat(StreamingRedactor::MAX_PENDING_CHARS + 1)
+                ),
+                "quoted-secret with spaces",
+            ),
+        ] {
+            let expected = redact_sensitive_text(&input);
+            let mut redactor = StreamingRedactor::default();
+            let streamed = format!("{}{}", redactor.push(&input), redactor.flush());
+            assert_eq!(streamed, expected, "{input:?}");
+            assert!(streamed.contains("<redacted>"), "{streamed:?}");
+            assert!(!streamed.contains(secret), "{streamed:?}");
+            assert!(streamed.ends_with(" next") || streamed.ends_with(" after"));
         }
     }
 
