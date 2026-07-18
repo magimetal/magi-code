@@ -343,7 +343,12 @@ impl MissionControlState {
     }
 
     fn finish_thinking_live_redaction(&mut self) {
+        let visible_tail = self.active_thinking_redactor.flush();
+        let visible_tail = self.active_thinking_control_sanitizer.push(&visible_tail);
+        self.append_thinking_visible_delta(&visible_tail);
         self.active_thinking_text.clear();
+        self.active_thinking_redactor = StreamingRedactor::default();
+        self.active_thinking_control_sanitizer.reset();
     }
 
     fn finish_hard_stream_boundary(&mut self) {
@@ -457,26 +462,37 @@ impl MissionControlState {
         if text.is_empty() {
             return;
         }
-        self.active_thinking_text.push_str(text);
-        self.reconcile_active_thinking_summary();
+        let visible_delta = self.active_thinking_redactor.push(text);
+        let visible_delta = self.active_thinking_control_sanitizer.push(&visible_delta);
+        self.append_thinking_visible_delta(&visible_delta);
     }
 
-    fn reconcile_active_thinking_summary(&mut self) {
-        let text = transcript::sanitize_preview(&self.active_thinking_text);
-        if text.is_empty() {
+    fn append_thinking_visible_delta(&mut self, visible_delta: &str) {
+        if visible_delta.is_empty() {
             return;
         }
-        let line = format!("thinking: {text}");
-        if let Some(index) = self.active_thinking_transcript_index
-            && let Some(transcript_line) = self.transcript.get_mut(index)
-            && transcript_line.starts_with("thinking: ")
+        #[cfg(test)]
         {
-            *transcript_line = line;
+            self.thinking_append_work_bytes = self
+                .thinking_append_work_bytes
+                .saturating_add(visible_delta.len());
+        }
+        let visible_delta = transcript::sanitize_preview(visible_delta);
+        if visible_delta.is_empty() {
+            return;
+        }
+        self.active_thinking_text.push_str(&visible_delta);
+        if let Some(index) = self.active_thinking_transcript_index
+            && let Some(line) = self.transcript.get_mut(index)
+            && line.starts_with("thinking: ")
+        {
+            line.push_str(&visible_delta);
             self.invalidate_transcript_entry_cache(index);
             return;
         }
         let index = self.transcript.len();
-        let drained = transcript::push_transcript(&mut self.transcript, line);
+        let drained =
+            transcript::push_transcript(&mut self.transcript, format!("thinking: {visible_delta}"));
         self.normalize_transcript_indices_after_drain(drained);
         self.active_thinking_transcript_index = Some(
             index
@@ -489,6 +505,8 @@ impl MissionControlState {
 
     fn reconcile_thinking_summary(&mut self, text: &str) {
         self.active_thinking_text.clear();
+        self.active_thinking_redactor = StreamingRedactor::default();
+        self.active_thinking_control_sanitizer.reset();
         let text = transcript::sanitize_preview(text);
         if text.is_empty() {
             self.active_thinking_transcript_index = None;

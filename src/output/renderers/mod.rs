@@ -12,6 +12,7 @@ pub(crate) use rich::RichTranscriptRenderer;
 use super::ToolStatus;
 
 const ASSISTANT_FLUSH_BYTE_THRESHOLD: usize = 1024;
+const THINKING_FLUSH_BYTE_THRESHOLD: usize = ASSISTANT_FLUSH_BYTE_THRESHOLD;
 
 fn unicode_mark(status: ToolStatus) -> &'static str {
     match status {
