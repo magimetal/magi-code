@@ -223,11 +223,13 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             self.writer.flush()?;
             return Ok(());
         }
-        let suffix = text
-            .strip_prefix(&self.active_thinking_text)
-            .unwrap_or_default();
-        if !suffix.is_empty() {
-            self.render_thinking_delta(suffix)?;
+        if let Some(suffix) = text.strip_prefix(&self.active_thinking_text) {
+            if !suffix.is_empty() {
+                self.render_thinking_delta(suffix)?;
+            }
+        } else {
+            self.begin_section(RichSection::Thinking, "Authoritative thinking summary")?;
+            self.render_indented_block(&text)?;
         }
         self.active_thinking_text.clear();
         self.active_thinking_open = false;
@@ -354,5 +356,74 @@ fn display_metadata_key(key: &str) -> String {
         summary_label::IDENTITIES => "identities".to_string(),
         summary_label::TOTAL_TOKENS => "tokens".to_string(),
         other => other.replace('_', " "),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(events: &[OutputEvent]) -> String {
+        let mut output = Vec::new();
+        {
+            let mut renderer = RichTranscriptRenderer::new(
+                &mut output,
+                RichStyle {
+                    color: false,
+                    unicode: false,
+                },
+            );
+            for event in events {
+                renderer.render(event).unwrap();
+            }
+            renderer.finish().unwrap();
+        }
+        String::from_utf8(output).unwrap()
+    }
+
+    #[test]
+    fn rich_renderer_preserves_divergent_authoritative_thinking() {
+        let text = render(&[
+            OutputEvent::ThinkingSummaryDelta {
+                text: "streamed".to_string(),
+            },
+            OutputEvent::ThinkingSummaryComplete {
+                text: "authoritative".to_string(),
+            },
+        ]);
+
+        assert!(text.contains("Authoritative thinking summary"), "{text}");
+        assert_eq!(text.matches("authoritative").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn rich_renderer_deduplicates_matching_thinking_completion() {
+        let text = render(&[
+            OutputEvent::ThinkingSummaryDelta {
+                text: "same".to_string(),
+            },
+            OutputEvent::ThinkingSummaryComplete {
+                text: "same".to_string(),
+            },
+        ]);
+
+        assert!(!text.contains("Authoritative thinking summary"), "{text}");
+        assert_eq!(text.matches("same").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn rich_renderer_redacts_divergent_authoritative_thinking() {
+        let secret = "sentinelRichThinkingToken123";
+        let text = render(&[
+            OutputEvent::ThinkingSummaryDelta {
+                text: "streamed".to_string(),
+            },
+            OutputEvent::ThinkingSummaryComplete {
+                text: format!("Bearer {secret}"),
+            },
+        ]);
+
+        assert!(text.contains("Bearer <redacted>"), "{text}");
+        assert!(!text.contains(secret), "{text}");
     }
 }

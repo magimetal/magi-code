@@ -1,6 +1,6 @@
 use crate::{
-    config::{InjectedContentSettings, InjectedContentStyle},
-    hooks::HookPhase,
+    config::{HookFailurePolicy, InjectedContentSettings, InjectedContentStyle},
+    hooks::{HookDiagnostic, HookFailureCategory, HookPhase},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
         ProviderContextInjectionDisplay, redact_sensitive_text,
@@ -173,6 +173,22 @@ pub(crate) fn hydrate_session_history(
                     &tool_activity_ids,
                 );
             }
+            Some(SessionEventKind::Diagnostic) => {
+                flush_pending_assistant_history(
+                    ui_state,
+                    &mut pending_assistant_text,
+                    &mut flushed_assistant_text,
+                );
+                hydrate_diagnostic_event(ui_state, event);
+            }
+            Some(SessionEventKind::HookDiagnostic) => {
+                flush_pending_assistant_history(
+                    ui_state,
+                    &mut pending_assistant_text,
+                    &mut flushed_assistant_text,
+                );
+                hydrate_hook_diagnostic_event(ui_state, event);
+            }
             Some(SessionEventKind::SubdirInstructionLoad) => {
                 flush_pending_assistant_history(
                     ui_state,
@@ -190,6 +206,54 @@ pub(crate) fn hydrate_session_history(
         &mut flushed_assistant_text,
     );
     ui_state.finish_assistant_streaming();
+}
+
+fn hydrate_diagnostic_event(ui_state: &mut state::MissionControlState, event: &SessionEvent) {
+    let Some(message) = sanitized_payload_str(&event.payload, "message") else {
+        return;
+    };
+    let level =
+        sanitized_payload_str(&event.payload, "level").unwrap_or_else(|| "warning".to_string());
+    ui_state.apply_output_event(&OutputEvent::Diagnostic { level, message });
+}
+
+fn hydrate_hook_diagnostic_event(ui_state: &mut state::MissionControlState, event: &SessionEvent) {
+    let payload = &event.payload;
+    let Some(message) = sanitized_payload_str(payload, "message") else {
+        return;
+    };
+    let diagnostic = HookDiagnostic {
+        phase: parse_hook_phase(
+            sanitized_payload_str(payload, "phase")
+                .as_deref()
+                .unwrap_or("after_tool"),
+        ),
+        tool_name: sanitized_payload_str(payload, "tool")
+            .or_else(|| sanitized_payload_str(payload, "target_tool"))
+            .unwrap_or_else(|| "unknown".to_string()),
+        label: sanitized_payload_str(payload, "label").unwrap_or_else(|| "hook".to_string()),
+        category: match sanitized_payload_str(payload, "category").as_deref() {
+            Some("exit") => HookFailureCategory::Exit,
+            Some("timeout") => HookFailureCategory::Timeout,
+            Some("stdin") => HookFailureCategory::Stdin,
+            Some("output-limit") => HookFailureCategory::OutputLimit,
+            _ => HookFailureCategory::Runner,
+        },
+        policy: match sanitized_payload_str(payload, "policy").as_deref() {
+            Some("ignore") => HookFailurePolicy::Ignore,
+            Some("block") => HookFailurePolicy::Block,
+            Some("fail") => HookFailurePolicy::Fail,
+            _ => HookFailurePolicy::Warn,
+        },
+        target_ran: payload
+            .get("target_ran")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        message,
+    };
+    ui_state.apply_output_event(&OutputEvent::HookDiagnostic {
+        diagnostic: Box::new(diagnostic),
+    });
 }
 
 fn provider_context_content_pairs(
@@ -1314,5 +1378,100 @@ mod tests {
             path.to_path_buf(),
             serde_json::json!({"role":"user","content":content}),
         )
+    }
+    #[test]
+    fn hydrate_session_history_replays_diagnostics_with_redaction_and_order() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let secret = "sentinelHydratedToken123";
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "assistant_chunk",
+                "diagnostic-session".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"partial"}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "diagnostic",
+                "diagnostic-session".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"level":"warning","message":format!("Bearer {secret}")}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "hook_diagnostic",
+                "diagnostic-session".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({
+                    "phase":"after_tool",
+                    "tool":"bash",
+                    "label":"audit",
+                    "category":"exit",
+                    "policy":"warn",
+                    "target_ran":false,
+                    "message":format!("hook Bearer {secret}")
+                }),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        assert_eq!(
+            ui_state.transcript,
+            vec![
+                "assistant: partial".to_string(),
+                "warning: Bearer <redacted>".to_string(),
+                "hook: hook Bearer <redacted>".to_string(),
+            ]
+        );
+        assert!(!ui_state.transcript.iter().any(|line| line.contains(secret)));
+
+        let mut live_state = state::MissionControlState::default();
+        for event in [
+            OutputEvent::AssistantDelta {
+                text: "partial".to_string(),
+            },
+            OutputEvent::Diagnostic {
+                level: "warning".to_string(),
+                message: format!("Bearer {secret}"),
+            },
+            OutputEvent::HookDiagnostic {
+                diagnostic: Box::new(HookDiagnostic {
+                    phase: HookPhase::After,
+                    tool_name: "bash".to_string(),
+                    label: "audit".to_string(),
+                    category: HookFailureCategory::Exit,
+                    policy: HookFailurePolicy::Warn,
+                    target_ran: false,
+                    message: format!("hook Bearer {secret}"),
+                }),
+            },
+        ] {
+            live_state.apply_output_event(&event);
+        }
+        assert_eq!(ui_state.transcript, live_state.transcript);
+    }
+
+    #[test]
+    fn hydrate_session_history_ignores_malformed_diagnostic_fields() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "diagnostic",
+                "malformed-diagnostic-session".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"message":42}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "hook_diagnostic",
+                "malformed-diagnostic-session".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"message":"ok","target_ran":"yes"}),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        assert_eq!(ui_state.transcript, vec!["hook: ok".to_string()]);
     }
 }

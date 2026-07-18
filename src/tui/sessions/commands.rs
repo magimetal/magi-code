@@ -172,7 +172,9 @@ fn scan_first_preview_message(session: &Session) -> anyhow::Result<PreviewScanRe
         }
         events_read = events_read.saturating_add(1);
         let event = parse_preview_event(&line, index + 1)?;
-        if let Some(message) = preview_message_from_event(&event) {
+        if let Some(message) = preview_message_from_event(&event)
+            && message.role == "user"
+        {
             return Ok(PreviewScanResult {
                 message: Some(message),
                 limited: false,
@@ -202,6 +204,7 @@ fn scan_recent_preview_message(session: &Session) -> anyhow::Result<PreviewScanR
     }
     let text = String::from_utf8_lossy(&buffer);
     let lines = text.lines().collect::<Vec<_>>();
+    let mut assistant_chunks = Vec::new();
     let mut events_read = 0usize;
     for (reverse_index, line) in lines.iter().rev().enumerate() {
         if line.trim().is_empty() {
@@ -209,22 +212,52 @@ fn scan_recent_preview_message(session: &Session) -> anyhow::Result<PreviewScanR
         }
         if events_read >= SESSION_PREVIEW_MAX_RECENT_EVENTS {
             return Ok(PreviewScanResult {
-                message: None,
+                message: assistant_chunks_preview(&assistant_chunks),
                 limited: true,
             });
         }
         events_read = events_read.saturating_add(1);
         let event = parse_preview_event(line, lines.len().saturating_sub(reverse_index))?;
         if let Some(message) = preview_message_from_event(&event) {
+            if message.role == "assistant" && event.kind() != Some(SessionEventKind::AssistantChunk)
+            {
+                return Ok(PreviewScanResult {
+                    message: Some(message),
+                    limited: start > 0,
+                });
+            }
+            if message.role == "assistant" {
+                assistant_chunks.push(message.text);
+                continue;
+            }
+        }
+        if event.kind() == Some(SessionEventKind::UserInput) {
             return Ok(PreviewScanResult {
-                message: Some(message),
+                message: assistant_chunks_preview(&assistant_chunks),
                 limited: start > 0,
             });
         }
     }
+    if let Some(message) = assistant_chunks_preview(&assistant_chunks) {
+        return Ok(PreviewScanResult {
+            message: Some(message),
+            limited: start > 0,
+        });
+    }
     Ok(PreviewScanResult {
         message: None,
         limited: start > 0,
+    })
+}
+
+fn assistant_chunks_preview(chunks: &[String]) -> Option<state::PreviewMessage> {
+    if chunks.is_empty() {
+        return None;
+    }
+    let text = chunks.iter().rev().map(String::as_str).collect::<String>();
+    Some(state::PreviewMessage {
+        role: "assistant",
+        text: bounded_preview_text(&text),
     })
 }
 
@@ -234,18 +267,38 @@ fn parse_preview_event(line: &str, line_number: usize) -> anyhow::Result<Session
 }
 
 fn preview_message_from_event(event: &SessionEvent) -> Option<state::PreviewMessage> {
-    let role = match event.kind()? {
+    let kind = event.kind()?;
+    let role = match kind {
         SessionEventKind::UserInput => "user",
-        SessionEventKind::AssistantOutput => "assistant",
+        SessionEventKind::AssistantOutput | SessionEventKind::AssistantChunk => "assistant",
+        SessionEventKind::TurnStatus => "assistant",
         _ => return None,
     };
-    let text = event.payload.get("text")?.as_str()?.trim();
-    if text.is_empty() {
-        return None;
-    }
+    let field = if kind == SessionEventKind::TurnStatus {
+        "assistant_text"
+    } else {
+        "text"
+    };
+    let raw_text = event.payload.get(field)?.as_str()?;
+    let text = if kind == SessionEventKind::AssistantChunk {
+        if raw_text.trim().is_empty() {
+            return None;
+        }
+        raw_text
+    } else {
+        let trimmed = raw_text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        trimmed
+    };
     Some(state::PreviewMessage {
         role,
-        text: bounded_preview_text(text),
+        text: if kind == SessionEventKind::AssistantChunk {
+            text.to_string()
+        } else {
+            bounded_preview_text(text)
+        },
     })
 }
 
@@ -1456,5 +1509,129 @@ mod tests {
         assert!(status.contains("session unchanged"));
         assert!(!ui_state.session_picker_visible());
         assert_eq!(active.read_events().unwrap().len(), before);
+    }
+    #[test]
+    fn session_preview_prefers_failed_turn_assistant_text() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("failed-preview-session").unwrap();
+        for (kind, payload) in [
+            ("user_input", serde_json::json!({"text":"prompt"})),
+            (
+                "assistant_chunk",
+                serde_json::json!({"text":"partial answer"}),
+            ),
+            (
+                "turn_status",
+                serde_json::json!({"status":"failed","assistant_text":"authoritative failure text"}),
+            ),
+        ] {
+            session
+                .append(&crate::sessions::SessionEvent::new(
+                    kind,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+
+        let state::SessionPreviewState::Ready(preview) = load_session_preview(&session) else {
+            panic!("expected ready preview");
+        };
+        assert_eq!(preview.first.text, "prompt");
+        assert_eq!(
+            preview.most_recent.unwrap().text,
+            "authoritative failure text"
+        );
+    }
+    #[test]
+    fn session_preview_does_not_fall_back_past_unanswered_latest_prompt() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("unanswered-preview-session").unwrap();
+        for (kind, payload) in [
+            ("user_input", serde_json::json!({"text":"old prompt"})),
+            ("assistant_output", serde_json::json!({"text":"old answer"})),
+            ("user_input", serde_json::json!({"text":"latest prompt"})),
+        ] {
+            session
+                .append(&crate::sessions::SessionEvent::new(
+                    kind,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+
+        let state::SessionPreviewState::Ready(preview) = load_session_preview(&session) else {
+            panic!("expected ready preview");
+        };
+        assert_eq!(preview.first.text, "old prompt");
+        assert!(preview.most_recent.is_none());
+    }
+
+    #[test]
+    fn session_preview_handles_chunk_only_and_empty_terminal_fallbacks() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("chunk-preview-session").unwrap();
+        for (kind, payload) in [
+            ("user_input", serde_json::json!({"text":"prompt"})),
+            ("assistant_chunk", serde_json::json!({"text":"partial "})),
+            (
+                "assistant_chunk",
+                serde_json::json!({"text":"answer\nnext"}),
+            ),
+            ("assistant_chunk", serde_json::json!({"text":"\n"})),
+            (
+                "turn_status",
+                serde_json::json!({"status":"canceled","assistant_text":"  "}),
+            ),
+        ] {
+            session
+                .append(&crate::sessions::SessionEvent::new(
+                    kind,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+
+        let state::SessionPreviewState::Ready(preview) = load_session_preview(&session) else {
+            panic!("expected ready preview");
+        };
+        assert_eq!(preview.most_recent.unwrap().text, "partial answer\nnext");
+    }
+
+    #[test]
+    fn session_preview_completed_output_replaces_chunk_fallback() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("completed-preview-session").unwrap();
+        for (kind, payload) in [
+            ("user_input", serde_json::json!({"text":"prompt"})),
+            ("assistant_chunk", serde_json::json!({"text":"partial"})),
+            (
+                "assistant_output",
+                serde_json::json!({"text":"completed answer"}),
+            ),
+        ] {
+            session
+                .append(&crate::sessions::SessionEvent::new(
+                    kind,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+
+        let state::SessionPreviewState::Ready(preview) = load_session_preview(&session) else {
+            panic!("expected ready preview");
+        };
+        assert_eq!(preview.most_recent.unwrap().text, "completed answer");
     }
 }
