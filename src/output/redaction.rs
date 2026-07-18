@@ -102,17 +102,28 @@ fn char_split_index(text: &str, chars: usize) -> usize {
 
 fn pending_may_start_secret(text: &str) -> bool {
     let trimmed_end = text.trim_end_matches(char::is_whitespace);
-    if trimmed_end.len() != text.len() && redact_sensitive_text(text) != text {
-        return false;
-    }
     let token = trimmed_end
         .rsplit(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | '{' | '['))
         .next()
         .unwrap_or(text)
         .trim_matches(|ch: char| matches!(ch, '"' | '\''));
     let normalized = token.to_ascii_lowercase().replace('-', "_");
+    if trimmed_end.len() != text.len()
+        && normalized != "bearer"
+        && redact_sensitive_text(text) != text
+    {
+        return false;
+    }
     if normalized.is_empty() {
         return false;
+    }
+    if trimmed_end
+        .split_whitespace()
+        .rev()
+        .nth(1)
+        .is_some_and(|word| word.eq_ignore_ascii_case("bearer"))
+    {
+        return true;
     }
     if normalized == "bearer" || normalized.starts_with("bearer ") {
         return true;
@@ -123,7 +134,13 @@ fn pending_may_start_secret(text: &str) -> bool {
             is_credential_like_key(key)
         });
     }
-    if matches!(normalized.as_str(), "sk" | "sk_" | "eyj") {
+    if normalized == "s"
+        || normalized == "sk"
+        || normalized.starts_with("sk_")
+        || normalized == "e"
+        || normalized == "ey"
+        || normalized.starts_with("eyj")
+    {
         return true;
     }
     [
@@ -267,7 +284,7 @@ mod tests {
         emitted.push_str(&redactor.push("sk-"));
         assert_eq!(emitted, "");
         emitted.push_str(&redactor.push("abc123secret"));
-        assert_eq!(emitted, "<redacted>");
+        assert_eq!(emitted, "");
 
         emitted.push_str(&redactor.flush());
         assert_eq!(emitted, "<redacted>");
@@ -282,7 +299,7 @@ mod tests {
         emitted.push_str(&redactor.push("eyJ"));
         assert_eq!(emitted, "");
         emitted.push_str(&redactor.push("abc123secret"));
-        assert_eq!(emitted, "<redacted>");
+        assert_eq!(emitted, "");
 
         emitted.push_str(&redactor.flush());
         assert_eq!(emitted, "<redacted>");
@@ -303,6 +320,27 @@ mod tests {
             }
             streamed.push_str(&redactor.flush());
             assert_eq!(streamed, input);
+        }
+    }
+    #[test]
+    fn streaming_redaction_matches_whole_text_at_every_secret_boundary() {
+        for (input, secret) in [
+            ("api_key=api-secret", "api-secret"),
+            ("Authorization: Bearer abcdefghijk", "abcdefghijk"),
+            ("Bearer abcdefghijk", "abcdefghijk"),
+            ("sk-abc123secret", "sk-abc123secret"),
+            ("eyJabc123secret", "eyJabc123secret"),
+            ("exa_api_key=provider-secret", "provider-secret"),
+        ] {
+            let expected = redact_sensitive_text(input);
+            for split in 1..input.len() {
+                let mut redactor = StreamingRedactor::default();
+                let mut streamed = redactor.push(&input[..split]);
+                streamed.push_str(&redactor.push(&input[split..]));
+                streamed.push_str(&redactor.flush());
+                assert_eq!(streamed, expected, "{input:?} split at {split}");
+                assert!(!streamed.contains(secret), "{input:?} split at {split}");
+            }
         }
     }
 
