@@ -174,6 +174,8 @@ impl MissionControlState {
         self.active_assistant_redactor = StreamingRedactor::default();
         self.active_assistant_transcript_index = None;
         self.active_thinking_text.clear();
+        self.active_thinking_redactor = StreamingRedactor::default();
+        self.active_thinking_control_sanitizer.reset();
         self.active_thinking_transcript_index = None;
         self.context_usage = None;
         self.pending_steering_count = 0;

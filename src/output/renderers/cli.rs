@@ -29,6 +29,12 @@ impl<'a, W: Write> CliRenderer<'a, W> {
         }
     }
 
+    pub(crate) fn render_assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        match self {
+            Self::Plain(renderer) => renderer.render_assistant_delta(text),
+            Self::Rich(renderer) => renderer.render_assistant_delta(text),
+        }
+    }
     pub(crate) fn render_tool_block(&mut self, block: &str) -> anyhow::Result<()> {
         match self {
             Self::Plain(renderer) => renderer.render_tool_block(block),
