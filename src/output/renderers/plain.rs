@@ -323,7 +323,7 @@ mod tests {
                 }
                 renderer
                     .render(&OutputEvent::ThinkingSummaryComplete {
-                        text: "α line\nBearer sentinelPlainToken123".to_string(),
+                        text: "α line\nauthoritative completion".to_string(),
                     })
                     .unwrap();
                 renderer.finish().unwrap();
@@ -331,7 +331,7 @@ mod tests {
             (output.text(), output.writes, output.flushes)
         }
 
-        let text = "α line\nBearer sentinelPlainToken123";
+        let text = "α line\nthinking Bearer sentinelPlainToken123";
         let coarse = run(&[text]);
         let tiny_chunks = text
             .char_indices()
