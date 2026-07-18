@@ -25,9 +25,9 @@ pub(crate) fn hydrate_session_history(
     let mut pending_assistant_text = String::new();
     let mut flushed_assistant_text = String::new();
     let mut reasoning_group = ReasoningSummaryGroup::default();
-    let mut reasoning_group_sequence = 0usize;
+    let mut reasoning_turn_sequence = 0usize;
 
-    for event in events {
+    for (event_index, event) in events.iter().enumerate() {
         match event.kind() {
             Some(SessionEventKind::UserInput) => {
                 flush_pending_assistant_history(
@@ -37,6 +37,7 @@ pub(crate) fn hydrate_session_history(
                 );
                 flushed_assistant_text.clear();
                 reasoning_group.reset();
+                reasoning_turn_sequence = reasoning_turn_sequence.saturating_add(1);
                 if let Some(text) = event
                     .payload
                     .get("text")
@@ -85,19 +86,49 @@ pub(crate) fn hydrate_session_history(
                     .get("text")
                     .and_then(serde_json::Value::as_str)
                 {
-                    if let Some(activity_event) = reasoning_group.append_event(
-                        || {
-                            reasoning_group_sequence = reasoning_group_sequence.saturating_add(1);
-                            ActivityId::new(format!("history/reasoning/{reasoning_group_sequence}"))
-                        },
-                        None,
-                        text,
-                    ) {
-                        ui_state.apply_activity_event(activity_event);
+                    let persisted_item_id = event
+                        .payload
+                        .get("item_id")
+                        .and_then(serde_json::Value::as_str);
+                    if let Some(item_id) = persisted_item_id {
+                        let turn_id = event
+                            .payload
+                            .get("turn_id")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| reasoning_turn_sequence.to_string());
+                        let activity_id =
+                            ActivityId::new(format!("history/reasoning/{turn_id}/{item_id}"));
+                        if let Some(activity_event) =
+                            reasoning_group.append_identity_event(activity_id, None, text)
+                        {
+                            ui_state.apply_activity_event(activity_event);
+                        }
+                        ui_state.apply_output_event(
+                            &OutputEvent::ThinkingSummaryCompleteIdentified {
+                                text: text.to_string(),
+                                item_id: Some(item_id.to_string()),
+                                turn_id: Some(turn_id),
+                            },
+                        );
+                    } else {
+                        let item_id = format!("legacy-{reasoning_turn_sequence}-{event_index}");
+                        let turn_id = reasoning_turn_sequence.to_string();
+                        if let Some(activity_event) = reasoning_group.append_identity_event(
+                            ActivityId::new(format!("history/reasoning/{turn_id}/{item_id}")),
+                            None,
+                            text,
+                        ) {
+                            ui_state.apply_activity_event(activity_event);
+                        }
+                        ui_state.apply_output_event(
+                            &OutputEvent::ThinkingSummaryCompleteIdentified {
+                                text: text.to_string(),
+                                item_id: Some(item_id),
+                                turn_id: Some(turn_id),
+                            },
+                        );
                     }
-                    ui_state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
-                        text: text.to_string(),
-                    });
                 }
             }
             Some(SessionEventKind::ToolCall) => {
@@ -856,15 +887,53 @@ mod tests {
                 "assistant: answer".to_string(),
             ]
         );
-        assert_eq!(ui_state.roots, vec![ActivityId::new("history/reasoning/1")]);
-        let reasoning = ui_state
-            .nodes
-            .get(&ActivityId::new("history/reasoning/1"))
-            .unwrap();
-        assert_eq!(reasoning.metadata.label, "reasoning summaries ×2");
         assert_eq!(
-            reasoning.metadata.detail.as_deref(),
-            Some("1. provider summary\n2. planned tool")
+            ui_state.roots,
+            vec![
+                ActivityId::new("history/reasoning/1/legacy-1-1"),
+                ActivityId::new("history/reasoning/1/legacy-1-2")
+            ]
+        );
+    }
+
+    #[test]
+    fn hydrate_reasoning_identity_uses_persisted_turn_namespace() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "reasoning-turn-id-session";
+        let make_event = |text: &str, turn_id: &str| {
+            crate::sessions::SessionEvent::new(
+                "reasoning_summary",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({
+                    "text": text,
+                    "item_id": "rs_same",
+                    "turn_id": turn_id
+                }),
+            )
+        };
+        let events = vec![
+            make_event("first", "persisted-a"),
+            make_event("updated", "persisted-a"),
+            make_event("second", "persisted-b"),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        assert_eq!(
+            ui_state.roots,
+            vec![
+                ActivityId::new("history/reasoning/persisted-a/rs_same"),
+                ActivityId::new("history/reasoning/persisted-b/rs_same"),
+            ]
+        );
+        assert_eq!(
+            ui_state.transcript,
+            vec![
+                "thinking: updated".to_string(),
+                "thinking: second".to_string()
+            ]
         );
     }
 
@@ -905,19 +974,19 @@ mod tests {
         assert_eq!(
             ui_state.roots,
             vec![
-                ActivityId::new("history/reasoning/1"),
-                ActivityId::new("history/reasoning/2")
+                ActivityId::new("history/reasoning/1/legacy-1-1"),
+                ActivityId::new("history/reasoning/2/legacy-2-3")
             ]
         );
         assert_eq!(
-            ui_state.nodes[&ActivityId::new("history/reasoning/1")]
+            ui_state.nodes[&ActivityId::new("history/reasoning/1/legacy-1-1")]
                 .metadata
                 .detail
                 .as_deref(),
             Some("1. first summary")
         );
         assert_eq!(
-            ui_state.nodes[&ActivityId::new("history/reasoning/2")]
+            ui_state.nodes[&ActivityId::new("history/reasoning/2/legacy-2-3")]
                 .metadata
                 .detail
                 .as_deref(),
@@ -926,7 +995,7 @@ mod tests {
     }
 
     #[test]
-    fn hydrate_session_history_tool_result_detail_uses_formatted_failure_output() {
+    fn hydrate_session_history_replays_tool_result_details() {
         let temp = tempfile::TempDir::new().unwrap();
         let session_id = "tool-session";
         let events = vec![

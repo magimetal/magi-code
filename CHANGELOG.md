@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Hardened reasoning-summary identity and deduplication across provider streams, agent persistence, CLI output, Mission Control activity/transcript rendering, and session replay, preserving distinct same-text reasoning items while reconciling repeated lifecycle notifications.
+
 ## [0.59.0] - 2026-07-18
 
 ### Changed

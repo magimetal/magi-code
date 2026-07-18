@@ -10,7 +10,8 @@ use crate::{
     context::{project_text_tokens, usage_input_tokens},
     output::{ContextUsageSource, OutputEvent, redact_sensitive_text},
     providers::{
-        ANTHROPIC_PROVIDER, Provider, ProviderEvent, ProviderRequest, ToolCall, Usage,
+        ANTHROPIC_PROVIDER, Provider, ProviderEvent, ProviderRequest, ReasoningSummary, ToolCall,
+        Usage,
         error::{
             ProviderStreamTrace, incomplete_semantic_progress_timeout_error,
             provider_stream_trace_from_error,
@@ -174,6 +175,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
 ) -> Result<ProviderStreamResult, ProviderStreamFailure> {
     let mut tool_calls = Vec::new();
     let mut reasoning_summaries = Vec::new();
+    let mut reasoning_completion_sequence = 0u64;
     let mut observed_function_response_item = false;
     let mut observed_reasoning_delta = false;
     let mut reasoning_preview = String::new();
@@ -312,27 +314,14 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                     }
                 }
                 ProviderEvent::ReasoningSummaryComplete(text) => {
-                    if let Err(error) = collector.assistant_chunk_batch.flush() {
-                        collector
-                            .session_persistence
-                            .warn_once(collector.output_sink, &error)?;
-                    }
-                    if let Some(sink) = collector.output_sink.as_deref_mut()
-                        && let Err(error) =
-                            sink.output_event(OutputEvent::ThinkingSummaryComplete {
-                                text: text.clone(),
-                            })
-                    {
-                        return Err(error);
-                    }
-                    collector.session_persistence.try_record(
-                        SessionEventKind::ReasoningSummary,
-                        json!({"text": text}),
-                        collector.output_sink,
-                    )?;
-                    reasoning_summaries.push(text.clone());
-                    observed_reasoning_delta = false;
-                    reasoning_preview.clear();
+                    reasoning_completion_sequence = reasoning_completion_sequence.saturating_add(1);
+                    let item_id = Some(format!("legacy-{}-{reasoning_completion_sequence}", collector.request_sequence));
+                    let turn_id = Some(collector.request_sequence.to_string());
+                    handle_reasoning_summary_completion(&mut collector, &mut reasoning_summaries, &mut observed_reasoning_delta, &mut reasoning_preview, text, Some((item_id, turn_id)))?;
+                }
+                ProviderEvent::ReasoningSummaryCompleteIdentified(ReasoningSummary { text, item_id, turn_id }) => {
+                    let turn_id = turn_id.or_else(|| Some(collector.request_sequence.to_string()));
+                    handle_reasoning_summary_completion(&mut collector, &mut reasoning_summaries, &mut observed_reasoning_delta, &mut reasoning_preview, text, Some((item_id, turn_id)))?;
                 }
                 ProviderEvent::ToolCall(call) => {
                     if let Some(event) = projection_tracker.force_event_if_changed()
@@ -611,6 +600,49 @@ fn sanitize_recovery_preview(text: &str) -> String {
         .collect()
 }
 
+fn handle_reasoning_summary_completion(
+    collector: &mut ProviderEventCollector<'_, '_, '_>,
+    reasoning_summaries: &mut Vec<String>,
+    observed_reasoning_delta: &mut bool,
+    reasoning_preview: &mut String,
+    text: String,
+    identity: Option<(Option<String>, Option<String>)>,
+) -> anyhow::Result<()> {
+    if let Err(error) = collector.assistant_chunk_batch.flush() {
+        collector
+            .session_persistence
+            .warn_once(collector.output_sink, &error)?;
+    }
+    let (item_id, turn_id) = identity.unwrap_or((None, None));
+    let event = if item_id.is_some() || turn_id.is_some() {
+        OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: text.clone(),
+            item_id: item_id.clone(),
+            turn_id: turn_id.clone(),
+        }
+    } else {
+        OutputEvent::ThinkingSummaryComplete { text: text.clone() }
+    };
+    if let Some(sink) = collector.output_sink.as_deref_mut() {
+        sink.output_event(event)?;
+    }
+    let mut payload = json!({"text": text});
+    if let Some(item_id) = item_id {
+        payload["item_id"] = json!(item_id);
+    }
+    if let Some(turn_id) = turn_id {
+        payload["turn_id"] = json!(turn_id);
+    }
+    collector.session_persistence.try_record(
+        SessionEventKind::ReasoningSummary,
+        payload,
+        collector.output_sink,
+    )?;
+    reasoning_summaries.push(text);
+    *observed_reasoning_delta = false;
+    reasoning_preview.clear();
+    Ok(())
+}
 fn unsafe_tool_call_progress_from_error(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause

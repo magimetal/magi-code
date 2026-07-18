@@ -135,6 +135,12 @@ impl ActivityRenderCache {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ThinkingTranscriptIdentity {
+    pub(crate) item_id: String,
+    pub(crate) turn_id: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     // layout/activity tree
@@ -167,6 +173,7 @@ pub(crate) struct MissionControlState {
     pub(crate) active_thinking_redactor: StreamingRedactor,
     pub(crate) active_thinking_control_sanitizer: transcript::StreamingControlSanitizer,
     pub(crate) active_thinking_transcript_index: Option<usize>,
+    pub(crate) thinking_transcript_identities: HashMap<ThinkingTranscriptIdentity, usize>,
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) selected: usize,
     pub(crate) input: String,

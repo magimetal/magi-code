@@ -50,7 +50,17 @@ impl MissionControlState {
                 let changed_index = self.active_assistant_transcript_index();
                 self.assistant_streaming = false;
                 self.invalidate_transcript_changed_entry_cache(0, changed_index);
-                self.reconcile_thinking_summary(text);
+                self.reconcile_thinking_summary(text, None, None);
+            }
+            OutputEvent::ThinkingSummaryCompleteIdentified {
+                text,
+                item_id,
+                turn_id,
+            } => {
+                let changed_index = self.active_assistant_transcript_index();
+                self.assistant_streaming = false;
+                self.invalidate_transcript_changed_entry_cache(0, changed_index);
+                self.reconcile_thinking_summary(text, item_id.as_deref(), turn_id.as_deref());
             }
             OutputEvent::AssistantDelta { text } => {
                 self.finish_thinking_live_redaction();
@@ -332,6 +342,11 @@ impl MissionControlState {
         self.active_thinking_transcript_index = self
             .active_thinking_transcript_index
             .and_then(|index| index.checked_sub(drained));
+        self.thinking_transcript_identities = self
+            .thinking_transcript_identities
+            .drain()
+            .filter_map(|(id, index)| index.checked_sub(drained).map(|index| (id, index)))
+            .collect();
         self.invalidate_transcript_front_cache(old_base, drained);
     }
 
@@ -358,6 +373,7 @@ impl MissionControlState {
         self.finish_thinking_live_redaction();
         self.active_assistant_transcript_index = None;
         self.active_thinking_transcript_index = None;
+        self.thinking_transcript_identities.clear();
         self.assistant_streaming = false;
         self.invalidate_transcript_changed_entry_cache(0, changed_index);
     }
@@ -503,46 +519,90 @@ impl MissionControlState {
         self.invalidate_transcript_append_cache(drained);
     }
 
-    fn reconcile_thinking_summary(&mut self, text: &str) {
-        self.active_thinking_text.clear();
+    fn reconcile_thinking_summary(
+        &mut self,
+        text: &str,
+        identity: Option<&str>,
+        turn_id: Option<&str>,
+    ) {
+        let active_thinking_text = std::mem::take(&mut self.active_thinking_text);
         self.active_thinking_redactor = StreamingRedactor::default();
         self.active_thinking_control_sanitizer.reset();
         let text = transcript::sanitize_preview(text);
+        let text = transcript::StreamingControlSanitizer::default().push(&text);
         if text.is_empty() {
             self.active_thinking_transcript_index = None;
             return;
         }
         let final_line = format!("thinking: {text}");
+        let identity_key = identity.map(|item| ThinkingTranscriptIdentity {
+            item_id: item.to_string(),
+            turn_id: turn_id.map(str::to_string),
+        });
+        if let Some(identity_key) = identity_key.as_ref()
+            && let Some(index) = self
+                .thinking_transcript_identities
+                .get(identity_key)
+                .copied()
+        {
+            if self
+                .transcript
+                .get(index)
+                .is_some_and(|line| line.starts_with("thinking: "))
+            {
+                if let Some(line) = self.transcript.get_mut(index) {
+                    *line = final_line;
+                }
+                self.active_thinking_transcript_index = None;
+                self.invalidate_transcript_entry_cache(index);
+                return;
+            }
+            self.thinking_transcript_identities.remove(identity_key);
+        }
         if let Some(index) = self.active_thinking_transcript_index
             && let Some(line) = self.transcript.get_mut(index)
             && line.starts_with("thinking: ")
         {
-            *line = final_line;
+            *line = final_line.clone();
+            if let Some(identity_key) = identity_key.as_ref() {
+                self.thinking_transcript_identities
+                    .insert(identity_key.clone(), index);
+            }
             self.active_thinking_transcript_index = None;
             self.invalidate_transcript_entry_cache(index);
-            return;
-        }
-        if self
-            .transcript
-            .back()
-            .is_some_and(|last| last == &final_line)
-        {
-            self.active_thinking_transcript_index = None;
             return;
         }
         if let Some(index) =
             transcript::latest_current_segment_entry_for_prefix(&self.transcript, "thinking: ")
-            && let Some(line) = self.transcript.get_mut(index)
-            && let Some(streamed) = line.strip_prefix("thinking: ")
-            && (text.starts_with(streamed) || streamed.ends_with(&text) || streamed == text)
+            && self.transcript.get(index).is_some_and(|line| {
+                line.starts_with("thinking: ")
+                    && !active_thinking_text.is_empty()
+                    && transcript::prefixed_line_matches(line, "thinking: ", &active_thinking_text)
+            })
         {
-            *line = final_line;
+            if let Some(line) = self.transcript.get_mut(index) {
+                *line = final_line.clone();
+            }
+            if let Some(identity_key) = identity_key.as_ref() {
+                self.thinking_transcript_identities
+                    .insert(identity_key.clone(), index);
+            }
             self.active_thinking_transcript_index = None;
             self.invalidate_transcript_entry_cache(index);
             return;
         }
-        self.push_transcript(final_line);
+        let index = self.transcript.len();
+        let drained = transcript::push_transcript(&mut self.transcript, final_line);
+        self.normalize_transcript_indices_after_drain(drained);
+        let local_index = index
+            .saturating_sub(drained)
+            .min(self.transcript.len().saturating_sub(1));
+        if let Some(identity_key) = identity_key {
+            self.thinking_transcript_identities
+                .insert(identity_key, local_index);
+        }
         self.active_thinking_transcript_index = None;
+        self.invalidate_transcript_append_cache(drained);
     }
 
     pub(super) fn upsert_activity_final_preview(

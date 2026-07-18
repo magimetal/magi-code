@@ -52,6 +52,20 @@ impl StreamParser {
         if !matches!(item_type, "function_call" | "reasoning") {
             return;
         }
+        if item_type == "reasoning" {
+            let Some(key) = response_item_key(value) else {
+                return;
+            };
+            let summary = reasoning_summary_text(value).unwrap_or_default();
+            let changed = self
+                .completed_reasoning_summary_keys
+                .get(&key)
+                .is_none_or(|previous| previous != &summary);
+            if changed {
+                items.push(value.clone());
+            }
+            return;
+        }
         let Some(key) = response_item_key(value) else {
             return;
         };

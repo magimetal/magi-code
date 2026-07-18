@@ -944,7 +944,11 @@ fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
     let provider = ScriptedProvider::new(vec![
         vec![
             ProviderEvent::ReasoningSummaryDelta("provider ".to_string()),
-            ProviderEvent::ReasoningSummaryComplete("provider summary".to_string()),
+            ProviderEvent::ReasoningSummaryCompleteIdentified(crate::providers::ReasoningSummary {
+                text: "provider summary".to_string(),
+                item_id: Some("rs_1".to_string()),
+                turn_id: Some("turn_1".to_string()),
+            }),
             ProviderEvent::ResponseItem(json!({
                 "id":"rs_1",
                 "type":"reasoning",
@@ -974,7 +978,15 @@ fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
     assert_eq!(output.text, "answer");
     assert!(sink.outputs.iter().any(|event| matches!(
         event,
-        OutputEvent::ThinkingSummaryComplete { text } if text == "provider summary"
+        OutputEvent::ThinkingSummaryCompleteIdentified { text, .. } if text == "provider summary"
+    )));
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::ThinkingSummaryCompleteIdentified {
+            item_id: Some(item_id),
+            turn_id: Some(turn_id),
+            ..
+        } if item_id == "rs_1" && turn_id == "turn_1"
     )));
     let events = session.read_events().unwrap();
     let reasoning_events = events
@@ -983,6 +995,8 @@ fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
         .collect::<Vec<_>>();
     assert_eq!(reasoning_events.len(), 1);
     assert_eq!(reasoning_events[0].payload["text"], "provider summary");
+    assert_eq!(reasoning_events[0].payload["item_id"], "rs_1");
+    assert_eq!(reasoning_events[0].payload["turn_id"], "turn_1");
     assert!(events.iter().any(|event| {
         event.event_type == "provider_response_item"
             && event.payload["item"].get("encrypted_content").is_none()

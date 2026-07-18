@@ -218,6 +218,9 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             }
             OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
             OutputEvent::ThinkingSummaryComplete { text } => self.render_thinking_complete(text),
+            OutputEvent::ThinkingSummaryCompleteIdentified { text, .. } => {
+                self.render_thinking_complete(text)
+            }
             OutputEvent::ToolStarted { call, .. } => {
                 if let Some(summary) = pending_tool_display_summary(call) {
                     let block = format_pending_tool_block(&summary);

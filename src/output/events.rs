@@ -73,6 +73,11 @@ pub(crate) enum OutputEvent {
     ThinkingSummaryComplete {
         text: String,
     },
+    ThinkingSummaryCompleteIdentified {
+        text: String,
+        item_id: Option<String>,
+        turn_id: Option<String>,
+    },
     AssistantDelta {
         text: String,
     },

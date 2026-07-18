@@ -134,7 +134,7 @@ pub(crate) fn reconcile_assistant_text(
     (drained, index)
 }
 
-fn prefixed_line_matches(line: &str, prefix: &str, text: &str) -> bool {
+pub(crate) fn prefixed_line_matches(line: &str, prefix: &str, text: &str) -> bool {
     let streamed = line.trim_start_matches(prefix);
     text.starts_with(streamed) || streamed.ends_with(text) || streamed == text
 }

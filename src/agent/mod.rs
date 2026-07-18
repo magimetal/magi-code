@@ -134,6 +134,7 @@ pub trait AgentOutputSink {
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
             | OutputEvent::ThinkingSummaryComplete { .. }
+            | OutputEvent::ThinkingSummaryCompleteIdentified { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }

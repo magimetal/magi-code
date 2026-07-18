@@ -30,7 +30,7 @@ pub use request::{
     ProviderToolResult,
 };
 pub(crate) use stream::StreamParser;
-pub use stream::{ProviderEvent, ToolCall, Usage};
+pub use stream::{ProviderEvent, ReasoningSummary, ToolCall, Usage};
 pub use transport::{HttpRequest, HttpTransport, ReqwestHttpTransport};
 
 #[cfg(test)]

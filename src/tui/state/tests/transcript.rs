@@ -143,6 +143,158 @@ fn thinking_complete_after_hard_boundary_appends_new_card() {
         vec!["thinking: old", "warning: boundary", "thinking: old new"]
     );
 }
+
+#[test]
+fn identified_completion_claims_active_delta_row_and_replaces_draft() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final".to_string(),
+        item_id: Some("rs_1".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    });
+
+    assert_eq!(state.transcript, vec!["thinking: final"]);
+    assert_eq!(
+        state
+            .thinking_transcript_identities
+            .get(&ThinkingTranscriptIdentity {
+                item_id: "rs_1".to_string(),
+                turn_id: Some("turn_1".to_string()),
+            }),
+        Some(&0)
+    );
+}
+
+#[test]
+fn identified_completion_updates_same_identity_without_appending() {
+    let mut state = MissionControlState::default();
+    for text in ["draft", "final", "final revised"] {
+        state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: text.to_string(),
+            item_id: Some("rs_1".to_string()),
+            turn_id: Some("turn_1".to_string()),
+        });
+    }
+
+    assert_eq!(state.transcript, vec!["thinking: final revised"]);
+}
+
+#[test]
+fn identified_equal_text_items_remain_distinct_rows() {
+    let mut state = MissionControlState::default();
+    for item_id in ["rs_1", "rs_2"] {
+        state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: "same".to_string(),
+            item_id: Some(item_id.to_string()),
+            turn_id: Some("turn_1".to_string()),
+        });
+    }
+
+    assert_eq!(state.transcript, vec!["thinking: same", "thinking: same"]);
+    assert_eq!(state.thinking_transcript_identities.len(), 2);
+}
+
+#[test]
+fn identified_completion_with_stale_same_segment_index_recovers_active_row() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft".to_string(),
+    });
+    state.active_thinking_transcript_index = Some(1);
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final".to_string(),
+        item_id: Some("rs_1".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    });
+
+    assert_eq!(state.transcript, vec!["thinking: final"]);
+}
+
+#[test]
+fn identified_completion_with_stale_non_thinking_index_appends_once() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::Diagnostic {
+        level: "warning".to_string(),
+        message: "mutation".to_string(),
+    });
+    state.active_thinking_transcript_index = Some(1);
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final".to_string(),
+        item_id: Some("rs_1".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["thinking: draft", "warning: mutation", "thinking: final"]
+    );
+}
+
+#[test]
+fn identified_identity_keys_do_not_collide_on_delimiters_or_missing_turn() {
+    let mut state = MissionControlState::default();
+    for (item_id, turn_id) in [
+        ("a::b", Some("c")),
+        ("b", Some("a::c")),
+        ("current", None),
+        ("current", Some("current")),
+    ] {
+        state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: item_id.to_string(),
+            item_id: Some(item_id.to_string()),
+            turn_id: turn_id.map(str::to_string),
+        });
+    }
+
+    assert_eq!(state.transcript.len(), 4);
+    assert_eq!(state.thinking_transcript_identities.len(), 4);
+}
+
+#[test]
+fn identified_completion_does_not_overwrite_non_thinking_identity_target() {
+    let mut state = MissionControlState::default();
+    let event = || OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final".to_string(),
+        item_id: Some("rs_1".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    };
+    state.apply_output_event(&event());
+    state.transcript[0] = "warning: replaced externally".to_string();
+    state.apply_output_event(&event());
+
+    assert_eq!(
+        state.transcript,
+        vec!["warning: replaced externally", "thinking: final"]
+    );
+}
+
+#[test]
+fn identified_completion_after_hard_boundary_does_not_claim_old_row() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "old".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::Diagnostic {
+        level: "warning".to_string(),
+        message: "boundary".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "new".to_string(),
+        item_id: Some("rs_1".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["thinking: old", "warning: boundary", "thinking: new"]
+    );
+}
 #[test]
 fn sequential_thinking_then_assistant_behavior_is_preserved() {
     let mut state = MissionControlState::default();

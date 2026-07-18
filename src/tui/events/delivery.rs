@@ -22,6 +22,7 @@ pub(super) fn output_event_delivery(event: &OutputEvent) -> EventDelivery {
         | OutputEvent::BashCommand { .. }
         | OutputEvent::ContextUsage { .. }
         | OutputEvent::ThinkingSummaryComplete { .. }
+        | OutputEvent::ThinkingSummaryCompleteIdentified { .. }
         | OutputEvent::AssistantComplete { .. }
         | OutputEvent::Diagnostic { .. }
         | OutputEvent::HookDiagnostic { .. }
