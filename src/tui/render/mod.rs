@@ -19,11 +19,48 @@ pub(crate) use modals::{
 };
 use ratatui::{
     Frame,
-    layout::{Alignment, Margin, Rect},
+    layout::{Alignment, Margin, Position, Rect, Size},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::{Block, Borders, Clear, Paragraph, Widget},
 };
+use tui_scrollview::ScrollView;
+
+pub(super) fn usize_to_u16_saturating(value: usize) -> u16 {
+    value.min(usize::from(u16::MAX)) as u16
+}
+
+pub(super) fn render_scroll_view_persistent<W: Widget>(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    offset: u16,
+    content_height: u16,
+    widget: W,
+    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let size = Size::new(area.width, content_height.max(area.height));
+    let mut view =
+        ScrollView::new(size).scrollbars_visibility(tui_scrollview::ScrollbarVisibility::Never);
+    view.render_widget(widget, Rect::new(0, 0, size.width, size.height));
+    let mut scroll_state = scroll_state.borrow_mut();
+    if scroll_state.offset() == Position::ORIGIN && offset != 0 {
+        scroll_state.set_offset(Position::new(0, offset));
+    }
+    frame.render_stateful_widget(view, area, &mut *scroll_state);
+}
+
+pub(super) fn render_scroll_view_persistent_state<W: Widget>(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    content_height: u16,
+    widget: W,
+    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+) {
+    render_scroll_view_persistent(frame, area, 0, content_height, widget, scroll_state);
+}
 
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     let layout = layout_for(frame.area(), state);

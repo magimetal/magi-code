@@ -1,4 +1,4 @@
-use super::{hotkey_line, padded_title_text};
+use super::{hotkey_line, padded_title_text, render_scroll_view_persistent};
 use crate::tui::{
     PADDED_INLINE_SEPARATOR, layout::TuiPane, state::MissionControlState, theme::MATRIX_GREEN,
 };
@@ -44,15 +44,30 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             );
         }
     }
-    frame.render_widget(
+    // Projection uses reverse tail distance; widget state uses top-origin offset
+    // within bounded projection. Keep these authorities separate.
+    state
+        .scroll_views
+        .transcript
+        .borrow_mut()
+        .set_offset(ratatui::layout::Position::new(
+            0,
+            crate::tui::transcript::usize_to_u16_saturating(visible.scroll_offset),
+        ));
+    render_scroll_view_persistent(
+        frame,
+        text_area,
+        0,
+        visible
+            .scroll_offset
+            .saturating_add(text_area.height as usize)
+            .max(visible.scroll_offset.saturating_add(visible.lines.len()))
+            .try_into()
+            .unwrap_or(u16::MAX),
         Paragraph::new(visible.lines)
             .style(MATRIX_GREEN.pane())
-            .wrap(Wrap { trim: false })
-            .scroll((
-                crate::tui::transcript::usize_to_u16_saturating(visible.scroll_offset),
-                0,
-            )),
-        text_area,
+            .wrap(Wrap { trim: false }),
+        &state.scroll_views.transcript,
     );
 }
 
@@ -68,11 +83,11 @@ fn transcript_scroll_label(
     wrap_width: u16,
     visible: &crate::tui::transcript_cards::VisibleTranscriptLines,
 ) -> Option<String> {
-    if state.transcript_scroll == 0 {
+    let scrollback = state.transcript_scroll_offset();
+    if scrollback == 0 {
         return visible.has_overflow_above.then(|| "latest".to_string());
     }
 
-    let scrollback = state.transcript_scroll;
     if !visible.has_overflow_above {
         Some("top of scrollback".to_string())
     } else if wrap_width < 24 {
@@ -162,26 +177,26 @@ pub(in crate::tui) fn selected_visible_transcript_lines(
         .as_ref()
         .filter(|selection| selection.pane == TuiPane::Transcript)
     else {
-        return if state.transcript_scroll == 0 {
+        return if state.transcript_scroll_offset() == 0 {
             crate::tui::transcript_cards::visible_tail_lines(state, width, visible_rows)
         } else {
             crate::tui::transcript_cards::visible_scrollback_lines(
                 state,
                 width,
                 visible_rows,
-                state.transcript_scroll,
+                state.transcript_scroll_offset(),
             )
         };
     };
     if active_selection.byte_range().is_none() {
-        return if state.transcript_scroll == 0 {
+        return if state.transcript_scroll_offset() == 0 {
             crate::tui::transcript_cards::visible_tail_lines(state, width, visible_rows)
         } else {
             crate::tui::transcript_cards::visible_scrollback_lines(
                 state,
                 width,
                 visible_rows,
-                state.transcript_scroll,
+                state.transcript_scroll_offset(),
             )
         };
     }
@@ -190,7 +205,7 @@ pub(in crate::tui) fn selected_visible_transcript_lines(
         state,
         width,
         visible_rows,
-        state.transcript_scroll,
+        state.transcript_scroll_offset(),
     );
     let mut line_start_row = -(visible.scroll_offset as isize);
     let lines = visible
@@ -516,14 +531,14 @@ mod tests {
     }
 
     #[test]
-    fn draw_transcript_scrollback_window_does_not_project_all_entries() {
+    fn draw_transcript_older_window_does_not_project_all_entries() {
         let mut state = MissionControlState::default();
         for index in 0..500 {
             state
                 .transcript
                 .push_back(format!("session: entry {index}"));
         }
-        state.transcript_scroll = 4;
+        state.set_scroll_offset(&state.scroll_views.transcript, 4);
         let backend = TestBackend::new(80, 8);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         crate::tui::transcript_cards::reset_project_entry_count_for_test();
@@ -545,6 +560,7 @@ mod tests {
     #[test]
     fn first_transcript_scroll_up_does_not_project_full_scrollback() {
         let mut state = MissionControlState::default();
+
         for index in 0..500 {
             state
                 .transcript
@@ -568,6 +584,25 @@ mod tests {
             projected < 50,
             "first scroll draw should stay windowed, projected {projected}"
         );
+    }
+
+    #[test]
+    fn transcript_widget_offset_is_projection_origin_not_tail_distance() {
+        let mut state = MissionControlState::default();
+        for index in 0..20 {
+            state
+                .transcript
+                .push_back(format!("session: entry {index}"));
+        }
+        state.set_scroll_offset(&state.scroll_views.transcript, 3);
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(80, 8)).unwrap();
+
+        terminal
+            .draw(|frame| draw_transcript(frame, Rect::new(0, 0, 80, 6), &state))
+            .unwrap();
+
+        assert_eq!(state.transcript_scroll_offset(), 3);
+        assert_eq!(state.scroll_views.transcript.borrow().offset().y, 0);
     }
 
     #[test]

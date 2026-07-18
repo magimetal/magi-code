@@ -1,12 +1,13 @@
+use super::super::render_scroll_view_persistent_state;
 use super::{SESSIONS_MODAL, block_inner, draw_modal_panel, modal_text_area};
 use crate::tui::{state::MissionControlState, theme::MATRIX_GREEN};
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Direction, Layout, Rect, Size},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
 };
-
+use tui_scrollview::{ScrollView, ScrollbarVisibility};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SessionModalAreas {
     pub(crate) help: Rect,
@@ -112,7 +113,7 @@ pub(in crate::tui::render) fn draw_sessions_modal(
             .style(MATRIX_GREEN.pane()),
         list_block_area,
     );
-    draw_session_list(frame, areas.list, picker);
+    draw_session_list(frame, areas.list, state);
     if let Some(preview_area) = areas.preview {
         let preview_block_area = Rect::new(
             preview_area.x.saturating_sub(1),
@@ -131,27 +132,31 @@ pub(in crate::tui::render) fn draw_sessions_modal(
         );
         if preview_area.height > 0 && preview_area.width > 0 {
             let preview_text = state.session_picker_preview_text();
-            let scroll =
-                state.session_picker_preview_render_scroll(preview_area.height, preview_area.width);
-            frame.render_widget(
+            let content_height = super::super::usize_to_u16_saturating(
+                crate::tui::transcript::ratatui_wrapped_visual_rows(
+                    &preview_text,
+                    preview_area.width.max(1),
+                ),
+            );
+            render_scroll_view_persistent_state(
+                frame,
+                preview_area,
+                content_height,
                 Paragraph::new(preview_text)
                     .style(MATRIX_GREEN.pane())
-                    .wrap(Wrap { trim: false })
-                    .scroll((scroll, 0)),
-                preview_area,
+                    .wrap(ratatui::widgets::Wrap { trim: false }),
+                &state.scroll_views.session_preview,
             );
         }
     }
 }
-
-fn draw_session_list(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    picker: &crate::tui::state::SessionPickerState,
-) {
+fn draw_session_list(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     if area.height == 0 || area.width == 0 {
         return;
     }
+    let Some(picker) = &state.modals.session_picker else {
+        return;
+    };
     if picker.rows.is_empty() {
         frame.render_widget(
             Paragraph::new("No saved sessions found").style(MATRIX_GREEN.pane()),
@@ -159,11 +164,13 @@ fn draw_session_list(
         );
         return;
     }
-    let visible = picker
+    let content_height =
+        super::super::usize_to_u16_saturating(picker.rows.len().max(usize::from(area.height)));
+    let mut view = ScrollView::new(Size::new(area.width, content_height))
+        .scrollbars_visibility(ScrollbarVisibility::Never);
+    let items = picker
         .rows
         .iter()
-        .skip(picker.scroll)
-        .take(area.height as usize)
         .map(|row| {
             let marker = if row.is_current {
                 "● current "
@@ -176,14 +183,18 @@ fn draw_session_list(
             ))]))
         })
         .collect::<Vec<_>>();
-    let mut list_state =
-        ListState::default().with_selected(Some(picker.selected.saturating_sub(picker.scroll)));
-    frame.render_stateful_widget(
-        List::new(visible)
+    let mut list_state = ListState::default().with_selected(Some(picker.selected));
+    view.render_stateful_widget(
+        List::new(items)
             .style(MATRIX_GREEN.pane())
             .highlight_style(MATRIX_GREEN.selection())
             .highlight_symbol("> "),
-        area,
+        Rect::new(0, 0, area.width, content_height),
         &mut list_state,
+    );
+    frame.render_stateful_widget(
+        view,
+        area,
+        &mut *state.scroll_views.session_list.borrow_mut(),
     );
 }

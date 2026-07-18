@@ -1,4 +1,6 @@
-use super::{bordered_block, hotkey_line, pane_text_area, themed_block};
+use super::{
+    bordered_block, hotkey_line, pane_text_area, render_scroll_view_persistent, themed_block,
+};
 use crate::{
     output::{ActivityKind, redact_sensitive_text},
     rendering::DisplayLine,
@@ -38,7 +40,9 @@ pub(crate) fn activity_tree_row_area(
         .find_map(|(index, (_, id))| (id == target_id).then_some(index - render_scroll))?;
     Some(Rect::new(
         text_area.x,
-        text_area.y.saturating_add(row as u16),
+        text_area
+            .y
+            .saturating_add(super::usize_to_u16_saturating(row)),
         text_area.width,
         1,
     ))
@@ -63,12 +67,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
     let visible_rows = text_area.height;
     let render_scroll = state.activity_tree_render_scroll(visible_rows);
     let mut lines = Vec::new();
-    for (index, (depth, id)) in visible
-        .iter()
-        .enumerate()
-        .skip(render_scroll)
-        .take(usize::from(visible_rows))
-    {
+    for (index, (depth, id)) in visible.iter().enumerate() {
         if let Some(node) = state.nodes.get(id) {
             let marker = if !state.has_activity_children(id) {
                 "•"
@@ -125,9 +124,15 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             MATRIX_GREEN.dim(activity_focused),
         )));
     }
-    frame.render_widget(Paragraph::new(lines).style(MATRIX_GREEN.pane()), text_area);
+    render_scroll_view_persistent(
+        frame,
+        text_area,
+        crate::tui::transcript::usize_to_u16_saturating(render_scroll),
+        lines.len().try_into().unwrap_or(u16::MAX),
+        Paragraph::new(lines).style(MATRIX_GREEN.pane()),
+        &state.scroll_views.activity_tree,
+    );
 }
-
 pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let active = state.is_activity_detail_focused();
     let block = themed_block("", active).title(hotkey_line(
@@ -163,21 +168,22 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     if body_height == 0 {
         return;
     }
-    let body_window = state.selected_activity_body_window(body_height, wrap_width);
-    let body_lines = body_window
-        .lines
+    let body_lines = state
+        .selected_activity_body_lines()
         .into_iter()
         .map(display_line_to_tui_line)
         .collect::<Vec<_>>();
-    frame.render_widget(
+    let body_offset = state.scroll_offset(&state.scroll_views.detail);
+    let content_height = state.detail_body_visual_rows(wrap_width).max(1);
+    render_scroll_view_persistent(
+        frame,
+        chunks[1],
+        super::usize_to_u16_saturating(body_offset),
+        super::usize_to_u16_saturating(content_height),
         Paragraph::new(body_lines)
             .style(MATRIX_GREEN.pane())
-            .wrap(Wrap { trim: false })
-            .scroll((
-                crate::tui::transcript::usize_to_u16_saturating(body_window.scroll_offset),
-                0,
-            )),
-        chunks[1],
+            .wrap(Wrap { trim: false }),
+        &state.scroll_views.detail,
     );
 }
 
@@ -288,7 +294,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n"),
         });
-        state.detail_scroll = 8;
+        state.set_scroll_offset(&state.scroll_views.detail, 8);
         let backend = TestBackend::new(80, 12);
         let mut terminal = Terminal::new(backend).unwrap();
 

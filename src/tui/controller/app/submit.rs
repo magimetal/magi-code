@@ -37,7 +37,7 @@ impl MissionControlApp {
         {
             ui_state.input = prompt;
             ui_state.prompt_cursor = ui_state.input.len();
-            ui_state.prompt_scroll = 0;
+            ui_state.set_scroll_offset(&ui_state.scroll_views.prompt, 0);
             ui_state.prompt_target_column = None;
             ui_state.focus_prompt();
             ui_state.status = "session switch loading; action blocked".to_string();
@@ -48,7 +48,7 @@ impl MissionControlApp {
         {
             ui_state.input = prompt;
             ui_state.prompt_cursor = ui_state.input.len();
-            ui_state.prompt_scroll = 0;
+            ui_state.set_scroll_offset(&ui_state.scroll_views.prompt, 0);
             ui_state.prompt_target_column = None;
             ui_state.focus_prompt();
             ui_state.status = "startup policy still loading; prompt execution disabled".to_string();
@@ -64,7 +64,7 @@ impl MissionControlApp {
         match command {
             TuiSubmitCommand::Help => {
                 ui_state.show_help = true;
-                ui_state.help_scroll = 0;
+                ui_state.set_scroll_offset(&ui_state.scroll_views.help, 0);
                 ui_state.status = "showing help".to_string();
                 return false;
             }
@@ -342,7 +342,7 @@ impl MissionControlApp {
                 else {
                     ui_state.input = prompt;
                     ui_state.prompt_cursor = ui_state.input.len();
-                    ui_state.prompt_scroll = 0;
+                    ui_state.set_scroll_offset(&ui_state.scroll_views.prompt, 0);
                     ui_state.prompt_target_column = None;
                     ui_state.focus_prompt();
                     ui_state.status =
@@ -361,7 +361,7 @@ impl MissionControlApp {
                         let message = format!("Steering queue full ({capacity} max)");
                         ui_state.input = prompt;
                         ui_state.prompt_cursor = ui_state.input.len();
-                        ui_state.prompt_scroll = 0;
+                        ui_state.set_scroll_offset(&ui_state.scroll_views.prompt, 0);
                         ui_state.prompt_target_column = None;
                         ui_state.focus_prompt();
                         ui_state.status = message.clone();

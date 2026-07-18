@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Changed
+
+- Migrated Mission Control scrolling under `src/tui` to `tui-scrollview` 0.6.7 while preserving existing keyboard, mouse, selection, wrapping, and TestBackend behavior.
 
 ## [0.60.0] - 2026-07-18
 

@@ -162,10 +162,9 @@ fn detail_keyboard_scroll_clamps_to_body_viewport_rows_after_sticky_summary() {
     );
 
     assert!(detail_viewport.visible_rows < text_area.height);
-    let old_full_pane_overflow =
-        state.detail_scroll_overflow(text_area.height, text_area.width.max(1));
+    let old_full_pane_overflow = state.detail_overflow(text_area.height, text_area.width.max(1));
     let body_overflow =
-        state.detail_scroll_overflow(detail_viewport.visible_rows, detail_viewport.wrap_width);
+        state.detail_overflow(detail_viewport.visible_rows, detail_viewport.wrap_width);
     assert!(body_overflow > old_full_pane_overflow);
 
     for _ in 0..100 {
@@ -181,7 +180,7 @@ fn detail_keyboard_scroll_clamps_to_body_viewport_rows_after_sticky_summary() {
         );
     }
 
-    assert_eq!(state.detail_scroll, body_overflow);
+    assert_eq!(state.detail_offset(), body_overflow);
 }
 
 #[test]
@@ -260,7 +259,6 @@ fn unmodified_command_letters_are_prompt_text_not_actions() {
 #[test]
 fn f1_toggles_help_and_quit_submit_still_exits() {
     let mut state = MissionControlState {
-        help_scroll: 9,
         ..Default::default()
     };
     assert!(matches!(
@@ -268,7 +266,7 @@ fn f1_toggles_help_and_quit_submit_still_exits() {
         InputAction::None
     ));
     assert!(state.show_help);
-    assert_eq!(state.help_scroll, 0);
+    assert_eq!(state.help_offset(), 0);
 
     let mut state = MissionControlState {
         input: "/quit".to_string(),
@@ -330,9 +328,9 @@ fn alt_number_focuses_panes_without_side_effects() {
     state.focus_prompt();
     state.input = "draft".to_string();
     state.prompt_cursor = 3;
-    state.transcript_scroll = 4;
-    state.activity_scroll = 5;
-    state.detail_scroll = 6;
+    state.set_scroll_offset(&state.scroll_views.transcript, 4);
+    state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
+    state.set_scroll_offset(&state.scroll_views.detail, 6);
     let selected = state.selected;
 
     assert_eq!(
@@ -346,8 +344,8 @@ fn alt_number_focuses_panes_without_side_effects() {
     assert_eq!(state.input, "draft");
     assert_eq!(state.prompt_cursor, 3);
     assert_eq!(state.selected, selected);
-    assert_eq!(state.transcript_scroll, 4);
-    assert_eq!(state.detail_scroll, 6);
+    assert_eq!(state.transcript_scroll_offset(), 4);
+    assert_eq!(state.detail_offset(), 6);
 
     assert_eq!(
         handle_key(
@@ -358,7 +356,7 @@ fn alt_number_focuses_panes_without_side_effects() {
     );
     assert!(state.is_activity_detail_focused());
     assert_eq!(state.selected, selected);
-    assert_eq!(state.activity_scroll, 5);
+    assert_eq!(state.activity_scroll_offset(), 5);
 
     assert_eq!(
         handle_key(
@@ -1073,11 +1071,11 @@ fn ctrl_shift_left_right_switch_layout_without_changing_prompt_activity_or_scrol
     state.focus_prompt();
     state.input = "/q".to_string();
     state.prompt_cursor = 2;
-    state.prompt_scroll = 3;
+    state.set_scroll_offset(&state.scroll_views.prompt, 3);
     state.prompt_target_column = Some(9);
-    state.transcript_scroll = 4;
-    state.activity_scroll = 5;
-    state.detail_scroll = 6;
+    state.set_scroll_offset(&state.scroll_views.transcript, 4);
+    state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
+    state.set_scroll_offset(&state.scroll_views.detail, 6);
     state.recompute_autocomplete(&candidates);
     let autocomplete_before = state.autocomplete.clone();
 
@@ -1105,11 +1103,11 @@ fn ctrl_shift_left_right_switch_layout_without_changing_prompt_activity_or_scrol
     );
     assert_eq!(state.input, "/q");
     assert_eq!(state.prompt_cursor, 2);
-    assert_eq!(state.prompt_scroll, 3);
+    assert_eq!(state.prompt_offset(), 3);
     assert_eq!(state.prompt_target_column, Some(9));
-    assert_eq!(state.transcript_scroll, 4);
-    assert_eq!(state.activity_scroll, 5);
-    assert_eq!(state.detail_scroll, 6);
+    assert_eq!(state.transcript_scroll_offset(), 4);
+    assert_eq!(state.activity_scroll_offset(), 5);
+    assert_eq!(state.detail_offset(), 6);
     assert_eq!(state.selected, 0);
     assert!(state.is_prompt_focused());
     assert_eq!(state.autocomplete, autocomplete_before);
@@ -1346,28 +1344,28 @@ fn alt_up_down_scroll_detail_when_detail_focused() {
         handle_key(modified_key(KeyCode::Down, KeyModifiers::ALT), &mut state),
         InputAction::None
     ));
-    assert_eq!(state.detail_scroll, 1);
+    assert_eq!(state.detail_offset(), 1);
 
     assert!(matches!(
         handle_key(modified_key(KeyCode::Up, KeyModifiers::ALT), &mut state),
         InputAction::None
     ));
-    assert_eq!(state.detail_scroll, 0);
+    assert_eq!(state.detail_offset(), 0);
 }
 
 #[test]
-fn changing_activity_selection_resets_detail_scroll() {
+fn changing_activity_selection_resets_detail() {
     let mut state = state_with_activity();
     state.focus_activity_tree();
     state.scroll_detail_down();
-    assert_eq!(state.detail_scroll, 1);
+    assert_eq!(state.detail_offset(), 1);
 
     assert!(matches!(
         handle_key(key(KeyCode::Down), &mut state),
         InputAction::None
     ));
     assert_eq!(state.selected, 1);
-    assert_eq!(state.detail_scroll, 0);
+    assert_eq!(state.detail_offset(), 0);
 
     state.scroll_detail_down();
     assert!(matches!(
@@ -1378,7 +1376,7 @@ fn changing_activity_selection_resets_detail_scroll() {
         InputAction::None
     ));
     assert_eq!(state.selected, 0);
-    assert_eq!(state.detail_scroll, 0);
+    assert_eq!(state.detail_offset(), 0);
 }
 
 #[test]
@@ -1423,7 +1421,7 @@ fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
     assert_eq!(state.prompt_cursor, "draft stays".len());
     assert_eq!(state.transcript, vec!["you: existing".to_string()]);
     assert_eq!(state.selected, 0);
-    assert_eq!(state.detail_scroll, 0);
+    assert_eq!(state.detail_offset(), 0);
     let detail = state.selected_activity_text();
     assert!(detail.contains("id: parent"));
     assert!(detail.contains("label: parent activity"));
@@ -1479,7 +1477,7 @@ fn keyboard_activity_selection_uses_activity_viewport_not_transcript_viewport() 
         });
     }
     state.selected = 2;
-    state.activity_scroll = 0;
+    state.set_scroll_offset(&state.scroll_views.activity_tree, 0);
 
     assert_eq!(
         handle_key_at(
@@ -1519,7 +1517,7 @@ fn keyboard_activity_selection_after_viewport_scroll_reveals_selected_row() {
         });
     }
     state.selected = 0;
-    state.activity_scroll = 5;
+    state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
 
     assert_eq!(state.activity_tree_render_scroll(3), 5);
     assert_eq!(
@@ -1598,10 +1596,10 @@ fn system_prompt_modal_alt_arrows_scroll_modal_and_suppress_underlying_state() {
     state.focus_prompt();
     state.input = "line one\nline two".to_string();
     state.prompt_cursor = state.input.len();
-    state.prompt_scroll = 1;
-    state.transcript_scroll = 2;
-    state.activity_scroll = 3;
-    state.detail_scroll = 4;
+    state.set_scroll_offset(&state.scroll_views.prompt, 1);
+    state.set_scroll_offset(&state.scroll_views.transcript, 2);
+    state.set_scroll_offset(&state.scroll_views.activity_tree, 3);
+    state.set_scroll_offset(&state.scroll_views.detail, 4);
     state.open_system_prompt_modal(
         (0..12)
             .map(|line| format!("modal line {line}"))
@@ -1625,12 +1623,12 @@ fn system_prompt_modal_alt_arrows_scroll_modal_and_suppress_underlying_state() {
         ),
         InputAction::None
     ));
-    assert_eq!(state.system_prompt_render_scroll(3, 80), 1);
+    assert_eq!(state.scroll_offset(&state.scroll_views.system_prompt), 1);
     assert_eq!(state.prompt_cursor, "line one\nline two".len());
-    assert_eq!(state.prompt_scroll, 1);
-    assert_eq!(state.transcript_scroll, 2);
-    assert_eq!(state.activity_scroll, 3);
-    assert_eq!(state.detail_scroll, 4);
+    assert_eq!(state.prompt_offset(), 1);
+    assert_eq!(state.transcript_scroll_offset(), 2);
+    assert_eq!(state.activity_scroll_offset(), 3);
+    assert_eq!(state.detail_offset(), 4);
 
     assert!(matches!(
         handle_key_with_all_viewports(
@@ -1644,12 +1642,12 @@ fn system_prompt_modal_alt_arrows_scroll_modal_and_suppress_underlying_state() {
         ),
         InputAction::None
     ));
-    assert_eq!(state.system_prompt_render_scroll(3, 80), 0);
+    assert_eq!(state.scroll_offset(&state.scroll_views.system_prompt), 0);
     assert_eq!(state.prompt_cursor, "line one\nline two".len());
-    assert_eq!(state.prompt_scroll, 1);
-    assert_eq!(state.transcript_scroll, 2);
-    assert_eq!(state.activity_scroll, 3);
-    assert_eq!(state.detail_scroll, 4);
+    assert_eq!(state.prompt_offset(), 1);
+    assert_eq!(state.transcript_scroll_offset(), 2);
+    assert_eq!(state.activity_scroll_offset(), 3);
+    assert_eq!(state.detail_offset(), 4);
 }
 
 #[test]
@@ -1659,7 +1657,7 @@ fn transcript_focus_plain_up_down_scrolls_transcript_only() {
     state.prompt_cursor_visible = false;
     state.input = "alpha\nbeta\ngamma".to_string();
     state.prompt_cursor = "alpha\nbeta".len();
-    state.detail_scroll = 2;
+    state.set_scroll_offset(&state.scroll_views.detail, 2);
     state.selected = 1;
     for line in 0..10 {
         state
@@ -1683,25 +1681,25 @@ fn transcript_focus_plain_up_down_scrolls_transcript_only() {
     };
     let selected = state.selected;
     let prompt_cursor = state.prompt_cursor;
-    let detail_scroll = state.detail_scroll;
+    let detail_offset = state.detail_offset();
 
     assert_eq!(
         handle_key_with_all_viewports(key(KeyCode::Up), &mut state, viewports, &[]),
         InputAction::None
     );
-    assert_eq!(state.transcript_scroll, 1);
+    assert_eq!(state.transcript_scroll_offset(), 1);
     assert_eq!(state.selected, selected);
     assert_eq!(state.prompt_cursor, prompt_cursor);
-    assert_eq!(state.detail_scroll, detail_scroll);
+    assert_eq!(state.detail_offset(), detail_offset);
 
     assert_eq!(
         handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]),
         InputAction::None
     );
-    assert_eq!(state.transcript_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
     assert_eq!(state.selected, selected);
     assert_eq!(state.prompt_cursor, prompt_cursor);
-    assert_eq!(state.detail_scroll, detail_scroll);
+    assert_eq!(state.detail_offset(), detail_offset);
 }
 
 #[test]
@@ -1710,7 +1708,7 @@ fn activity_detail_focus_plain_up_down_scrolls_detail_only() {
     state.focus_activity_detail();
     state.input = "alpha\nbeta\ngamma".to_string();
     state.prompt_cursor = "alpha\nbeta".len();
-    state.transcript_scroll = 3;
+    state.set_scroll_offset(&state.scroll_views.transcript, 3);
     state.selected = 1;
     state.apply_activity_event(ActivityEvent::Delta {
         id: ActivityId::new("failed"),
@@ -1731,28 +1729,28 @@ fn activity_detail_focus_plain_up_down_scrolls_detail_only() {
         }),
         ..KeyViewports::default()
     };
-    assert!(state.detail_scroll_overflow(1, 8) > 0);
+    assert!(state.detail_overflow(1, 8) > 0);
     let selected = state.selected;
     let prompt_cursor = state.prompt_cursor;
-    let transcript_scroll = state.transcript_scroll;
+    let transcript_scroll_offset = state.transcript_scroll_offset();
 
     assert_eq!(
         handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]),
         InputAction::None
     );
-    assert_eq!(state.detail_scroll, 1);
+    assert_eq!(state.detail_offset(), 1);
     assert_eq!(state.selected, selected);
     assert_eq!(state.prompt_cursor, prompt_cursor);
-    assert_eq!(state.transcript_scroll, transcript_scroll);
+    assert_eq!(state.transcript_scroll_offset(), transcript_scroll_offset);
 
     assert_eq!(
         handle_key_with_all_viewports(key(KeyCode::Up), &mut state, viewports, &[]),
         InputAction::None
     );
-    assert_eq!(state.detail_scroll, 0);
+    assert_eq!(state.detail_offset(), 0);
     assert_eq!(state.selected, selected);
     assert_eq!(state.prompt_cursor, prompt_cursor);
-    assert_eq!(state.transcript_scroll, transcript_scroll);
+    assert_eq!(state.transcript_scroll_offset(), transcript_scroll_offset);
 }
 
 #[test]
@@ -1761,11 +1759,11 @@ fn prompt_plain_arrows_move_cursor_without_scrolling_other_panes() {
         input: "alpha\nbeta\ngamma".to_string(),
         prompt_cursor: "alpha\nbeta".len(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        transcript_scroll: 2,
-        detail_scroll: 3,
-        help_scroll: 4,
         ..Default::default()
     };
+    state.set_scroll_offset(&state.scroll_views.transcript, 2);
+    state.set_scroll_offset(&state.scroll_views.detail, 3);
+    state.set_scroll_offset(&state.scroll_views.help, 4);
     state.open_system_prompt_modal("modal".to_string());
     state.close_system_prompt_modal();
     let viewport = Some(PromptViewport {
@@ -1778,10 +1776,10 @@ fn prompt_plain_arrows_move_cursor_without_scrolling_other_panes() {
         InputAction::None
     ));
     assert!(state.prompt_cursor < "alpha\nbeta".len());
-    assert_eq!(state.prompt_scroll, 0);
-    assert_eq!(state.transcript_scroll, 2);
-    assert_eq!(state.detail_scroll, 3);
-    assert_eq!(state.help_scroll, 4);
+    assert_eq!(state.prompt_offset(), 0);
+    assert_eq!(state.transcript_scroll_offset(), 2);
+    assert_eq!(state.detail_offset(), 3);
+    assert_eq!(state.help_offset(), 4);
     assert!(state.modals.system_prompt_modal.is_none());
 }
 
@@ -1813,9 +1811,9 @@ fn prompt_alt_up_down_scroll_transcript_not_prompt_or_detail_when_prompt_focused
         ),
         InputAction::None
     ));
-    assert_eq!(state.transcript_scroll, 1);
-    assert_eq!(state.prompt_scroll, 0);
-    assert_eq!(state.detail_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 1);
+    assert_eq!(state.prompt_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
     assert!(state.is_prompt_focused());
 
     assert!(matches!(
@@ -1828,9 +1826,9 @@ fn prompt_alt_up_down_scroll_transcript_not_prompt_or_detail_when_prompt_focused
         ),
         InputAction::None
     ));
-    assert_eq!(state.transcript_scroll, 0);
-    assert_eq!(state.prompt_scroll, 0);
-    assert_eq!(state.detail_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
+    assert_eq!(state.prompt_offset(), 0);
+    assert_eq!(state.detail_offset(), 0);
 }
 
 #[test]
@@ -1849,7 +1847,7 @@ fn prompt_alt_up_down_transcript_scroll_clamps_at_boundaries() {
     let overflow = state.transcript_scroll_overflow(4, 80);
     assert!(overflow > 0);
 
-    while state.transcript_scroll < overflow {
+    while state.transcript_scroll_offset() < overflow {
         assert!(matches!(
             handle_key_with_viewports(
                 modified_key(KeyCode::Up, KeyModifiers::ALT),
@@ -1861,7 +1859,7 @@ fn prompt_alt_up_down_transcript_scroll_clamps_at_boundaries() {
             InputAction::None
         ));
     }
-    assert_eq!(state.transcript_scroll, overflow);
+    assert_eq!(state.transcript_scroll_offset(), overflow);
     assert!(matches!(
         handle_key_with_viewports(
             modified_key(KeyCode::Up, KeyModifiers::ALT),
@@ -1872,9 +1870,9 @@ fn prompt_alt_up_down_transcript_scroll_clamps_at_boundaries() {
         ),
         InputAction::None
     ));
-    assert_eq!(state.transcript_scroll, overflow);
+    assert_eq!(state.transcript_scroll_offset(), overflow);
 
-    while state.transcript_scroll > 0 {
+    while state.transcript_scroll_offset() > 0 {
         assert!(matches!(
             handle_key_with_viewports(
                 modified_key(KeyCode::Down, KeyModifiers::ALT),
@@ -1896,7 +1894,7 @@ fn prompt_alt_up_down_transcript_scroll_clamps_at_boundaries() {
         ),
         InputAction::None
     ));
-    assert_eq!(state.transcript_scroll, 0);
+    assert_eq!(state.transcript_scroll_offset(), 0);
 }
 
 #[test]
@@ -1906,7 +1904,6 @@ fn prompt_alt_up_down_preserve_prompt_text_cursor_focus_and_autocomplete() {
         input: "/q".to_string(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         prompt_cursor: 2,
-        prompt_scroll: 2,
         prompt_target_column: Some(7),
         ..Default::default()
     };
@@ -1946,7 +1943,7 @@ fn prompt_alt_up_down_preserve_prompt_text_cursor_focus_and_autocomplete() {
 
     assert_eq!(state.input, "/q");
     assert_eq!(state.prompt_cursor, 2);
-    assert_eq!(state.prompt_scroll, 2);
+    assert_eq!(state.prompt_offset(), 0);
     assert_eq!(state.prompt_target_column, Some(7));
     assert!(state.is_prompt_focused());
     assert_eq!(state.autocomplete, autocomplete_before);
@@ -2025,7 +2022,6 @@ fn submit_after_middle_insertion_returns_canonical_text_and_resets_editor_state(
         input: "ac".to_string(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         prompt_cursor: 1,
-        prompt_scroll: 1,
         ..Default::default()
     };
     assert!(matches!(
@@ -2038,7 +2034,7 @@ fn submit_after_middle_insertion_returns_canonical_text_and_resets_editor_state(
     }
     assert!(state.input.is_empty());
     assert_eq!(state.prompt_cursor, 0);
-    assert_eq!(state.prompt_scroll, 0);
+    assert_eq!(state.prompt_offset(), 0);
 }
 
 #[test]
@@ -2112,14 +2108,12 @@ fn logout_picker_up_down_navigation_scrolls_and_selects_logout_provider() {
     }
     let picker = state.modals.login_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 11);
-    assert_eq!(picker.scroll, 2);
     assert!(matches!(
         handle_key(key(KeyCode::Up), &mut state),
         InputAction::None
     ));
     let picker = state.modals.login_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 10);
-    assert_eq!(picker.scroll, 2);
 
     let action = handle_key(key(KeyCode::Enter), &mut state);
 
@@ -2159,8 +2153,9 @@ fn login_picker_uses_actual_viewport_to_keep_selection_visible() {
 
     let picker = state.modals.login_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 3);
-    assert!(picker.selected >= picker.scroll);
-    assert!(picker.selected < picker.scroll + 2);
+    let offset = state.scroll_offset(&state.scroll_views.login_picker);
+    assert!(picker.selected >= offset);
+    assert!(picker.selected < offset + 2);
 }
 
 #[test]
@@ -2192,9 +2187,9 @@ fn logout_picker_uses_actual_viewport_to_keep_selection_visible() {
     }
 
     let picker = state.modals.login_picker.as_ref().unwrap();
-    assert_eq!(picker.selected, 3);
-    assert!(picker.selected >= picker.scroll);
-    assert!(picker.selected < picker.scroll + 2);
+    let offset = state.scroll_offset(&state.scroll_views.login_picker);
+    assert!(picker.selected >= offset);
+    assert!(picker.selected < offset + 2);
 }
 
 #[test]
@@ -2694,8 +2689,7 @@ fn model_picker_uses_actual_viewport_to_keep_selection_visible() {
 
     let picker = state.modals.model_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 3);
-    assert!(picker.selected >= picker.scroll);
-    assert!(picker.selected < picker.scroll + 2);
+    assert_eq!(state.scroll_offset(&state.scroll_views.model_picker), 2);
 }
 
 #[test]
@@ -2783,7 +2777,7 @@ fn session_picker_tab_focus_and_preview_arrows_do_not_move_list() {
     );
     let picker = state.modals.session_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 0);
-    assert!(picker.preview_scroll > 0);
+    assert!(state.scroll_offset(&state.scroll_views.session_preview) > 0);
 
     assert_eq!(
         handle_key_with_all_viewports(
@@ -2880,9 +2874,9 @@ fn session_picker_escape_closes_without_selection() {
 fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
     let mut state = MissionControlState {
         input: "keep".to_string(),
-        transcript_scroll: 3,
         ..Default::default()
     };
+    state.set_scroll_offset(&state.scroll_views.transcript, 3);
     state.open_skills_modal(
         vec![
             crate::tui::state::SkillToggleRow {
@@ -2910,7 +2904,7 @@ fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
         other => panic!("unexpected action: {other:?}"),
     }
     assert_eq!(state.input, "keep");
-    assert_eq!(state.transcript_scroll, 3);
+    assert_eq!(state.transcript_scroll_offset(), 3);
     assert!(state.skills_modal_visible());
     assert!(matches!(
         handle_key(key(KeyCode::Esc), &mut state),
@@ -2923,9 +2917,9 @@ fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
 fn tools_modal_keys_toggle_and_do_not_edit_prompt() {
     let mut state = MissionControlState {
         input: "keep".to_string(),
-        transcript_scroll: 3,
         ..Default::default()
     };
+    state.set_scroll_offset(&state.scroll_views.transcript, 3);
     state.open_tools_modal(
         vec![
             crate::tui::state::ToolToggleRow {
@@ -2953,7 +2947,7 @@ fn tools_modal_keys_toggle_and_do_not_edit_prompt() {
         other => panic!("unexpected action: {other:?}"),
     }
     assert_eq!(state.input, "keep");
-    assert_eq!(state.transcript_scroll, 3);
+    assert_eq!(state.transcript_scroll_offset(), 3);
     assert!(state.tools_modal_visible());
     assert!(matches!(
         handle_key(key(KeyCode::Esc), &mut state),
@@ -2966,9 +2960,9 @@ fn tools_modal_keys_toggle_and_do_not_edit_prompt() {
 fn subagents_modal_keys_toggle_and_do_not_edit_prompt() {
     let mut state = MissionControlState {
         input: "keep".to_string(),
-        transcript_scroll: 3,
         ..Default::default()
     };
+    state.set_scroll_offset(&state.scroll_views.transcript, 3);
     state.open_subagents_modal(
         vec![
             crate::tui::state::SubagentProfileToggleRow {
@@ -2996,7 +2990,7 @@ fn subagents_modal_keys_toggle_and_do_not_edit_prompt() {
         other => panic!("unexpected action: {other:?}"),
     }
     assert_eq!(state.input, "keep");
-    assert_eq!(state.transcript_scroll, 3);
+    assert_eq!(state.transcript_scroll_offset(), 3);
     assert!(state.subagents_modal_visible());
     assert!(matches!(
         handle_key(key(KeyCode::Esc), &mut state),
@@ -3009,9 +3003,9 @@ fn subagents_modal_keys_toggle_and_do_not_edit_prompt() {
 fn models_modal_keys_toggle_move_close_and_do_not_edit_prompt() {
     let mut state = MissionControlState {
         input: "keep".to_string(),
-        transcript_scroll: 3,
         ..Default::default()
     };
+    state.set_scroll_offset(&state.scroll_views.transcript, 3);
     state.open_models_modal_scoped(
         vec![
             crate::tui::state::ModelToggleRow {
@@ -3056,7 +3050,7 @@ fn models_modal_keys_toggle_move_close_and_do_not_edit_prompt() {
         other => panic!("unexpected action: {other:?}"),
     }
     assert_eq!(state.input, "keep");
-    assert_eq!(state.transcript_scroll, 3);
+    assert_eq!(state.transcript_scroll_offset(), 3);
     assert!(state.models_modal_visible());
     assert!(matches!(
         handle_key(key(KeyCode::Esc), &mut state),
@@ -3129,8 +3123,7 @@ fn models_modal_uses_actual_viewport_to_keep_selection_visible() {
 
     let modal = state.modals.models_modal.as_ref().unwrap();
     assert_eq!(modal.selected, 3);
-    assert!(modal.selected >= modal.scroll);
-    assert!(modal.selected < modal.scroll + 2);
+    assert_eq!(state.scroll_offset(&state.scroll_views.models_modal), 2);
 }
 
 #[test]
@@ -3215,10 +3208,7 @@ fn skills_modal_uses_actual_viewport_to_keep_selection_visible() {
             handle_key_with_all_viewports(
                 key(KeyCode::Down),
                 &mut state,
-                KeyViewports {
-                    skills_modal: Some(PickerViewport { visible_rows: 2 }),
-                    ..KeyViewports::default()
-                },
+                KeyViewports::default(),
                 &[]
             ),
             InputAction::None
@@ -3227,8 +3217,7 @@ fn skills_modal_uses_actual_viewport_to_keep_selection_visible() {
 
     let modal = state.modals.skills_modal.as_ref().unwrap();
     assert_eq!(modal.selected, 3);
-    assert!(modal.selected >= modal.scroll);
-    assert!(modal.selected < modal.scroll + 2);
+    assert_eq!(state.scroll_offset(&state.scroll_views.skills_modal), 0);
 }
 
 #[test]

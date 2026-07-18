@@ -1,5 +1,6 @@
 use super::{
     bordered_block, hotkey_span, overlay_block, pane_text_area, render_overlay_fill_horizontal,
+    render_scroll_view_persistent_state,
 };
 use crate::tui::{
     PADDED_INLINE_SEPARATOR,
@@ -25,13 +26,19 @@ pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);
-    let visible_rows = text_area.height.max(1);
     let wrap_width = text_area.width.max(1);
-    let input = Paragraph::new(prompt_lines(state))
-        .style(MATRIX_GREEN.pane())
-        .wrap(Wrap { trim: false })
-        .scroll((state.prompt_render_scroll(visible_rows, wrap_width), 0));
-    frame.render_widget(input, text_area);
+    render_scroll_view_persistent_state(
+        frame,
+        text_area,
+        super::usize_to_u16_saturating(crate::tui::transcript::ratatui_wrapped_visual_rows(
+            &state.input,
+            wrap_width,
+        )),
+        Paragraph::new(prompt_lines(state))
+            .style(MATRIX_GREEN.pane())
+            .wrap(Wrap { trim: false }),
+        &state.scroll_views.prompt,
+    );
 }
 
 fn prompt_lines(state: &MissionControlState) -> Vec<Line<'static>> {

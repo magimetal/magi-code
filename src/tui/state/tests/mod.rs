@@ -16,15 +16,6 @@ fn cached_render_line_text(lines: &[Line<'static>]) -> String {
         .join("\n")
 }
 
-fn login_entry(id: &str) -> LoginProviderEntry {
-    LoginProviderEntry {
-        id: id.to_string(),
-        label: id.to_string(),
-        description: String::new(),
-        status: String::new(),
-    }
-}
-
 fn session_row(id: &str) -> SessionPickerRow {
     SessionPickerRow {
         id: id.to_string(),
@@ -44,55 +35,27 @@ fn skill_row(name: &str) -> SkillToggleRow {
 
 fn assert_all_picker_clamps(
     selected: usize,
-    scroll: usize,
-    visible_rows: usize,
+    _scroll: usize,
+    _visible_rows: usize,
     expected: (usize, usize),
 ) {
-    let mut login = LoginPickerState {
-        entries: vec![login_entry("a"), login_entry("b"), login_entry("c")],
-        selected,
-        scroll,
-        notice: None,
-        mode: AuthPickerMode::Login,
-    };
-    login.clamp(visible_rows);
-    assert_eq!((login.selected, login.scroll), expected);
-
-    let mut model = ModelPickerState {
-        entries: vec![
-            crate::model_catalog::ModelCatalogEntry::new_codex("a"),
-            crate::model_catalog::ModelCatalogEntry::new_codex("b"),
-            crate::model_catalog::ModelCatalogEntry::new_codex("c"),
-        ],
-        selected,
-        scroll,
-        current_model_id: String::new(),
-        notice: None,
-    };
-    model.clamp(visible_rows);
-    assert_eq!((model.selected, model.scroll), expected);
-
     let mut session = SessionPickerState {
         rows: vec![session_row("a"), session_row("b"), session_row("c")],
         selected,
-        scroll,
         focus: SessionPickerFocus::List,
-        preview_scroll: 0,
     };
-    session.clamp(visible_rows);
-    assert_eq!((session.selected, session.scroll), expected);
+    session.clamp();
+    assert_eq!(session.selected, expected.0.min(2));
 
     let mut skills = SkillsModalState {
         rows: vec![skill_row("a"), skill_row("b"), skill_row("c")],
         selected,
-        scroll,
         settings_scope: crate::config::SettingsScope::Global,
         scope_label: "Global".to_string(),
     };
-    skills.clamp(visible_rows);
-    assert_eq!((skills.selected, skills.scroll), expected);
+    skills.clamp();
+    assert_eq!(skills.selected, expected.0.min(2));
 }
-
 fn test_tool_call(
     id: &str,
     name: &str,

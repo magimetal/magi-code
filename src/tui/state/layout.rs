@@ -1,78 +1,5 @@
 use super::*;
 
-fn selected_activity_body_window_from_cache(
-    body_lines: &[DisplayLine],
-    wrap_cache: &ActivityBodyWrapCache,
-    detail_scroll: usize,
-    body_height: u16,
-) -> ActivityBodyWindow {
-    let body_height = usize::from(body_height);
-    let render_scroll = detail_scroll.min(wrap_cache.total_rows.saturating_sub(body_height));
-    let viewport_end = render_scroll.saturating_add(body_height);
-    if wrap_cache.total_rows == 0 || body_lines.is_empty() {
-        return ActivityBodyWindow {
-            lines: Vec::new(),
-            scroll_offset: 0,
-        };
-    }
-    let first = wrap_cache
-        .row_starts
-        .partition_point(|start| *start <= render_scroll)
-        .saturating_sub(1);
-    let mut end = first;
-    while end < wrap_cache.row_starts.len()
-        && wrap_cache.row_starts[end] < viewport_end
-        && wrap_cache.line_rows[end] > 0
-    {
-        end += 1;
-    }
-    let scroll_offset = render_scroll.saturating_sub(wrap_cache.row_starts[first]);
-    ActivityBodyWindow {
-        lines: body_lines[first..end].to_vec(),
-        scroll_offset,
-    }
-}
-
-fn selected_activity_body_window_partial(
-    body_lines: &[DisplayLine],
-    detail_scroll: usize,
-    body_height: u16,
-    wrap_width: u16,
-) -> ActivityBodyWindow {
-    let visible_end = detail_scroll.saturating_add(usize::from(body_height));
-    let mut current_row = 0usize;
-    let mut first = None;
-    let mut end = 0usize;
-    let mut scroll_offset = 0usize;
-    for (index, line) in body_lines.iter().enumerate() {
-        let rows = transcript::ratatui_wrapped_visual_rows(&line.plain_text(), wrap_width);
-        let next_row = current_row.saturating_add(rows);
-        if next_row <= detail_scroll {
-            current_row = next_row;
-            continue;
-        }
-        if first.is_none() {
-            first = Some(index);
-            scroll_offset = detail_scroll.saturating_sub(current_row);
-        }
-        if current_row >= visible_end {
-            break;
-        }
-        end = index.saturating_add(1);
-        current_row = next_row;
-    }
-    let Some(first) = first else {
-        return ActivityBodyWindow {
-            lines: Vec::new(),
-            scroll_offset: 0,
-        };
-    };
-    ActivityBodyWindow {
-        lines: body_lines[first..end].to_vec(),
-        scroll_offset,
-    }
-}
-
 impl MissionControlState {
     pub(crate) fn focus_activity_layout(&mut self) {
         self.layout_mode = TuiLayoutMode::ActivityFocused;
@@ -112,7 +39,6 @@ impl MissionControlState {
         self.focus_pane = TuiFocusPane::ActivityDetail;
         self.prompt_cursor_visible = false;
     }
-
     pub(crate) fn clear_pending_standalone_ctrl(&mut self) {
         self.last_standalone_ctrl = None;
         self.ignore_next_standalone_ctrl_release = false;
@@ -131,7 +57,6 @@ impl MissionControlState {
         self.ignore_next_standalone_ctrl_release = false;
         suppressed
     }
-
     #[cfg(test)]
     pub(crate) fn scroll_transcript_mouse_up(
         &mut self,
@@ -140,7 +65,6 @@ impl MissionControlState {
     ) -> bool {
         self.scroll_transcript_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
     }
-
     #[cfg(test)]
     pub(crate) fn scroll_transcript_mouse_down(
         &mut self,
@@ -162,49 +86,39 @@ impl MissionControlState {
             .visual_rows
             .contains_key(&wrap_width.max(1))
         {
-            let before = self.transcript_scroll;
-            self.transcript_scroll = self.transcript_scroll.saturating_add(usize::from(rows));
-            return self.transcript_scroll != before;
+            let before = self.transcript_scroll_offset();
+            self.set_scroll_offset(
+                &self.scroll_views.transcript,
+                before.saturating_add(usize::from(rows)),
+            );
+            return self.transcript_scroll_offset() != before;
         }
-
-        let before = self.transcript_render_scroll(visible_rows, wrap_width);
+        let before = self.transcript_scroll_offset();
         let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
-        self.transcript_scroll = self
-            .transcript_scroll
-            .saturating_add(usize::from(rows))
-            .min(overflow);
-        self.transcript_render_scroll(visible_rows, wrap_width) != before
+        self.set_scroll_offset(
+            &self.scroll_views.transcript,
+            before.saturating_add(usize::from(rows)).min(overflow),
+        );
+        self.transcript_scroll_offset() != before
     }
 
     pub(crate) fn scroll_transcript_down_by(
         &mut self,
         rows: u16,
-        visible_rows: u16,
-        wrap_width: u16,
+        _visible_rows: u16,
+        _wrap_width: u16,
     ) -> bool {
-        if !self
-            .transcript_cache
-            .borrow()
-            .visual_rows
-            .contains_key(&wrap_width.max(1))
-        {
-            let before = self.transcript_scroll;
-            self.transcript_scroll = self.transcript_scroll.saturating_sub(usize::from(rows));
-            return self.transcript_scroll != before;
-        }
-
-        let before = self.transcript_render_scroll(visible_rows, wrap_width);
-        let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
-        self.transcript_scroll = self
-            .transcript_scroll
-            .saturating_sub(usize::from(rows))
-            .min(overflow);
-        self.transcript_render_scroll(visible_rows, wrap_width) != before
+        let before = self.transcript_scroll_offset();
+        self.set_scroll_offset(
+            &self.scroll_views.transcript,
+            before.saturating_sub(usize::from(rows)),
+        );
+        self.transcript_scroll_offset() != before
     }
 
     pub(crate) fn transcript_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> usize {
-        let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
-        overflow.saturating_sub(self.transcript_scroll.min(overflow))
+        self.transcript_scroll_overflow(visible_rows, wrap_width)
+            .saturating_sub(self.transcript_scroll_offset())
     }
 
     pub(crate) fn transcript_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
@@ -261,7 +175,10 @@ impl MissionControlState {
     pub(crate) fn scroll_activity_tree_up_by(&mut self, rows: u16, visible_rows: u16) -> bool {
         let before = self.activity_tree_render_scroll(visible_rows);
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
-        self.activity_scroll = before.saturating_sub(usize::from(rows)).min(overflow);
+        self.set_scroll_offset(
+            &self.scroll_views.activity_tree,
+            before.saturating_sub(usize::from(rows)).min(overflow),
+        );
         self.activity_follow_tail = false;
         self.activity_tree_render_scroll(visible_rows) != before
     }
@@ -269,8 +186,11 @@ impl MissionControlState {
     pub(crate) fn scroll_activity_tree_down_by(&mut self, rows: u16, visible_rows: u16) -> bool {
         let before = self.activity_tree_render_scroll(visible_rows);
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
-        self.activity_scroll = before.saturating_add(usize::from(rows)).min(overflow);
-        self.activity_follow_tail = self.activity_scroll >= overflow;
+        self.set_scroll_offset(
+            &self.scroll_views.activity_tree,
+            before.saturating_add(usize::from(rows)).min(overflow),
+        );
+        self.activity_follow_tail = self.activity_tree_render_scroll(visible_rows) >= overflow;
         self.activity_tree_render_scroll(visible_rows) != before
     }
 
@@ -304,13 +224,13 @@ impl MissionControlState {
 
         self.selected = index;
         self.activity_follow_tail = self.selected >= visible_len.saturating_sub(1);
-        self.reset_detail_scroll();
+        self.reset_detail();
         true
     }
 
     pub(crate) fn activity_tree_render_scroll(&self, visible_rows: u16) -> usize {
-        let overflow = self.activity_tree_scroll_overflow(visible_rows);
-        self.activity_scroll.min(overflow)
+        self.activity_scroll_offset()
+            .min(self.activity_tree_scroll_overflow(visible_rows))
     }
 
     pub(crate) fn activity_tree_scroll_overflow(&self, visible_rows: u16) -> usize {
@@ -322,14 +242,14 @@ impl MissionControlState {
         let visible_len = self.visible_node_count();
         if visible_len == 0 {
             self.selected = 0;
-            self.activity_scroll = 0;
+            self.set_scroll_offset(&self.scroll_views.activity_tree, 0);
             return;
         }
         self.selected = self.selected.min(visible_len - 1);
         let visible_rows = usize::from(visible_rows.max(1));
         let overflow = self.activity_tree_scroll_overflow(visible_rows as u16);
-        let scroll = self.activity_scroll.min(overflow);
-        self.activity_scroll = if self.selected < scroll {
+        let scroll = self.activity_scroll_offset().min(overflow);
+        let offset = if self.selected < scroll {
             self.selected
         } else if self.selected >= scroll.saturating_add(visible_rows) {
             self.selected
@@ -339,8 +259,8 @@ impl MissionControlState {
         } else {
             scroll
         };
+        self.set_scroll_offset(&self.scroll_views.activity_tree, offset);
     }
-
     #[cfg(test)]
     pub(crate) fn scroll_detail_mouse_down(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
         self.scroll_detail_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
@@ -352,62 +272,51 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.detail_render_scroll(visible_rows, wrap_width);
-        let overflow = self.detail_scroll_overflow(visible_rows, wrap_width);
-        self.detail_scroll = self
-            .detail_scroll
-            .saturating_sub(usize::from(rows))
-            .min(overflow);
-        self.detail_render_scroll(visible_rows, wrap_width) != before
+        let before = self.detail_offset();
+        let overflow = self.detail_overflow(visible_rows, wrap_width);
+        self.set_scroll_offset(
+            &self.scroll_views.detail,
+            before.saturating_sub(usize::from(rows)).min(overflow),
+        );
+        self.detail_offset() != before
     }
 
+    #[cfg(test)]
+    pub(crate) fn scroll_detail_down(&mut self) {
+        let _ = self.scroll_detail_down_by(1, u16::MAX, 80);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scroll_detail_up(&mut self) {
+        let _ = self.scroll_detail_up_by(1, u16::MAX, 80);
+    }
     pub(crate) fn scroll_detail_down_by(
         &mut self,
         rows: u16,
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let wrap_width = wrap_width.max(1);
+        let before = self.detail_offset();
         let cache_ready = self
             .activity_render_cache
             .borrow()
             .selected_detail
             .as_ref()
-            .is_some_and(|detail| detail.body_wrap_cache.contains_key(&wrap_width));
+            .is_some_and(|detail| detail.body_wrap_cache.contains_key(&wrap_width.max(1)));
         if !cache_ready && usize::from(rows) <= usize::from(visible_rows.max(1)) {
-            let before = self.detail_scroll;
-            self.detail_scroll = self.detail_scroll.saturating_add(usize::from(rows));
-            return self.detail_scroll != before;
+            self.set_scroll_offset(
+                &self.scroll_views.detail,
+                before.saturating_add(usize::from(rows)),
+            );
+            return self.detail_offset() != before;
         }
-
-        let before = self.detail_render_scroll(visible_rows, wrap_width);
-        let overflow = self.detail_scroll_overflow(visible_rows, wrap_width);
-        self.detail_scroll = self
-            .detail_scroll
-            .saturating_add(usize::from(rows))
-            .min(overflow);
-        self.detail_render_scroll(visible_rows, wrap_width) != before
+        let overflow = self.detail_overflow(visible_rows, wrap_width);
+        self.set_scroll_offset(
+            &self.scroll_views.detail,
+            before.saturating_add(usize::from(rows)).min(overflow),
+        );
+        self.detail_offset() != before
     }
-
-    #[cfg(test)]
-    pub(crate) fn scroll_detail_up(&mut self) {
-        self.detail_scroll = self
-            .detail_scroll
-            .saturating_sub(usize::from(KEYBOARD_DETAIL_SCROLL_ROWS));
-    }
-
-    #[cfg(test)]
-    pub(crate) fn scroll_detail_down(&mut self) {
-        self.detail_scroll = self
-            .detail_scroll
-            .saturating_add(usize::from(KEYBOARD_DETAIL_SCROLL_ROWS));
-    }
-
-    pub(crate) fn detail_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> usize {
-        self.detail_scroll
-            .min(self.detail_scroll_overflow(visible_rows, wrap_width))
-    }
-
     pub(crate) fn detail_body_viewport_rows(&self, visible_rows: u16, wrap_width: u16) -> u16 {
         let wrap_width = wrap_width.max(1);
         let summary_height = self
@@ -419,7 +328,7 @@ impl MissionControlState {
         visible_rows.saturating_sub(summary_height)
     }
 
-    pub(crate) fn detail_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
+    pub(crate) fn detail_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
         if visible_rows == 0 {
             return 0;
         }
@@ -437,6 +346,16 @@ impl MissionControlState {
             .sum()
     }
 
+    pub(crate) fn selected_activity_body_lines(&self) -> Vec<DisplayLine> {
+        self.ensure_selected_activity_detail_cache();
+        self.activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .map(|detail| detail.body_lines.clone())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn detail_body_visual_rows(&self, wrap_width: u16) -> usize {
         let wrap_width = wrap_width.max(1);
         self.ensure_selected_activity_body_wrap_cache(wrap_width);
@@ -447,48 +366,6 @@ impl MissionControlState {
             .and_then(|detail| detail.body_wrap_cache.get(&wrap_width))
             .map(|cache| cache.total_rows)
             .unwrap_or_default()
-    }
-
-    pub(crate) fn selected_activity_body_window(
-        &self,
-        body_height: u16,
-        wrap_width: u16,
-    ) -> ActivityBodyWindow {
-        let wrap_width = wrap_width.max(1);
-        if body_height == 0 {
-            return ActivityBodyWindow {
-                lines: Vec::new(),
-                scroll_offset: 0,
-            };
-        }
-        self.ensure_selected_activity_detail_cache();
-        let cache = self.activity_render_cache.borrow();
-        let Some(detail) = cache.selected_detail.as_ref() else {
-            return ActivityBodyWindow {
-                lines: Vec::new(),
-                scroll_offset: 0,
-            };
-        };
-        if detail.body_lines.is_empty() {
-            return ActivityBodyWindow {
-                lines: Vec::new(),
-                scroll_offset: 0,
-            };
-        }
-        if let Some(wrap_cache) = detail.body_wrap_cache.get(&wrap_width) {
-            return selected_activity_body_window_from_cache(
-                &detail.body_lines,
-                wrap_cache,
-                self.detail_scroll,
-                body_height,
-            );
-        }
-        selected_activity_body_window_partial(
-            &detail.body_lines,
-            self.detail_scroll,
-            body_height,
-            wrap_width,
-        )
     }
 
     fn ensure_selected_activity_body_wrap_cache(&self, wrap_width: u16) {
@@ -502,22 +379,15 @@ impl MissionControlState {
             return;
         }
         let mut total_rows = 0usize;
-        let mut line_rows = Vec::with_capacity(detail.body_lines.len());
-        let mut row_starts = Vec::with_capacity(detail.body_lines.len());
         for line in &detail.body_lines {
-            row_starts.push(total_rows);
-            let rows = transcript::ratatui_wrapped_visual_rows(&line.plain_text(), wrap_width);
-            line_rows.push(rows);
-            total_rows = total_rows.saturating_add(rows);
+            total_rows = total_rows.saturating_add(transcript::ratatui_wrapped_visual_rows(
+                &line.plain_text(),
+                wrap_width,
+            ));
         }
-        detail.body_wrap_cache.insert(
-            wrap_width,
-            ActivityBodyWrapCache {
-                total_rows,
-                line_rows,
-                row_starts,
-            },
-        );
+        detail
+            .body_wrap_cache
+            .insert(wrap_width, ActivityBodyWrapCache { total_rows });
     }
 
     pub(crate) fn scroll_help_up_by(
@@ -527,13 +397,13 @@ impl MissionControlState {
         wrap_width: u16,
         help_text: &str,
     ) -> bool {
-        let before = self.help_render_scroll(visible_rows, wrap_width, help_text);
-        let overflow = self.help_scroll_overflow(visible_rows, wrap_width, help_text);
-        self.help_scroll = self
-            .help_scroll
-            .saturating_sub(usize::from(rows))
-            .min(overflow);
-        self.help_render_scroll(visible_rows, wrap_width, help_text) != before
+        let before = self.help_offset();
+        let overflow = self.help_overflow(visible_rows, wrap_width, help_text);
+        self.set_scroll_offset(
+            &self.scroll_views.help,
+            before.saturating_sub(usize::from(rows)).min(overflow),
+        );
+        self.help_offset() != before
     }
 
     pub(crate) fn scroll_help_down_by(
@@ -543,26 +413,25 @@ impl MissionControlState {
         wrap_width: u16,
         help_text: &str,
     ) -> bool {
-        let before = self.help_render_scroll(visible_rows, wrap_width, help_text);
-        let overflow = self.help_scroll_overflow(visible_rows, wrap_width, help_text);
-        self.help_scroll = self
-            .help_scroll
-            .saturating_add(usize::from(rows))
-            .min(overflow);
-        self.help_render_scroll(visible_rows, wrap_width, help_text) != before
+        let before = self.help_offset();
+        let overflow = self.help_overflow(visible_rows, wrap_width, help_text);
+        self.set_scroll_offset(
+            &self.scroll_views.help,
+            before.saturating_add(usize::from(rows)).min(overflow),
+        );
+        self.help_offset() != before
     }
 
-    pub(crate) fn help_render_scroll(
+    pub(crate) fn help_render_offset(
         &self,
-        visible_rows: u16,
-        wrap_width: u16,
-        help_text: &str,
+        _visible_rows: u16,
+        _wrap_width: u16,
+        _help_text: &str,
     ) -> usize {
-        self.help_scroll
-            .min(self.help_scroll_overflow(visible_rows, wrap_width, help_text))
+        self.help_offset()
     }
 
-    pub(crate) fn help_scroll_overflow(
+    pub(crate) fn help_overflow(
         &self,
         visible_rows: u16,
         wrap_width: u16,
@@ -572,8 +441,8 @@ impl MissionControlState {
             .saturating_sub(visible_rows as usize)
     }
 
-    pub(crate) fn reset_detail_scroll(&mut self) {
-        self.detail_scroll = 0;
+    pub(crate) fn reset_detail(&mut self) {
+        self.set_scroll_offset(&self.scroll_views.detail, 0);
     }
 
     pub(crate) fn selected_activity_id(&self) -> Option<ActivityId> {
@@ -605,10 +474,10 @@ impl MissionControlState {
         let visible_len = self.visible_node_count();
         if visible_len == 0 {
             if previous_selection.is_some() || self.selected != 0 {
-                self.reset_detail_scroll();
+                self.reset_detail();
             }
             self.selected = 0;
-            self.activity_scroll = 0;
+            self.set_scroll_offset(&self.scroll_views.activity_tree, 0);
             return;
         }
 
@@ -616,7 +485,7 @@ impl MissionControlState {
         self.selected = self.selected.min(visible_len.saturating_sub(1));
         let current_selection = self.visible_node_id_at(self.selected);
         if previous_index != self.selected || previous_selection != current_selection {
-            self.reset_detail_scroll();
+            self.reset_detail();
         }
     }
 
@@ -634,7 +503,6 @@ impl MissionControlState {
             .get(index)
             .map(|(_, id)| id.clone())
     }
-
     pub(crate) fn visible_node_index(&self, target: &ActivityId) -> Option<usize> {
         self.cached_visible_nodes()
             .iter()

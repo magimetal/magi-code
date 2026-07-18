@@ -2,10 +2,11 @@ use super::{PICKER_MODAL, draw_modal_panel, picker_modal_list_area};
 use crate::tui::{state::MissionControlState, theme::MATRIX_GREEN};
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Rect, Size},
     text::{Line, Span},
     widgets::{List, ListItem, ListState, Paragraph},
 };
+use tui_scrollview::{ScrollView, ScrollbarVisibility};
 
 pub(crate) fn models_modal_list_area(area: Rect) -> Option<Rect> {
     picker_modal_list_area(area, "Models", 2)
@@ -64,11 +65,13 @@ pub(in crate::tui::render) fn draw_models_modal(
         );
         return;
     }
-    let visible = modal_state
+    let content_height =
+        super::super::usize_to_u16_saturating(modal_state.rows.len().max(usize::from(list_height)));
+    let mut view = ScrollView::new(Size::new(text_area.width, content_height))
+        .scrollbars_visibility(ScrollbarVisibility::Never);
+    let items = modal_state
         .rows
         .iter()
-        .skip(modal_state.scroll)
-        .take(list_height as usize)
         .map(|row| {
             let mark = if row.enabled { "[x]" } else { "[ ]" };
             let disabled = if row.enabled { "" } else { " [disabled]" };
@@ -80,15 +83,18 @@ pub(in crate::tui::render) fn draw_models_modal(
             ListItem::new(Line::from(vec![Span::raw(label)]))
         })
         .collect::<Vec<_>>();
-    let mut list_state = ListState::default().with_selected(Some(
-        modal_state.selected.saturating_sub(modal_state.scroll),
-    ));
-    frame.render_stateful_widget(
-        List::new(visible)
+    let mut list_state = ListState::default().with_selected(Some(modal_state.selected));
+    view.render_stateful_widget(
+        List::new(items)
             .style(MATRIX_GREEN.pane())
             .highlight_style(MATRIX_GREEN.selection())
             .highlight_symbol("> "),
-        Rect::new(text_area.x, list_y, text_area.width, list_height),
+        Rect::new(0, 0, text_area.width, content_height),
         &mut list_state,
+    );
+    frame.render_stateful_widget(
+        view,
+        Rect::new(text_area.x, list_y, text_area.width, list_height),
+        &mut *state.scroll_views.models_modal.borrow_mut(),
     );
 }

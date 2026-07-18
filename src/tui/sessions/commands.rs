@@ -511,21 +511,24 @@ pub(crate) fn execute_prune_sessions_command(
     let report = shell_state
         .session_manager
         .prune_sessions(retention_days, shell_state.active_session_id())?;
-    if let Some(picker) = &mut ui_state.modals.session_picker {
-        picker.rows = session_picker_rows(
+    if ui_state.modals.session_picker.is_some() {
+        let rows = session_picker_rows(
             &shell_state.session_manager,
             shell_state.active_session_id(),
             &shell_state.cwd,
         )?;
-        if picker.rows.is_empty() {
-            picker.selected = 0;
-            picker.scroll = 0;
-            picker.preview_scroll = 0;
-        } else {
-            picker.selected = picker.selected.min(picker.rows.len() - 1);
-            picker.scroll = picker.scroll.min(picker.selected);
-            picker.preview_scroll = 0;
+        let selected = ui_state
+            .modals
+            .session_picker
+            .as_ref()
+            .map(|picker| picker.selected.min(rows.len().saturating_sub(1)))
+            .unwrap_or(0);
+        if let Some(picker) = &mut ui_state.modals.session_picker {
+            picker.rows = rows;
+            picker.selected = selected;
         }
+        ui_state.set_scroll_offset(&ui_state.scroll_views.session_list, 0);
+        ui_state.set_scroll_offset(&ui_state.scroll_views.session_preview, 0);
     }
     let active_latest_title = shell_state.active_session_id().and_then(|active_id| {
         shell_state
@@ -703,7 +706,6 @@ mod tests {
             },
         );
         let mut ui_state = state::MissionControlState {
-            help_scroll: 7,
             ..Default::default()
         };
         ui_state.apply_output_event(&OutputEvent::UserPrompt {
@@ -725,7 +727,7 @@ mod tests {
         assert!(ui_state.transcript.is_empty());
         assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
         assert!(ui_state.nodes.is_empty());
-        assert_eq!(ui_state.help_scroll, 0);
+        assert_eq!(ui_state.help_offset(), 0);
     }
 
     #[test]
@@ -1391,7 +1393,6 @@ mod tests {
         );
         let mut ui_state = state::MissionControlState {
             transcript: vec!["keep transcript".into()].into(),
-            help_scroll: 9,
             ..Default::default()
         };
         ui_state.open_session_picker(
@@ -1424,7 +1425,7 @@ mod tests {
         assert_eq!(picker.rows[0].id, active.id());
         assert!(picker.rows[0].is_current);
         assert_eq!(ui_state.transcript, vec!["keep transcript".to_string()]);
-        assert_eq!(ui_state.help_scroll, 9);
+        assert_eq!(ui_state.help_offset(), 0);
     }
 
     #[test]
