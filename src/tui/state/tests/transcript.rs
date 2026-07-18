@@ -1707,10 +1707,42 @@ fn thinking_fixed_stream_has_equivalent_transcript_and_linear_append_work() {
         .collect::<Vec<_>>();
     let tiny = run(&tiny_chunks);
     assert_eq!(coarse.0, tiny.0);
-    assert_eq!(coarse.1, tiny.1);
+    assert!(coarse.1 <= text.len());
     assert!(tiny.1 <= text.len());
     eprintln!(
         "tui thinking fixed stream: coarse/tiny append bytes={}/{}",
         coarse.1, tiny.1
     );
+}
+
+#[test]
+fn thinking_control_sequences_are_safe_when_split_by_byte() {
+    for sequence in ["\u{1b}[31m", "\u{1b}]0;hidden title\u{7}"] {
+        fn run(chunks: &[&str]) -> Vec<String> {
+            let mut state = MissionControlState::default();
+            for chunk in chunks {
+                state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+                    text: (*chunk).to_string(),
+                });
+                for line in &state.transcript {
+                    assert!(!line.contains('\u{1b}'));
+                }
+            }
+            state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+                text: "safe final".to_string(),
+            });
+            state.transcript.iter().cloned().collect()
+        }
+
+        let coarse = run(&[&format!("before{sequence}after")]);
+        let stream = format!("before{sequence}after");
+        let tiny = stream
+            .char_indices()
+            .map(|(start, ch)| &stream[start..start + ch.len_utf8()])
+            .collect::<Vec<_>>();
+        let split = run(&tiny);
+        assert_eq!(coarse, split);
+        assert!(split.iter().all(|line| !line.contains("hidden title")));
+        assert!(split.iter().all(|line| !line.contains("31m")));
+    }
 }

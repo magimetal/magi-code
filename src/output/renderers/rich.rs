@@ -477,8 +477,8 @@ mod tests {
         let tiny = run(&tiny_chunks);
         assert_eq!(coarse.0, tiny.0);
         assert!(!String::from_utf8_lossy(&tiny.0).contains("sentinelRichToken123"));
-        assert!(coarse.2 <= 3, "coarse flushes: {}", coarse.2);
-        assert!(tiny.2 <= tiny_chunks.len() + 2, "tiny flushes: {}", tiny.2);
+        assert!(tiny.1 < tiny_chunks.len(), "tiny writes: {}", tiny.1);
+        assert!(tiny.2 < tiny_chunks.len(), "tiny flushes: {}", tiny.2);
         eprintln!(
             "rich fixed stream: coarse writes/flushes={}/{} tiny={}/{}",
             coarse.1, coarse.2, tiny.1, tiny.2

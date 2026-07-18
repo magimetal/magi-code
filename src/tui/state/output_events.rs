@@ -344,9 +344,11 @@ impl MissionControlState {
 
     fn finish_thinking_live_redaction(&mut self) {
         let visible_tail = self.active_thinking_redactor.flush();
+        let visible_tail = self.active_thinking_control_sanitizer.push(&visible_tail);
         self.append_thinking_visible_delta(&visible_tail);
         self.active_thinking_text.clear();
         self.active_thinking_redactor = StreamingRedactor::default();
+        self.active_thinking_control_sanitizer.reset();
     }
 
     fn finish_hard_stream_boundary(&mut self) {
@@ -460,18 +462,20 @@ impl MissionControlState {
         if text.is_empty() {
             return;
         }
-        #[cfg(any(test, debug_assertions))]
-        {
-            self.thinking_append_work_bytes =
-                self.thinking_append_work_bytes.saturating_add(text.len());
-        }
         let visible_delta = self.active_thinking_redactor.push(text);
+        let visible_delta = self.active_thinking_control_sanitizer.push(&visible_delta);
         self.append_thinking_visible_delta(&visible_delta);
     }
 
     fn append_thinking_visible_delta(&mut self, visible_delta: &str) {
         if visible_delta.is_empty() {
             return;
+        }
+        #[cfg(test)]
+        {
+            self.thinking_append_work_bytes = self
+                .thinking_append_work_bytes
+                .saturating_add(visible_delta.len());
         }
         let visible_delta = transcript::sanitize_preview(visible_delta);
         if visible_delta.is_empty() {
@@ -502,6 +506,7 @@ impl MissionControlState {
     fn reconcile_thinking_summary(&mut self, text: &str) {
         self.active_thinking_text.clear();
         self.active_thinking_redactor = StreamingRedactor::default();
+        self.active_thinking_control_sanitizer.reset();
         let text = transcript::sanitize_preview(text);
         if text.is_empty() {
             self.active_thinking_transcript_index = None;
