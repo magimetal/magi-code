@@ -1501,8 +1501,13 @@ fn responses_endpoint_provider_streams_reasoning_summary_events() {
         })
         .unwrap();
 
-    assert!(events.contains(&ProviderEvent::ReasoningSummaryComplete(
-        "checked options".to_string()
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::ReasoningSummaryCompleteIdentified(ReasoningSummary {
+            text,
+            item_id: Some(item_id),
+            ..
+        }) if text == "checked options" && item_id == "rs_1"
     )));
     assert!(events.iter().any(|event| matches!(
         event,

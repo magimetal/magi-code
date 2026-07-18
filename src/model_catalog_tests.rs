@@ -569,6 +569,7 @@ fn spawn_delayed_model_catalog_server(
                 Err(error) => panic!("model catalog server accept failed: {error}"),
             }
         };
+        stream.set_nonblocking(false).unwrap();
         let mut request = [0_u8; 1024];
         let _ = stream.read(&mut request);
         if let Some(seen) = seen {
@@ -2211,7 +2212,7 @@ fn automatic_refresh_recovery_gate_is_deterministic_without_sleeping() {
 #[test]
 fn refresh_failure_reports_safe_settings_category() {
     let temp = TempDir::new().unwrap();
-    fs::create_dir_all(&temp.path().join("mc")).unwrap();
+    fs::create_dir_all(temp.path().join("mc")).unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
     fs::write(&paths.settings_file, "not json").unwrap();
 

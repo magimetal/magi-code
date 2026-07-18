@@ -1544,59 +1544,6 @@ fn keyboard_activity_selection_after_viewport_scroll_reveals_selected_row() {
 }
 
 #[test]
-fn plain_tab_cycles_right_column_tabs() {
-    let mut state = MissionControlState::default();
-    assert_eq!(state.right_column_tab(), RightColumnTab::Activity);
-    assert_eq!(
-        handle_key(key(KeyCode::Tab), &mut state),
-        InputAction::RefreshGitPane(GitRefreshReason::StatusAndSelectedDiff)
-    );
-    assert_eq!(state.right_column_tab(), RightColumnTab::Git);
-    assert_eq!(handle_key(key(KeyCode::Tab), &mut state), InputAction::None);
-    assert_eq!(state.right_column_tab(), RightColumnTab::Activity);
-}
-
-#[test]
-fn tab_preserves_autocomplete_and_modal_precedence() {
-    let candidates = autocomplete_candidates();
-    let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        input: "/q".to_string(),
-        prompt_cursor: 2,
-        ..Default::default()
-    };
-    state.recompute_autocomplete(&candidates);
-    assert!(state.autocomplete_visible());
-    assert_eq!(handle_key(key(KeyCode::Tab), &mut state), InputAction::None);
-    assert_eq!(state.right_column_tab(), RightColumnTab::Activity);
-    assert!(state.input.starts_with("/q") || state.input.starts_with("/quit"));
-
-    let mut modal_state = MissionControlState::default();
-    modal_state.open_session_picker(
-        vec![crate::tui::state::SessionPickerRow {
-            id: "session-a".to_string(),
-            label: "session-a".to_string(),
-            is_current: false,
-            preview: None,
-        }],
-        1,
-    );
-    assert_eq!(
-        modal_state.modals.session_picker.as_ref().unwrap().focus,
-        crate::tui::state::SessionPickerFocus::List
-    );
-    assert_eq!(
-        handle_key(key(KeyCode::Tab), &mut modal_state),
-        InputAction::None
-    );
-    assert_eq!(modal_state.right_column_tab(), RightColumnTab::Activity);
-    assert_eq!(
-        modal_state.modals.session_picker.as_ref().unwrap().focus,
-        crate::tui::state::SessionPickerFocus::Preview
-    );
-}
-
-#[test]
 fn shift_tab_still_cycles_primary_agent_not_right_tab() {
     let mut state = MissionControlState::default();
     state.set_primary_agents(vec![crate::tui::state::PrimaryAgentEntry {
@@ -1612,61 +1559,6 @@ fn shift_tab_still_cycles_primary_agent_not_right_tab() {
         ),
         InputAction::PrimaryAgentSelectionChanged(Some("tars".to_string()))
     );
-    assert_eq!(state.right_column_tab(), RightColumnTab::Activity);
-}
-
-#[test]
-fn git_tab_arrows_move_files_and_scroll_diff() {
-    let mut state = MissionControlState::default();
-    state.set_right_column_tab(RightColumnTab::Git);
-    state.focus_activity_tree();
-    state.replace_git_status(
-        crate::tui::state::GitPaneStatus::Ready,
-        vec![
-            crate::tui::state::GitChangedFile {
-                status: "M".into(),
-                path: "a".into(),
-                staged: false,
-                unstaged: true,
-                untracked: false,
-            },
-            crate::tui::state::GitChangedFile {
-                status: "M".into(),
-                path: "b".into(),
-                staged: false,
-                unstaged: true,
-                untracked: false,
-            },
-        ],
-    );
-    assert_eq!(
-        handle_key(key(KeyCode::Down), &mut state),
-        InputAction::RefreshGitPane(GitRefreshReason::SelectedDiffOnly)
-    );
-    assert_eq!(state.git_pane.selected, 1);
-    state.focus_activity_detail();
-    state.replace_git_diff_text(
-        (0..10)
-            .map(|line| format!("line {line}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    );
-    assert_eq!(
-        handle_key_with_all_viewports(
-            key(KeyCode::Down),
-            &mut state,
-            KeyViewports {
-                detail: Some(DetailViewport {
-                    visible_rows: 3,
-                    wrap_width: 80
-                }),
-                ..KeyViewports::default()
-            },
-            &[]
-        ),
-        InputAction::None
-    );
-    assert_eq!(state.git_pane.diff_scroll, 1);
 }
 
 #[test]
@@ -2548,7 +2440,7 @@ fn handle_key_with_candidates(key: KeyEvent, state: &mut MissionControlState) ->
 }
 
 #[test]
-fn autocomplete_tab_accepts_when_visible_and_cycles_right_tab_when_hidden() {
+fn autocomplete_tab_accepts_when_visible() {
     let mut state = MissionControlState {
         input: "/n".to_string(),
         prompt_cursor: 2,
@@ -2563,12 +2455,6 @@ fn autocomplete_tab_accepts_when_visible_and_cycles_right_tab_when_hidden() {
     ));
     assert_eq!(state.input, "/new");
     assert!(state.is_prompt_focused());
-
-    assert_eq!(
-        handle_key(key(KeyCode::Tab), &mut state),
-        InputAction::RefreshGitPane(GitRefreshReason::StatusAndSelectedDiff)
-    );
-    assert_eq!(state.right_column_tab(), RightColumnTab::Git);
 }
 
 #[test]

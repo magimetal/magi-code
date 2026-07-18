@@ -134,7 +134,7 @@ pub(crate) fn reconcile_assistant_text(
     (drained, index)
 }
 
-fn prefixed_line_matches(line: &str, prefix: &str, text: &str) -> bool {
+pub(crate) fn prefixed_line_matches(line: &str, prefix: &str, text: &str) -> bool {
     let streamed = line.trim_start_matches(prefix);
     text.starts_with(streamed) || streamed.ends_with(text) || streamed == text
 }
@@ -167,6 +167,71 @@ fn truncate_transcript(transcript: &mut VecDeque<String>) -> usize {
         transcript.pop_front();
     }
     drain
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct StreamingControlSanitizer {
+    state: ControlState,
+}
+
+#[derive(Debug, Default)]
+enum ControlState {
+    #[default]
+    Normal,
+    Escape,
+    Csi,
+    String {
+        escape: bool,
+    },
+}
+
+impl StreamingControlSanitizer {
+    pub(crate) fn push(&mut self, text: &str) -> String {
+        let mut out = String::new();
+        for ch in text.chars() {
+            match &mut self.state {
+                ControlState::Normal => {
+                    if ch == '\u{1b}' {
+                        self.state = ControlState::Escape;
+                    } else if !ch.is_control() || matches!(ch, '\n' | '\t' | '\r') {
+                        out.push(ch);
+                    }
+                }
+                ControlState::Escape => {
+                    self.state = match ch {
+                        '[' => ControlState::Csi,
+                        ']' | 'P' | '^' | '_' | 'X' => ControlState::String { escape: false },
+                        _ => ControlState::Normal,
+                    };
+                }
+                ControlState::Csi => {
+                    if ('@'..='~').contains(&ch) {
+                        self.state = ControlState::Normal;
+                    }
+                }
+                ControlState::String { escape } => {
+                    if ch == '\u{7}' {
+                        self.state = ControlState::Normal;
+                    } else if *escape {
+                        self.state = if ch == '\\' {
+                            ControlState::Normal
+                        } else if ch == '\u{1b}' {
+                            ControlState::String { escape: true }
+                        } else {
+                            ControlState::String { escape: false }
+                        };
+                    } else if ch == '\u{1b}' {
+                        *escape = true;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.state = ControlState::Normal;
+    }
 }
 
 pub(crate) fn sanitize_preview(text: &str) -> String {

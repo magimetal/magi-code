@@ -166,24 +166,6 @@ pub(in crate::tui) fn is_quit_command(prompt: &str) -> bool {
 pub(in crate::tui) fn unsupported_slash_command(prompt: &str) -> Option<&str> {
     match tui_submit_command(prompt, &CommandRegistry::mvp()) {
         TuiSubmitCommand::Unsupported(command) => Some(command),
-        TuiSubmitCommand::Compact(_)
-        | TuiSubmitCommand::Changes
-        | TuiSubmitCommand::Rewind(_)
-        | TuiSubmitCommand::Help
-        | TuiSubmitCommand::Login(_)
-        | TuiSubmitCommand::Logout(_)
-        | TuiSubmitCommand::Model(_)
-        | TuiSubmitCommand::Models(_)
-        | TuiSubmitCommand::Mcp(_)
-        | TuiSubmitCommand::Usage(_)
-        | TuiSubmitCommand::Tools(_)
-        | TuiSubmitCommand::Subagents(_)
-        | TuiSubmitCommand::Skills
-        | TuiSubmitCommand::Sessions(_)
-        | TuiSubmitCommand::PruneSessions(_)
-        | TuiSubmitCommand::SystemPrompt
-        | TuiSubmitCommand::New
-        | TuiSubmitCommand::Quit
-        | TuiSubmitCommand::None => None,
+        _ => None,
     }
 }

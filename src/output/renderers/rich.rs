@@ -1,12 +1,13 @@
-use std::{io::Write, path::Path};
-
 use crate::tools::contract::summary_metadata_label as summary_label;
 
-use super::{ASSISTANT_FLUSH_BYTE_THRESHOLD, pending_tool_display_summary};
+use super::{
+    ASSISTANT_FLUSH_BYTE_THRESHOLD, THINKING_FLUSH_BYTE_THRESHOLD, pending_tool_display_summary,
+};
 use crate::output::{
     OutputEvent, OutputRenderer, RichStyle, StreamingRedactor, ToolDisplaySummary, ToolStatus,
     redact_sensitive_text,
 };
+use std::{io::Write, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RichSection {
@@ -27,6 +28,7 @@ pub(crate) struct RichTranscriptRenderer<'a, W: Write> {
     active_thinking_text: String,
     active_thinking_redactor: StreamingRedactor,
     active_thinking_open: bool,
+    active_thinking_unflushed_bytes: usize,
     assistant_redactor: StreamingRedactor,
     assistant_unflushed_bytes: usize,
 }
@@ -44,25 +46,37 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             active_thinking_text: String::new(),
             active_thinking_redactor: StreamingRedactor::default(),
             active_thinking_open: false,
+            active_thinking_unflushed_bytes: 0,
             assistant_redactor: StreamingRedactor::default(),
             assistant_unflushed_bytes: 0,
         }
     }
-
     fn write_assistant_visible(&mut self, text: &str) -> anyhow::Result<()> {
-        for ch in text.chars() {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        for (offset, ch) in text.char_indices() {
+            if ch != '\n' {
+                continue;
+            }
             if self.assistant_indent_pending {
-                write!(self.writer, "  ")?;
+                self.writer.write_all(b"  ")?;
                 self.assistant_indent_pending = false;
-                self.at_line_start = false;
             }
-            write!(self.writer, "{ch}")?;
-            if ch == '\n' {
-                self.at_line_start = true;
-                self.assistant_indent_pending = true;
-            } else {
-                self.at_line_start = false;
+            self.writer.write_all(&bytes[start..=offset])?;
+            self.at_line_start = true;
+            self.assistant_indent_pending = true;
+            start = offset + ch.len_utf8();
+        }
+        if start < bytes.len() {
+            if self.assistant_indent_pending {
+                self.writer.write_all(b"  ")?;
+                self.assistant_indent_pending = false;
             }
+            self.writer.write_all(&bytes[start..])?;
+            self.at_line_start = false;
         }
         Ok(())
     }
@@ -94,21 +108,32 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         }
         Ok(())
     }
-
     fn write_thinking_visible(&mut self, text: &str) -> anyhow::Result<()> {
-        for ch in text.chars() {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        for (offset, ch) in text.char_indices() {
+            if ch != '\n' {
+                continue;
+            }
             if self.thinking_indent_pending {
-                write!(self.writer, "  ")?;
+                self.writer.write_all(b"  ")?;
                 self.thinking_indent_pending = false;
-                self.at_line_start = false;
             }
-            write!(self.writer, "{ch}")?;
-            if ch == '\n' {
-                self.at_line_start = true;
-                self.thinking_indent_pending = true;
-            } else {
-                self.at_line_start = false;
+            self.writer.write_all(&bytes[start..=offset])?;
+            self.at_line_start = true;
+            self.thinking_indent_pending = true;
+            start = offset + ch.len_utf8();
+        }
+        if start < bytes.len() {
+            if self.thinking_indent_pending {
+                self.writer.write_all(b"  ")?;
+                self.thinking_indent_pending = false;
             }
+            self.writer.write_all(&bytes[start..])?;
+            self.at_line_start = false;
         }
         self.active_thinking_text.push_str(text);
         Ok(())
@@ -199,7 +224,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         Ok(())
     }
 
-    fn render_assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+    fn render_assistant_delta_inner(&mut self, text: &str) -> anyhow::Result<()> {
         self.flush_thinking()?;
         if self.current_section != Some(RichSection::Assistant) {
             self.begin_section(RichSection::Assistant, "Assistant")?;
@@ -210,6 +235,10 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         Ok(())
     }
 
+    pub(crate) fn render_assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        self.render_assistant_delta_inner(text)
+    }
+
     fn render_thinking_delta(&mut self, text: &str) -> anyhow::Result<()> {
         if !self.active_thinking_open {
             self.begin_section(RichSection::Thinking, "Thinking summary")?;
@@ -217,11 +246,17 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         }
         let emitted = self.active_thinking_redactor.push(text);
         self.write_thinking_visible(&emitted)?;
-        if text.contains('\n') {
+        self.active_thinking_unflushed_bytes = self
+            .active_thinking_unflushed_bytes
+            .saturating_add(text.len());
+        if text.contains('\n')
+            || self.active_thinking_unflushed_bytes >= THINKING_FLUSH_BYTE_THRESHOLD
+        {
             let text = self.active_thinking_redactor.drain();
             self.write_thinking_visible(&text)?;
+            self.writer.flush()?;
+            self.active_thinking_unflushed_bytes = 0;
         }
-        self.writer.flush()?;
         Ok(())
     }
 
@@ -232,6 +267,8 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             self.begin_section(RichSection::Thinking, "Thinking summary")?;
             self.render_indented_block(&text)?;
             self.writer.flush()?;
+            self.active_thinking_unflushed_bytes = 0;
+            self.active_thinking_text.clear();
             return Ok(());
         }
         if let Some(suffix) = text.strip_prefix(&self.active_thinking_text) {
@@ -243,6 +280,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             self.render_indented_block(&text)?;
         }
         self.active_thinking_text.clear();
+        self.active_thinking_unflushed_bytes = 0;
         self.active_thinking_open = false;
         self.thinking_indent_pending = false;
         self.writer.flush()?;
@@ -257,8 +295,10 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
                 self.at_line_start = true;
             }
             self.active_thinking_text.clear();
+            self.active_thinking_unflushed_bytes = 0;
             self.active_thinking_open = false;
             self.thinking_indent_pending = false;
+            self.writer.flush()?;
         }
         Ok(())
     }
@@ -307,6 +347,9 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             }
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
             OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
+            OutputEvent::ThinkingSummaryCompleteIdentified { text, .. } => {
+                self.render_thinking_complete(text)
+            }
             OutputEvent::ThinkingSummaryComplete { text } => self.render_thinking_complete(text),
             OutputEvent::AssistantComplete { .. }
             | OutputEvent::ContextUsage { .. }
@@ -373,6 +416,77 @@ fn display_metadata_key(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct CountingWriter {
+        bytes: Vec<u8>,
+        writes: usize,
+        flushes: usize,
+    }
+
+    impl Write for CountingWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.writes += 1;
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn rich_fixed_stream_has_equivalent_bytes_and_bounded_flushes() {
+        fn run(chunks: &[&str]) -> (Vec<u8>, usize, usize) {
+            let mut output = CountingWriter {
+                bytes: Vec::new(),
+                writes: 0,
+                flushes: 0,
+            };
+            {
+                let mut renderer = RichTranscriptRenderer::new(
+                    &mut output,
+                    RichStyle {
+                        color: false,
+                        unicode: false,
+                    },
+                );
+                for chunk in chunks {
+                    renderer
+                        .render(&OutputEvent::ThinkingSummaryDelta {
+                            text: (*chunk).to_string(),
+                        })
+                        .unwrap();
+                }
+                renderer
+                    .render(&OutputEvent::ThinkingSummaryComplete {
+                        text: "α line\nauthoritative completion".to_string(),
+                    })
+                    .unwrap();
+                renderer.finish().unwrap();
+            }
+            (output.bytes, output.writes, output.flushes)
+        }
+
+        let text = "α line\nthinking Bearer sentinelRichToken123";
+        let coarse = run(&[text]);
+        let tiny_chunks = text
+            .char_indices()
+            .map(|(start, ch)| {
+                let end = start + ch.len_utf8();
+                &text[start..end]
+            })
+            .collect::<Vec<_>>();
+        let tiny = run(&tiny_chunks);
+        assert_eq!(coarse.0, tiny.0);
+        assert!(!String::from_utf8_lossy(&tiny.0).contains("sentinelRichToken123"));
+        assert!(tiny.1 < tiny_chunks.len(), "tiny writes: {}", tiny.1);
+        assert!(tiny.2 < tiny_chunks.len(), "tiny flushes: {}", tiny.2);
+        eprintln!(
+            "rich fixed stream: coarse writes/flushes={}/{} tiny={}/{}",
+            coarse.1, coarse.2, tiny.1, tiny.2
+        );
+    }
 
     fn render(events: &[OutputEvent]) -> String {
         let mut output = Vec::new();

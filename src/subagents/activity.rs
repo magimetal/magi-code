@@ -171,6 +171,9 @@ impl AgentOutputSink for SubagentActivitySink {
             OutputEvent::ThinkingSummaryComplete { text } => {
                 self.emit_reasoning_summary_lines(&text)
             }
+            OutputEvent::ThinkingSummaryCompleteIdentified { text, .. } => {
+                self.emit_reasoning_summary_lines(&text)
+            }
             OutputEvent::ContextUsage {
                 current_tokens,
                 max_tokens,

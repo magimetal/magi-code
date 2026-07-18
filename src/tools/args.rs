@@ -517,8 +517,7 @@ pub(crate) enum RecencyFilter {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WebSearchArgs {
-    pub(crate) query: Option<String>,
-    pub(crate) queries: Option<Vec<String>>,
+    pub(crate) queries: Vec<String>,
     #[serde(rename = "numResults")]
     pub(crate) num_results: Option<u64>,
     #[serde(rename = "includeContent")]
@@ -531,47 +530,23 @@ pub(crate) struct WebSearchArgs {
 
 impl WebSearchArgs {
     pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
-        let query = self.query.take().map(|query| query.trim().to_string());
-        let mut queries = self.queries.take().map(|queries| {
-            queries
-                .into_iter()
-                .map(|query| query.trim().to_string())
-                .collect::<Vec<_>>()
-        });
-        let query_non_empty = query.as_deref().is_some_and(|query| !query.is_empty());
-        let queries_non_empty = queries
-            .as_ref()
-            .is_some_and(|queries| queries.iter().any(|query| !query.is_empty()));
-        if query_non_empty && queries_non_empty {
-            let query_value = query.as_deref().unwrap_or_default();
-            let duplicate_single_query = queries
-                .as_ref()
-                .is_some_and(|queries| queries.len() == 1 && queries[0] == query_value);
-            if duplicate_single_query {
-                queries = None;
-            } else {
-                anyhow::bail!("provide either query or queries, not both");
+        self.queries = self
+            .queries
+            .into_iter()
+            .map(|query| query.trim().to_string())
+            .collect();
+        if self.queries.is_empty() {
+            anyhow::bail!("web_search requires at least one query");
+        }
+        if self.queries.len() > WEB_SEARCH_MAX_QUERIES {
+            anyhow::bail!("queries must contain at most {WEB_SEARCH_MAX_QUERIES} items");
+        }
+        for query in &self.queries {
+            if query.is_empty() {
+                anyhow::bail!("queries must not contain empty items");
             }
-        }
-        if !query_non_empty && !queries_non_empty {
-            anyhow::bail!("web_search requires one non-empty query");
-        }
-        if let Some(query) = query.as_deref()
-            && query.len() > 512
-        {
-            anyhow::bail!("query must be at most 512 characters");
-        }
-        if let Some(queries) = queries.as_ref() {
-            if queries.len() > WEB_SEARCH_MAX_QUERIES {
-                anyhow::bail!("queries must contain at most {WEB_SEARCH_MAX_QUERIES} items");
-            }
-            for query in queries {
-                if query.is_empty() {
-                    anyhow::bail!("queries must not contain empty items");
-                }
-                if query.len() > 512 {
-                    anyhow::bail!("each query must be at most 512 characters");
-                }
+            if query.chars().count() > 512 {
+                anyhow::bail!("each query must be at most 512 characters");
             }
         }
         if let Some(num_results) = self.num_results
@@ -589,16 +564,11 @@ impl WebSearchArgs {
                 .collect::<anyhow::Result<Vec<_>>>()?;
             self.domain_filter = Some(domains);
         }
-        self.query = query.filter(|query| !query.is_empty());
-        self.queries = queries;
         Ok(self)
     }
 
     pub(crate) fn normalized_queries(&self) -> Vec<String> {
-        if let Some(query) = self.query.as_ref() {
-            return vec![query.clone()];
-        }
-        self.queries.clone().unwrap_or_default()
+        self.queries.clone()
     }
 
     pub(crate) fn num_results(&self) -> u64 {
@@ -774,6 +744,53 @@ mod lsp_arg_tests {
             .unwrap()
             .validate()
             .is_err()
+        );
+    }
+    #[test]
+    fn web_search_requires_queries_array_and_trims_items() {
+        let args = serde_json::from_value::<WebSearchArgs>(json!({"queries":[" rust ", "cargo"]}))
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(args.normalized_queries(), vec!["rust", "cargo"]);
+        assert!(serde_json::from_value::<WebSearchArgs>(json!({"query":"rust"})).is_err());
+        assert!(serde_json::from_value::<WebSearchArgs>(json!({})).is_err());
+        assert!(
+            serde_json::from_value::<WebSearchArgs>(json!({"queries":[]}))
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+        assert!(
+            serde_json::from_value::<WebSearchArgs>(json!({"queries":["   "]}))
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+
+        let max_ascii =
+            serde_json::from_value::<WebSearchArgs>(json!({"queries":["a".repeat(512)]}))
+                .unwrap()
+                .validate()
+                .unwrap();
+        assert_eq!(max_ascii.queries[0].chars().count(), 512);
+        assert!(
+            serde_json::from_value::<WebSearchArgs>(json!({"queries":["a".repeat(513)]}))
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+        let max_unicode =
+            serde_json::from_value::<WebSearchArgs>(json!({"queries":["é".repeat(512)]}))
+                .unwrap()
+                .validate()
+                .unwrap();
+        assert_eq!(max_unicode.queries[0].chars().count(), 512);
+        assert!(
+            serde_json::from_value::<WebSearchArgs>(json!({"queries":["é".repeat(513)]}))
+                .unwrap()
+                .validate()
+                .is_err()
         );
     }
 }

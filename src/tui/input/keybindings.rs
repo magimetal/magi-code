@@ -403,8 +403,7 @@ fn build_help_text() -> String {
         "Activity Tree: with Activity Tree focused, [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
         "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
         "Long prompt: mouse wheel over Prompt scrolls the editor.".to_string(),
-        "Activity/Git tabs: [Tab] cycles the right column between Activity and Git only when no autocomplete or modal is active. Git is display-only: changed files, selected diff, clean state; no stage/commit/reset actions.".to_string(),
-        "Compatibility aliases: [Ctrl-T] focuses activity tree/Git file list; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles thinking level; [Alt-M] opens the model picker when no prompt is running.".to_string(),
+        "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Compatibility aliases: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles thinking level; [Alt-M] opens the model picker when no prompt is running.".to_string(),
         "Layout: [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them.".to_string(),
         "Help: [F1] toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
         "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; [Up]/[Down] navigate; [Tab]/[Enter] accept only when suggestions are visible; [Esc] dismiss.".to_string(),
@@ -524,13 +523,5 @@ mod tests {
             ),
             None
         );
-    }
-
-    #[test]
-    fn help_text_documents_right_column_tabs_and_git_pane() {
-        let help = help_text();
-        assert!(help.contains("[Tab] cycles the right column"));
-        assert!(help.contains("Git is display-only"));
-        assert!(help.contains("no stage/commit/reset actions"));
     }
 }

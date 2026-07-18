@@ -20,6 +20,7 @@ pub(crate) struct TuiOutputSink {
     activity_namespace: String,
     reasoning_summary_group: ReasoningSummaryGroup,
     assistant_turn: usize,
+    reasoning_summary_sequence: usize,
     assistant_started: bool,
     pending_assistant_activity: String,
 }
@@ -36,15 +37,34 @@ impl TuiOutputSink {
             activity_namespace,
             reasoning_summary_group: ReasoningSummaryGroup::default(),
             assistant_turn: 0,
+            reasoning_summary_sequence: 0,
             assistant_started: false,
             pending_assistant_activity: String::new(),
         }
     }
-    fn emit_primary_reasoning_summary_lines(&mut self, text: &str) -> anyhow::Result<()> {
-        if let Some(event) =
-            self.reasoning_summary_group
-                .append_event(|| ActivityId::new("reasoning/1"), None, text)
-        {
+    fn emit_primary_reasoning_summary_lines(
+        &mut self,
+        text: &str,
+        item_id: Option<&str>,
+        turn_id: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let id = if let Some(item_id) = item_id {
+            ActivityId::new(format!(
+                "reasoning/{}/{item_id}",
+                turn_id.unwrap_or("current")
+            ))
+        } else {
+            self.reasoning_summary_sequence = self.reasoning_summary_sequence.saturating_add(1);
+            ActivityId::new(format!(
+                "reasoning/{}/legacy-{}",
+                turn_id.unwrap_or(&self.assistant_turn.to_string()),
+                self.reasoning_summary_sequence
+            ))
+        };
+        let event = self
+            .reasoning_summary_group
+            .append_identity_event(id, None, text);
+        if let Some(event) = event {
             self.activity_event(event)?;
         }
         Ok(())
@@ -208,37 +228,37 @@ impl AgentOutputSink for TuiOutputSink {
             text: text.to_string(),
         })
     }
-
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
         match &event {
             OutputEvent::ThinkingSummaryComplete { text } => {
-                self.emit_primary_reasoning_summary_lines(text)?;
+                self.emit_primary_reasoning_summary_lines(text, None, None)?
             }
-            OutputEvent::AssistantDelta { text } => {
-                self.emit_assistant_activity(text)?;
-            }
-            OutputEvent::AssistantComplete { .. } => {
-                self.finish_assistant_activity()?;
-            }
+            OutputEvent::ThinkingSummaryCompleteIdentified {
+                text,
+                item_id,
+                turn_id,
+            } => self.emit_primary_reasoning_summary_lines(
+                text,
+                item_id.as_deref(),
+                turn_id.as_deref(),
+            )?,
+            OutputEvent::AssistantDelta { text } => self.emit_assistant_activity(text)?,
+            OutputEvent::AssistantComplete { .. } => self.finish_assistant_activity()?,
             _ => {}
         }
         let event = namespace_output_event(event, &self.activity_namespace);
         send_tui_event(&self.sender, TuiEvent::Output(event))
     }
-
     fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
         let event = namespace_activity_event(event, &self.activity_namespace);
         send_tui_event(&self.sender, TuiEvent::Activity(event))
     }
-
     fn activity_sender(&self) -> Option<ActivitySender> {
         Some(self.activity_sender.clone())
     }
-
     fn current_parent_activity_id(&self) -> Option<ActivityId> {
         None
     }
-
     fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
         Ok(())
     }
@@ -403,8 +423,8 @@ mod tests {
                 kind: ActivityKind::Assistant,
                 status: ActivityStatus::Success,
                 ref metadata,
-            }) if id.as_str() == "run-1/reasoning/1"
-                && metadata.label == "reasoning summaries ×2"
+            }) if id.as_str() == "run-1/reasoning/0/legacy-1"
+                && metadata.label == "reasoning summary"
                 && metadata.detail.as_deref() == Some("1. checked inputs\n2. planned fix")
                 && metadata.fields.is_empty()
         ));
@@ -446,14 +466,14 @@ mod tests {
             activity_events,
             vec![
                 (
-                    "run-1/reasoning/1",
-                    "reasoning summaries ×1",
+                    "run-1/reasoning/0/legacy-1",
+                    "reasoning summary",
                     Some("1. checked inputs")
                 ),
                 (
-                    "run-1/reasoning/1",
-                    "reasoning summaries ×3",
-                    Some("1. checked inputs\n2. planned fix\n3. verified output")
+                    "run-1/reasoning/0/legacy-2",
+                    "reasoning summary",
+                    Some("1. planned fix\n2. verified output")
                 ),
             ]
         );

@@ -2,7 +2,7 @@
 # src/tui/state KNOWLEDGE BASE
 
 ## OVERVIEW
-Display-only Mission Control state: event reducers, transient focus/layout/scroll/modal/git/transcript projections.
+Display-only Mission Control state: event reducers, transient focus/layout/scroll/activity/transcript/modal projections; generic diff display remains activity behavior.
 
 ## WHERE TO LOOK
 | Need | Path | Signal |
@@ -12,10 +12,9 @@ Display-only Mission Control state: event reducers, transient focus/layout/scrol
 | Activity tree | `mod.rs`, `activity_state.rs` | nodes/roots/children, subagent rows, active tool transcript lines. |
 | Transcript state | `transcript_state.rs` | context usage merge, tool row metadata, transient status filtering. |
 | Modal state | `modal.rs` | model/login/custom-provider/session/skills/system-prompt picker structs. |
-| Git pane state | `git_state.rs` | changed-file list, diff text/display lines, right-column tab. |
 | Prompt run state | `prompt_state.rs` | running/canceling/canceled prompt lifecycle. |
 | Primary agents | `primary_agent_state.rs` | display entries, selected profile projection, none-cycle behavior. |
-| Regression coverage | `tests/` | activity, modals, pickers, transcript, git context, layout/focus. |
+| Regression coverage | `tests/` | activity, modals, pickers, transcript, generic diff context, layout/focus. |
 
 ## CONVENTIONS
 - `MissionControlState` = UI projection, not execution truth.
@@ -25,10 +24,6 @@ Display-only Mission Control state: event reducers, transient focus/layout/scrol
 - Hard stream boundaries clear live assistant/thinking redaction buffers before non-stream rows.
 - Activity IDs back tree selection, transcript links, active tool transcript replacement.
 - Cache invalidation must follow changed transcript/activity rows; stale projection = wrong UI.
-- Clamp selected/scroll together for pickers, Git file list, activity detail, modal windows.
-- Context usage merge prefers newer request sequence and stronger source evidence.
-- Sanitize preview/control text before transcript insertion or modal/detail display.
-- Git state stores rendered diff lines for display only; source truth remains Git refresh output.
 - Modal structs carry selection/scroll/input affordances only; commands live in controller/input.
 - Session picker previews are summaries for navigation; JSONL session remains durable source.
 - Tests live close to reducer behavior; add focused case for each state transition bug.

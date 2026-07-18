@@ -457,14 +457,14 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
 | `hash_edit` | 3 | Tool selection for existing-file hashline edits, tail insertion, and move operations; multiline `input` is intentionally not exact-matched |
 | `list_files` | 3 | Tool selection, `path`, `include_directories`, direct non-recursive directory listing vs search |
 | `references` | 3 | Tool selection, `path`, 1-based `line`/`column`, `include_declaration`, bounded `limit` |
-| `web_search` | 6 | Tool selection, `queries[]`, `numResults`, `recencyFilter`, `domainFilter`; exact `query` strings are intentionally not scored |
+| `web_search` | 5 | Tool selection, `queries[]`, `numResults`, `recencyFilter`, `domainFilter`; exact query strings are intentionally not scored |
 | `code_search` | 4 | Tool selection and `maxTokens`; exact `query` strings are intentionally not scored |
 | `repo_map` | 4 | Tool selection, `path`, `query`, `maxTokens` |
 | `subagents` | 4 | Tool selection, call count, `concurrency`; exact `tasks[]` arrays are intentionally not scored because valid task objects often include extra fields |
 | `view_image` | 3 | Tool selection, `path` (absolute), `prompt` |
 | `ast_grep` | 6 | Tool selection, `pattern`, `language`, `path`/`limit`, `rewrite` preview, function definitions, method calls |
 
-**Total: 75 cases across 16 tools.**
+**Total: 74 cases across 16 tools.**
 
 ## Security
 

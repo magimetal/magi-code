@@ -36,11 +36,19 @@ pub struct Usage {
 const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReasoningSummary {
+    pub text: String,
+    pub item_id: Option<String>,
+    pub turn_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ProviderEvent {
     TextDelta(String),
     ReasoningSummaryDelta(String),
     ReasoningSummaryComplete(String),
+    ReasoningSummaryCompleteIdentified(ReasoningSummary),
     ToolCall(ToolCall),
     ResponseItem(Value),
     Usage(Usage),
@@ -48,7 +56,6 @@ pub enum ProviderEvent {
     Done,
     ResponseIdentity(crate::providers::error::ResponseAttemptIdentity),
 }
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct StreamParseOutcome {
     pub(crate) events: Vec<ProviderEvent>,
@@ -64,6 +71,8 @@ pub(crate) struct StreamParser {
     emitted_response_item_keys: BTreeSet<String>,
     reasoning_summary_text: String,
     completed_reasoning_summary_text: Option<String>,
+    completed_reasoning_summary_keys: BTreeMap<String, String>,
+    saw_identified_reasoning_completion: bool,
     emitted_text_delta: bool,
     saw_terminal_completion: bool,
     emitted_done: bool,
@@ -244,8 +253,9 @@ impl StreamParser {
             semantic_progress = true;
             events.push(ProviderEvent::ReasoningSummaryDelta(summary.to_string()));
         }
-        if let Some(summary) = self.reasoning_summary_done_from_event(&value, item_type) {
-            events.extend(self.reconcile_reasoning_summary_complete(summary));
+        if let Some((summary, item_id)) = self.reasoning_summary_done_from_event(&value, item_type)
+        {
+            events.extend(self.reconcile_reasoning_summary_complete(summary, item_id));
         }
         if !matches!(
             item_type,
@@ -274,7 +284,10 @@ impl StreamParser {
         let response_items = self.parse_response_items(&value, item_type);
         for item in response_items {
             if let Some(summary) = reasoning_summary_text(&item) {
-                events.extend(self.reconcile_reasoning_summary_complete(&summary));
+                events.extend(self.reconcile_reasoning_summary_complete(
+                    &summary,
+                    item.get("id").and_then(Value::as_str),
+                ));
             }
             events.push(ProviderEvent::ResponseItem(item));
         }
@@ -312,7 +325,8 @@ impl StreamParser {
         if complete_chat_tool_calls && !self.unsafe_chat_tool_call_completion {
             self.emit_completed_chat_tool_calls(&mut events)?;
         }
-        if !self.reasoning_summary_text.trim().is_empty()
+        if !self.saw_identified_reasoning_completion
+            && !self.reasoning_summary_text.trim().is_empty()
             && self.completed_reasoning_summary_text.as_deref()
                 != Some(self.reasoning_summary_text.as_str())
         {
@@ -968,7 +982,10 @@ mod tests {
         assert_eq!(
             events
                 .iter()
-                .filter(|event| matches!(event, ProviderEvent::ReasoningSummaryComplete(_)))
+                .filter(|event| matches!(
+                    event,
+                    ProviderEvent::ReasoningSummaryCompleteIdentified(_)
+                ))
                 .count(),
             1
         );
@@ -982,8 +999,13 @@ mod tests {
                 .collect::<String>(),
             "thinking"
         );
-        assert!(events.contains(&ProviderEvent::ReasoningSummaryComplete(
-            "thinking".to_string()
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ProviderEvent::ReasoningSummaryCompleteIdentified(ReasoningSummary {
+                text,
+                item_id: Some(item_id),
+                ..
+            }) if text == "thinking" && item_id == "rs_1"
         )));
         assert!(events.iter().any(|event| matches!(
             event,
@@ -1011,6 +1033,38 @@ mod tests {
                 ProviderEvent::ReasoningSummaryDelta("thinking".to_string()),
                 ProviderEvent::ReasoningSummaryComplete("thinking".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn reasoning_summary_done_item_id_reconciles_output_item_completion() {
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"type":"response.reasoning_summary_text.done","text":"final","item_id":"rs_1"}"#,
+                "\n\n",
+                r#"data: {"type":"response.output_item.done","item":{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"final"}]}}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    ProviderEvent::ReasoningSummaryCompleteIdentified(ReasoningSummary {
+                        item_id: Some(item_id), ..
+                    }) if item_id == "rs_1"
+                ))
+                .count(),
+            1
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, ProviderEvent::ReasoningSummaryComplete(_)))
         );
     }
 

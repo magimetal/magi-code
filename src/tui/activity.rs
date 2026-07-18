@@ -13,19 +13,16 @@ pub(crate) const MAX_ACTIVITY_PREVIEW_LINES: usize = 200;
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ReasoningSummaryGroup {
-    id: Option<ActivityId>,
-    lines: Vec<String>,
+    items: Vec<(ActivityId, Vec<String>)>,
 }
 
 impl ReasoningSummaryGroup {
     pub(crate) fn reset(&mut self) {
-        self.id = None;
-        self.lines.clear();
+        self.items.clear();
     }
-
-    pub(crate) fn append_event(
+    pub(crate) fn append_identity_event(
         &mut self,
-        id: impl FnOnce() -> ActivityId,
+        id: ActivityId,
         parent_id: Option<ActivityId>,
         text: &str,
     ) -> Option<ActivityEvent> {
@@ -38,12 +35,19 @@ impl ReasoningSummaryGroup {
         if lines.is_empty() {
             return None;
         }
-
-        let id = self.id.get_or_insert_with(id).clone();
-        self.lines.extend(lines);
-        let line_count = self.lines.len();
-        let mut metadata = ActivityMetadata::new(format!("reasoning summaries ×{line_count}"));
-        metadata.detail = Some(numbered_reasoning_lines(&self.lines));
+        let entry = self.items.iter_mut().find(|(entry_id, _)| *entry_id == id);
+        let lines = if let Some((_, existing)) = entry {
+            *existing = lines;
+            existing.clone()
+        } else {
+            self.items.push((id.clone(), lines));
+            self.items
+                .last()
+                .map(|(_, lines)| lines.clone())
+                .unwrap_or_default()
+        };
+        let mut metadata = ActivityMetadata::new("reasoning summary");
+        metadata.detail = Some(numbered_reasoning_lines(&lines));
         Some(ActivityEvent::Started {
             id,
             parent_id,

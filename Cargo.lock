@@ -1879,7 +1879,7 @@ dependencies = [
 
 [[package]]
 name = "magi-code"
-version = "0.58.0"
+version = "0.59.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1896,7 +1896,6 @@ dependencies = [
  "ignore",
  "jsonschema",
  "libc",
- "memmap2",
  "proptest",
  "pulldown-cmark",
  "ratatui",

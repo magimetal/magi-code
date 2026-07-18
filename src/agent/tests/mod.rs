@@ -36,6 +36,7 @@ impl AgentOutputSink for CapturingOutputSink {
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
             | OutputEvent::ThinkingSummaryComplete { .. }
+            | OutputEvent::ThinkingSummaryCompleteIdentified { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::ProviderContextInjection { .. }

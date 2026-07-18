@@ -22,6 +22,7 @@ pub(super) fn output_event_delivery(event: &OutputEvent) -> EventDelivery {
         | OutputEvent::BashCommand { .. }
         | OutputEvent::ContextUsage { .. }
         | OutputEvent::ThinkingSummaryComplete { .. }
+        | OutputEvent::ThinkingSummaryCompleteIdentified { .. }
         | OutputEvent::AssistantComplete { .. }
         | OutputEvent::Diagnostic { .. }
         | OutputEvent::HookDiagnostic { .. }
@@ -62,7 +63,6 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         | TuiEvent::SessionSwitchLoaded { .. }
         | TuiEvent::FooterGitBranchLoaded { .. }
         | TuiEvent::StartupLoaded { .. }
-        | TuiEvent::GitRefresh { .. }
         | TuiEvent::UsageLoaded { .. } => EventDelivery::Critical,
     }
 }

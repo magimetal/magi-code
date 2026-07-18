@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.58.0" src="https://img.shields.io/badge/version-0.58.0-blue">
+  <img alt="Version 0.59.0" src="https://img.shields.io/badge/version-0.59.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20Anthropic%20%7C%20custom-412991"></a>
@@ -59,7 +59,7 @@ Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials 
 Install latest stable release tag:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.58.0 --locked magi-code
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.59.0 --locked magi-code
 ```
 
 Run from target repository:
@@ -238,6 +238,28 @@ Public Rust API compatibility is guarded in CI with `cargo semver-checks` on pul
 <a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge Report" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2.svg"></a>
 
 Maintainer evals cover prompt-fixture dumps, tool-choice cases, native skill benches, candidate skill gates, and SkillOpt bridge artifacts. See [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md) and [Eval crate README](evals/magi-code-evals/README.md).
+
+## Maintainer test commands
+
+Use narrow convenience scopes while changing one ownership domain, then run full checks before merge:
+
+```sh
+cargo test --locked --lib agent::
+cargo test --locked --lib providers::
+cargo test --locked --lib tools::
+cargo test --locked --lib tui::
+cargo test --locked --lib mcp::
+cargo test --locked --lib config::
+cargo test --locked --lib sessions::
+cargo test --locked --lib context::
+cargo test --locked --bin magi-code
+cargo test --locked --test foundation
+cargo test --locked --test cli_smoke
+cargo test --locked --doc
+cargo test --manifest-path evals/magi-code-evals/Cargo.toml --locked
+```
+
+`--lib` limits execution to unit tests in `src`; it excludes integration tests, binary tests, and doctests. Cargo filters use substring matching; trailing `::` is a module-qualified convenience scope, not ownership-exact. Current `cargo test --locked --lib <filter> -- --list` counts are: `agent::` 246, `providers::` 295, `tools::` 344, `tui::` 777, `mcp::` 109, `config::` 168, `sessions::` 141, and `context::` 122. Known cross-domain matches include 3 `cli::mcp` tests in `mcp::`, 50 `cli`/`tui` tests in `sessions::`, and 32 `agent` prompt-context tests in `context::`; inspect `--list` output when exact ownership matters. Counts are test-list evidence, not coverage claims. CI runs root library, binary, `foundation`, `cli_smoke`, doctests, and eval tests as serial steps for failure isolation and scoped reruns; partitioning is not claimed to reduce aggregate wall time.
 
 ## License
 

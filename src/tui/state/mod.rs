@@ -42,7 +42,6 @@ pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = prompt::MAX_PROMPT_VISIBLE_ROWS;
 pub(crate) const PROMPT_CURSOR_GLYPH: char = prompt::PROMPT_CURSOR_GLYPH;
 
 mod activity_state;
-mod git_state;
 mod layout;
 mod modal;
 mod output_events;
@@ -54,9 +53,6 @@ mod transcript_state;
 
 use activity_state::ActiveSubagentTranscript;
 pub(crate) use activity_state::ActiveToolTranscript;
-pub(crate) use git_state::{
-    GitChangedFile, GitPaneState, GitPaneStatus, RenderedGitDiff, RightColumnTab,
-};
 use modal::ModalState;
 pub(crate) use modal::{
     AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, McpServerToggleRow,
@@ -139,6 +135,12 @@ impl ActivityRenderCache {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ThinkingTranscriptIdentity {
+    pub(crate) item_id: String,
+    pub(crate) turn_id: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     // layout/activity tree
@@ -159,9 +161,6 @@ pub(crate) struct MissionControlState {
     pub(crate) perf: super::perf::TuiPerfCounters,
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
 
-    // right-column Git pane
-    pub(crate) right_column_tab: RightColumnTab,
-    pub(crate) git_pane: GitPaneState,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) active_assistant_text: String,
@@ -169,7 +168,12 @@ pub(crate) struct MissionControlState {
     pub(crate) active_assistant_redactor: StreamingRedactor,
     pub(crate) active_assistant_transcript_index: Option<usize>,
     pub(crate) active_thinking_text: String,
+    #[cfg(test)]
+    pub(crate) thinking_append_work_bytes: usize,
+    pub(crate) active_thinking_redactor: StreamingRedactor,
+    pub(crate) active_thinking_control_sanitizer: transcript::StreamingControlSanitizer,
     pub(crate) active_thinking_transcript_index: Option<usize>,
+    pub(crate) thinking_transcript_identities: HashMap<ThinkingTranscriptIdentity, usize>,
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) selected: usize,
     pub(crate) input: String,
@@ -213,7 +217,6 @@ pub(crate) struct MissionControlState {
     pub(crate) toast: Option<ToastState>,
     pub(crate) pending_model_catalog_request_id: Option<u64>,
     pub(crate) pending_usage_request_id: Option<u64>,
-    pub(crate) pending_git_refresh_request_id: Option<u64>,
     pub(crate) pending_startup_request_id: Option<u64>,
 
     // modal and primary-agent display state

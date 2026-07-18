@@ -45,6 +45,22 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
 
+## Release `v0.59.0`
+
+`v0.59.0` is a minor release making `web_search` queries-only, improving test isolation, and fixing session discovery, transcript rendering/redaction, Mission Control diagnostics, and mutable-file grep safety.
+
+Before tagging `v0.59.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.59.0"` and README badges or version references match.
+2. Confirm the `v0.59.0` changelog calls out the required `web_search.queries` array, test partitioning, issues #316/#318/#319/#321/#322, and Mission Control Git diff pane removal.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.59.0`.
+5. Commit with subject `release: v0.59.0`.
+6. Create and push the immutable annotated tag `v0.59.0`.
+7. Publish a stable, non-draft, non-prerelease GitHub Release for `v0.59.0` using changelog notes.
+
+Do not tag `v0.59.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.58.0`
 
 `v0.58.0` is a minor release adding built-in session permission repair and hardening bounded compaction history, session filesystem boundaries, and persistence diagnostics.

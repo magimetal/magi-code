@@ -27,11 +27,8 @@ pub(crate) fn key_viewports(
     });
     let detail_viewport = layout.pane_area(render::TuiPane::Detail).map(|area| {
         let text_area = render::content_text_area_for_pane(render::TuiPane::Detail, area);
-        let visible_rows = if state.right_column_tab() == state::RightColumnTab::Activity {
-            state.detail_body_viewport_rows(text_area.height, text_area.width.max(1))
-        } else {
-            text_area.height.max(1)
-        };
+        let visible_rows =
+            state.detail_body_viewport_rows(text_area.height, text_area.width.max(1));
         input::DetailViewport {
             visible_rows,
             wrap_width: text_area.width.max(1),

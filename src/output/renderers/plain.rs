@@ -3,7 +3,8 @@ use std::io::Write;
 use crate::tool_display::format_tool_block;
 
 use super::{
-    ASSISTANT_FLUSH_BYTE_THRESHOLD, format_pending_tool_block, pending_tool_display_summary,
+    ASSISTANT_FLUSH_BYTE_THRESHOLD, THINKING_FLUSH_BYTE_THRESHOLD, format_pending_tool_block,
+    pending_tool_display_summary,
 };
 use crate::output::{OutputEvent, StreamingRedactor, redact_sensitive_text};
 
@@ -19,6 +20,7 @@ pub(crate) struct PlainOutputRenderer<'a, W: Write> {
     active_thinking_text: String,
     active_thinking_redactor: StreamingRedactor,
     active_thinking_open: bool,
+    active_thinking_unflushed_bytes: usize,
     assistant_redactor: StreamingRedactor,
     assistant_unflushed_bytes: usize,
 }
@@ -32,11 +34,18 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
             active_thinking_text: String::new(),
             active_thinking_redactor: StreamingRedactor::default(),
             active_thinking_open: false,
+            active_thinking_unflushed_bytes: 0,
             assistant_redactor: StreamingRedactor::default(),
             assistant_unflushed_bytes: 0,
         }
     }
 
+    pub(crate) fn render_assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        self.flush_thinking()?;
+        let emitted = self.assistant_redactor.push(text);
+        self.write_assistant_visible(&emitted)?;
+        self.flush_assistant_if_needed(text)
+    }
     fn write_assistant_visible(&mut self, text: &str) -> anyhow::Result<()> {
         if text.is_empty() {
             return Ok(());
@@ -103,11 +112,17 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
         }
         let emitted = self.active_thinking_redactor.push(text);
         self.write_thinking_visible(&emitted)?;
-        if text.contains('\n') {
+        self.active_thinking_unflushed_bytes = self
+            .active_thinking_unflushed_bytes
+            .saturating_add(text.len());
+        if text.contains('\n')
+            || self.active_thinking_unflushed_bytes >= THINKING_FLUSH_BYTE_THRESHOLD
+        {
             let text = self.active_thinking_redactor.drain();
             self.write_thinking_visible(&text)?;
+            self.writer.flush()?;
+            self.active_thinking_unflushed_bytes = 0;
         }
-        self.writer.flush()?;
         Ok(())
     }
 
@@ -145,6 +160,7 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
         }
         writeln!(self.writer, "--- END THINKING SUMMARY ---")?;
         self.writer.flush()?;
+        self.active_thinking_unflushed_bytes = 0;
         self.active_thinking_text.clear();
         self.active_thinking_open = false;
         self.wrote_stream = true;
@@ -160,6 +176,7 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
             }
             writeln!(self.writer, "--- END THINKING SUMMARY ---")?;
             self.writer.flush()?;
+            self.active_thinking_unflushed_bytes = 0;
             self.active_thinking_text.clear();
             self.active_thinking_open = false;
             self.at_line_start = true;
@@ -201,6 +218,9 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             }
             OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
             OutputEvent::ThinkingSummaryComplete { text } => self.render_thinking_complete(text),
+            OutputEvent::ThinkingSummaryCompleteIdentified { text, .. } => {
+                self.render_thinking_complete(text)
+            }
             OutputEvent::ToolStarted { call, .. } => {
                 if let Some(summary) = pending_tool_display_summary(call) {
                     let block = format_pending_tool_block(&summary);
@@ -208,13 +228,7 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
                 }
                 Ok(())
             }
-            OutputEvent::AssistantDelta { text } => {
-                self.flush_thinking()?;
-                let emitted = self.assistant_redactor.push(text);
-                self.write_assistant_visible(&emitted)?;
-                self.flush_assistant_if_needed(text)?;
-                Ok(())
-            }
+            OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
             OutputEvent::Diagnostic { level, message } => self.render_tool_block(&format!(
                 "--- {} ---\n{}\n--- END ---\n",
                 level.to_ascii_uppercase(),
@@ -269,13 +283,14 @@ mod tests {
 
     struct CountingWriter {
         bytes: Vec<u8>,
+        writes: usize,
         flushes: usize,
     }
-
     impl CountingWriter {
         fn new() -> Self {
             Self {
                 bytes: Vec::new(),
+                writes: 0,
                 flushes: 0,
             }
         }
@@ -286,6 +301,7 @@ mod tests {
 
     impl Write for CountingWriter {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.writes += 1;
             self.bytes.extend_from_slice(buf);
             Ok(buf.len())
         }
@@ -293,6 +309,49 @@ mod tests {
             self.flushes += 1;
             Ok(())
         }
+    }
+
+    #[test]
+    fn plain_fixed_stream_has_equivalent_bytes_and_bounded_flushes() {
+        fn run(chunks: &[&str]) -> (String, usize, usize) {
+            let mut output = CountingWriter::new();
+            {
+                let mut renderer = PlainOutputRenderer::new(&mut output);
+                for chunk in chunks {
+                    renderer
+                        .render(&OutputEvent::ThinkingSummaryDelta {
+                            text: (*chunk).to_string(),
+                        })
+                        .unwrap();
+                }
+                renderer
+                    .render(&OutputEvent::ThinkingSummaryComplete {
+                        text: "α line\nauthoritative completion".to_string(),
+                    })
+                    .unwrap();
+                renderer.finish().unwrap();
+            }
+            (output.text(), output.writes, output.flushes)
+        }
+
+        let text = "α line\nthinking Bearer sentinelPlainToken123";
+        let coarse = run(&[text]);
+        let tiny_chunks = text
+            .char_indices()
+            .map(|(start, ch)| {
+                let end = start + ch.len_utf8();
+                &text[start..end]
+            })
+            .collect::<Vec<_>>();
+        let tiny = run(&tiny_chunks);
+        assert_eq!(coarse.0, tiny.0);
+        assert!(!tiny.0.contains("sentinelPlainToken123"));
+        assert!(tiny.1 < tiny_chunks.len(), "tiny writes: {}", tiny.1);
+        assert!(tiny.2 < tiny_chunks.len(), "tiny flushes: {}", tiny.2);
+        eprintln!(
+            "plain fixed stream: coarse writes/flushes={}/{} tiny={}/{}",
+            coarse.1, coarse.2, tiny.1, tiny.2
+        );
     }
 
     #[test]

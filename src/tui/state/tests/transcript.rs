@@ -143,6 +143,158 @@ fn thinking_complete_after_hard_boundary_appends_new_card() {
         vec!["thinking: old", "warning: boundary", "thinking: old new"]
     );
 }
+
+#[test]
+fn identified_completion_claims_active_delta_row_and_replaces_draft() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final".to_string(),
+        item_id: Some("rs_1".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    });
+
+    assert_eq!(state.transcript, vec!["thinking: final"]);
+    assert_eq!(
+        state
+            .thinking_transcript_identities
+            .get(&ThinkingTranscriptIdentity {
+                item_id: "rs_1".to_string(),
+                turn_id: Some("turn_1".to_string()),
+            }),
+        Some(&0)
+    );
+}
+
+#[test]
+fn identified_completion_updates_same_identity_without_appending() {
+    let mut state = MissionControlState::default();
+    for text in ["draft", "final", "final revised"] {
+        state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: text.to_string(),
+            item_id: Some("rs_1".to_string()),
+            turn_id: Some("turn_1".to_string()),
+        });
+    }
+
+    assert_eq!(state.transcript, vec!["thinking: final revised"]);
+}
+
+#[test]
+fn identified_equal_text_items_remain_distinct_rows() {
+    let mut state = MissionControlState::default();
+    for item_id in ["rs_1", "rs_2"] {
+        state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: "same".to_string(),
+            item_id: Some(item_id.to_string()),
+            turn_id: Some("turn_1".to_string()),
+        });
+    }
+
+    assert_eq!(state.transcript, vec!["thinking: same", "thinking: same"]);
+    assert_eq!(state.thinking_transcript_identities.len(), 2);
+}
+
+#[test]
+fn identified_completion_with_stale_same_segment_index_recovers_active_row() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft".to_string(),
+    });
+    state.active_thinking_transcript_index = Some(1);
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final".to_string(),
+        item_id: Some("rs_1".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    });
+
+    assert_eq!(state.transcript, vec!["thinking: final"]);
+}
+
+#[test]
+fn identified_completion_with_stale_non_thinking_index_appends_once() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::Diagnostic {
+        level: "warning".to_string(),
+        message: "mutation".to_string(),
+    });
+    state.active_thinking_transcript_index = Some(1);
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final".to_string(),
+        item_id: Some("rs_1".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["thinking: draft", "warning: mutation", "thinking: final"]
+    );
+}
+
+#[test]
+fn identified_identity_keys_do_not_collide_on_delimiters_or_missing_turn() {
+    let mut state = MissionControlState::default();
+    for (item_id, turn_id) in [
+        ("a::b", Some("c")),
+        ("b", Some("a::c")),
+        ("current", None),
+        ("current", Some("current")),
+    ] {
+        state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: item_id.to_string(),
+            item_id: Some(item_id.to_string()),
+            turn_id: turn_id.map(str::to_string),
+        });
+    }
+
+    assert_eq!(state.transcript.len(), 4);
+    assert_eq!(state.thinking_transcript_identities.len(), 4);
+}
+
+#[test]
+fn identified_completion_does_not_overwrite_non_thinking_identity_target() {
+    let mut state = MissionControlState::default();
+    let event = || OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final".to_string(),
+        item_id: Some("rs_1".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    };
+    state.apply_output_event(&event());
+    state.transcript[0] = "warning: replaced externally".to_string();
+    state.apply_output_event(&event());
+
+    assert_eq!(
+        state.transcript,
+        vec!["warning: replaced externally", "thinking: final"]
+    );
+}
+
+#[test]
+fn identified_completion_after_hard_boundary_does_not_claim_old_row() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "old".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::Diagnostic {
+        level: "warning".to_string(),
+        message: "boundary".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "new".to_string(),
+        item_id: Some("rs_1".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["thinking: old", "warning: boundary", "thinking: new"]
+    );
+}
 #[test]
 fn sequential_thinking_then_assistant_behavior_is_preserved() {
     let mut state = MissionControlState::default();
@@ -1675,4 +1827,112 @@ fn transcript_rollover_keeps_bookkeeping_bounded_and_tool_behavior_visible() {
     assert!(state.transcript.back().unwrap().starts_with("tool: "));
     assert!(state.active_tool_transcripts.is_empty());
     assert_eq!(state.transcript_activity_links.len(), 1);
+}
+
+#[test]
+fn thinking_fixed_stream_has_equivalent_transcript_and_linear_append_work() {
+    fn run(chunks: &[&str]) -> (Vec<String>, usize) {
+        let mut state = MissionControlState::default();
+        for chunk in chunks {
+            state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+                text: (*chunk).to_string(),
+            });
+        }
+        state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+            text: "α line\nmultiline authoritative".to_string(),
+        });
+        (
+            state.transcript.iter().cloned().collect(),
+            state.thinking_append_work_bytes,
+        )
+    }
+
+    let text = "α line\nmultiline authoritative";
+    let coarse = run(&[text]);
+    let tiny_chunks = text
+        .char_indices()
+        .map(|(start, ch)| {
+            let end = start + ch.len_utf8();
+            &text[start..end]
+        })
+        .chain(std::iter::once(&text[text.len()..]))
+        .collect::<Vec<_>>();
+    let tiny = run(&tiny_chunks);
+    assert_eq!(coarse.0, tiny.0);
+    assert!(coarse.1 <= text.len());
+    assert!(tiny.1 <= text.len());
+    eprintln!(
+        "tui thinking fixed stream: coarse/tiny append bytes={}/{}",
+        coarse.1, tiny.1
+    );
+}
+
+#[test]
+fn thinking_control_sequences_are_safe_when_split_by_byte() {
+    for sequence in ["\u{1b}[31m", "\u{1b}]0;hidden title\u{7}"] {
+        fn run(chunks: &[&str]) -> Vec<String> {
+            let mut state = MissionControlState::default();
+            for chunk in chunks {
+                state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+                    text: (*chunk).to_string(),
+                });
+                for line in &state.transcript {
+                    assert!(!line.contains('\u{1b}'));
+                }
+            }
+            state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+                text: "safe final".to_string(),
+            });
+            state.transcript.iter().cloned().collect()
+        }
+
+        let coarse = run(&[&format!("before{sequence}after")]);
+        let stream = format!("before{sequence}after");
+        let tiny = stream
+            .char_indices()
+            .map(|(start, ch)| &stream[start..start + ch.len_utf8()])
+            .collect::<Vec<_>>();
+        let split = run(&tiny);
+        assert_eq!(coarse, split);
+        assert!(split.iter().all(|line| !line.contains("hidden title")));
+        assert!(split.iter().all(|line| !line.contains("31m")));
+    }
+}
+
+#[test]
+fn streamed_osc_payload_stays_hidden_across_non_backslash_escape_chunks() {
+    let source = "safe \u{1b}]hidden\u{1b}Xtail\u{7}visible";
+    let coarse_chunks = vec!["safe ", "\u{1b}]hidden\u{1b}", "Xtail\u{7}", "visible"];
+    let byte_chunks = source
+        .chars()
+        .map(|character| character.to_string())
+        .collect::<Vec<_>>();
+
+    let stream = |chunks: Vec<String>| {
+        let mut state = MissionControlState::default();
+        for chunk in chunks {
+            state.apply_output_event(&OutputEvent::ThinkingSummaryDelta { text: chunk });
+            assert!(
+                state
+                    .transcript
+                    .iter()
+                    .all(|entry| !entry.contains("hidden") && !entry.contains("tail"))
+            );
+        }
+        state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+            text: source.to_string(),
+        });
+        state.transcript
+    };
+
+    let coarse = stream(
+        coarse_chunks
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>(),
+    );
+    let bytewise = stream(byte_chunks);
+
+    assert_eq!(coarse, vec!["thinking: safe visible"]);
+    assert_eq!(bytewise, coarse);
 }

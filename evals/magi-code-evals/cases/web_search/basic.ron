@@ -1,7 +1,7 @@
 [
     (
         name: "web_search_single_query",
-        instruction: "Search the public web for the current Rust 2024 edition guide. Use web_search with a single query string.",
+        instruction: "Search the public web for the current Rust 2024 edition guide. Use web_search with a one-item queries array.",
         expect: [
             CalledTool(tool: "web_search"),
             ToolCallCount(tool: Some("web_search"), min: Some(1), max: Some(1)),
@@ -38,15 +38,6 @@
         instruction: "Search only docs.rs for reqwest rustls blocking client documentation. Use domainFilter with docs.rs and 5 results.",
         expect: [
             CalledToolWith(tool: "web_search", args: {"domainFilter": ["docs.rs"], "numResults": 5}),
-            NoError,
-        ],
-    ),
-    (
-        name: "web_search_duplicate_query_normalization",
-        instruction: "Search for Rust official website. It is okay to provide both query and queries when they are identical duplicates, but they must match exactly.",
-        expect: [
-            CalledTool(tool: "web_search"),
-            ToolCallCount(tool: Some("web_search"), min: Some(1), max: Some(1)),
             NoError,
         ],
     ),

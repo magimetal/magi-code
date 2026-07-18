@@ -75,35 +75,6 @@ fn remaining_tool_case_dirs_parse() {
 }
 
 #[test]
-fn synthetic_artifacts_pass_all_remaining_tool_cases() {
-    let _guard = RUN_CASES_LOCK.lock().expect("run cases lock");
-    let temp = tempfile::tempdir().expect("tempdir");
-    let agent = SyntheticAllToolAgent;
-    let mut total = 0;
-
-    for tool in NEW_TOOL_DIRS {
-        let dir = cases_dir(tool);
-        let cases = load_eval_cases(&dir).unwrap_or_else(|err| panic!("load {tool}: {err}"));
-        let summary = run_cases_with_agent(
-            &RunnerConfig::new(
-                "synthetic",
-                "all-tool-agent",
-                &dir,
-                temp.path().join(format!("{tool}.txt")),
-            ),
-            &cases,
-            &agent,
-        )
-        .unwrap_or_else(|err| panic!("score {tool}: {err}"));
-
-        assert!(summary.all_passed(), "all synthetic {tool} cases pass");
-        total += summary.total;
-    }
-
-    assert_eq!(total, 50);
-}
-
-#[test]
 fn wrong_tool_artifacts_fail_remaining_tool_scoring() {
     let _guard = RUN_CASES_LOCK.lock().expect("run cases lock");
     let temp = tempfile::tempdir().expect("tempdir");
@@ -161,7 +132,7 @@ fn all_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
         total += summary.total;
     }
 
-    assert_eq!(total, 75);
+    assert_eq!(total, 74);
 }
 
 struct SyntheticAllToolAgent;
@@ -294,25 +265,20 @@ fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Valu
     } else if instruction.contains("limit the search to 3") {
         vec![(
             "web_search",
-            json!({"query": "reqwest blocking client docs", "numResults": 3}),
+            json!({"queries": ["reqwest blocking client docs"], "numResults": 3}),
         )]
     } else if instruction.contains("recencyFilter week") {
         vec![(
             "web_search",
-            json!({"query": "Anthropic Messages API updates", "recencyFilter": "week"}),
+            json!({"queries": ["Anthropic Messages API updates"], "recencyFilter": "week"}),
         )]
     } else if instruction.contains("domainFilter") {
         vec![(
             "web_search",
-            json!({"query": "reqwest rustls blocking client", "domainFilter": ["docs.rs"], "numResults": 5}),
-        )]
-    } else if instruction.contains("identical duplicates") {
-        vec![(
-            "web_search",
-            json!({"query": "Rust official website", "queries": ["Rust official website"]}),
+            json!({"queries": ["reqwest rustls blocking client"], "domainFilter": ["docs.rs"], "numResults": 5}),
         )]
     } else if instruction.contains("Rust 2024 edition guide") {
-        vec![("web_search", json!({"query": "Rust 2024 edition guide"}))]
+        vec![("web_search", json!({"queries": ["Rust 2024 edition guide"]}))]
     } else if instruction.contains("Open https://example.com in a real browser") {
         vec![("browser", json!({"command": "open https://example.com"}))]
     } else if instruction.contains("browser command snapshot") {

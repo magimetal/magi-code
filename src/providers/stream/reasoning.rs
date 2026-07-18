@@ -27,35 +27,68 @@ impl StreamParser {
         &self,
         value: &'a Value,
         item_type: &str,
-    ) -> Option<&'a str> {
-        (item_type == "response.reasoning_summary_text.done")
-            .then(|| value.pointer("/text").and_then(Value::as_str))
-            .flatten()
+    ) -> Option<(&'a str, Option<&'a str>)> {
+        if item_type != "response.reasoning_summary_text.done" {
+            return None;
+        }
+        let summary = value.pointer("/text").and_then(Value::as_str)?;
+        let item_id = value
+            .pointer("/item/id")
+            .and_then(Value::as_str)
+            .or_else(|| value.get("item_id").and_then(Value::as_str))
+            .or_else(|| value.get("id").and_then(Value::as_str));
+        Some((summary, item_id))
     }
 
     pub(super) fn reconcile_reasoning_summary_complete(
         &mut self,
         summary: &str,
+        item_id: Option<&str>,
     ) -> Vec<ProviderEvent> {
-        if summary.trim().is_empty()
-            || self.completed_reasoning_summary_text.as_deref() == Some(summary)
+        if summary.trim().is_empty() {
+            return Vec::new();
+        }
+        let key = item_id
+            .filter(|id| !id.trim().is_empty())
+            .map(|id| format!("id:{id}"))
+            .unwrap_or_else(|| "legacy".to_string());
+        if item_id.is_some() {
+            self.saw_identified_reasoning_completion = true;
+        }
+        if self
+            .completed_reasoning_summary_keys
+            .get(&key)
+            .is_some_and(|previous| previous == summary)
         {
             return Vec::new();
         }
+        self.completed_reasoning_summary_keys
+            .insert(key, summary.to_string());
 
         let mut events = Vec::new();
-        if let Some(suffix) = summary.strip_prefix(&self.reasoning_summary_text) {
-            if !suffix.is_empty() {
-                self.reasoning_summary_text.push_str(suffix);
-                events.push(ProviderEvent::ReasoningSummaryDelta(suffix.to_string()));
+        if item_id.is_none() {
+            if let Some(suffix) = summary.strip_prefix(&self.reasoning_summary_text) {
+                if !suffix.is_empty() {
+                    self.reasoning_summary_text.push_str(suffix);
+                    events.push(ProviderEvent::ReasoningSummaryDelta(suffix.to_string()));
+                }
+            } else {
+                self.reasoning_summary_text.clear();
+                self.reasoning_summary_text.push_str(summary);
             }
-        } else {
-            self.reasoning_summary_text.clear();
-            self.reasoning_summary_text.push_str(summary);
         }
 
-        self.completed_reasoning_summary_text = Some(summary.to_string());
-        events.push(ProviderEvent::ReasoningSummaryComplete(summary.to_string()));
+        if let Some(item_id) = item_id {
+            events.push(ProviderEvent::ReasoningSummaryCompleteIdentified(
+                ReasoningSummary {
+                    text: summary.to_string(),
+                    item_id: Some(item_id.to_string()),
+                    turn_id: None,
+                },
+            ));
+        } else {
+            events.push(ProviderEvent::ReasoningSummaryComplete(summary.to_string()));
+        }
         events
     }
 

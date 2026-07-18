@@ -7,12 +7,11 @@ Ratatui projection layer for Mission Control panes, modals, transcript cards, ac
 ## WHERE TO LOOK
 | Need | Path | Signal |
 |------|------|--------|
-| Render entry | `mod.rs` | `draw`, pane dispatch, tab labels, modal helpers, shared block/text-area utilities |
+| Render entry | `mod.rs` | `draw`, pane dispatch, modal helpers, shared block/text-area utilities |
 | Transcript pane | `transcript.rs` | visible transcript lines, scroll labels, context usage title, selection projection |
 | Activity panes | `activity.rs` | activity tree rows, selected detail, `DisplayLine` → Ratatui spans, secret redaction |
 | Prompt pane | `prompt.rs` | input wrapping, cursor/selection spans, bash-mode styling, autocomplete overlay |
 | Header/help | `header.rs` | status bar and help projection |
-| Git panes | `git.rs` | changed-file list and diff detail projection |
 | Render tests | `tests/`, `primary_agent_render_tests.rs` | TestBackend assertions for layout, modals, prompt, activity, transcript |
 
 ## CONVENTIONS
