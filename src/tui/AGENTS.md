@@ -10,9 +10,8 @@ src/tui/
 ├── mod.rs             # module boundary, TuiEvent, run_tui, channel helpers
 ├── terminal.rs        # raw mode, alt screen, mouse/paste, terminal cleanup
 ├── worker.rs          # blocking worker outcome/final-event reconciliation
-├── git.rs             # Git pane status/diff data and refresh reasons
 ├── transcript.rs      # transcript sanitizing, wrapping, render cache helpers
-├── controller/        # child AGENTS.md; app loop, event drain, pacing, git refresh, input bridge, worker lifecycle
+├── controller/        # child AGENTS.md; app loop, event drain, pacing, input bridge, worker lifecycle
 ├── events/            # delivery/backpressure helpers
 ├── input/             # child AGENTS.md; key/mouse/clipboard/autocomplete/submit
 ├── render/            # child AGENTS.md; Ratatui widgets and pane projection
@@ -29,9 +28,8 @@ src/tui/
 | Worker completion | `worker.rs` | final event storage, `RunFinished`, cancellation display |
 | Event application | `controller/drain.rs` | output/activity/control events mutate display state |
 | Main loop | `controller/app/mod.rs`, `controller/pacing.rs` | frame cadence, input bridge, redraw decisions; see `controller/AGENTS.md` |
-| Git UI | `git.rs`, `controller/git_refresh.rs` | refresh coalescing, status/diff display data |
+| Activity/UI flow | `controller/drain.rs`, `controller/app/mod.rs` | event application, redraw, input bridge, worker lifecycle |
 | Text transcript | `transcript.rs`, `transcript_cards/` | sanitization, wrapping, activity links |
-| Input details | `input/AGENTS.md` then `input/` | keys, mouse, autocomplete, copy, submit actions |
 | Rendering details | `render/AGENTS.md` then `render/` | panes, modals, header, prompt, transcript, activity |
 | State details | `state/AGENTS.md` then `state/` | display model, modals, caches, selectors |
 

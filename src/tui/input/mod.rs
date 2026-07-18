@@ -10,10 +10,7 @@ pub(in crate::tui) mod submit_command;
 use self::keybindings::{
     KeyContext, TuiAction, action_for_key, help_text as keybindings_help_text,
 };
-use super::{
-    git::GitRefreshReason,
-    state::{AutocompleteCandidate, MissionControlState, RightColumnTab, TuiFocusPane},
-};
+use super::state::{AutocompleteCandidate, MissionControlState, TuiFocusPane};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
 use std::time::{Duration, Instant};
 
@@ -189,7 +186,6 @@ pub(crate) enum InputAction {
     CancelRewind,
     CancelRunningPrompt,
     OpenSetModel,
-    RefreshGitPane(GitRefreshReason),
     Exit,
 }
 
@@ -457,15 +453,6 @@ fn handle_key_inner_at(
         }
     }
 
-    if key.code == KeyCode::Tab && key.modifiers == KeyModifiers::NONE {
-        let active = state.cycle_right_column_tab();
-        return if active == RightColumnTab::Git {
-            InputAction::RefreshGitPane(GitRefreshReason::StatusAndSelectedDiff)
-        } else {
-            InputAction::None
-        };
-    }
-
     let active_context = match state.focus_pane {
         TuiFocusPane::Prompt => KeyContext::Prompt,
         TuiFocusPane::Transcript => KeyContext::Transcript,
@@ -713,12 +700,6 @@ fn apply_action(
         TuiAction::OpenSetModel => return InputAction::OpenSetModel,
         TuiAction::FocusTranscriptLayout => state.focus_transcript_layout(),
         TuiAction::FocusActivityLayout => state.focus_activity_layout(),
-        TuiAction::MoveSelectionUp if state.right_column_tab() == RightColumnTab::Git => {
-            let changed = state.select_previous_git_file();
-            if changed {
-                return InputAction::RefreshGitPane(GitRefreshReason::SelectedDiffOnly);
-            }
-        }
         TuiAction::MoveSelectionUp if has_activity => {
             let previous = state.selected;
             state.selected = state.selected.saturating_sub(1);
@@ -727,12 +708,6 @@ fn apply_action(
                 state.reset_detail_scroll();
             }
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
-        }
-        TuiAction::MoveSelectionDown if state.right_column_tab() == RightColumnTab::Git => {
-            let changed = state.select_next_git_file();
-            if changed {
-                return InputAction::RefreshGitPane(GitRefreshReason::SelectedDiffOnly);
-            }
         }
         TuiAction::MoveSelectionDown if has_activity => {
             let previous = state.selected;
@@ -790,22 +765,8 @@ fn apply_action(
             select_status(state, crate::output::ActivityStatus::Running);
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
-        TuiAction::ScrollDetailUp if state.right_column_tab() == RightColumnTab::Git => {
-            state.scroll_git_diff_up_by(
-                1,
-                detail_viewport.visible_rows,
-                detail_viewport.wrap_width,
-            );
-        }
         TuiAction::ScrollDetailUp => {
             state.scroll_detail_up_by(1, detail_viewport.visible_rows, detail_viewport.wrap_width);
-        }
-        TuiAction::ScrollDetailDown if state.right_column_tab() == RightColumnTab::Git => {
-            state.scroll_git_diff_down_by(
-                1,
-                detail_viewport.visible_rows,
-                detail_viewport.wrap_width,
-            );
         }
         TuiAction::ScrollDetailDown => {
             state.scroll_detail_down_by(

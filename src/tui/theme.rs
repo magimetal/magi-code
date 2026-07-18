@@ -116,25 +116,6 @@ impl MissionControlTheme {
             .add_modifier(Modifier::BOLD)
     }
 
-    pub(crate) const fn right_tab(self, active: bool) -> Style {
-        Style::new()
-            .fg(if active {
-                self.green_neon
-            } else {
-                self.green_muted
-            })
-            .bg(if active {
-                self.selection
-            } else {
-                self.panel_alt
-            })
-            .add_modifier(if active {
-                Modifier::BOLD
-            } else {
-                Modifier::empty()
-            })
-    }
-
     pub(crate) const fn title_alt(self) -> Style {
         Style::new()
             .fg(self.green_neon)

@@ -16,7 +16,6 @@ impl MissionControlApp {
             .is_some_and(|worker| worker.handle.is_finished())
         {
             let drain_result = drain_tui_events(receiver, ui_state);
-            self.handle_git_refresh_drain(ui_state, &drain_result);
             if drain_result.run_finished {
                 self.join_completed_worker(ui_state);
             }
@@ -233,7 +232,6 @@ impl MissionControlApp {
                     Ok(status) => {
                         self.session_generation = self.session_generation.saturating_add(1);
                         ui_state.status = status;
-                        self.refresh_git_pane(ui_state, git::GitRefreshReason::StatusOnly);
                     }
                     Err(error) => {
                         let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));

@@ -420,95 +420,6 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
 }
 
 #[test]
-fn mouse_click_switches_right_column_tabs() {
-    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
-    let mut state = state::MissionControlState::default();
-    let tabs = render::layout_for(area, &state)
-        .pane_area(render::TuiPane::RightTabs)
-        .unwrap();
-
-    let activity_label = "[Tab] Activity 0";
-    let git_label = "[Tab] Git 0";
-    let start = tabs.x
-        + tabs
-            .width
-            .saturating_sub((activity_label.len() + 1 + git_label.len()) as u16);
-
-    let git = handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: start + activity_label.len() as u16 + 1,
-            row: tabs.y,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
-        area,
-        &mut state,
-    );
-    assert_eq!(state.right_column_tab(), RightColumnTab::Git);
-    assert_eq!(
-        git.git_refresh,
-        Some(GitRefreshReason::StatusAndSelectedDiff)
-    );
-
-    let activity = handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: start,
-            row: tabs.y,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
-        area,
-        &mut state,
-    );
-    assert_eq!(state.right_column_tab(), RightColumnTab::Activity);
-    assert_eq!(activity.git_refresh, None);
-}
-
-#[test]
-fn git_file_click_selects_visible_row_and_refreshes_diff() {
-    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
-    let mut state = state::MissionControlState::default();
-    state.set_right_column_tab(RightColumnTab::Git);
-    state.replace_git_status(
-        state::GitPaneStatus::Ready,
-        vec![
-            state::GitChangedFile {
-                status: "M".into(),
-                path: "a".into(),
-                staged: false,
-                unstaged: true,
-                untracked: false,
-            },
-            state::GitChangedFile {
-                status: "M".into(),
-                path: "b".into(),
-                staged: false,
-                unstaged: true,
-                untracked: false,
-            },
-        ],
-    );
-    let list = render::layout_for(area, &state)
-        .pane_area(render::TuiPane::ActivityTree)
-        .unwrap();
-    let text = render::content_text_area_for_pane(render::TuiPane::ActivityTree, list);
-
-    let result = handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: text.x,
-            row: text.y + 1,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
-        area,
-        &mut state,
-    );
-
-    assert_eq!(state.git_pane.selected, 1);
-    assert_eq!(result.git_refresh, Some(GitRefreshReason::SelectedDiffOnly));
-}
-
-#[test]
 fn mouse_activity_tree_click_selects_and_second_click_toggles() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state::MissionControlState {
@@ -606,7 +517,6 @@ fn mouse_transcript_activity_button_selects_activity_and_focuses_tree() {
     let sibling = crate::output::ActivityId::new("call_bash");
     let mut state = state::MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        right_column_tab: RightColumnTab::Git,
         ..Default::default()
     };
     state
@@ -674,7 +584,6 @@ fn mouse_transcript_activity_button_selects_activity_and_focuses_tree() {
     );
 
     assert!(result.changed);
-    assert_eq!(state.right_column_tab(), RightColumnTab::Activity);
     assert!(state.is_activity_tree_focused());
     assert_eq!(state.selected_activity_id(), Some(target));
     assert!(state.selection.is_none());

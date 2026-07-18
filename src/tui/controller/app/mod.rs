@@ -146,7 +146,6 @@ pub(crate) struct MissionControlApp {
     pub(crate) next_usage_request_id: u64,
     model_catalog_cache: Option<crate::model_catalog::CatalogForUi>,
     pending_model_catalog_consumer: Option<PendingModelCatalogConsumer>,
-    pub(crate) git_refresh: GitRefreshCoordinator,
     pub(crate) steering: crate::agent::steering::AgentSteering,
     pub(crate) disabled_tools: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) disabled_subagent_profiles:
@@ -171,7 +170,6 @@ mod actions;
 mod auth;
 mod catalog;
 mod compaction;
-mod git;
 mod modals;
 mod reducer;
 mod submit;
@@ -210,7 +208,6 @@ impl MissionControlApp {
             next_usage_request_id: 0,
             model_catalog_cache: None,
             pending_model_catalog_consumer: None,
-            git_refresh: GitRefreshCoordinator::default(),
             steering: crate::agent::steering::AgentSteering::new(),
             disabled_tools: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashSet::new(),
@@ -470,7 +467,6 @@ impl MissionControlApp {
                     );
                     ui_state.close_session_picker();
                     ui_state.status = loaded.status.clone();
-                    self.refresh_git_pane(ui_state, crate::tui::git::GitRefreshReason::StatusOnly);
                     changed = true;
                 }
                 Err(error) => {
@@ -577,9 +573,6 @@ impl MissionControlApp {
                 redraw_intent.request_immediate();
             }
             if self.sync_steering_feedback(&mut state) {
-                redraw_intent.request_immediate();
-            }
-            if self.handle_git_refresh_drain(&mut state, drain_result) {
                 redraw_intent.request_immediate();
             }
             if drain_result.run_finished {
@@ -710,9 +703,6 @@ impl MissionControlApp {
                                 if self.sync_steering_feedback(&mut state) {
                                     redraw_intent.request_immediate();
                                 }
-                                if self.handle_git_refresh_drain(&mut state, &drain_outcome.result) {
-                                    redraw_intent.request_immediate();
-                                }
                                 if drain_outcome.result.run_finished {
                                     self.join_completed_worker(&mut state);
                                     self.active_run = false;
@@ -837,10 +827,6 @@ impl MissionControlApp {
                     {
                         redraw_intent.request_immediate();
                     }
-                    if let Some(reason) = result.git_refresh {
-                        self.refresh_git_pane(&mut state, reason);
-                        redraw_intent.request_immediate();
-                    }
                     let _ = focus_before;
                 }
                 crossterm::event::Event::Resize(_, _) => redraw_intent.request_immediate(),
@@ -854,6 +840,19 @@ impl MissionControlApp {
         }
         self.join_update_check_with_timeout(UPDATE_CHECK_JOIN_TIMEOUT);
         Ok(())
+    }
+    pub(crate) fn sync_steering_feedback(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+    ) -> bool {
+        let pending = self.steering.pending_count();
+        let mut changed = ui_state.set_pending_steering_count(pending);
+        if pending == 0 && self.last_steering_pending_count > 0 {
+            ui_state.show_steering_injected_feedback(Instant::now());
+            changed = true;
+        }
+        self.last_steering_pending_count = pending;
+        changed
     }
 }
 

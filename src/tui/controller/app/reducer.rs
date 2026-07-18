@@ -185,7 +185,6 @@ impl MissionControlApp {
                         None,
                         true,
                     );
-                    self.refresh_git_pane(ui_state, git::GitRefreshReason::StatusAndSelectedDiff);
                 }
             }
             input::InputAction::CancelRewind => {
@@ -200,9 +199,6 @@ impl MissionControlApp {
                 } else {
                     self.open_model_picker(ui_state, context.last_area);
                 }
-            }
-            input::InputAction::RefreshGitPane(reason) => {
-                self.refresh_git_pane(ui_state, reason);
             }
             input::InputAction::Exit => {
                 if let Some(status) = self.cancel_active_worker(ui_state) {

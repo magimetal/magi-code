@@ -1,6 +1,5 @@
 mod activity;
 mod events;
-mod git;
 mod input;
 mod layout;
 mod perf;
@@ -65,7 +64,6 @@ use crate::{
     sessions::{Session, SessionEventKind, SessionManager, record_session_event},
     shell::ShellState,
     skills::{SkillDiscovery, filter_enabled_skills},
-    tools::ToolCapability,
     update_check::UpdateCheckResult,
 };
 use anyhow::Result;
@@ -149,12 +147,6 @@ pub(crate) enum TuiEvent {
         title: String,
     },
     UpdateCheck(UpdateCheckResult),
-    GitRefresh {
-        request_id: u64,
-        reason: git::GitRefreshReason,
-        status: Option<git::GitStatusUpdate>,
-        diff: Option<state::RenderedGitDiff>,
-    },
     SessionPreviewLoaded {
         request_id: u64,
         session_id: String,

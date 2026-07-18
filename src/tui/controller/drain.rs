@@ -29,8 +29,6 @@ pub(crate) struct DrainResult {
         usize,
     )>,
     pub(crate) usage_loaded: Vec<(u64, crate::tui::usage::UsageLoadResult)>,
-    pub(crate) git_refresh: Option<git::GitRefreshReason>,
-    pub(crate) git_refresh_finished: Vec<u64>,
     pub(crate) startup_loaded: Vec<(u64, Result<TuiStartupLoaded, String>)>,
     pub(crate) session_preview_loaded: Vec<(u64, String, state::SessionPreviewState)>,
     pub(crate) session_switch_loaded: Vec<(u64, String, Result<SessionSwitchLoad, String>)>,
@@ -44,8 +42,6 @@ impl PartialEq for DrainResult {
             && self.model_catalog_finished == other.model_catalog_finished
             && self.model_catalog_loaded.len() == other.model_catalog_loaded.len()
             && self.usage_loaded == other.usage_loaded
-            && self.git_refresh == other.git_refresh
-            && self.git_refresh_finished == other.git_refresh_finished
             && self.startup_loaded == other.startup_loaded
             && self.session_preview_loaded == other.session_preview_loaded
             && self.session_switch_loaded.len() == other.session_switch_loaded.len()
@@ -61,23 +57,6 @@ impl PartialEq for DrainResult {
 }
 
 impl Eq for DrainResult {}
-
-pub(crate) fn strongest_git_refresh(
-    current: Option<git::GitRefreshReason>,
-    next: Option<git::GitRefreshReason>,
-) -> Option<git::GitRefreshReason> {
-    use git::GitRefreshReason::{SelectedDiffOnly, StatusAndSelectedDiff, StatusOnly};
-    match (current, next) {
-        (None, reason) | (reason, None) => reason,
-        (Some(StatusAndSelectedDiff), _) | (_, Some(StatusAndSelectedDiff)) => {
-            Some(StatusAndSelectedDiff)
-        }
-        (Some(StatusOnly), Some(SelectedDiffOnly)) | (Some(SelectedDiffOnly), Some(StatusOnly)) => {
-            Some(StatusAndSelectedDiff)
-        }
-        (Some(reason), Some(_)) => Some(reason),
-    }
-}
 
 pub(crate) fn drain_tui_events(
     receiver: &Receiver<TuiEvent>,
@@ -158,37 +137,6 @@ fn apply_output_event_to_state(
 ) {
     state.apply_output_event(&event);
     result.changed = true;
-    result.git_refresh = strongest_git_refresh(
-        result.git_refresh,
-        git_refresh_for_output_event(state, &event),
-    );
-}
-
-fn git_refresh_for_output_event(
-    state: &state::MissionControlState,
-    event: &OutputEvent,
-) -> Option<git::GitRefreshReason> {
-    let OutputEvent::ToolResult { call, result, .. } = event else {
-        return None;
-    };
-    let capability = ToolCapability::from_dispatch_name(&call.name)?;
-    let refresh = match capability {
-        ToolCapability::Write | ToolCapability::HashEdit if result.success => true,
-        ToolCapability::Bash | ToolCapability::Subagents => true,
-        _ => false,
-    };
-    if !refresh {
-        return None;
-    }
-    Some(git_refresh_for_current_tab(state))
-}
-
-fn git_refresh_for_current_tab(state: &state::MissionControlState) -> git::GitRefreshReason {
-    if state.right_column_tab() == state::RightColumnTab::Git {
-        git::GitRefreshReason::StatusAndSelectedDiff
-    } else {
-        git::GitRefreshReason::StatusOnly
-    }
 }
 
 pub(crate) fn apply_activity_event_to_state(
@@ -297,27 +245,12 @@ pub(crate) fn apply_control_event_to_state(
             state.finish_assistant_streaming();
             state.clear_running_prompt();
             result.run_finished = true;
-            result.git_refresh =
-                strongest_git_refresh(result.git_refresh, Some(git_refresh_for_current_tab(state)));
         }
         TuiEvent::SessionTitleUpdated { session_id, title } => {
             state.apply_session_title_update(&session_id, &title);
         }
         TuiEvent::UpdateCheck(result_value) => {
             state.apply_update_check_result(result_value, Instant::now());
-        }
-        TuiEvent::GitRefresh {
-            request_id,
-            reason,
-            status,
-            diff,
-        } => {
-            result.git_refresh_finished.push(request_id);
-            if state.pending_git_refresh_request_id != Some(request_id) {
-                return;
-            }
-            state.pending_git_refresh_request_id = None;
-            apply_git_refresh_result(state, reason, status, diff);
         }
         TuiEvent::StartupLoaded {
             request_id,
@@ -359,34 +292,6 @@ pub(crate) fn apply_control_event_to_state(
         TuiEvent::Output(_) | TuiEvent::Activity(_) => {}
     }
     result.changed = true;
-}
-
-fn apply_git_refresh_result(
-    state: &mut state::MissionControlState,
-    reason: git::GitRefreshReason,
-    status: Option<git::GitStatusUpdate>,
-    diff: Option<state::RenderedGitDiff>,
-) {
-    match reason {
-        git::GitRefreshReason::StatusOnly => {
-            if let Some(update) = status {
-                state.replace_git_status(update.status, update.rows);
-            }
-        }
-        git::GitRefreshReason::StatusAndSelectedDiff => {
-            if let Some(update) = status {
-                state.replace_git_status(update.status, update.rows);
-            }
-            if let Some(diff) = diff {
-                state.git_pane.replace_rendered_diff(diff);
-            }
-        }
-        git::GitRefreshReason::SelectedDiffOnly => {
-            if let Some(diff) = diff {
-                state.git_pane.replace_rendered_diff(diff);
-            }
-        }
-    }
 }
 
 pub(crate) fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
