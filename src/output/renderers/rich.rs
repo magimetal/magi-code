@@ -1,12 +1,13 @@
-use std::{io::Write, path::Path};
-
 use crate::tools::contract::summary_metadata_label as summary_label;
 
-use super::{ASSISTANT_FLUSH_BYTE_THRESHOLD, pending_tool_display_summary};
+use super::{
+    ASSISTANT_FLUSH_BYTE_THRESHOLD, THINKING_FLUSH_BYTE_THRESHOLD, pending_tool_display_summary,
+};
 use crate::output::{
     OutputEvent, OutputRenderer, RichStyle, StreamingRedactor, ToolDisplaySummary, ToolStatus,
     redact_sensitive_text,
 };
+use std::{io::Write, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RichSection {
@@ -27,6 +28,7 @@ pub(crate) struct RichTranscriptRenderer<'a, W: Write> {
     active_thinking_text: String,
     active_thinking_redactor: StreamingRedactor,
     active_thinking_open: bool,
+    active_thinking_unflushed_bytes: usize,
     assistant_redactor: StreamingRedactor,
     assistant_unflushed_bytes: usize,
 }
@@ -44,25 +46,37 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             active_thinking_text: String::new(),
             active_thinking_redactor: StreamingRedactor::default(),
             active_thinking_open: false,
+            active_thinking_unflushed_bytes: 0,
             assistant_redactor: StreamingRedactor::default(),
             assistant_unflushed_bytes: 0,
         }
     }
-
     fn write_assistant_visible(&mut self, text: &str) -> anyhow::Result<()> {
-        for ch in text.chars() {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        for (offset, ch) in text.char_indices() {
+            if ch != '\n' {
+                continue;
+            }
             if self.assistant_indent_pending {
-                write!(self.writer, "  ")?;
+                self.writer.write_all(b"  ")?;
                 self.assistant_indent_pending = false;
-                self.at_line_start = false;
             }
-            write!(self.writer, "{ch}")?;
-            if ch == '\n' {
-                self.at_line_start = true;
-                self.assistant_indent_pending = true;
-            } else {
-                self.at_line_start = false;
+            self.writer.write_all(&bytes[start..=offset])?;
+            self.at_line_start = true;
+            self.assistant_indent_pending = true;
+            start = offset + ch.len_utf8();
+        }
+        if start < bytes.len() {
+            if self.assistant_indent_pending {
+                self.writer.write_all(b"  ")?;
+                self.assistant_indent_pending = false;
             }
+            self.writer.write_all(&bytes[start..])?;
+            self.at_line_start = false;
         }
         Ok(())
     }
@@ -94,21 +108,32 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         }
         Ok(())
     }
-
     fn write_thinking_visible(&mut self, text: &str) -> anyhow::Result<()> {
-        for ch in text.chars() {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        for (offset, ch) in text.char_indices() {
+            if ch != '\n' {
+                continue;
+            }
             if self.thinking_indent_pending {
-                write!(self.writer, "  ")?;
+                self.writer.write_all(b"  ")?;
                 self.thinking_indent_pending = false;
-                self.at_line_start = false;
             }
-            write!(self.writer, "{ch}")?;
-            if ch == '\n' {
-                self.at_line_start = true;
-                self.thinking_indent_pending = true;
-            } else {
-                self.at_line_start = false;
+            self.writer.write_all(&bytes[start..=offset])?;
+            self.at_line_start = true;
+            self.thinking_indent_pending = true;
+            start = offset + ch.len_utf8();
+        }
+        if start < bytes.len() {
+            if self.thinking_indent_pending {
+                self.writer.write_all(b"  ")?;
+                self.thinking_indent_pending = false;
             }
+            self.writer.write_all(&bytes[start..])?;
+            self.at_line_start = false;
         }
         self.active_thinking_text.push_str(text);
         Ok(())
@@ -199,7 +224,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         Ok(())
     }
 
-    fn render_assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+    fn render_assistant_delta_inner(&mut self, text: &str) -> anyhow::Result<()> {
         self.flush_thinking()?;
         if self.current_section != Some(RichSection::Assistant) {
             self.begin_section(RichSection::Assistant, "Assistant")?;
@@ -210,6 +235,10 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         Ok(())
     }
 
+    pub(crate) fn render_assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        self.render_assistant_delta_inner(text)
+    }
+
     fn render_thinking_delta(&mut self, text: &str) -> anyhow::Result<()> {
         if !self.active_thinking_open {
             self.begin_section(RichSection::Thinking, "Thinking summary")?;
@@ -217,11 +246,17 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         }
         let emitted = self.active_thinking_redactor.push(text);
         self.write_thinking_visible(&emitted)?;
-        if text.contains('\n') {
+        self.active_thinking_unflushed_bytes = self
+            .active_thinking_unflushed_bytes
+            .saturating_add(text.len());
+        if text.contains('\n')
+            || self.active_thinking_unflushed_bytes >= THINKING_FLUSH_BYTE_THRESHOLD
+        {
             let text = self.active_thinking_redactor.drain();
             self.write_thinking_visible(&text)?;
+            self.writer.flush()?;
+            self.active_thinking_unflushed_bytes = 0;
         }
-        self.writer.flush()?;
         Ok(())
     }
 
@@ -232,6 +267,8 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             self.begin_section(RichSection::Thinking, "Thinking summary")?;
             self.render_indented_block(&text)?;
             self.writer.flush()?;
+            self.active_thinking_unflushed_bytes = 0;
+            self.active_thinking_text.clear();
             return Ok(());
         }
         if let Some(suffix) = text.strip_prefix(&self.active_thinking_text) {
@@ -243,6 +280,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             self.render_indented_block(&text)?;
         }
         self.active_thinking_text.clear();
+        self.active_thinking_unflushed_bytes = 0;
         self.active_thinking_open = false;
         self.thinking_indent_pending = false;
         self.writer.flush()?;
@@ -257,8 +295,10 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
                 self.at_line_start = true;
             }
             self.active_thinking_text.clear();
+            self.active_thinking_unflushed_bytes = 0;
             self.active_thinking_open = false;
             self.thinking_indent_pending = false;
+            self.writer.flush()?;
         }
         Ok(())
     }

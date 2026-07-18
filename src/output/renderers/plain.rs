@@ -3,7 +3,8 @@ use std::io::Write;
 use crate::tool_display::format_tool_block;
 
 use super::{
-    ASSISTANT_FLUSH_BYTE_THRESHOLD, format_pending_tool_block, pending_tool_display_summary,
+    ASSISTANT_FLUSH_BYTE_THRESHOLD, THINKING_FLUSH_BYTE_THRESHOLD, format_pending_tool_block,
+    pending_tool_display_summary,
 };
 use crate::output::{OutputEvent, StreamingRedactor, redact_sensitive_text};
 
@@ -19,6 +20,7 @@ pub(crate) struct PlainOutputRenderer<'a, W: Write> {
     active_thinking_text: String,
     active_thinking_redactor: StreamingRedactor,
     active_thinking_open: bool,
+    active_thinking_unflushed_bytes: usize,
     assistant_redactor: StreamingRedactor,
     assistant_unflushed_bytes: usize,
 }
@@ -32,11 +34,18 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
             active_thinking_text: String::new(),
             active_thinking_redactor: StreamingRedactor::default(),
             active_thinking_open: false,
+            active_thinking_unflushed_bytes: 0,
             assistant_redactor: StreamingRedactor::default(),
             assistant_unflushed_bytes: 0,
         }
     }
 
+    pub(crate) fn render_assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        self.flush_thinking()?;
+        let emitted = self.assistant_redactor.push(text);
+        self.write_assistant_visible(&emitted)?;
+        self.flush_assistant_if_needed(text)
+    }
     fn write_assistant_visible(&mut self, text: &str) -> anyhow::Result<()> {
         if text.is_empty() {
             return Ok(());
@@ -103,11 +112,17 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
         }
         let emitted = self.active_thinking_redactor.push(text);
         self.write_thinking_visible(&emitted)?;
-        if text.contains('\n') {
+        self.active_thinking_unflushed_bytes = self
+            .active_thinking_unflushed_bytes
+            .saturating_add(text.len());
+        if text.contains('\n')
+            || self.active_thinking_unflushed_bytes >= THINKING_FLUSH_BYTE_THRESHOLD
+        {
             let text = self.active_thinking_redactor.drain();
             self.write_thinking_visible(&text)?;
+            self.writer.flush()?;
+            self.active_thinking_unflushed_bytes = 0;
         }
-        self.writer.flush()?;
         Ok(())
     }
 
@@ -145,6 +160,7 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
         }
         writeln!(self.writer, "--- END THINKING SUMMARY ---")?;
         self.writer.flush()?;
+        self.active_thinking_unflushed_bytes = 0;
         self.active_thinking_text.clear();
         self.active_thinking_open = false;
         self.wrote_stream = true;
@@ -160,6 +176,7 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
             }
             writeln!(self.writer, "--- END THINKING SUMMARY ---")?;
             self.writer.flush()?;
+            self.active_thinking_unflushed_bytes = 0;
             self.active_thinking_text.clear();
             self.active_thinking_open = false;
             self.at_line_start = true;
@@ -208,13 +225,7 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
                 }
                 Ok(())
             }
-            OutputEvent::AssistantDelta { text } => {
-                self.flush_thinking()?;
-                let emitted = self.assistant_redactor.push(text);
-                self.write_assistant_visible(&emitted)?;
-                self.flush_assistant_if_needed(text)?;
-                Ok(())
-            }
+            OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
             OutputEvent::Diagnostic { level, message } => self.render_tool_block(&format!(
                 "--- {} ---\n{}\n--- END ---\n",
                 level.to_ascii_uppercase(),

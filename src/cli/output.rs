@@ -32,9 +32,7 @@ impl<'a, W: Write> CliOutputSink<'a, W> {
 
 impl<W: Write> crate::agent::AgentOutputSink for CliOutputSink<'_, W> {
     fn assistant_delta(&mut self, text: &str) -> Result<()> {
-        self.renderer.render(&OutputEvent::AssistantDelta {
-            text: text.to_string(),
-        })
+        self.renderer.render_assistant_delta(text)
     }
 
     fn output_event(&mut self, event: OutputEvent) -> Result<()> {
