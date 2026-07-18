@@ -2551,3 +2551,88 @@ fn historical_tool_output_compaction_preserves_multibyte_suffix_boundary() {
     assert!(compacted.ends_with(&suffix));
     assert!(compacted.contains("historical replay compacted tool result"));
 }
+
+#[test]
+fn failed_child_recovery_prefers_authoritative_assistant_output() {
+    let temp = TempDir::new().unwrap();
+    let sessions_root = temp.path().join("sessions");
+    let manager = crate::sessions::SessionManager::new(sessions_root.clone());
+    let session = manager.create().unwrap();
+    let child_id = "child-replay";
+    let child_dir = sessions_root.join("subagents");
+    fs::create_dir_all(&child_dir).unwrap();
+    let child_path = child_dir.join(format!("{child_id}.jsonl"));
+    let child_events = [
+        SessionEvent::new(
+            "assistant_chunk",
+            child_id.to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"first "}),
+        ),
+        SessionEvent::new(
+            "assistant_chunk",
+            child_id.to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"second"}),
+        ),
+        SessionEvent::new(
+            "assistant_output",
+            child_id.to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"first second"}),
+        ),
+    ];
+    fs::write(
+        &child_path,
+        child_events
+            .iter()
+            .map(|event| serde_json::to_string(event).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"parent"}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "tool_call",
+        json!({"id":"subagents","name":"subagents","arguments":{}}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "tool_result",
+        json!({
+            "call_id":"subagents",
+            "result": {
+                "tool_name":"subagents",
+                "success":true,
+                "content": serde_json::to_string(&json!({
+                    "results":[{"status":"failed","session_id":child_id,"session_path":child_path}]
+                })).unwrap()
+            }
+        }),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "turn_status",
+        json!({"status":"failed"}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"continue"}),
+    );
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+    let material = replay_material(&replay);
+    assert!(material.contains("first second"));
+    assert!(!material.contains("first secondfirst second"));
+}

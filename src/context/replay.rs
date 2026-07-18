@@ -936,9 +936,14 @@ fn failed_turn_recovery_summary(
             summary.push_str(" success=");
             summary.push_str(&result.success.to_string());
             summary.push('\n');
+            let child_summary = subagent_child_recovery_summary(&result.output, sessions_root);
             if oversized {
                 summary.push_str(
                     "  output: [omitted because failed turn exceeded recovery safety limit]\n",
+                );
+            } else if child_summary.is_some() {
+                summary.push_str(
+                    "  output: [omitted because child session recovery snapshot is available]\n",
                 );
             } else {
                 summary.push_str("  output:\n");
@@ -947,14 +952,11 @@ fn failed_turn_recovery_summary(
                     FAILED_TURN_RECOVERY_TOOL_OUTPUT_CHAR_LIMIT,
                 )));
             }
-            if let Some(child_summary) =
-                subagent_child_recovery_summary(&result.output, sessions_root)
-            {
+            if let Some(child_summary) = child_summary {
                 summary.push_str(&child_summary);
             }
         }
     }
-
     let tool_calls_without_results = failed_turn_tool_calls_without_results(&turn.items);
     if !tool_calls_without_results.is_empty() {
         summary.push_str("Tool calls without recovered result:\n");
@@ -1036,26 +1038,41 @@ fn child_session_file_recovery_snapshot(result: &Value, sessions_root: &Path) ->
         CHILD_SESSION_RECOVERY_MAX_BYTES,
     )?;
 
-    let mut snapshot = String::new();
+    let mut assistant_chunks = String::new();
+    let mut authoritative_output = None;
+    let mut abort_recoveries = Vec::new();
     for line in lines {
         let Ok(event) = serde_json::from_str::<SessionEvent>(&line) else {
             continue;
         };
         match event.kind() {
-            Some(SessionEventKind::AssistantChunk | SessionEventKind::AssistantOutput) => {
-                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
-                    snapshot.push_str(text);
+            Some(SessionEventKind::AssistantChunk) => {
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str)
+                    && !text.trim().is_empty()
+                {
+                    assistant_chunks.push_str(text);
+                }
+            }
+            Some(SessionEventKind::AssistantOutput) => {
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str)
+                    && !text.trim().is_empty()
+                {
+                    authoritative_output = Some(text.to_string());
                 }
             }
             Some(SessionEventKind::AbortRecovery) => {
-                if !snapshot.is_empty() {
-                    snapshot.push('\n');
-                }
-                snapshot.push_str("abort recovery: ");
-                snapshot.push_str(&event.payload.to_string());
+                abort_recoveries.push(event.payload.to_string());
             }
             _ => {}
         }
+    }
+    let mut snapshot = authoritative_output.unwrap_or(assistant_chunks);
+    for recovery in abort_recoveries {
+        if !snapshot.is_empty() {
+            snapshot.push('\n');
+        }
+        snapshot.push_str("abort recovery: ");
+        snapshot.push_str(&recovery);
     }
     let snapshot = sanitize_recovery_text(&snapshot, FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT);
     (!snapshot.trim().is_empty()).then_some(snapshot)
@@ -1428,9 +1445,21 @@ mod tests {
             session_path: Some(temp.path().to_path_buf()),
             payload: json!({"text":"child checkpoint"}),
         };
+        let child_output_event = SessionEvent {
+            event_type: SessionEventKind::AssistantOutput.as_str().to_string(),
+            timestamp: Utc::now(),
+            session_id: "child".to_string(),
+            cwd: temp.path().to_path_buf(),
+            session_path: Some(temp.path().to_path_buf()),
+            payload: json!({"text":" \t"}),
+        };
         fs::write(
             &child_path,
-            format!("{}\n", serde_json::to_string(&child_event).unwrap()),
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&child_event).unwrap(),
+                serde_json::to_string(&child_output_event).unwrap()
+            ),
         )
         .unwrap();
         let tool_output = json!({
@@ -1445,7 +1474,7 @@ mod tests {
                 "session_id":"child",
                 "session_path": child_path.to_string_lossy(),
                 "changed_files":[],
-                "output":"",
+                "output":"child checkpoint",
                 "output_truncated":false,
                 "error":"planned"
             }]
@@ -1485,6 +1514,7 @@ mod tests {
             })
             .unwrap();
         assert!(summary.contains("child checkpoint"), "{summary}");
+        assert_eq!(summary.matches("child checkpoint").count(), 1, "{summary}");
     }
 
     #[test]
