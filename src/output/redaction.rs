@@ -25,47 +25,52 @@ impl StreamingRedactor {
 
     pub(crate) fn push(&mut self, text: &str) -> String {
         self.pending.push_str(text);
-        if self.suppressing_secret_until.is_some() {
-            let mut emitted = String::new();
-            if self.redaction_marker_pending {
-                emitted.push_str(&self.start_pending_secret());
+        let mut emitted = String::new();
+        loop {
+            if self.suppressing_secret_until.is_some() {
                 if self.redaction_marker_pending {
-                    return emitted;
+                    emitted.push_str(&self.start_pending_secret());
+                    if self.redaction_marker_pending {
+                        break;
+                    }
                 }
+                self.drain_suppressed_secret();
+                if self.suppressing_secret_until.is_none() {
+                    continue;
+                }
+                break;
             }
-            emitted.push_str(&self.drain_suppressed_secret());
-            if self.suppressing_secret_until.is_none() {
-                emitted.push_str(&self.push(""));
+            let char_count = self.pending.chars().count();
+            if char_count <= Self::HOLD_BACK_CHARS {
+                if pending_may_start_secret(&self.pending) {
+                    break;
+                }
+                emitted.push_str(&redact_sensitive_text(&std::mem::take(&mut self.pending)));
+                break;
             }
-            return emitted;
-        }
-        let char_count = self.pending.chars().count();
-        if char_count <= Self::HOLD_BACK_CHARS {
-            if pending_may_start_secret(&self.pending) {
-                return String::new();
+            let emit_chars = char_count - Self::HOLD_BACK_CHARS;
+            let split = char_split_index(&self.pending, emit_chars);
+            let candidate = &self.pending[..split];
+            let safe_split = candidate
+                .rfind(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | '}' | ']'))
+                .map(|index| index + self.pending[index..].chars().next().unwrap().len_utf8())
+                .unwrap_or(0);
+            let value_start = forced_secret_value_start(&self.pending);
+            if safe_split != 0
+                && value_start.is_none()
+                && forced_secret_introducer(&self.pending).is_none()
+            {
+                emitted.push_str(&redact_sensitive_text(
+                    &self.pending.drain(..safe_split).collect::<String>(),
+                ));
+                continue;
             }
-            let emitted = std::mem::take(&mut self.pending);
-            return redact_sensitive_text(&emitted);
-        }
-        let emit_chars = char_count - Self::HOLD_BACK_CHARS;
-        let split = char_split_index(&self.pending, emit_chars);
-        let candidate = &self.pending[..split];
-        let mut safe_split = candidate
-            .rfind(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | '}' | ']'))
-            .map(|index| index + self.pending[index..].chars().next().unwrap().len_utf8())
-            .unwrap_or(0);
-        if forced_secret_value_start(&self.pending).is_some()
-            || forced_secret_introducer(&self.pending).is_some()
-        {
-            safe_split = 0;
-        }
-        if safe_split == 0 {
             if char_count <= Self::MAX_PENDING_CHARS {
-                return String::new();
+                break;
             }
             let forced_split = char_split_index(&self.pending, char_count - Self::HOLD_BACK_CHARS);
-            if let Some((value_start, terminator)) = forced_secret_value_start(&self.pending)
-                .filter(|(value_start, _)| *value_start < forced_split)
+            if let Some((value_start, terminator)) =
+                value_start.filter(|(value_start, _)| *value_start < forced_split)
             {
                 let mut redacted = self.pending.drain(..value_start).collect::<String>();
                 redacted.push_str("<redacted>");
@@ -73,33 +78,30 @@ impl StreamingRedactor {
                     self.pending.drain(..terminator.len_utf8());
                 }
                 self.suppressing_secret_until = Some(terminator);
-                redacted.push_str(&self.drain_suppressed_secret());
-                if self.suppressing_secret_until.is_none() {
-                    redacted.push_str(&self.push(""));
-                }
-                return redacted;
+                emitted.push_str(&redacted);
+                continue;
             }
             if let Some((prefix_end, terminator)) = forced_secret_introducer(&self.pending) {
-                let emitted = self.pending.drain(..prefix_end).collect::<String>();
+                emitted.push_str(&self.pending.drain(..prefix_end).collect::<String>());
                 self.suppressing_secret_until = Some(terminator);
                 self.redaction_marker_pending = true;
-                return emitted;
+                continue;
             }
-            let emitted = self.pending.drain(..forced_split).collect::<String>();
-            let redacted = redact_sensitive_text(&emitted);
-            if redacted.contains("<redacted>") && redacted != emitted {
-                self.suppressing_secret_until = Some(' ');
-            }
-            return redacted;
+            emitted.push_str(&redact_sensitive_text(
+                &self.pending.drain(..forced_split).collect::<String>(),
+            ));
         }
-        let emitted = self.pending.drain(..safe_split).collect::<String>();
-        redact_sensitive_text(&emitted)
+        emitted
     }
 
     fn start_pending_secret(&mut self) -> String {
         let Some(value_start) = self.pending.find(|ch: char| !ch.is_whitespace()) else {
             return std::mem::take(&mut self.pending);
         };
+        let value_start_char = self.pending[value_start..].chars().next().unwrap();
+        if matches!(value_start_char, '"' | '\'') {
+            self.suppressing_secret_until = Some(value_start_char);
+        }
         let mut emitted = self.pending.drain(..value_start).collect::<String>();
         let terminator = self
             .suppressing_secret_until
@@ -132,7 +134,6 @@ impl StreamingRedactor {
                 };
                 self.pending.drain(..split);
                 self.suppressing_secret_until = None;
-                String::new()
             }
             None => {
                 let char_count = self.pending.chars().count();
@@ -140,9 +141,9 @@ impl StreamingRedactor {
                     let split = char_split_index(&self.pending, char_count - Self::HOLD_BACK_CHARS);
                     self.pending.drain(..split);
                 }
-                String::new()
             }
         }
+        String::new()
     }
 
     pub(crate) fn flush(&mut self) -> String {
@@ -159,12 +160,21 @@ impl StreamingRedactor {
                 return emitted;
             }
             if !self.pending.is_empty() {
-                let pending = std::mem::take(&mut self.pending);
-                emitted.push_str(&redact_sensitive_text(&pending));
+                emitted.push_str(&redact_sensitive_text(&std::mem::take(&mut self.pending)));
             }
             return emitted;
         }
         let pending = std::mem::take(&mut self.pending);
+        if let Some((value_start, _)) =
+            forced_secret_value_start(&pending).filter(|(value_start, terminator)| {
+                matches!(terminator, '"' | '\'')
+                    && !pending[*value_start + terminator.len_utf8()..].contains(*terminator)
+            })
+        {
+            let mut emitted = pending[..value_start].to_owned();
+            emitted.push_str("<redacted>");
+            return emitted;
+        }
         redact_sensitive_text(&pending)
     }
 }
@@ -596,5 +606,31 @@ mod tests {
         assert!(is_credential_like_key("access_token"));
         assert!(is_credential_like_key("api_key"));
         assert!(!is_credential_like_key("key"));
+    }
+    #[test]
+    fn streaming_redactor_redacts_matched_and_unmatched_quoted_values() {
+        for quote in ['"', '\''] {
+            let input = format!("api_key = {quote}quoted value with spaces{quote} trailing");
+            let expected = redact_sensitive_text(&input);
+            let mut redactor = StreamingRedactor::default();
+            let streamed = format!("{}{}", redactor.push(&input), redactor.flush());
+            assert_eq!(streamed, expected, "{input:?}");
+
+            let input = format!("api_key = {quote}unmatched quoted value");
+            let mut redactor = StreamingRedactor::default();
+            let streamed = format!("{}{}", redactor.push(&input), redactor.flush());
+            assert_eq!(streamed, "api_key = <redacted>", "{input:?}");
+            assert!(!streamed.contains("unmatched quoted value"));
+        }
+    }
+
+    #[test]
+    fn push_keeps_persistent_pending_within_strict_bound() {
+        let suffix = "é".repeat(StreamingRedactor::MAX_PENDING_CHARS * 3);
+        let input = format!("ordinary, {suffix}");
+        let mut redactor = StreamingRedactor::default();
+        let emitted = redactor.push(&input);
+        assert!(redactor.pending.chars().count() <= StreamingRedactor::MAX_PENDING_CHARS);
+        assert_eq!(format!("{emitted}{}", redactor.flush()), input);
     }
 }
