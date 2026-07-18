@@ -169,6 +169,71 @@ fn truncate_transcript(transcript: &mut VecDeque<String>) -> usize {
     drain
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct StreamingControlSanitizer {
+    state: ControlState,
+}
+
+#[derive(Debug, Default)]
+enum ControlState {
+    #[default]
+    Normal,
+    Escape,
+    Csi,
+    String {
+        escape: bool,
+    },
+}
+
+impl StreamingControlSanitizer {
+    pub(crate) fn push(&mut self, text: &str) -> String {
+        let mut out = String::new();
+        for ch in text.chars() {
+            match &mut self.state {
+                ControlState::Normal => {
+                    if ch == '\u{1b}' {
+                        self.state = ControlState::Escape;
+                    } else if !ch.is_control() || matches!(ch, '\n' | '\t' | '\r') {
+                        out.push(ch);
+                    }
+                }
+                ControlState::Escape => {
+                    self.state = match ch {
+                        '[' => ControlState::Csi,
+                        ']' | 'P' | '^' | '_' | 'X' => ControlState::String { escape: false },
+                        _ => ControlState::Normal,
+                    };
+                }
+                ControlState::Csi => {
+                    if ('@'..='~').contains(&ch) {
+                        self.state = ControlState::Normal;
+                    }
+                }
+                ControlState::String { escape } => {
+                    if ch == '\u{7}' {
+                        self.state = ControlState::Normal;
+                    } else if *escape {
+                        self.state = if ch == '\\' {
+                            ControlState::Normal
+                        } else if ch == '\u{1b}' {
+                            ControlState::String { escape: true }
+                        } else {
+                            ControlState::String { escape: false }
+                        };
+                    } else if ch == '\u{1b}' {
+                        *escape = true;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.state = ControlState::Normal;
+    }
+}
+
 pub(crate) fn sanitize_preview(text: &str) -> String {
     redact_sensitive_text(strip_control_sequences(text).as_str())
 }
