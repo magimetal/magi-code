@@ -132,7 +132,7 @@ fn all_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
         total += summary.total;
     }
 
-    assert_eq!(total, 75);
+    assert_eq!(total, 74);
 }
 
 struct SyntheticAllToolAgent;
@@ -265,25 +265,20 @@ fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Valu
     } else if instruction.contains("limit the search to 3") {
         vec![(
             "web_search",
-            json!({"query": "reqwest blocking client docs", "numResults": 3}),
+            json!({"queries": ["reqwest blocking client docs"], "numResults": 3}),
         )]
     } else if instruction.contains("recencyFilter week") {
         vec![(
             "web_search",
-            json!({"query": "Anthropic Messages API updates", "recencyFilter": "week"}),
+            json!({"queries": ["Anthropic Messages API updates"], "recencyFilter": "week"}),
         )]
     } else if instruction.contains("domainFilter") {
         vec![(
             "web_search",
-            json!({"query": "reqwest rustls blocking client", "domainFilter": ["docs.rs"], "numResults": 5}),
-        )]
-    } else if instruction.contains("identical duplicates") {
-        vec![(
-            "web_search",
-            json!({"query": "Rust official website", "queries": ["Rust official website"]}),
+            json!({"queries": ["reqwest rustls blocking client"], "domainFilter": ["docs.rs"], "numResults": 5}),
         )]
     } else if instruction.contains("Rust 2024 edition guide") {
-        vec![("web_search", json!({"query": "Rust 2024 edition guide"}))]
+        vec![("web_search", json!({"queries": ["Rust 2024 edition guide"]}))]
     } else if instruction.contains("Open https://example.com in a real browser") {
         vec![("browser", json!({"command": "open https://example.com"}))]
     } else if instruction.contains("browser command snapshot") {

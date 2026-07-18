@@ -867,7 +867,7 @@ mod tests {
         );
 
         let web = tool_display_summary(
-            &call("web_search", json!({"query":"rust"})),
+            &call("web_search", json!({"queries":["rust"]})),
             &result(
                 "web_search",
                 true,

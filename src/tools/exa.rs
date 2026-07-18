@@ -758,7 +758,7 @@ mod tests {
         env.remove_var("EXA_API_KEY");
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let result = runtime.dispatch("web_search", json!({"query":"rust"}));
+        let result = runtime.dispatch("web_search", json!({"queries":["rust"]}));
         assert!(!result.success);
         assert!(result.content.contains("EXA_API_KEY"));
         assert!(!result.content.contains("sk-"));
@@ -773,7 +773,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
         let args =
-            serde_json::from_value::<WebSearchArgs>(json!({"query":" rust ","numResults":3}))
+            serde_json::from_value::<WebSearchArgs>(json!({"queries":[" rust "],"numResults":3}))
                 .unwrap()
                 .validate()
                 .unwrap();
@@ -809,7 +809,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
         let args = serde_json::from_value::<WebSearchArgs>(json!({
-            "query":"rust",
+            "queries":["rust"],
             "includeContent": true,
             "recencyFilter":"week",
             "domainFilter":["example.com", "-old.example.com"]
@@ -969,7 +969,7 @@ mod tests {
     }
 
     #[test]
-    fn web_search_whitespace_query_with_queries_uses_non_empty_queries() {
+    fn web_search_trims_query_before_request() {
         let response = http_ok(
             r#"{"results":[{"title":"Rust","url":"https://rust.example","highlights":["safe"]}]}"#,
         );
@@ -978,7 +978,6 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
         let args = serde_json::from_value::<WebSearchArgs>(json!({
-            "query":"   ",
             "queries":[" rust "]
         }))
         .unwrap()
@@ -993,47 +992,6 @@ mod tests {
         assert!(request.contains("\"query\":\"rust\""), "{request}");
         assert!(!request.contains("\"query\":\"\""), "{request}");
         assert!(result.success, "{}", result.content);
-    }
-
-    #[test]
-    fn web_search_live_smoke_duplicate_query_args_normalize_to_single_request() {
-        let body = r#"{"results":[{"title":"Rust","url":"https://www.rust-lang.org","highlights":["official Rust site"]}]}"#;
-        let response = http_ok(body);
-        let (base, rx, handle) = fake_server(Box::leak(response.into_boxed_str()));
-        let client = ExaClient::for_test(&base);
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let args = serde_json::from_value::<WebSearchArgs>(json!({
-            "query":"Rust programming language official website",
-            "queries":["Rust programming language official website"],
-            "numResults":2,
-            "includeContent":false,
-            "recencyFilter":"year",
-            "domainFilter":[]
-        }))
-        .unwrap()
-        .validate()
-        .unwrap();
-
-        assert_eq!(
-            args.normalized_queries(),
-            vec!["Rust programming language official website".to_string()]
-        );
-        assert!(args.queries.is_none());
-
-        let result = runtime.web_search_with_client(args, &client);
-        handle.join().unwrap();
-        let request = rx.recv().unwrap();
-
-        assert!(
-            request.contains("\"query\":\"Rust programming language official website\""),
-            "{request}"
-        );
-        assert!(request.contains("\"numResults\":2"), "{request}");
-        assert!(request.contains("startPublishedDate"), "{request}");
-        assert!(result.success, "{}", result.content);
-        assert_eq!(result.metadata[meta::QUERY_COUNT], 1);
-        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
     }
 
     #[test]

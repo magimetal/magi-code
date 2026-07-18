@@ -379,7 +379,10 @@ fn runtime_argument_validation_rejects_unknown_fields() {
         parallel.content
     );
 
-    let web = runtime.dispatch("web_search", json!({"query":"rust", "unexpected": true}));
+    let web = runtime.dispatch(
+        "web_search",
+        json!({"queries":["rust"], "unexpected": true}),
+    );
     assert!(!web.success);
     assert!(web.content.contains("unknown field"), "{}", web.content);
 

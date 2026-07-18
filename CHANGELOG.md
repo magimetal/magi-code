@@ -6,6 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-07-18
+
+### Changed
+
+- `web_search` now requires a non-empty `queries` array for every request; single searches use one array item, while batched searches use up to five items.
+- Improved test failure isolation and scoped reruns by separating root library, binary, integration, doctest, and eval commands in CI; added maintainer commands for focused module execution. This does not claim a serial aggregate wall-time reduction.
+
 ### Fixed
 
 - Fixed issue #316: session scope discovery is cached per process, with deterministic non-skipping coverage for Git/worktree resolution and macOS verification.
@@ -15,13 +22,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed issue #321: replaced unsafe grep mmap reads with bounded buffered reads, preserving byte limits while handling mutable workspace files safely.
 - Fixed issue #322: reduced streamed transcript rendering work with incremental thinking updates, borrowed assistant deltas, batched rich writes, and bounded thinking flushes while preserving output and redaction semantics.
 
-### Changed
-
-- Improved test failure isolation and scoped reruns by separating root library, binary, integration, doctest, and eval commands in CI; added maintainer commands for focused module execution. This does not claim a serial aggregate wall-time reduction.
-
 ### Documentation
 
-- Documented deterministic test partitions, Cargo filter scope limitations, and focused maintainer test commands.
+- Documented deterministic test partitions, Cargo filter scope limitations, focused maintainer test commands, and the queries-only `web_search` contract.
 
 ## [0.58.0] - 2026-07-17
 

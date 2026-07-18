@@ -268,13 +268,13 @@ impl ToolCapability {
             Self::WebSearch => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512},
                     (arg_key::QUERIES): {"type": "array", "minItems": 1, "maxItems": WEB_SEARCH_MAX_QUERIES, "items": {"type": "string", "minLength": 1, "maxLength": 512}},
                     (arg_key::NUM_RESULTS): {"type": "integer", "minimum": 1, "maximum": WEB_SEARCH_MAX_RESULTS},
                     (arg_key::INCLUDE_CONTENT): {"type": "boolean"},
                     (arg_key::RECENCY_FILTER): {"type": "string", "enum": ["day", "week", "month", "year"]},
                     (arg_key::DOMAIN_FILTER): {"type": "array", "maxItems": WEB_SEARCH_MAX_DOMAINS, "items": {"type": "string", "minLength": 1, "maxLength": 253}}
                 },
+                "required": [arg_key::QUERIES],
                 "additionalProperties": false,
                 "x-outputMaxBytes": 49152
             }),
@@ -482,6 +482,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn web_search_schema_requires_queries_array_contract() {
+        let definition = ToolCapability::WebSearch.provider_definition_json();
+        let parameters = &definition["parameters"];
+        assert_eq!(parameters["required"], json!(["queries"]));
+        assert_eq!(parameters["additionalProperties"], false);
+        assert!(parameters["properties"].get("query").is_none());
+        let queries = &parameters["properties"]["queries"];
+        assert_eq!(queries["minItems"], json!(1));
+        assert_eq!(queries["maxItems"], json!(5));
+        assert_eq!(queries["items"]["minLength"], json!(1));
+        assert_eq!(queries["items"]["maxLength"], json!(512));
     }
 
     #[test]

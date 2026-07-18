@@ -204,8 +204,7 @@ fn web_search_schema_and_validation_are_bounded() {
 
     let (_temp, runtime) = runtime();
 
-    let duplicate = serde_json::from_value::<WebSearchArgs>(json!({
-        "query":"Rust programming language official website",
+    let args = serde_json::from_value::<WebSearchArgs>(json!({
         "queries":["Rust programming language official website"],
         "numResults":2,
         "includeContent":false,
@@ -216,39 +215,38 @@ fn web_search_schema_and_validation_are_bounded() {
     .validate()
     .unwrap();
     assert_eq!(
-        duplicate.normalized_queries(),
+        args.normalized_queries(),
         vec!["Rust programming language official website".to_string()]
     );
-    assert!(duplicate.queries.is_none());
 
     for args in [
         json!({}),
-        json!({"query":"   "}),
+        json!({"queries":["   "]}),
         json!({"query":"one", "queries":["two"]}),
         json!({"queries":["one", "two", "three", "four", "five", "six"]}),
-        json!({"query":"one", "numResults":0}),
-        json!({"query":"one", "numResults":11}),
-        json!({"query":"one", "recencyFilter":"hour"}),
-        json!({"query":"one", "domainFilter":["https://example.com"]}),
-        json!({"query":"one", "domainFilter":["example.com/path"]}),
-        json!({"query":"one", "domainFilter":["example.com:443"]}),
-        json!({"query":"one", "domainFilter":[".example.com"]}),
-        json!({"query":"one", "domainFilter":["example.com."]}),
-        json!({"query":"one", "domainFilter":["example..com"]}),
-        json!({"query":"one", "domainFilter":["bad_domain.com"]}),
-        json!({"query":"one", "domainFilter":["*.example.com"]}),
-        json!({"query":"one", "domainFilter":["good.-bad.com"]}),
-        json!({"query":"one", "domainFilter":["bad-.example.com"]}),
-        json!({"query":"one", "domainFilter":[format!("{}.com", "a".repeat(64))]}),
-        json!({"query":"one", "domainFilter":["--example.com"]}),
-        json!({"query":"one", "domainFilter":["-"]}),
+        json!({"queries":["one"], "numResults":0}),
+        json!({"queries":["one"], "numResults":11}),
+        json!({"queries":["one"], "recencyFilter":"hour"}),
+        json!({"queries":["one"], "domainFilter":["https://example.com"]}),
+        json!({"queries":["one"], "domainFilter":["example.com/path"]}),
+        json!({"queries":["one"], "domainFilter":["example.com:443"]}),
+        json!({"queries":["one"], "domainFilter":[".example.com"]}),
+        json!({"queries":["one"], "domainFilter":["example.com."]}),
+        json!({"queries":["one"], "domainFilter":["example..com"]}),
+        json!({"queries":["one"], "domainFilter":["bad_domain.com"]}),
+        json!({"queries":["one"], "domainFilter":["*.example.com"]}),
+        json!({"queries":["one"], "domainFilter":["good.-bad.com"]}),
+        json!({"queries":["one"], "domainFilter":["bad-.example.com"]}),
+        json!({"queries":["one"], "domainFilter":[format!("{}.com", "a".repeat(64))]}),
+        json!({"queries":["one"], "domainFilter":["--example.com"]}),
+        json!({"queries":["one"], "domainFilter":["-"]}),
     ] {
         let result = runtime.dispatch("web_search", args);
         assert!(!result.success, "accepted invalid args: {}", result.content);
     }
 
     let valid_domains = serde_json::from_value::<WebSearchArgs>(json!({
-        "query":"one",
+        "queries":["one"],
         "domainFilter":["example.com", "sub.example-123.com", "-old.example.com"]
     }))
     .unwrap()

@@ -484,7 +484,13 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             }
         }
         Some(ToolCapability::WebSearch) => {
-            push_arg_string(lines, label::QUERY, &call.arguments, arg_key::QUERY);
+            push_arg_or_meta_string_array(
+                lines,
+                label::QUERY,
+                &call.arguments,
+                &result.metadata,
+                arg_key::QUERIES,
+            );
             push_meta_value(
                 lines,
                 label::QUERY_COUNT,
@@ -739,17 +745,24 @@ fn tool_label(call: &ToolCall) -> String {
             .and_then(Value::as_array)
             .map(|tasks| format!("subagents · {}", task_count_label(tasks.len())))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::WebSearch | ToolCapability::CodeSearch) => {
-            string_arg(&call.arguments, arg_key::QUERY)
-                .or_else(|| {
-                    call.arguments
-                        .get(arg_key::QUERIES)
-                        .and_then(Value::as_array)
-                        .map(|queries| format!("{} queries", queries.len()))
-                })
-                .map(|query| format!("{} {query}", call.name))
-                .unwrap_or_else(|| call.name.clone())
+        Some(ToolCapability::WebSearch) => {
+            let queries = call
+                .arguments
+                .get(arg_key::QUERIES)
+                .and_then(Value::as_array);
+            let label = match queries {
+                Some(queries) if queries.len() == 1 => queries[0]
+                    .as_str()
+                    .map(redact_sensitive_text)
+                    .map(|query| format!("{} {query}", call.name)),
+                Some(queries) => Some(format!("{} {} queries", call.name, queries.len())),
+                None => None,
+            };
+            label.unwrap_or_else(|| call.name.clone())
         }
+        Some(ToolCapability::CodeSearch) => string_arg(&call.arguments, arg_key::QUERY)
+            .map(|query| format!("{} {query}", call.name))
+            .unwrap_or_else(|| call.name.clone()),
         None => call.name.clone(),
     }
 }
@@ -804,8 +817,6 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
                 .map(|queries| queries.len())
             {
                 metadata.push((meta::QUERY_COUNT.to_string(), query_count.to_string()));
-            } else {
-                metadata.push((meta::QUERY_COUNT.to_string(), "1".to_string()));
             }
         }
         Some(ToolCapability::CodeSearch) | Some(ToolCapability::ViewImage) => {}
@@ -1759,7 +1770,7 @@ mod tests {
         let web = format_tool_block(
             &call(
                 "web_search",
-                json!({"query":"rust", "includeContent": true}),
+                json!({"queries":["rust"], "includeContent": true}),
             ),
             &result(
                 "web_search",

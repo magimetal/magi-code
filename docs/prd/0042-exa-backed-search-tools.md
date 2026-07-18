@@ -26,11 +26,10 @@ Users need built-in `web_search` and `code_search` tools backed by EXA so the as
 
 - Add two provider-visible built-in tools named `web_search` and `code_search`.
 - Back both tools with EXA search APIs or EXA MCP endpoints, with the exact transport documented and tested by implementation.
-- `web_search` supports a single query or batched queries, result count limits, optional recency filtering, optional include/exclude domain filtering, and optional inline source content when supported by the selected EXA path.
-- `code_search` accepts one programming-focused query and returns EXA-backed code/documentation/search context optimized for API references, official docs, examples, and GitHub/code sources.
+- `web_search` supports one or more queries in a required `queries` array, with a one-item array for a single search, result count limits, optional recency filtering, optional include/exclude domain filtering, and optional inline source content when supported by the selected EXA path.
 - Tool outputs include readable text plus source titles/URLs/snippets where EXA returns them.
 - Tool calls and results remain bounded by request timeout, result count, output-size, and fetched-content limits.
-- Missing query, invalid argument, auth/config, network, rate-limit, malformed EXA response, and timeout cases return clear tool errors without panics.
+- Missing `queries`, invalid argument, auth/config, network, rate-limit, malformed EXA response, and timeout cases return clear tool errors without panics.
 - EXA secret material is read only from documented secret sources such as `EXA_API_KEY` or another explicitly documented magi-code auth mechanism; non-secret settings may configure behavior, but API keys do not belong in `settings.json`.
 - All diagnostics, metadata, hook payloads, display output, tests, fixtures, and docs redact EXA API keys and bearer/header values.
 - Update README and prompt/tool guidance so users and assistants know tool names, arguments, limits, auth setup, and when to prefer `web_search` vs `code_search`.
@@ -49,29 +48,29 @@ Users need built-in `web_search` and `code_search` tools backed by EXA so the as
 
 ## Acceptance Criteria
 
-- [ ] Provider tool definitions include built-in tools named exactly `web_search` and `code_search`; existing tool names and dispatch aliases keep working.
-- [ ] `web_search` schema accepts `query?: string`, `queries?: string[]`, `numResults?: integer`, `includeContent?: boolean`, `recencyFilter?: "day" | "week" | "month" | "year"`, and `domainFilter?: string[]`, rejects unknown properties, and validates that at least one non-empty query is provided.
-- [ ] `web_search` enforces documented result-count bounds, including default results per query and maximum results per query.
-- [ ] `web_search` can run one query and multiple queries; multi-query output keeps each query section distinguishable and reports aggregate result metadata.
-- [ ] `web_search` returns source titles, URLs, snippets or answer text when EXA provides them, and clearly states when no results are returned.
-- [ ] `web_search` maps recency filters and domain include/exclude filters into the chosen EXA request path or returns a documented unsupported-argument error if a selected EXA path cannot honor them.
-- [ ] `includeContent` returns bounded source text only when supported; returned inline content is truncated or capped with an explicit marker rather than silently becoming unbounded.
-- [ ] `code_search` schema accepts `query: string` and optional `maxTokens?: integer`, rejects unknown properties, validates a non-empty query, and enforces documented min/max/default context bounds.
-- [ ] `code_search` enriches or scopes the query for code/documentation results and returns source/search context useful for programming tasks without requiring the assistant to call `web_search` first.
-- [ ] `code_search` output preserves source URLs and separates searched results from any fetched or expanded context.
-- [ ] Both tools use EXA through the documented transport and never fall back to general shell commands or arbitrary HTTP URLs supplied by the assistant.
-- [ ] If EXA auth is required and no configured credential is available, both tools fail with a clear local diagnostic naming the expected secret source without echoing secret values.
-- [ ] If implementation supports unauthenticated EXA MCP fallback, fallback behavior, limitations, and failure modes are documented and covered by tests.
-- [ ] EXA API keys and authorization headers are never included in provider-visible tool output, session JSONL, hook diagnostics, display metadata, test fixtures, README examples, panic messages, or debug logs.
-- [ ] EXA HTTP/MCP errors, 4xx/5xx responses, malformed responses, rate limits, network failures, and timeouts produce bounded error messages with response bodies truncated and secrets redacted.
-- [ ] Tool execution is cancellable through existing agent/TUI cancellation paths and uses a documented timeout.
-- [ ] Tool output and metadata are bounded consistently with existing built-in tool safety posture; oversized EXA responses are truncated or rejected with explicit metadata.
-- [ ] Mission Control and classic shell display show concise tool labels, running state, result counts or context size, query labels, and sanitized errors for both tools.
-- [ ] Tool-call bash hooks either include the new built-in tools in include/exclude matching or explicitly document/test why network search tools are excluded from hooks.
-- [ ] README documents setup, tool names, arguments, examples, limits, credential handling, redaction guarantees, and the difference between `web_search` and `code_search`.
-- [ ] Prompt/tool guidance tells assistants when to use `web_search` for general current information and `code_search` for programming examples/API references.
-- [ ] Focused automated tests cover provider schemas, dispatch validation, success response mapping with mocked EXA responses, auth-missing behavior, error redaction, timeout/cancellation behavior where practical, output bounding, display metadata, and README/config example non-secret guarantees.
-- [ ] Existing verification commands pass for the implementation: `cargo fmt --check`, `cargo check`, `cargo test`, `cargo clippy -- -D warnings`, and `cargo run --bin magi-code -- --help`.
+- [x] Provider tool definitions include built-in tools named exactly `web_search` and `code_search`; existing tool names and dispatch aliases keep working.
+- [x] `web_search` schema accepts required `queries: string[]` with 1–5 items (use one item for a single search), `numResults?: integer`, `includeContent?: boolean`, `recencyFilter?: "day" | "week" | "month" | "year"`, and `domainFilter?: string[]`, rejects unknown properties, and validates non-empty query items.
+- [x] `web_search` enforces documented result-count bounds, including default results per query and maximum results per query.
+- [x] `web_search` can run one query from a one-item `queries` array and multiple queries; multi-query output keeps each query section distinguishable and reports aggregate result metadata.
+- [x] `web_search` returns source titles, URLs, snippets or answer text when EXA provides them, and clearly states when no results are returned.
+- [x] `web_search` maps recency filters and domain include/exclude filters into the chosen EXA request path or returns a documented unsupported-argument error if a selected EXA path cannot honor them.
+- [x] `includeContent` returns bounded source text only when supported; returned inline content is truncated or capped with an explicit marker rather than silently becoming unbounded.
+- [x] `code_search` schema accepts `query: string` and optional `maxTokens?: integer`, rejects unknown properties, validates a non-empty query, and enforces documented min/max/default context bounds.
+- [x] `code_search` enriches or scopes the query for code/documentation results and returns source/search context useful for programming tasks without requiring the assistant to call `web_search` first.
+- [x] `code_search` output preserves source URLs and separates searched results from any fetched or expanded context.
+- [x] Both tools use EXA through the documented transport and never fall back to general shell commands or arbitrary HTTP URLs supplied by the assistant.
+- [x] If EXA auth is required and no configured credential is available, both tools fail with a clear local diagnostic naming the expected secret source without echoing secret values.
+- [x] If implementation supports unauthenticated EXA MCP fallback, fallback behavior, limitations, and failure modes are documented and covered by tests.
+- [x] EXA API keys and authorization headers are never included in provider-visible tool output, session JSONL, hook diagnostics, display metadata, test fixtures, README examples, panic messages, or debug logs.
+- [x] EXA HTTP/MCP errors, 4xx/5xx responses, malformed responses, rate limits, network failures, and timeouts produce bounded error messages with response bodies truncated and secrets redacted.
+- [x] Tool execution is cancellable through existing agent/TUI cancellation paths and uses a documented timeout.
+- [x] Tool output and metadata are bounded consistently with existing built-in tool safety posture; oversized EXA responses are truncated or rejected with explicit metadata.
+- [x] Mission Control and classic shell display show concise tool labels, running state, result counts or context size, query labels, and sanitized errors for both tools.
+- [x] Tool-call bash hooks either include the new built-in tools in include/exclude matching or explicitly document/test why network search tools are excluded from hooks.
+- [x] README documents setup, tool names, arguments, examples, limits, credential handling, redaction guarantees, and the difference between `web_search` and `code_search`.
+- [x] Prompt/tool guidance tells assistants when to use `web_search` for general current information and `code_search` for programming examples/API references.
+- [x] Focused automated tests cover provider schemas, dispatch validation, success response mapping with mocked EXA responses, auth-missing behavior, error redaction, timeout/cancellation behavior where practical, output bounding, display metadata, and README/config example non-secret guarantees.
+- [x] Existing verification commands pass for the implementation: `cargo fmt --check`, `cargo check`, `cargo test`, `cargo clippy -- -D warnings`, and `cargo run --bin magi-code -- --help`.
 
 ## Technical Surface
 
@@ -108,3 +107,5 @@ Users need built-in `web_search` and `code_search` tools backed by EXA so the as
 - 2026-05-26: Draft created for EXA-backed `web_search` and `code_search` built-in tool scope.
 - 2026-05-26: Moved to Active after implementation plan review passed.
 - 2026-05-26: Marked Completed after implementation passed execution review; provider-visible `web_search` and `code_search`, direct EXA REST transport, env-only `EXA_API_KEY`, bounded outputs, README/prompt guidance, display/redaction support, and focused fake-server tests delivered. Verification passed: `cargo fmt --check`, `cargo check`, `cargo test` (967 passed, 0 failed, 3 ignored), `cargo clippy -- -D warnings`, and `cargo run --bin magi-code -- --help`; live EXA smoke intentionally not run.
+- 2026-07-08: Refined completed `web_search` contract to require non-empty `queries` arrays; single searches use one array item, with schema/runtime bounds aligned.
+- 2026-07-08: Documentation closure verified after the queries-only contract refinement; completed status, acceptance criteria, ADR cross-link, feature guidance, prompt source, and PRD index align with shipped behavior.

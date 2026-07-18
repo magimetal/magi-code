@@ -20,7 +20,7 @@ fn web_search_cases_parse_from_directory() {
         .map(|case| case.name.as_str())
         .collect::<Vec<_>>();
 
-    assert_eq!(cases.len(), 6);
+    assert_eq!(cases.len(), 5);
     assert_eq!(
         names,
         vec![
@@ -29,7 +29,6 @@ fn web_search_cases_parse_from_directory() {
             "web_search_num_results",
             "web_search_recency_filter",
             "web_search_domain_filter",
-            "web_search_duplicate_query_normalization",
         ]
     );
 }
@@ -49,8 +48,8 @@ fn synthetic_web_search_artifacts_pass_all_web_search_cases() {
 
     let summary = run_cases_with_agent(&config, &cases, &agent).expect("run synthetic cases");
 
-    assert_eq!(summary.total, 6);
-    assert_eq!(summary.passed, 6);
+    assert_eq!(summary.total, 5);
+    assert_eq!(summary.passed, 5);
     assert!(summary.all_passed());
 }
 
@@ -100,7 +99,7 @@ fn all_three_poc_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
     assert!(web_summary.all_passed());
     assert_eq!(
         read_summary.total + bash_summary.total + web_summary.total,
-        25
+        24
     );
 }
 
@@ -194,14 +193,12 @@ fn web_search_args_for_instruction(instruction: &str) -> serde_json::Value {
     if instruction.contains("queries array") {
         json!({"queries": ["Ratatui layout constraints", "Ratatui buffer rendering"]})
     } else if instruction.contains("limit the search to 3") {
-        json!({"query": "reqwest blocking client docs", "numResults": 3})
+        json!({"queries": ["reqwest blocking client docs"], "numResults": 3})
     } else if instruction.contains("recencyFilter week") {
-        json!({"query": "Anthropic Messages API updates", "recencyFilter": "week"})
+        json!({"queries": ["Anthropic Messages API updates"], "recencyFilter": "week"})
     } else if instruction.contains("domainFilter") {
-        json!({"query": "reqwest rustls blocking client", "domainFilter": ["docs.rs"], "numResults": 5})
-    } else if instruction.contains("identical duplicates") {
-        json!({"query": "Rust official website", "queries": ["Rust official website"]})
+        json!({"queries": ["reqwest rustls blocking client"], "domainFilter": ["docs.rs"], "numResults": 5})
     } else {
-        json!({"query": "Rust 2024 edition guide"})
+        json!({"queries": ["Rust 2024 edition guide"]})
     }
 }
