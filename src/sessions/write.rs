@@ -956,6 +956,39 @@ mod tests {
     }
 
     #[test]
+    fn persisted_redaction_preserves_generic_fields_and_hides_credentials() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "tool_result",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({
+                    "code": 200,
+                    "key": "value",
+                    "nested": {"code": "ok", "api_key": "api-secret"},
+                    "provider_api_key": "provider-secret"
+                }),
+            ))
+            .unwrap();
+
+        let payload = session.read_events().unwrap().remove(0).payload;
+        assert_eq!(payload["code"], 200);
+        assert_eq!(payload["key"], "value");
+        assert_eq!(payload["nested"]["code"], "ok");
+        assert_eq!(payload["nested"]["api_key"], "<redacted>");
+        assert_eq!(payload["provider_api_key"], "<redacted>");
+
+        let persisted = fs::read_to_string(session.path()).unwrap();
+        assert!(persisted.contains("\"code\":200"));
+        assert!(persisted.contains("\"key\":\"value\""));
+        assert!(!persisted.contains("api-secret"));
+        assert!(!persisted.contains("provider-secret"));
+    }
+
+    #[test]
     fn redaction_preserves_numeric_token_usage_fields() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));

@@ -120,7 +120,7 @@ fn pending_may_start_secret(text: &str) -> bool {
     if normalized.contains('=') || normalized.contains(':') {
         return normalized.split(['=', ':']).next().is_some_and(|key| {
             let key = key.trim_matches(|ch: char| matches!(ch, '"' | '\''));
-            key == "key" || is_credential_like_key(key)
+            is_credential_like_key(key)
         });
     }
     if matches!(normalized.as_str(), "sk" | "sk_" | "eyj") {
@@ -155,7 +155,6 @@ fn pending_may_start_secret(text: &str) -> bool {
         "accountid",
         "chatgpt_",
         "chatgpt_account_id",
-        "code",
     ]
     .iter()
     .any(|prefix| prefix.starts_with(normalized.as_str()) || normalized.starts_with(prefix))
@@ -184,7 +183,6 @@ pub(crate) fn is_credential_like_key(key: &str) -> bool {
             | "clientsecret"
             | "account_id"
             | "accountid"
-            | "code"
             | "chatgpt_account_id"
     ) || normalized.ends_with("_api_key")
         || normalized.ends_with("_secret")
@@ -212,7 +210,7 @@ fn assignment_regex() -> &'static Regex {
     REGEX.get_or_init(|| {
         Regex::new(
             r#"(?ix)
-            (?P<key>["']?\b(?:authorization|exa[_-]?api[_-]?key|api[_-]?key|key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|account[_-]?id|accountId|chatgpt-account-id|code)\b["']?)
+            (?P<key>["']?\b(?:authorization|exa[_-]?api[_-]?key|api[_-]?key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|account[_-]?id|accountId|chatgpt-account-id)\b["']?)
             (?P<sep>\s*[:=]\s*)
             (?P<value>"[^"]*"|'[^']*'|[^\s,;}]+)
             "#,
@@ -293,16 +291,31 @@ mod tests {
     }
 
     #[test]
-    fn streaming_redactor_holds_split_key_assignment_until_flush() {
-        let mut redactor = StreamingRedactor::default();
-        let mut emitted = String::new();
-        emitted.push_str(&redactor.push("key="));
-        emitted.push_str(&redactor.push("abc123secret"));
-        assert_eq!(emitted, "");
+    fn generic_assignments_remain_unchanged_across_streaming_boundaries() {
+        for (prefix, value) in [("key", "value"), ("code", "200"), ("code", "ok")] {
+            let input = format!("{prefix}: {value}");
+            assert_eq!(redact_sensitive_text(&input), input);
 
-        emitted.push_str(&redactor.flush());
-        assert_eq!(emitted, "key=<redacted>");
-        assert!(!emitted.contains("abc123secret"));
+            let mut redactor = StreamingRedactor::default();
+            let mut streamed = String::new();
+            for chunk in input.as_bytes().chunks(2) {
+                streamed.push_str(&redactor.push(std::str::from_utf8(chunk).unwrap()));
+            }
+            streamed.push_str(&redactor.flush());
+            assert_eq!(streamed, input);
+        }
+    }
+
+    #[test]
+    fn credential_assignments_remain_redacted_after_policy_narrowing() {
+        let input =
+            "api_key = api-secret authorization: Bearer abcdefghijk exa_api_key=provider-secret";
+        let redacted = redact_sensitive_text(input);
+        assert!(
+            redacted
+                == "api_key = <redacted> authorization: <redacted> <redacted> exa_api_key=<redacted>",
+            "{redacted:?}"
+        );
     }
 
     #[test]
