@@ -345,42 +345,66 @@ where
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
             drop(receiver);
-            join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+            let joined =
+                join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+            let cleanup = if joined {
+                ""
+            } else {
+                "; provider header worker detached after 100ms grace period; it still occupies capacity until it exits"
+            };
             Err(ProviderError::transport(format!(
-                "provider response header timeout after {}s without bytes",
-                idle_timeout.as_secs()
+                "provider response header timeout after {}s without bytes{}",
+                idle_timeout.as_secs(),
+                cleanup
             ))
             .into())
         }
         Err(mpsc::RecvTimeoutError::Disconnected) if cancellation.is_canceled() => {
             drop(receiver);
-            join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
-            cancellation.check()?;
-            Err(ProviderError::transport(
-                "provider response header wait worker disconnected".to_string(),
-            )
-            .into())
+            let joined =
+                join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+            let error: anyhow::Error = cancellation.check().unwrap_err();
+            Err(if joined {
+                error
+            } else {
+                provider_cleanup_context(
+                    error,
+                    "provider header worker cleanup incomplete after 100ms grace period; detached worker still occupies capacity until it exits",
+                )
+            })
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             drop(receiver);
-            join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
-            Err(ProviderError::transport(
+            let joined =
+                join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+            let error: anyhow::Error = ProviderError::transport(
                 "provider response header wait worker disconnected".to_string(),
             )
-            .into())
+            .into();
+            Err(if joined {
+                error
+            } else {
+                provider_cleanup_context(
+                    error,
+                    "provider header worker cleanup incomplete after 100ms grace period; detached worker still occupies capacity until it exits",
+                )
+            })
         }
     }
 }
 
-pub(crate) fn join_provider_worker_with_timeout(handle: thread::JoinHandle<()>, timeout: Duration) {
+pub(crate) fn join_provider_worker_with_timeout(
+    handle: thread::JoinHandle<()>,
+    timeout: Duration,
+) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         if handle.is_finished() {
             let _ = handle.join();
-            return;
+            return true;
         }
         if Instant::now() >= deadline {
-            return;
+            return false;
         }
         thread::sleep(PROVIDER_WORKER_SHUTDOWN_POLL_INTERVAL);
     }
@@ -394,6 +418,13 @@ fn recv_timeout_cancellable<T>(
     const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
     let start = Instant::now();
     loop {
+        match receiver.try_recv() {
+            Ok(value) => return Ok(value),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                return Err(mpsc::RecvTimeoutError::Disconnected);
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
         if cancellation.is_canceled() {
             return Err(mpsc::RecvTimeoutError::Disconnected);
         }
@@ -411,6 +442,11 @@ fn recv_timeout_cancellable<T>(
             }
         }
     }
+}
+
+fn provider_cleanup_context(error: anyhow::Error, detail: &str) -> anyhow::Error {
+    let summary = error.to_string();
+    error.context(format!("{detail}: {summary}"))
 }
 
 pub(crate) fn stream_reader_with_idle_timeout<R>(
@@ -447,7 +483,7 @@ where
             }
         })
         .map_err(|error| ProviderError::transport(error.to_string()))?;
-    let cleanup = StreamReaderCleanup {
+    let mut cleanup = StreamReaderCleanup {
         receiver: Some(receiver),
         worker: Some(worker),
     };
@@ -456,32 +492,83 @@ where
         let timeout = stream_receive_timeout(idle_timeout, semantic_deadline);
         match recv_timeout_cancellable(cleanup.receiver.as_ref().unwrap(), timeout, cancellation) {
             Ok(Ok(bytes)) if bytes.is_empty() => break,
-            Ok(Ok(bytes)) => dispatch_utf8_bytes(&mut pending_utf8, &bytes, on_chunk)?,
-            Ok(Err(error)) => return Err(ProviderError::transport(error.to_string()).into()),
+            Ok(Ok(bytes)) => {
+                if let Err(error) = dispatch_utf8_bytes(&mut pending_utf8, &bytes, on_chunk) {
+                    let joined = cleanup.finish();
+                    return Err(if joined {
+                        error
+                    } else {
+                        provider_cleanup_context(
+                            error,
+                            "provider stream reader cleanup incomplete after 100ms grace period; detached worker still occupies capacity until it exits",
+                        )
+                    });
+                }
+            }
+            Ok(Err(error)) => {
+                let error: anyhow::Error = ProviderError::transport(error.to_string()).into();
+                let joined = cleanup.finish();
+                return Err(if joined {
+                    error
+                } else {
+                    provider_cleanup_context(
+                        error,
+                        "provider stream reader cleanup incomplete after 100ms grace period; detached worker still occupies capacity until it exits",
+                    )
+                });
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if semantic_deadline.is_some_and(deadline_reached) {
-                    return Err(ProviderError::stream_terminal(
+                let error: anyhow::Error = if semantic_deadline.is_some_and(deadline_reached) {
+                    ProviderError::stream_terminal(
                         "provider stream no semantic progress before timeout",
                     )
-                    .into());
-                }
-                return Err(ProviderError::stream_terminal(format!(
-                    "provider stream idle timeout after {}s without bytes",
-                    idle_timeout.as_secs()
-                ))
-                .into());
+                    .into()
+                } else {
+                    ProviderError::stream_terminal(format!(
+                        "provider stream idle timeout after {}s without bytes",
+                        idle_timeout.as_secs()
+                    ))
+                    .into()
+                };
+                let joined = cleanup.finish();
+                return Err(if joined {
+                    error
+                } else {
+                    provider_cleanup_context(
+                        error,
+                        "provider stream reader cleanup incomplete after 100ms grace period; detached worker still occupies capacity until it exits",
+                    )
+                });
             }
             Err(mpsc::RecvTimeoutError::Disconnected) if cancellation.is_canceled() => {
-                cancellation.check()?;
-                break;
+                let joined = cleanup.finish();
+                let error: anyhow::Error = cancellation.check().unwrap_err();
+                if joined {
+                    return Err(error);
+                }
+                return Err(provider_cleanup_context(
+                    error,
+                    "provider stream reader cleanup incomplete after 100ms grace period; detached worker still occupies capacity until it exits",
+                ));
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
     if !pending_utf8.is_empty() {
         let chunk = std::str::from_utf8(&pending_utf8)?;
-        on_chunk(chunk)?;
+        if let Err(error) = on_chunk(chunk) {
+            let joined = cleanup.finish();
+            return Err(if joined {
+                error
+            } else {
+                provider_cleanup_context(
+                    error,
+                    "provider stream reader cleanup incomplete after 100ms grace period; detached worker still occupies capacity until it exits",
+                )
+            });
+        }
     }
+    let _ = cleanup.finish();
     Ok(())
 }
 
@@ -490,11 +577,20 @@ struct StreamReaderCleanup {
     worker: Option<thread::JoinHandle<()>>,
 }
 
+impl StreamReaderCleanup {
+    fn finish(&mut self) -> bool {
+        self.receiver.take();
+        self.worker.take().is_none_or(|worker| {
+            join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT)
+        })
+    }
+}
+
 impl Drop for StreamReaderCleanup {
     fn drop(&mut self) {
         self.receiver.take();
         if let Some(worker) = self.worker.take() {
-            join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+            let _ = join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
         }
     }
 }
@@ -755,9 +851,10 @@ pub(crate) fn sanitize_provider_error_url(url: &str) -> String {
 mod tests {
     use super::{
         HttpRequest, HttpTransport, PROVIDER_ERROR_BODY_READER_WORKER_LIMIT,
-        PROVIDER_READ_IDLE_TIMEOUT, provider_client, provider_client_builder,
-        provider_client_is_cached, read_bounded_redacted_response_body_with_limit,
-        redact_response_body, reserve_provider_error_body_reader_worker_slot,
+        PROVIDER_HEADER_WAIT_WORKER_LIMIT, PROVIDER_READ_IDLE_TIMEOUT, provider_client,
+        provider_client_builder, provider_client_is_cached,
+        read_bounded_redacted_response_body_with_limit, redact_response_body,
+        reserve_provider_error_body_reader_worker_slot, reserve_provider_header_wait_worker_slot,
         run_provider_header_wait_with_idle_timeout, sanitize_provider_error_url,
         stream_reader_with_idle_timeout,
     };
@@ -767,12 +864,28 @@ mod tests {
         sync::{
             Arc, Mutex, OnceLock,
             atomic::{AtomicBool, Ordering},
+            mpsc,
         },
+        thread,
         time::{Duration, Instant},
     };
 
+    static HEADER_WAIT_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     static STREAM_READER_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    static ERROR_BODY_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
+    fn header_wait_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        HEADER_WAIT_TEST_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+    fn error_body_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        ERROR_BODY_TEST_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
     fn stream_reader_test_lock() -> std::sync::MutexGuard<'static, ()> {
         STREAM_READER_TEST_LOCK
             .get_or_init(|| Mutex::new(()))
@@ -782,6 +895,7 @@ mod tests {
 
     #[test]
     fn provider_error_body_reader_worker_slots_are_hard_capped_and_released() {
+        let _lock = error_body_test_lock();
         let mut slots = Vec::new();
         while let Some(slot) = reserve_provider_error_body_reader_worker_slot() {
             slots.push(slot);
@@ -896,6 +1010,7 @@ mod tests {
 
     #[test]
     fn reqwest_transport_honors_http_request_method() {
+        let _lock = header_wait_test_lock();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!(
             "http://127.0.0.1:{}/v1/models",
@@ -939,6 +1054,7 @@ mod tests {
 
     #[test]
     fn reqwest_transport_send_error_sanitizes_credential_url() {
+        let _lock = header_wait_test_lock();
         let secret = "sk-test-FAKE";
         let request = HttpRequest {
             method: "POST".to_string(),
@@ -963,6 +1079,7 @@ mod tests {
 
     #[test]
     fn provider_error_body_timeout_returns_placeholder_promptly() {
+        let _lock = error_body_test_lock();
         let started = Instant::now();
 
         let body = read_bounded_redacted_response_body_with_limit(
@@ -981,6 +1098,7 @@ mod tests {
 
     #[test]
     fn provider_error_body_normal_read_still_returns_text() {
+        let _lock = error_body_test_lock();
         let body = read_bounded_redacted_response_body_with_limit(
             std::io::Cursor::new(b"plain failure body".to_vec()),
             1024,
@@ -991,14 +1109,30 @@ mod tests {
     }
 
     #[test]
+    fn provider_header_worker_capacity_is_hard_capped_and_released() {
+        let _lock = header_wait_test_lock();
+        let mut slots = Vec::new();
+        while let Some(slot) = reserve_provider_header_wait_worker_slot() {
+            slots.push(slot);
+            assert!(slots.len() <= PROVIDER_HEADER_WAIT_WORKER_LIMIT);
+        }
+        assert_eq!(slots.len(), PROVIDER_HEADER_WAIT_WORKER_LIMIT);
+        assert!(reserve_provider_header_wait_worker_slot().is_none());
+        drop(slots);
+        assert!(reserve_provider_header_wait_worker_slot().is_some());
+    }
+
+    #[test]
     fn provider_header_timeout_returns_before_blocking_send_finishes() {
+        let _lock = header_wait_test_lock();
         let finished = Arc::new(AtomicBool::new(false));
         let operation_finished = Arc::clone(&finished);
+        let (release_tx, release_rx) = mpsc::channel();
         let started = Instant::now();
 
         let error = run_provider_header_wait_with_idle_timeout(
             move || {
-                std::thread::sleep(Duration::from_secs(5));
+                release_rx.recv().unwrap();
                 operation_finished.store(true, Ordering::SeqCst);
                 Ok(())
             },
@@ -1007,13 +1141,23 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(
             error.contains("provider response header timeout"),
             "{error}"
         );
+        assert!(error.contains("detached"), "{error}");
+        assert!(
+            error.contains("occupies capacity until it exits"),
+            "{error}"
+        );
         assert!(!finished.load(Ordering::SeqCst));
+        release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !finished.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "header worker did not exit");
+            thread::yield_now();
+        }
     }
 
     #[test]
@@ -1059,7 +1203,8 @@ mod tests {
         .unwrap_err()
         .to_string();
 
-        assert_eq!(error, "sink failed");
+        assert!(error.contains("sink failed"), "{error}");
+        assert!(error.contains("cleanup incomplete"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(1));
         released.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_secs(1);
@@ -1125,8 +1270,10 @@ mod tests {
 
     #[test]
     fn provider_header_wait_observes_cancellation_before_idle_timeout() {
+        let _lock = header_wait_test_lock();
         let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
             AgentCancellation::default().child_token();
+        let (release_tx, release_rx) = mpsc::channel();
         let started = Instant::now();
         let canceler = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
@@ -1135,7 +1282,7 @@ mod tests {
 
         let error = run_provider_header_wait_with_idle_timeout(
             move || {
-                std::thread::sleep(Duration::from_secs(5));
+                release_rx.recv().unwrap();
                 Ok(())
             },
             Duration::from_secs(5),
@@ -1143,9 +1290,74 @@ mod tests {
         )
         .unwrap_err();
         canceler.join().unwrap();
-
         assert!(is_run_canceled(&error));
         assert!(started.elapsed() < Duration::from_secs(1));
+        release_tx.send(()).unwrap();
+    }
+
+    #[test]
+    fn provider_header_completion_wins_cancellation_race() {
+        let (cancellation, handle) = AgentCancellation::default().child_token();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.send("completed").unwrap();
+        handle.cancel();
+
+        let result =
+            super::recv_timeout_cancellable(&receiver, Duration::from_secs(1), &cancellation)
+                .unwrap();
+        assert_eq!(result, "completed");
+    }
+
+    struct CompletionRaceReader {
+        started: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+        completed: Option<mpsc::Sender<()>>,
+    }
+
+    impl Read for CompletionRaceReader {
+        fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+            self.started.send(()).unwrap();
+            self.release.recv().unwrap();
+            Ok(0)
+        }
+    }
+
+    impl Drop for CompletionRaceReader {
+        fn drop(&mut self) {
+            self.completed.take().unwrap().send(()).unwrap();
+        }
+    }
+    #[test]
+    fn provider_stream_completion_wins_cancellation_race() {
+        let _lock = stream_reader_test_lock();
+        let (cancellation, handle) = AgentCancellation::default().child_token();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (completed_tx, completed_rx) = mpsc::channel();
+        let (result_tx, result_rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let result = stream_reader_with_idle_timeout(
+                CompletionRaceReader {
+                    started: started_tx,
+                    release: release_rx,
+                    completed: Some(completed_tx),
+                },
+                Duration::from_secs(1),
+                &cancellation,
+                None,
+                &mut |_| Ok(()),
+            );
+            result_tx.send(result).unwrap();
+        });
+        started_rx.recv().unwrap();
+        release_tx.send(()).unwrap();
+        completed_rx.recv().unwrap();
+        handle.cancel();
+        result_rx
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
+        worker.join().unwrap();
     }
 
     #[test]
@@ -1174,6 +1386,160 @@ mod tests {
     }
 
     #[test]
+    fn provider_header_cancellation_saturation_recovers_only_after_release() {
+        let _lock = header_wait_test_lock();
+        let baseline = super::PROVIDER_HEADER_WAIT_WORKERS.load(Ordering::SeqCst);
+        let mut callers = Vec::new();
+        let (started_tx, started_rx) = mpsc::channel();
+        for _ in 0..super::PROVIDER_HEADER_WAIT_WORKER_LIMIT {
+            let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
+            let (release_tx, release_rx) = mpsc::channel();
+            let started_tx = started_tx.clone();
+            callers.push((
+                cancel_handle,
+                release_tx,
+                thread::spawn(move || {
+                    run_provider_header_wait_with_idle_timeout(
+                        move || {
+                            started_tx.send(()).unwrap();
+                            release_rx.recv().unwrap();
+                            Ok::<_, anyhow::Error>(())
+                        },
+                        Duration::from_secs(5),
+                        &cancellation,
+                    )
+                }),
+            ));
+        }
+        drop(started_tx);
+        for _ in 0..super::PROVIDER_HEADER_WAIT_WORKER_LIMIT {
+            started_rx.recv().unwrap();
+        }
+        for (cancel_handle, _, _) in &callers {
+            cancel_handle.cancel();
+        }
+        let mut release_txs = Vec::new();
+        for (cancel_handle, release_tx, caller) in callers {
+            let error = caller.join().unwrap().unwrap_err();
+            assert!(
+                is_run_canceled(&error),
+                "cancellation path returned unexpected error: {error}"
+            );
+            release_txs.push((cancel_handle, release_tx));
+        }
+        let saturated = run_provider_header_wait_with_idle_timeout(
+            || Ok::<_, anyhow::Error>(()),
+            Duration::from_secs(1),
+            &AgentCancellation::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(saturated.contains("worker limit reached"), "{saturated}");
+        for (_, release_tx) in release_txs {
+            release_tx.send(()).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while super::PROVIDER_HEADER_WAIT_WORKERS.load(Ordering::SeqCst) > baseline {
+            assert!(Instant::now() < deadline, "header workers did not release");
+            thread::yield_now();
+        }
+        assert!(
+            run_provider_header_wait_with_idle_timeout(
+                || Ok::<_, anyhow::Error>("recovered"),
+                Duration::from_secs(1),
+                &AgentCancellation::default(),
+            )
+            .is_ok()
+        );
+    }
+
+    struct ControlledStreamReader {
+        started: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+
+    impl Read for ControlledStreamReader {
+        fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+            self.started.send(()).unwrap();
+            self.release.recv().unwrap();
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn provider_stream_cancellation_saturation_recovers_only_after_release() {
+        let _lock = stream_reader_test_lock();
+        let baseline = super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst);
+        let (started_tx, started_rx) = mpsc::channel();
+        let mut callers = Vec::new();
+        for _ in 0..super::PROVIDER_STREAM_READER_WORKER_LIMIT {
+            let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
+            let (release_tx, release_rx) = mpsc::channel();
+            let started = started_tx.clone();
+            callers.push((
+                cancel_handle,
+                release_tx,
+                thread::spawn(move || {
+                    stream_reader_with_idle_timeout(
+                        ControlledStreamReader {
+                            started,
+                            release: release_rx,
+                        },
+                        Duration::from_secs(5),
+                        &cancellation,
+                        None,
+                        &mut |_| Ok(()),
+                    )
+                }),
+            ));
+        }
+        drop(started_tx);
+        for _ in 0..super::PROVIDER_STREAM_READER_WORKER_LIMIT {
+            started_rx.recv().unwrap();
+        }
+        for (cancel_handle, _, _) in &callers {
+            cancel_handle.cancel();
+        }
+        let mut release_txs = Vec::new();
+        for (cancel_handle, release_tx, caller) in callers {
+            let error = caller.join().unwrap().unwrap_err().to_string();
+            assert!(error.contains("canceled"), "{error}");
+            release_txs.push((cancel_handle, release_tx));
+        }
+        let saturated = stream_reader_with_idle_timeout(
+            std::io::Cursor::new(b"rejected".to_vec()),
+            Duration::from_secs(1),
+            &AgentCancellation::default(),
+            None,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(saturated.contains("worker limit reached"), "{saturated}");
+        for (_, release_tx) in release_txs {
+            release_tx.send(()).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while super::PROVIDER_STREAM_READER_WORKERS.load(Ordering::SeqCst) > baseline {
+            assert!(Instant::now() < deadline, "stream workers did not release");
+            thread::yield_now();
+        }
+        let mut chunks = Vec::new();
+        stream_reader_with_idle_timeout(
+            std::io::Cursor::new(b"recovered".to_vec()),
+            Duration::from_secs(1),
+            &AgentCancellation::default(),
+            None,
+            &mut |chunk| {
+                chunks.push(chunk.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(chunks, vec!["recovered"]);
+    }
+
+    #[test]
     fn dispatch_utf8_bytes_preserves_split_sequences() {
         let mut pending = Vec::new();
         let mut chunks = Vec::new();
@@ -1199,6 +1565,7 @@ mod tests {
 
     #[test]
     fn provider_error_body_redacts_secret_split_at_display_limit() {
+        let _lock = error_body_test_lock();
         let secret = "sk-fakeBoundarySecret123";
         let body = format!("{} {secret}", "x".repeat(29));
         let redacted = read_bounded_redacted_response_body_with_limit(
@@ -1217,6 +1584,7 @@ mod tests {
 
     #[test]
     fn non_success_body_read_is_bounded_and_redacted() {
+        let _lock = error_body_test_lock();
         let secret = "sk-fakeKeyOnlyForRedactionCoverage123";
         let body = format!("{}{}", "x".repeat(32), secret);
         let redacted = read_bounded_redacted_response_body_with_limit(

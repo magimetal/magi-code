@@ -324,13 +324,14 @@ pub(crate) enum HookAction {
     Fail(HookDiagnostic),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct HookOutcome {
     pub(crate) action: HookAction,
     pub(crate) diagnostics: Vec<HookDiagnostic>,
     pub(crate) lifecycle_records: Vec<HookLifecycleRecord>,
     pub(crate) context_items: Vec<ProviderConversationItem>,
     pub(crate) context_injection_records: Vec<HookContextInjectionRecord>,
+    pub(crate) canceled: bool,
 }
 
 impl HookOutcome {
@@ -344,6 +345,7 @@ impl HookOutcome {
             lifecycle_records,
             context_items: Vec::new(),
             context_injection_records: Vec::new(),
+            canceled: false,
         }
     }
 }

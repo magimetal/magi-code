@@ -5,16 +5,21 @@ use super::{
     MAX_AFFECTED_PATHS, affected_paths_for_call, build_payload, cleanup_payload_ref_path,
     hook_activity_metadata, parse_provider_context_stdout, payload_ref_root,
 };
+use crate::providers::{ChatMessage, ProviderConversationItem, ToolCall};
+use crate::tools::{
+    ToolResult, ToolResultDisplay, ToolSettings,
+    process::{recv_pipe_reader_with_timeout, spawn_bounded_pipe_reader},
+};
 use crate::{
+    agent::cancellation::AgentCancellation,
     config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus,
-        ToolDispatchContext,
+        HookContextMetadata, InvocationMode, ToolDispatchContext,
     },
-    providers::{ChatMessage, ProviderConversationItem, ToolCall},
-    tools::{ToolResult, ToolResultDisplay, ToolSettings},
 };
 use serde_json::{Value, json};
+use std::io::Read;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -1849,4 +1854,144 @@ fn is_inert_false_when_only_message_phase_hooks_configured() {
     let temp = tempfile::TempDir::new().unwrap();
     let runtime = HookRuntime::new(temp.path(), settings, true).unwrap();
     assert!(!runtime.is_inert());
+}
+
+#[cfg(unix)]
+#[test]
+fn canceled_hook_phase_cleans_payload_and_records_sanitized_cancellation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session_id = "abc320";
+    let session_path = temp.path().join("sessions/session.jsonl");
+    fs::create_dir_all(session_path.parent().unwrap()).unwrap();
+    let secret = "hook-secret-320";
+    let runtime = Arc::new(
+        HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                payload: HookPayloadMode::Full,
+                before_tool: vec![HookDefinition {
+                    command: "printf started > hook-started; tail -f /dev/null".into(),
+                    payload: Some(HookPayloadMode::Full),
+                    timeout_seconds: Some(30),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap(),
+    );
+    let canceled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancellation = AgentCancellation::new(Arc::clone(&canceled));
+    let mut hook_context = HookContextMetadata::new(InvocationMode::Print);
+    hook_context.session_id = Some(session_id.into());
+    hook_context.session_path = Some(session_path);
+    let context = ToolDispatchContext::new_with_hook_context_and_cancellation(
+        Some(ActivityId::new("hook-parent")),
+        None,
+        hook_context,
+        cancellation,
+    );
+    let call = call(
+        "write",
+        json!({"path":"file.txt","content":format!("{secret}{}", "x".repeat(HOOK_MAX_STDIN_BYTES + 1))}),
+    );
+    let run_runtime = Arc::clone(&runtime);
+    let handle = std::thread::spawn(move || run_runtime.run_before_with_activity(&call, &context));
+    let started = temp.path().join("hook-started");
+    let payload_root = temp.path().join("sessions/hook-payloads").join(session_id);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while (!started.exists()
+        || !payload_root
+            .read_dir()
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false))
+        && Instant::now() < deadline
+    {
+        std::thread::yield_now();
+    }
+    assert!(started.exists(), "hook process did not start");
+    let payload_dir = payload_root
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let payload_path = payload_dir.join("payload.json");
+    assert!(payload_path.is_file());
+    canceled.store(true, std::sync::atomic::Ordering::SeqCst);
+    let cancel_return = Instant::now();
+    let outcome = handle.join().unwrap();
+    assert!(cancel_return.elapsed() < Duration::from_secs(2));
+    assert!(!payload_path.exists(), "payload ref survived cancellation");
+    assert!(outcome.canceled);
+    assert!(matches!(outcome.action, HookAction::Continue));
+    assert_eq!(outcome.lifecycle_records.len(), 2);
+    assert_eq!(
+        outcome.lifecycle_records[1].status,
+        HookLifecycleStatus::Failed
+    );
+    assert_eq!(
+        outcome.lifecycle_records[1].category,
+        Some(HookFailureCategory::Runner)
+    );
+    assert!(
+        !outcome.diagnostics.is_empty(),
+        "records={:?}",
+        outcome.lifecycle_records
+    );
+    let text = format!("{:?}", outcome.diagnostics);
+    assert!(text.to_lowercase().contains("cancel"), "{text}");
+    assert!(!text.contains(secret), "raw secret leaked: {text}");
+    assert!(!text.contains("hook-secret"), "raw secret leaked: {text}");
+    let lifecycle_text = format!("{:?}", outcome.lifecycle_records);
+    assert!(
+        !lifecycle_text.contains(secret),
+        "raw secret leaked: {lifecycle_text}"
+    );
+    assert!(
+        !lifecycle_text.contains("hook-secret"),
+        "raw secret leaked: {lifecycle_text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn canceled_hook_phase_bounds_blocked_stdin_stdout_and_stderr_cleanup() {
+    struct BlockingRead(std::sync::mpsc::Receiver<()>);
+
+    impl Read for BlockingRead {
+        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+            let _ = self.0.recv();
+            Ok(0)
+        }
+    }
+
+    let (stdout_release, stdout_block) = std::sync::mpsc::channel();
+    let (stderr_release, stderr_block) = std::sync::mpsc::channel();
+    let stdout_reader = spawn_bounded_pipe_reader(
+        BlockingRead(stdout_block),
+        64,
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    let stderr_reader = spawn_bounded_pipe_reader(
+        BlockingRead(stderr_block),
+        64,
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    let (stdin_release, stdin_block) = std::sync::mpsc::channel();
+    let stdin_handle = std::thread::spawn(move || stdin_block.recv().map_err(|_| "stdin blocked"));
+    let start = Instant::now();
+    let stdout = recv_pipe_reader_with_timeout(stdout_reader);
+    let stderr = recv_pipe_reader_with_timeout(stderr_reader);
+    assert!(stdout.timed_out && stdout.join_timed_out);
+    assert!(stderr.timed_out && stderr.join_timed_out);
+    assert!(start.elapsed() < Duration::from_secs(4));
+    assert!(!stdin_handle.is_finished());
+    stdout_release.send(()).unwrap();
+    stderr_release.send(()).unwrap();
+    stdin_release.send(()).unwrap();
+    assert!(stdin_handle.join().unwrap().is_ok());
 }

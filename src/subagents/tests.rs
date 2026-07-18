@@ -1563,9 +1563,9 @@ fn parent_cancellation_blocked_worker_released_before_return() {
     let mut cfg = config(provider.clone(), temp.path());
     cfg.cancellation = AgentCancellation::new(Arc::clone(&parent_cancel));
 
-    let start = std::time::Instant::now();
+    let (returned_tx, returned_rx) = std::sync::mpsc::channel();
     let handle = thread::spawn(move || {
-        run_subagents(
+        let result = run_subagents(
             SubagentsArgs {
                 concurrency: Some(1),
                 tasks: vec![SubagentTask {
@@ -1577,22 +1577,42 @@ fn parent_cancellation_blocked_worker_released_before_return() {
                 }],
             },
             cfg,
-        )
+        );
+        returned_tx.send(result).unwrap();
     });
 
     entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    let cancellation_started = std::time::Instant::now();
     parent_cancel.store(true, Ordering::SeqCst);
-    release_tx.send(()).unwrap();
-
-    let result = handle.join().unwrap();
-    let elapsed = start.elapsed();
-    let error = result.unwrap_err();
     assert!(
-        error.to_string().to_lowercase().contains("cancel"),
-        "{error:#}"
+        returned_rx
+            .recv_timeout(Duration::from_millis(450))
+            .is_err(),
+        "scheduler returned before 500ms shutdown grace period"
     );
-    assert!(elapsed < Duration::from_secs(10), "elapsed={elapsed:?}");
+    let result = returned_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("scheduler must return at its shutdown deadline");
+    let elapsed = cancellation_started.elapsed();
+    let error = result.unwrap_err();
     assert!(provider.observed_child_cancellation.load(Ordering::SeqCst));
+    let error_text = format!("{error:#}");
+    assert!(
+        error_text.contains("subagent worker cleanup incomplete after 500ms grace period"),
+        "{error_text}"
+    );
+    assert!(
+        error_text.contains("detached worker still occupies capacity until it exits"),
+        "{error_text}"
+    );
+    assert!(error_text.contains("prompt canceled"), "{error_text}");
+    release_tx.send(()).unwrap();
+    handle.join().unwrap();
+    assert!(
+        elapsed >= Duration::from_millis(450),
+        "scheduler returned before 500ms drain: {elapsed:?}"
+    );
+    assert!(elapsed < Duration::from_secs(2), "elapsed={elapsed:?}");
 }
 
 #[test]
@@ -1648,6 +1668,55 @@ fn stalled_child_scheduler_drains_worker_before_returning() {
             .unwrap()
             .contains("stalled with no activity")
     );
+}
+
+#[test]
+fn scheduler_cancellation_drain_retains_task_finished_before_deadline() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let mut scheduler = SubagentScheduler::new(
+        vec![SubagentTask {
+            intent: "race completion with cancellation".into(),
+            agent: None,
+            identity: None,
+            context: None,
+            cwd: None,
+        }],
+        1,
+        config(Arc::new(CountingProvider::new("never")), temp.path()),
+        ActivityId::new("subagents"),
+    )
+    .unwrap();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (event_sent_tx, event_sent_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let worker = thread::spawn(move || {
+        send_terminal_worker_event(
+            &sender,
+            WorkerEvent::TaskFinished {
+                index: 0,
+                result: Box::new(completed_result("g1", Some(7))),
+            },
+        );
+        event_sent_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+        done_tx.send(()).unwrap();
+    });
+    event_sent_rx
+        .recv_timeout(Duration::from_millis(100))
+        .expect("TaskFinished must be queued before cancellation drain");
+    let mut workers = vec![worker];
+    let mut results = vec![None];
+    let warning = scheduler
+        .cancel_and_drain_workers(&mut workers, &receiver, &mut results)
+        .unwrap()
+        .expect("blocked worker cleanup warning");
+    assert!(warning.contains("cleanup incomplete"), "{warning}");
+    let result = results[0].as_ref().expect("completed result retained");
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert_eq!(result.total_tokens, Some(7));
+    release_tx.send(()).unwrap();
+    done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
 }
 
 #[test]

@@ -22,6 +22,7 @@ use std::{
 
 const DEFAULT_SCHEDULER_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const DEFAULT_SCHEDULER_STALL_AFTER: Duration = Duration::from_secs(300);
+const SCHEDULER_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 pub(super) const SCHEDULER_EVENT_CHANNEL_BOUND: usize = 512;
 
 #[derive(Debug, Clone)]
@@ -230,20 +231,25 @@ impl SubagentScheduler {
 
         while remaining > 0 {
             if self.config.cancellation.is_canceled() {
-                self.cancel_and_drain_workers(&mut workers, &receiver, &mut results)?;
-                self.config.cancellation.check()?;
+                let cleanup_warning =
+                    self.cancel_and_drain_workers(&mut workers, &receiver, &mut results)?;
+                let error: anyhow::Error = self.config.cancellation.check().unwrap_err();
+                return Err(match cleanup_warning {
+                    Some(warning) => error.context(warning),
+                    None => error,
+                });
             }
             match receiver.recv_timeout(self.wait.poll_interval) {
                 Ok(event) => {
                     if let Err(error) = self.apply_worker_event(event, &mut results, &mut remaining)
                         && worker_error.is_none()
                     {
-                        if self.config.cancellation.is_canceled() {
+                        let cleanup_warning =
                             self.cancel_and_drain_workers(&mut workers, &receiver, &mut results)?;
-                            self.config.cancellation.check()?;
-                        }
-                        self.cancel_and_drain_workers(&mut workers, &receiver, &mut results)?;
-                        worker_error = Some(error);
+                        worker_error = Some(match cleanup_warning {
+                            Some(warning) => error.context(warning),
+                            None => error,
+                        });
                         break;
                     }
                 }
@@ -320,7 +326,8 @@ impl SubagentScheduler {
         results: &mut [Option<SubagentTaskResult>],
         remaining: &mut usize,
     ) -> anyhow::Result<()> {
-        self.wait_for_worker_shutdown_until(workers, receiver, results, remaining)
+        self.wait_for_worker_shutdown_until(workers, receiver, results, remaining, None)
+            .map(|_| ())
     }
 
     fn wait_for_worker_shutdown_blocking(
@@ -330,7 +337,9 @@ impl SubagentScheduler {
         results: &mut [Option<SubagentTaskResult>],
         remaining: &mut usize,
     ) -> anyhow::Result<()> {
-        self.wait_for_worker_shutdown_until(workers, receiver, results, remaining)
+        let deadline = Instant::now() + SCHEDULER_WORKER_SHUTDOWN_TIMEOUT;
+        self.wait_for_worker_shutdown_until(workers, receiver, results, remaining, Some(deadline))
+            .map(|_| ())
     }
 
     fn wait_for_worker_shutdown_until(
@@ -339,9 +348,17 @@ impl SubagentScheduler {
         receiver: &mpsc::Receiver<WorkerEvent>,
         results: &mut [Option<SubagentTaskResult>],
         remaining: &mut usize,
-    ) -> anyhow::Result<()> {
+        deadline: Option<Instant>,
+    ) -> anyhow::Result<Option<String>> {
         while !workers.is_empty() {
-            match receiver.recv_timeout(self.wait.poll_interval) {
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                break;
+            }
+            let wait = deadline
+                .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or(self.wait.poll_interval)
+                .min(self.wait.poll_interval);
+            match receiver.recv_timeout(wait) {
                 Ok(event) => self.apply_worker_event(event, results, remaining)?,
                 Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {}
             }
@@ -350,18 +367,34 @@ impl SubagentScheduler {
         while let Ok(event) = receiver.try_recv() {
             self.apply_worker_event(event, results, remaining)?;
         }
-        Ok(())
+        if workers.is_empty() {
+            Ok(None)
+        } else {
+            for index in 0..self.states.len() {
+                self.fail_task(
+                    index,
+                    "subagent worker shutdown exceeded 500ms; detached worker cleanup incomplete and still occupies capacity until it exits"
+                        .to_string(),
+                    results,
+                    remaining,
+                )?;
+            }
+            workers.clear();
+            Ok(Some(
+                "subagent worker cleanup incomplete after 500ms grace period; detached worker still occupies capacity until it exits".to_string(),
+            ))
+        }
     }
 
-    fn cancel_and_drain_workers(
+    pub(super) fn cancel_and_drain_workers(
         &mut self,
         workers: &mut Vec<thread::JoinHandle<()>>,
         receiver: &mpsc::Receiver<WorkerEvent>,
         results: &mut [Option<SubagentTaskResult>],
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<Option<String>> {
         self.cancel_unfinished_tasks();
-        self.wait_for_worker_shutdown_blocking(workers, receiver, results, &mut 0)?;
-        Ok(true)
+        let deadline = Instant::now() + SCHEDULER_WORKER_SHUTDOWN_TIMEOUT;
+        self.wait_for_worker_shutdown_until(workers, receiver, results, &mut 0, Some(deadline))
     }
 
     fn run_worker(
