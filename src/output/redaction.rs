@@ -14,6 +14,7 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 pub(crate) struct StreamingRedactor {
     pending: String,
     suppressing_secret_until: Option<char>,
+    redaction_marker_pending: bool,
 }
 
 impl StreamingRedactor {
@@ -25,11 +26,18 @@ impl StreamingRedactor {
     pub(crate) fn push(&mut self, text: &str) -> String {
         self.pending.push_str(text);
         if self.suppressing_secret_until.is_some() {
-            let drained = self.drain_suppressed_secret();
-            if self.suppressing_secret_until.is_none() {
-                return format!("{drained}{}", self.push(""));
+            let mut emitted = String::new();
+            if self.redaction_marker_pending {
+                emitted.push_str(&self.start_pending_secret());
+                if self.redaction_marker_pending {
+                    return emitted;
+                }
             }
-            return drained;
+            emitted.push_str(&self.drain_suppressed_secret());
+            if self.suppressing_secret_until.is_none() {
+                emitted.push_str(&self.push(""));
+            }
+            return emitted;
         }
         let char_count = self.pending.chars().count();
         if char_count <= Self::HOLD_BACK_CHARS {
@@ -46,7 +54,9 @@ impl StreamingRedactor {
             .rfind(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | '}' | ']'))
             .map(|index| index + self.pending[index..].chars().next().unwrap().len_utf8())
             .unwrap_or(0);
-        if forced_secret_value_start(&self.pending).is_some() {
+        if forced_secret_value_start(&self.pending).is_some()
+            || forced_secret_introducer(&self.pending).is_some()
+        {
             safe_split = 0;
         }
         if safe_split == 0 {
@@ -69,6 +79,12 @@ impl StreamingRedactor {
                 }
                 return redacted;
             }
+            if let Some((prefix_end, terminator)) = forced_secret_introducer(&self.pending) {
+                let emitted = self.pending.drain(..prefix_end).collect::<String>();
+                self.suppressing_secret_until = Some(terminator);
+                self.redaction_marker_pending = true;
+                return emitted;
+            }
             let emitted = self.pending.drain(..forced_split).collect::<String>();
             let redacted = redact_sensitive_text(&emitted);
             if redacted.contains("<redacted>") && redacted != emitted {
@@ -78,6 +94,22 @@ impl StreamingRedactor {
         }
         let emitted = self.pending.drain(..safe_split).collect::<String>();
         redact_sensitive_text(&emitted)
+    }
+
+    fn start_pending_secret(&mut self) -> String {
+        let Some(value_start) = self.pending.find(|ch: char| !ch.is_whitespace()) else {
+            return std::mem::take(&mut self.pending);
+        };
+        let mut emitted = self.pending.drain(..value_start).collect::<String>();
+        let terminator = self
+            .suppressing_secret_until
+            .expect("suppression terminator");
+        emitted.push_str("<redacted>");
+        if matches!(terminator, '"' | '\'') {
+            self.pending.drain(..terminator.len_utf8());
+        }
+        self.redaction_marker_pending = false;
+        emitted
     }
 
     fn drain_suppressed_secret(&mut self) -> String {
@@ -115,6 +147,10 @@ impl StreamingRedactor {
 
     pub(crate) fn flush(&mut self) -> String {
         if self.pending.is_empty() {
+            if self.suppressing_secret_until.is_some() {
+                self.suppressing_secret_until = None;
+                self.redaction_marker_pending = false;
+            }
             return String::new();
         }
         let pending = std::mem::take(&mut self.pending);
@@ -125,7 +161,7 @@ impl StreamingRedactor {
         redact_sensitive_text(&pending)
     }
 }
-fn forced_secret_value_start(text: &str) -> Option<(usize, char)> {
+fn forced_secret_introducer(text: &str) -> Option<(usize, char)> {
     let lower = text.to_ascii_lowercase();
     if lower.starts_with("bearer")
         && lower["bearer".len()..]
@@ -133,9 +169,11 @@ fn forced_secret_value_start(text: &str) -> Option<(usize, char)> {
             .next()
             .is_some_and(char::is_whitespace)
     {
-        let value_start =
-            text["bearer".len()..].find(|ch: char| !ch.is_whitespace())? + "bearer".len();
-        return Some((value_start, ' '));
+        let end = text["bearer".len()..]
+            .find(|ch: char| !ch.is_whitespace())
+            .unwrap_or(text.len() - "bearer".len())
+            + "bearer".len();
+        return Some((end, ' '));
     }
 
     let separator = text.find(['=', ':'])?;
@@ -144,12 +182,22 @@ fn forced_secret_value_start(text: &str) -> Option<(usize, char)> {
     if !is_credential_like_key(key) {
         return None;
     }
-    let value_offset = text[separator + 1..].find(|ch: char| !ch.is_whitespace())? + separator + 1;
-    let value_start = text[value_offset..].chars().next()?;
+    let end = text[separator + 1..]
+        .find(|ch: char| !ch.is_whitespace())
+        .unwrap_or(text.len() - separator - 1)
+        + separator
+        + 1;
+    Some((end, ' '))
+}
+
+fn forced_secret_value_start(text: &str) -> Option<(usize, char)> {
+    let (prefix_end, _) = forced_secret_introducer(text)?;
+    let value_start = text[prefix_end..].find(|ch: char| !ch.is_whitespace())? + prefix_end;
+    let value_start_char = text[value_start..].chars().next()?;
     Some((
-        value_offset,
-        if matches!(value_start, '"' | '\'') {
-            value_start
+        value_start,
+        if matches!(value_start_char, '"' | '\'') {
+            value_start_char
         } else {
             ' '
         },
@@ -446,6 +494,28 @@ mod tests {
                 assert_eq!(streamed, expected, "{prefix:?} split at {split}");
                 assert!(!streamed.contains(value), "{prefix:?} split at {split}");
             }
+        }
+    }
+
+    #[test]
+    fn oversized_credential_separators_keep_redaction_context() {
+        for (prefix, value, suffix) in [
+            ("Bearer ", "bearer-secret", " after"),
+            ("api_key=", "assignment-secret", " next"),
+        ] {
+            let input = format!(
+                "{prefix}{}{value}{suffix}",
+                " ".repeat(StreamingRedactor::MAX_PENDING_CHARS + 1)
+            );
+            let expected = redact_sensitive_text(&input);
+            let mut redactor = StreamingRedactor::default();
+            let mut streamed = String::new();
+            for chunk in input.chars().map(|ch| ch.to_string()) {
+                streamed.push_str(&redactor.push(&chunk));
+            }
+            streamed.push_str(&redactor.flush());
+            assert_eq!(streamed, expected, "{prefix:?}");
+            assert!(!streamed.contains(value), "{prefix:?}: {streamed:?}");
         }
     }
 
