@@ -1896,7 +1896,6 @@ dependencies = [
  "ignore",
  "jsonschema",
  "libc",
- "memmap2",
  "proptest",
  "pulldown-cmark",
  "ratatui",
