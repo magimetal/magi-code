@@ -280,13 +280,14 @@ mod tests {
 
     struct CountingWriter {
         bytes: Vec<u8>,
+        writes: usize,
         flushes: usize,
     }
-
     impl CountingWriter {
         fn new() -> Self {
             Self {
                 bytes: Vec::new(),
+                writes: 0,
                 flushes: 0,
             }
         }
@@ -297,6 +298,7 @@ mod tests {
 
     impl Write for CountingWriter {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.writes += 1;
             self.bytes.extend_from_slice(buf);
             Ok(buf.len())
         }
@@ -304,6 +306,49 @@ mod tests {
             self.flushes += 1;
             Ok(())
         }
+    }
+
+    #[test]
+    fn plain_fixed_stream_has_equivalent_bytes_and_bounded_flushes() {
+        fn run(chunks: &[&str]) -> (String, usize, usize) {
+            let mut output = CountingWriter::new();
+            {
+                let mut renderer = PlainOutputRenderer::new(&mut output);
+                for chunk in chunks {
+                    renderer
+                        .render(&OutputEvent::ThinkingSummaryDelta {
+                            text: (*chunk).to_string(),
+                        })
+                        .unwrap();
+                }
+                renderer
+                    .render(&OutputEvent::ThinkingSummaryComplete {
+                        text: "α line\nBearer sentinelPlainToken123".to_string(),
+                    })
+                    .unwrap();
+                renderer.finish().unwrap();
+            }
+            (output.text(), output.writes, output.flushes)
+        }
+
+        let text = "α line\nBearer sentinelPlainToken123";
+        let coarse = run(&[text]);
+        let tiny_chunks = text
+            .char_indices()
+            .map(|(start, ch)| {
+                let end = start + ch.len_utf8();
+                &text[start..end]
+            })
+            .collect::<Vec<_>>();
+        let tiny = run(&tiny_chunks);
+        assert_eq!(coarse.0, tiny.0);
+        assert!(!tiny.0.contains("sentinelPlainToken123"));
+        assert!(coarse.2 <= 3, "coarse flushes: {}", coarse.2);
+        assert!(tiny.2 <= tiny_chunks.len() + 2, "tiny flushes: {}", tiny.2);
+        eprintln!(
+            "plain fixed stream: coarse writes/flushes={}/{} tiny={}/{}",
+            coarse.1, coarse.2, tiny.1, tiny.2
+        );
     }
 
     #[test]

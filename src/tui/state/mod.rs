@@ -169,6 +169,8 @@ pub(crate) struct MissionControlState {
     pub(crate) active_assistant_redactor: StreamingRedactor,
     pub(crate) active_assistant_transcript_index: Option<usize>,
     pub(crate) active_thinking_text: String,
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) thinking_append_work_bytes: usize,
     pub(crate) active_thinking_redactor: StreamingRedactor,
     pub(crate) active_thinking_transcript_index: Option<usize>,
     pub(crate) context_usage: Option<ContextUsageState>,

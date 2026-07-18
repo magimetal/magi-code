@@ -1676,3 +1676,41 @@ fn transcript_rollover_keeps_bookkeeping_bounded_and_tool_behavior_visible() {
     assert!(state.active_tool_transcripts.is_empty());
     assert_eq!(state.transcript_activity_links.len(), 1);
 }
+
+#[test]
+fn thinking_fixed_stream_has_equivalent_transcript_and_linear_append_work() {
+    fn run(chunks: &[&str]) -> (Vec<String>, usize) {
+        let mut state = MissionControlState::default();
+        for chunk in chunks {
+            state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+                text: (*chunk).to_string(),
+            });
+        }
+        state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+            text: "α line\nmultiline authoritative".to_string(),
+        });
+        (
+            state.transcript.iter().cloned().collect(),
+            state.thinking_append_work_bytes,
+        )
+    }
+
+    let text = "α line\nmultiline authoritative";
+    let coarse = run(&[text]);
+    let tiny_chunks = text
+        .char_indices()
+        .map(|(start, ch)| {
+            let end = start + ch.len_utf8();
+            &text[start..end]
+        })
+        .chain(std::iter::once(&text[text.len()..]))
+        .collect::<Vec<_>>();
+    let tiny = run(&tiny_chunks);
+    assert_eq!(coarse.0, tiny.0);
+    assert_eq!(coarse.1, tiny.1);
+    assert!(tiny.1 <= text.len());
+    eprintln!(
+        "tui thinking fixed stream: coarse/tiny append bytes={}/{}",
+        coarse.1, tiny.1
+    );
+}

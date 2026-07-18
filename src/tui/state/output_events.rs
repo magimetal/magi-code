@@ -460,6 +460,11 @@ impl MissionControlState {
         if text.is_empty() {
             return;
         }
+        #[cfg(any(test, debug_assertions))]
+        {
+            self.thinking_append_work_bytes =
+                self.thinking_append_work_bytes.saturating_add(text.len());
+        }
         let visible_delta = self.active_thinking_redactor.push(text);
         self.append_thinking_visible_delta(&visible_delta);
     }
