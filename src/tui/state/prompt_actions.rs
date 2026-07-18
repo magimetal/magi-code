@@ -38,113 +38,132 @@ impl MissionControlState {
         self.prompt_cursor = prompt::clamped_byte_index(&self.input, byte);
         self.prompt_target_column = None;
         self.focus_prompt();
+        let mut scroll = self.prompt_offset();
         prompt::ensure_cursor_visible(
             &self.input,
             self.prompt_cursor,
-            &mut self.prompt_scroll,
+            &mut scroll,
             visible_rows,
             wrap_width,
         );
-        self.clear_autocomplete();
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
     }
 
-    fn prompt_edit(&mut self) -> prompt::PromptEdit<'_> {
-        prompt::PromptEdit {
-            input: &mut self.input,
-            cursor: &mut self.prompt_cursor,
-            target_column: &mut self.prompt_target_column,
-            scroll: &mut self.prompt_scroll,
-            cursor_visible: &mut self.prompt_cursor_visible,
-        }
+    fn with_prompt_edit<R>(&mut self, f: impl FnOnce(&mut prompt::PromptEdit<'_>) -> R) -> R {
+        let mut scroll = self.prompt_offset();
+        let result = {
+            let mut edit = prompt::PromptEdit {
+                input: &mut self.input,
+                cursor: &mut self.prompt_cursor,
+                target_column: &mut self.prompt_target_column,
+                scroll: &mut scroll,
+                cursor_visible: &mut self.prompt_cursor_visible,
+            };
+            f(&mut edit)
+        };
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
+        result
     }
 
     pub(crate) fn move_prompt_cursor_left(&mut self, visible_rows: u16, wrap_width: u16) {
+        let mut scroll = self.prompt_offset();
         prompt::move_cursor_left(
             &self.input,
             &mut self.prompt_cursor,
             &mut self.prompt_target_column,
-            &mut self.prompt_scroll,
+            &mut scroll,
             &mut self.prompt_cursor_visible,
             visible_rows,
             wrap_width,
         );
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
     }
 
     pub(crate) fn move_prompt_cursor_right(&mut self, visible_rows: u16, wrap_width: u16) {
+        let mut scroll = self.prompt_offset();
         prompt::move_cursor_right(
             &self.input,
             &mut self.prompt_cursor,
             &mut self.prompt_target_column,
-            &mut self.prompt_scroll,
+            &mut scroll,
             &mut self.prompt_cursor_visible,
             visible_rows,
             wrap_width,
         );
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
     }
 
     pub(crate) fn move_prompt_cursor_up(&mut self, visible_rows: u16, wrap_width: u16) {
-        let mut edit = self.prompt_edit();
-        prompt::move_cursor_vertical(&mut edit, -1, visible_rows, wrap_width);
+        self.with_prompt_edit(|edit| {
+            prompt::move_cursor_vertical(edit, -1, visible_rows, wrap_width)
+        });
     }
 
     pub(crate) fn move_prompt_cursor_down(&mut self, visible_rows: u16, wrap_width: u16) {
-        let mut edit = self.prompt_edit();
-        prompt::move_cursor_vertical(&mut edit, 1, visible_rows, wrap_width);
+        self.with_prompt_edit(|edit| {
+            prompt::move_cursor_vertical(edit, 1, visible_rows, wrap_width)
+        });
     }
 
     pub(crate) fn insert_prompt_char(&mut self, ch: char, visible_rows: u16, wrap_width: u16) {
-        let mut edit = self.prompt_edit();
-        prompt::insert_char(&mut edit, ch, visible_rows, wrap_width);
+        self.with_prompt_edit(|edit| prompt::insert_char(edit, ch, visible_rows, wrap_width));
     }
 
     pub(crate) fn insert_prompt_str(&mut self, text: &str, visible_rows: u16, wrap_width: u16) {
-        let mut edit = self.prompt_edit();
-        prompt::insert_str(&mut edit, text, visible_rows, wrap_width);
+        self.with_prompt_edit(|edit| prompt::insert_str(edit, text, visible_rows, wrap_width));
     }
 
     pub(crate) fn backspace_prompt_char(&mut self, visible_rows: u16, wrap_width: u16) {
+        let mut scroll = self.prompt_offset();
         prompt::backspace_char(
             &mut self.input,
             &mut self.prompt_cursor,
             &mut self.prompt_target_column,
-            &mut self.prompt_scroll,
+            &mut scroll,
             &mut self.prompt_cursor_visible,
             visible_rows,
             wrap_width,
         );
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
     }
 
     pub(crate) fn delete_prompt_char(&mut self, visible_rows: u16, wrap_width: u16) {
+        let mut scroll = self.prompt_offset();
         prompt::delete_char(
             &mut self.input,
             &mut self.prompt_cursor,
             &mut self.prompt_target_column,
-            &mut self.prompt_scroll,
+            &mut scroll,
             &mut self.prompt_cursor_visible,
             visible_rows,
             wrap_width,
         );
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
     }
 
     pub(crate) fn clear_prompt_input(&mut self) {
+        let mut scroll = self.prompt_offset();
         prompt::reset_input(
             &mut self.input,
             &mut self.prompt_cursor,
-            &mut self.prompt_scroll,
+            &mut scroll,
             &mut self.prompt_target_column,
             &mut self.prompt_cursor_visible,
         );
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
         self.clear_autocomplete();
     }
 
     pub(crate) fn take_prompt_for_submit(&mut self) -> String {
+        let mut scroll = self.prompt_offset();
         let submitted = prompt::take_for_submit(
             &mut self.input,
             &mut self.prompt_cursor,
-            &mut self.prompt_scroll,
+            &mut scroll,
             &mut self.prompt_target_column,
             &mut self.prompt_cursor_visible,
         );
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
         self.clear_autocomplete();
         submitted
     }
@@ -180,11 +199,8 @@ impl MissionControlState {
         self.context_usage = None;
         self.pending_steering_count = 0;
         self.selected = 0;
-        self.transcript_scroll = 0;
-        self.activity_scroll = 0;
+        self.reset_core_scroll_views();
         self.activity_follow_tail = false;
-        self.detail_scroll = 0;
-        self.help_scroll = 0;
         self.modals.system_prompt_modal = None;
         self.modals.skills_modal = None;
         self.modals.session_picker = None;
@@ -216,31 +232,29 @@ impl MissionControlState {
         );
     }
 
+    pub(crate) fn move_autocomplete_selection_down(&mut self) {
+        autocomplete::move_selection_down(&mut self.autocomplete);
+    }
     pub(crate) fn move_autocomplete_selection_up(&mut self) {
         autocomplete::move_selection_up(&mut self.autocomplete);
     }
 
-    pub(crate) fn move_autocomplete_selection_down(&mut self) {
-        autocomplete::move_selection_down(&mut self.autocomplete);
-    }
-
     pub(crate) fn accept_autocomplete(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
-        let mut edit = prompt::PromptEdit {
-            input: &mut self.input,
-            cursor: &mut self.prompt_cursor,
-            target_column: &mut self.prompt_target_column,
-            scroll: &mut self.prompt_scroll,
-            cursor_visible: &mut self.prompt_cursor_visible,
-        };
-        autocomplete::accept(
-            &mut edit,
-            &mut self.autocomplete,
-            &mut self.autocomplete_dismissed_token,
-            visible_rows,
-            wrap_width,
-        )
+        let mut autocomplete = self.autocomplete.take();
+        let mut dismissed = self.autocomplete_dismissed_token.take();
+        let accepted = self.with_prompt_edit(|edit| {
+            autocomplete::accept(
+                edit,
+                &mut autocomplete,
+                &mut dismissed,
+                visible_rows,
+                wrap_width,
+            )
+        });
+        self.autocomplete = autocomplete;
+        self.autocomplete_dismissed_token = dismissed;
+        accepted
     }
-
     pub(crate) fn scroll_prompt_up_by(
         &mut self,
         rows: u16,
@@ -248,13 +262,12 @@ impl MissionControlState {
         wrap_width: u16,
     ) -> bool {
         let prompt_text = self.prompt_text();
-        prompt::scroll_up_by(
-            &prompt_text,
-            &mut self.prompt_scroll,
-            rows,
-            visible_rows,
-            wrap_width,
-        )
+        let before = self.prompt_offset();
+        let mut scroll = before;
+        let changed =
+            prompt::scroll_up_by(&prompt_text, &mut scroll, rows, visible_rows, wrap_width);
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
+        changed && self.prompt_offset() != before
     }
 
     pub(crate) fn scroll_prompt_down_by(
@@ -264,24 +277,24 @@ impl MissionControlState {
         wrap_width: u16,
     ) -> bool {
         let prompt_text = self.prompt_text();
-        prompt::scroll_down_by(
-            &prompt_text,
-            &mut self.prompt_scroll,
-            rows,
-            visible_rows,
-            wrap_width,
-        )
+        let before = self.prompt_offset();
+        let mut scroll = before;
+        let changed =
+            prompt::scroll_down_by(&prompt_text, &mut scroll, rows, visible_rows, wrap_width);
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
+        changed && self.prompt_offset() != before
     }
-
     #[cfg(test)]
     pub(crate) fn ensure_prompt_cursor_visible(&mut self, visible_rows: u16, wrap_width: u16) {
+        let mut scroll = self.prompt_offset();
         prompt::ensure_cursor_visible(
             &self.input,
             self.prompt_cursor,
-            &mut self.prompt_scroll,
+            &mut scroll,
             visible_rows,
             wrap_width,
         );
+        self.set_scroll_offset(&self.scroll_views.prompt, scroll);
     }
 
     pub(crate) fn prompt_visible_rows(&self, wrap_width: u16) -> u16 {
@@ -289,9 +302,8 @@ impl MissionControlState {
         prompt::visible_rows(&prompt_text, wrap_width)
     }
 
-    pub(crate) fn prompt_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        let prompt_text = self.prompt_text();
-        prompt::render_scroll(&prompt_text, self.prompt_scroll, visible_rows, wrap_width)
+    pub(crate) fn prompt_render_scroll(&self, _visible_rows: u16, _wrap_width: u16) -> u16 {
+        self.prompt_offset().min(u16::MAX as usize) as u16
     }
 
     #[cfg(test)]

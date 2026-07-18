@@ -13,10 +13,6 @@ pub(super) struct ModalKeyViewports {
     pub(super) login_picker: PickerViewport,
     pub(super) model_picker: PickerViewport,
     pub(super) sessions_modal: SessionPickerViewport,
-    pub(super) skills_modal: PickerViewport,
-    pub(super) mcp_modal: PickerViewport,
-    pub(super) tools_modal: PickerViewport,
-    pub(super) subagents_modal: PickerViewport,
     pub(super) models_modal: PickerViewport,
 }
 
@@ -34,25 +30,21 @@ pub(super) fn handle_modal_key(
     }
 
     if state.skills_modal_visible() {
-        return Some(handle_skills_modal_key(key, state, viewports.skills_modal));
+        return Some(handle_skills_modal_key(key, state, viewports.models_modal));
     }
-
     if state.mcp_modal_visible() {
-        return Some(handle_mcp_modal_key(key, state, viewports.mcp_modal));
+        return Some(handle_mcp_modal_key(key, state, viewports.models_modal));
     }
-
     if state.tools_modal_visible() {
-        return Some(handle_tools_modal_key(key, state, viewports.tools_modal));
+        return Some(handle_tools_modal_key(key, state, viewports.models_modal));
     }
-
     if state.subagents_modal_visible() {
         return Some(handle_subagents_modal_key(
             key,
             state,
-            viewports.subagents_modal,
+            viewports.models_modal,
         ));
     }
-
     if state.models_modal_visible() {
         return Some(handle_models_modal_key(key, state, viewports.models_modal));
     }
@@ -226,13 +218,11 @@ fn handle_skills_modal_key(
             state.skills_modal_down(viewport.visible_rows as usize);
             InputAction::None
         }
-        (KeyCode::Enter, KeyModifiers::NONE) => {
-            if let Some((name, enabled)) = state.toggle_selected_skill() {
+        (KeyCode::Enter, KeyModifiers::NONE) => state
+            .toggle_selected_skill()
+            .map_or(InputAction::None, |(name, enabled)| {
                 InputAction::SetSkillEnabled { name, enabled }
-            } else {
-                InputAction::None
-            }
-        }
+            }),
         (KeyCode::Esc, KeyModifiers::NONE) => {
             state.close_skills_modal();
             InputAction::None
@@ -255,13 +245,11 @@ fn handle_mcp_modal_key(
             state.mcp_modal_down(viewport.visible_rows as usize);
             InputAction::None
         }
-        (KeyCode::Enter, KeyModifiers::NONE) => {
-            if let Some((name, enabled)) = state.toggle_selected_mcp_server() {
+        (KeyCode::Enter, KeyModifiers::NONE) => state
+            .toggle_selected_mcp_server()
+            .map_or(InputAction::None, |(name, enabled)| {
                 InputAction::SetMcpServerEnabled { name, enabled }
-            } else {
-                InputAction::None
-            }
-        }
+            }),
         (KeyCode::Esc, KeyModifiers::NONE) => {
             state.close_mcp_modal();
             InputAction::None
@@ -285,13 +273,11 @@ fn handle_tools_modal_key(
             state.tools_modal_down(viewport.visible_rows as usize);
             InputAction::None
         }
-        (KeyCode::Enter, KeyModifiers::NONE) => {
-            if let Some((name, enabled)) = state.toggle_selected_tool() {
+        (KeyCode::Enter, KeyModifiers::NONE) => state
+            .toggle_selected_tool()
+            .map_or(InputAction::None, |(name, enabled)| {
                 InputAction::SetToolEnabled { name, enabled }
-            } else {
-                InputAction::None
-            }
-        }
+            }),
         (KeyCode::Esc, KeyModifiers::NONE) => {
             state.close_tools_modal();
             InputAction::None
@@ -315,13 +301,11 @@ fn handle_subagents_modal_key(
             state.subagents_modal_down(viewport.visible_rows as usize);
             InputAction::None
         }
-        (KeyCode::Enter, KeyModifiers::NONE) => {
-            if let Some((id, enabled)) = state.toggle_selected_subagent_profile() {
+        (KeyCode::Enter, KeyModifiers::NONE) => state
+            .toggle_selected_subagent_profile()
+            .map_or(InputAction::None, |(id, enabled)| {
                 InputAction::SetSubagentProfileEnabled { id, enabled }
-            } else {
-                InputAction::None
-            }
-        }
+            }),
         (KeyCode::Esc, KeyModifiers::NONE) => {
             state.close_subagents_modal();
             InputAction::None
@@ -345,13 +329,11 @@ fn handle_models_modal_key(
             state.models_modal_down(viewport.visible_rows as usize);
             InputAction::None
         }
-        (KeyCode::Enter, KeyModifiers::NONE) => {
-            if let Some((id, enabled)) = state.toggle_selected_model_enabled() {
+        (KeyCode::Enter, KeyModifiers::NONE) => state
+            .toggle_selected_model_enabled()
+            .map_or(InputAction::None, |(id, enabled)| {
                 InputAction::SetModelEnabled { id, enabled }
-            } else {
-                InputAction::None
-            }
-        }
+            }),
         (KeyCode::Esc, KeyModifiers::NONE) => {
             state.close_models_modal();
             InputAction::None
@@ -359,7 +341,6 @@ fn handle_models_modal_key(
         _ => InputAction::None,
     }
 }
-
 fn handle_system_prompt_modal_key(
     key: KeyEvent,
     state: &mut MissionControlState,

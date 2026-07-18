@@ -292,7 +292,8 @@ impl MissionControlState {
         let previous_selected = self.selected_activity_id();
         let was_following_activity_tail = previous_visible_len == 0
             || self.selected >= previous_visible_len.saturating_sub(1)
-            || (self.activity_follow_tail && self.activity_scroll != usize::MAX);
+            || (self.activity_follow_tail
+                && self.activity_scroll_offset() != usize::from(u16::MAX));
 
         let mut invalidate_visible_nodes = false;
         let mut invalidate_selected_detail = false;
@@ -558,11 +559,11 @@ impl MissionControlState {
         let previous = self.selected;
         self.selected = visible_len.saturating_sub(1);
         if previous_visible_len > 0 {
-            self.activity_scroll = usize::MAX;
+            self.set_scroll_offset(&self.scroll_views.activity_tree, usize::MAX);
         }
         self.activity_follow_tail = true;
         if self.selected != previous {
-            self.reset_detail_scroll();
+            self.reset_detail();
         }
     }
 

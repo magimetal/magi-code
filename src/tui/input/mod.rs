@@ -223,10 +223,6 @@ pub(crate) struct KeyViewports {
     pub(crate) login_picker: Option<PickerViewport>,
     pub(crate) model_picker: Option<PickerViewport>,
     pub(crate) sessions_modal: Option<SessionPickerViewport>,
-    pub(crate) skills_modal: Option<PickerViewport>,
-    pub(crate) mcp_modal: Option<PickerViewport>,
-    pub(crate) tools_modal: Option<PickerViewport>,
-    pub(crate) subagents_modal: Option<PickerViewport>,
     pub(crate) models_modal: Option<PickerViewport>,
 }
 
@@ -343,6 +339,10 @@ fn handle_key_inner_at(
     if key.kind == KeyEventKind::Release && !standalone_ctrl {
         return InputAction::None;
     }
+    if standalone_ctrl {
+        handle_standalone_ctrl_key(key, state, now);
+        return InputAction::None;
+    }
 
     let viewport = viewports.prompt.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
     let transcript_viewport = viewports
@@ -378,32 +378,10 @@ fn handle_key_inner_at(
         .sessions_modal
         .unwrap_or(DEFAULT_SESSION_PICKER_VIEWPORT)
         .safe();
-    let skills_modal_viewport = viewports
-        .skills_modal
-        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
-        .safe();
-    let mcp_modal_viewport = viewports
-        .mcp_modal
-        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
-        .safe();
-    let tools_modal_viewport = viewports
-        .tools_modal
-        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
-        .safe();
-    let subagents_modal_viewport = viewports
-        .subagents_modal
-        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
-        .safe();
     let models_modal_viewport = viewports
         .models_modal
         .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
-
-    if standalone_ctrl {
-        handle_standalone_ctrl_key(key, state, now);
-        return InputAction::None;
-    }
-
     let modal_viewports = modal::ModalKeyViewports {
         system_prompt: system_prompt_viewport,
         rewind_modal: rewind_modal_viewport,
@@ -411,10 +389,6 @@ fn handle_key_inner_at(
         login_picker: login_picker_viewport,
         model_picker: model_picker_viewport,
         sessions_modal: sessions_modal_viewport,
-        skills_modal: skills_modal_viewport,
-        mcp_modal: mcp_modal_viewport,
-        tools_modal: tools_modal_viewport,
-        subagents_modal: subagents_modal_viewport,
         models_modal: models_modal_viewport,
     };
     if let Some(action) = modal::handle_modal_key(key, state, modal_viewports) {
@@ -694,7 +668,7 @@ fn apply_action(
         TuiAction::ToggleHelp => {
             state.show_help = !state.show_help;
             if state.show_help {
-                state.help_scroll = 0;
+                state.set_scroll_offset(&state.scroll_views.help, 0);
             }
         }
         TuiAction::OpenSetModel => return InputAction::OpenSetModel,
@@ -705,7 +679,7 @@ fn apply_action(
             state.selected = state.selected.saturating_sub(1);
             state.activity_follow_tail = false;
             if state.selected != previous {
-                state.reset_detail_scroll();
+                state.reset_detail();
             }
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
@@ -715,7 +689,7 @@ fn apply_action(
             state.selected = (state.selected + 1).min(max);
             state.activity_follow_tail = state.selected >= max;
             if state.selected != previous {
-                state.reset_detail_scroll();
+                state.reset_detail();
             }
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
@@ -818,7 +792,7 @@ fn select_status(state: &mut MissionControlState, status: crate::output::Activit
             if state.selected != index {
                 state.selected = index;
                 state.activity_follow_tail = index >= visible_ids.len().saturating_sub(1);
-                state.reset_detail_scroll();
+                state.reset_detail();
             }
             break;
         }

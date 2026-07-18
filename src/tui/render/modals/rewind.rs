@@ -1,3 +1,4 @@
+use super::super::render_scroll_view_persistent_state;
 use super::{SYSTEM_PROMPT_MODAL, draw_modal_panel, modal_text_area};
 use crate::tui::{state::MissionControlState, theme::MATRIX_GREEN};
 use ratatui::{
@@ -37,12 +38,16 @@ pub(in crate::tui::render) fn draw_rewind_modal(
         String::new()
     };
     let content = format!("{help}\n\n{prefix}{}", modal.content);
-    let scroll = state.rewind_render_scroll(text_area.height, text_area.width);
-    frame.render_widget(
+    render_scroll_view_persistent_state(
+        frame,
+        text_area,
+        super::super::usize_to_u16_saturating(crate::tui::transcript::ratatui_wrapped_visual_rows(
+            &content,
+            text_area.width.max(1),
+        )),
         Paragraph::new(content)
             .style(MATRIX_GREEN.pane())
-            .wrap(Wrap { trim: false })
-            .scroll((scroll, 0)),
-        text_area,
+            .wrap(Wrap { trim: false }),
+        &state.scroll_views.rewind_modal,
     );
 }

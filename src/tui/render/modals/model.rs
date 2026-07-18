@@ -2,10 +2,11 @@ use super::{PICKER_MODAL, draw_modal_panel, picker_modal_list_area};
 use crate::tui::{state::MissionControlState, theme::MATRIX_GREEN};
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Rect, Size},
     text::{Line, Span},
     widgets::{List, ListItem, ListState, Paragraph},
 };
+use tui_scrollview::{ScrollView, ScrollbarVisibility};
 
 pub(crate) fn model_picker_list_area(area: Rect, has_notice: bool) -> Option<Rect> {
     let header_rows = 1 + u16::from(has_notice);
@@ -48,11 +49,13 @@ pub(in crate::tui::render) fn draw_model_picker(
     if list_height == 0 {
         return;
     }
-    let visible = picker
+    let content_height =
+        super::super::usize_to_u16_saturating(picker.entries.len().max(usize::from(list_height)));
+    let mut view = ScrollView::new(Size::new(text_area.width, content_height))
+        .scrollbars_visibility(ScrollbarVisibility::Never);
+    let items = picker
         .entries
         .iter()
-        .skip(picker.scroll)
-        .take(list_height as usize)
         .map(|entry| {
             let current = if entry.id == picker.current_model_id {
                 "● "
@@ -69,14 +72,18 @@ pub(in crate::tui::render) fn draw_model_picker(
             ListItem::new(Line::from(parts))
         })
         .collect::<Vec<_>>();
-    let mut list_state =
-        ListState::default().with_selected(Some(picker.selected.saturating_sub(picker.scroll)));
-    frame.render_stateful_widget(
-        List::new(visible)
+    let mut list_state = ListState::default().with_selected(Some(picker.selected));
+    view.render_stateful_widget(
+        List::new(items)
             .style(MATRIX_GREEN.pane())
             .highlight_style(MATRIX_GREEN.selection())
             .highlight_symbol("> "),
-        Rect::new(text_area.x, list_y, text_area.width, list_height),
+        Rect::new(0, 0, text_area.width, content_height),
         &mut list_state,
+    );
+    frame.render_stateful_widget(
+        view,
+        Rect::new(text_area.x, list_y, text_area.width, list_height),
+        &mut *state.scroll_views.model_picker.borrow_mut(),
     );
 }

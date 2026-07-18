@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn render_help_uses_scroll_offset() {
-    let mut state = MissionControlState {
+    let state = MissionControlState {
         show_help: true,
         ..Default::default()
     };
@@ -21,7 +21,7 @@ fn render_help_uses_scroll_offset() {
         "{top_rendered}"
     );
 
-    state.help_scroll = 5;
+    state.set_scroll_offset(&state.scroll_views.help, 5);
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let scrolled_rendered = terminal
         .backend()

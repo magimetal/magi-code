@@ -22,6 +22,7 @@ use crate::rendering::plain_projection;
 use crate::tool_display::format_tool_activity_detail_block;
 use crate::tui::{PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators};
 use crate::update_check::UpdateCheckResult;
+use ratatui::layout::Position;
 #[cfg(test)]
 use ratatui::text::Line;
 use std::cell::{Cell, Ref, RefCell};
@@ -54,14 +55,16 @@ mod transcript_state;
 use activity_state::ActiveSubagentTranscript;
 pub(crate) use activity_state::ActiveToolTranscript;
 use modal::ModalState;
+#[cfg(test)]
+pub(crate) use modal::SessionPickerState;
+#[cfg(test)]
+pub(crate) use modal::SkillsModalState;
 pub(crate) use modal::{
     AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, McpServerToggleRow,
-    ModelToggleRow, PreviewMessage, SessionPickerFocus, SessionPickerRow, SessionPickerState,
-    SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
-    SubagentProfileToggleRow, ToolToggleRow,
+    ModelToggleRow, PreviewMessage, SessionPickerFocus, SessionPickerRow, SessionPreview,
+    SessionPreviewPartial, SessionPreviewState, SkillToggleRow, SubagentProfileToggleRow,
+    ToolToggleRow,
 };
-#[cfg(test)]
-pub(crate) use modal::{LoginPickerState, ModelPickerState, SkillsModalState};
 pub(crate) use primary_agent_state::PrimaryAgentEntry;
 pub(crate) use prompt_state::RunningPromptState;
 #[cfg(test)]
@@ -102,14 +105,6 @@ pub(crate) struct ActivityRenderCache {
 #[derive(Debug, Clone)]
 struct ActivityBodyWrapCache {
     total_rows: usize,
-    line_rows: Vec<usize>,
-    row_starts: Vec<usize>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ActivityBodyWindow {
-    pub(crate) lines: Vec<DisplayLine>,
-    pub(crate) scroll_offset: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -142,6 +137,27 @@ pub(crate) struct ThinkingTranscriptIdentity {
 }
 
 #[derive(Debug, Default)]
+pub(crate) struct ScrollViewStates {
+    pub(crate) transcript: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) activity_tree: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) detail: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) help: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) prompt: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) system_prompt: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) session_list: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) session_preview: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) login_picker: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) model_picker: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) skills_modal: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) mcp_modal: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) tools_modal: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) subagents_modal: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) models_modal: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) rewind_modal: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) usage_modal: RefCell<tui_scrollview::ScrollViewState>,
+}
+
+#[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     // layout/activity tree
     pub(crate) layout_mode: TuiLayoutMode,
@@ -161,6 +177,8 @@ pub(crate) struct MissionControlState {
     pub(crate) perf: super::perf::TuiPerfCounters,
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
 
+    pub(crate) scroll_views: ScrollViewStates,
+    pub(crate) transcript_tail_distance: Cell<usize>,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) active_assistant_text: String,
@@ -185,13 +203,8 @@ pub(crate) struct MissionControlState {
     pub(crate) ignore_next_standalone_ctrl_release: bool,
     pub(crate) prompt_cursor_visible: bool,
     pub(crate) prompt_cursor: usize,
-    pub(crate) prompt_scroll: usize,
     pub(crate) prompt_target_column: Option<usize>,
-    pub(crate) transcript_scroll: usize,
-    pub(crate) activity_scroll: usize,
     pub(crate) activity_follow_tail: bool,
-    pub(crate) detail_scroll: usize,
-    pub(crate) help_scroll: usize,
 
     // footer/status and provider display state
     pub(crate) status: String,
@@ -226,6 +239,50 @@ pub(crate) struct MissionControlState {
 }
 
 impl MissionControlState {
+    pub(crate) fn scroll_offset(
+        &self,
+        view: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+    ) -> usize {
+        usize::from(view.borrow().offset().y)
+    }
+
+    pub(crate) fn set_scroll_offset(
+        &self,
+        view: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+        offset: usize,
+    ) {
+        let offset = offset.min(usize::from(u16::MAX));
+        if std::ptr::eq(view, &self.scroll_views.transcript) {
+            self.transcript_tail_distance.set(offset);
+        }
+        view.borrow_mut()
+            .set_offset(Position::new(0, offset as u16));
+    }
+
+    pub(crate) fn prompt_offset(&self) -> usize {
+        self.scroll_offset(&self.scroll_views.prompt)
+    }
+    pub(crate) fn transcript_scroll_offset(&self) -> usize {
+        self.transcript_tail_distance.get()
+    }
+
+    pub(crate) fn activity_scroll_offset(&self) -> usize {
+        self.scroll_offset(&self.scroll_views.activity_tree)
+    }
+    pub(crate) fn detail_offset(&self) -> usize {
+        self.scroll_offset(&self.scroll_views.detail)
+    }
+    pub(crate) fn help_offset(&self) -> usize {
+        self.scroll_offset(&self.scroll_views.help)
+    }
+
+    pub(crate) fn reset_core_scroll_views(&self) {
+        self.set_scroll_offset(&self.scroll_views.prompt, 0);
+        self.set_scroll_offset(&self.scroll_views.transcript, 0);
+        self.set_scroll_offset(&self.scroll_views.activity_tree, 0);
+        self.set_scroll_offset(&self.scroll_views.detail, 0);
+        self.set_scroll_offset(&self.scroll_views.help, 0);
+    }
     pub(crate) fn refresh_thinking_levels(
         &mut self,
         selected: crate::thinking::ThinkingLevel,
@@ -442,14 +499,14 @@ impl MissionControlState {
         visible_rows: u16,
     ) -> super::transcript_cards::VisibleTranscriptLines {
         if !self.transcript_selection_active() {
-            if self.transcript_scroll == 0 {
+            if self.transcript_scroll_offset() == 0 {
                 return super::transcript_cards::visible_tail_lines(self, width, visible_rows);
             }
             return super::transcript_cards::visible_scrollback_lines(
                 self,
                 width,
                 visible_rows,
-                self.transcript_scroll,
+                self.transcript_scroll_offset(),
             );
         }
 
@@ -670,7 +727,7 @@ impl MissionControlState {
         self.selected = index;
         self.activity_follow_tail = index >= visible_len.saturating_sub(1);
         if selected_changed || previous_selection.as_ref() != Some(id) {
-            self.reset_detail_scroll();
+            self.reset_detail();
         }
         expanded_changed || selected_changed
     }
