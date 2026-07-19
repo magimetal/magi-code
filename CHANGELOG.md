@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Documentation
+
+- Rewrote release-process guidance for crates.io-first publication, locked verification, archive inspection, ownership follow-up, immutable tags, and reviewed GitHub Releases.
 
 ## [0.61.0] - 2026-07-18
 ### Changed

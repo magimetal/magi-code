@@ -1,248 +1,127 @@
 ---
 name: magi-code-release-process
-description: Use when creating a magi-code GitHub release, bumping version metadata, tagging, pushing, or publishing release notes. Step-by-step release workflow for immutable SemVer tags.
+description: Use when executing or planning a normal magi-code crates.io release, version bump, immutable tag, or reviewed GitHub Release. Covers verification, licensing, ownership follow-up, and incidents.
 ---
 
 <Magi-Code-Release-Process>
-  <Overview>
-    Release magi-code through one stable channel: immutable SemVer Git tags named vMAJOR.MINOR.PATCH.
-    User installs and updates must target release tags, not main.
-    Complete metadata, verification, commit, annotated tag, push, and GitHub Release publishing in one pass.
-  </Overview>
-
+  <Purpose>
+    Execute normal magi-code releases: crates.io first, then immutable SemVer tag and reviewed GitHub Release. This is guidance, not publication authority.
+    Determine publication state from observed crates.io exact CRATE/VERSION and repository refs (VERSION/TAG/GitHub Release); never assume state from this skill or PUBLISH.md. If CRATE is unpublished, follow the PUBLISH.md first-publication runbook. If published, follow the normal release path below. PUBLISH.md may retain historical pre-publication wording; observed external state controls routing, and this skill does not rewrite authoritative docs.
+  </Purpose>
   <Trigger-Conditions>
-    - User asks to do a GitHub release, e.g. "release 0.23.0" or "tag v0.23.0".
-    - User asks to bump magi-code version for release.
-    - User asks to publish release notes for a magi-code tag.
-    - User asks why `magi-code --update` or install docs point at a release tag.
+    - Release, version bump, crates.io publication, immutable tag, GitHub Release, or release-process guidance request.
+    - Installation/update guidance for released versions.
+    - Not ordinary changelog edits or GitHub-only releases unrelated to crates.io.
   </Trigger-Conditions>
-
-  <Inputs>
-    - Version string from user, normally `0.X.Y` or `v0.X.Y`.
-    - Normalize to `VERSION=X.Y.Z` and `TAG=vX.Y.Z`.
-    - If no version is provided, ask one targeted question for the exact version.
-  </Inputs>
-
+  <Inputs-And-Evidence>
+    - Require exact `VERSION=X.Y.Z`; derive `TAG=v${VERSION}` and `CRATE=magi-code`. If VERSION missing, ask one targeted question and stop.
+    - Read [PUBLISH.md](../../../PUBLISH.md), [docs/release.md](../../../docs/release.md), [ADR-0054](../../../docs/adr/0054-apache-2-with-commons-clause-for-magi-code.md), and current changelog.
+    - Label evidence observed, supplied, or inferred. Never infer legal, business, account, ownership, human approval, or crates.io acceptance.
+  </Inputs-And-Evidence>
   <Hard-Rules>
-    - Never move, delete, or retag a published release tag.
-    - Never force-push.
-    - Never tag from a dirty working tree.
-    - Never create GitHub Release while shipped changes remain only under `CHANGELOG.md` `Unreleased`.
-    - Never document `main` as normal stable install or update target.
-    - Do not use provider credentials, Codex OAuth, `OPENAI_API_KEY`, `MC_API_KEY`, custom-provider keys, or `--api-key` for release/install/update credentials.
-    - If verification fails, fix failure before commit/tag/push/release. Do not publish failed release.
-    - Use `cargo test --quiet` for full test verification to avoid excessive test output and broken-pipe noise.
+    - crates.io is normal distribution. `main` is development-only; stable installs use exact crate versions or immutable tags.
+    - Never release from dirty, unmerged, or non-main state. Never force-push, move, delete, reuse, or retag published VERSION/TAG.
+    - Never use `--allow-dirty`, `--generate-notes`, blind publish retry, or inspect/expose Cargo credentials, tokens, account IDs, or provider credentials.
+    - `cargo publish` requires explicit human confirmation. Make one initial publish attempt per VERSION. A further attempt is allowed only after observing exact-version non-acceptance and rerunning the full gate, archive inspection, and dry-run.
+    - License wording: Apache License 2.0 plus Commons Clause License Condition v1.0; source-available and non-OSI. Never call it plain Apache-2.0 or open source. Cargo uses `license-file = "LICENSE"`, not combined SPDX.
+    - Failed gates stop release. Fix forward and rerun required gates. Never claim completion without evidence.
   </Hard-Rules>
-
-  <Files-To-Update>
-    - `Cargo.toml`: package `version = "X.Y.Z"`.
-    - `Cargo.lock`: `[[package]] name = "magi-code"` version matches `X.Y.Z`.
-    - `README.md`: version badge and stable install example use `TAG`.
-    - `CHANGELOG.md`: move current `Unreleased` entries into `## [X.Y.Z] - YYYY-MM-DD`; leave empty `## [Unreleased]` above it.
-    - `docs/release.md`: add release-specific checklist section for `TAG`; keep standard release policy intact.
-  </Files-To-Update>
-
-  <Step-By-Step-Workflow>
-    <Step-1-Preflight>
-      Run:
+  <Normal-Release-Ownership>
+    - Verify CRATE exists, VERSION is unused, and intended owner is authorized without exposing credentials. Existing crate is normal; existing VERSION/TAG/release is collision.
+    - After successful publication and final alignment, perform backup-owner follow-up when an approved account identity is supplied. Verify identity before `cargo owner --add OWNER "$CRATE"`, then verify with `cargo owner --list "$CRATE"` without exposing tokens.
+    - If no approved identity exists, do not guess an owner. Report backup-owner follow-up as blocked/deferred and record that approval or identity was not supplied.
+  </Normal-Release-Ownership>
+  <Release-State-Machine>
+    <Phase name="1-preflight-preparation" reversible="true">
+      From fresh clean merged `main`:
       ```sh
+      git fetch origin --prune
+      git switch main
+      git pull --ff-only origin main
       git status --short
       git branch --show-current
-      git remote -v
-      git tag --list 'v*' --sort=-v:refname | head -20
-      git ls-remote --tags origin TAG
-      gh auth status
-      gh release view TAG --json tagName,url,isDraft,isPrerelease,name
+      git rev-parse HEAD
       ```
-      Expected:
-      - branch is `main` unless user explicitly requested another release branch.
-      - no existing local/remote `TAG`.
-      - no existing GitHub Release for `TAG`.
-      - `gh` authenticated.
-      - working tree can be dirty only with intentional unreleased work that belongs in this release; inspect before editing release metadata.
-    </Step-1-Preflight>
-
-    <Step-2-Identify-Release-Contents>
-      Inspect:
-      ```sh
-      git log --oneline -20
-      CHANGELOG.md
-      docs/release.md
-      ```
-      Use `CHANGELOG.md` `Unreleased` as primary release-note source.
-      If `Unreleased` is empty, inspect commits since previous tag and decide whether release is still valid; do not invent notes without repository evidence.
-      Classify version:
-      - patch: fixes, docs corrections, small non-breaking polish.
-      - minor: user-visible capabilities, commands, config additions, notable UX changes.
-      - major: breaking CLI flags, config formats, session compatibility, or behavior contracts.
-    </Step-2-Identify-Release-Contents>
-
-    <Step-3-Edit-Release-Metadata>
-      Update exact files:
-      ```sh
-      Cargo.toml
-      Cargo.lock
-      README.md
-      CHANGELOG.md
-      docs/release.md
-      ```
-      Required edits:
-      - Replace previous package version with `VERSION` in `Cargo.toml`.
-      - Replace only magi-code package version in `Cargo.lock`.
-      - Replace README badge alt/src version and stable install tag with `TAG`.
-      - In `CHANGELOG.md`, insert `## [VERSION] - YYYY-MM-DD` immediately below `## [Unreleased]`, preserving grouped headings like `Added`, `Changed`, `Fixed`, `Documentation`.
-      - In `docs/release.md`, add `## Release `TAG`` section before older release sections with release-specific bullets and standard checklist.
-    </Step-3-Edit-Release-Metadata>
-
-    <Step-4-Review-Metadata>
-      Run:
-      ```sh
-      git diff -- Cargo.toml Cargo.lock README.md CHANGELOG.md docs/release.md
-      rg -n "OLD_VERSION|OLD_TAG|VERSION|TAG" Cargo.toml Cargo.lock README.md CHANGELOG.md docs/release.md
-      git diff --check
-      ```
-      Confirm:
-      - `Cargo.toml`, `Cargo.lock`, README badge/install example use new version.
-      - `CHANGELOG.md` has non-empty `VERSION` section.
-      - Old version references remain only in historical release sections.
-      - install/update docs still use immutable SemVer tags.
-    </Step-4-Review-Metadata>
-
-    <Step-5-Verify-Locally>
-      Run all:
+      Confirm no VERSION/TAG/GitHub Release collision and correct crate/owner state. Review merged changes and SemVer classification. Update required release metadata in Cargo.toml, Cargo.lock, CHANGELOG.md, README.md, and docs/release.md per authoritative docs. Non-empty VERSION changelog section stays below `Unreleased`. Review diff, `git diff --check`, commit metadata, and record `COMMIT=git rev-parse HEAD`.
+    </Phase>
+    <Phase name="2-full-locked-gate" reversible="true">
       ```sh
       cargo fmt --check
-      cargo check
-      cargo test --quiet
-      cargo clippy -- -D warnings
-      cargo run --bin magi-code -- --help
-      cargo run --bin magi-code -- --version
+      cargo check --locked
+      cargo test --quiet --locked
+      cargo clippy --locked -- -D warnings
+      cargo run --locked --bin magi-code -- --help
+      cargo run --locked --bin magi-code -- --version
       ```
-      Expected `--version` output:
-      ```text
-      magi-code VERSION
-      ```
-      If any command fails, stop release flow, fix, re-run failing command, then re-run full release verification as needed.
-    </Step-5-Verify-Locally>
-
-    <Step-6-Commit-Release-Metadata>
-      Run:
+      Require `magi-code VERSION`, no `--update`, clean tree, and no unexplained lockfile changes.
+    </Phase>
+    <Phase name="3-archive-inspection-dry-run" reversible="true">
+      Run from same clean commit. Archive remains at `target/package/${CRATE}-${VERSION}.crate`; extraction MUST use a temporary directory outside repository:
       ```sh
-      git status --short
-      git add Cargo.toml Cargo.lock CHANGELOG.md README.md docs/release.md
-      git commit -m "release: TAG"
-      git status --short
-      git log -1 --oneline
+      cargo package --list
+      cargo package --locked
+      ARCHIVE="target/package/${CRATE}-${VERSION}.crate"
+      test -f "$ARCHIVE"
+      tar -tzf "$ARCHIVE"
+      TMP_DIR="$(mktemp -d)"
+      tar -xzf "$ARCHIVE" -C "$TMP_DIR"
+      find "$TMP_DIR" -type f -print | sort
+      rg -n --hidden --glob '!target/**' '(Bearer[[:space:]]+[A-Za-z0-9._-]{20,}|sk-[A-Za-z0-9]{20,}|(api[_-]?key|token|secret|password|private[_-]?key)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9_./+=-]{16,})' "$TMP_DIR" || true
       ```
-      Expected:
-      - commit subject exactly `release: TAG`.
-      - working tree clean after commit.
-    </Step-6-Commit-Release-Metadata>
-
-    <Step-7-Create-Annotated-Tag>
-      Run only after clean committed metadata:
+      Manually classify every match. Assigned secret-shaped value is a stop condition; documented names, `<REDACTED>`, empty assignments, and examples are allowed only after classification. Confirm required source/runtime inputs, LICENSE, README, prompts, docs/features, and applicable assets; exclude credentials, private fixtures, ignored files, and unrelated artifacts. Clean extraction with `trash "$TMP_DIR" 2>/dev/null || true` after inspection. Then run:
       ```sh
-      git tag -a TAG -m "magi-code TAG"
-      git show --no-patch --format=fuller TAG
-      git rev-list -n 1 TAG
+      cargo publish --dry-run --locked
       ```
-      Expected:
-      - annotated tag exists locally.
-      - tag resolves to release metadata commit.
-    </Step-7-Create-Annotated-Tag>
-
-    <Step-8-Push-Main-Then-Tag>
-      Run:
+      Record archive identity, secret-scan classification, cleanup, and dry-run success.
+    </Phase>
+    <Phase name="4-publication-checkpoint" irreversible="true">
+      Stop for explicit human confirmation immediately before publish. Confirm clean merged-main COMMIT, VERSION/CRATE/owner, unused VERSION, secure auth readiness, archive/dry-run evidence, and legal/business approval. Do not automate or infer approval.
+    </Phase>
+    <Phase name="5-publish" irreversible="true">
+      After approval, make one initial attempt:
       ```sh
+      cargo publish --locked
+      ```
+      Query crates.io exact CRATE/VERSION and owner/status after any ambiguity or timeout. A further attempt is permitted only when exact VERSION is observed not accepted; before it, fix any cause and rerun phases 2 and 3 in full. Never retry blindly or reuse an accepted VERSION.
+    </Phase>
+    <Phase name="6-acceptance-install" reversible="false">
+      Verify crates.io exact VERSION, owner, archive, README, and license presentation. License must not appear plain Apache/open source. In isolated root:
+      ```sh
+      INSTALL_ROOT="$(mktemp -d)"
+      cargo install "$CRATE" --version "$VERSION" --locked --root "$INSTALL_ROOT"
+      "$INSTALL_ROOT/bin/magi-code" --help
+      "$INSTALL_ROOT/bin/magi-code" --version
+      ```
+      Require `magi-code VERSION`. Wrong page, archive, license, install, help, or version stops tagging; fix forward, never republish VERSION.
+    </Phase>
+    <Phase name="7-tag-push-draft" irreversible="true">
+      Reconfirm clean tree and HEAD equals published COMMIT. Create annotated TAG once, then push main before tag:
+      ```sh
+      git tag -a "$TAG" -m "magi-code $TAG"
+      git show --no-patch --format=fuller "$TAG"
+      git rev-list -n 1 "$TAG"
       git push origin main
-      git push origin TAG
+      git push origin "$TAG"
       ```
-      Expected:
-      - `main` pushed before tag.
-      - new tag pushed once.
-      - no force flags.
-    </Step-8-Push-Main-Then-Tag>
-
-    <Step-9-Publish-GitHub-Release>
-      Build notes from the new `CHANGELOG.md` release section. Keep concise grouped sections.
-      Write temp notes file outside repo or under ignored temp path, then publish:
-      ```sh
-      gh release create TAG --title "magi-code TAG" --notes-file /tmp/magi-code-TAG-release-notes.md
-      ```
-      Cleanup temp notes with `trash` when available:
-      ```sh
-      trash /tmp/magi-code-TAG-release-notes.md
-      ```
-      If `trash` is unavailable, delete only the temp notes file with a safe fallback.
-    </Step-9-Publish-GitHub-Release>
-
-    <Step-10-Final-Verification>
-      Run:
-      ```sh
-      git status --short
-      git rev-parse HEAD
-      git rev-list -n 1 TAG
-      git ls-remote --tags origin TAG
-      gh release view TAG --json tagName,name,url,isDraft,isPrerelease,publishedAt
-      ```
-      Confirm:
-      - working tree clean.
-      - `HEAD` equals `git rev-list -n 1 TAG`.
-      - remote tag exists.
-      - GitHub Release is not draft, not prerelease, and URL is present.
-    </Step-10-Final-Verification>
-  </Step-By-Step-Workflow>
-
-  <Release-Notes-Template>
-    Use grouped markdown copied from changelog content:
-    ```markdown
-    ## Added
-
-    - ...
-
-    ## Changed
-
-    - ...
-
-    ## Fixed
-
-    - ...
-
-    ## Documentation
-
-    - ...
-    ```
-    Omit empty groups.
-    Prefer user-impact wording over internal commit hashes.
-  </Release-Notes-Template>
-
-  <Common-Checks-And-Examples>
-    <Version-Search>
-      ```sh
-      rg -n "0\.22\.0|v0\.22\.0|0\.23\.0|v0\.23\.0" Cargo.toml Cargo.lock README.md CHANGELOG.md docs/release.md
-      ```
-      Replace versions with old/new release values.
-    </Version-Search>
-
-    <Cargo-Lock-Rule>
-      Only `magi-code` package version should change for a normal release metadata bump.
-      Unexpected dependency diffs require explanation before release.
-    </Cargo-Lock-Rule>
-
-    <GitHub-Release-Notes>
-      Good title: `magi-code v0.23.0`.
-      Good tag: `v0.23.0`.
-      Good commit: `release: v0.23.0`.
-    </GitHub-Release-Notes>
-  </Common-Checks-And-Examples>
-
+      Build reviewed notes from VERSION changelog section. Create non-empty draft with `gh release create "$TAG" --draft --notes-file ...`; inspect title, tag, body, status; edit if needed. Never use `--generate-notes`.
+    </Phase>
+    <Phase name="8-draft-approval-final-alignment" irreversible="true">
+      Stop for explicit human approval of inspected draft. Then run `gh release edit "$TAG" --draft=false`. Verify clean tree, HEAD/tag/published COMMIT equality, remote TAG, crates.io VERSION, and published stable GitHub URL/status. Perform approved backup-owner follow-up or report blocked/deferred rationale when no approved identity exists. Report evidence and unknowns.
+    </Phase>
+  </Release-State-Machine>
+  <Incident-Handling>
+    - Rejected before acceptance: fix cause, observe exact VERSION remains unpublished, rerun full gate/archive/dry-run, then make another attempt only under the rule above.
+    - Possibly accepted/timeout: query crates.io exact VERSION and owner/status first; never blind retry.
+    - Incorrect accepted package: preserve history; no republish. Assess yank/support, fix forward with new VERSION, and never present replacement as original.
+    - Tag/push/GitHub failure after publication: leave crate/history unchanged; tag only published COMMIT, push main before TAG, create matching reviewed draft. Never retag another commit or force-push.
+    - Legal, ownership, account, or business uncertainty: stop and escalate; skill grants no approval.
+  </Incident-Handling>
+  <References>
+    - [PUBLISH.md](../../../PUBLISH.md): first-publication runbook when observed crates.io state shows CRATE is unpublished; external state overrides historical wording in this file.
+    - [ADR-0054](../../../docs/adr/0054-apache-2-with-commons-clause-for-magi-code.md): license wording.
+    - [LICENSE](../../../LICENSE): license text.
+  </References>
   <Output-Contract>
-    Final user response must include:
-    - release tag and GitHub Release URL.
-    - release metadata commit hash and subject.
-    - pushed refs: `main` and `TAG`.
-    - verification commands run and pass/fail evidence.
-    - final working-tree state.
-    - any skipped or unverified release step with reason.
+    Return VERSION, TAG, CRATE, published commit, crates.io URL/version/status, tag target, pushed refs, GitHub URL/status, verification evidence, final tree state, ownership follow-up, and skipped/unverified steps. Distinguish observed/supplied/inferred evidence. Never include credentials or secret-bearing output.
   </Output-Contract>
 </Magi-Code-Release-Process>
