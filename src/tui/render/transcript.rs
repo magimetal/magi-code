@@ -15,7 +15,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     frame.render_widget(Block::default().style(MATRIX_GREEN.pane()), area);
     let text_area = super::transcript_text_area_for_pane(area);
     let visible_rows = text_area.height;
-    let wrap_width = text_area.width.max(1);
+    let wrap_width = super::scroll_view_content_width(text_area).max(1);
     let visible = state.visible_transcript_lines(wrap_width, visible_rows);
     if area.height > 0 && area.width > 0 {
         frame.render_widget(
@@ -1022,10 +1022,20 @@ mod tests {
         let area = Rect::new(0, 0, 56, 8);
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
         let start = state
-            .transcript_text_position_for_cell(1, 4, text_area.height, text_area.width)
+            .transcript_text_position_for_cell(
+                1,
+                4,
+                text_area.height,
+                crate::tui::render::scroll_view_content_width(text_area),
+            )
             .expect("selection start");
         let end = state
-            .transcript_text_position_for_cell(1, 9, text_area.height, text_area.width)
+            .transcript_text_position_for_cell(
+                1,
+                9,
+                text_area.height,
+                crate::tui::render::scroll_view_content_width(text_area),
+            )
             .expect("selection end");
         state.start_selection(TuiPane::Transcript, start);
         state.update_selection(TuiPane::Transcript, end);
@@ -1041,7 +1051,7 @@ mod tests {
         assert!(find_text(buffer, "You").is_some());
         let row_start = find_text(buffer, "│   hello").expect("decorated body row");
         assert_eq!(buffer[row_start].symbol(), "│");
-        let right_border = (text_area.x + text_area.width - 1, row_start.1);
+        let right_border = (text_area.x + text_area.width - 2, row_start.1);
         assert_eq!(buffer[right_border].symbol(), "│");
         assert_ne!(buffer[right_border].bg, MATRIX_GREEN.selection);
         assert_ne!(buffer[row_start].bg, MATRIX_GREEN.selection);
@@ -1070,10 +1080,20 @@ mod tests {
         let area = Rect::new(0, 0, 36, 8);
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
         let start = state
-            .transcript_text_position_for_cell(1, 2, text_area.height, text_area.width)
+            .transcript_text_position_for_cell(
+                1,
+                2,
+                text_area.height,
+                crate::tui::render::scroll_view_content_width(text_area),
+            )
             .expect("selection start");
         let end = state
-            .transcript_text_position_for_cell(1, 7, text_area.height, text_area.width)
+            .transcript_text_position_for_cell(
+                1,
+                7,
+                text_area.height,
+                crate::tui::render::scroll_view_content_width(text_area),
+            )
             .expect("selection end");
         state.start_selection(TuiPane::Transcript, start);
         state.update_selection(TuiPane::Transcript, end);
@@ -1114,22 +1134,28 @@ mod tests {
             0,
             0,
             crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH + 1,
-            8,
+            crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH + 2,
         );
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
-        let _ = crate::tui::transcript_cards::visual_lines(&state, text_area.width);
-        let alpha_row = crate::tui::transcript_cards::visual_lines(&state, text_area.width)
-            .iter()
-            .position(|line| {
-                crate::tui::transcript_cards::rendered_line_text(&line.line).contains("  │ alpha")
-            })
-            .expect("alpha row");
+        let _ = crate::tui::transcript_cards::visual_lines(
+            &state,
+            crate::tui::render::scroll_view_content_width(text_area),
+        );
+        let alpha_row = crate::tui::transcript_cards::visual_lines(
+            &state,
+            crate::tui::render::scroll_view_content_width(text_area),
+        )
+        .iter()
+        .position(|line| {
+            crate::tui::transcript_cards::rendered_line_text(&line.line).contains("  │ alpha")
+        })
+        .expect("alpha row");
         let start = state
             .transcript_text_position_for_cell(
                 alpha_row as u16,
                 4,
                 text_area.height,
-                text_area.width,
+                crate::tui::render::scroll_view_content_width(text_area),
             )
             .expect("selection start");
         let end = state
@@ -1137,7 +1163,7 @@ mod tests {
                 alpha_row as u16,
                 9,
                 text_area.height,
-                text_area.width,
+                crate::tui::render::scroll_view_content_width(text_area),
             )
             .expect("selection end");
         state.start_selection(TuiPane::Transcript, start);
@@ -1176,32 +1202,23 @@ mod tests {
         let area = Rect::new(
             0,
             0,
-            crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH + 2,
+            crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH + 4,
             8,
         );
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
-        let _ = crate::tui::transcript_cards::visual_lines(&state, text_area.width);
-        let alpha_row = crate::tui::transcript_cards::visual_lines(&state, text_area.width)
+        let wrap_width = crate::tui::render::scroll_view_content_width(text_area);
+        let _ = crate::tui::transcript_cards::visual_lines(&state, wrap_width);
+        let alpha_row = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
             .iter()
             .position(|line| {
                 crate::tui::transcript_cards::rendered_line_text(&line.line).contains("│   │ alpha")
             })
             .expect("alpha row");
         let start = state
-            .transcript_text_position_for_cell(
-                alpha_row as u16,
-                6,
-                text_area.height,
-                text_area.width,
-            )
+            .transcript_text_position_for_cell(alpha_row as u16, 6, text_area.height, wrap_width)
             .expect("selection start");
         let end = state
-            .transcript_text_position_for_cell(
-                alpha_row as u16,
-                11,
-                text_area.height,
-                text_area.width,
-            )
+            .transcript_text_position_for_cell(alpha_row as u16, 11, text_area.height, wrap_width)
             .expect("selection end");
         state.start_selection(TuiPane::Transcript, start);
         state.update_selection(TuiPane::Transcript, end);

@@ -38,12 +38,12 @@ pub(in crate::tui::render) fn draw_rewind_modal(
         String::new()
     };
     let content = format!("{help}\n\n{prefix}{}", modal.content);
+    let wrap_width = super::super::scroll_view_content_width(text_area).max(1);
     render_scroll_view_persistent_state(
         frame,
         text_area,
         super::super::usize_to_u16_saturating(crate::tui::transcript::ratatui_wrapped_visual_rows(
-            &content,
-            text_area.width.max(1),
+            &content, wrap_width,
         )),
         Paragraph::new(content)
             .style(MATRIX_GREEN.pane())

@@ -28,7 +28,7 @@ pub(crate) struct MissionControlTheme {
 }
 
 pub(crate) const MATRIX_GREEN: MissionControlTheme = MissionControlTheme {
-    background: Color::Black,
+    background: Color::Reset,
     panel: Color::Rgb(0x00, 0x1a, 0x0a),
     panel_alt: Color::Rgb(0x00, 0x24, 0x0d),
     selection: Color::Rgb(0x00, 0x3d, 0x18),
@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn matrix_green_contains_all_prd_palette_tokens() {
         let theme = MATRIX_GREEN;
-        assert_eq!(theme.background, Color::Black);
+        assert_eq!(theme.background, Color::Reset);
         assert_eq!(theme.panel, Color::Rgb(0x00, 0x1a, 0x0a));
         assert_eq!(theme.panel_alt, Color::Rgb(0x00, 0x24, 0x0d));
         assert_eq!(theme.selection, Color::Rgb(0x00, 0x3d, 0x18));

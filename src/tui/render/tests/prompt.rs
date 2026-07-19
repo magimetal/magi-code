@@ -289,13 +289,13 @@ fn render_prompt_can_show_start_after_cursor_auto_reveal() {
 #[test]
 fn render_prompt_tails_overflow_after_five_wrapped_rows() {
     let mut state = MissionControlState {
-        input: format!("HEAD{}TAIL", "x".repeat(130)),
+        input: format!("HEAD{}TAIL", "x".repeat(75)),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         prompt_cursor_visible: true,
         ..Default::default()
     };
     state.prompt_cursor = state.input.len();
-    state.ensure_prompt_cursor_visible(5, 16);
+    state.ensure_prompt_cursor_visible(5, 14);
     let backend = TestBackend::new(20, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();

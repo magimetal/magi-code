@@ -132,11 +132,9 @@ pub(in crate::tui::render) fn draw_sessions_modal(
         );
         if preview_area.height > 0 && preview_area.width > 0 {
             let preview_text = state.session_picker_preview_text();
+            let content_width = super::super::scroll_view_content_width(preview_area).max(1);
             let content_height = super::super::usize_to_u16_saturating(
-                crate::tui::transcript::ratatui_wrapped_visual_rows(
-                    &preview_text,
-                    preview_area.width.max(1),
-                ),
+                crate::tui::transcript::ratatui_wrapped_visual_rows(&preview_text, content_width),
             );
             render_scroll_view_persistent_state(
                 frame,
@@ -166,8 +164,10 @@ fn draw_session_list(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
     }
     let content_height =
         super::super::usize_to_u16_saturating(picker.rows.len().max(usize::from(area.height)));
-    let mut view = ScrollView::new(Size::new(area.width, content_height))
-        .scrollbars_visibility(ScrollbarVisibility::Never);
+    let content_width = super::super::scroll_view_content_width(area);
+    let mut view = ScrollView::new(Size::new(content_width, content_height))
+        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
+        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
     let items = picker
         .rows
         .iter()
@@ -189,7 +189,7 @@ fn draw_session_list(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
             .style(MATRIX_GREEN.pane())
             .highlight_style(MATRIX_GREEN.selection())
             .highlight_symbol("> "),
-        Rect::new(0, 0, area.width, content_height),
+        Rect::new(0, 0, content_width, content_height),
         &mut list_state,
     );
     frame.render_stateful_widget(

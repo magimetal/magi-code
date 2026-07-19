@@ -50,7 +50,7 @@ impl TuiLayout {
 }
 
 pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
-    let prompt_wrap_width = area.width.saturating_sub(4).max(1);
+    let prompt_wrap_width = area.width.saturating_sub(5).max(1);
     let prompt_content_rows = state.prompt_visible_rows(prompt_wrap_width);
     let prompt_height = prompt_content_rows.saturating_add(2);
     let root = Layout::default()

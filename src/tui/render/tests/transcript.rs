@@ -333,3 +333,59 @@ fn render_transcript_adds_muted_separator_before_later_user_turns() {
     assert_eq!(buffer[separator].fg, MATRIX_GREEN.green_dim);
     assert!(buffer[separator].modifier.contains(Modifier::DIM));
 }
+
+fn render_transcript_scrollbar_case(transcript: Vec<String>) -> (Buffer, Rect) {
+    let state = MissionControlState {
+        transcript: transcript.into(),
+        ..Default::default()
+    };
+    let area = Rect::new(0, 0, 80, 20);
+    let layout = layout_for(area, &state);
+    let backend = TestBackend::new(area.width, area.height);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    (
+        terminal.backend().buffer().clone(),
+        transcript_text_area_for_pane(layout.transcript),
+    )
+}
+
+fn assert_transcript_scrollbar_gutter(
+    buffer: &Buffer,
+    text_area: Rect,
+    adjacent_row_text: &str,
+    expected_adjacent: &str,
+) {
+    let gutter_x = text_area.x + text_area.width - 1;
+    let adjacent_row = find_text_in_area(buffer, text_area, adjacent_row_text)
+        .unwrap_or_else(|| panic!("transcript fixture text missing: {adjacent_row_text}"))
+        .1;
+    let thumb = (gutter_x, adjacent_row);
+    assert_eq!(buffer[thumb].symbol(), "┃");
+    assert_eq!(buffer[thumb].fg, MATRIX_GREEN.green_bright);
+    assert_eq!(buffer[thumb].bg, ratatui::style::Color::Reset);
+    assert_eq!(
+        buffer[(gutter_x - 1, adjacent_row)].symbol(),
+        expected_adjacent,
+    );
+}
+
+#[test]
+fn production_transcript_scrollbar_is_visible_without_overflow() {
+    let fixture = format!("fit-sentinel{}", "F".repeat(100));
+    let (buffer, text_area) = render_transcript_scrollbar_case(vec![fixture]);
+
+    assert_transcript_scrollbar_gutter(&buffer, text_area, "fit-sentinel", "F");
+}
+
+#[test]
+fn production_transcript_scrollbar_is_visible_with_overflow() {
+    let (buffer, text_area) = render_transcript_scrollbar_case(
+        (0..40)
+            .map(|line| format!("overflow-line-{line}{}", "O".repeat(60)))
+            .collect(),
+    );
+
+    assert_transcript_scrollbar_gutter(&buffer, text_area, "overflow-line-39", "O");
+    assert!(find_text_in_area(&buffer, text_area, "overflow-line-0").is_none());
+}

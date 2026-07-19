@@ -162,12 +162,12 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                                 MouseEventKind::ScrollUp => state.session_picker_preview_up_by(
                                     scroll_rows,
                                     area.height.max(1),
-                                    area.width.max(1),
+                                    render::scroll_view_content_width(area).max(1),
                                 ),
                                 MouseEventKind::ScrollDown => state.session_picker_preview_down_by(
                                     scroll_rows,
                                     area.height.max(1),
-                                    area.width.max(1),
+                                    render::scroll_view_content_width(area).max(1),
                                 ),
                                 _ => false,
                             }
@@ -216,12 +216,12 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     MouseEventKind::ScrollUp => state.scroll_system_prompt_up_by(
                         scroll_rows,
                         area.height.max(1),
-                        area.width.max(1),
+                        render::scroll_view_content_width(area).max(1),
                     ),
                     MouseEventKind::ScrollDown => state.scroll_system_prompt_down_by(
                         scroll_rows,
                         area.height.max(1),
-                        area.width.max(1),
+                        render::scroll_view_content_width(area).max(1),
                     ),
                     _ => false,
                 }
@@ -241,21 +241,28 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     MouseEventKind::ScrollUp => state.scroll_rewind_up_by(
                         scroll_rows,
                         area.height.max(1),
-                        area.width.max(1),
+                        render::scroll_view_content_width(area).max(1),
                     ),
                     MouseEventKind::ScrollDown => state.scroll_rewind_down_by(
                         scroll_rows,
                         area.height.max(1),
-                        area.width.max(1),
+                        render::scroll_view_content_width(area).max(1),
                     ),
                     _ => false,
                 }
         });
         return MouseHandlingResult::changed(changed);
     }
-
     let layout = render::layout_for(terminal_area, state);
-    let pane = layout.pane_at(mouse.column, mouse.row);
+    let pane = layout.pane_at(mouse.column, mouse.row).filter(|pane| {
+        layout.pane_area(*pane).is_none_or(|area| {
+            let text_area = render::content_text_area_for_pane(*pane, area);
+            mouse.column
+                < text_area
+                    .x
+                    .saturating_add(render::scroll_view_content_width(text_area))
+        })
+    });
 
     match (pane, mouse.kind) {
         (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp) => {
@@ -266,7 +273,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     state.scroll_transcript_up_by(
                         scroll_rows,
                         text_area.height,
-                        text_area.width.max(1),
+                        render::scroll_view_content_width(text_area).max(1),
                     )
                 },
             ))
@@ -279,7 +286,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     state.scroll_transcript_down_by(
                         scroll_rows,
                         text_area.height,
-                        text_area.width.max(1),
+                        render::scroll_view_content_width(text_area).max(1),
                     )
                 },
             ))
@@ -324,9 +331,15 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                 |area| {
                     let text_area =
                         render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                    let visible_rows =
-                        state.detail_body_viewport_rows(text_area.height, text_area.width.max(1));
-                    state.scroll_detail_up_by(scroll_rows, visible_rows, text_area.width.max(1))
+                    let visible_rows = state.detail_body_viewport_rows(
+                        text_area.height,
+                        render::scroll_view_content_width(text_area).max(1),
+                    );
+                    state.scroll_detail_up_by(
+                        scroll_rows,
+                        visible_rows,
+                        render::scroll_view_content_width(text_area).max(1),
+                    )
                 },
             ))
         }
@@ -335,9 +348,15 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                 |area| {
                     let text_area =
                         render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                    let visible_rows =
-                        state.detail_body_viewport_rows(text_area.height, text_area.width.max(1));
-                    state.scroll_detail_down_by(scroll_rows, visible_rows, text_area.width.max(1))
+                    let visible_rows = state.detail_body_viewport_rows(
+                        text_area.height,
+                        render::scroll_view_content_width(text_area).max(1),
+                    );
+                    state.scroll_detail_down_by(
+                        scroll_rows,
+                        visible_rows,
+                        render::scroll_view_content_width(text_area).max(1),
+                    )
                 },
             ))
         }
@@ -349,7 +368,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     state.scroll_prompt_up_by(
                         scroll_rows,
                         text_area.height.max(1),
-                        text_area.width.max(1),
+                        render::scroll_view_content_width(text_area).max(1),
                     )
                 },
             ))
@@ -362,7 +381,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     state.scroll_prompt_down_by(
                         scroll_rows,
                         text_area.height.max(1),
-                        text_area.width.max(1),
+                        render::scroll_view_content_width(text_area).max(1),
                     )
                 },
             ))
@@ -374,7 +393,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                 state.scroll_help_up_by(
                     scroll_rows,
                     text_area.height.max(1),
-                    text_area.width.max(1),
+                    render::scroll_view_content_width(text_area).max(1),
                     help_text,
                 )
             }),
@@ -386,11 +405,12 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                 state.scroll_help_down_by(
                     scroll_rows,
                     text_area.height.max(1),
-                    text_area.width.max(1),
+                    render::scroll_view_content_width(text_area).max(1),
                     help_text,
                 )
             }),
         ),
+
         (Some(render::TuiPane::Prompt), MouseEventKind::Down(MouseButton::Left)) => layout
             .pane_area(render::TuiPane::Prompt)
             .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
@@ -399,7 +419,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     row,
                     col,
                     text_area.height.max(1),
-                    text_area.width.max(1),
+                    render::scroll_view_content_width(text_area).max(1),
                 );
                 state.start_selection(render::TuiPane::Prompt, pos);
                 MouseHandlingResult::changed(true)
@@ -413,7 +433,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     row,
                     col,
                     text_area.height.max(1),
-                    text_area.width.max(1),
+                    render::scroll_view_content_width(text_area).max(1),
                 ) {
                     let selection_changed = state.clear_selection();
                     let focus_changed = !state.is_activity_tree_focused();
@@ -438,7 +458,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                         row,
                         col,
                         text_area.height.max(1),
-                        text_area.width.max(1),
+                        render::scroll_view_content_width(text_area).max(1),
                     )
                     .map(|pos| {
                         state.start_selection(render::TuiPane::Transcript, pos);
@@ -455,7 +475,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     row,
                     col,
                     text_area.height.max(1),
-                    text_area.width.max(1),
+                    render::scroll_view_content_width(text_area).max(1),
                 );
                 MouseHandlingResult::changed(state.update_selection(render::TuiPane::Prompt, pos))
             })
@@ -468,7 +488,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     row,
                     col,
                     text_area.height.max(1),
-                    text_area.width.max(1),
+                    render::scroll_view_content_width(text_area).max(1),
                 )
             })
             .map(|pos| {
@@ -490,12 +510,12 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     row,
                     col,
                     text_area.height.max(1),
-                    text_area.width.max(1),
+                    render::scroll_view_content_width(text_area).max(1),
                 );
                 state.move_prompt_cursor_to(
                     pos.byte,
                     text_area.height.max(1),
-                    text_area.width.max(1),
+                    render::scroll_view_content_width(text_area).max(1),
                 );
                 MouseHandlingResult::changed(true)
             } else {
@@ -507,7 +527,10 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
             .and_then(|area| {
                 let text_area =
                     render::content_text_area_for_pane(render::TuiPane::Transcript, area);
-                state.finish_selection(render::TuiPane::Transcript, text_area.width.max(1))
+                state.finish_selection(
+                    render::TuiPane::Transcript,
+                    render::scroll_view_content_width(text_area).max(1),
+                )
             })
             .map(MouseHandlingResult::copy)
             .unwrap_or_else(|| MouseHandlingResult::changed(false)),
@@ -538,7 +561,10 @@ pub(crate) fn apply_copy_request(
 fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
     column >= area.x
         && row >= area.y
-        && column < area.x.saturating_add(area.width)
+        && column
+            < area
+                .x
+                .saturating_add(render::scroll_view_content_width(area))
         && row < area.y.saturating_add(area.height)
 }
 
@@ -551,7 +577,10 @@ fn text_cell(
     let text_area = render::content_text_area_for_pane(pane, pane_area);
     if column < text_area.x
         || row < text_area.y
-        || column >= text_area.x.saturating_add(text_area.width)
+        || column
+            >= text_area
+                .x
+                .saturating_add(render::scroll_view_content_width(text_area))
         || row >= text_area.y.saturating_add(text_area.height)
     {
         return None;

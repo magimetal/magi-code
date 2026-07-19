@@ -61,14 +61,14 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
     frame.render_widget(block, area);
     let text_area = render_overlay_fill(frame, inner);
     let help_text = input::help_text();
-    let scroll = state.help_render_offset(text_area.height, text_area.width.max(1), help_text);
+    let wrap_width = super::scroll_view_content_width(text_area).max(1);
+    let scroll = state.help_render_offset(text_area.height, wrap_width, help_text);
     render_scroll_view_persistent(
         frame,
         text_area,
         super::usize_to_u16_saturating(scroll),
         super::usize_to_u16_saturating(crate::tui::transcript::ratatui_wrapped_visual_rows(
-            help_text,
-            text_area.width.max(1),
+            help_text, wrap_width,
         )),
         Paragraph::new(help_text)
             .style(MATRIX_GREEN.panel_alt())

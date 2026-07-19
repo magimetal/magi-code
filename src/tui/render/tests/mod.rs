@@ -51,3 +51,46 @@ mod misc;
 mod modals;
 mod prompt;
 mod transcript;
+
+#[test]
+fn production_scroll_view_keeps_invariant_gutter_with_always_vertical_bar() {
+    use ratatui::{Terminal, widgets::Paragraph};
+    use std::cell::RefCell;
+
+    fn render(content_height: u16) -> Buffer {
+        let backend = TestBackend::new(6, 3);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let scroll_state = RefCell::new(tui_scrollview::ScrollViewState::default());
+        terminal
+            .draw(|frame| {
+                render_scroll_view_persistent(
+                    frame,
+                    frame.area(),
+                    0,
+                    content_height,
+                    Paragraph::new("one\ntwo\nthree\nfour"),
+                    &scroll_state,
+                );
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    let without_overflow = render(3);
+    let with_overflow = render(4);
+
+    assert_eq!(without_overflow[(5, 1)].symbol(), "┃");
+    assert_eq!(without_overflow[(5, 1)].fg, MATRIX_GREEN.green_bright);
+    assert_eq!(without_overflow[(5, 1)].bg, ratatui::style::Color::Reset);
+    assert_eq!(with_overflow[(5, 1)].symbol(), "┃");
+    assert_eq!(with_overflow[(5, 1)].fg, MATRIX_GREEN.green_bright);
+    assert_eq!(with_overflow[(5, 1)].bg, ratatui::style::Color::Reset);
+    assert_eq!(with_overflow[(2, 2)].symbol(), "r");
+}
+#[test]
+fn invariant_scroll_view_width_reserves_gutter_for_all_heights() {
+    let area = Rect::new(0, 0, 20, 4);
+    assert_eq!(scroll_view_content_width(area), 19);
+    assert_eq!(scroll_view_content_width(Rect::new(0, 0, 1, 4)), 0);
+    assert_eq!(scroll_view_content_width(Rect::new(0, 0, 0, 4)), 0);
+}

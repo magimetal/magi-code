@@ -43,7 +43,7 @@ pub(crate) fn activity_tree_row_area(
         text_area
             .y
             .saturating_add(super::usize_to_u16_saturating(row)),
-        text_area.width,
+        super::scroll_view_content_width(text_area),
         1,
     ))
 }
@@ -145,7 +145,7 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     if text_area.height == 0 || text_area.width == 0 {
         return;
     }
-    let wrap_width = text_area.width.max(1);
+    let wrap_width = super::scroll_view_content_width(text_area).max(1);
     let summary_display_lines = state.selected_activity_summary_lines();
     let summary_height = text_area
         .height
@@ -327,7 +327,7 @@ mod tests {
 
         let row = activity_tree_row_area(area, &state, &ActivityId::new("tool-1")).unwrap();
 
-        assert_eq!(row, Rect::new(2, 2, 16, 1));
+        assert_eq!(row, Rect::new(2, 2, 15, 1));
     }
 
     #[test]
@@ -338,7 +338,7 @@ mod tests {
         let visible = activity_tree_row_area(area, &state, &ActivityId::new("tool-5")).unwrap();
         let hidden = activity_tree_row_area(area, &state, &ActivityId::new("tool-0"));
 
-        assert_eq!(visible, Rect::new(2, 4, 16, 1));
+        assert_eq!(visible, Rect::new(2, 4, 15, 1));
         assert_eq!(hidden, None);
     }
 

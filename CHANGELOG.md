@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Changed
+
+- Made Mission Control vertical scrollbars always visible with themed Matrix-green rails and invariant content gutters across stable panes and modals.
+- Restored terminal-default backgrounds in TUI scrollbar and rendering paths with `Color::Reset`.
+
+### Fixed
+
+- Fixed Mission Control scrollbar geometry and rendering regressions, including overflow positioning and mouse-wheel interaction, with focused render and mouse coverage.
 ### Documentation
 
 - Rewrote release-process guidance for crates.io-first publication, locked verification, archive inspection, ownership follow-up, immutable tags, and reviewed GitHub Releases.

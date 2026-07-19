@@ -67,8 +67,11 @@ pub(in crate::tui::render) fn draw_models_modal(
     }
     let content_height =
         super::super::usize_to_u16_saturating(modal_state.rows.len().max(usize::from(list_height)));
-    let mut view = ScrollView::new(Size::new(text_area.width, content_height))
-        .scrollbars_visibility(ScrollbarVisibility::Never);
+    let content_width =
+        super::super::scroll_view_content_width(Rect::new(0, 0, text_area.width, list_height));
+    let mut view = ScrollView::new(Size::new(content_width, content_height))
+        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
+        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
     let items = modal_state
         .rows
         .iter()
@@ -89,7 +92,7 @@ pub(in crate::tui::render) fn draw_models_modal(
             .style(MATRIX_GREEN.pane())
             .highlight_style(MATRIX_GREEN.selection())
             .highlight_symbol("> "),
-        Rect::new(0, 0, text_area.width, content_height),
+        Rect::new(0, 0, content_width, content_height),
         &mut list_state,
     );
     frame.render_stateful_widget(

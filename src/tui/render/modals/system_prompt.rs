@@ -50,12 +50,13 @@ pub(in crate::tui::render) fn draw_system_prompt_modal(
     if content_area.height == 0 {
         return;
     }
+    let wrap_width = super::super::scroll_view_content_width(content_area).max(1);
     render_scroll_view_persistent_state(
         frame,
         content_area,
         super::super::usize_to_u16_saturating(crate::tui::transcript::ratatui_wrapped_visual_rows(
             &modal_state.content,
-            content_area.width.max(1),
+            wrap_width,
         )),
         Paragraph::new(modal_state.content.clone())
             .style(MATRIX_GREEN.pane())

@@ -49,8 +49,10 @@ pub(in crate::tui::render) fn draw_tools_modal(
         return;
     };
     let ch = super::super::usize_to_u16_saturating(m.rows.len().max(usize::from(h)));
-    let mut v =
-        ScrollView::new(Size::new(a.width, ch)).scrollbars_visibility(ScrollbarVisibility::Never);
+    let content_width = super::super::scroll_view_content_width(Rect::new(0, 0, a.width, h));
+    let mut v = ScrollView::new(Size::new(content_width, ch))
+        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
+        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
     let items = m
         .rows
         .iter()
@@ -69,7 +71,7 @@ pub(in crate::tui::render) fn draw_tools_modal(
             .style(MATRIX_GREEN.pane())
             .highlight_style(MATRIX_GREEN.selection())
             .highlight_symbol("> "),
-        Rect::new(0, 0, a.width, ch),
+        Rect::new(0, 0, content_width, ch),
         &mut ls,
     );
     frame.render_stateful_widget(

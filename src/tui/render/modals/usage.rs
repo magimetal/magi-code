@@ -66,11 +66,12 @@ pub(in crate::tui::render) fn draw_usage_modal(
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     if let Some(text) = usage_text_content(modal_state.loading, modal_state.result.as_ref()) {
+        let wrap_width = super::super::scroll_view_content_width(body).max(1);
         render_scroll_view_persistent_state(
             frame,
             body,
             super::super::usize_to_u16_saturating(
-                crate::tui::transcript::ratatui_wrapped_visual_rows(&text, body.width.max(1)),
+                crate::tui::transcript::ratatui_wrapped_visual_rows(&text, wrap_width),
             ),
             Paragraph::new(text)
                 .style(MATRIX_GREEN.pane())
@@ -82,13 +83,15 @@ pub(in crate::tui::render) fn draw_usage_modal(
     let rows = usage_rows(modal_state.result.as_ref());
     let content_height =
         super::super::usize_to_u16_saturating(rows.len().max(usize::from(body.height)));
-    let mut view = ScrollView::new(Size::new(body.width, content_height))
-        .scrollbars_visibility(ScrollbarVisibility::Never);
+    let content_width = super::super::scroll_view_content_width(body);
+    let mut view = ScrollView::new(Size::new(content_width, content_height))
+        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
+        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
     for (offset, row) in rows.into_iter().enumerate() {
         let row_area = Rect::new(
             0,
             super::super::usize_to_u16_saturating(offset),
-            body.width,
+            content_width,
             1,
         );
         match row {

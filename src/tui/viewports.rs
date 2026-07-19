@@ -9,14 +9,14 @@ pub(crate) fn key_viewports(
         let text_area = render::content_text_area_for_pane(render::TuiPane::Prompt, area);
         input::PromptViewport {
             visible_rows: text_area.height.max(1),
-            wrap_width: text_area.width.max(1),
+            wrap_width: render::scroll_view_content_width(text_area).max(1),
         }
     });
     let transcript_viewport = layout.pane_area(render::TuiPane::Transcript).map(|area| {
         let text_area = render::content_text_area_for_pane(render::TuiPane::Transcript, area);
         input::TranscriptViewport {
             visible_rows: text_area.height.max(1),
-            wrap_width: text_area.width.max(1),
+            wrap_width: render::scroll_view_content_width(text_area).max(1),
         }
     });
     let activity_tree_viewport = layout.pane_area(render::TuiPane::ActivityTree).map(|area| {
@@ -27,17 +27,19 @@ pub(crate) fn key_viewports(
     });
     let detail_viewport = layout.pane_area(render::TuiPane::Detail).map(|area| {
         let text_area = render::content_text_area_for_pane(render::TuiPane::Detail, area);
-        let visible_rows =
-            state.detail_body_viewport_rows(text_area.height, text_area.width.max(1));
+        let visible_rows = state.detail_body_viewport_rows(
+            text_area.height,
+            render::scroll_view_content_width(text_area).max(1),
+        );
         input::DetailViewport {
             visible_rows,
-            wrap_width: text_area.width.max(1),
+            wrap_width: render::scroll_view_content_width(text_area).max(1),
         }
     });
     let system_prompt_viewport =
         render::system_prompt_text_area(terminal_area).map(|area| input::SystemPromptViewport {
             visible_rows: area.height.max(1),
-            wrap_width: area.width.max(1),
+            wrap_width: render::scroll_view_content_width(area).max(1),
         });
     let login_picker_viewport = state.modals.login_picker.as_ref().and_then(|picker| {
         picker_viewport(render::auth_picker_list_area(
@@ -60,13 +62,13 @@ pub(crate) fn key_viewports(
         rewind_modal: render::rewind_modal_text_area(terminal_area).map(|area| {
             input::SystemPromptViewport {
                 visible_rows: area.height.max(1),
-                wrap_width: area.width.max(1),
+                wrap_width: render::scroll_view_content_width(area).max(1),
             }
         }),
         usage_modal: render::usage_modal_text_area(terminal_area).map(|area| {
             input::SystemPromptViewport {
                 visible_rows: area.height.max(1),
-                wrap_width: area.width.max(1),
+                wrap_width: render::scroll_view_content_width(area).max(1),
             }
         }),
         login_picker: login_picker_viewport,
@@ -98,7 +100,10 @@ fn session_picker_viewport(
     render::sessions_modal_areas(terminal_area).map(|areas| input::SessionPickerViewport {
         list_rows: areas.list.height.max(1),
         preview_rows: areas.preview.map(|area| area.height.max(1)).unwrap_or(1),
-        preview_width: areas.preview.map(|area| area.width.max(1)).unwrap_or(1),
+        preview_width: areas
+            .preview
+            .map(|area| render::scroll_view_content_width(area).max(1))
+            .unwrap_or(1),
         preview_visible: areas.preview.is_some(),
     })
 }
