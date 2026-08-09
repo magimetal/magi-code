@@ -573,6 +573,28 @@ mod tests {
     }
 
     #[test]
+    fn repo_map_collect_files_excludes_p4ignored_sources() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::write(temp.path().join(".p4ignore"), "ignored.rs\n").unwrap();
+        fs::write(temp.path().join("ignored.rs"), "fn ignored() {}").unwrap();
+        fs::write(temp.path().join("visible.rs"), "fn visible() {}").unwrap();
+        let walker = super::super::workspace::WorkspaceWalker;
+        let mut stats = RepoMapStats::default();
+
+        let files = collect_files(
+            &walker,
+            temp.path(),
+            temp.path(),
+            &AgentCancellation::default(),
+            &mut stats,
+        )
+        .unwrap();
+
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].relative, "visible.rs");
+    }
+
+    #[test]
     fn repo_map_queries_compile_for_all_languages() {
         for language in [
             LanguageKind::Rust,

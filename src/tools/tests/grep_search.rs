@@ -53,6 +53,27 @@ fn grep_finds_matching_lines_with_native_engine() {
 }
 
 #[test]
+fn find_and_grep_exclude_p4ignored_files() {
+    let (temp, runtime) = runtime();
+    fs::write(temp.path().join(".p4ignore"), "ignored.txt\n").unwrap();
+    fs::write(temp.path().join("ignored.txt"), "unique-match\n").unwrap();
+    fs::write(temp.path().join("visible.txt"), "unique-match\n").unwrap();
+
+    let find = runtime.dispatch("find", json!({"query":"txt","limit":10}));
+    assert!(find.success, "{}", find.content);
+    assert!(find.content.contains("visible.txt"), "{}", find.content);
+    assert!(!find.content.contains("ignored.txt"), "{}", find.content);
+
+    let grep = runtime.dispatch(
+        "grep",
+        json!({"pattern":"unique-match","path":".","limit":10}),
+    );
+    assert!(grep.success, "{}", grep.content);
+    assert!(grep.content.contains("visible.txt"), "{}", grep.content);
+    assert!(!grep.content.contains("ignored.txt"), "{}", grep.content);
+}
+
+#[test]
 fn find_rejects_empty_query_and_invalid_limit() {
     let (_temp, runtime) = runtime();
     for args in [

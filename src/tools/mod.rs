@@ -22,6 +22,7 @@ mod grep;
 mod hash_edit;
 mod list_files;
 mod lsp_tools;
+mod p4ignore;
 pub(crate) mod process;
 mod read_selector;
 mod repo_map;

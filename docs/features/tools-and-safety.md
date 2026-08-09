@@ -17,10 +17,11 @@ Built-in tool contracts:
 | `browser` | Control a browser through external `dev-browser` CLI with strict commands, serialized session state, and bounded stdout/stderr. Supports headless/headed managed Chromium and connect mode. |
 | `hash_edit` | Apply hashline patches to existing UTF-8 files using latest current-session `read` tags, line anchors, stale-tag recovery, optional block ops, whole-file `MV`, and regular-file-only `REM`. Use for existing-file edits. |
 | `write` | Create/overwrite a file and create parent directories as needed, with content limited to 1 MiB. |
-| `ffgrep` | Search file contents with fully in-process Rust engine using `grep-regex`, `grep-searcher`, and `ignore`; no external `rg` process. Chooses parallel, sequential, or windowed search strategy by limit/workset, rejects FIFOs/sockets/devices, bounds output, sanitizes common regex mistakes, and falls back to literal matching when needed. |
-| `fffind` | Search cwd-relative file and directory paths through the shared gitignore-aware workspace walker, backed by listings-only `fs_cache`, fuzzy matching, pagination, and bounded output. |
-| `list_files` | List direct child files/directories through the same workspace/listing cache path used by `fffind`, `ffgrep`, and `repo_map`; never reads file contents. |
-| `repo_map` | Return compact ranked structural map of Rust/Python/TypeScript/TSX/Go symbols. Accepts optional `path`, `query`, and `maxTokens` 512–20,000 (default 4,096). Respects `.gitignore`, skips generated/vendor dirs, caps files/bytes/symbols/references, mutates nothing, and ranking is approximate. |
+| `ffgrep` | Search file contents with fully in-process Rust engine using `grep-regex`, `grep-searcher`, and `ignore`; no external `rg` process. Chooses bounded search strategy, rejects special files, sanitizes regex mistakes, falls back to literal matching, and shares workspace traversal with Perforce ignore support. |
+| `fffind` | Search cwd-relative file and directory paths through shared gitignore-aware workspace walker, backed by listings-only `fs_cache`, fuzzy matching, pagination, and bounded output. Walker also honors Perforce ignore files: default `.p4ignore`/`p4ignore.txt`, semicolon-separated `P4IGNORE`, nested files, and values from `P4CONFIG`/`P4ENVIRO`. |
+| `list_files` | Return raw shallow direct child files/directories; does not read or honor ignore files. `fffind`, `ffgrep`, and `repo_map` use shared git/P4-aware traversal where applicable. |
+| `ast_grep` | Run external ast-grep. Explicit single-file paths pass through directly. Directory paths are expanded to visible regular files by shared git/P4-aware workspace walking, then passed explicitly after `--`; ignored files, including P4IGNORE files, are never scanned or rewritten. Empty visible worksets return successful no-match. |
+| `repo_map` | Return compact ranked structural map of Rust/Python/TypeScript/TSX/Go symbols. Accepts optional `path`, `query`, and `maxTokens` 512–20,000 (default 4,096). Respects `.gitignore` and Perforce ignore files, skips generated/vendor dirs, caps files/bytes/symbols/references, mutates nothing, and ranking is approximate. |
 | `diagnostics` | Return latest cached LSP diagnostics for one safe file path or a bounded workspace summary. Available when LSP is enabled; output is capped, redacted, and not a replacement for project checks. |
 | `references` | Query LSP references for a safe file path and 1-based line/column position, returning bounded `path:line:column` locations. Use for dead-code verification where text search can match comments or strings. |
 | `view_image` | Inspect one local image through a configured vision model. Requires absolute `path` and `prompt`; supports `png`, `jpg`, `jpeg`, `gif`, and `webp`; enforces `max_image_bytes`; sends image bytes only to configured `tools.view_image.vision_model` (`openai-codex`/`openai` Responses API, Anthropic, Claude Code direct Anthropic Messages API, or OpenAI-compatible custom provider). Never falls back to active chat model. |
@@ -141,7 +142,8 @@ Rules:
 - `limit` defaults to 50 and is capped at 200; `offset` supports pagination.
 - `path` is optional and must resolve to an existing directory under cwd. Output stays cwd-relative and slash-normalized.
 - `fffind` is read-only, uses the shared workspace walker, and does not replace `ffgrep` content search.
-- Workspace walking is gitignore-aware, performs single-pass traversal for shared consumers, discovers applicable `AGENTS.md`, and feeds `fffind`, `ffgrep`, `repo_map`, and `list_files`.
+- Workspace walking honors standard hidden/`.ignore`/Git filters plus Perforce defaults and configuration. It prunes ignored directories before scanning and feeds `fffind`, `ffgrep`, `repo_map`, and directory-mode `ast_grep`; `list_files` intentionally remains a raw shallow listing.
+- Perforce resolution follows `P4CONFIG` → `P4ENVIRO` → process environment → Windows user/system registry. `P4IGNORE` accepts ordered semicolon-separated relative or absolute rule files; unset values use `.p4ignore` followed by `p4ignore.txt`. Non-macOS POSIX systems default `P4ENVIRO` to `$HOME/.p4enviro`; Windows and macOS require it explicitly. `.p4root` is always excluded; `.p4config` and configured `P4CONFIG` filename are excluded when configuration discovery is active. P4 rule/config reads are bounded. macOS `p4 set` preferences are not read directly; expose those values through `P4CONFIG`, `P4ENVIRO`, or process environment.
 - `fs_cache` stores directory listings only, keyed by path plus directory mtime with TTL expiry. It does not cache file bytes or provider-visible tool output.
 
 `ffgrep` searches file contents:
@@ -151,7 +153,7 @@ Rules:
 ```
 
 - `ffgrep` is fully in-process Rust search. It does not spawn `rg`.
-- Engine uses `grep-regex` + `grep-searcher` + `ignore`; path traversal shares the workspace walker and gitignore behavior with `fffind`/`repo_map`/`list_files`.
+- Engine uses `grep-regex` + `grep-searcher` + `ignore`; path traversal shares hidden/`.ignore`/Git/Perforce behavior with `fffind` and `repo_map`.
 - Strategy selection: parallel for no/small limits, sequential for `limit <= 64`, and 512-file windowed search for larger bounded worksets.
 - File reading uses an in-memory `Vec` for small files under 128 KiB, memory maps large files, and prefix-only reads for oversized files over 4 MiB.
 - Regex input is sanitized for common brace and unescaped-parenthesis mistakes (`sanitize_braces`, `escape_unescaped_parentheses`); if regex compilation/search still fails, literal fallback is used.
