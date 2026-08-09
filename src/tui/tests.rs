@@ -1535,10 +1535,10 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
     assert!(!modal.content.trim().is_empty());
     assert!(modal.content.contains("tokens /"));
     assert!(modal.content.contains("max ("));
-    assert!(modal.content.contains("## Available Tools"));
+    assert!(modal.content.contains("Available tools:"));
     assert!(modal.content.contains("<Subagent-Identities>"));
     assert!(modal.content.contains("- `reviewer` — Code review"));
-    let tools_index = modal.content.find("## Available Tools").unwrap();
+    let tools_index = modal.content.find("Available tools:").unwrap();
     let subagents_index = modal.content.find("<Subagent-Identities>").unwrap();
     let skills_index = modal.content.find("<Available-Skills>").unwrap();
     let instructions_index = modal
