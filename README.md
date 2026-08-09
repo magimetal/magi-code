@@ -18,7 +18,7 @@
   <a href="https://evalforge.ai/public/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2"><img alt="EvalForge" src="https://evalforge.ai/api/cards/projects/b012a4a6-3110-4b0c-afe8-8dd1e0597de2/badge.svg"></a>
 </p>
 
-> **TL;DR:** install published versions with Cargo after first crates.io release, run `magi-code`, use `/login` to connect provider, then launch from repository you want agent to work in.
+> **TL;DR:** install published versions with Cargo, run `magi-code`, use `/login` to connect provider, then launch from repository you want agent to work in.
 
 ---
 
@@ -56,7 +56,7 @@ File `read` defaults local files to hashline mode: `[path#TAG]` header plus `LIN
 
 Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex`, `anthropic`, or configured custom provider. Content search runs in-process; external ripgrep is not required.
 
-Install from crates.io after first publication:
+Install from crates.io:
 
 ```sh
 cargo install magi-code --locked
@@ -65,16 +65,16 @@ cargo install magi-code --locked
 For this release, install exact version with:
 
 ```sh
-cargo install magi-code --version 0.61.0 --locked
+cargo install magi-code --version 0.62.0 --locked
 ```
 
-Before first publication, crates.io installation is unavailable; install from this checkout instead:
+Install from this source checkout:
 
 ```sh
 cargo install --path . --locked
 ```
 
-After publication, the generic command above installs the latest published version. Use an exact `X.Y.Z` only when intentionally selecting a known published version.
+Generic command above installs latest published version. Use exact `X.Y.Z` only when intentionally selecting known published version.
 
 Run from target repository:
 

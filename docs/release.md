@@ -1,55 +1,48 @@
 # Release Process
 
-`magi-code` uses crates.io as normal package distribution channel after first manual publication. GitHub tags and releases remain source and release references. `main` is development-only.
+`magi-code` uses crates.io as normal package distribution. GitHub tags and releases remain immutable source/release references. `main` is development-only.
 
-## Merge-ready crates.io preparation
+## Normal crates.io release flow
 
-- Keep `Cargo.toml` at intentional version `0.61.0` for this first crates.io publication.
-- Review `cargo package --list`, generated archive, LICENSE, README, prompts, and runtime assets.
-- Confirm archive and docs identify Apache License 2.0 plus Commons Clause as source-available and non-OSI: modification, free redistribution, and free sublicensing remain allowed when required notices are retained; internal commercial use remains allowed; paid sale of magi-code or a substantially functionality-derived paid product/service is prohibited. Cargo metadata must retain `license-file = "LICENSE"` and omit a combined SPDX expression.
-- Run `cargo package --locked` and `cargo publish --dry-run --locked`; dry-run is non-publishing verification.
-- Do not read Cargo credentials. Do not run `cargo publish` during implementation or merge preparation.
-- Confirm `magi-code --help` omits `--update`; update means manual Cargo reinstall.
+1. Start from clean, merged `main`; choose unused exact `VERSION=X.Y.Z` and matching `TAG=vX.Y.Z`.
+2. Update `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `README.md`, and this document. Keep non-empty release notes below an empty `Unreleased` heading.
+3. Review license and package metadata. Retain Apache License 2.0 plus Commons Clause License Condition v1.0 wording: source-available and non-OSI; modification, free redistribution, and free sublicensing remain allowed with required notices; internal commercial use remains allowed; paid sale of magi-code or a substantially functionality-derived paid product/service is prohibited. Cargo must retain `license-file = "LICENSE"`, not a combined SPDX expression.
+4. Run locked format, build, test, clippy, help, version, package/archive, and publish dry-run checks. Inspect archive for required runtime files, `LICENSE`, README, and absence of credentials/private fixtures.
+5. After explicit human approval, publish exact version once with `cargo publish --locked`; never retry blindly or republish accepted version.
+6. Verify crates.io exact version and isolated install. Tag only published commit, push `main` before immutable tag, then create reviewed GitHub Release from changelog notes.
 
-## Manual first crates.io publish — later operator action only
+Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as normal install target.
 
-Hard stop: perform this section only after merge, legal/business approval, intentional exact version/tag decision, and clean main branch. This task does not publish.
-
-1. Confirm exact `Cargo.toml` version, matching `Cargo.lock`, changelog, README, and GitHub tag/release plan.
-2. Re-run full merge checks and inspect archive contents for required runtime files, LICENSE, README, and absence of credentials/private fixtures.
-3. Confirm crate name/version availability and account ownership in Cargo/crates.io UI without exposing credentials.
-4. Manually run `cargo publish --locked` once. Never automate publication or add Trusted Publishing.
-5. Record crates.io URL and published version.
-6. Verify exact-version install in isolated environment: `cargo install magi-code --version X.Y.Z --locked`, then run `magi-code --help` and `magi-code --version`.
-7. Review crates.io license/archive presentation and GitHub release/tag alignment.
-
-## User install and manual update commands
-
-After publication:
+## User install and source fallback
 
 ```sh
 cargo install magi-code --version X.Y.Z --locked
 cargo install magi-code --version X.Y.Z --locked --force
 ```
 
-GitHub source fallback remains:
+Git tag source fallback remains:
 
 ```sh
 cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked magi-code
 ```
 
-`magi-code` has no self-update command. GitHub tags remain immutable release references. Do not document `main` as normal install target.
+`magi-code` has no self-update command. GitHub tags remain immutable release references.
 
-## Merge verification handoff
+## Release verification commands
 
-After committing this change, run clean-tree package gates from repository root:
 ```sh
+cargo fmt --check
+cargo check --locked
+cargo test --quiet --locked
+cargo clippy --locked -- -D warnings
+cargo run --locked --bin magi-code -- --help
+cargo run --locked --bin magi-code -- --version
 cargo package --list
 cargo package --locked
 cargo publish --dry-run --locked
 ```
 
-Do not run `cargo publish`; only a later operator may publish after merge and approval.
+Do not run `cargo publish` until later operator approval.
 
 ## Release policy
 
@@ -57,20 +50,24 @@ Do not run `cargo publish`; only a later operator may publish after merge and ap
 - Never move, delete, or retag published release tags.
 - Every stable release needs matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.62.0`
 
+`v0.62.0` includes Perforce ignore support across repository search and mapping tools, plus current scrollbar fixes and release-process documentation updates.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.62.0`, changelog section is dated `2026-08-09`, and README exact install guidance matches.
+2. Confirm Perforce support covers shared walking for `find`, `grep`, `repo_map`, and directory `ast_grep`, with default/nested/configured `P4IGNORE` sources and bounded configuration reads.
+3. Run all locked verification commands above, inspect package/archive contents, and run `cargo publish --dry-run --locked`.
+4. After explicit approval, publish `magi-code 0.62.0`; verify exact-version install before creating immutable `v0.62.0` and reviewed GitHub Release.
+
+Do not publish, tag, or push from dirty or unreviewed state. Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
 
 ## Release `v0.61.0`
 
-`v0.61.0` is the first crates.io publication, moving normal installation to Cargo while retaining immutable GitHub source/release references.
+`v0.61.0` was first crates.io publication, moving normal installation to Cargo while retaining immutable GitHub source/release references.
 
-Before publication:
-
-1. Confirm `Cargo.toml` and `Cargo.lock` report `0.61.0`, `CHANGELOG.md` has a non-empty `0.61.0` section, and README install/update guidance is aligned.
-2. Confirm package metadata retains `license-file = "LICENSE"`; terms are Apache License 2.0 plus Commons Clause, source-available and non-OSI.
-3. Verify with `cargo fmt --check`, `cargo check --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, locked help/version checks, package/archive inspection, and `cargo publish --dry-run --locked`.
-4. After explicit human confirmation, publish once with `cargo publish --locked`; do not reuse or republish this version.
-
-Do not publish `v0.61.0` from a dirty tree, before legal/business approval, or before confirming crates.io name ownership and Cargo authentication without exposing credentials.
+Release evidence required matching `Cargo.toml`, `Cargo.lock`, changelog, README, locked gates, package/archive inspection, publish dry-run, exact-version install, Apache License 2.0 plus Commons Clause source-available/non-OSI presentation, and immutable `v0.61.0` alignment.
 
 ## Release `v0.60.0`
 
