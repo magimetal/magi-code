@@ -788,7 +788,116 @@ fn run_provider_once_streaming_inner(
     let mut title_job = title_job;
     let mut combined = crate::agent::AgentRunOutput::default();
     let mut auto_compaction_used = false;
+    let mut preflight_compaction_used = false;
     let mut projected_candidate: Option<(String, String)> = None;
+    if auto_eligible {
+        cancellation.check()?;
+        let session = options
+            .session
+            .expect("auto-compaction eligibility requires session");
+        let effective_current_prompt = AgentSession::effective_prompt_for_projection(
+            &prompt,
+            Some(&tools),
+            options.invocation_mode,
+        );
+        let hard_threshold = context_budget.threshold_tokens();
+        let static_tokens = parent_agent_for_provider
+            .project_prompt_input_tokens_without_session(&effective_current_prompt, Some(&tools))?;
+        effective_prompt = Some(effective_current_prompt.clone());
+        if static_tokens <= hard_threshold {
+            let current_tokens = parent_agent_for_provider.project_prompt_input_tokens(
+                &effective_current_prompt,
+                session,
+                Some(&tools),
+            )?;
+            if current_tokens > hard_threshold {
+                auto_compaction_used = true;
+                preflight_compaction_used = true;
+                if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::CompactionTriggered {
+                        current_tokens,
+                        max_tokens: parent_agent_for_provider.context_max_tokens(),
+                        threshold: format!("preflight hard budget ({hard_threshold} tokens)"),
+                    })?;
+                    sink.output_event(OutputEvent::CompactionStarted)?;
+                }
+                let compaction =
+                    crate::compaction::compact_session(crate::compaction::CompactSessionJob {
+                        active_config: config.clone(),
+                        settings: settings.clone(),
+                        session: session.clone(),
+                        cwd: options.cwd.to_path_buf(),
+                        cancellation: cancellation.clone(),
+                        custom_instructions: None,
+                    });
+                match compaction {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        let message = bounded_auto_compaction_diagnostic(
+                            "automatic preflight compaction produced no usable summary; old primary remains authoritative; no provider request was sent",
+                        );
+                        if let Some(sink) = options.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::Diagnostic {
+                                level: "error".to_string(),
+                                message: message.clone(),
+                            })?;
+                        }
+                        return Err(anyhow::anyhow!(message));
+                    }
+                    Err(error) if is_run_canceled(&error) => {
+                        if let Some(sink) = options.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::Diagnostic {
+                                level: "warning".to_string(),
+                                message: "automatic preflight compaction canceled; old primary remains authoritative; no provider request was sent".to_string(),
+                            })?;
+                        }
+                        return Err(error);
+                    }
+                    Err(error) => {
+                        let authority = error
+                            .downcast_ref::<crate::sessions::CompactionRotationError>()
+                            .map(|_| "")
+                            .unwrap_or(" old primary remains authoritative;");
+                        let message = bounded_auto_compaction_diagnostic(format!(
+                            "automatic preflight compaction failed;{authority} no provider request was sent: {error}"
+                        ));
+                        if let Some(sink) = options.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::Diagnostic {
+                                level: "error".to_string(),
+                                message: message.clone(),
+                            })?;
+                        }
+                        return Err(anyhow::anyhow!(message));
+                    }
+                }
+                let compacted_tokens = match parent_agent_for_provider.ensure_prompt_context_fits(
+                    &effective_current_prompt,
+                    session,
+                    Some(&tools),
+                ) {
+                    Ok(tokens) => tokens,
+                    Err(error) => {
+                        let message = bounded_auto_compaction_diagnostic(format!(
+                            "automatic preflight compaction completed, but current prompt still exceeds hard context budget; new checkpoint remains authoritative; no provider request was sent: {error}"
+                        ));
+                        if let Some(sink) = options.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::Diagnostic {
+                                level: "error".to_string(),
+                                message: message.clone(),
+                            })?;
+                        }
+                        return Err(anyhow::anyhow!(message));
+                    }
+                };
+                if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::CompactionCompleted {
+                        current_tokens: compacted_tokens,
+                        max_tokens: parent_agent_for_provider.context_max_tokens(),
+                    })?;
+                }
+            }
+        }
+    }
     loop {
         let request = crate::agent::AgentRunRequest {
             prompt: &prompt,
@@ -833,6 +942,23 @@ fn run_provider_once_streaming_inner(
         };
         let output = match output_result {
             Ok(output) => output,
+            Err(error)
+                if preflight_compaction_used
+                    && error
+                        .downcast_ref::<crate::agent::RequiredUserInputPersistenceError>()
+                        .is_some() =>
+            {
+                let message = bounded_auto_compaction_diagnostic(format!(
+                    "current user input persistence failed after preflight compaction; new checkpoint remains authoritative; no provider request was sent: {error}"
+                ));
+                if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::Diagnostic {
+                        level: "error".to_string(),
+                        message: message.clone(),
+                    })?;
+                }
+                return Err(anyhow::anyhow!(message));
+            }
             Err(error)
                 if auto_compaction_used
                     && error
@@ -1782,6 +1908,192 @@ mod primary_agent_tests {
             cancellation,
             InvocationMode::Print,
         )
+    }
+
+    fn run_auto_compact_fixture_with_prompt(
+        temp: &tempfile::TempDir,
+        config: &EffectiveConfig,
+        settings: Settings,
+        session: &Session,
+        sink: &mut AutoCompactSink,
+        prompt: &str,
+        cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
+    ) -> anyhow::Result<crate::agent::AgentRunOutput> {
+        let options = ProviderRunOptions {
+            settings: Some(settings),
+            prompt,
+            session: Some(session),
+            cwd: temp.path(),
+            output_sink: Some(sink),
+            selected_primary_agent: None,
+            cancellation,
+            session_title_notifier: None,
+            invocation_mode: InvocationMode::Print,
+            disabled_tools: None,
+            disabled_subagent_profiles: None,
+            subagent_profile_discovery: None,
+            mcp: None,
+        };
+        run_provider_once_streaming(
+            config,
+            &[],
+            &crate::skills::SkillDiscovery::default(),
+            options,
+        )
+    }
+
+    #[test]
+    fn auto_compaction_preflights_oversized_current_input_without_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) =
+            start_auto_compact_server(vec![Ok("summary"), Ok("answer")], false);
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let prompt = format!("PREFLIGHT_CURRENT_INPUT_MARKER\n{}", "x".repeat(1_500_000));
+        let settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 400_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        let mut sink = AutoCompactSink::default();
+
+        let output = run_auto_compact_fixture_with_prompt(
+            &temp, &config, settings, &session, &mut sink, &prompt, None,
+        )
+        .unwrap();
+
+        assert!(output.text.contains("answer"));
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 2);
+        let compaction_request = String::from_utf8_lossy(&requests[0]);
+        let user_request = String::from_utf8_lossy(&requests[1]);
+        assert!(compaction_request.contains("Produce the compacted continuation summary now."));
+        assert!(!compaction_request.contains("PREFLIGHT_CURRENT_INPUT_MARKER"));
+        assert!(user_request.contains("PREFLIGHT_CURRENT_INPUT_MARKER"));
+        assert!(
+            sink.events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionTriggered { .. }))
+        );
+        assert!(
+            sink.events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionStarted))
+        );
+        assert!(
+            sink.events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionCompleted { .. }))
+        );
+        assert!(
+            !sink
+                .events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::AutomaticUserPrompt { .. }))
+        );
+        let events = session.read_events().unwrap();
+        assert_eq!(events[0].event_type, "compaction");
+        let persisted = events
+            .iter()
+            .filter(|event| event.event_type == "user_input")
+            .filter_map(|event| event.payload["text"].as_str())
+            .filter(|text| *text == prompt)
+            .count();
+        assert_eq!(persisted, 1);
+    }
+
+    #[test]
+    fn auto_compaction_preflight_cancellation_preserves_identity_and_session() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(Vec::new(), false);
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let prompt = format!("PREFLIGHT_CANCEL_MARKER\n{}", "x".repeat(1_500_000));
+        let settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 400_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut sink = AutoCompactSink {
+            events: Vec::new(),
+            cancel_on_completed: None,
+            cancel_on_started: Some(Arc::clone(&cancelled)),
+            make_session_read_only_on_completed: None,
+            enqueue_steering_on_completed: None,
+        };
+
+        let error = run_auto_compact_fixture_with_prompt(
+            &temp,
+            &config,
+            settings,
+            &session,
+            &mut sink,
+            &prompt,
+            Some(cancelled),
+        )
+        .unwrap_err();
+
+        assert!(is_run_canceled(&error), "{error}");
+        assert!(server.join().unwrap().unwrap().is_empty());
+        assert!(
+            !session
+                .read_events()
+                .unwrap()
+                .iter()
+                .any(|event| event.event_type == "compaction")
+        );
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::Diagnostic { level, message }
+                if level == "warning" && message.contains("preflight compaction canceled")
+        )));
+    }
+
+    #[test]
+    fn auto_compaction_skips_preflight_when_prompt_without_history_exceeds_budget() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(Vec::new(), false);
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let prompt = format!("STATIC_OVERFLOW_MARKER\n{}", "x".repeat(200_000));
+        let settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 40_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        let mut sink = AutoCompactSink::default();
+
+        let error = run_auto_compact_fixture_with_prompt(
+            &temp, &config, settings, &session, &mut sink, &prompt, None,
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.contains("full session history request is estimated"),
+            "{error}"
+        );
+        assert!(server.join().unwrap().unwrap().is_empty());
+        assert!(
+            !sink
+                .events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionTriggered { .. }))
+        );
+        assert!(
+            !session
+                .read_events()
+                .unwrap()
+                .iter()
+                .any(|event| event.event_type == "compaction")
+        );
     }
 
     #[allow(clippy::too_many_arguments)]

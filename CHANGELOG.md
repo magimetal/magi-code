@@ -12,6 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed Mission Control transcript scrollbar position indicators for wrapped, windowed content, including stale row-estimate invalidation after transcript rollover.
+- Fixed automatic compaction preflight for oversized current input: eligible persisted primary sessions compact before recording or sending input, preserve original input exactly once, and skip synthetic continuation.
 
 ## [0.63.0] - 2026-08-09
 

@@ -1688,10 +1688,10 @@ impl AgentSession {
     fn project_prompt_input_token_count(
         &self,
         prompt: &str,
-        session: &Session,
+        session: Option<&Session>,
         tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<ContextTokenCount> {
-        let conversation = self.build_initial_conversation(prompt, Some(session))?;
+        let conversation = self.build_initial_conversation(prompt, session)?;
         let request = self.request_from_conversation(conversation.conversation, None, None, tools);
         Ok(project_provider_request_input_tokens(
             &self.provider_id,
@@ -1706,7 +1706,17 @@ impl AgentSession {
         tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<usize> {
         Ok(self
-            .project_prompt_input_token_count(prompt, session, tools)?
+            .project_prompt_input_token_count(prompt, Some(session), tools)?
+            .tokens)
+    }
+
+    pub(crate) fn project_prompt_input_tokens_without_session(
+        &self,
+        prompt: &str,
+        tools: Option<&ToolRuntime>,
+    ) -> anyhow::Result<usize> {
+        Ok(self
+            .project_prompt_input_token_count(prompt, None, tools)?
             .tokens)
     }
 
@@ -1717,9 +1727,11 @@ impl AgentSession {
         tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<usize> {
         Ok(self
-            .ensure_request_context_fits(
-                self.project_prompt_input_token_count(prompt, session, tools)?,
-            )?
+            .ensure_request_context_fits(self.project_prompt_input_token_count(
+                prompt,
+                Some(session),
+                tools,
+            )?)?
             .tokens)
     }
 

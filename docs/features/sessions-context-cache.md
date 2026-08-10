@@ -60,7 +60,7 @@ Context budget resolution starts from the global/default `context` settings, the
 
 Token counting is local. The agent loop uses `tiktoken-rs` with embedded `o200k_base` and `cl100k_base` tokenizer tables, selects by model family, and projects token budget without a provider round-trip.
 
-If full assembled request exceeds `context.max_tokens - context.reserve_tokens` while `context.enabled` is `true`, the run fails locally before provider dispatch with estimated size, threshold, and remediation. Default-off automatic compaction cannot rescue input already submitted outside an eligible clean boundary; current remediation remains run `/compact`, choose a larger compaction model, or start `/new`.
+If full assembled request exceeds `context.max_tokens - context.reserve_tokens` while `context.enabled` is `true`, an eligible persisted primary run preflights automatic compaction before recording or sending current user input. This hard-budget rescue is independent of configured post-turn trigger. It preserves expanded prompt injections, verifies current input fits after compaction, then sends original input once; no automatic `continue` follows. Preflight does not run when automatic compaction is disabled, session is absent, invocation is subagent/internal, cancellation is already active, or prompt plus static request content exceeds hard budget even without history. Current remediation is run `/compact`, choose a larger compaction model/context override, shorten current input, or start `/new`.
 
 `context.keep_recent_tokens` remains accepted for settings compatibility and bounded non-provider helper reads, but it no longer selects active provider-visible session history.
 
