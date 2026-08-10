@@ -1,4 +1,4 @@
-use super::{hotkey_line, padded_title_text, render_scroll_view_persistent};
+use super::{hotkey_line, padded_title_text, render_scroll_view_persistent_with_metrics};
 use crate::tui::{
     PADDED_INLINE_SEPARATOR, layout::TuiPane, state::MissionControlState, theme::MATRIX_GREEN,
 };
@@ -54,7 +54,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             0,
             crate::tui::transcript::usize_to_u16_saturating(visible.scroll_offset),
         ));
-    render_scroll_view_persistent(
+    render_scroll_view_persistent_with_metrics(
         frame,
         text_area,
         0,
@@ -64,6 +64,9 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             .max(visible.scroll_offset.saturating_add(visible.lines.len()))
             .try_into()
             .unwrap_or(u16::MAX),
+        visible.scrollbar.content_length,
+        visible.scrollbar.position,
+        visible.scrollbar.viewport_length,
         Paragraph::new(visible.lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false }),
@@ -229,6 +232,7 @@ pub(in crate::tui) fn selected_visible_transcript_lines(
         lines,
         scroll_offset: visible.scroll_offset,
         has_overflow_above: visible.has_overflow_above,
+        scrollbar: visible.scrollbar,
     }
 }
 
@@ -1415,5 +1419,56 @@ mod tests {
             }
         }
         None
+    }
+    #[test]
+    fn transcript_scrollbar_thumb_tracks_windowed_scroll_position() {
+        let area = Rect::new(0, 0, 80, 20);
+        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let scrollbar_x = text_area.x + text_area.width - 1;
+        let thumb_top = |state: &mut MissionControlState, offset| {
+            state.set_scroll_offset(&state.scroll_views.transcript, offset);
+            let mut terminal =
+                ratatui::Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+            terminal
+                .draw(|frame| draw_transcript(frame, area, state))
+                .unwrap();
+            (text_area.y..text_area.y + text_area.height)
+                .find(|&y| terminal.backend().buffer()[(scrollbar_x, y)].symbol() == "┃")
+                .expect("transcript scrollbar thumb")
+        };
+
+        let mut state = MissionControlState::default();
+        for index in 0..500 {
+            let entry = if (index / 20) % 2 == 1 {
+                format!("assistant: entry {index} {}", "wrapped ".repeat(80))
+            } else {
+                format!("session: entry {index}")
+            };
+            state.transcript.push_back(entry);
+        }
+        let bottom = thumb_top(&mut state, 0);
+        let mut previous = bottom;
+        let mut middle = bottom;
+        for offset in (100..=1_000).step_by(100) {
+            let current = thumb_top(&mut state, offset);
+            assert!(
+                current <= previous,
+                "thumb moved down while scrolling up at {offset}: {previous}, {current}"
+            );
+            previous = current;
+            if offset == 500 {
+                middle = current;
+            }
+        }
+        let top = thumb_top(&mut state, usize::from(u16::MAX));
+
+        assert!(
+            bottom > middle,
+            "bottom thumb should be below middle: {bottom}, {middle}"
+        );
+        assert!(
+            middle > top,
+            "middle thumb should be below top: {middle}, {top}"
+        );
     }
 }

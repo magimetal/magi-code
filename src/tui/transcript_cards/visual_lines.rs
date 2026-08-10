@@ -102,18 +102,37 @@ pub(crate) fn visible_tail_lines(
     visible_scrollback_lines(state, width, visible_rows, 0)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TranscriptScrollbarMetrics {
+    pub(crate) content_length: usize,
+    pub(crate) position: usize,
+    pub(crate) viewport_length: usize,
+}
+
+impl TranscriptScrollbarMetrics {
+    fn new(total_rows: usize, position: usize, viewport_length: usize) -> Self {
+        let max_position = total_rows.saturating_sub(viewport_length);
+        Self {
+            content_length: max_position.saturating_add(1),
+            position: position.min(max_position),
+            viewport_length,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct VisibleTranscriptLines {
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) scroll_offset: usize,
     pub(crate) has_overflow_above: bool,
+    pub(crate) scrollbar: TranscriptScrollbarMetrics,
 }
-
 #[derive(Debug, Clone)]
 pub(crate) struct VisibleTranscriptVisualLines {
     pub(crate) lines: Vec<TranscriptVisualLine>,
     pub(crate) scroll_offset: usize,
     pub(crate) has_overflow_above: bool,
+    pub(crate) scrollbar: TranscriptScrollbarMetrics,
     #[cfg(test)]
     pub(crate) visual_start_row: usize,
 }
@@ -124,6 +143,7 @@ impl VisibleTranscriptVisualLines {
             lines: self.lines.into_iter().map(|line| line.line).collect(),
             scroll_offset: self.scroll_offset,
             has_overflow_above: self.has_overflow_above,
+            scrollbar: self.scrollbar,
         }
     }
 }
@@ -179,6 +199,11 @@ pub(crate) fn visible_visual_lines_windowed(
             lines: visible_lines,
             scroll_offset,
             has_overflow_above: visible_start > 0,
+            scrollbar: TranscriptScrollbarMetrics::new(
+                current_row,
+                visible_start,
+                usize::from(visible_rows),
+            ),
             #[cfg(test)]
             visual_start_row: visible_start,
         };
@@ -210,6 +235,11 @@ pub(crate) fn visible_visual_lines_windowed(
                     lines: visible_lines,
                     scroll_offset,
                     has_overflow_above: visible_start > 0,
+                    scrollbar: TranscriptScrollbarMetrics::new(
+                        current_row,
+                        visible_start,
+                        usize::from(visible_rows),
+                    ),
                     #[cfg(test)]
                     visual_start_row: visible_start,
                 };
@@ -230,6 +260,11 @@ pub(crate) fn visible_visual_lines_windowed(
         lines: visible_lines,
         scroll_offset,
         has_overflow_above: visible_start > 0,
+        scrollbar: TranscriptScrollbarMetrics::new(
+            current_row,
+            visible_start,
+            usize::from(visible_rows),
+        ),
         #[cfg(test)]
         visual_start_row: visible_start,
     }
@@ -275,7 +310,28 @@ pub(crate) fn visible_scrollback_visual_lines(
             break;
         }
     }
-
+    let estimated_total_rows = if reached_start {
+        collected_rows
+    } else {
+        collected_rows
+            .saturating_mul(state.transcript.len())
+            .div_ceil(blocks.len().max(1))
+            .max(
+                visible_rows
+                    .saturating_add(scrollback_rows)
+                    .saturating_add(1),
+            )
+    };
+    let total_rows = *state
+        .transcript_cache
+        .borrow_mut()
+        .scrollbar_rows
+        .entry(width)
+        .or_insert(estimated_total_rows);
+    let viewport_length = visible_rows;
+    let position = total_rows
+        .saturating_sub(viewport_length)
+        .saturating_sub(scrollback_rows);
     let lines = blocks
         .into_iter()
         .rev()
@@ -287,9 +343,9 @@ pub(crate) fn visible_scrollback_visual_lines(
     let mut visible =
         visible_visual_lines_from_visual_lines(&lines, width, visible_start, visible_rows as u16);
     visible.has_overflow_above = !reached_start || visible_start > 0;
+    visible.scrollbar = TranscriptScrollbarMetrics::new(total_rows, position, viewport_length);
     visible
 }
-
 fn append_visible_visual_line(
     line: TranscriptVisualLine,
     width: u16,
@@ -346,11 +402,15 @@ fn visible_visual_lines_from_visual_lines(
         lines: visible_lines,
         scroll_offset,
         has_overflow_above: visible_start > 0,
+        scrollbar: TranscriptScrollbarMetrics {
+            content_length: current_row,
+            position: visible_start,
+            viewport_length: usize::from(visible_rows),
+        },
         #[cfg(test)]
         visual_start_row: visible_start,
     }
 }
-
 fn compact_visual_lines(state: &MissionControlState) -> Vec<TranscriptVisualLine> {
     transcript_visual_lines_for_width(state, CARD_LAYOUT_MIN_WIDTH.saturating_sub(1))
 }

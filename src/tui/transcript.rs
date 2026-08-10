@@ -32,6 +32,7 @@ pub(crate) struct TranscriptRenderCache {
     #[cfg(test)]
     pub(crate) visual_text: Option<String>,
     pub(crate) visual_rows: HashMap<u16, usize>,
+    pub(crate) scrollbar_rows: HashMap<u16, usize>,
     pub(crate) cards: BTreeMap<usize, CachedTranscriptCard>,
     pub(crate) visual_lines: HashMap<u16, CachedTranscriptVisualLines>,
 }
@@ -48,6 +49,7 @@ impl TranscriptRenderCache {
             self.visual_text = None;
         }
         self.visual_rows.clear();
+        self.scrollbar_rows.clear();
         self.visual_lines.clear();
     }
 
@@ -67,6 +69,7 @@ impl TranscriptRenderCache {
 
     pub(crate) fn evict_front(&mut self, old_base: usize, drained: usize) {
         self.evict_cards(old_base..old_base.saturating_add(drained));
+        self.clear_visual_projection();
     }
 }
 

@@ -9,6 +9,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Removed experimental `--tui-experimental` TUI2 workspace shell, its implementation, exclusive widget dependencies, bundled widget skills and reference repositories, and related assets.
 
+### Fixed
+
+- Fixed Mission Control transcript scrollbar position indicators for wrapped, windowed content, including stale row-estimate invalidation after transcript rollover.
+
 ## [0.63.0] - 2026-08-09
 
 ### Added

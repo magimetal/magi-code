@@ -1830,6 +1830,26 @@ fn transcript_rollover_keeps_bookkeeping_bounded_and_tool_behavior_visible() {
 }
 
 #[test]
+fn transcript_rollover_invalidates_scrollbar_row_estimate() {
+    let mut state = MissionControlState::default();
+    for index in 0..500 {
+        state.push_transcript(format!("info: line {index}"));
+    }
+    let _ = state.visible_transcript_lines(80, 6);
+    assert!(
+        state
+            .transcript_cache
+            .borrow()
+            .scrollbar_rows
+            .contains_key(&80)
+    );
+
+    state.push_transcript(format!("assistant: {}", "wrapped ".repeat(80)));
+
+    assert!(state.transcript_cache.borrow().scrollbar_rows.is_empty());
+}
+
+#[test]
 fn thinking_fixed_stream_has_equivalent_transcript_and_linear_append_work() {
     fn run(chunks: &[&str]) -> (Vec<String>, usize) {
         let mut state = MissionControlState::default();

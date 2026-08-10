@@ -45,6 +45,54 @@ pub(super) fn render_scroll_view_persistent<W: Widget>(
     widget: W,
     scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
 ) {
+    render_scroll_view_persistent_impl(
+        frame,
+        area,
+        offset,
+        content_height,
+        None,
+        widget,
+        scroll_state,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_scroll_view_persistent_with_metrics<W: Widget>(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    offset: u16,
+    content_height: u16,
+    scrollbar_content_length: usize,
+    scrollbar_position: usize,
+    scrollbar_viewport_length: usize,
+    widget: W,
+    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+) {
+    render_scroll_view_persistent_impl(
+        frame,
+        area,
+        offset,
+        content_height,
+        Some((
+            scrollbar_content_length,
+            scrollbar_position,
+            scrollbar_viewport_length,
+        )),
+        widget,
+        scroll_state,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_scroll_view_persistent_impl<W: Widget>(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    offset: u16,
+    content_height: u16,
+    scrollbar_metrics: Option<(usize, usize, usize)>,
+    widget: W,
+    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -61,10 +109,16 @@ pub(super) fn render_scroll_view_persistent<W: Widget>(
         scroll_state.set_offset(Position::new(0, offset));
     }
     frame.render_stateful_widget(view, area, &mut *scroll_state);
-    let overflow = content_height.saturating_sub(area.height);
-    let scrollbar_length = overflow.max(1);
-    let mut scrollbar_state = ScrollbarState::new(scrollbar_length as usize)
-        .position(usize::from(scroll_state.offset().y.min(overflow)));
+    let mut scrollbar_state =
+        if let Some((content_length, position, viewport_length)) = scrollbar_metrics {
+            ScrollbarState::new(content_length)
+                .viewport_content_length(viewport_length)
+                .position(position.min(content_length.saturating_sub(1)))
+        } else {
+            let overflow = content_height.saturating_sub(area.height);
+            ScrollbarState::new(usize::from(overflow.max(1)))
+                .position(usize::from(scroll_state.offset().y.min(overflow)))
+        };
     let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
         .symbols(Set {
             track: "│",
