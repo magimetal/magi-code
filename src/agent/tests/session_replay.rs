@@ -209,12 +209,20 @@ fn provider_stream_auto_continue_recovers_once_without_failed_status() {
     let events = session.read_events().unwrap();
     assert_eq!(assistant_chunk_text(&events), "partial done");
     assert!(!events.iter().any(|event| event.event_type == "turn_status"));
-    assert!(events.iter().any(|event| {
-        event.event_type == "user_input"
-            && event.payload["text"] == "Continue"
-            && event.payload["auto_recovery"] == true
-            && event.payload["reason"] == "incomplete_semantic_progress_timeout"
-    }));
+    assert!(
+        !events.iter().any(|event| {
+            event.event_type == "user_input" && event.payload["text"] == "Continue"
+        })
+    );
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::AutomaticUserPrompt { text } if text == "Continue"
+    )));
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::Diagnostic { level, message }
+            if level == "info" && message.contains("ended before completion")
+    )));
     assert!(sink.outputs.iter().any(|event| matches!(
         event,
         OutputEvent::Diagnostic { level, message }
@@ -223,11 +231,55 @@ fn provider_stream_auto_continue_recovers_once_without_failed_status() {
 }
 
 #[test]
-fn provider_stream_auto_continue_tool_progress_blocks_recovery() {
+fn incomplete_stream_cancellation_wins_before_ephemeral_continue() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = CancelingIncompleteProvider {
+        cancel: Arc::clone(&cancel),
+        requests: RecordedRequests::default(),
+    };
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let error = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                session: Some(&session),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::new(cancel),
+                ..run_request("cancel recovery", temp.path())
+            },
+        )
+        .unwrap_err();
+
+    assert!(is_run_canceled(&error));
+    assert_eq!(provider.requests.snapshot().len(), 1);
+    assert!(
+        !sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::AutomaticUserPrompt { .. }))
+    );
+    let events = session.read_events().unwrap();
+    assert!(events.iter().any(|event| {
+        event.event_type == "turn_status" && event.payload["status"] == "cancelled"
+    }));
+    assert!(
+        !events.iter().any(|event| {
+            event.event_type == "user_input" && event.payload["text"] == "Continue"
+        })
+    );
+}
+
+#[test]
+fn provider_stream_auto_continue_completed_tool_progress_blocks_recovery() {
     for step in [
         AutoContinueStep::TextThenToolThenEligibleTimeout,
         AutoContinueStep::TextThenFunctionItemThenEligibleTimeout,
-        AutoContinueStep::TextThenHiddenToolProgressTimeout,
     ] {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
@@ -264,44 +316,126 @@ fn provider_stream_auto_continue_tool_progress_blocks_recovery() {
 }
 
 #[test]
-fn provider_stream_auto_continue_anthropic_hidden_tool_progress_blocks_recovery() {
+fn provider_stream_auto_continue_hidden_tool_progress_recovers_without_execution() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
-    let transport = AnthropicHiddenToolProgressTransport::new();
-    let requests = transport.requests_handle();
-    let provider = AnthropicProvider::new("claude-test", "secret", transport);
+    let provider = AutoContinueProvider::new(vec![
+        AutoContinueStep::TextThenHiddenToolProgressTimeout,
+        AutoContinueStep::TextThenDone("done"),
+    ]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
 
-    let error = agent
+    let output = agent
         .run_print_with_tools_streaming_output(
             &provider,
-            "will not recover",
+            "will recover hidden progress",
             None,
             Some(&session),
             temp.path(),
-            None,
+            Some(&mut sink),
         )
-        .unwrap_err();
+        .unwrap();
 
+    assert_eq!(output.text, "done");
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(matches!(
+        requests[1].conversation_items().last(),
+        Some(ProviderConversationItem::Message(user))
+            if user.role == crate::providers::MessageRole::User
+                && user.content == "Continue"
+    ));
     assert!(
-        error
-            .to_string()
-            .contains("provider stream no semantic progress before timeout")
+        !output
+            .tool_results
+            .iter()
+            .any(|result| result.tool_name == "read")
     );
-    assert!(error.to_string().contains("unsafe tool-call progress"));
-    assert_eq!(requests.lock().unwrap().len(), 1);
-    let events = session.read_events().unwrap();
-    let failed = events
-        .iter()
-        .filter(|event| event.event_type == "turn_status" && event.payload["status"] == "failed")
-        .collect::<Vec<_>>();
-    assert_eq!(failed.len(), 1);
-    assert_eq!(failed[0].payload["assistant_text"], "partial");
+    assert!(
+        !session.read_events().unwrap().iter().any(|event| {
+            event.event_type == "user_input" && event.payload["text"] == "Continue"
+        })
+    );
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::AutomaticUserPrompt { text } if text == "Continue"
+    )));
 }
 
 #[test]
-fn anthropic_pending_tool_message_stop_records_provider_stream_trace() {
+fn openai_body_error_after_partial_tool_arguments_recovers_ephemerally() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let transport = OpenAiPartialToolBodyErrorTransport::new();
+    let requests = transport.requests_handle();
+    let provider = OpenAiCompatibleProvider::custom(
+        "custom",
+        "model",
+        None,
+        "https://example.invalid/v1",
+        false,
+        transport,
+    );
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "recover body error",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "done");
+    assert!(output.recovered_incomplete_stream);
+    assert!(output.tool_results.is_empty());
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let continuation = requests[1].body.to_string();
+    assert!(continuation.contains("Continue"));
+    assert!(!continuation.contains("UNSAFE_PARTIAL_MARKER"));
+    drop(requests);
+
+    let events = session.read_events().unwrap();
+    assert!(!events.iter().any(|event| event.event_type == "tool_call"));
+    assert!(
+        !events.iter().any(|event| {
+            event.event_type == "user_input" && event.payload["text"] == "Continue"
+        })
+    );
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("UNSAFE_PARTIAL_MARKER")
+    );
+    assert!(events.iter().any(|event| {
+        event.event_type == "diagnostic"
+            && event.payload["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("partial tool-call progress observed"))
+    }));
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    let replay_debug = format!("{:?}", replay.items);
+    assert!(replay_debug.contains("recover body error"));
+    assert!(replay_debug.contains("done"));
+    assert!(!replay_debug.contains("Continue"));
+    assert!(!replay_debug.contains("UNSAFE_PARTIAL_MARKER"));
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::AutomaticUserPrompt { text } if text == "Continue"
+    )));
+}
+
+#[test]
+fn anthropic_pending_tool_message_stop_retries_once_then_records_provider_stream_trace() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -324,7 +458,7 @@ fn anthropic_pending_tool_message_stop_records_provider_stream_trace() {
 
     assert!(error.contains("incomplete tool_use"), "{error}");
     assert!(error.contains("unsafe tool-call progress"), "{error}");
-    assert_eq!(requests.lock().unwrap().len(), 1);
+    assert_eq!(requests.lock().unwrap().len(), 2);
     let events = session.read_events().unwrap();
     let event_types = events
         .iter()
@@ -336,6 +470,13 @@ fn anthropic_pending_tool_message_stop_records_provider_stream_trace() {
     assert!(event_types.contains(&"abort_recovery"));
     assert!(!event_types.contains(&"tool_call"));
     assert!(!event_types.contains(&"provider_response_item"));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "user_input")
+            .count(),
+        1
+    );
     let turn_status_index = event_types
         .iter()
         .position(|kind| *kind == "turn_status")

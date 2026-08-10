@@ -1023,6 +1023,7 @@ impl AgentSession {
                     return Err(failure.error);
                 }
                 Err(failure) if !auto_continue_used && failure.eligible_for_auto_continue() => {
+                    terminal_try!(cancellation.check());
                     let _ = self.record_auto_continue_decision(
                         &failure,
                         "continuing",
@@ -1555,8 +1556,9 @@ impl AgentSession {
         self.auto_continue_turn(
             state,
             run,
-            "incomplete_semantic_progress_timeout",
-            "Provider stream timed out after partial response; auto-continuing once.",
+            "incomplete_provider_stream",
+            "Provider stream ended before completion after partial response; auto-continuing once.",
+            false,
         )
     }
 
@@ -1570,6 +1572,7 @@ impl AgentSession {
             run,
             "reasoning_only_no_output",
             "Provider returned reasoning with no text or tool calls; auto-continuing once.",
+            true,
         )
     }
 
@@ -1579,6 +1582,7 @@ impl AgentSession {
         run: &mut AgentRunRequest<'_, '_>,
         reason: &str,
         diagnostic: &str,
+        persist_prompt: bool,
     ) -> anyhow::Result<()> {
         if let Err(error) = state.assistant_chunk_batch.flush() {
             state
@@ -1586,18 +1590,27 @@ impl AgentSession {
                 .warn_once(&mut run.output_sink, &error)?;
         }
         state.turn_state.append_auto_continue();
-        state.session_persistence.record_required(
-            SessionEventKind::UserInput,
-            json!({
-                "text": "Continue",
-                "auto_recovery": true,
-                "reason": reason
-            }),
-        )?;
+        if persist_prompt {
+            state.session_persistence.record_required(
+                SessionEventKind::UserInput,
+                json!({
+                    "text": "Continue",
+                    "auto_recovery": true,
+                    "reason": reason
+                }),
+            )?;
+        }
         if let Some(sink) = run.output_sink.as_deref_mut() {
-            sink.output_event(OutputEvent::UserPrompt {
-                text: "Continue".to_string(),
-            })?;
+            let event = if persist_prompt {
+                OutputEvent::UserPrompt {
+                    text: "Continue".to_string(),
+                }
+            } else {
+                OutputEvent::AutomaticUserPrompt {
+                    text: "Continue".to_string(),
+                }
+            };
+            sink.output_event(event)?;
             sink.output_event(OutputEvent::Diagnostic {
                 level: "info".to_string(),
                 message: diagnostic.to_string(),

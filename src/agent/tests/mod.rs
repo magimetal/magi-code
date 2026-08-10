@@ -3,8 +3,8 @@ use crate::{
     context::project_provider_request_input_tokens,
     output::{ActivityKind, ActivityStatus},
     providers::{
-        AnthropicProvider, HttpRequest, HttpTransport, ProviderConversationItem, ProviderEvent,
-        ProviderToolResult,
+        AnthropicProvider, HttpRequest, HttpTransport, OpenAiCompatibleProvider,
+        ProviderConversationItem, ProviderEvent, ProviderToolResult,
     },
     sessions::SessionEvent,
 };
@@ -353,6 +353,92 @@ struct AutoContinueProvider {
     requests: RecordedRequests,
 }
 
+struct CancelingIncompleteProvider {
+    cancel: Arc<AtomicBool>,
+    requests: RecordedRequests,
+}
+
+impl Provider for CancelingIncompleteProvider {
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        _cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.requests.push(&request);
+        on_event(text("partial"))?;
+        self.cancel.store(true, Ordering::SeqCst);
+        Err(crate::providers::ProviderError::stream_failed_incomplete(
+            "provider stream ended prematurely after partial response; response is incomplete: request or response body error",
+        )
+        .into())
+    }
+}
+
+struct OpenAiPartialToolBodyErrorTransport {
+    requests: Arc<Mutex<Vec<HttpRequest>>>,
+}
+
+impl OpenAiPartialToolBodyErrorTransport {
+    fn new() -> Self {
+        Self {
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn requests_handle(&self) -> Arc<Mutex<Vec<HttpRequest>>> {
+        Arc::clone(&self.requests)
+    }
+}
+
+impl HttpTransport for OpenAiPartialToolBodyErrorTransport {
+    fn stream_json(
+        &self,
+        request: HttpRequest,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+    }
+
+    fn stream_json_cancellable(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        cancellation.check()?;
+        let attempt = {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request);
+            requests.len()
+        };
+        if attempt == 1 {
+            on_chunk("data: {\"choices\":[{\"delta\":{\"content\":\"partial \"}}]}\n\n")?;
+            on_chunk(
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_partial\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"UNSAFE_PARTIAL_MARKER\"}}]}}]}\n\n",
+            )?;
+            return Err(crate::providers::ProviderError::transport(
+                "request or response body error",
+            )
+            .into());
+        }
+        on_chunk(concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\n",
+            "data: [DONE]\n\n"
+        ))
+    }
+
+    fn stream_json_cancellable_with_semantic_deadline(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        _semantic_deadline: &std::sync::atomic::AtomicU64,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, cancellation, on_chunk)
+    }
+}
+
 struct AnthropicPendingToolMessageStopTransport {
     requests: Arc<Mutex<Vec<HttpRequest>>>,
 }
@@ -408,61 +494,6 @@ impl HttpTransport for AnthropicPendingToolMessageStopTransport {
     }
 }
 
-struct AnthropicHiddenToolProgressTransport {
-    requests: Arc<Mutex<Vec<HttpRequest>>>,
-}
-
-impl AnthropicHiddenToolProgressTransport {
-    fn new() -> Self {
-        Self {
-            requests: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-
-    fn requests_handle(&self) -> Arc<Mutex<Vec<HttpRequest>>> {
-        Arc::clone(&self.requests)
-    }
-}
-
-impl HttpTransport for AnthropicHiddenToolProgressTransport {
-    fn stream_json(
-        &self,
-        request: HttpRequest,
-        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
-    }
-
-    fn stream_json_cancellable(
-        &self,
-        request: HttpRequest,
-        cancellation: &AgentCancellation,
-        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.requests.lock().unwrap().push(request);
-        cancellation.check()?;
-        on_chunk(
-            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n",
-        )?;
-        on_chunk(
-            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n",
-        )?;
-        Err(crate::providers::ProviderError::stream_terminal(
-            "provider stream no semantic progress before timeout",
-        )
-        .into())
-    }
-    fn stream_json_cancellable_with_semantic_deadline(
-        &self,
-        request: HttpRequest,
-        cancellation: &AgentCancellation,
-        _semantic_deadline: &std::sync::atomic::AtomicU64,
-        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_json_cancellable(request, cancellation, on_chunk)
-    }
-}
-
 #[allow(clippy::enum_variant_names)]
 enum AutoContinueStep {
     TextThenEligibleTimeout(&'static str),
@@ -471,7 +502,6 @@ enum AutoContinueStep {
     TextThenHiddenToolProgressTimeout,
     TextThenDone(&'static str),
 }
-
 impl AutoContinueProvider {
     fn new(steps: Vec<AutoContinueStep>) -> Self {
         Self {
@@ -521,9 +551,8 @@ impl Provider for AutoContinueProvider {
                 .into())
             }
             AutoContinueStep::TextThenHiddenToolProgressTimeout => {
-                on_event(text("partial"))?;
                 Err(crate::providers::ProviderError::stream_failed_incomplete(
-                    "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout; unsafe tool-call progress observed",
+                    "provider stream ended prematurely after partial response; response is incomplete: request or response body error; unsafe tool-call progress observed",
                 )
                 .into())
             }

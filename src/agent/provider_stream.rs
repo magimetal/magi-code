@@ -12,10 +12,7 @@ use crate::{
     providers::{
         ANTHROPIC_PROVIDER, Provider, ProviderEvent, ProviderRequest, ReasoningSummary, ToolCall,
         Usage,
-        error::{
-            ProviderStreamTrace, incomplete_semantic_progress_timeout_error,
-            provider_stream_trace_from_error,
-        },
+        error::{ProviderStreamTrace, incomplete_stream_error, provider_stream_trace_from_error},
     },
     sessions::SessionEventKind,
 };
@@ -115,23 +112,18 @@ impl ProviderStreamFailure {
     pub(super) fn recovery_diagnostic_relevant(&self) -> bool {
         self.unsafe_tool_call_progress
             || self.provider_stream_trace.is_some()
-            || incomplete_semantic_progress_timeout_error(&self.error)
+            || incomplete_stream_error(&self.error)
     }
 
     pub(super) fn auto_continue_block_reason(&self) -> Option<&'static str> {
         if self.cancelled {
             return Some("run was cancelled");
         }
-        if self.unsafe_tool_call_progress {
-            return Some(
-                "partial provider tool-call progress was observed; automatic recovery cannot safely reconstruct arguments",
-            );
+        if !incomplete_stream_error(&self.error) {
+            return Some("failure was not an incomplete provider stream");
         }
-        if !incomplete_semantic_progress_timeout_error(&self.error) {
-            return Some("failure was not semantic-progress timeout");
-        }
-        if !self.partial_assistant_text {
-            return Some("no partial assistant text was available to continue from");
+        if !self.partial_assistant_text && !self.unsafe_tool_call_progress {
+            return Some("no recoverable partial assistant or tool-call progress was available");
         }
         if self.observed_tool_call {
             return Some(
@@ -679,13 +671,13 @@ mod tests {
     }
 
     #[test]
-    fn auto_continue_block_reason_explains_partial_tool_call_progress() {
+    fn auto_continue_allows_hidden_partial_tool_call_progress() {
         let failure = ProviderStreamFailure {
             error: ProviderError::stream_failed_incomplete(
-                "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout",
+                "provider stream ended prematurely after partial response; response is incomplete: request or response body error; unsafe tool-call progress observed",
             )
             .into(),
-            partial_assistant_text: true,
+            partial_assistant_text: false,
             observed_tool_call: false,
             observed_function_response_item: false,
             observed_reasoning_delta: false,
@@ -697,12 +689,6 @@ mod tests {
             ttsr_match: None,
         };
 
-        assert!(!failure.eligible_for_auto_continue());
-        assert_eq!(
-            failure.auto_continue_block_reason(),
-            Some(
-                "partial provider tool-call progress was observed; automatic recovery cannot safely reconstruct arguments"
-            )
-        );
+        assert!(failure.eligible_for_auto_continue());
     }
 }

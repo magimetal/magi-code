@@ -132,12 +132,8 @@ impl ProviderError {
         self
     }
 
-    pub(crate) fn is_incomplete_semantic_progress_timeout(&self) -> bool {
+    pub(crate) fn is_stream_failed_incomplete(&self) -> bool {
         self.kind == ProviderErrorKind::StreamFailedIncomplete
-            && self
-                .message
-                .contains("provider stream no semantic progress before timeout")
-            && !self.message.contains("unsafe tool-call progress")
     }
 
     pub(crate) fn http_status_code(&self) -> Option<u16> {
@@ -187,10 +183,12 @@ pub(crate) fn codex_session_expired_provider_error(error: &anyhow::Error) -> boo
         .is_some_and(ProviderError::is_codex_session_expired_401)
 }
 
-pub(crate) fn incomplete_semantic_progress_timeout_error(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<ProviderError>()
-        .is_some_and(ProviderError::is_incomplete_semantic_progress_timeout)
+pub(crate) fn incomplete_stream_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<ProviderError>()
+            .is_some_and(ProviderError::is_stream_failed_incomplete)
+    })
 }
 
 pub(crate) fn provider_stream_trace_from_error(
@@ -211,24 +209,15 @@ mod tests {
         ProviderStreamTracePendingTool, bounded_response_identity_string,
         provider_stream_trace_from_error,
     };
+
     #[test]
-    fn incomplete_semantic_progress_timeout_recovery_is_narrow() {
-        assert!(ProviderError::stream_failed_incomplete(
-            "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout"
-        )
-        .is_incomplete_semantic_progress_timeout());
-        assert!(!ProviderError::stream_failed_incomplete(
-            "provider stream ended prematurely after partial response; response is incomplete: connection reset"
-        )
-        .is_incomplete_semantic_progress_timeout());
-        assert!(!ProviderError::stream_failed_incomplete(
-            "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout; unsafe tool-call progress observed"
-        )
-        .is_incomplete_semantic_progress_timeout());
-        assert!(
-            !ProviderError::stream_terminal("provider stream no semantic progress before timeout")
-                .is_incomplete_semantic_progress_timeout()
-        );
+    fn incomplete_stream_error_is_typed_across_context() {
+        let error = anyhow::anyhow!(ProviderError::stream_failed_incomplete("body error"))
+            .context("wrapped");
+        assert!(super::incomplete_stream_error(&error));
+        assert!(!super::incomplete_stream_error(&anyhow::anyhow!(
+            ProviderError::stream_terminal("terminal")
+        )));
     }
 
     #[test]
