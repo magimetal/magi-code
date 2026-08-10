@@ -50,6 +50,19 @@ Do not run `cargo publish` until later operator approval.
 - Never move, delete, or retag published release tags.
 - Every stable release needs matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.63.0`
+
+`v0.63.0` adds opt-in automatic session compaction after clean completed turns for persisted primary sessions. Threshold projection includes next input and enabled provider-visible tool schemas; successful compaction rotates physical history and durably continues with pending steering or labeled lowercase `continue`.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.63.0`, changelog section is dated `2026-08-09`, and README exact install guidance matches.
+2. Confirm automatic compaction remains default-disabled, validates exactly one percentage/token threshold, excludes ineligible or incomplete turns, preserves checkpoint authority on failures, and cannot recursively continue within one top-level run.
+3. Run all locked verification commands above, inspect package/archive contents and secret-scan classifications, and run `cargo publish --dry-run --locked`.
+4. After explicit approval, publish `magi-code 0.63.0`; verify exact-version install before creating immutable `v0.63.0` and reviewed GitHub Release.
+
+Do not publish, tag, or push from dirty or unreviewed state. Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 ## Release `v0.62.0`
 
 `v0.62.0` includes Perforce ignore support across repository search and mapping tools, plus current scrollbar fixes and release-process documentation updates.
