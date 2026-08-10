@@ -32,7 +32,6 @@ mod thinking;
 mod tool_display;
 mod tools;
 mod tui;
-mod tui2;
 
 // Intentional public API surface for the CLI crate. Keep this surface non-breaking unless a
 // SemVer-major plan explicitly changes it:

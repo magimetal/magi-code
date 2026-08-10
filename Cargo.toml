@@ -52,9 +52,6 @@ sha2 = "0.11"
 pulldown-cmark = "0.13"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "unstable-rendered-line-info"] }
 tui-scrollview = "0.6.7"
-ratatui-comfy-tabs = "0.5.9"
-ratatui-cheese = "0.7.0"
-ratatui-core = "0.1.0"
 rustyline = { version = "18.0", default-features = false }
 syntect = { version = "5.2", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 thiserror = "2.0"

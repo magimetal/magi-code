@@ -11,7 +11,7 @@
 ## OVERVIEW
 Rust 2024 local CLI coding-agent crate. Ships `magi-code` binary and `magi_code::run_from_env()` library entry.
 
-Runtime is blocking/synchronous: `reqwest::blocking`, threads, bounded channels, JSONL sessions, local tools, optional Ratatui Mission Control TUI, and experimental TUI2 workspace shell. Provider/tool/TUI/subagent internals stay crate-private unless tests prove public surface need.
+Runtime is blocking/synchronous: `reqwest::blocking`, threads, bounded channels, JSONL sessions, local tools, and optional Ratatui Mission Control TUI. Provider/tool/TUI/subagent internals stay crate-private unless tests prove public surface need.
 
 ## STRUCTURE
 ```text
@@ -23,7 +23,6 @@ magi-code/
 │   ├── sessions/              # JSONL sessions, metadata sidecars, titles, pruning, compaction
 │   ├── output/                # normalized output events, redaction, CLI transcript renderers
 │   ├── tui/                   # Mission Control TUI display/input/controller/state/render
-│   ├── tui2/                  # experimental workspace/Nexus Ratatui shell
 │   ├── mcp/                   # MCP stdio/HTTP client, OAuth, JSON-RPC, tool routing
 │   ├── hooks/                 # hook runtime: payload, lifecycle records, activity bridge
 │   ├── config/                # settings/auth paths, schemas, provider auth readiness
@@ -59,7 +58,6 @@ magi-code/
 | `McpManager` | struct | `src/mcp/manager.rs` | MCP server registry and qualified tool routing. |
 | `HookRuntime` | struct | `src/hooks/runtime.rs` | Hook execution and redacted lifecycle payloads. |
 | `SessionManager` / `Session` | structs | `src/sessions/manager.rs` | JSONL session lifecycle. |
-| `Tui2App` / `WorkspaceState` | structs | `src/tui2/` | Experimental workspace shell. |
 
 ## CONVENTIONS
 - User-visible flags, slash commands, auth, output, sessions, prompts, skills, rendering, and limits: update README plus focused tests.

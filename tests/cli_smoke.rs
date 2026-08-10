@@ -41,6 +41,28 @@ fn help_lists_stable_cli_modes_and_session_flags() {
     }
 
     assert!(!stdout.contains("--update"));
+    assert!(!stdout.contains("--tui-experimental"));
+}
+
+#[test]
+fn removed_experimental_tui_flag_fails_without_creating_mc_home_state() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .arg("--tui-experimental")
+        .output()
+        .expect("failed to run removed experimental flag");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(
+        !mc_home.exists(),
+        "removed flag must fail before state setup"
+    );
+    let stderr = String::from_utf8(output.stderr).expect("stderr utf8");
+    assert!(stderr.contains("unexpected argument") && stderr.contains("--tui-experimental"));
 }
 
 #[test]

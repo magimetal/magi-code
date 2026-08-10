@@ -27,7 +27,6 @@ description: Use when asked to audit UI responsiveness, find fps/render/pixel th
     - `src/tui/render/` — everything called from `render::draw(frame, state)`.
     - `src/tui/state/` — reducers and selectors invoked during drain and draw.
     - `src/tui/input/` — key/mouse/paste handlers dispatched from the loop.
-    - `src/tui2/` — second-generation screens; same rules apply.
     Off-thread seams already established (extend these, do not bypass them):
     - Worker threads via `thread::spawn` + `Sender<TuiEvent>` (see `controller/app/submit.rs`,
       `app/git.rs`, `app/auth.rs`, `app/compaction.rs`, `app_support.rs`).
@@ -81,7 +80,7 @@ description: Use when asked to audit UI responsiveness, find fps/render/pixel th
   </Audit-Checklist>
 
   <Search-Recipes>
-    Run these scoped to `src/tui` and `src/tui2`, then manually classify each hit as
+    Run these scoped to `src/tui`, then manually classify each hit as
     UI-thread (finding) or worker-thread (clear):
     - grep: `std::fs::|read_to_string|File::open` — sync fs in hot paths.
     - grep: `Command::new` — subprocess spawns; verify each is on a worker thread.

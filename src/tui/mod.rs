@@ -252,7 +252,6 @@ fn install_terminal_restore_panic_hook() {
 }
 
 mod controller;
-pub(crate) use controller::TerminalInputBridge;
 use controller::*;
 
 #[cfg(test)]

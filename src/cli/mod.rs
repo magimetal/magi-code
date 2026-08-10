@@ -122,12 +122,6 @@ pub struct CliArgs {
     pub tui: bool,
 
     #[arg(
-        long = "tui-experimental",
-        help = "Launch experimental workspace-only TUI (provider/session execution unavailable)"
-    )]
-    pub tui_experimental: bool,
-
-    #[arg(
         long,
         help = "Print provider-ready runtime system prompt and tool schemas as JSON, then exit"
     )]
@@ -241,9 +235,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     let paths = runtime(McPaths::resolve())?;
     runtime(paths.ensure_runtime_dirs())?;
     runtime(crate::config::ensure_settings_schema_files(&paths))?;
-    if args.tui_experimental {
-        return runtime(crate::tui2::run_tui(paths));
-    }
     let (config, settings) = runtime(crate::config::load_config_with_settings(
         paths.clone(),
         CliConfigOverrides {
@@ -481,46 +472,6 @@ mod tests {
         let args = CliArgs::parse_from(["magi-code", "--tui", "hello"]);
         let err = validate_tui_launch(&args).unwrap_err().to_string();
         assert!(err.contains("does not support trailing PROMPT"));
-    }
-
-    #[test]
-    fn tui_experimental_launch_rejects_print_and_trailing_prompt_before_tty_gate() {
-        let args = CliArgs::parse_from(["magi-code", "--tui-experimental", "--print"]);
-        let err = validate_tui_launch(&args).unwrap_err().to_string();
-        assert!(err.contains("--tui-experimental cannot be combined with --print"));
-
-        let args = CliArgs::parse_from(["magi-code", "--tui-experimental", "hello"]);
-        let err = validate_tui_launch(&args).unwrap_err().to_string();
-        assert!(err.contains("--tui-experimental does not support trailing PROMPT"));
-    }
-
-    #[test]
-    fn tui_experimental_launch_rejects_tui_conflict_before_tty_gate() {
-        let args = CliArgs::parse_from(["magi-code", "--tui", "--tui-experimental"]);
-        let err = validate_tui_launch(&args).unwrap_err().to_string();
-        assert!(err.contains("--tui and --tui-experimental cannot be combined"));
-    }
-
-    #[test]
-    fn tui_experimental_launch_rejects_runtime_configuration_flags() {
-        let cases = [
-            (vec!["--provider", "local"], "--provider"),
-            (vec!["--model", "model"], "--model"),
-            (vec!["--api-key", "secret-value"], "--api-key"),
-            (vec!["--continue"], "--continue"),
-            (vec!["--resume", "session-id"], "--resume"),
-            (vec!["--no-session"], "--no-session"),
-        ];
-
-        for (flags, expected_flag) in cases {
-            let mut argv = vec!["magi-code", "--tui-experimental"];
-            argv.extend(flags);
-            let args = CliArgs::parse_from(argv);
-            let error = validate_tui_launch(&args).unwrap_err().to_string();
-            assert!(error.contains("--tui-experimental"), "{error}");
-            assert!(error.contains(expected_flag), "{error}");
-            assert!(error.contains("--tui"), "{error}");
-        }
     }
 
     #[test]

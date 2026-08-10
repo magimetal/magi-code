@@ -2,7 +2,7 @@
 # src KNOWLEDGE BASE
 
 ## OVERVIEW
-`src/` is runtime root: CLI, agent loop, provider streams, tools, sessions, prompt assembly, output rendering, optional Mission Control TUI, and experimental TUI2 shell.
+`src/` is runtime root: CLI, agent loop, provider streams, tools, sessions, prompt assembly, output rendering, and optional Mission Control TUI.
 
 ## STRUCTURE
 ```text
@@ -16,7 +16,7 @@ src/
 ├── sessions/ context/      # JSONL lifecycle, replay, cache keys, token budgets
 ├── config/                 # settings/auth paths and schema
 ├── output/ rendering/      # events, redaction, CLI renderers, markdown/code/diff projection
-├── tui/ tui2/              # stable Mission Control and experimental workspace shell
+├── tui/                   # Mission Control display/input/controller/state/render
 ├── skills/ subagents/      # discovery and bounded child-agent execution
 ├── commands/ hooks/ shell/ # slash commands, hook runtime, shell helpers
 ├── mcp/                    # MCP client, OAuth, JSON-RPC, tool routing
@@ -45,7 +45,7 @@ src/
 - Keep provider details inside `providers/`; expose normalized events/errors upward.
 - Keep durable writes behind persistence/config/session write paths; preserve locking and atomic semantics.
 - Use typed structs across internal seams; keep loose JSON near provider/tool protocol edges.
-- TUI/TUI2 own display/input state only. Shared runtime owns execution truth.
+- TUI owns display/input state only. Shared runtime owns execution truth.
 - Prompt-visible changes need deterministic ordering and redaction review.
 
 ## ANTI-PATTERNS

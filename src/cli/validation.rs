@@ -11,9 +11,9 @@ pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
             "subcommands cannot be combined with --print; use one mode per invocation",
         ));
     }
-    if args.tui || args.tui_experimental {
+    if args.tui {
         return Err(usage_error(
-            "subcommands cannot be combined with --tui or --tui-experimental; use one mode per invocation",
+            "subcommands cannot be combined with --tui; use one mode per invocation",
         ));
     }
     if args.dump_prompt {
@@ -87,9 +87,9 @@ pub(super) fn validate_dump_prompt_launch(args: &CliArgs) -> AppResult<()> {
             "--dump-prompt cannot be combined with --print; use one mode per invocation",
         ));
     }
-    if args.tui || args.tui_experimental {
+    if args.tui {
         return Err(usage_error(
-            "--dump-prompt cannot be combined with --tui or --tui-experimental; use one mode per invocation",
+            "--dump-prompt cannot be combined with --tui; use one mode per invocation",
         ));
     }
     if args.continue_session {
@@ -126,51 +126,25 @@ pub(super) fn validate_dump_prompt_launch(args: &CliArgs) -> AppResult<()> {
 }
 
 pub(super) fn validate_tui_launch(args: &CliArgs) -> AppResult<()> {
-    if !args.tui && !args.tui_experimental {
+    if !args.tui {
         return Ok(());
     }
-    if args.tui && args.tui_experimental {
+    if args.print {
         return Err(usage_error(
-            "--tui and --tui-experimental cannot be combined; use one TUI mode per invocation",
+            "--tui cannot be combined with --print; use one mode per invocation",
         ));
     }
-    let mode = if args.tui_experimental {
-        "--tui-experimental"
-    } else {
-        "--tui"
-    };
-    if args.print {
-        return Err(usage_error(format!(
-            "{mode} cannot be combined with --print; use one mode per invocation"
-        )));
-    }
     if !args.prompt.is_empty() {
-        return Err(usage_error(format!(
-            "{mode} does not support trailing PROMPT arguments in the Phase 4 MVP; launch {mode} and type the prompt in Mission Control"
-        )));
-    }
-    if args.tui_experimental {
-        for (present, flag) in [
-            (args.provider.is_some(), "--provider"),
-            (args.model.is_some(), "--model"),
-            (args.api_key.is_some(), "--api-key"),
-            (args.continue_session, "--continue"),
-            (args.resume.is_some(), "--resume"),
-            (args.no_session, "--no-session"),
-        ] {
-            if present {
-                return Err(usage_error(format!(
-                    "{flag} is not supported with --tui-experimental; use --tui for agent execution"
-                )));
-            }
-        }
+        return Err(usage_error(
+            "--tui does not support trailing PROMPT arguments in the Phase 4 MVP; launch --tui and type the prompt in Mission Control",
+        ));
     }
     let stdin_is_tty = io::stdin().is_terminal();
     let stdout_is_tty = io::stdout().is_terminal();
     if !stdin_is_tty || !stdout_is_tty {
-        return Err(usage_error(format!(
-            "{mode} requires both stdin and stdout to be TTYs; use classic mode or --print for pipes/non-interactive use"
-        )));
+        return Err(usage_error(
+            "--tui requires both stdin and stdout to be TTYs; use classic mode or --print for pipes/non-interactive use",
+        ));
     }
     Ok(())
 }
