@@ -1,5 +1,5 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    agent::cancellation::{AgentCancellation, is_run_canceled},
     agent::steering::AgentSteering,
     agent::{AgentSession, AgentSessionConfig},
     config::{
@@ -38,6 +38,39 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) subagent_profile_discovery:
         Option<crate::subagents::profiles::SubagentProfileDiscovery>,
     pub(crate) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
+}
+
+fn reborrow_output_sink<'a>(
+    sink: &'a mut Option<&mut dyn crate::agent::AgentOutputSink>,
+) -> Option<&'a mut dyn crate::agent::AgentOutputSink> {
+    match sink {
+        Some(sink) => Some(&mut **sink),
+        None => None,
+    }
+}
+
+const AUTO_COMPACTION_DIAGNOSTIC_MAX_CHARS: usize = 512;
+
+fn bounded_auto_compaction_diagnostic(message: impl std::fmt::Display) -> String {
+    crate::output::redact_sensitive_text(&message.to_string())
+        .chars()
+        .take(AUTO_COMPACTION_DIAGNOSTIC_MAX_CHARS)
+        .collect()
+}
+
+fn auto_compaction_eligible(
+    auto_enabled: bool,
+    context_enabled: bool,
+    has_session: bool,
+    invocation_mode: InvocationMode,
+) -> bool {
+    auto_enabled
+        && context_enabled
+        && has_session
+        && matches!(
+            invocation_mode,
+            InvocationMode::Print | InvocationMode::Shell | InvocationMode::MissionControl
+        )
 }
 
 pub(crate) fn new_parent_agent_with_subagent_profiles(
@@ -597,7 +630,7 @@ fn run_provider_once_streaming_inner(
         .with_text_verbosity(settings.text_verbosity_for(&selection.provider))
         .with_thinking_levels(thinking_levels)
         .with_default_reasoning_summary(send_default_reasoning_summary)
-        .with_context_budget(context_budget)
+        .with_context_budget(context_budget.clone())
         .with_context_cache_dir(config.paths.cache.clone());
     let agent = AgentSession::new_with_prompt_dir_and_subagents_and_disabled(
         model.clone(),
@@ -742,34 +775,294 @@ fn run_provider_once_streaming_inner(
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_subagents(arguments, config)
     });
-    let request = crate::agent::AgentRunRequest {
-        prompt: options.prompt,
-        tools: Some(&tools),
-        hooks: Some(&hooks),
-        session: options.session,
-        cwd: options.cwd,
-        output_sink: options.output_sink,
-        cancellation,
-        session_title_job: title_job,
-        semantic_progress_timeout: Some(settings.provider_stream.semantic_progress_timeout()),
-        invocation_mode: options.invocation_mode,
-        agent_id: options
-            .selected_primary_agent
+    let auto = settings.compaction.auto.clone();
+    let auto_eligible = auto_compaction_eligible(
+        auto.is_enabled(),
+        context_budget.enabled,
+        options.session.is_some(),
+        options.invocation_mode,
+    );
+    let mut prompt = options.prompt.to_string();
+    let mut prompt_origin = crate::output::UserPromptOrigin::User;
+    let mut effective_prompt: Option<String> = None;
+    let mut title_job = title_job;
+    let mut combined = crate::agent::AgentRunOutput::default();
+    let mut auto_compaction_used = false;
+    let mut projected_candidate: Option<(String, String)> = None;
+    loop {
+        let request = crate::agent::AgentRunRequest {
+            prompt: &prompt,
+            prompt_origin,
+            effective_prompt: effective_prompt.as_deref(),
+            tools: Some(&tools),
+            hooks: Some(&hooks),
+            session: options.session,
+            cwd: options.cwd,
+            output_sink: reborrow_output_sink(&mut options.output_sink),
+            cancellation: cancellation.clone(),
+            session_title_job: if auto_eligible {
+                None
+            } else {
+                title_job.take()
+            },
+            semantic_progress_timeout: Some(settings.provider_stream.semantic_progress_timeout()),
+            invocation_mode: options.invocation_mode,
+            agent_id: options
+                .selected_primary_agent
+                .as_ref()
+                .map(|profile| profile.id.clone()),
+            initial_instructions: instructions,
+            ttsr: settings.ttsr.clone(),
+            herdr_reporter: herdr_reporter.clone(),
+        };
+        let output_result = match steering.as_ref() {
+            Some(steering) if auto_eligible => parent_agent_for_provider
+                .run_print_with_tools_streaming_output_cancellable_with_deferred_steering(
+                    provider.as_ref(),
+                    request,
+                    steering.clone(),
+                ),
+            Some(steering) => parent_agent_for_provider
+                .run_print_with_tools_streaming_output_cancellable_with_steering(
+                    provider.as_ref(),
+                    request,
+                    steering.clone(),
+                ),
+            None => parent_agent_for_provider
+                .run_print_with_tools_streaming_output_cancellable(provider.as_ref(), request),
+        };
+        let output = match output_result {
+            Ok(output) => output,
+            Err(error)
+                if auto_compaction_used
+                    && error
+                        .downcast_ref::<crate::agent::RequiredUserInputPersistenceError>()
+                        .is_some() =>
+            {
+                let message = bounded_auto_compaction_diagnostic(format!(
+                    "automatic continuation persistence failed; new checkpoint remains authoritative; no provider continuation was sent: {error}"
+                ));
+                if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::Diagnostic {
+                        level: "error".to_string(),
+                        message: message.clone(),
+                    })?;
+                }
+                return Err(anyhow::anyhow!(message));
+            }
+            Err(error) => return Err(error),
+        };
+        if auto_eligible
+            && let Some(mut job) = title_job.take()
+            && let Some(session) = options.session
+            && let Ok(metadata) =
+                crate::sessions::titles::should_start_title_generation_metadata(session)
+            && metadata.latest_title.is_none()
+            && metadata.user_input_count == 1
+        {
+            if let Some(first_prompt) = metadata.first_user_input_text {
+                job.first_prompt = first_prompt;
+            }
+            let _ = crate::sessions::titles::spawn_background(job).join();
+        }
+        let persistence_degraded = output.persistence_degraded;
+        let recovered_incomplete_stream = output.recovered_incomplete_stream;
+        if !combined.text.is_empty() && !output.text.is_empty() {
+            combined.text.push('\n');
+        }
+        combined.text.push_str(&output.text);
+        combined.usage = output.usage;
+        combined.total_tokens = match (combined.total_tokens, output.total_tokens) {
+            (Some(total), Some(next)) => Some(total.saturating_add(next)),
+            (None, next) => next,
+            (total, None) => total,
+        };
+        combined.tool_results.extend(output.tool_results);
+        combined.persistence_degraded |= persistence_degraded;
+        combined.recovered_incomplete_stream |= recovered_incomplete_stream;
+
+        if !auto_eligible
+            || persistence_degraded
+            || recovered_incomplete_stream
+            || auto_compaction_used
+        {
+            return Ok(combined);
+        }
+        cancellation.check()?;
+        let session = options
+            .session
+            .expect("auto-compaction eligibility requires session");
+        let observed_steering = steering.as_ref().and_then(AgentSteering::observe_collapsed);
+        let candidate = observed_steering
             .as_ref()
-            .map(|profile| profile.id.clone()),
-        initial_instructions: instructions,
-        ttsr: settings.ttsr.clone(),
-        herdr_reporter,
-    };
-    match steering {
-        Some(steering) => parent_agent_for_provider
-            .run_print_with_tools_streaming_output_cancellable_with_steering(
-                provider.as_ref(),
-                request,
-                steering,
-            ),
-        None => parent_agent_for_provider
-            .run_print_with_tools_streaming_output_cancellable(provider.as_ref(), request),
+            .map(|batch| batch.text.as_str())
+            .unwrap_or("continue");
+        let effective_candidate = match projected_candidate.as_ref() {
+            Some((raw, effective)) if raw == candidate => effective.clone(),
+            _ => {
+                let effective = AgentSession::effective_prompt_for_projection(
+                    candidate,
+                    Some(&tools),
+                    options.invocation_mode,
+                );
+                projected_candidate = Some((candidate.to_string(), effective.clone()));
+                effective
+            }
+        };
+        let current_tokens = parent_agent_for_provider.project_prompt_input_tokens(
+            &effective_candidate,
+            session,
+            Some(&tools),
+        )?;
+        let max_tokens = parent_agent_for_provider.context_max_tokens();
+        if !auto.triggered(current_tokens as u64, max_tokens as u64) {
+            if let Some(batch) = observed_steering {
+                prompt = batch.text;
+                effective_prompt = Some(effective_candidate);
+                prompt_origin = crate::output::UserPromptOrigin::Steering;
+                continue;
+            }
+            return Ok(combined);
+        }
+        auto_compaction_used = true;
+        if let Some(sink) = options.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::CompactionTriggered {
+                current_tokens,
+                max_tokens,
+                threshold: auto
+                    .threshold_display()
+                    .unwrap_or_else(|| "invalid threshold".to_string()),
+            })?;
+            sink.output_event(OutputEvent::CompactionStarted)?;
+        }
+
+        let compaction = crate::compaction::compact_session(crate::compaction::CompactSessionJob {
+            active_config: config.clone(),
+            settings: settings.clone(),
+            session: session.clone(),
+            cwd: options.cwd.to_path_buf(),
+            cancellation: cancellation.clone(),
+            custom_instructions: None,
+        });
+        let result = match compaction {
+            Ok(Some(result)) => result,
+            Ok(None) => {
+                let message = "automatic compaction produced no usable summary; old primary remains authoritative; no continuation was sent";
+                if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::Diagnostic {
+                        level: "error".to_string(),
+                        message: message.to_string(),
+                    })?;
+                }
+                anyhow::bail!(message)
+            }
+            Err(error) => {
+                if is_run_canceled(&error) {
+                    let message = "automatic compaction canceled; old primary remains authoritative; no continuation was sent";
+                    if let Some(sink) = options.output_sink.as_deref_mut() {
+                        sink.output_event(OutputEvent::Diagnostic {
+                            level: "warning".to_string(),
+                            message: message.to_string(),
+                        })?;
+                    }
+                    return Err(error);
+                }
+                let message = if let Some(rotation_error) =
+                    error.downcast_ref::<crate::sessions::CompactionRotationError>()
+                {
+                    bounded_auto_compaction_diagnostic(format!(
+                        "automatic compaction failed; no continuation was sent: {rotation_error}"
+                    ))
+                } else {
+                    bounded_auto_compaction_diagnostic(format!(
+                        "automatic compaction failed; old primary remains authoritative; no continuation was sent: {error}"
+                    ))
+                };
+                if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::Diagnostic {
+                        level: "error".to_string(),
+                        message: message.clone(),
+                    })?;
+                }
+                return Err(anyhow::anyhow!(message));
+            }
+        };
+        drop(result);
+
+        let observed_steering = steering.as_ref().and_then(AgentSteering::observe_collapsed);
+        let candidate = observed_steering
+            .as_ref()
+            .map(|batch| batch.text.as_str())
+            .unwrap_or("continue");
+        let effective_candidate = match projected_candidate.as_ref() {
+            Some((raw, effective)) if raw == candidate => effective.clone(),
+            _ => {
+                let effective = AgentSession::effective_prompt_for_projection(
+                    candidate,
+                    Some(&tools),
+                    options.invocation_mode,
+                );
+                projected_candidate = Some((candidate.to_string(), effective.clone()));
+                effective
+            }
+        };
+        let compacted_tokens = match parent_agent_for_provider.ensure_prompt_context_fits(
+            &effective_candidate,
+            session,
+            Some(&tools),
+        ) {
+            Ok(tokens) => tokens,
+            Err(error) => {
+                let message = bounded_auto_compaction_diagnostic(format!(
+                    "automatic compaction completed, but projected continuation exceeds normal context budget; new checkpoint remains authoritative; no provider continuation was sent: {error}"
+                ));
+                if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::Diagnostic {
+                        level: "error".to_string(),
+                        message: message.clone(),
+                    })?;
+                }
+                return Err(anyhow::anyhow!(message));
+            }
+        };
+        if auto.triggered(compacted_tokens as u64, max_tokens as u64) {
+            let message = "automatic compaction completed, but projected context remains at or above threshold; new checkpoint remains authoritative; no continuation was sent";
+            if let Some(sink) = options.output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::Diagnostic {
+                    level: "error".to_string(),
+                    message: message.to_string(),
+                })?;
+            }
+            anyhow::bail!(message)
+        }
+        if let Some(sink) = options.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::CompactionCompleted {
+                current_tokens: compacted_tokens,
+                max_tokens,
+            })?;
+        }
+        if let Err(error) = cancellation.check() {
+            let message = "automatic continuation canceled; new checkpoint remains authoritative; no provider continuation was sent";
+            if let Some(sink) = options.output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::Diagnostic {
+                    level: "warning".to_string(),
+                    message: message.to_string(),
+                })?;
+            }
+            return Err(error);
+        }
+        match observed_steering {
+            Some(batch) => {
+                prompt = batch.text;
+                effective_prompt = Some(effective_candidate);
+                prompt_origin = crate::output::UserPromptOrigin::Steering;
+            }
+            None => {
+                prompt = "continue".to_string();
+                effective_prompt = None;
+                prompt_origin = crate::output::UserPromptOrigin::AutomaticCompaction;
+            }
+        }
     }
 }
 
@@ -1196,6 +1489,41 @@ mod primary_agent_tests {
     }
 
     #[test]
+    fn auto_compaction_eligibility_requires_opt_in_context_session_and_primary_mode() {
+        for mode in [
+            InvocationMode::Print,
+            InvocationMode::Shell,
+            InvocationMode::MissionControl,
+        ] {
+            assert!(auto_compaction_eligible(true, true, true, mode));
+        }
+        assert!(!auto_compaction_eligible(
+            false,
+            true,
+            true,
+            InvocationMode::Print
+        ));
+        assert!(!auto_compaction_eligible(
+            true,
+            false,
+            true,
+            InvocationMode::Print
+        ));
+        assert!(!auto_compaction_eligible(
+            true,
+            true,
+            false,
+            InvocationMode::Print
+        ));
+        assert!(!auto_compaction_eligible(
+            true,
+            true,
+            true,
+            InvocationMode::Subagent
+        ));
+    }
+
+    #[test]
     fn selected_primary_agent_is_excluded_from_subagent_base_prompt() {
         let agent = base_agent();
         let plain = agent.clone();
@@ -1216,5 +1544,734 @@ mod primary_agent_tests {
         let before = agent.system_prompt().to_string();
         let agent = append_primary_agent_to_main_prompt(agent, None);
         assert_eq!(agent.system_prompt(), before);
+    }
+
+    #[derive(Default)]
+    struct AutoCompactSink {
+        events: Vec<OutputEvent>,
+        cancel_on_completed: Option<Arc<std::sync::atomic::AtomicBool>>,
+        cancel_on_started: Option<Arc<std::sync::atomic::AtomicBool>>,
+        make_session_read_only_on_completed: Option<PathBuf>,
+        enqueue_steering_on_completed: Option<(AgentSteering, String)>,
+    }
+
+    impl crate::agent::AgentOutputSink for AutoCompactSink {
+        fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+            if matches!(event, OutputEvent::CompactionStarted)
+                && let Some(cancelled) = self.cancel_on_started.as_ref()
+            {
+                cancelled.store(true, std::sync::atomic::Ordering::Release);
+            }
+            if matches!(event, OutputEvent::CompactionCompleted { .. })
+                && let Some(cancelled) = self.cancel_on_completed.as_ref()
+            {
+                cancelled.store(true, std::sync::atomic::Ordering::Release);
+            }
+            if matches!(event, OutputEvent::CompactionCompleted { .. }) {
+                #[cfg(unix)]
+                if let Some(path) = self.make_session_read_only_on_completed.as_ref() {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o400))?;
+                }
+                if let Some((steering, text)) = self.enqueue_steering_on_completed.take() {
+                    steering
+                        .try_enqueue(text)
+                        .map_err(|error| anyhow::anyhow!("enqueue test steering: {error:?}"))?;
+                }
+            }
+            self.events.push(event);
+            Ok(())
+        }
+
+        fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn start_auto_compact_server(
+        responses: Vec<Result<&'static str, &'static str>>,
+        allow_missing_last_request: bool,
+    ) -> (
+        String,
+        std::thread::JoinHandle<anyhow::Result<Vec<Vec<u8>>>>,
+    ) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut requests = Vec::with_capacity(responses.len());
+            let response_count = responses.len();
+            for (index, response_body) in responses.into_iter().enumerate() {
+                let optional = allow_missing_last_request && index + 1 == response_count;
+                let max_idle_attempts = if optional { 50 } else { 1_000 };
+                let mut idle_attempts = 0;
+                let (mut stream, _) = loop {
+                    match listener.accept() {
+                        Ok(connection) => {
+                            connection.0.set_nonblocking(false)?;
+                            break connection;
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            idle_attempts += 1;
+                            if idle_attempts >= max_idle_attempts {
+                                if optional {
+                                    return Ok(requests);
+                                }
+                                anyhow::bail!("timed out waiting for test provider request");
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                };
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 8192];
+                let (header_end, content_length) = loop {
+                    let count = stream.read(&mut buffer)?;
+                    if count == 0 {
+                        anyhow::bail!("test server received premature request EOF");
+                    }
+                    request.extend_from_slice(&buffer[..count]);
+                    if let Some(header_end) =
+                        request.windows(4).position(|part| part == b"\r\n\r\n")
+                    {
+                        let headers = std::str::from_utf8(&request[..header_end])?;
+                        let content_length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("test request missing Content-Length")
+                            })?;
+                        break (header_end, content_length);
+                    }
+                };
+                while request.len() < header_end + 4 + content_length {
+                    let count = stream.read(&mut buffer)?;
+                    if count == 0 {
+                        anyhow::bail!("test server received truncated request body");
+                    }
+                    request.extend_from_slice(&buffer[..count]);
+                }
+                requests.push(request);
+                match response_body {
+                    Ok(text) => {
+                        let payload = format!(
+                            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}}}}]}}\n\ndata: {{\"choices\":[{{\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
+                        );
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            payload.len(),
+                            payload
+                        );
+                        stream.write_all(response.as_bytes())?;
+                    }
+                    Err(message) => {
+                        let response = format!(
+                            "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            message.len(),
+                            message
+                        );
+                        stream.write_all(response.as_bytes())?;
+                    }
+                }
+                stream.flush()?;
+            }
+            Ok(requests)
+        });
+        (format!("http://{address}/v1"), handle)
+    }
+
+    fn prepare_auto_compact_fixture(
+        temp: &tempfile::TempDir,
+        base_url: &str,
+        threshold_tokens: u64,
+    ) -> (EffectiveConfig, Settings, Session) {
+        prepare_auto_compact_fixture_with_history(temp, base_url, threshold_tokens, 200_000)
+    }
+
+    fn prepare_auto_compact_fixture_with_history(
+        temp: &tempfile::TempDir,
+        base_url: &str,
+        threshold_tokens: u64,
+        history_chars: usize,
+    ) -> (EffectiveConfig, Settings, Session) {
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let provider_id = format!(
+            "local-auto-{}",
+            base_url.trim_end_matches("/v1").rsplit(':').next().unwrap()
+        );
+        let mut config = base_config(paths.clone(), &provider_id, "test-model");
+        config.auth = Some(ProviderCredential::NoAuth);
+        config.custom_providers.insert(
+            provider_id.clone(),
+            crate::config::make_custom_provider_config("Local", base_url, "").unwrap(),
+        );
+        let settings = Settings {
+            custom_providers: config.custom_providers.clone(),
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 500_000,
+                reserve_tokens: 0,
+                ..crate::context::ContextBudget::default()
+            }),
+            compaction: crate::config::CompactionSettings {
+                auto: crate::config::AutoCompactionSettings {
+                    enabled: true,
+                    threshold_percent: None,
+                    threshold_tokens: Some(threshold_tokens),
+                },
+                ..crate::config::CompactionSettings::default()
+            },
+            ..Settings::default()
+        };
+        crate::config::write_settings(&paths, &settings).unwrap();
+        let mut catalog_entry = ModelCatalogEntry::new(&provider_id, "test-model");
+        catalog_entry.supports_reasoning = Some(false);
+        crate::model_catalog::write_catalog_cache_for_configured_provider(
+            &paths,
+            &provider_id,
+            &[catalog_entry],
+        )
+        .unwrap();
+        let manager = crate::sessions::SessionManager::new(paths.sessions.clone());
+        let session = manager.create().unwrap();
+        crate::sessions::record_session_event(
+            Some(&session),
+            temp.path(),
+            crate::sessions::SessionEventKind::UserInput,
+            serde_json::json!({"text": "x".repeat(history_chars)}),
+        )
+        .unwrap();
+        crate::sessions::record_session_event(
+            Some(&session),
+            temp.path(),
+            crate::sessions::SessionEventKind::AssistantOutput,
+            serde_json::json!({"text": "old answer"}),
+        )
+        .unwrap();
+        (config, settings, session)
+    }
+
+    fn run_auto_compact_fixture(
+        temp: &tempfile::TempDir,
+        config: &EffectiveConfig,
+        settings: Settings,
+        session: &Session,
+        sink: &mut AutoCompactSink,
+        steering: Option<AgentSteering>,
+        cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
+    ) -> anyhow::Result<crate::agent::AgentRunOutput> {
+        run_auto_compact_fixture_in_mode(
+            temp,
+            config,
+            settings,
+            session,
+            sink,
+            steering,
+            cancellation,
+            InvocationMode::Print,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_auto_compact_fixture_in_mode(
+        temp: &tempfile::TempDir,
+        config: &EffectiveConfig,
+        settings: Settings,
+        session: &Session,
+        sink: &mut AutoCompactSink,
+        steering: Option<AgentSteering>,
+        cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
+        invocation_mode: InvocationMode,
+    ) -> anyhow::Result<crate::agent::AgentRunOutput> {
+        let options = ProviderRunOptions {
+            settings: Some(settings),
+            prompt: "finish current task",
+            session: Some(session),
+            cwd: temp.path(),
+            output_sink: Some(sink),
+            selected_primary_agent: None,
+            cancellation,
+            session_title_notifier: None,
+            invocation_mode,
+            disabled_tools: None,
+            disabled_subagent_profiles: None,
+            subagent_profile_discovery: None,
+            mcp: None,
+        };
+        match steering {
+            Some(steering) => run_provider_once_streaming_with_steering(
+                config,
+                &[],
+                &crate::skills::SkillDiscovery::default(),
+                options,
+                steering,
+            ),
+            None => run_provider_once_streaming(
+                config,
+                &[],
+                &crate::skills::SkillDiscovery::default(),
+                options,
+            ),
+        }
+    }
+    #[test]
+    fn auto_compaction_rotates_then_persists_and_sends_labeled_continue() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(
+            vec![
+                Ok("first done"),
+                Ok("summary"),
+                Ok("continued done"),
+                Ok("recursive compaction must not run"),
+            ],
+            true,
+        );
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let mut sink = AutoCompactSink::default();
+
+        let output =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap();
+
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(output.text.contains("first done"));
+        assert!(output.text.contains("continued done"));
+        assert!(
+            sink.events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionTriggered { .. }))
+        );
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::AutomaticUserPrompt { text } if text == "continue"
+        )));
+        let events = session.read_events().unwrap();
+        let automatic = events.iter().find(|event| {
+            event.event_type == "user_input" && event.payload["origin"] == "automatic_compaction"
+        });
+        assert_eq!(
+            automatic.and_then(|event| event.payload["text"].as_str()),
+            Some("continue")
+        );
+    }
+
+    #[test]
+    fn auto_compaction_pending_steering_replaces_continue_and_is_acknowledged_after_persist() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(
+            vec![Ok("first done"), Ok("summary"), Ok("steered done")],
+            false,
+        );
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let steering = AgentSteering::new();
+        steering
+            .try_enqueue("prioritize deterministic tests #git-status".to_string())
+            .unwrap();
+        let expected = steering.observe_collapsed().unwrap().text;
+        let mut sink = AutoCompactSink::default();
+
+        let output = run_auto_compact_fixture(
+            &temp,
+            &config,
+            settings,
+            &session,
+            &mut sink,
+            Some(steering.clone()),
+            None,
+        )
+        .unwrap();
+
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 3);
+        let request = String::from_utf8_lossy(&requests[2]);
+        assert!(request.contains("prioritize deterministic tests #git-status"));
+        assert!(
+            request.contains("&lt;context_injections&gt;")
+                || request.contains("<context_injections>")
+        );
+        assert!(output.text.contains("steered done"));
+        assert_eq!(steering.pending_count(), 0);
+        assert!(
+            !sink
+                .events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::AutomaticUserPrompt { .. }))
+        );
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::UserPrompt { text } if text == &expected
+        )));
+        let events = session.read_events().unwrap();
+        let persisted = events
+            .iter()
+            .find(|event| event.event_type == "user_input" && event.payload["origin"] == "steering")
+            .and_then(|event| event.payload["text"].as_str())
+            .expect("persisted steering");
+        assert!(persisted.starts_with(expected.as_str()));
+        assert!(persisted.contains("<context_injections>"));
+    }
+
+    #[test]
+    fn auto_compaction_runs_through_shell_and_mission_control_shared_orchestration() {
+        for mode in [InvocationMode::Shell, InvocationMode::MissionControl] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let (base_url, server) = start_auto_compact_server(
+                vec![Ok("first done"), Ok("summary"), Ok("continued done")],
+                false,
+            );
+            let (config, settings, session) =
+                prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+            let mut sink = AutoCompactSink::default();
+
+            let output = run_auto_compact_fixture_in_mode(
+                &temp, &config, settings, &session, &mut sink, None, None, mode,
+            )
+            .unwrap();
+
+            assert_eq!(server.join().unwrap().unwrap().len(), 3, "{mode:?}");
+            assert!(output.text.contains("continued done"), "{mode:?}");
+            assert!(sink.events.iter().any(|event| matches!(
+                event,
+                OutputEvent::AutomaticUserPrompt { text } if text == "continue"
+            )));
+        }
+    }
+
+    #[test]
+    fn auto_compaction_is_excluded_for_subagent_invocation_mode() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(vec![Ok("done")], false);
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let mut sink = AutoCompactSink::default();
+
+        run_auto_compact_fixture_in_mode(
+            &temp,
+            &config,
+            settings,
+            &session,
+            &mut sink,
+            None,
+            None,
+            InvocationMode::Subagent,
+        )
+        .unwrap();
+
+        assert_eq!(server.join().unwrap().unwrap().len(), 1);
+        assert!(
+            !sink
+                .events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionTriggered { .. }))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_compaction_continuation_append_failure_keeps_checkpoint_and_steering_queued() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(
+            vec![Ok("first done"), Ok("summary"), Ok("must not continue")],
+            true,
+        );
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let steering = AgentSteering::new();
+        steering.try_enqueue("first steering".to_string()).unwrap();
+        let mut sink = AutoCompactSink {
+            events: Vec::new(),
+            cancel_on_completed: None,
+            cancel_on_started: None,
+            make_session_read_only_on_completed: Some(session.path().to_path_buf()),
+            enqueue_steering_on_completed: Some((steering.clone(), "later steering".to_string())),
+        };
+
+        let error = run_auto_compact_fixture(
+            &temp,
+            &config,
+            settings,
+            &session,
+            &mut sink,
+            Some(steering.clone()),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        std::fs::set_permissions(session.path(), std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        assert!(
+            error.contains("automatic continuation persistence failed"),
+            "{error}"
+        );
+        assert!(error.contains("new checkpoint remains authoritative"));
+        assert!(error.contains("no provider continuation was sent"));
+        assert_eq!(server.join().unwrap().unwrap().len(), 2);
+        assert_eq!(steering.pending_count(), 2);
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::Diagnostic { level, message }
+                if level == "error"
+                    && message.contains("new checkpoint remains authoritative")
+        )));
+        let events = session.read_events().unwrap();
+        assert_eq!(events[0].event_type, "compaction");
+        assert!(!events.iter().any(|event| {
+            event.event_type == "user_input" && event.payload["origin"] == "steering"
+        }));
+    }
+
+    #[test]
+    fn auto_compaction_provider_failure_emits_error_and_sends_no_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) =
+            start_auto_compact_server(vec![Ok("first done"), Err("compaction unavailable")], false);
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let mut sink = AutoCompactSink::default();
+
+        let error =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap_err()
+                .to_string();
+
+        assert!(
+            error.starts_with("automatic compaction failed; old primary remains authoritative; no continuation was sent:"),
+            "{error}"
+        );
+        assert_eq!(server.join().unwrap().unwrap().len(), 2);
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::Diagnostic { level, message }
+                if level == "error"
+                    && message.starts_with("automatic compaction failed; old primary remains authoritative; no continuation was sent:")
+        )));
+        assert!(!session.read_events().unwrap().iter().any(|event| {
+            event.event_type == "user_input" && event.payload["origin"] == "automatic_compaction"
+        }));
+    }
+
+    #[test]
+    fn auto_compaction_resumed_provider_failure_does_not_send_another_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(
+            vec![
+                Ok("first done"),
+                Ok("summary"),
+                Err("continued request failed"),
+                Ok("must not recurse"),
+            ],
+            true,
+        );
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let mut sink = AutoCompactSink::default();
+
+        let error =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap_err()
+                .to_string();
+
+        assert!(error.contains("continued request failed"), "{error}");
+        assert_eq!(server.join().unwrap().unwrap().len(), 3);
+        assert!(session.read_events().unwrap().iter().any(|event| {
+            event.event_type == "user_input"
+                && event.payload["origin"] == "automatic_compaction"
+                && event.payload["text"] == "continue"
+        }));
+    }
+
+    #[test]
+    fn auto_compaction_ineffective_reduction_emits_error_and_sends_no_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) =
+            start_auto_compact_server(vec![Ok("first done"), Ok("summary")], false);
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 1);
+        let mut sink = AutoCompactSink::default();
+
+        let error =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap_err()
+                .to_string();
+
+        let expected = "automatic compaction completed, but projected context remains at or above threshold; new checkpoint remains authoritative; no continuation was sent";
+        assert_eq!(error, expected);
+        assert_eq!(server.join().unwrap().unwrap().len(), 2);
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::Diagnostic { level, message }
+                if level == "error" && message == expected
+        )));
+        assert!(!session.read_events().unwrap().iter().any(|event| {
+            event.event_type == "user_input" && event.payload["origin"] == "automatic_compaction"
+        }));
+    }
+
+    #[test]
+    fn auto_compaction_post_checkpoint_normal_context_overflow_sends_no_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let large_summary: &'static str = Box::leak("summary ".repeat(30_000).into_boxed_str());
+        let (base_url, server) = start_auto_compact_server(
+            vec![Ok("first done"), Ok(large_summary), Ok("must not continue")],
+            true,
+        );
+        let (config, mut settings, session) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 1, 1);
+        let context = settings.context.as_mut().expect("context settings");
+        context.max_tokens = 40_000;
+        context.reserve_tokens = 0;
+        let mut sink = AutoCompactSink::default();
+
+        let error =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap_err()
+                .to_string();
+
+        assert!(
+            error.starts_with("automatic compaction completed, but projected continuation exceeds normal context budget;"),
+            "{error}"
+        );
+        assert!(error.contains("new checkpoint remains authoritative"));
+        assert!(error.contains("no provider continuation was sent"));
+        assert!(
+            error.contains("exceeding threshold 40000 tokens"),
+            "{error}"
+        );
+        assert!(error.chars().count() <= AUTO_COMPACTION_DIAGNOSTIC_MAX_CHARS);
+        assert_eq!(server.join().unwrap().unwrap().len(), 2);
+        assert!(
+            sink.events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionTriggered { .. }))
+        );
+        assert!(
+            sink.events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionStarted))
+        );
+        assert!(!sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::CompactionCompleted { .. } | OutputEvent::AutomaticUserPrompt { .. }
+        )));
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::Diagnostic { level, message }
+                if level == "error" && message == &error
+        )));
+        let events = session.read_events().unwrap();
+        assert_eq!(events[0].event_type, "compaction");
+        assert!(!events.iter().any(|event| {
+            event.event_type == "user_input" && event.payload["origin"] == "automatic_compaction"
+        }));
+    }
+
+    #[test]
+    fn auto_compaction_below_threshold_delivers_pending_steering_without_compaction() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) =
+            start_auto_compact_server(vec![Ok("first done"), Ok("steered done")], false);
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 400_000);
+        let steering = AgentSteering::new();
+        steering.try_enqueue("keep going".to_string()).unwrap();
+        let mut sink = AutoCompactSink::default();
+
+        let output = run_auto_compact_fixture(
+            &temp,
+            &config,
+            settings,
+            &session,
+            &mut sink,
+            Some(steering.clone()),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(server.join().unwrap().unwrap().len(), 2);
+        assert!(output.text.contains("steered done"));
+        assert_eq!(steering.pending_count(), 0);
+        assert!(
+            !sink
+                .events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionTriggered { .. }))
+        );
+    }
+
+    #[test]
+    fn auto_compaction_cancellation_before_summary_preserves_cancellation_identity() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(vec![Ok("first done")], false);
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut sink = AutoCompactSink {
+            events: Vec::new(),
+            cancel_on_completed: None,
+            cancel_on_started: Some(Arc::clone(&cancelled)),
+            make_session_read_only_on_completed: None,
+            enqueue_steering_on_completed: None,
+        };
+
+        let error = run_auto_compact_fixture(
+            &temp,
+            &config,
+            settings,
+            &session,
+            &mut sink,
+            None,
+            Some(cancelled),
+        )
+        .unwrap_err();
+
+        assert!(is_run_canceled(&error), "{error}");
+        assert_eq!(server.join().unwrap().unwrap().len(), 1);
+        assert!(!sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::Diagnostic { level, message }
+                if level == "error" && message.contains("automatic compaction failed")
+        )));
+    }
+
+    #[test]
+    fn auto_compaction_cancellation_after_rotation_sends_no_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) =
+            start_auto_compact_server(vec![Ok("first done"), Ok("summary")], false);
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut sink = AutoCompactSink {
+            events: Vec::new(),
+            cancel_on_completed: Some(Arc::clone(&cancelled)),
+            cancel_on_started: None,
+            make_session_read_only_on_completed: None,
+            enqueue_steering_on_completed: None,
+        };
+
+        let error = run_auto_compact_fixture(
+            &temp,
+            &config,
+            settings,
+            &session,
+            &mut sink,
+            None,
+            Some(cancelled),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("cancel"), "{error}");
+        assert_eq!(server.join().unwrap().unwrap().len(), 2);
+        assert!(!session.read_events().unwrap().iter().any(|event| {
+            event.event_type == "user_input" && event.payload["origin"] == "automatic_compaction"
+        }));
     }
 }

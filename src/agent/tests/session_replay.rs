@@ -132,6 +132,8 @@ fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "stream forever",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: None,
                 hooks: None,
                 session: Some(&session),
@@ -190,6 +192,7 @@ fn provider_stream_auto_continue_recovers_once_without_failed_status() {
         .unwrap();
 
     assert_eq!(output.text, "partial done");
+    assert!(output.recovered_incomplete_stream);
     let requests = provider.requests();
     assert_eq!(requests.len(), 2);
     let continuation_items = requests[1].conversation_items();
@@ -664,6 +667,8 @@ fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "read file",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: Some(&hooks),
                 session: Some(&session),
@@ -756,6 +761,8 @@ fn after_hook_provider_context_reaches_next_request_and_session_replay() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "read file",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: Some(&hooks),
                 session: Some(&session),
@@ -842,6 +849,8 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "write file",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: Some(&hooks),
                 session: Some(&session),

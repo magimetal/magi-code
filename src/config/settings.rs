@@ -389,6 +389,7 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_context_model_overrides(settings.context.as_ref())?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
     validate_lsp_settings(&settings.lsp)?;
+    settings.compaction.validate()?;
     settings.provider_stream.validate()?;
     settings.subagents.validate()?;
     settings.ttsr.validate()?;
@@ -1206,11 +1207,79 @@ impl SkillsSettings {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct AutoCompactionSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold_percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold_tokens: Option<u64>,
+}
+
+impl AutoCompactionSettings {
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+    pub fn triggered(&self, projected_tokens: u64, model_max_tokens: u64) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        match (self.threshold_percent, self.threshold_tokens) {
+            (Some(percent), None) => {
+                u128::from(projected_tokens) * 100
+                    >= u128::from(model_max_tokens) * u128::from(percent)
+            }
+            (None, Some(threshold)) => projected_tokens >= threshold,
+            _ => false,
+        }
+    }
+
+    pub fn threshold_display(&self) -> Option<String> {
+        self.threshold_percent
+            .map(|percent| format!("{percent}%"))
+            .or_else(|| {
+                self.threshold_tokens
+                    .map(|tokens| format!("{tokens} tokens"))
+            })
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        if self.threshold_percent.is_some() && self.threshold_tokens.is_some() {
+            anyhow::bail!(
+                "compaction.auto must set exactly one of threshold_percent or threshold_tokens"
+            );
+        }
+        if let Some(percent) = self.threshold_percent
+            && !(1..=100).contains(&percent)
+        {
+            anyhow::bail!("compaction.auto.threshold_percent must be between 1 and 100");
+        }
+        if let Some(tokens) = self.threshold_tokens
+            && tokens == 0
+        {
+            anyhow::bail!("compaction.auto.threshold_tokens must be greater than 0");
+        }
+        if self.enabled && self.threshold_percent.is_none() && self.threshold_tokens.is_none() {
+            anyhow::bail!(
+                "compaction.auto.enabled requires exactly one of threshold_percent or threshold_tokens"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct CompactionSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "AutoCompactionSettings::is_default")]
+    pub auto: AutoCompactionSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1222,6 +1291,10 @@ pub(crate) struct CompactionConfig {
 impl CompactionSettings {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        self.auto.validate()
     }
 
     pub(crate) fn resolve_config(
@@ -3593,5 +3666,70 @@ mod tests {
 
         let default_value = serde_json::to_value(Settings::default()).unwrap();
         assert!(default_value.get("integrations").is_none());
+    }
+
+    #[test]
+    fn auto_compaction_defaults_and_round_trips_json_shape() {
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.compaction.auto, AutoCompactionSettings::default());
+        let settings: Settings = serde_json::from_str(
+            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50}}}"#,
+        )
+        .unwrap();
+        assert!(settings.compaction.auto.is_enabled());
+        assert_eq!(
+            settings.compaction.auto.threshold_display().as_deref(),
+            Some("50%")
+        );
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["compaction"]["auto"]["threshold_percent"], 50);
+        assert!(json["compaction"]["auto"].get("threshold_tokens").is_none());
+    }
+
+    #[test]
+    fn auto_compaction_validation_requires_one_valid_threshold() {
+        for raw in [
+            r#"{"compaction":{"auto":{"enabled":true}}}"#,
+            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10}}}"#,
+            r#"{"compaction":{"auto":{"threshold_percent":0}}}"#,
+            r#"{"compaction":{"auto":{"threshold_percent":101}}}"#,
+            r#"{"compaction":{"auto":{"threshold_tokens":0}}}"#,
+        ] {
+            assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
+        }
+        assert!(
+            parse_validated_settings(r#"{"compaction":{"auto":{"threshold_percent":100}}}"#)
+                .is_ok()
+        );
+        assert!(
+            parse_validated_settings(r#"{"compaction":{"auto":{"threshold_tokens":1}}}"#).is_ok()
+        );
+    }
+
+    #[test]
+    fn auto_compaction_trigger_uses_safe_percentage_math_and_boundaries() {
+        let percent = AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(50),
+            threshold_tokens: None,
+        };
+        assert!(!percent.triggered(49, 100));
+        assert!(percent.triggered(50, 100));
+        assert!(percent.triggered(u64::MAX, u64::MAX));
+        assert!(
+            !AutoCompactionSettings {
+                enabled: false,
+                ..percent
+            }
+            .triggered(u64::MAX, u64::MAX)
+        );
+
+        let tokens = AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: None,
+            threshold_tokens: Some(u64::MAX),
+        };
+        assert!(!tokens.triggered(u64::MAX - 1, u64::MAX));
+        assert!(tokens.triggered(u64::MAX, 1));
     }
 }

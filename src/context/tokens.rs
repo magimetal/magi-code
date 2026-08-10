@@ -116,21 +116,28 @@ pub(crate) struct ContextTokenCount {
 
 #[cfg(test)]
 pub(crate) fn estimate_provider_request_input_tokens(request: &ProviderRequest) -> usize {
-    request
-        .conversation_items_iter()
-        .map(fallback_estimate_conversation_item_tokens)
-        .sum()
+    project_provider_request_input_tokens("local-ai", request).tokens
 }
 
 pub(crate) fn project_provider_request_input_tokens(
     provider_id: &str,
     request: &ProviderRequest,
 ) -> ContextTokenCount {
-    project_provider_conversation_item_tokens(
+    let mut projection = project_provider_conversation_item_tokens(
         provider_id,
         &request.model,
         request.conversation_items_iter(),
-    )
+    );
+    if let Some(tool_definitions) = request.tool_definitions_json_if_enabled() {
+        let tool_tokens =
+            if let Some(bpe) = tokenizer_for_provider_model(provider_id, &request.model) {
+                count_json_value_tokens(&BpeCounter { bpe }, &tool_definitions)
+            } else {
+                count_json_value_tokens(&FallbackCounter, &tool_definitions)
+            };
+        projection.tokens = projection.tokens.saturating_add(tool_tokens);
+    }
+    projection
 }
 
 pub(crate) fn project_provider_conversation_items_tokens(

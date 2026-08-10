@@ -38,7 +38,7 @@ use crate::{
     context::{
         ContextBudget, ContextCache, ContextCacheEntry, ContextTokenCount,
         build_conversation_replay, conversation_cache_material,
-        project_provider_conversation_items_tokens,
+        project_provider_conversation_items_tokens, project_provider_request_input_tokens,
     },
     herdr::{HerdrReporter, HerdrTurnReporter},
     hex::lower_hex,
@@ -130,6 +130,10 @@ pub trait AgentOutputSink {
             )),
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::AutomaticUserPrompt { .. }
+            | OutputEvent::CompactionTriggered { .. }
+            | OutputEvent::CompactionStarted
+            | OutputEvent::CompactionCompleted { .. }
             | OutputEvent::BashCommand { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
@@ -147,6 +151,8 @@ pub trait AgentOutputSink {
 
 pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) prompt: &'a str,
+    pub(crate) prompt_origin: crate::output::UserPromptOrigin,
+    pub(crate) effective_prompt: Option<&'a str>,
     pub(crate) tools: Option<&'a ToolRuntime>,
     pub(crate) hooks: Option<&'a HookRuntime>,
     pub(crate) session: Option<&'a Session>,
@@ -250,7 +256,36 @@ pub struct AgentRunOutput {
     pub usage: Option<Usage>,
     pub total_tokens: Option<u64>,
     pub tool_results: Vec<ToolResult>,
+    pub(crate) persistence_degraded: bool,
+    pub(crate) recovered_incomplete_stream: bool,
 }
+
+#[derive(Debug)]
+pub(crate) struct RequiredUserInputPersistenceError {
+    message: String,
+}
+
+impl RequiredUserInputPersistenceError {
+    fn new(error: impl std::fmt::Display) -> Self {
+        let message = crate::output::redact_sensitive_text(&error.to_string())
+            .chars()
+            .take(240)
+            .collect();
+        Self { message }
+    }
+}
+
+impl std::fmt::Display for RequiredUserInputPersistenceError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "failed to persist user input before provider run: {}",
+            self.message
+        )
+    }
+}
+
+impl std::error::Error for RequiredUserInputPersistenceError {}
 
 struct InitialConversation {
     conversation: Vec<ProviderConversationItem>,
@@ -398,22 +433,41 @@ struct RequestTokenProjectionCache {
 }
 
 impl RequestTokenProjectionCache {
+    #[cfg(test)]
     fn new(provider_id: &str, model: &str, base_items: &[ProviderConversationItem]) -> Self {
+        Self::new_with_base_projection(
+            provider_id,
+            model,
+            project_provider_conversation_items_tokens(provider_id, model, base_items),
+        )
+    }
+
+    fn new_for_request(provider_id: &str, request: &ProviderRequest) -> Self {
+        Self::new_with_base_projection(
+            provider_id,
+            &request.model,
+            project_provider_request_input_tokens(provider_id, request),
+        )
+    }
+
+    fn new_with_base_projection(
+        provider_id: &str,
+        model: &str,
+        base_projection: ContextTokenCount,
+    ) -> Self {
         Self {
             provider_id: provider_id.to_string(),
             model: model.to_string(),
-            base_projection: project_provider_conversation_items_tokens(
-                provider_id,
-                model,
-                base_items,
-            ),
+            base_projection,
             projected_turn_items: 0,
             projected_turn_tokens: 0,
             calibrated_turn_items: None,
             calibrated_tokens: 0,
         }
     }
+}
 
+impl RequestTokenProjectionCache {
     fn initial_projection(&self) -> ContextTokenCount {
         self.base_projection
     }
@@ -748,7 +802,7 @@ impl AgentSession {
         provider: &P,
         request: AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools_streaming_output_inner(provider, request, None)
+        self.run_print_with_tools_streaming_output_inner(provider, request, None, false)
     }
 
     pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_steering<
@@ -759,7 +813,18 @@ impl AgentSession {
         request: AgentRunRequest<'_, '_>,
         steering: AgentSteering,
     ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools_streaming_output_inner(provider, request, Some(steering))
+        self.run_print_with_tools_streaming_output_inner(provider, request, Some(steering), false)
+    }
+
+    pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_deferred_steering<
+        P: Provider + ?Sized,
+    >(
+        &self,
+        provider: &P,
+        request: AgentRunRequest<'_, '_>,
+        steering: AgentSteering,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_print_with_tools_streaming_output_inner(provider, request, Some(steering), true)
     }
 
     #[cfg(test)]
@@ -776,6 +841,8 @@ impl AgentSession {
             provider,
             AgentRunRequest {
                 prompt,
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools,
                 hooks: None,
                 session,
@@ -783,14 +850,15 @@ impl AgentSession {
                 output_sink,
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
-                semantic_progress_timeout: None,
                 invocation_mode: InvocationMode::Print,
+                semantic_progress_timeout: None,
                 agent_id: None,
                 initial_instructions: &[],
                 ttsr: crate::config::TtsrSettings::default(),
                 herdr_reporter: None,
             },
             None,
+            false,
         )
     }
 
@@ -799,6 +867,7 @@ impl AgentSession {
         provider: &P,
         mut run: AgentRunRequest<'_, '_>,
         steering: Option<AgentSteering>,
+        defer_final_steering: bool,
     ) -> anyhow::Result<AgentRunOutput> {
         let cancellation = run.cancellation.clone();
         cancellation.check()?;
@@ -806,6 +875,11 @@ impl AgentSession {
         let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
         let mut prepared = self.prepare_initial_run(&run)?;
         self.record_initial_user_input_and_cache(&mut prepared, &mut run)?;
+        if matches!(run.prompt_origin, crate::output::UserPromptOrigin::Steering)
+            && let Some(steering) = steering.as_ref()
+        {
+            steering.acknowledge_collapsed(run.prompt);
+        }
         let title_guard = self.start_title_generation_guard(&mut run, cancellation.clone());
         let replay_diagnostics = prepared
             .initial_conversation
@@ -878,6 +952,7 @@ impl AgentSession {
                         &mut run,
                     );
                     terminal_try!(self.auto_continue_after_incomplete_stream(&mut state, &mut run));
+                    state.output.recovered_incomplete_stream = true;
                     auto_continue_used = true;
                     continue;
                 }
@@ -927,9 +1002,10 @@ impl AgentSession {
                     &cancellation,
                 ));
                 terminal_try!(cancellation.check());
-                if steering
-                    .as_ref()
-                    .is_some_and(|steering| steering.pending_count() > 0)
+                if !defer_final_steering
+                    && steering
+                        .as_ref()
+                        .is_some_and(|steering| steering.pending_count() > 0)
                 {
                     state.turn_state.finish_text_action_for_continuation();
                     if terminal_try!(inject_steering_update_at_continuation_boundary(
@@ -941,6 +1017,7 @@ impl AgentSession {
                         continue;
                     }
                 }
+
                 state.herdr_turn.done();
                 break;
             }
@@ -963,6 +1040,7 @@ impl AgentSession {
             ));
         }
         state.title_guard.finish();
+        state.output.persistence_degraded = state.session_persistence.is_degraded();
         Ok(state.output)
     }
 
@@ -970,7 +1048,10 @@ impl AgentSession {
         &self,
         run: &AgentRunRequest<'run, 'sink>,
     ) -> anyhow::Result<PreparedInitialRun<'run>> {
-        let effective_prompt = self.effective_prompt_for_run(run);
+        let effective_prompt = run
+            .effective_prompt
+            .map(str::to_string)
+            .or_else(|| self.effective_prompt_for_run(run));
         let provider_prompt = effective_prompt
             .as_deref()
             .unwrap_or(run.prompt)
@@ -987,7 +1068,7 @@ impl AgentSession {
             run.tools,
         );
         let request_projection_cache =
-            RequestTokenProjectionCache::new(&self.provider_id, &self.model, &base_conversation);
+            RequestTokenProjectionCache::new_for_request(&self.provider_id, &initial_request);
         let initial_context_projection = (self.context_budget.enabled
             || self.context_cache_dir.is_some())
         .then(|| self.ensure_request_context_fits(request_projection_cache.initial_projection()))
@@ -1005,10 +1086,27 @@ impl AgentSession {
     }
 
     fn effective_prompt_for_run(&self, run: &AgentRunRequest<'_, '_>) -> Option<String> {
-        should_expand_prompt_context(run.invocation_mode).then(|| {
-            run.tools.and_then(|tools| {
+        Self::expand_effective_prompt(run.prompt, run.tools, run.invocation_mode)
+    }
+
+    pub(crate) fn effective_prompt_for_projection(
+        prompt: &str,
+        tools: Option<&ToolRuntime>,
+        invocation_mode: InvocationMode,
+    ) -> String {
+        Self::expand_effective_prompt(prompt, tools, invocation_mode)
+            .unwrap_or_else(|| prompt.to_string())
+    }
+
+    fn expand_effective_prompt(
+        prompt: &str,
+        tools: Option<&ToolRuntime>,
+        invocation_mode: InvocationMode,
+    ) -> Option<String> {
+        should_expand_prompt_context(invocation_mode).then(|| {
+            tools.and_then(|tools| {
                 crate::agent::prompt_injections::expand_prompt_with_context_injections(
-                    run.prompt,
+                    prompt,
                     |definition| {
                         tools.dispatch(
                             "bash",
@@ -1041,11 +1139,9 @@ impl AgentSession {
             .session_persistence
             .record_required(
                 SessionEventKind::UserInput,
-                json!({"text": prepared.provider_prompt}),
+                json!({"text": prepared.provider_prompt, "origin": run.prompt_origin.label()}),
             )
-            .map_err(|error| {
-                anyhow::anyhow!("failed to persist user input before provider run: {error}")
-            })?;
+            .map_err(RequiredUserInputPersistenceError::new)?;
         Ok(())
     }
 
@@ -1089,16 +1185,24 @@ impl AgentSession {
         }
         TitleGenerationGuard::new(title_handle, run.invocation_mode, cancellation)
     }
-
     fn emit_initial_user_prompt_and_replay_diagnostics(
         &self,
         run: &mut AgentRunRequest<'_, '_>,
         diagnostics: &[SessionReadDiagnostic],
     ) -> anyhow::Result<()> {
         if let Some(sink) = run.output_sink.as_deref_mut() {
-            sink.output_event(OutputEvent::UserPrompt {
-                text: run.prompt.to_string(),
-            })?;
+            let event = match run.prompt_origin {
+                crate::output::UserPromptOrigin::AutomaticCompaction => {
+                    OutputEvent::AutomaticUserPrompt {
+                        text: run.prompt.to_string(),
+                    }
+                }
+                crate::output::UserPromptOrigin::User
+                | crate::output::UserPromptOrigin::Steering => OutputEvent::UserPrompt {
+                    text: run.prompt.to_string(),
+                },
+            };
+            sink.output_event(event)?;
         }
         emit_replay_diagnostics(&mut run.output_sink, diagnostics)
     }
@@ -1579,6 +1683,48 @@ impl AgentSession {
         })?;
         state.turn_state.finish_tool_iteration();
         Ok(())
+    }
+
+    fn project_prompt_input_token_count(
+        &self,
+        prompt: &str,
+        session: &Session,
+        tools: Option<&ToolRuntime>,
+    ) -> anyhow::Result<ContextTokenCount> {
+        let conversation = self.build_initial_conversation(prompt, Some(session))?;
+        let request = self.request_from_conversation(conversation.conversation, None, None, tools);
+        Ok(project_provider_request_input_tokens(
+            &self.provider_id,
+            &request,
+        ))
+    }
+
+    pub(crate) fn project_prompt_input_tokens(
+        &self,
+        prompt: &str,
+        session: &Session,
+        tools: Option<&ToolRuntime>,
+    ) -> anyhow::Result<usize> {
+        Ok(self
+            .project_prompt_input_token_count(prompt, session, tools)?
+            .tokens)
+    }
+
+    pub(crate) fn ensure_prompt_context_fits(
+        &self,
+        prompt: &str,
+        session: &Session,
+        tools: Option<&ToolRuntime>,
+    ) -> anyhow::Result<usize> {
+        Ok(self
+            .ensure_request_context_fits(
+                self.project_prompt_input_token_count(prompt, session, tools)?,
+            )?
+            .tokens)
+    }
+
+    pub(crate) fn context_max_tokens(&self) -> usize {
+        self.context_budget.max_tokens
     }
 
     fn build_initial_conversation(

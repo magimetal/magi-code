@@ -23,6 +23,62 @@ pub enum SessionAppendError {
     Uncertain(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompactionRotationStage {
+    PreCommit,
+    PostCommit,
+}
+
+#[derive(Debug)]
+pub(crate) struct CompactionRotationError {
+    pub(crate) stage: CompactionRotationStage,
+    message: String,
+}
+
+impl CompactionRotationError {
+    fn pre_commit(error: impl std::fmt::Display) -> Self {
+        Self::new(CompactionRotationStage::PreCommit, error)
+    }
+
+    fn post_commit(error: impl std::fmt::Display) -> Self {
+        Self::new(CompactionRotationStage::PostCommit, error)
+    }
+
+    fn new(stage: CompactionRotationStage, error: impl std::fmt::Display) -> Self {
+        let message = crate::output::redact_sensitive_text(&error.to_string());
+        let message = message.chars().take(240).collect::<String>();
+        Self { stage, message }
+    }
+}
+
+impl std::fmt::Display for CompactionRotationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let authority = match self.stage {
+            CompactionRotationStage::PreCommit => "old primary remains authoritative",
+            CompactionRotationStage::PostCommit => "new checkpoint remains authoritative",
+        };
+        write!(
+            formatter,
+            "compaction rotation failed; {authority}: {}",
+            self.message
+        )
+    }
+}
+
+impl std::error::Error for CompactionRotationError {}
+
+impl From<anyhow::Error> for CompactionRotationError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::pre_commit(error)
+    }
+}
+
+impl From<std::io::Error> for CompactionRotationError {
+    fn from(error: std::io::Error) -> Self {
+        Self::pre_commit(error)
+    }
+}
+
 impl std::fmt::Display for SessionAppendError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -212,7 +268,8 @@ pub(crate) fn record_session_compaction_at_byte_offset_with_snapshot(
         model,
         cutoff_byte_offset,
         snapshot,
-    )
+    )?;
+    Ok(())
 }
 
 fn rotate_session_history(
@@ -223,7 +280,30 @@ fn rotate_session_history(
     model: &str,
     cutoff_byte_offset: u64,
     snapshot: Option<SessionSnapshot>,
-) -> anyhow::Result<()> {
+) -> Result<(), CompactionRotationError> {
+    rotate_session_history_with_injected_failure(
+        session,
+        cwd,
+        summary,
+        provider,
+        model,
+        cutoff_byte_offset,
+        snapshot,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rotate_session_history_with_injected_failure(
+    session: &Session,
+    cwd: &Path,
+    summary: &str,
+    provider: &str,
+    model: &str,
+    cutoff_byte_offset: u64,
+    snapshot: Option<SessionSnapshot>,
+    injected_failure: Option<CompactionRotationStage>,
+) -> Result<(), CompactionRotationError> {
     // Snapshot captured before provider work; validation under both locks rejects rotation/prune replacement.
     validate_session_id(session.id.clone())?;
     let parent = session
@@ -237,6 +317,11 @@ fn rotate_session_history(
         .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
     let _file_guard = CrossProcessFileLock::acquire(&session.path)?;
     validate_session_snapshot(&session.path, snapshot.as_ref())?;
+    if injected_failure == Some(CompactionRotationStage::PreCommit) {
+        return Err(CompactionRotationError::pre_commit(
+            "injected failure before active checkpoint commit",
+        ));
+    }
     let previous_metadata = if session.path.exists() {
         match super::metadata::read_complete_session_metadata(session)? {
             Some(record) => Some(record),
@@ -298,7 +383,7 @@ fn rotate_session_history(
     })();
     if let Err(error) = archive_result {
         remove_validated_rotation_temp(&archive_temp);
-        return Err(error);
+        return Err(error.into());
     }
     let checkpoint_line = serialize_session_event_line(&checkpoint)?;
     let temporary = parent.join(format!(
@@ -325,7 +410,12 @@ fn rotate_session_history(
         remove_validated_rotation_temp(&temporary);
         return Err(error.into());
     }
-    sync_session_parent_dir(parent).context("active session replacement committed but directory sync failed; active JSONL remains recoverable")?;
+    if injected_failure == Some(CompactionRotationStage::PostCommit) {
+        return Err(CompactionRotationError::post_commit(
+            "injected failure after active checkpoint commit",
+        ));
+    }
+    sync_session_parent_dir(parent).map_err(CompactionRotationError::post_commit)?;
     if let Some(previous) = previous_metadata
         && let Err(error) =
             super::metadata::write_rotated_session_metadata(session, previous, &checkpoint)
@@ -806,6 +896,62 @@ mod tests {
                 .all(|item| item.id() == session.id())
         );
     }
+    #[test]
+    fn compaction_rotation_errors_identify_authoritative_primary_by_commit_stage() {
+        for stage in [
+            CompactionRotationStage::PreCommit,
+            CompactionRotationStage::PostCommit,
+        ] {
+            let temp = TempDir::new().unwrap();
+            let manager = SessionManager::new(temp.path().join("sessions"));
+            let session = manager.create().unwrap();
+            session
+                .append(&SessionEvent::new(
+                    "user_input",
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    json!({"text":"before"}),
+                ))
+                .unwrap();
+            let original = fs::read(session.path()).unwrap();
+            let snapshot = capture_session_snapshot(session.path()).unwrap();
+
+            let error = rotate_session_history_with_injected_failure(
+                &session,
+                temp.path(),
+                "summary",
+                "provider",
+                "model",
+                original.len() as u64,
+                snapshot,
+                Some(stage),
+            )
+            .unwrap_err();
+
+            assert_eq!(error.stage, stage);
+            let active = session.read_events().unwrap();
+            match stage {
+                CompactionRotationStage::PreCommit => {
+                    assert_eq!(fs::read(session.path()).unwrap(), original);
+                    assert_eq!(active[0].event_type, "user_input");
+                    assert!(
+                        error
+                            .to_string()
+                            .contains("old primary remains authoritative")
+                    );
+                }
+                CompactionRotationStage::PostCommit => {
+                    assert_eq!(active[0].event_type, "compaction");
+                    assert!(
+                        error
+                            .to_string()
+                            .contains("new checkpoint remains authoritative")
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn snapshot_rejects_replacement_with_shared_prefix_and_growth() {
         let temp = TempDir::new().unwrap();

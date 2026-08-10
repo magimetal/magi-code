@@ -135,6 +135,8 @@ fn visible_hook_lifecycle_activity_orders_around_target_dispatch() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "run bash",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: Some(&hooks),
                 session: None,

@@ -195,6 +195,8 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             child_run.provider.as_ref(),
             AgentRunRequest {
                 prompt: &prompt,
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: child_hooks.as_ref(),
                 session: session.as_ref(),

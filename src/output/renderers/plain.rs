@@ -201,6 +201,10 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
     }
 }
 
+fn compaction_status(current_tokens: usize, max_tokens: usize) -> String {
+    format!("compact: {current_tokens}/{max_tokens}")
+}
+
 impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
     fn render(&mut self, event: &OutputEvent) -> anyhow::Result<()> {
         match event {
@@ -210,6 +214,26 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::ProviderContextInjection { .. } => Ok(()),
+            OutputEvent::AutomaticUserPrompt { text } => {
+                self.render_tool_block(&format!("you [automatic]: {}", redact_sensitive_text(text)))
+            }
+            OutputEvent::CompactionTriggered {
+                current_tokens,
+                max_tokens,
+                threshold,
+            } => self.render_tool_block(&format!(
+                "{} (threshold: {})",
+                compaction_status(*current_tokens, *max_tokens),
+                redact_sensitive_text(threshold)
+            )),
+            OutputEvent::CompactionStarted => self.render_tool_block("compact: started"),
+            OutputEvent::CompactionCompleted {
+                current_tokens,
+                max_tokens,
+            } => self.render_tool_block(&format!(
+                "compact: complete ({})",
+                compaction_status(*current_tokens, *max_tokens)
+            )),
             OutputEvent::SubdirInstructionInjection { path, .. } => {
                 self.render_tool_block(&format!(
                     "Loaded subdirectory instructions: {}\n",

@@ -144,6 +144,22 @@ pub(crate) fn tool_display_summary(call: &ToolCall, result: &ToolResult) -> Tool
     }
 }
 
+#[test]
+fn automatic_prompt_and_compaction_statuses_are_visible() {
+    let mut output = Vec::new();
+    let mut renderer = PlainOutputRenderer::new(&mut output);
+    renderer
+        .render(&OutputEvent::AutomaticUserPrompt {
+            text: "continue".to_string(),
+        })
+        .unwrap();
+    renderer.render(&OutputEvent::CompactionStarted).unwrap();
+    renderer.finish().unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("you [automatic]: continue"));
+    assert!(text.contains("compact: started"));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

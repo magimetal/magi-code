@@ -19,6 +19,32 @@ impl MissionControlState {
                 let text = transcript::sanitize_preview(text);
                 self.push_transcript(format!("you: {text}"));
             }
+            OutputEvent::AutomaticUserPrompt { text } => {
+                self.finish_hard_stream_boundary();
+                self.context_usage = None;
+                let text = transcript::sanitize_preview(text);
+                self.push_transcript(format!("you [automatic]: {text}"));
+            }
+            OutputEvent::CompactionTriggered {
+                current_tokens,
+                max_tokens,
+                threshold,
+            } => {
+                self.finish_hard_stream_boundary();
+                self.push_transcript(format!(
+                    "compact: {current_tokens}/{max_tokens}{}{}",
+                    PADDED_INLINE_SEPARATOR,
+                    transcript::sanitize_preview(threshold)
+                ));
+            }
+            OutputEvent::CompactionStarted => self.record_compaction_started_transcript(),
+            OutputEvent::CompactionCompleted {
+                current_tokens,
+                max_tokens,
+            } => {
+                self.finish_hard_stream_boundary();
+                self.push_transcript(format!("compact: complete ({current_tokens}/{max_tokens})"));
+            }
             OutputEvent::BashCommand { command } => {
                 self.finish_hard_stream_boundary();
                 self.context_usage = None;

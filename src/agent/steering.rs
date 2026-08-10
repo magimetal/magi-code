@@ -73,6 +73,17 @@ impl AgentSteering {
         queue.messages.drain(..acknowledged);
     }
 
+    pub(crate) fn acknowledge_collapsed(&self, text: &str) -> bool {
+        let mut queue = self.lock_queue();
+        let Some(count) = (1..=queue.messages.len())
+            .find(|count| collapse_steering_messages(&queue.messages[..*count]) == text)
+        else {
+            return false;
+        };
+        queue.messages.drain(..count);
+        true
+    }
+
     #[cfg(test)]
     pub(crate) fn drain_collapsed(&self) -> Option<String> {
         let batch = self.observe_collapsed()?;

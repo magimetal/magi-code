@@ -47,6 +47,23 @@ impl ProviderContextInjectionDisplay {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UserPromptOrigin {
+    User,
+    Steering,
+    AutomaticCompaction,
+}
+
+impl UserPromptOrigin {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Steering => "steering",
+            Self::AutomaticCompaction => "automatic_compaction",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum OutputEvent {
     SessionHeader {
@@ -56,6 +73,19 @@ pub(crate) enum OutputEvent {
     },
     UserPrompt {
         text: String,
+    },
+    AutomaticUserPrompt {
+        text: String,
+    },
+    CompactionTriggered {
+        current_tokens: usize,
+        max_tokens: usize,
+        threshold: String,
+    },
+    CompactionStarted,
+    CompactionCompleted {
+        current_tokens: usize,
+        max_tokens: usize,
     },
     BashCommand {
         command: String,

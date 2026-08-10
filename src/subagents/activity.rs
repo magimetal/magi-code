@@ -191,6 +191,10 @@ impl AgentOutputSink for SubagentActivitySink {
             OutputEvent::ThinkingSummaryDelta { .. } => Ok(()),
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::AutomaticUserPrompt { .. }
+            | OutputEvent::CompactionTriggered { .. }
+            | OutputEvent::CompactionStarted
+            | OutputEvent::CompactionCompleted { .. }
             | OutputEvent::BashCommand { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }

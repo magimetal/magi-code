@@ -118,6 +118,7 @@ Maintain in `docs/adr/README.md`:
 | 0049 | Provider-Wide GPT-Like Reasoning Capability | Superseded by ADR-0051 | 2026-07-11 |
 | 0050 | Isolate Async Runtime for MCP HTTP GET-SSE Cancellation | Accepted | 2026-07-10 |
 | 0051 | Metadata-Gated Custom GPT-Like Reasoning Capability | Accepted | 2026-07-11 |
-| 0052 | Physical Session History Rotation | Accepted | 2026-07-11 |
+| 0052 | Physical Session History Rotation | Superseded by ADR-0055 | 2026-07-11 |
 | 0053 | Crates.io Distribution and Custom Source-Available License | Superseded by ADR-0054 | 2026-07-11 |
 | 0054 | Apache 2.0 with Commons Clause for magi-code | Accepted | 2026-07-18 |
+| 0055 | Opt-in Post-Turn Session Auto-Compaction | Accepted | 2026-08-09 |

@@ -32,6 +32,10 @@ impl AgentOutputSink for CapturingOutputSink {
         match &event {
             OutputEvent::AssistantDelta { text } => self.text.push_str(text),
             OutputEvent::BashCommand { .. }
+            | OutputEvent::AutomaticUserPrompt { .. }
+            | OutputEvent::CompactionTriggered { .. }
+            | OutputEvent::CompactionStarted
+            | OutputEvent::CompactionCompleted { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
@@ -786,6 +790,8 @@ fn run_request<'a, 'sink>(prompt: &'a str, cwd: &'a std::path::Path) -> AgentRun
         initial_instructions: &[],
         ttsr: crate::config::TtsrSettings::default(),
         prompt,
+        prompt_origin: crate::output::UserPromptOrigin::User,
+        effective_prompt: None,
         tools: None,
         hooks: None,
         session: None,

@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Configure local runtime state, settings precedence, non-secret options, selected-model defaults, compaction model overrides, context limits, autocomplete, session titles, skill discovery roots, token-triggered streaming reminder rules, and auth-record boundaries.
+Configure local runtime state, settings precedence, non-secret options, selected-model defaults, manual and opt-in automatic compaction, context limits, autocomplete, session titles, skill discovery roots, token-triggered streaming reminder rules, and auth-record boundaries.
 
 ## Details
 
@@ -114,7 +114,11 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
   },
   "compaction": {
     "provider": "local-provider",
-    "model": "small-summary-model"
+    "model": "small-summary-model",
+    "auto": {
+      "enabled": true,
+      "threshold_percent": 80
+    }
   },
   "context": {
     "enabled": true,
@@ -261,7 +265,9 @@ Notes:
 - `custom_providers.<id>.supports_text_verbosity` is optional, non-secret, and defaults to `false`. Set it only when provider accepts OpenAI Responses `text.verbosity`; endpoint selection alone does not prove field support.
 - `custom_providers.<id>.reasoning_protocol` is optional, non-secret, and defaults to `gpt-like` when omitted. This selects request-field dialect, not model capability. For `gpt-like`, exact non-empty catalog `reasoning_efforts` metadata wins; otherwise `supports_reasoning: true` exposes `default|low|medium|high`, while missing or false metadata exposes only `default`. `anthropic-like` keeps selectable levels intersected with `default|high|max` and emits enabled `thinking` fields for `high`/`max` with budgets clamped below output limits. Unsupported persisted levels clamp non-destructively to `default`; no endpoint, label, alias, base URL, or `extra_models` inference is used.
 - `session_titles` is disabled by default. AI-generated friendly titles run only when `enabled: true` and both `provider` and `model` are explicit, non-blank strings; there is no fallback to the active assistant provider/model, CLI flags, or environment defaults. Disabled settings may retain provider/model for later reuse.
-- `compaction` is optional and non-secret. When absent, `/compact` inherits the active assistant provider/model for the current run. When present, both `compaction.provider` and `compaction.model` must be non-blank strings; setting only one field or leaving either blank fails locally before writing a checkpoint. Credentials stay in provider-keyed `auth.json` records or configured environment variables only; never store API keys, OAuth tokens, bearer headers, or custom-provider secret values under `compaction`.
+- `compaction` is optional and non-secret. Provider/model rules are shared by `/compact` and automatic compaction: absent fields inherit active assistant provider/model; when either override is present, both must be non-blank. Credentials stay in provider-keyed `auth.json` records or configured environment variables only.
+- Automatic compaction is disabled when `compaction.auto` is absent or `compaction.auto.enabled` is false. To enable it, set `enabled: true` and exactly one trigger: `threshold_percent` from `1` through `100`, or `threshold_tokens` greater than `0`. An enabled object with neither trigger is invalid; setting both triggers is invalid. `threshold_percent` compares projected next-request tokens with active model maximum, not `context.max_tokens - context.reserve_tokens`; `threshold_tokens` is a fixed projected-token count.
+- Automatic mode applies only to eligible persisted primary sessions with context budgeting enabled and runs after clean turns. At or above configured trigger it reuses `/compact` physical history rotation and summary boundary. Pending steering replaces fallback continuation. Without steering, runtime durably records and submits literal lowercase `continue` as a `user_input` payload with `origin: "automatic_compaction"`; CLI and Mission Control label it `automatic`. Failure sends no fallback continuation.
 - When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
 - `file_autocomplete_respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
@@ -304,7 +310,7 @@ Notes:
 | MCP HTTP OAuth config | `mcp_servers.<id>.oauth.client_id`, `scopes`, `authorization_server` | `$MC_HOME/mcp-tokens/<id>.json` after `magi-code mcp login <id>` | Settings fields are non-secret placeholders/public ids only. Access tokens, refresh tokens, client secrets, auth codes, PKCE verifier/state values, and bearer headers never belong in settings. |
 | `EXA_API_KEY` | None | None | Secret process credential for `web_search` and `code_search`. Never store in `settings.json`, `auth.json`, sessions, hooks, fixtures, or prompts. |
 | Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
-| Compaction provider/model | `compaction.provider`, `compaction.model` | Existing provider-keyed/custom-provider auth or configured provider environment variable only. | Optional non-secret ids for `/compact`; absent settings inherit the active assistant provider/model, while partial or blank overrides fail locally. |
+| Compaction mode/triggers/provider/model | `compaction.auto.enabled`, exactly one of `compaction.auto.threshold_percent` or `compaction.auto.threshold_tokens`, `compaction.provider`, `compaction.model` | Existing provider-keyed/custom-provider auth or configured provider environment variable only. | Auto mode is disabled when missing/default. Enabling requires percentage `1`–`100` or positive fixed token threshold; both thresholds are invalid. Provider/model ids are shared by manual and automatic compaction; absent overrides inherit active assistant provider/model, while partial or blank overrides fail locally. |
 | Thinking level selected in settings or Mission Control | `selected_model.thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, `high`, `xhigh`, or `max`; active model clamps unsupported values to `default`. |
 | Herdr agent-state reporting | `integrations.herdr.enabled` | None | Optional local integration. Requires `HERDR_ENV=1` and `HERDR_PANE_ID`; `HERDR_SOCKET_PATH` optionally selects Unix socket. Disabled by default and best-effort only. |
 | Skill additional discovery roots | `skills.additional_paths` | None | Optional non-secret absolute directory paths containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children; relative entries are skipped with diagnostics. |

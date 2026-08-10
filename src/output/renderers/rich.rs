@@ -224,6 +224,14 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         Ok(())
     }
 
+    fn render_compaction_status(&mut self, text: &str) -> anyhow::Result<()> {
+        self.flush_assistant()?;
+        self.begin_section(RichSection::Tool, "Compaction")?;
+        self.render_indented_block(text)?;
+        self.writer.flush()?;
+        Ok(())
+    }
+
     fn render_assistant_delta_inner(&mut self, text: &str) -> anyhow::Result<()> {
         self.flush_thinking()?;
         if self.current_section != Some(RichSection::Assistant) {
@@ -341,6 +349,25 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
                 self.begin_section(RichSection::User, "You")?;
                 self.render_indented_block(&redact_sensitive_text(text))
             }
+            OutputEvent::AutomaticUserPrompt { text } => {
+                self.begin_section(RichSection::User, "You [automatic]")?;
+                self.render_indented_block(&redact_sensitive_text(text))
+            }
+            OutputEvent::CompactionTriggered {
+                current_tokens,
+                max_tokens,
+                threshold,
+            } => self.render_compaction_status(&format!(
+                "compact: {current_tokens}/{max_tokens} (threshold: {})",
+                redact_sensitive_text(threshold)
+            )),
+            OutputEvent::CompactionStarted => self.render_compaction_status("compact: started"),
+            OutputEvent::CompactionCompleted {
+                current_tokens,
+                max_tokens,
+            } => self.render_compaction_status(&format!(
+                "compact: complete ({current_tokens}/{max_tokens})"
+            )),
             OutputEvent::BashCommand { command } => {
                 self.begin_section(RichSection::Tool, "Bash")?;
                 self.render_indented_block(&format!("$ {}", redact_sensitive_text(command)))

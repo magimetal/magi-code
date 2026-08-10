@@ -1,6 +1,6 @@
 # ADR-0052: Physical Session History Rotation
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0055
 - **Date:** 2026-07-11
 - **Decision Maker:** Magi Metal
 - **Related:** [Issue #312](https://github.com/magimetal/magi-code/issues/312); [ADR-0023](0023-use-full-structured-conversation-replay-for-session-continuity.md); [ADR-0030](0030-session-compaction-checkpoints.md); [ADR-0037](0037-non-authoritative-session-metadata-index-sidecar.md); [Issue #107](https://github.com/magimetal/magi-code/issues/107)
@@ -79,3 +79,4 @@ Physical rotation refines the compaction checkpoint contract rather than changin
 ## Status History
 
 - 2026-07-11: Accepted; supersedes ADR-0030 for physical session-history handling required by Issue #312.
+- 2026-08-09: Superseded by ADR-0055, which retains physical history rotation and replaces the manual-only constraint with default-off post-clean-turn automatic compaction.

@@ -81,7 +81,7 @@ fn request_token_projection_cache_projects_only_appended_turn_items() {
     turn_items.push(second_turn_item.clone());
     let second = cache.project_turn_items(&turn_items);
 
-    let full_first = ProviderRequest::from_conversation(
+    let full_first = ProviderRequest::from_conversation_without_tools(
         "model",
         base_items
             .iter()
@@ -89,7 +89,7 @@ fn request_token_projection_cache_projects_only_appended_turn_items() {
             .chain(std::iter::once(first_turn_item))
             .collect(),
     );
-    let full_second = ProviderRequest::from_conversation(
+    let full_second = ProviderRequest::from_conversation_without_tools(
         "model",
         base_items.into_iter().chain(turn_items).collect(),
     );
@@ -103,6 +103,50 @@ fn request_token_projection_cache_projects_only_appended_turn_items() {
     assert_eq!(
         second,
         project_provider_request_input_tokens("local-ai", &full_second)
+    );
+}
+
+#[test]
+fn request_token_projection_cache_includes_static_and_dynamic_tool_schemas_once() {
+    let base_items = vec![ProviderConversationItem::Message(ChatMessage::user(
+        "hello",
+    ))];
+    let dynamic_tools = vec![json!({
+        "type": "function",
+        "name": "dynamic_probe",
+        "description": "dynamic schema projection probe",
+        "parameters": {"type": "object", "properties": {"value": {"type": "string"}}}
+    })];
+    let initial_request = ProviderRequest::from_conversation("model", base_items.clone())
+        .with_dynamic_tool_definitions(dynamic_tools.clone());
+    let mut cache = RequestTokenProjectionCache::new_for_request("local-ai", &initial_request);
+    let turn_items = vec![ProviderConversationItem::Message(ChatMessage::assistant(
+        "done",
+    ))];
+    let full_request = ProviderRequest::from_conversation(
+        "model",
+        base_items.into_iter().chain(turn_items.clone()).collect(),
+    )
+    .with_dynamic_tool_definitions(dynamic_tools);
+
+    let tool_definitions = initial_request.tool_definitions_json();
+    let tool_names = tool_definitions
+        .as_array()
+        .expect("tool definitions")
+        .iter()
+        .filter_map(|definition| definition["name"].as_str())
+        .collect::<Vec<_>>();
+    assert!(tool_names.contains(&"read"));
+    assert!(tool_names.contains(&"subagents"));
+    assert!(tool_names.contains(&"dynamic_probe"));
+
+    assert_eq!(
+        cache.initial_projection(),
+        project_provider_request_input_tokens("local-ai", &initial_request)
+    );
+    assert_eq!(
+        cache.project_turn_items(&turn_items),
+        project_provider_request_input_tokens("local-ai", &full_request)
     );
 }
 
@@ -144,7 +188,7 @@ fn provider_reasoning_tokens_reach_output_usage_event() {
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         ContextBudget {
             enabled: true,
-            max_tokens: 8_000,
+            max_tokens: 16_000,
             reserve_tokens: 0,
             keep_recent_tokens: 0,
             ..ContextBudget::default()
@@ -168,7 +212,7 @@ fn provider_reasoning_tokens_reach_output_usage_event() {
         event,
         OutputEvent::ContextUsage {
             current_tokens: 42,
-            max_tokens: 8_000,
+            max_tokens: 16_000,
             reasoning_tokens: Some(9),
             ..
         }

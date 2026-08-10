@@ -160,3 +160,4 @@ Maintain in `docs/prd/README.md`:
 | 0072 | Custom Provider Reasoning Protocol | Completed | 2026-07-08 | Capability criteria revised by PRD-0073; protocol-specific request serialization record retained |
 | 0073 | Provider-Wide GPT-Like Reasoning Capability | Superseded by PRD-0074 | 2026-07-11 | Historical provider-wide capability assertion; replaced by metadata-gated policy |
 | 0074 | Metadata-Gated Custom GPT-Like Reasoning Capability | Completed | 2026-07-11 | Catalog/boolean evidence gates custom GPT-like capability; Codex cache-key contract remains unverified |
+| 0075 | Opt-in Automatic Session Compaction | Completed | 2026-08-09 | Implementation/review PASS; exact schema-inclusive projection, durable labeled continuation, steering precedence, and checkpoint-authority failure handling delivered; linked ADR-0055 |

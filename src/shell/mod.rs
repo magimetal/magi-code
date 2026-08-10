@@ -677,6 +677,7 @@ mod tests {
             compaction: crate::config::CompactionSettings {
                 provider: Some(provider.to_string()),
                 model: Some(model.to_string()),
+                ..crate::config::CompactionSettings::default()
             },
             custom_providers: std::collections::BTreeMap::from([(
                 provider.to_string(),

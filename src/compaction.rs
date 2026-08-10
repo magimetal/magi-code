@@ -62,18 +62,21 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
         &selection.provider,
         &selection.model,
     );
-    compact_session_with_provider(CompactionProviderRun {
-        paths: &provider_config.paths,
-        session: &job.session,
-        cwd: &job.cwd,
-        provider_id: &selection.provider,
-        model: &selection.model,
-        provider: provider.as_ref(),
-        context_budget: &budget,
-        text_verbosity: job.settings.text_verbosity_for(&selection.provider),
-        cancellation: &job.cancellation,
-        custom_instructions: job.custom_instructions.as_deref(),
-    })
+    compact_session_with_provider_and_timeout(
+        CompactionProviderRun {
+            paths: &provider_config.paths,
+            session: &job.session,
+            cwd: &job.cwd,
+            provider_id: &selection.provider,
+            model: &selection.model,
+            provider: provider.as_ref(),
+            context_budget: &budget,
+            text_verbosity: job.settings.text_verbosity_for(&selection.provider),
+            cancellation: &job.cancellation,
+            custom_instructions: job.custom_instructions.as_deref(),
+        },
+        Some(job.settings.provider_stream.semantic_progress_timeout()),
+    )
 }
 
 pub(crate) fn refresh_active_auth_for_compaction_if_inherited(
@@ -146,8 +149,16 @@ pub(crate) struct CompactionProviderRun<'a> {
     pub(crate) custom_instructions: Option<&'a str>,
 }
 
+#[cfg(test)]
 pub(crate) fn compact_session_with_provider(
     run: CompactionProviderRun<'_>,
+) -> anyhow::Result<Option<CompactionResult>> {
+    compact_session_with_provider_and_timeout(run, None)
+}
+
+fn compact_session_with_provider_and_timeout(
+    run: CompactionProviderRun<'_>,
+    semantic_progress_timeout: Option<std::time::Duration>,
 ) -> anyhow::Result<Option<CompactionResult>> {
     let session_snapshot = capture_session_snapshot(run.session.path())?;
     let snapshot = run.session.read_events_tolerant_bounded(
@@ -156,7 +167,7 @@ pub(crate) fn compact_session_with_provider(
     )?;
     let cutoff_byte_offset = snapshot.cutoff_bytes;
     let snapshot_events = snapshot.events;
-    let request = build_compaction_request_from_events(
+    let mut request = build_compaction_request_from_events(
         run.paths,
         run.session.id(),
         &snapshot_events,
@@ -164,6 +175,9 @@ pub(crate) fn compact_session_with_provider(
         run.custom_instructions,
     )?
     .with_text_verbosity(run.text_verbosity);
+    if let Some(timeout) = semantic_progress_timeout {
+        request = request.with_semantic_progress_timeout(timeout);
+    }
     ensure_compaction_request_fits(&request, run.provider_id, run.context_budget)?;
     run.cancellation.check()?;
 
@@ -650,6 +664,7 @@ mod tests {
             compaction: crate::config::CompactionSettings {
                 provider: Some("local-provider".to_string()),
                 model: Some("summary-model".to_string()),
+                ..crate::config::CompactionSettings::default()
             },
             custom_providers: std::collections::BTreeMap::from([(
                 "local-provider".to_string(),
@@ -811,6 +826,42 @@ mod tests {
 
         let request = provider.request.lock().unwrap().clone().unwrap();
         assert_eq!(request.text_verbosity(), Some(TextVerbosity::Medium));
+    }
+
+    #[test]
+    fn automatic_compaction_threads_semantic_progress_timeout_to_request() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_event(&session, temp.path(), "user_input", json!({"text":"work"}));
+        let provider = CapturingProvider {
+            request: Mutex::new(None),
+            deltas: vec!["summary"],
+            error: None,
+        };
+        let timeout = Duration::from_secs(17);
+
+        compact_session_with_provider_and_timeout(
+            CompactionProviderRun {
+                paths: &paths,
+                session: &session,
+                cwd: temp.path(),
+                provider_id: "local",
+                model: "compact-model",
+                provider: &provider,
+                context_budget: &ContextBudget::default(),
+                text_verbosity: None,
+                cancellation: &AgentCancellation::default(),
+                custom_instructions: None,
+            },
+            Some(timeout),
+        )
+        .unwrap()
+        .unwrap();
+
+        let request = provider.request.lock().unwrap().clone().unwrap();
+        assert_eq!(request.semantic_progress_timeout(), Some(timeout));
     }
 
     #[test]
@@ -1078,6 +1129,7 @@ mod tests {
             compaction: crate::config::CompactionSettings {
                 provider: Some("local-provider".to_string()),
                 model: Some("summary-model".to_string()),
+                ..crate::config::CompactionSettings::default()
             },
             ..Settings::default()
         };
@@ -1113,6 +1165,7 @@ mod tests {
             compaction: crate::config::CompactionSettings {
                 provider: Some("local-provider".to_string()),
                 model: Some("summary-model".to_string()),
+                ..crate::config::CompactionSettings::default()
             },
             custom_providers: std::collections::BTreeMap::from([(
                 "local-provider".to_string(),

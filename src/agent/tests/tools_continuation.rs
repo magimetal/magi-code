@@ -398,6 +398,8 @@ fn after_assistant_hook_context_follows_text_before_steering_continuation() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "answer directly",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: None,
                 hooks: Some(&hooks),
                 session: None,
@@ -444,6 +446,8 @@ fn final_assistant_boundary_without_pending_steering_emits_no_diagnostic() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "answer directly",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: None,
                 hooks: None,
                 session: Some(&session),
@@ -1048,6 +1052,8 @@ fn tool_output_compression_changes_provider_output_only() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "diff files",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: None,
                 session: Some(&session),
@@ -1111,6 +1117,8 @@ fn cancellation_during_provider_callback_stops_before_tool_dispatch() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "read file",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: None,
                 session: None,
@@ -1165,6 +1173,8 @@ fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "read file",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: Some(&hooks),
                 session: None,
@@ -1221,6 +1231,8 @@ fn before_hook_block_prevents_target_tool_dispatch() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "write file",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: Some(&hooks),
                 session: None,
@@ -1277,6 +1289,8 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "read file",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: Some(&hooks),
                 session: Some(&session),
@@ -1342,6 +1356,8 @@ fn after_hook_block_action_stops_before_provider_continuation() {
             AgentRunRequest {
                 initial_instructions: &[],
                 prompt: "read file",
+                prompt_origin: crate::output::UserPromptOrigin::User,
+                effective_prompt: None,
                 tools: Some(&tools),
                 hooks: Some(&hooks),
                 session: None,

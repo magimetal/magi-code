@@ -97,6 +97,24 @@ fn context_tokenizer_unknown_provider_uses_fallback_estimate() {
 }
 
 #[test]
+fn provider_tool_schemas_cross_projection_boundary_when_conversation_does_not() {
+    let items = vec![ProviderConversationItem::Message(ChatMessage::user(
+        "hello",
+    ))];
+    let conversation_only =
+        ProviderRequest::from_conversation_without_tools("unknown-model", items.clone());
+    let with_tools = ProviderRequest::from_conversation("unknown-model", items);
+
+    let conversation_projection =
+        project_provider_request_input_tokens("local-ai", &conversation_only);
+    let request_projection = project_provider_request_input_tokens("local-ai", &with_tools);
+    let boundary = request_projection.tokens;
+
+    assert!(conversation_projection.tokens < boundary);
+    assert!(request_projection.tokens >= boundary);
+}
+
+#[test]
 fn context_tokenizer_counts_request_item_variants_without_panic() {
     let request = ProviderRequest::from_conversation(
         "gpt-5.5",
@@ -141,7 +159,7 @@ fn context_tokenizer_counts_request_item_variants_without_panic() {
 #[test]
 fn token_estimators_traverse_all_conversation_item_variants() {
     let items = branch_complete_token_fixture();
-    let request = ProviderRequest::from_conversation("gpt-5.5", items.clone());
+    let request = ProviderRequest::from_conversation_without_tools("gpt-5.5", items.clone());
 
     let fallback = project_provider_request_input_tokens("local-ai", &request);
     let tokenizer =

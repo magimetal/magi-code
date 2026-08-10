@@ -19,6 +19,10 @@ pub(super) fn output_event_delivery(event: &OutputEvent) -> EventDelivery {
         }
         OutputEvent::SessionHeader { .. }
         | OutputEvent::UserPrompt { .. }
+        | OutputEvent::AutomaticUserPrompt { .. }
+        | OutputEvent::CompactionTriggered { .. }
+        | OutputEvent::CompactionStarted
+        | OutputEvent::CompactionCompleted { .. }
         | OutputEvent::BashCommand { .. }
         | OutputEvent::ContextUsage { .. }
         | OutputEvent::ThinkingSummaryComplete { .. }

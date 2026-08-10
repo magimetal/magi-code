@@ -15,6 +15,8 @@ fn ttsr_run_request<'a, 'sink>(
 ) -> AgentRunRequest<'a, 'sink> {
     AgentRunRequest {
         prompt,
+        prompt_origin: crate::output::UserPromptOrigin::User,
+        effective_prompt: None,
         tools: None,
         hooks: None,
         session,

@@ -245,7 +245,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(rules.rules().len(), 5);
-        for sample in vec![
+        for sample in [
             "rm -rf / ".to_string(),
             format!("secret = {}", "x".repeat(16)),
             "OPENAI_API_KEY into openai-codex".to_string(),

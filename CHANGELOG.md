@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added opt-in post-clean-turn automatic compaction for persisted primary sessions, with percentage or token thresholds, schema-inclusive next-request projection, physical history rotation, durable automatic continuation, steering precedence, and bounded checkpoint-aware failure handling.
+
 ## [0.62.0] - 2026-08-09
 ### Added
 

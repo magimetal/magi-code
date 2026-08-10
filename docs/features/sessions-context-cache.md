@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Understand persisted JSONL sessions, full structured history replay, context budget behavior, and local cache records.
+Understand persisted JSONL sessions, full structured history replay, manual and opt-in automatic compaction, context budget behavior, and local cache records.
 
 ## Details
 
@@ -33,11 +33,34 @@ Session storage trust boundary: configured session root must be a non-symlink, o
 
 Compaction uses the active provider/model by default. To override, set both non-blank `compaction.provider` and `compaction.model` in `settings.json`; partial or blank override fails without writing a checkpoint. Use `/new` when you want a clean session instead of a summarized continuation boundary.
 
+Automatic compaction is disabled when `compaction.auto` is missing or `compaction.auto.enabled` is false. Enable it with exactly one trigger:
+
+```json
+{
+  "compaction": {
+    "auto": {
+      "enabled": true,
+      "threshold_percent": 80
+    }
+  }
+}
+```
+
+`threshold_percent` accepts `1` through `100`; `threshold_tokens` accepts any value greater than `0`. Use one, never both. Enabling without either trigger is invalid, and both triggers are invalid. Percentage mode triggers when projected next-request tokens divided by active model maximum reaches configured percentage. Token mode triggers when projection reaches fixed count. This trigger is independent of `context.max_tokens - context.reserve_tokens`, though automatic scheduling still requires context budgeting enabled.
+
+Automatic scheduling runs only for normal persisted primary sessions after clean successful turns: provider output complete, tools settled, required session writes done, and cancellation clear. It does not run for `--no-session`, subagents, title/vision/tool-internal provider jobs, compaction requests, or cancelled, failed, incomplete, partial, or unsafe-tool-progress turns.
+
+At eligible boundary, magi-code projects next provider request with pending steering when available, otherwise literal lowercase `continue`. Below configured trigger, turn ends normally. At or above trigger, runtime reuses `/compact` provider/model selection, prompt, summary validation, immutable archive rotation, and active-primary checkpoint. It verifies compacted request falls below same configured trigger before continuing.
+
+After successful automatic compaction, pending Mission Control steering replaces fallback and is submitted in existing collapsed order. Without steering, runtime durably appends and submits literal `continue`; persisted `user_input` payload has `origin: "automatic_compaction"`, while CLI and Mission Control render it as `you [automatic]: continue`. Manual `/compact` never adds this continuation solely because auto mode is enabled.
+
+Failure stops automatic continuation. Before checkpoint commit, old primary remains authoritative. After checkpoint commit but before continuation append, new checkpoint primary remains authoritative. No provider request is sent without durable continuation input; pending steering is acknowledged only after its append succeeds. Diagnostics are bounded and sanitized. Recovery remains explicit: retry normal input, run `/compact`, fix compaction provider/auth/settings, or start `/new`.
+
 Context budget resolution starts from the global/default `context` settings, then uses cached model-catalog context-window metadata when available, then applies `context.model_overrides["provider/model"]` when the active provider/model key matches exactly. Explicit overrides win over cached catalog metadata and affect normal runs, context usage display, and `/compact` request-fit checks. They are local budget settings only; setting a larger limit than the provider really supports can still produce a provider-side rejection.
 
 Token counting is local. The agent loop uses `tiktoken-rs` with embedded `o200k_base` and `cl100k_base` tokenizer tables, selects by model family, and projects token budget without a provider round-trip.
 
-If full assembled request exceeds `context.max_tokens - context.reserve_tokens` while `context.enabled` is `true`, the run fails locally before provider dispatch with estimated size, threshold, and remediation. Current remediation: run `/compact`, choose a larger compaction model, or start `/new`.
+If full assembled request exceeds `context.max_tokens - context.reserve_tokens` while `context.enabled` is `true`, the run fails locally before provider dispatch with estimated size, threshold, and remediation. Default-off automatic compaction cannot rescue input already submitted outside an eligible clean boundary; current remediation remains run `/compact`, choose a larger compaction model, or start `/new`.
 
 `context.keep_recent_tokens` remains accepted for settings compatibility and bounded non-provider helper reads, but it no longer selects active provider-visible session history.
 

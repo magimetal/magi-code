@@ -28,6 +28,10 @@ impl<'a> SessionPersistence<'a> {
         }
     }
 
+    pub(super) fn is_degraded(&self) -> bool {
+        self.warning_emitted
+    }
+
     pub(super) fn warn_once(
         &mut self,
         output_sink: &mut Option<&mut dyn AgentOutputSink>,

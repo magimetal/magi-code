@@ -30,15 +30,15 @@ pub use hooks::{
 pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
 pub use settings::{
-    AnthropicCacheTtl, BashToolSettings, CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS,
-    FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings, InstructionsSettings,
-    IntegrationsSettings, LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig,
-    McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig, OpenAiCodexSettings,
-    ProviderStreamSettings, ReadToolSettings, RepoMapToolSettings, SelectedModelSettings,
-    SessionTitleSettings, Settings, SettingsListKind, SettingsScope, SkillsSettings,
-    SubagentsSettings, SubagentsToolSettings, TextVerbosity, ToolOutputCompressionSettings,
-    ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
-    ViewImageVisionModelSettings, WriteToolSettings,
+    AnthropicCacheTtl, AutoCompactionSettings, BashToolSettings, CompactionSettings,
+    DEFAULT_MCP_TIMEOUT_SECONDS, FindToolSettings, GrepToolSettings, HashEditToolSettings,
+    HerdrSettings, InstructionsSettings, IntegrationsSettings, LspServerConfig, LspServersSettings,
+    LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,
+    McpStdioServerConfig, OpenAiCodexSettings, ProviderStreamSettings, ReadToolSettings,
+    RepoMapToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SettingsListKind,
+    SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
+    ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
+    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth,
@@ -481,6 +481,7 @@ mod tests {
             settings.compaction = CompactionSettings {
                 provider: Some("new".to_string()),
                 model: Some("new-model".to_string()),
+                ..CompactionSettings::default()
             };
         })
         .unwrap();
