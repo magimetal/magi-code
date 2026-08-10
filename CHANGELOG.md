@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.63.2] - 2026-08-10
+
+### Fixed
+
+- Fixed automatic compaction when an in-turn tool result or steering update pushes a provider continuation past the context budget: partial assistant and tool output is preserved, persisted sessions compact once through the canonical path, and the interrupted run resumes without losing work.
+
 ## [0.63.1] - 2026-08-10
 ### Removed
 
