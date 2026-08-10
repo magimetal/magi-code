@@ -940,8 +940,28 @@ fn run_provider_once_streaming_inner(
             None => parent_agent_for_provider
                 .run_print_with_tools_streaming_output_cancellable(provider.as_ref(), request),
         };
+        let mut continuation_context_overflow = None;
         let output = match output_result {
             Ok(output) => output,
+            Err(error)
+                if auto_eligible
+                    && !auto_compaction_used
+                    && error
+                        .downcast_ref::<crate::agent::ContextBudgetError>()
+                        .is_some_and(|budget| {
+                            budget.phase() == crate::agent::ContextBudgetPhase::Continuation
+                        }) =>
+            {
+                let budget = error
+                    .downcast::<crate::agent::ContextBudgetError>()
+                    .expect("context budget error checked above");
+                continuation_context_overflow = Some((
+                    budget.estimated_tokens(),
+                    budget.threshold_tokens(),
+                    budget.to_string(),
+                ));
+                budget.into_partial_output().unwrap_or_default()
+            }
             Err(error)
                 if preflight_compaction_used
                     && error
@@ -1007,11 +1027,13 @@ fn run_provider_once_streaming_inner(
         combined.persistence_degraded |= persistence_degraded;
         combined.recovered_incomplete_stream |= recovered_incomplete_stream;
 
-        if !auto_eligible
-            || persistence_degraded
-            || recovered_incomplete_stream
-            || auto_compaction_used
-        {
+        if !auto_eligible || auto_compaction_used {
+            return Ok(combined);
+        }
+        if persistence_degraded || recovered_incomplete_stream {
+            if let Some((_, _, message)) = continuation_context_overflow {
+                return Err(anyhow::anyhow!(message));
+            }
             return Ok(combined);
         }
         cancellation.check()?;
@@ -1041,7 +1063,9 @@ fn run_provider_once_streaming_inner(
             Some(&tools),
         )?;
         let max_tokens = parent_agent_for_provider.context_max_tokens();
-        if !auto.triggered(current_tokens as u64, max_tokens as u64) {
+        if continuation_context_overflow.is_none()
+            && !auto.triggered(current_tokens as u64, max_tokens as u64)
+        {
             if let Some(batch) = observed_steering {
                 prompt = batch.text;
                 effective_prompt = Some(effective_candidate);
@@ -1051,13 +1075,26 @@ fn run_provider_once_streaming_inner(
             return Ok(combined);
         }
         auto_compaction_used = true;
+        let (trigger_tokens, trigger_threshold) = continuation_context_overflow
+            .as_ref()
+            .map(|(estimated, threshold, _)| {
+                (
+                    *estimated,
+                    format!("continuation hard budget ({threshold} tokens)"),
+                )
+            })
+            .unwrap_or_else(|| {
+                (
+                    current_tokens,
+                    auto.threshold_display()
+                        .unwrap_or_else(|| "invalid threshold".to_string()),
+                )
+            });
         if let Some(sink) = options.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::CompactionTriggered {
-                current_tokens,
+                current_tokens: trigger_tokens,
                 max_tokens,
-                threshold: auto
-                    .threshold_display()
-                    .unwrap_or_else(|| "invalid threshold".to_string()),
+                threshold: trigger_threshold,
             })?;
             sink.output_event(OutputEvent::CompactionStarted)?;
         }
@@ -1678,6 +1715,7 @@ mod primary_agent_tests {
         cancel_on_completed: Option<Arc<std::sync::atomic::AtomicBool>>,
         cancel_on_started: Option<Arc<std::sync::atomic::AtomicBool>>,
         make_session_read_only_on_completed: Option<PathBuf>,
+        make_session_read_only_on_tool_result: Option<PathBuf>,
         enqueue_steering_on_completed: Option<(AgentSteering, String)>,
     }
 
@@ -1696,6 +1734,13 @@ mod primary_agent_tests {
                 && let Some(cancelled) = self.cancel_on_completed.as_ref()
             {
                 cancelled.store(true, std::sync::atomic::Ordering::Release);
+            }
+            if matches!(event, OutputEvent::ToolResult { .. }) {
+                #[cfg(unix)]
+                if let Some(path) = self.make_session_read_only_on_tool_result.as_ref() {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o400))?;
+                }
             }
             if matches!(event, OutputEvent::CompactionCompleted { .. }) {
                 #[cfg(unix)]
@@ -1793,9 +1838,19 @@ mod primary_agent_tests {
                 requests.push(request);
                 match response_body {
                     Ok(text) => {
-                        let payload = format!(
-                            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}}}}]}}\n\ndata: {{\"choices\":[{{\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
-                        );
+                        let payload = if text == "__read_large_tool__" {
+                            concat!(
+                                "data: {\"choices\":[{\"delta\":{\"content\":\"first done\"}}]}\n\n",
+                                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_large_read\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"paths\\\":[\\\"large.txt\\\"]}\"}}]}}]}\n\n",
+                                "data: {\"choices\":[{\"finish_reason\":\"tool_calls\"}]}\n\n",
+                                "data: [DONE]\n\n"
+                            )
+                            .to_string()
+                        } else {
+                            format!(
+                                "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}}}}]}}\n\ndata: {{\"choices\":[{{\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
+                            )
+                        };
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                             payload.len(),
@@ -2024,6 +2079,7 @@ mod primary_agent_tests {
             cancel_on_completed: None,
             cancel_on_started: Some(Arc::clone(&cancelled)),
             make_session_read_only_on_completed: None,
+            make_session_read_only_on_tool_result: None,
             enqueue_steering_on_completed: None,
         };
 
@@ -2093,6 +2149,109 @@ mod primary_agent_tests {
                 .unwrap()
                 .iter()
                 .any(|event| event.event_type == "compaction")
+        );
+    }
+
+    fn write_large_context_fixture(temp: &tempfile::TempDir) {
+        std::fs::write(
+            temp.path().join("large.txt"),
+            format!(
+                "IN_TURN_CONTEXT_OVERFLOW_MARKER\n{}",
+                "0123456789abcdef".repeat(56_250)
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn auto_compaction_recovers_from_in_turn_tool_context_overflow() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_large_context_fixture(&temp);
+        let (base_url, server) = start_auto_compact_server(
+            vec![
+                Ok("__read_large_tool__"),
+                Ok("summary"),
+                Ok("continued done"),
+                Ok("recursive compaction must not run"),
+            ],
+            true,
+        );
+        let (config, settings, session) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 70_000, 100);
+        let settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 80_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        let mut sink = AutoCompactSink::default();
+
+        let output =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap();
+
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(output.text.contains("first done"));
+        assert!(output.text.contains("continued done"));
+        assert_eq!(output.tool_results.len(), 1);
+        let compaction_request = String::from_utf8_lossy(&requests[1]);
+        assert!(compaction_request.contains("IN_TURN_CONTEXT_OVERFLOW_MARKER"));
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::CompactionTriggered {
+                current_tokens,
+                threshold,
+                ..
+            } if *current_tokens > 80_000 && threshold == "continuation hard budget (80000 tokens)"
+        )));
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::AutomaticUserPrompt { text } if text == "continue"
+        )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn in_turn_context_overflow_does_not_compact_degraded_persistence() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        write_large_context_fixture(&temp);
+        let (base_url, server) = start_auto_compact_server(
+            vec![Ok("__read_large_tool__"), Ok("compaction must not run")],
+            true,
+        );
+        let (config, settings, session) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 70_000, 100);
+        let settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 80_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        let mut sink = AutoCompactSink {
+            make_session_read_only_on_tool_result: Some(session.path().to_path_buf()),
+            ..AutoCompactSink::default()
+        };
+
+        let error =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap_err()
+                .to_string();
+        std::fs::set_permissions(session.path(), std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        assert!(error.contains("full session history request is estimated"));
+        assert_eq!(server.join().unwrap().unwrap().len(), 1);
+        assert!(
+            !sink
+                .events
+                .iter()
+                .any(|event| matches!(event, OutputEvent::CompactionTriggered { .. }))
         );
     }
 
@@ -2308,6 +2467,7 @@ mod primary_agent_tests {
             cancel_on_completed: None,
             cancel_on_started: None,
             make_session_read_only_on_completed: Some(session.path().to_path_buf()),
+            make_session_read_only_on_tool_result: None,
             enqueue_steering_on_completed: Some((steering.clone(), "later steering".to_string())),
         };
 
@@ -2530,6 +2690,7 @@ mod primary_agent_tests {
             cancel_on_completed: None,
             cancel_on_started: Some(Arc::clone(&cancelled)),
             make_session_read_only_on_completed: None,
+            make_session_read_only_on_tool_result: None,
             enqueue_steering_on_completed: None,
         };
 
@@ -2565,6 +2726,7 @@ mod primary_agent_tests {
             cancel_on_completed: Some(Arc::clone(&cancelled)),
             cancel_on_started: None,
             make_session_read_only_on_completed: None,
+            make_session_read_only_on_tool_result: None,
             enqueue_steering_on_completed: None,
         };
 

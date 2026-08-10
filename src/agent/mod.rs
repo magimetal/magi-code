@@ -287,6 +287,70 @@ impl std::fmt::Display for RequiredUserInputPersistenceError {
 
 impl std::error::Error for RequiredUserInputPersistenceError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContextBudgetPhase {
+    Initial,
+    Continuation,
+}
+
+#[derive(Debug)]
+pub(crate) struct ContextBudgetError {
+    phase: ContextBudgetPhase,
+    estimated_tokens: usize,
+    threshold_tokens: usize,
+    partial_output: Option<AgentRunOutput>,
+    message: String,
+}
+
+impl ContextBudgetError {
+    fn new(
+        phase: ContextBudgetPhase,
+        estimated_tokens: usize,
+        threshold_tokens: usize,
+        max_tokens: usize,
+        reserve_tokens: usize,
+    ) -> Self {
+        Self {
+            phase,
+            estimated_tokens,
+            threshold_tokens,
+            partial_output: None,
+            message: format!(
+                "full session history request is estimated at {estimated_tokens} tokens, exceeding threshold {threshold_tokens} tokens (max_tokens={max_tokens}, reserve_tokens={reserve_tokens}); no history was omitted; run /compact, choose a larger compaction model, or start /new"
+            ),
+        }
+    }
+
+    fn with_partial_output(mut self, output: AgentRunOutput) -> Self {
+        self.partial_output = Some(output);
+        self
+    }
+
+    pub(crate) fn phase(&self) -> ContextBudgetPhase {
+        self.phase
+    }
+
+    pub(crate) fn estimated_tokens(&self) -> usize {
+        self.estimated_tokens
+    }
+
+    pub(crate) fn threshold_tokens(&self) -> usize {
+        self.threshold_tokens
+    }
+
+    pub(crate) fn into_partial_output(self) -> Option<AgentRunOutput> {
+        self.partial_output
+    }
+}
+
+impl std::fmt::Display for ContextBudgetError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.message)
+    }
+}
+
+impl std::error::Error for ContextBudgetError {}
+
 struct InitialConversation {
     conversation: Vec<ProviderConversationItem>,
     session_read_diagnostics: Vec<SessionReadDiagnostic>,
@@ -906,7 +970,22 @@ impl AgentSession {
         loop {
             terminal_try!(cancellation.check());
             let (request, request_sequence, request_input_tokens, request_turn_item_count) =
-                terminal_try!(self.build_turn_request_and_emit_context_usage(&mut state, &mut run));
+                match self.build_turn_request_and_emit_context_usage(&mut state, &mut run) {
+                    Ok(request) => request,
+                    Err(error) => {
+                        let _ = self.record_terminal_failure(&mut state, &mut run, &error);
+                        state.output.persistence_degraded = state.session_persistence.is_degraded();
+                        return match error.downcast::<ContextBudgetError>() {
+                            Ok(budget) if budget.phase() == ContextBudgetPhase::Continuation => {
+                                Err(budget
+                                    .with_partial_output(std::mem::take(&mut state.output))
+                                    .into())
+                            }
+                            Ok(budget) => Err(budget.into()),
+                            Err(error) => Err(error),
+                        };
+                    }
+                };
 
             let (request_cancellation, request_cancel_handle) = cancellation.child_token();
             let stream_result = match self.collect_provider_turn(
@@ -1071,7 +1150,12 @@ impl AgentSession {
             RequestTokenProjectionCache::new_for_request(&self.provider_id, &initial_request);
         let initial_context_projection = (self.context_budget.enabled
             || self.context_cache_dir.is_some())
-        .then(|| self.ensure_request_context_fits(request_projection_cache.initial_projection()))
+        .then(|| {
+            self.ensure_request_context_fits(
+                request_projection_cache.initial_projection(),
+                ContextBudgetPhase::Initial,
+            )
+        })
         .transpose()?;
         Ok(PreparedInitialRun {
             provider_prompt,
@@ -1266,6 +1350,7 @@ impl AgentSession {
             state
                 .request_projection_cache
                 .project_turn_items(state.turn_state.request_items_slice()),
+            ContextBudgetPhase::Continuation,
         )?;
         let current_request_sequence = state.request_sequence;
         state.request_sequence = state.request_sequence.saturating_add(1);
@@ -1727,11 +1812,10 @@ impl AgentSession {
         tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<usize> {
         Ok(self
-            .ensure_request_context_fits(self.project_prompt_input_token_count(
-                prompt,
-                Some(session),
-                tools,
-            )?)?
+            .ensure_request_context_fits(
+                self.project_prompt_input_token_count(prompt, Some(session), tools)?,
+                ContextBudgetPhase::Initial,
+            )?
             .tokens)
     }
 
@@ -1826,10 +1910,10 @@ impl AgentSession {
             None => request,
         }
     }
-
     fn ensure_request_context_fits(
         &self,
         projection: ContextTokenCount,
+        phase: ContextBudgetPhase,
     ) -> anyhow::Result<ContextTokenCount> {
         if !self.context_budget.enabled {
             return Ok(projection);
@@ -1839,14 +1923,15 @@ impl AgentSession {
         if estimated_tokens <= threshold {
             return Ok(projection);
         }
-        anyhow::bail!(
-            "full session history request is estimated at {estimated_tokens} tokens, exceeding threshold {threshold} tokens \
-             (max_tokens={}, reserve_tokens={}); no history was omitted; run /compact, choose a larger compaction model, or start /new",
+        Err(ContextBudgetError::new(
+            phase,
+            estimated_tokens,
+            threshold,
             self.context_budget.max_tokens,
-            self.context_budget.reserve_tokens
+            self.context_budget.reserve_tokens,
         )
+        .into())
     }
-
     fn record_context_cache(
         &self,
         request: &ProviderRequest,
