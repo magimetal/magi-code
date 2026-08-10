@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+
+## [0.63.1] - 2026-08-10
 ### Removed
 
 - Removed experimental `--tui-experimental` TUI2 workspace shell, its implementation, exclusive widget dependencies, bundled widget skills and reference repositories, and related assets.

@@ -50,6 +50,18 @@ Do not run `cargo publish` until later operator approval.
 - Never move, delete, or retag published release tags.
 - Every stable release needs matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.63.1`
+
+`v0.63.1` is a patch release removing the experimental TUI2 workspace shell and fixing Mission Control scrollbar indicators plus oversized-input automatic-compaction preflight.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.63.1`, changelog section is dated `2026-08-10`, and README exact install guidance matches.
+2. Run locked verification, inspect package/archive contents for required files and no credentials/private fixtures, and run `cargo publish --dry-run --locked`.
+3. After explicit approval, publish exact `magi-code 0.63.1`; verify crates.io and isolated exact-version installation before creating immutable `v0.63.1` and reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 ## Release `v0.63.0`
 
 `v0.63.0` adds opt-in automatic session compaction after clean completed turns for persisted primary sessions. Threshold projection includes next input and enabled provider-visible tool schemas; successful compaction rotates physical history and durably continues with pending steering or labeled lowercase `continue`.
