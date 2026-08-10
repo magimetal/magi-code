@@ -19,7 +19,7 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use std::io::Read;
+use std::io::{self, Read};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -1168,6 +1168,63 @@ fn large_full_payload_to_non_reading_hook_times_out_instead_of_blocking_stdin() 
             assert!(!diagnostic.message.contains(&"x".repeat(128)));
         }
         other => panic!("expected blocking timeout, got {other:?}"),
+    }
+}
+
+#[test]
+fn stdin_error_message_ignores_broken_pipe_and_preserves_other_errors() {
+    assert_eq!(
+        super::stdin_error_message(io::Error::new(io::ErrorKind::BrokenPipe, "closed")),
+        None
+    );
+    assert_eq!(
+        super::stdin_error_message(io::Error::new(io::ErrorKind::TimedOut, "stalled")),
+        Some("stalled".to_string())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn fast_non_reading_hooks_classify_exit_and_output_without_stdin_failure() {
+    for (command, expected_category) in [
+        ("exit 0", None),
+        ("exit 9", Some(HookFailureCategory::Exit)),
+        (
+            "printf '%*s' 9000 ''",
+            Some(HookFailureCategory::OutputLimit),
+        ),
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                payload: HookPayloadMode::Full,
+                timeout_seconds: 1,
+                stdout_max_bytes: 1024,
+                before_tool: vec![HookDefinition {
+                    command: command.into(),
+                    failure_policy: Some(HookFailurePolicy::Warn),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let outcome = runtime.run_before(&call(
+            "write",
+            json!({"path":"file.txt","content":"x".repeat(256 * 1024)}),
+        ));
+
+        match expected_category {
+            None => assert!(
+                outcome.diagnostics.is_empty(),
+                "{command}: {:?}",
+                outcome.diagnostics
+            ),
+            Some(category) => assert_eq!(outcome.diagnostics[0].category, category, "{command}"),
+        }
     }
 }
 

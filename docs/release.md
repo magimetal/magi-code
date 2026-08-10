@@ -52,7 +52,7 @@ Do not run `cargo publish` until later operator approval.
 
 ## Release `v0.63.1`
 
-`v0.63.1` is a patch release removing the experimental TUI2 workspace shell and fixing Mission Control scrollbar indicators plus oversized-input automatic-compaction preflight.
+`v0.63.1` is a patch release removing the experimental TUI2 workspace shell, fixing Mission Control scrollbar indicators and oversized-input automatic-compaction preflight, and correcting fast-hook `BrokenPipe` classification.
 
 Before publication and tagging:
 

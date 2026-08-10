@@ -650,12 +650,12 @@ impl HookRuntime {
         let stderr_truncated = Arc::new(AtomicBool::new(false));
         let stderr_flag = Arc::clone(&stderr_truncated);
         let stderr_receiver = spawn_bounded_pipe_reader(stderr_pipe, stderr_limit, stderr_flag);
-        let (stdin_tx, stdin_rx) = mpsc::channel();
+        let (stdin_tx, stdin_rx) = mpsc::channel::<io::Result<()>>();
         let stdin_payload = stdin_json.as_bytes().to_vec();
         let stdin_handle = thread::spawn(move || {
             let mut stdin = stdin;
             let result = stdin.write_all(&stdin_payload).and_then(|_| stdin.flush());
-            let _ = stdin_tx.send(result.map_err(|error| error.to_string()));
+            let _ = stdin_tx.send(result);
         });
 
         let start = Instant::now();
@@ -673,13 +673,15 @@ impl HookRuntime {
                         stdin_completion_observed = true;
                     }
                     Ok(Err(error)) => {
+                        stdin_done = true;
                         stdin_completion_observed = true;
-                        stdin_error = Some(error);
+                        stdin_error = stdin_error_message(error);
                     }
                     Err(mpsc::TryRecvError::Empty) => {}
                     Err(mpsc::TryRecvError::Disconnected) => {
+                        stdin_done = true;
                         stdin_completion_observed = true;
-                        stdin_error = Some("hook stdin writer disconnected".to_string())
+                        stdin_error = Some("hook stdin writer disconnected".to_string());
                     }
                 }
             }
@@ -714,8 +716,9 @@ impl HookRuntime {
                     false
                 }
                 Some(Err(error)) => {
+                    stdin_done = true;
                     stdin_completion_observed = true;
-                    stdin_error = Some(error);
+                    stdin_error = stdin_error_message(error);
                     false
                 }
                 None => true,
@@ -727,14 +730,11 @@ impl HookRuntime {
             // ponytail: Rust JoinHandle has no timeout; detached writer remains only when bounded completion wait timed out.
             stdin_error = Some("hook stdin writer still blocked after cleanup".to_string());
         }
-        if stdin_completion_observed && stdin_handle.join().is_err() {
+        if stdin_completion_observed
+            && (stdin_done || stdin_error.is_some())
+            && stdin_handle.join().is_err()
+        {
             stdin_error = Some("hook stdin writer panicked".to_string());
-        }
-        if !stdin_done && stdin_error.is_none() {
-            match stdin_rx.try_recv() {
-                Ok(Ok(())) | Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => {}
-                Ok(Err(error)) => stdin_error = Some(error),
-            }
         }
         let stdout_result = recv_pipe_reader_with_timeout(stdout_receiver);
         let stderr_result = recv_pipe_reader_with_timeout(stderr_receiver);
@@ -754,7 +754,7 @@ impl HookRuntime {
         }
         let mut cleanup_warning =
             combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
-        if let Some(error) = stdin_error.as_deref() {
+        if let Some(error) = &stdin_error {
             let warning = format!("hook stdin cleanup: {}", redact_sensitive_text(error));
             cleanup_warning = Some(match cleanup_warning {
                 Some(existing) => format!("{existing}; {warning}"),
@@ -792,6 +792,10 @@ impl HookRuntime {
             stdin_error,
         })
     }
+}
+
+fn stdin_error_message(error: io::Error) -> Option<String> {
+    (error.kind() != io::ErrorKind::BrokenPipe).then(|| error.to_string())
 }
 
 #[derive(Debug, Clone)]
@@ -832,12 +836,12 @@ impl HookRun {
     fn category(&self) -> HookFailureCategory {
         if self.stdin_error.is_some() {
             HookFailureCategory::Stdin
-        } else if self.cleanup_warning.is_some() {
-            HookFailureCategory::Runner
         } else if self.timed_out {
             HookFailureCategory::Timeout
         } else if self.stdout_truncated || self.stderr_truncated {
             HookFailureCategory::OutputLimit
+        } else if self.cleanup_warning.is_some() {
+            HookFailureCategory::Runner
         } else {
             HookFailureCategory::Exit
         }
@@ -847,18 +851,18 @@ impl HookRun {
         if let Some(error) = &self.stdin_error {
             return format!("stdin write failed: {}", redact_sensitive_text(error));
         }
-        if let Some(warning) = &self.cleanup_warning {
-            return format!(
-                "hook cleanup incomplete: {}",
-                redact_sensitive_text(warning)
-            );
-        }
         if self.timed_out {
             return "hook timed out".to_string();
         }
         if self.stdout_truncated || self.stderr_truncated {
             return "hook output exceeded configured capture limit; stdout/stderr suppressed"
                 .to_string();
+        }
+        if let Some(warning) = &self.cleanup_warning {
+            return format!(
+                "hook cleanup incomplete: {}",
+                redact_sensitive_text(warning)
+            );
         }
         format!(
             "hook exited with status {:?}; stdout/stderr suppressed",
