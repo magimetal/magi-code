@@ -118,10 +118,8 @@ impl SubagentActivitySink {
                 kind: ActivityKind::Tool,
                 ..
             } | ActivityEvent::ToolStartedDetail { .. }
-                | ActivityEvent::Finished {
-                    status: ActivityStatus::Canceled,
-                    ..
-                }
+                | ActivityEvent::ToolResultDetail { .. }
+                | ActivityEvent::Finished { .. }
         );
         if self.cancellation.is_canceled() && !allowed_after_cancel {
             return Ok(());
@@ -159,7 +157,12 @@ impl AgentOutputSink for SubagentActivitySink {
     }
 
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
-        if self.cancellation.is_canceled() && !matches!(event, OutputEvent::ToolStarted { .. }) {
+        if self.cancellation.is_canceled()
+            && !matches!(
+                event,
+                OutputEvent::ToolStarted { .. } | OutputEvent::ToolResult { .. }
+            )
+        {
             return Ok(());
         }
         match event {

@@ -1837,3 +1837,26 @@ fn display_safety_classifies_sanitized_credential_keys() {
 
     assert_eq!(detail.params, serde_json::json!({"api_key":"<redacted>"}));
 }
+
+#[test]
+fn round_four_redacts_credential_and_bearer_detail_values() {
+    let call = ToolCall {
+        id: "credential-detail".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({"credential":"opaque-credential"}),
+    };
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: r#"{"bearer":"opaque-bearer"}"#.to_string(),
+        metadata: serde_json::json!({"bearer":"metadata-bearer"}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+
+    assert_eq!(detail.params, serde_json::json!({"credential":"<redacted>"}));
+    assert_eq!(detail.metadata, serde_json::json!({"bearer":"<redacted>"}));
+    assert!(!detail.output.contains("opaque-bearer"));
+    assert!(detail.output.contains("<redacted>"));
+}

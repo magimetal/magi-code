@@ -202,6 +202,77 @@ fn display_safety_preserves_tool_start_pair_during_cancellation() {
 }
 
 #[test]
+fn round_four_reconciles_nested_tool_result_after_cancellation() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let sender: ActivitySender = Arc::new(move |event| captured.lock().unwrap().push(event));
+    let (cancellation, handle) = AgentCancellation::default().child_token();
+    let mut sink = SubagentActivitySink {
+        parent_id: ActivityId::new("task-cancel-result"),
+        activity_sender: Some(sender),
+        assistant_id: ActivityId::new("task-cancel-result/assistant"),
+        assistant_started: false,
+        reasoning_summary_group_count: 0,
+        reasoning_summary_group_lines: Vec::new(),
+        progress_reporter: None,
+        cancellation,
+    };
+    let call = ToolCall {
+        id: "child-result".to_string(),
+        name: "bash".to_string(),
+        arguments: json!({"command":"printf done"}),
+    };
+    sink.activity_event(ActivityEvent::Started {
+        id: ActivityId::new("child-result"),
+        parent_id: Some(ActivityId::new("task-cancel-result")),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("bash printf done"),
+    })
+    .unwrap();
+    handle.cancel();
+    sink.output_event(OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(ToolResult {
+            tool_name: "bash".to_string(),
+            success: true,
+            content: "done".to_string(),
+            metadata: json!({"exit_code":0}),
+            display: crate::tools::ToolResultDisplay::default(),
+        }),
+        summary: Box::new(crate::output::ToolDisplaySummary {
+            tool_name: "bash".to_string(),
+            label: "bash printf done".to_string(),
+            status: crate::output::ToolStatus::Success,
+            unicode_mark: "✓",
+            ascii_mark: "OK",
+            metadata: Vec::new(),
+        }),
+    })
+    .unwrap();
+    sink.activity_event(ActivityEvent::Finished {
+        id: ActivityId::new("child-result"),
+        status: ActivityStatus::Success,
+        metadata: None,
+    })
+    .unwrap();
+
+    let events = events.lock().unwrap();
+    assert!(matches!(
+        &events[1],
+        ActivityEvent::ToolResultDetail { id, detail }
+            if id.as_str() == "child-result"
+                && detail.status == ActivityStatus::Success
+                && detail.output.as_ref() == "done"
+    ));
+    assert!(matches!(
+        &events[2],
+        ActivityEvent::Finished { id, status: ActivityStatus::Success, .. }
+            if id.as_str() == "child-result"
+    ));
+}
+
+#[test]
 fn subagent_activity_sink_groups_consecutive_reasoning_summary_lines() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let captured = events.clone();

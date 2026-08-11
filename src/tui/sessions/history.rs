@@ -159,7 +159,7 @@ pub(crate) fn hydrate_session_history(
                     call: Box::new(display_call),
                 });
             }
-            Some(SessionEventKind::ToolResult) => {
+            Some(SessionEventKind::ToolResult | SessionEventKind::ToolDisplayResult) => {
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
@@ -1063,6 +1063,33 @@ mod tests {
             .transcript
             .iter()
             .any(|line| line.starts_with("tool:") && line.contains("bash")));
+    }
+
+    #[test]
+    fn round_four_hydrates_local_before_hook_failure_detail() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "tool_call",
+                "hook-failure".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"id":"call_hook","name":"bash","arguments":{"command":"false"}}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "tool_display_result",
+                "hook-failure".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"call_id":"call_hook","result":{"tool_name":"bash","success":false,"content":"tool call failed by local before_tool hook policy: tool=bash hook=<redacted> category=exit","metadata":{"call_id":"call_hook","hook_failed":true}}}),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        let detail = ui_state.selected_activity_text();
+        assert!(detail.contains("Status: FAILED"), "{detail}");
+        assert!(detail.contains("\"hook_failed\": true"), "{detail}");
+        assert!(detail.contains("before_tool hook policy"), "{detail}");
     }
 
     #[test]

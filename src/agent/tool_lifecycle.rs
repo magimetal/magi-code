@@ -218,6 +218,10 @@ pub(crate) fn execute_tool_call(
                 phase_diagnostics.push(diagnostic.clone());
                 emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
                 let result = before_hook_failure_activity_result(&call, &diagnostic);
+                session_persistence.record_required(
+                    SessionEventKind::ToolDisplayResult,
+                    json!({"call_id": call.id.clone(), "result": result.clone()}),
+                )?;
                 if let Some(sink) = output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::ToolResult {
                         summary: Box::new(tool_display_summary(&call, &result)),
@@ -1818,7 +1822,7 @@ while True:
 
     #[cfg(unix)]
     #[test]
-    fn regression_preserves_before_hook_failure_activity_detail() {
+    fn round_four_persists_before_hook_failure_display_result_locally() {
         let temp = tempfile::TempDir::new().unwrap();
         let session = SessionManager::new(temp.path().join("sessions"))
             .create()
@@ -1878,8 +1882,18 @@ while True:
                 "hook_lifecycle",
                 "hook_lifecycle",
                 "hook_diagnostic",
+                "tool_display_result",
             ]
         );
+        let display_event = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .find(|event| event.event_type == "tool_display_result")
+            .unwrap();
+        assert_eq!(display_event.kind(), Some(SessionEventKind::ToolDisplayResult));
+        assert!(display_event.kind().unwrap().is_local_only());
+        assert_eq!(display_event.payload["result"]["metadata"]["hook_failed"], true);
     }
 
     #[cfg(unix)]
