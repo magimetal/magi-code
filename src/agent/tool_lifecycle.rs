@@ -325,7 +325,7 @@ pub(crate) fn execute_tool_call(
         emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
         if outcome.canceled {
             if let Some(activity_id) = context.parent_activity_id.clone() {
-                emit_tool_canceled(output_sink, activity_id)?;
+                emit_tool_finished(output_sink, activity_id, &call, &result)?;
             }
             return Err(AgentRunCanceled.into());
         }
@@ -1239,6 +1239,7 @@ while True:
     #[derive(Default)]
     struct CaptureSink {
         outputs: Vec<OutputEvent>,
+        activities: Vec<ActivityEvent>,
     }
 
     impl AgentOutputSink for CaptureSink {
@@ -1248,6 +1249,11 @@ while True:
 
         fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
             self.outputs.push(event);
+            Ok(())
+        }
+
+        fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+            self.activities.push(event);
             Ok(())
         }
 
@@ -1894,6 +1900,77 @@ while True:
         assert_eq!(display_event.kind(), Some(SessionEventKind::ToolDisplayResult));
         assert!(display_event.kind().unwrap().is_local_only());
         assert_eq!(display_event.payload["result"]["metadata"]["hook_failed"], true);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn round_five_preserves_completed_status_when_after_hook_is_canceled() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let marker = temp.path().join("after-hook-started");
+        let marker_for_cancel = marker.clone();
+        let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
+        let cancel_thread = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !marker_for_cancel.exists() && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            assert!(marker_for_cancel.exists());
+            cancel_handle.cancel();
+        });
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                after_tool: vec![HookDefinition {
+                    label: Some("cancel-after".into()),
+                    command: "touch after-hook-started; sleep 5".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut context = ToolDispatchContext::new(Some(ActivityId::new("call_1")), None);
+        context.cancellation = cancellation;
+        let mut session_persistence = SessionPersistence::new(None, temp.path());
+        let mut capture = CaptureSink::default();
+        let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut capture);
+
+        let error = match execute_tool_call(
+            Some(&tools),
+            Some(&hooks),
+            &mut session_persistence,
+            &mut output_sink,
+            None,
+            ToolCall {
+                id: "call_1".to_string(),
+                name: tool_name::READ.to_string(),
+                arguments: json!({"path":"file.txt"}),
+            },
+            context,
+        ) {
+            Ok(_) => panic!("expected cancellation"),
+            Err(error) => error,
+        };
+        cancel_thread.join().unwrap();
+
+        assert!(error.downcast_ref::<AgentRunCanceled>().is_some());
+        assert!(capture.outputs.iter().any(|event| matches!(
+            event,
+            OutputEvent::ToolResult { result, .. } if result.success
+        )));
+        assert!(capture.activities.iter().any(|event| matches!(
+            event,
+            ActivityEvent::Finished { id, status: ActivityStatus::Success, .. }
+                if id.as_str() == "call_1"
+        )));
+        assert!(!capture.activities.iter().any(|event| matches!(
+            event,
+            ActivityEvent::Finished { status: ActivityStatus::Canceled, .. }
+        )));
     }
 
     #[cfg(unix)]

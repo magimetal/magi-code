@@ -1230,7 +1230,7 @@ mod tests {
     }
 
     #[test]
-    fn selecting_session_switches_current_session_and_hydrates_display() {
+    fn round_five_session_switch_hydrates_completed_tool_row() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let active = manager.open("active-session").unwrap();
@@ -1324,6 +1324,7 @@ mod tests {
             vec![
                 "you: target prompt".to_string(),
                 "assistant: target answer".to_string(),
+                "tool: ✓ read file.txt • 1 line".to_string(),
             ]
         );
         assert_eq!(ui_state.visible_nodes().len(), 1);
