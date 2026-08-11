@@ -76,252 +76,134 @@ fn sanitize_detail_json(value: &Value) -> Value {
 }
 
 fn sanitize_detail_output(text: &str) -> String {
-    if let Ok(value) = serde_json::from_str::<Value>(text) {
-        return serialize_sanitized_json(&sanitize_detail_json(&value), text.contains('\n'));
+    sanitize_detail_text(text, 0)
+}
+
+fn sanitize_detail_text(text: &str, depth: usize) -> String {
+    const MAX_JSON_STRING_DEPTH: usize = 32;
+    if depth >= MAX_JSON_STRING_DEPTH {
+        return "<redacted>".to_string();
     }
 
-    let unprefixed = sanitize_unprefixed_json_properties(text);
-    let prefixed = sanitize_prefixed_json_blocks(&unprefixed);
-    let text = prefixed.as_str();
-
-    let mut output = String::with_capacity(text.len());
-    let mut copied_through = 0;
+    let mut replacements = Vec::<(usize, usize, String)>::new();
     let mut scan_from = 0;
     while scan_from < text.len() {
-        let Some((relative_start, opening)) = text[scan_from..]
-            .char_indices()
-            .find(|(_, ch)| matches!(ch, '{' | '['))
-        else {
+        let Some(relative_start) = text[scan_from..].find('"') else {
             break;
         };
         let start = scan_from + relative_start;
-        let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
-        let Some(Ok(value)) = values.next() else {
-            scan_from = start + opening.len_utf8();
+        let Some((token_end, decoded)) = parse_json_string_at(text, start) else {
+            scan_from = start + 1;
             continue;
         };
-        let consumed = values.byte_offset();
-        if consumed == 0 {
-            scan_from = start + opening.len_utf8();
+        let after_token = skip_json_whitespace(text, token_end);
+        if text.as_bytes().get(after_token) == Some(&b':') {
+            let key = sanitize_display_text(&decoded);
+            if is_credential_like_key(&key) {
+                let value_start = skip_json_whitespace(text, after_token + 1);
+                let value_end = json_value_end(text, value_start).unwrap_or(text.len());
+                replacements.push((value_start, value_end, "\"<redacted>\"".to_string()));
+                scan_from = value_end.max(value_start + 1).min(text.len());
+            } else {
+                scan_from = token_end;
+            }
             continue;
         }
-        let sanitized = sanitize_detail_json(&value);
-        if sanitized == value {
-            scan_from = start + opening.len_utf8();
+
+        let sanitized = sanitize_detail_text(&decoded, depth + 1);
+        if sanitized != decoded {
+            replacements.push((
+                start,
+                token_end,
+                serde_json::to_string(&sanitized).unwrap_or_else(|_| "\"<redacted>\"".to_string()),
+            ));
+        }
+        scan_from = token_end;
+    }
+
+    if replacements.is_empty() {
+        return sanitize_display_text(text);
+    }
+    let mut output = String::with_capacity(text.len());
+    let mut copied_through = 0;
+    for (start, end, replacement) in replacements {
+        if start < copied_through {
             continue;
         }
-        let end = start + consumed;
         output.push_str(&sanitize_display_text(&text[copied_through..start]));
-        output.push_str(&serialize_sanitized_json(
-            &sanitized,
-            text[start..end].contains('\n'),
-        ));
+        output.push_str(&replacement);
         copied_through = end;
-        scan_from = end;
     }
     output.push_str(&sanitize_display_text(&text[copied_through..]));
     output
 }
 
-fn sanitize_unprefixed_json_properties(text: &str) -> String {
-    let lines = text.split_inclusive('\n').collect::<Vec<_>>();
-    let mut output = String::with_capacity(text.len());
-    let mut index = 0;
-    while index < lines.len() {
-        let line = lines[index];
-        let content = line.trim_end_matches(['\r', '\n']);
-        if matches!(content.chars().next(), Some('+' | '-' | ' '))
-            || !starts_json_property(content.trim_start())
-        {
-            output.push_str(line);
-            index += 1;
-            continue;
-        }
-
-        let mut candidate = String::new();
-        let mut end = index;
-        let mut replacement = None;
-        while end < lines.len() {
-            let candidate_line = lines[end];
-            candidate.push_str(candidate_line.trim_end_matches(['\r', '\n']));
-            if candidate_line.ends_with('\n') {
-                candidate.push('\n');
-            }
-            if let Some((value, _, trailing_comma)) = parse_json_property_fragment(&candidate) {
-                let sanitized = sanitize_detail_json(&value);
-                if sanitized != value {
-                    replacement = Some((
-                        end,
-                        serialize_sanitized_property_fragment(
-                            &sanitized,
-                            candidate.contains('\n'),
-                            trailing_comma,
-                        ),
-                    ));
-                }
-                break;
-            }
-            end += 1;
-        }
-
-        if let Some((end, replacement)) = replacement {
-            output.push_str(&replacement);
-            if lines[end].ends_with('\n') {
-                output.push('\n');
-            }
-            index = end + 1;
-        } else {
-            output.push_str(line);
-            index += 1;
-        }
-    }
-    output
+fn parse_json_string_at(text: &str, start: usize) -> Option<(usize, String)> {
+    let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<String>();
+    let value = values.next()?.ok()?;
+    let consumed = values.byte_offset();
+    (consumed > 0).then_some((start + consumed, value))
 }
 
-fn sanitize_prefixed_json_blocks(text: &str) -> String {
-    let lines = text.split_inclusive('\n').collect::<Vec<_>>();
-    let mut output = String::with_capacity(text.len());
-    let mut index = 0;
-    while index < lines.len() {
-        let line = lines[index];
-        let content = line.trim_end_matches(['\r', '\n']);
-        let Some(prefix @ ('+' | '-' | ' ')) = content.chars().next() else {
-            output.push_str(line);
-            index += 1;
-            continue;
-        };
-        let unprefixed = &content[prefix.len_utf8()..];
-        let trimmed = unprefixed.trim_start();
-        let property_fragment = starts_json_property(trimmed);
-        if !matches!(trimmed.chars().next(), Some('{' | '[')) && !property_fragment {
-            output.push_str(line);
-            index += 1;
-            continue;
-        }
-
-        let mut candidate = String::new();
-        let mut end = index;
-        let mut replacement = None;
-        while end < lines.len() {
-            let candidate_line = lines[end];
-            let candidate_content = candidate_line.trim_end_matches(['\r', '\n']);
-            if !candidate_content.starts_with(prefix) {
-                break;
-            }
-            candidate.push_str(&candidate_content[prefix.len_utf8()..]);
-            if candidate_line.ends_with('\n') {
-                candidate.push('\n');
-            }
-            let parsed = serde_json::from_str::<Value>(&candidate)
-                .ok()
-                .map(|value| (value, false, false))
-                .or_else(|| parse_json_property_fragment(&candidate));
-            if let Some((value, wrapped, trailing_comma)) = parsed {
-                let sanitized = sanitize_detail_json(&value);
-                if sanitized != value {
-                    let replacement_text = if wrapped {
-                        serialize_sanitized_property_fragment(
-                            &sanitized,
-                            candidate.contains('\n'),
-                            trailing_comma,
-                        )
-                    } else {
-                        serialize_sanitized_json(&sanitized, candidate.contains('\n'))
-                    };
-                    replacement = Some((end, replacement_text));
-                }
-                break;
-            }
-            end += 1;
-        }
-
-        if let Some((end, replacement)) = replacement {
-            let preserve_final_newline = lines[end].ends_with('\n');
-            let replacement_lines = replacement.split('\n').collect::<Vec<_>>();
-            for (replacement_index, replacement_line) in replacement_lines.iter().enumerate() {
-                output.push(prefix);
-                output.push_str(replacement_line);
-                if replacement_index + 1 < replacement_lines.len() || preserve_final_newline {
-                    output.push('\n');
-                }
-            }
-            index = end + 1;
-        } else {
-            output.push_str(line);
-            index += 1;
-        }
+fn skip_json_whitespace(text: &str, mut index: usize) -> usize {
+    while matches!(
+        text.as_bytes().get(index),
+        Some(b' ' | b'\t' | b'\r' | b'\n')
+    ) {
+        index += 1;
     }
-    output
+    index
 }
 
-fn starts_json_property(text: &str) -> bool {
-    if !text.starts_with('"') {
-        return false;
-    }
-    let mut escaped = false;
-    for (index, character) in text[1..].char_indices() {
-        if escaped {
-            escaped = false;
-        } else if character == '\\' {
-            escaped = true;
-        } else if character == '"' {
-            return text[index + 2..].trim_start().starts_with(':');
-        }
-    }
-    false
-}
-
-fn parse_json_property_fragment(candidate: &str) -> Option<(Value, bool, bool)> {
-    let trimmed = candidate.trim_end();
-    let (body, trailing_comma) = trimmed
-        .strip_suffix(',')
-        .map_or((trimmed, false), |body| (body, true));
-    if !starts_json_property(body.trim_start()) {
+fn json_value_end(text: &str, start: usize) -> Option<usize> {
+    if start >= text.len() {
         return None;
     }
-    serde_json::from_str::<Value>(&format!("{{{body}}}"))
-        .ok()
-        .map(|value| (value, true, trailing_comma))
-}
-
-fn serialize_sanitized_property_fragment(
-    value: &Value,
-    multiline: bool,
-    trailing_comma: bool,
-) -> String {
-    let serialized = serialize_sanitized_json(value, multiline);
-    let inner = if multiline {
-        serialized
-            .strip_prefix("{\n")
-            .and_then(|text| text.strip_suffix("\n}"))
-            .map(|text| {
-                text.lines()
-                    .map(|line| line.strip_prefix("  ").unwrap_or(line))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_else(|| serialized.clone())
-    } else {
-        serialized
-            .strip_prefix('{')
-            .and_then(|text| text.strip_suffix('}'))
-            .unwrap_or(&serialized)
-            .to_string()
-    };
-    if trailing_comma {
-        format!("{inner},")
-    } else {
-        inner
+    let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
+    if matches!(values.next(), Some(Ok(_))) && values.byte_offset() > 0 {
+        return Some(start + values.byte_offset());
     }
+    if matches!(text.as_bytes().get(start), Some(b'{' | b'[')) {
+        return balanced_json_container_end(text, start).or(Some(text.len()));
+    }
+    let relative_end = text[start..]
+        .char_indices()
+        .find(|(_, character)| {
+            character.is_whitespace() || matches!(character, ',' | ';' | '}' | ']')
+        })
+        .map_or(text.len() - start, |(offset, _)| offset);
+    Some(start + relative_end.max(1))
 }
 
-fn serialize_sanitized_json(value: &Value, multiline: bool) -> String {
-    let serialized = if multiline {
-        serde_json::to_string_pretty(value)
-    } else {
-        serde_json::to_string(value)
-    };
-    serialized.unwrap_or_else(|_| "<redacted>".to_string())
+fn balanced_json_container_end(text: &str, start: usize) -> Option<usize> {
+    let mut stack = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for (offset, character) in text[start..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match character {
+            '"' => in_string = true,
+            '{' => stack.push('}'),
+            '[' => stack.push(']'),
+            '}' | ']' if stack.pop() == Some(character) => {
+                if stack.is_empty() {
+                    return Some(start + offset + character.len_utf8());
+                }
+            }
+            '}' | ']' => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
@@ -2274,4 +2156,57 @@ fn round_ten_redacts_unprefixed_json_property_fragments() {
     assert!(detail.output.contains("credential"));
     assert!(detail.output.contains("<redacted>"));
     assert!(detail.output.contains("Done"));
+}
+
+#[test]
+fn round_eleven_redacts_inline_multiline_properties_without_reformatting() {
+    let exact_json = "{  \"number\": 1e+02, \"dup\": 1, \"dup\": 2 }";
+    let call = ToolCall {
+        id: "inline-multiline-property".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({"config": exact_json}),
+    };
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: format!(
+            "Config: \"credential\": {{\n\"value\":\"inline-secret\"\n}}\n{exact_json}"
+        ),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+
+    assert_eq!(detail.params["config"], exact_json);
+    assert!(!detail.output.contains("inline-secret"));
+    assert!(
+        detail
+            .output
+            .contains("Config: \"credential\": \"<redacted>\"")
+    );
+    assert!(detail.output.ends_with(exact_json));
+}
+
+#[test]
+fn round_eleven_preserves_exact_benign_json_and_invalid_property_text() {
+    let exact_json = "{\n  \"number\" : 1e+02,\n  \"dup\": 1, \"dup\": 2\n}";
+    let invalid_properties = "\"label\": not-json\n".repeat(4_096);
+    let call = ToolCall {
+        id: "exact-json-detail".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({}),
+    };
+
+    for content in [exact_json, invalid_properties.as_str()] {
+        let result = ToolResult {
+            tool_name: "dynamic".to_string(),
+            success: true,
+            content: content.to_string(),
+            metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
+        };
+        let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+        assert_eq!(detail.output.as_ref(), content);
+    }
 }
