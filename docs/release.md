@@ -50,6 +50,19 @@ Do not run `cargo publish` until later operator approval.
 - Never move, delete, or retag published release tags.
 - Every stable release needs matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.63.4`
+
+`v0.63.4` is a patch release fixing automatic compaction across settled tool continuations, bounding and redacting OpenAI Codex session-title generation, and skipping outside-cwd checkpoint snapshots.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.63.4`, changelog section is dated `2026-08-11`, and README exact install guidance matches.
+2. Confirm eligible settled tool continuations compact before another provider request, recovery paths remain excluded, repeated compaction requires new provider-visible growth and remains capped at four attempts, title generation is bounded and redacted, and outside-cwd checkpoint paths create no artifacts.
+3. Run locked verification, inspect package/archive contents for required files and no credentials/private fixtures, and run `cargo publish --dry-run --locked`.
+4. After explicit approval, publish exact `magi-code 0.63.4`; verify crates.io and isolated exact-version installation before creating immutable `v0.63.4` and reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 ## Release `v0.63.3`
 
 `v0.63.3` is a patch release improving incomplete provider stream recovery and Mission Control prompt input responsiveness.
