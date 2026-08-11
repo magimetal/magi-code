@@ -80,47 +80,8 @@ fn sanitize_detail_output(text: &str) -> String {
 }
 
 fn sanitize_detail_text(text: &str, depth: usize) -> String {
-    const MAX_JSON_STRING_DEPTH: usize = 32;
-    if depth >= MAX_JSON_STRING_DEPTH {
-        return "<redacted>".to_string();
-    }
-
     let mut replacements = Vec::<(usize, usize, String)>::new();
-    let mut scan_from = 0;
-    while scan_from < text.len() {
-        let Some(relative_start) = text[scan_from..].find('"') else {
-            break;
-        };
-        let start = scan_from + relative_start;
-        let Some((token_end, decoded)) = parse_json_string_at(text, start) else {
-            scan_from = start + 1;
-            continue;
-        };
-        let after_token = skip_json_whitespace(text, token_end);
-        if text.as_bytes().get(after_token) == Some(&b':') {
-            let key = sanitize_display_text(&decoded);
-            if is_credential_like_key(&key) {
-                let value_start = skip_json_whitespace(text, after_token + 1);
-                let value_end = json_value_end(text, value_start).unwrap_or(text.len());
-                replacements.push((value_start, value_end, "\"<redacted>\"".to_string()));
-                scan_from = value_end.max(value_start + 1).min(text.len());
-            } else {
-                scan_from = token_end;
-            }
-            continue;
-        }
-
-        let sanitized = sanitize_detail_text(&decoded, depth + 1);
-        if sanitized != decoded {
-            replacements.push((
-                start,
-                token_end,
-                serde_json::to_string(&sanitized).unwrap_or_else(|_| "\"<redacted>\"".to_string()),
-            ));
-        }
-        scan_from = token_end;
-    }
-
+    collect_detail_replacements(text, depth, &mut replacements);
     if replacements.is_empty() {
         return sanitize_display_text(text);
     }
@@ -138,6 +99,70 @@ fn sanitize_detail_text(text: &str, depth: usize) -> String {
     output
 }
 
+fn collect_detail_replacements(
+    text: &str,
+    depth: usize,
+    replacements: &mut Vec<(usize, usize, String)>,
+) {
+    const MAX_JSON_STRING_DEPTH: usize = 32;
+    if depth >= MAX_JSON_STRING_DEPTH {
+        replacements.push((0, text.len(), "<redacted>".to_string()));
+        return;
+    }
+
+    let mut scan_from = 0;
+    while scan_from < text.len() {
+        let Some(relative_start) = text[scan_from..].find('"') else {
+            break;
+        };
+        let start = scan_from + relative_start;
+        let Some((token_end, decoded)) = parse_json_string_at(text, start) else {
+            scan_from = start + 1;
+            continue;
+        };
+        let after_token = skip_json_whitespace(text, token_end);
+        if text.as_bytes().get(after_token) == Some(&b':') {
+            let key = sanitize_display_text(&decoded);
+            if is_credential_like_key(&key) {
+                let value_start = skip_diff_prefixed_value_start(text, start, after_token + 1);
+                let value_end = json_value_end(text, value_start).unwrap_or(text.len());
+                let mut replacement = text[start..value_start].to_string();
+                replacement.push_str("\"<redacted>\"");
+                replacements.push((start, value_end, replacement));
+                scan_from = value_end.max(value_start + 1).min(text.len());
+            } else {
+                scan_from = token_end;
+            }
+            continue;
+        }
+
+        let mut nested = Vec::new();
+        collect_detail_replacements(&decoded, depth + 1, &mut nested);
+        if !nested.is_empty()
+            && let Some(boundaries) = json_string_boundary_map(&text[start..token_end], &decoded)
+        {
+            for (nested_start, nested_end, replacement) in nested {
+                let Ok(start_index) =
+                    boundaries.binary_search_by_key(&nested_start, |(decoded, _)| *decoded)
+                else {
+                    continue;
+                };
+                let Ok(end_index) =
+                    boundaries.binary_search_by_key(&nested_end, |(decoded, _)| *decoded)
+                else {
+                    continue;
+                };
+                replacements.push((
+                    start + boundaries[start_index].1,
+                    start + boundaries[end_index].1,
+                    encode_json_string_fragment(&replacement),
+                ));
+            }
+        }
+        scan_from = token_end;
+    }
+}
+
 fn parse_json_string_at(text: &str, start: usize) -> Option<(usize, String)> {
     let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<String>();
     let value = values.next()?.ok()?;
@@ -153,6 +178,72 @@ fn skip_json_whitespace(text: &str, mut index: usize) -> usize {
         index += 1;
     }
     index
+}
+
+fn skip_diff_prefixed_value_start(text: &str, key_start: usize, index: usize) -> usize {
+    let line_start = text[..key_start].rfind('\n').map_or(0, |offset| offset + 1);
+    let prefix = text
+        .as_bytes()
+        .get(line_start)
+        .copied()
+        .filter(|prefix| matches!(prefix, b'+' | b'-'));
+    let mut value_start = skip_json_whitespace(text, index);
+    while prefix == text.as_bytes().get(value_start).copied()
+        && (value_start == 0 || text.as_bytes().get(value_start - 1) == Some(&b'\n'))
+    {
+        value_start = skip_json_whitespace(text, value_start + 1);
+    }
+    value_start
+}
+
+fn json_string_boundary_map(token: &str, decoded: &str) -> Option<Vec<(usize, usize)>> {
+    let raw = token.strip_prefix('"')?.strip_suffix('"')?;
+    let mut boundaries = vec![(0, 1)];
+    let mut raw_offset = 0;
+    let mut decoded_offset = 0;
+    while raw_offset < raw.len() {
+        let consumed = if raw.as_bytes()[raw_offset] == b'\\' {
+            json_escape_len(&raw[raw_offset..])?
+        } else {
+            raw[raw_offset..].chars().next()?.len_utf8()
+        };
+        let raw_end = raw_offset + consumed;
+        let piece =
+            serde_json::from_str::<String>(&format!("\"{}\"", &raw[raw_offset..raw_end])).ok()?;
+        decoded_offset += piece.len();
+        raw_offset = raw_end;
+        boundaries.push((decoded_offset, raw_offset + 1));
+    }
+    (decoded_offset == decoded.len()).then_some(boundaries)
+}
+
+fn json_escape_len(text: &str) -> Option<usize> {
+    match text.as_bytes().get(1).copied()? {
+        b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => Some(2),
+        b'u' => {
+            let first = u16::from_str_radix(text.get(2..6)?, 16).ok()?;
+            if (0xD800..=0xDBFF).contains(&first) {
+                text.get(6..12)
+                    .filter(|trail| trail.starts_with("\\u"))
+                    .map(|_| 12)
+            } else {
+                Some(6)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn encode_json_string_fragment(text: &str) -> String {
+    serde_json::to_string(text)
+        .ok()
+        .and_then(|encoded| {
+            encoded
+                .strip_prefix('"')
+                .and_then(|inner| inner.strip_suffix('"'))
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "<redacted>".to_string())
 }
 
 fn json_value_end(text: &str, start: usize) -> Option<usize> {
@@ -2209,4 +2300,57 @@ fn round_eleven_preserves_exact_benign_json_and_invalid_property_text() {
         let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
         assert_eq!(detail.output.as_ref(), content);
     }
+}
+
+#[test]
+fn round_twelve_redacts_split_diff_values_after_line_prefixes() {
+    for prefix in ['+', '-'] {
+        let call = ToolCall {
+            id: format!("split-diff-{prefix}"),
+            name: "hash_edit".to_string(),
+            arguments: serde_json::json!({}),
+        };
+        let diff = format!(
+            "{prefix}\"credential\":\n{prefix}{{\n{prefix}\"value\":\"split-diff-secret\"\n{prefix}}}"
+        );
+        let result = ToolResult {
+            tool_name: "hash_edit".to_string(),
+            success: true,
+            content: "updated".to_string(),
+            metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay {
+                edit_diff: Some(diff),
+            },
+        };
+
+        let detail = tool_activity_detail(&call, &result, "hash edit", ActivityStatus::Success);
+        let sanitized = detail.applied_diff.unwrap();
+
+        assert!(!sanitized.contains("split-diff-secret"));
+        assert!(sanitized.contains(&format!("{prefix}\"<redacted>\"")));
+        assert!(sanitized.lines().all(|line| line.starts_with(prefix)));
+    }
+}
+
+#[test]
+fn round_twelve_preserves_unrelated_escapes_in_nested_json_tokens() {
+    let call = ToolCall {
+        id: "nested-token-escapes".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({}),
+    };
+    let content =
+        r#""{\"credential\":\"nested-token-secret\",\"path\":\"a\/b\",\"letter\":\"\u0061\"}""#;
+    let expected = r#""{\"credential\":\"<redacted>\",\"path\":\"a\/b\",\"letter\":\"\u0061\"}""#;
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: content.to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+
+    assert_eq!(detail.output.as_ref(), expected);
 }
