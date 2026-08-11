@@ -8,7 +8,7 @@ use super::{
 use crate::providers::{ChatMessage, ProviderConversationItem, ToolCall};
 use crate::tools::{
     ToolResult, ToolResultDisplay, ToolSettings,
-    process::{recv_pipe_reader_with_timeout, spawn_bounded_pipe_reader},
+    process::{recv_pipe_reader_with_timeout, spawn_blocking_test_pipe_reader},
 };
 use crate::{
     agent::cancellation::AgentCancellation,
@@ -1105,6 +1105,33 @@ fn hook_output_truncation_is_classified_as_failure() {
 
 #[cfg(unix)]
 #[test]
+fn successful_hook_cleans_up_background_descendants() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let settings = HookSettings {
+        enabled: true,
+        before_tool: vec![HookDefinition {
+            label: Some("background".into()),
+            command: "(sleep 0.3; printf late > late-marker) &".into(),
+            failure_policy: Some(HookFailurePolicy::Warn),
+            ..HookDefinition::default()
+        }],
+        ..HookSettings::default()
+    };
+    let runtime = HookRuntime::new(temp.path(), settings, true).unwrap();
+
+    let outcome = runtime.run_before(&call("read", json!({"path":"file.txt"})));
+    std::thread::sleep(Duration::from_millis(500));
+
+    assert!(matches!(outcome.action, HookAction::Continue));
+    assert!(outcome.diagnostics.is_empty(), "{:?}", outcome.diagnostics);
+    assert!(
+        !temp.path().join("late-marker").exists(),
+        "background hook descendant survived successful hook cleanup"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn hook_timeout_uses_failure_policy() {
     let temp = tempfile::TempDir::new().unwrap();
     let settings = HookSettings {
@@ -2028,12 +2055,12 @@ fn canceled_hook_phase_bounds_blocked_stdin_stdout_and_stderr_cleanup() {
 
     let (stdout_release, stdout_block) = std::sync::mpsc::channel();
     let (stderr_release, stderr_block) = std::sync::mpsc::channel();
-    let stdout_reader = spawn_bounded_pipe_reader(
+    let stdout_reader = spawn_blocking_test_pipe_reader(
         BlockingRead(stdout_block),
         64,
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     );
-    let stderr_reader = spawn_bounded_pipe_reader(
+    let stderr_reader = spawn_blocking_test_pipe_reader(
         BlockingRead(stderr_block),
         64,
         Arc::new(std::sync::atomic::AtomicBool::new(false)),

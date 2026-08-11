@@ -17,8 +17,7 @@ impl ToolRuntime {
     pub(super) fn load_skill_markdown(&self, name: &str) -> anyhow::Result<LoadedSkillFile> {
         let skill = self.skills.get(name).ok_or_else(|| {
             anyhow::anyhow!(
-                "unknown skill '{}'; use one of the skills listed in the system prompt",
-                name
+                "unknown skill '{name}'; use one of the skills listed in the system prompt"
             )
         })?;
         let skill_dir = skill
@@ -45,8 +44,7 @@ impl ToolRuntime {
     ) -> anyhow::Result<LoadedSkillFile> {
         let skill = self.skills.get(name).ok_or_else(|| {
             anyhow::anyhow!(
-                "unknown skill '{}'; use one of the skills listed in the system prompt",
-                name
+                "unknown skill '{name}'; use one of the skills listed in the system prompt"
             )
         })?;
         let skill_dir = skill

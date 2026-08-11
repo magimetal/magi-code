@@ -4,4 +4,6 @@
 # native-link crates); see docs/supply-chain/build-proc-macro-inventory.md and ADR-0036.
 # Run from repo root. CI runs this in the rust job so build-time dep drift is visible.
 set -eu
-cargo tree --locked -e build,proc-macro
+# Proc-macro dependencies are included by default; Cargo only supports excluding
+# them (`no-proc-macro`), not selecting them as an edge kind.
+cargo tree --locked -e normal,build

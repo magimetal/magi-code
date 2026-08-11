@@ -256,10 +256,9 @@ mod tests {
         assert_eq!(diagnostics.len(), 1);
         assert!(
             diagnostics[0].contains("not valid UTF-8"),
-            "{:?}",
-            diagnostics
+            "{diagnostics:?}"
         );
-        assert!(!diagnostics[0].contains("0xff"), "{:?}", diagnostics);
+        assert!(!diagnostics[0].contains("0xff"), "{diagnostics:?}");
 
         fs::create_dir_all(root.join("large/deep")).unwrap();
         fs::write(
@@ -276,7 +275,7 @@ mod tests {
             &HashSet::new(),
         );
         assert_eq!(diagnostics.len(), 1);
-        assert!(diagnostics[0].contains("limit is"), "{:?}", diagnostics);
-        assert!(!diagnostics[0].contains("xxxx"), "{:?}", diagnostics);
+        assert!(diagnostics[0].contains("limit is"), "{diagnostics:?}");
+        assert!(!diagnostics[0].contains("xxxx"), "{diagnostics:?}");
     }
 }
