@@ -343,6 +343,89 @@ fn print_mode_streams_and_persists_session_with_local_provider() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn print_mode_successful_hook_cleans_up_background_descendants() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let workdir = temp.path().join("workdir");
+    let mc_home = temp.path().join("mc-home");
+    fs::create_dir_all(&workdir).expect("create workdir");
+    fs::create_dir_all(&mc_home).expect("create mc home");
+    fs::write(workdir.join("fixture.txt"), "fixture contents\n").expect("write fixture");
+
+    let server = start_local_sse_server();
+    let settings = serde_json::json!({
+        "provider": "local-fixture",
+        "model": "smoke-model",
+        "custom_providers": {
+            "local-fixture": {
+                "label": "Local Fixture",
+                "base_url": server.base_url,
+            }
+        },
+        "hooks": {
+            "enabled": true,
+            "before_tool": [{
+                "label": "background-cleanup",
+                "command": "(sleep 0.3; printf late > late-marker) &",
+                "include_tools": ["read"]
+            }]
+        }
+    });
+    fs::write(
+        mc_home.join("settings.json"),
+        serde_json::to_string_pretty(&settings).expect("settings json"),
+    )
+    .expect("write settings");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .current_dir(&workdir)
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["--print", "read fixture"])
+        .output()
+        .expect("failed to run magi-code --print");
+    server.join();
+    thread::sleep(Duration::from_millis(500));
+
+    assert!(output.status.success(), "status: {}", output.status);
+    assert!(
+        output.stderr.is_empty(),
+        "stderr should be empty after successful hook cleanup: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !workdir.join("late-marker").exists(),
+        "background hook descendant survived cleanup and wrote late-marker"
+    );
+    let session_files = fs::read_dir(mc_home.join("sessions"))
+        .expect("read sessions dir")
+        .map(|entry| entry.expect("session dir entry").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "jsonl")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(session_files.len(), 1, "sessions: {session_files:?}");
+    let session_text = fs::read_to_string(&session_files[0]).expect("read session jsonl");
+    let hook_succeeded = session_text.lines().any(|line| {
+        let event: serde_json::Value = serde_json::from_str(line).expect("valid session event");
+        event["event_type"] == "hook_lifecycle"
+            && event["payload"]["label"] == "background-cleanup"
+            && event["payload"]["status"] == "success"
+    });
+    assert!(
+        hook_succeeded,
+        "successful hook lifecycle was not persisted"
+    );
+
+    let stdout = String::from_utf8(output.stdout).expect("print output should be utf-8");
+    println!("magi-code --print status: {}", output.status);
+    println!("magi-code --print output:\n{stdout}");
+    println!("hook lifecycle: background-cleanup -> success");
+    println!("after 500 ms: late-marker exists = false");
+}
+
 struct LocalSseServer {
     base_url: String,
     handle: thread::JoinHandle<()>,
