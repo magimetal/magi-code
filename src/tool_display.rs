@@ -80,6 +80,9 @@ fn sanitize_detail_output(text: &str) -> String {
         return serialize_sanitized_json(&sanitize_detail_json(&value), text.contains('\n'));
     }
 
+    let prefixed = sanitize_prefixed_json_blocks(text);
+    let text = prefixed.as_str();
+
     let mut output = String::with_capacity(text.len());
     let mut copied_through = 0;
     let mut scan_from = 0;
@@ -116,6 +119,70 @@ fn sanitize_detail_output(text: &str) -> String {
         scan_from = end;
     }
     output.push_str(&sanitize_display_text(&text[copied_through..]));
+    output
+}
+
+fn sanitize_prefixed_json_blocks(text: &str) -> String {
+    let lines = text.split_inclusive('\n').collect::<Vec<_>>();
+    let mut output = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        let content = line.trim_end_matches(['\r', '\n']);
+        let Some(prefix @ ('+' | '-' | ' ')) = content.chars().next() else {
+            output.push_str(line);
+            index += 1;
+            continue;
+        };
+        let unprefixed = &content[prefix.len_utf8()..];
+        if !matches!(unprefixed.trim_start().chars().next(), Some('{' | '[')) {
+            output.push_str(line);
+            index += 1;
+            continue;
+        }
+
+        let mut candidate = String::new();
+        let mut end = index;
+        let mut replacement = None;
+        while end < lines.len() {
+            let candidate_line = lines[end];
+            let candidate_content = candidate_line.trim_end_matches(['\r', '\n']);
+            if !candidate_content.starts_with(prefix) {
+                break;
+            }
+            candidate.push_str(&candidate_content[prefix.len_utf8()..]);
+            if candidate_line.ends_with('\n') {
+                candidate.push('\n');
+            }
+            if let Ok(value) = serde_json::from_str::<Value>(&candidate) {
+                let sanitized = sanitize_detail_json(&value);
+                if sanitized != value {
+                    replacement = Some((
+                        end,
+                        serialize_sanitized_json(&sanitized, candidate.contains('\n')),
+                    ));
+                }
+                break;
+            }
+            end += 1;
+        }
+
+        if let Some((end, replacement)) = replacement {
+            let preserve_final_newline = lines[end].ends_with('\n');
+            let replacement_lines = replacement.split('\n').collect::<Vec<_>>();
+            for (replacement_index, replacement_line) in replacement_lines.iter().enumerate() {
+                output.push(prefix);
+                output.push_str(replacement_line);
+                if replacement_index + 1 < replacement_lines.len() || preserve_final_newline {
+                    output.push('\n');
+                }
+            }
+            index = end + 1;
+        } else {
+            output.push_str(line);
+            index += 1;
+        }
+    }
     output
 }
 
@@ -1970,4 +2037,47 @@ fn round_seven_redacts_embedded_json_in_output_and_diff() {
     assert!(!diff.contains(diff_secret));
     assert!(diff.contains("+config ="));
     assert!(diff.contains("\"enabled\": true"));
+}
+
+#[test]
+fn round_eight_redacts_prefixed_json_and_common_credential_keys() {
+    let secrets = [
+        ("aws_secret_access_key", "aws-secret"),
+        ("aws_session_token", "aws-session"),
+        ("session_token", "session-secret"),
+        ("secret_key", "generic-secret"),
+    ];
+    let call = ToolCall {
+        id: "prefixed-credentials".to_string(),
+        name: "hash_edit".to_string(),
+        arguments: serde_json::json!({
+            "aws_secret_access_key": secrets[0].1,
+            "aws_session_token": secrets[1].1,
+            "session_token": secrets[2].1,
+            "secret_key": secrets[3].1,
+            "input_tokens": 42
+        }),
+    };
+    let result = ToolResult {
+        tool_name: "hash_edit".to_string(),
+        success: true,
+        content: format!("{{\"aws_secret_access_key\":\"{}\"}}", secrets[0].1),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay {
+            edit_diff: Some(
+                "+{\"credential\": {\n+\"value\":\"diff-nested-secret\"\n+}}".to_string(),
+            ),
+        },
+    };
+
+    let detail = tool_activity_detail(&call, &result, "hash edit", ActivityStatus::Success);
+
+    for (key, secret) in secrets {
+        assert_eq!(detail.params[key], "<redacted>");
+        assert!(!detail.output.contains(secret));
+    }
+    assert_eq!(detail.params["input_tokens"], 42);
+    let diff = detail.applied_diff.unwrap();
+    assert!(!diff.contains("diff-nested-secret"));
+    assert!(diff.lines().all(|line| line.starts_with('+')));
 }

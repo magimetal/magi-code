@@ -391,6 +391,8 @@ fn pending_may_start_secret(text: &str) -> bool {
         "authorization",
         "bearer",
         "credential",
+        "aws_",
+        "session_",
         "password",
         "passwd",
         "secret",
@@ -425,6 +427,10 @@ pub(crate) fn is_credential_like_key(key: &str) -> bool {
             | "bearer"
             | "credential"
             | "credentials"
+            | "aws_secret_access_key"
+            | "aws_session_token"
+            | "session_token"
+            | "secret_key"
             | "api_key"
             | "apikey"
             | "password"
@@ -446,6 +452,10 @@ pub(crate) fn is_credential_like_key(key: &str) -> bool {
             | "chatgpt_account_id"
     ) || normalized.ends_with("_api_key")
         || normalized.ends_with("_secret")
+        || normalized.ends_with("_secret_access_key")
+        || normalized.ends_with("_session_token")
+        || normalized.ends_with("_secret_key")
+        || normalized.ends_with("_token")
         || normalized.ends_with("_credential")
         || normalized.ends_with("_credentials")
 }
@@ -492,7 +502,7 @@ fn assignment_regex() -> &'static Regex {
     REGEX.get_or_init(|| {
         Regex::new(
             r#"(?ix)
-            (?P<key>["']?\b(?:authorization|bearer|credentials?|exa[_-]?api[_-]?key|api[_-]?key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|account[_-]?id|accountId|chatgpt-account-id)\b["']?)
+            (?P<key>["']?\b(?:authorization|bearer|credentials?|(?:aws[_-]?)?secret[_-]access[_-]key|(?:aws[_-]?)?session[_-]token|secret[_-]key|exa[_-]?api[_-]?key|api[_-]?key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|account[_-]?id|accountId|chatgpt-account-id)\b["']?)
             (?P<sep>\s*[:=]\s*)
             (?P<value>"[^"]*"|'[^']*'|[^\s,;}]+)
             "#,
