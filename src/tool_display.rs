@@ -43,7 +43,7 @@ pub(crate) fn tool_activity_detail(
         params: sanitize_detail_json(&call.arguments),
         metadata: sanitize_detail_json(&result.metadata),
         status,
-        output: Arc::from(sanitize_display_text(&result.content)),
+        output: Arc::from(sanitize_detail_output(&result.content)),
         applied_diff: result
             .display
             .edit_diff
@@ -73,6 +73,19 @@ fn sanitize_detail_json(value: &Value) -> Value {
         Value::String(text) => Value::String(sanitize_display_text(text)),
         other => other.clone(),
     }
+}
+
+fn sanitize_detail_output(text: &str) -> String {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return sanitize_display_text(text);
+    };
+    let sanitized = sanitize_detail_json(&value);
+    let serialized = if text.contains('\n') {
+        serde_json::to_string_pretty(&sanitized)
+    } else {
+        serde_json::to_string(&sanitized)
+    };
+    serialized.unwrap_or_else(|_| sanitize_display_text(text))
 }
 
 pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
@@ -1859,4 +1872,28 @@ fn round_four_redacts_credential_and_bearer_detail_values() {
     assert_eq!(detail.metadata, serde_json::json!({"bearer":"<redacted>"}));
     assert!(!detail.output.contains("opaque-bearer"));
     assert!(detail.output.contains("<redacted>"));
+}
+
+#[test]
+fn round_six_structurally_redacts_nested_json_output_credentials() {
+    let call = ToolCall {
+        id: "nested-credential-detail".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({}),
+    };
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: "{\n  \"credential\": {\n    \"value\": \"opaque-secret\"\n  },\n  \"visible\": true\n}"
+            .to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+    let output: Value = serde_json::from_str(&detail.output).unwrap();
+
+    assert_eq!(output["credential"], "<redacted>");
+    assert_eq!(output["visible"], true);
+    assert!(!detail.output.contains("opaque-secret"));
 }
