@@ -114,7 +114,10 @@ impl SubagentActivitySink {
     pub(super) fn emit_activity_event_raw(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
         let allowed_after_cancel = matches!(
             event,
-            ActivityEvent::ToolStartedDetail { .. }
+            ActivityEvent::Started {
+                kind: ActivityKind::Tool,
+                ..
+            } | ActivityEvent::ToolStartedDetail { .. }
                 | ActivityEvent::Finished {
                     status: ActivityStatus::Canceled,
                     ..

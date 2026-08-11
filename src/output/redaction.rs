@@ -461,7 +461,7 @@ fn github_token_regex() -> &'static Regex {
 
 fn aws_access_key_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"\bAKIA[0-9A-Z]{16}\b").unwrap())
+    REGEX.get_or_init(|| Regex::new(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b").unwrap())
 }
 
 fn data_url_base64_regex() -> &'static Regex {
@@ -772,15 +772,18 @@ mod tests {
 }
 
 #[test]
-fn high_confidence_credentials_redact_without_hiding_code_or_counters() {
+fn display_safety_redacts_high_confidence_credentials_without_hiding_code_or_counters() {
     let pem = "-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----";
     let github = "ghp_123456789012345678901234567890";
     let aws = "AKIAIOSFODNN7EXAMPLE";
-    let input =
-        format!("github={github} aws={aws} pem={pem} input_tokens=42 output_tokens=7 code=counter");
+    let temporary_aws = "ASIAIOSFODNN7EXAMPLE";
+    let input = format!(
+        "github={github} aws={aws} temporary_aws={temporary_aws} pem={pem} input_tokens=42 output_tokens=7 code=counter"
+    );
     let output = redact_sensitive_text(&input);
     assert!(!output.contains(github));
     assert!(!output.contains(aws));
+    assert!(!output.contains(temporary_aws));
     assert!(!output.contains("BEGIN PRIVATE KEY"));
     assert!(output.contains("input_tokens=42"));
     assert!(output.contains("output_tokens=7"));

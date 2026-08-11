@@ -59,12 +59,13 @@ fn sanitize_detail_json(value: &Value) -> Value {
             object
                 .iter()
                 .map(|(key, value)| {
-                    let value = if is_credential_like_key(key) {
+                    let key = sanitize_display_text(key);
+                    let value = if is_credential_like_key(&key) {
                         Value::String("<redacted>".to_string())
                     } else {
                         sanitize_detail_json(value)
                     };
-                    (sanitize_display_text(key), value)
+                    (key, value)
                 })
                 .collect(),
         ),
@@ -1823,4 +1824,16 @@ fn structured_detail_matrix_preserves_exact_params_metadata_and_output() {
         assert_eq!(detail.output.as_ref(), format!("{name}-final-sentinel"));
         assert_eq!(detail.tool_name.as_ref(), name);
     }
+}
+
+#[test]
+fn display_safety_classifies_sanitized_credential_keys() {
+    let call = ToolCall {
+        id: "sanitized-key".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({"api_\u{1b}[31mkey":"must-not-display"}),
+    };
+    let detail = tool_activity_detail_pending(&call, "dynamic", ActivityStatus::Running);
+
+    assert_eq!(detail.params, serde_json::json!({"api_key":"<redacted>"}));
 }

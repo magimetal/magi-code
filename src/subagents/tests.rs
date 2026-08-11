@@ -146,7 +146,7 @@ fn subagent_activity_sink_delivers_only_terminal_canceled_after_cancel() {
 }
 
 #[test]
-fn subagent_activity_sink_preserves_tool_detail_when_canceled_after_start() {
+fn display_safety_preserves_tool_start_pair_during_cancellation() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let captured = events.clone();
     let sender: ActivitySender = Arc::new(move |event| captured.lock().unwrap().push(event));
@@ -166,6 +166,7 @@ fn subagent_activity_sink_preserves_tool_detail_when_canceled_after_start() {
         name: "bash".to_string(),
         arguments: json!({"command":"printf retained","timeout":5}),
     };
+    handle.cancel();
     sink.activity_event(ActivityEvent::Started {
         id: ActivityId::new("child-tool"),
         parent_id: Some(ActivityId::new("task-cancel-tool")),
@@ -174,7 +175,6 @@ fn subagent_activity_sink_preserves_tool_detail_when_canceled_after_start() {
         metadata: ActivityMetadata::new("bash printf retained"),
     })
     .unwrap();
-    handle.cancel();
     sink.output_event(OutputEvent::ToolStarted {
         call: Box::new(call),
         label: "bash printf retained".to_string(),
@@ -183,6 +183,15 @@ fn subagent_activity_sink_preserves_tool_detail_when_canceled_after_start() {
 
     let events = events.lock().unwrap();
     assert_eq!(events.len(), 2);
+    assert!(matches!(
+        &events[0],
+        ActivityEvent::Started {
+            id,
+            parent_id: Some(parent_id),
+            kind: ActivityKind::Tool,
+            ..
+        } if id.as_str() == "child-tool" && parent_id.as_str() == "task-cancel-tool"
+    ));
     assert!(matches!(
         &events[1],
         ActivityEvent::ToolStartedDetail { id, detail }
