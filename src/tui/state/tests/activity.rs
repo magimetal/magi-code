@@ -355,6 +355,32 @@ fn round_ten_detail_projection_filters_overwide_graphemes_like_ratatui() {
 }
 
 #[test]
+fn round_thirteen_detail_projection_keeps_wide_graphemes_observable() {
+    let mut state = MissionControlState::default();
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id: ActivityId::new("tool-wide-fallback"),
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "dynamic".into(),
+            label: "wide fallback".into(),
+            params: serde_json::json!({}),
+            metadata: serde_json::json!({}),
+            status: ActivityStatus::Success,
+            output: std::sync::Arc::from("🙂"),
+            applied_diff: None,
+        },
+    });
+
+    let rendered = state
+        .visible_activity_body_lines(0, usize::MAX, 1)
+        .iter()
+        .map(DisplayLine::plain_text)
+        .collect::<Vec<_>>();
+
+    assert!(rendered.iter().any(|line| line == "�"));
+    assert_eq!(state.detail_body_visual_rows(1), rendered.len());
+}
+
+#[test]
 fn cold_detail_scroll_clamps_empty_short_and_zero_height_content() {
     let mut empty = MissionControlState::default();
     assert!(!empty.scroll_detail_down_by(1, 10, 80));

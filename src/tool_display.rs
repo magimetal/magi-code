@@ -1,7 +1,7 @@
 use crate::{
     output::{
         ActivityStatus, ToolActivityDetail, ToolStatus, is_credential_like_key,
-        redact_sensitive_text, sanitize_display_text,
+        redact_sensitive_text, sanitize_display_controls, sanitize_display_text,
     },
     providers::ToolCall,
     subagents::SubagentsOutput,
@@ -55,23 +55,37 @@ pub(crate) fn tool_activity_detail(
 
 fn sanitize_detail_json(value: &Value) -> Value {
     match value {
-        Value::Object(object) => Value::Object(
-            object
-                .iter()
-                .map(|(key, value)| {
-                    let key = sanitize_display_text(key);
-                    let value = if is_credential_like_key(&key) {
-                        Value::String("<redacted>".to_string())
-                    } else {
-                        sanitize_detail_json(value)
-                    };
-                    (key, value)
-                })
-                .collect(),
-        ),
+        Value::Object(object) => {
+            let mut sanitized = serde_json::Map::new();
+            for (key, value) in object {
+                let key = sanitize_display_text(key);
+                let value = if is_credential_like_key(&key) {
+                    Value::String("<redacted>".to_string())
+                } else {
+                    sanitize_detail_json(value)
+                };
+                let key = unique_sanitized_key(&sanitized, key);
+                sanitized.insert(key, value);
+            }
+            Value::Object(sanitized)
+        }
         Value::Array(values) => Value::Array(values.iter().map(sanitize_detail_json).collect()),
         Value::String(text) => Value::String(sanitize_detail_output(text)),
         other => other.clone(),
+    }
+}
+
+fn unique_sanitized_key(object: &serde_json::Map<String, Value>, key: String) -> String {
+    if !object.contains_key(&key) {
+        return key;
+    }
+    let mut index = 2usize;
+    loop {
+        let candidate = format!("{key} [{index}]");
+        if !object.contains_key(&candidate) {
+            return candidate;
+        }
+        index += 1;
     }
 }
 
@@ -126,7 +140,7 @@ fn collect_detail_replacements(
             if is_credential_like_key(&key) {
                 let value_start = skip_diff_prefixed_value_start(text, start, after_token + 1);
                 let value_end = json_value_end(text, value_start).unwrap_or(text.len());
-                let mut replacement = text[start..value_start].to_string();
+                let mut replacement = sanitize_display_controls(&text[start..value_start]);
                 replacement.push_str("\"<redacted>\"");
                 replacements.push((start, value_end, replacement));
                 scan_from = value_end.max(value_start + 1).min(text.len());
@@ -2353,4 +2367,44 @@ fn round_twelve_preserves_unrelated_escapes_in_nested_json_tokens() {
     let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
 
     assert_eq!(detail.output.as_ref(), expected);
+}
+
+#[test]
+fn round_thirteen_normalizes_sensitive_prefix_controls() {
+    let call = ToolCall {
+        id: "credential-prefix-controls".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({}),
+    };
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: "{\"credential\":\r\"prefix-secret\"}".to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+
+    assert!(!detail.output.contains('\r'));
+    assert!(!detail.output.contains("prefix-secret"));
+    assert_eq!(detail.output.as_ref(), "{\"credential\":\n\"<redacted>\"}");
+}
+
+#[test]
+fn round_thirteen_preserves_values_when_sanitized_keys_collide() {
+    let mut arguments = serde_json::Map::new();
+    arguments.insert("field".to_string(), serde_json::json!("first"));
+    arguments.insert("field\u{1}".to_string(), serde_json::json!("second"));
+    let call = ToolCall {
+        id: "sanitized-key-collision".to_string(),
+        name: "dynamic".to_string(),
+        arguments: Value::Object(arguments),
+    };
+
+    let detail = tool_activity_detail_pending(&call, "dynamic", ActivityStatus::Running);
+
+    assert_eq!(detail.params["field"], "first");
+    assert_eq!(detail.params["field [2]"], "second");
+    assert_eq!(detail.params.as_object().unwrap().len(), 2);
 }

@@ -374,10 +374,8 @@ impl MissionControlState {
                 if grapheme.chars().any(char::is_control) {
                     continue;
                 }
-                let width = unicode_width::UnicodeWidthStr::width(grapheme);
-                if width > usize::from(wrap_width) {
-                    continue;
-                }
+                let width =
+                    unicode_width::UnicodeWidthStr::width(grapheme).min(usize::from(wrap_width));
                 if column > 0 && column.saturating_add(width) > usize::from(wrap_width) {
                     total_rows = total_rows.saturating_add(1);
                     column = 0;
@@ -454,14 +452,17 @@ impl MissionControlState {
             let from = start.max(span_start).min(span_end);
             let to = end.min(span_end).max(from);
             if from < to {
-                let text = span.text[from - span_start..to - span_start]
-                    .graphemes(true)
-                    .filter(|grapheme| {
-                        !grapheme.chars().any(char::is_control)
-                            && unicode_width::UnicodeWidthStr::width(*grapheme)
-                                <= usize::from(wrap_width)
-                    })
-                    .collect::<String>();
+                let mut text = String::new();
+                for grapheme in span.text[from - span_start..to - span_start].graphemes(true) {
+                    if grapheme.chars().any(char::is_control) {
+                        continue;
+                    }
+                    if unicode_width::UnicodeWidthStr::width(grapheme) > usize::from(wrap_width) {
+                        text.push('\u{fffd}');
+                    } else {
+                        text.push_str(grapheme);
+                    }
+                }
                 if !text.is_empty() {
                     spans.push(crate::rendering::DisplaySpan::new(text, span.role));
                 }

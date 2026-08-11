@@ -14,6 +14,10 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 }
 
 pub(crate) fn sanitize_display_text(text: &str) -> String {
+    redact_sensitive_text(&sanitize_display_controls(text))
+}
+
+pub(crate) fn sanitize_display_controls(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -54,7 +58,7 @@ pub(crate) fn sanitize_display_text(text: &str) -> String {
             Some(_) | None => {}
         }
     }
-    redact_sensitive_text(&out)
+    out
 }
 
 #[derive(Debug, Default, Clone)]
