@@ -48,7 +48,7 @@ pub(crate) fn tool_activity_detail(
             .display
             .edit_diff
             .as_deref()
-            .map(sanitize_display_text)
+            .map(sanitize_detail_output)
             .map(Arc::from),
     }
 }
@@ -76,16 +76,56 @@ fn sanitize_detail_json(value: &Value) -> Value {
 }
 
 fn sanitize_detail_output(text: &str) -> String {
-    let Ok(value) = serde_json::from_str::<Value>(text) else {
-        return sanitize_display_text(text);
-    };
-    let sanitized = sanitize_detail_json(&value);
-    let serialized = if text.contains('\n') {
-        serde_json::to_string_pretty(&sanitized)
+    if let Ok(value) = serde_json::from_str::<Value>(text) {
+        return serialize_sanitized_json(&sanitize_detail_json(&value), text.contains('\n'));
+    }
+
+    let mut output = String::with_capacity(text.len());
+    let mut copied_through = 0;
+    let mut scan_from = 0;
+    while scan_from < text.len() {
+        let Some((relative_start, opening)) = text[scan_from..]
+            .char_indices()
+            .find(|(_, ch)| matches!(ch, '{' | '['))
+        else {
+            break;
+        };
+        let start = scan_from + relative_start;
+        let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
+        let Some(Ok(value)) = values.next() else {
+            scan_from = start + opening.len_utf8();
+            continue;
+        };
+        let consumed = values.byte_offset();
+        if consumed == 0 {
+            scan_from = start + opening.len_utf8();
+            continue;
+        }
+        let sanitized = sanitize_detail_json(&value);
+        if sanitized == value {
+            scan_from = start + opening.len_utf8();
+            continue;
+        }
+        let end = start + consumed;
+        output.push_str(&sanitize_display_text(&text[copied_through..start]));
+        output.push_str(&serialize_sanitized_json(
+            &sanitized,
+            text[start..end].contains('\n'),
+        ));
+        copied_through = end;
+        scan_from = end;
+    }
+    output.push_str(&sanitize_display_text(&text[copied_through..]));
+    output
+}
+
+fn serialize_sanitized_json(value: &Value, multiline: bool) -> String {
+    let serialized = if multiline {
+        serde_json::to_string_pretty(value)
     } else {
-        serde_json::to_string(&sanitized)
+        serde_json::to_string(value)
     };
-    serialized.unwrap_or_else(|_| sanitize_display_text(text))
+    serialized.unwrap_or_else(|_| "<redacted>".to_string())
 }
 
 pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
@@ -1896,4 +1936,38 @@ fn round_six_structurally_redacts_nested_json_output_credentials() {
     assert_eq!(output["credential"], "<redacted>");
     assert_eq!(output["visible"], true);
     assert!(!detail.output.contains("opaque-secret"));
+}
+
+#[test]
+fn round_seven_redacts_embedded_json_in_output_and_diff() {
+    let output_secret = "embedded-output-secret";
+    let diff_secret = "embedded-diff-secret";
+    let call = ToolCall {
+        id: "embedded-credential-detail".to_string(),
+        name: "hash_edit".to_string(),
+        arguments: serde_json::json!({}),
+    };
+    let result = ToolResult {
+        tool_name: "hash_edit".to_string(),
+        success: true,
+        content: format!(
+            "Result:\n{{\"credential\": {{\n\"value\":\"{output_secret}\"}}, \"visible\": true}}\nComplete"
+        ),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay {
+            edit_diff: Some(format!(
+                "+config = {{\"bearer\": {{\n\"value\":\"{diff_secret}\"}}, \"enabled\": true}}"
+            )),
+        },
+    };
+
+    let detail = tool_activity_detail(&call, &result, "hash edit", ActivityStatus::Success);
+
+    assert!(!detail.output.contains(output_secret));
+    assert!(detail.output.contains("Result:"));
+    assert!(detail.output.contains("Complete"));
+    let diff = detail.applied_diff.unwrap();
+    assert!(!diff.contains(diff_secret));
+    assert!(diff.contains("+config ="));
+    assert!(diff.contains("\"enabled\": true"));
 }
