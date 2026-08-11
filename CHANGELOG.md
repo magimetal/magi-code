@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed automatic compaction at settled tool-continuation boundaries, preserving replayable tool progress under a recoverable status and allowing up to four compactions after distinct provider-visible growth phases in one run, including after preflight compaction; incomplete-stream, reasoning-only, and TTSR recovery paths remain excluded.
+
 ## [0.63.3] - 2026-08-10
 
 ### Fixed

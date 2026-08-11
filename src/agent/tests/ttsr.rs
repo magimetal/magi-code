@@ -30,6 +30,7 @@ fn ttsr_run_request<'a, 'sink>(
         initial_instructions: &[],
         ttsr: enabled_ttsr_settings(),
         herdr_reporter: None,
+        continuation_auto_compaction_policy: None,
     }
 }
 
@@ -90,6 +91,30 @@ fn ttsr_match_aborts_and_retries_with_reminder() {
     assert!(!events.iter().any(|event| {
         event.event_type == "turn_status" && event.payload["status"] == "cancelled"
     }));
+}
+
+#[test]
+fn ttsr_retry_blocks_soft_compaction_after_tool_growth() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "large enough").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![text("git reset --hard"), done()],
+        read_done("recovery_read"),
+        text_done("safe after tool"),
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut request = ttsr_run_request("say", temp.path(), None, None);
+    request.tools = Some(&tools);
+    request.continuation_auto_compaction_policy = Some((1, "1 token".to_string()));
+
+    let output = agent
+        .run_print_with_tools_streaming_output_cancellable(&provider, request)
+        .unwrap();
+
+    assert_eq!(provider.requests().len(), 3);
+    assert_eq!(output.text, "safe after tool");
+    assert!(output.auto_compaction_blocked_by_recovery);
 }
 
 #[test]

@@ -168,6 +168,7 @@ struct ReplayTurn {
     saw_turn_incomplete_marker: bool,
     saw_turn_cancelled_marker: bool,
     saw_turn_failed_marker: bool,
+    saw_turn_compaction_marker: bool,
     saw_turn_complete_marker: bool,
     provider_failure_categories: Vec<&'static str>,
     abort_recoveries: Vec<AbortRecovery>,
@@ -339,8 +340,12 @@ impl ConversationReplayBuilder {
                                 self.assistant_chunks_in_current_response = true;
                             }
                         }
-                        Some("failed") => {
-                            turn.saw_turn_failed_marker = true;
+                        Some(status @ ("failed" | "compaction_required")) => {
+                            if status == "failed" {
+                                turn.saw_turn_failed_marker = true;
+                            } else {
+                                turn.saw_turn_compaction_marker = true;
+                            }
                             if !self.assistant_chunks_in_current_response
                                 && self.pending_assistant.trim().is_empty()
                                 && let Some(text) =
@@ -394,6 +399,7 @@ impl ConversationReplayBuilder {
                 && !turn.saw_turn_incomplete_marker
                 && !turn.saw_turn_cancelled_marker
                 && !turn.saw_turn_failed_marker
+                && !turn.saw_turn_compaction_marker
                 && !turn.saw_turn_complete_marker
         })
     }
@@ -407,7 +413,9 @@ impl ConversationReplayBuilder {
             self.exact_provider_call_ids.remove(call_id);
         }
         let turn_incomplete = turn.saw_turn_incomplete_marker;
-        let turn_partial_terminal = turn.saw_turn_cancelled_marker || turn.saw_turn_failed_marker;
+        let turn_partial_terminal = turn.saw_turn_cancelled_marker
+            || turn.saw_turn_failed_marker
+            || turn.saw_turn_compaction_marker;
         let committed = turn.saw_completed_assistant
             || turn.saw_provider_success_completion
             || turn.saw_turn_complete_marker;

@@ -50,6 +50,67 @@ fn reasoning_only_turn_auto_continues_once() {
 }
 
 #[test]
+fn reasoning_only_recovery_blocks_soft_compaction_after_tool_growth() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "large enough").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::ReasoningSummaryComplete("thinking only".to_string()),
+            done(),
+        ],
+        read_done("recovery_read"),
+        text_done("done"),
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                tools: Some(&tools),
+                continuation_auto_compaction_policy: Some((1, "1 token".to_string())),
+                ..run_request("read after reasoning", temp.path())
+            },
+        )
+        .unwrap();
+
+    assert_eq!(provider.requests().len(), 3);
+    assert_eq!(output.text, "done");
+    assert!(output.auto_compaction_blocked_by_recovery);
+}
+
+#[test]
+fn incomplete_stream_recovery_blocks_soft_compaction_after_tool_growth() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "large enough").unwrap();
+    let provider = AutoContinueProvider::new(vec![
+        AutoContinueStep::TextThenEligibleTimeout("partial "),
+        AutoContinueStep::ReadThenDone,
+        AutoContinueStep::TextThenDone("done"),
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                tools: Some(&tools),
+                continuation_auto_compaction_policy: Some((1, "1 token".to_string())),
+                ..run_request("read after incomplete stream", temp.path())
+            },
+        )
+        .unwrap();
+
+    assert_eq!(provider.requests().len(), 3);
+    assert!(output.text.contains("partial"));
+    assert!(output.text.contains("done"));
+    assert!(output.recovered_incomplete_stream);
+    assert!(output.auto_compaction_blocked_by_recovery);
+}
+
+#[test]
 fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() {
     // Large count is fixture data for optimization measurement, not a runtime ceiling.
     let temp = tempfile::TempDir::new().unwrap();
@@ -204,6 +265,7 @@ fn steering_persistence_failure_retains_queue_and_blocks_continuation() {
     let mut output_sink = None;
     let error = super::super::inject_steering_update_at_continuation_boundary(
         Some(&steering),
+        steering.observe_collapsed(),
         &mut turn_state,
         &persistence,
         &mut output_sink,
@@ -224,6 +286,44 @@ fn steering_persistence_failure_retains_queue_and_blocks_continuation() {
             .unwrap()
             .iter()
             .any(|event| event.event_type == "user_input")
+    );
+}
+
+#[test]
+fn steering_boundary_injects_only_observed_batch_and_leaves_later_input_queued() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let steering = AgentSteering::new();
+    steering.try_enqueue("projected input".to_string()).unwrap();
+    let projected_batch = steering.observe_collapsed();
+    steering.try_enqueue("later input".to_string()).unwrap();
+    let persistence = SessionPersistence::new(Some(&session), temp.path());
+    let mut turn_state = AgentTurnState::default();
+    let mut output_sink = None;
+
+    assert!(
+        super::super::inject_steering_update_at_continuation_boundary(
+            Some(&steering),
+            projected_batch,
+            &mut turn_state,
+            &persistence,
+            &mut output_sink,
+        )
+        .unwrap()
+    );
+
+    assert_eq!(steering.pending_count(), 1);
+    assert_eq!(
+        steering.observe_collapsed().unwrap().text,
+        "Steering update from user while current run was active:\n\nlater input"
+    );
+    let persisted = session.read_events().unwrap();
+    assert_eq!(persisted.len(), 1);
+    assert_eq!(
+        persisted[0].payload["text"],
+        "Steering update from user while current run was active:\n\nprojected input"
     );
 }
 
@@ -412,6 +512,7 @@ fn after_assistant_hook_context_follows_text_before_steering_continuation() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
             steering,
         )
@@ -460,6 +561,7 @@ fn final_assistant_boundary_without_pending_steering_emits_no_diagnostic() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
             AgentSteering::new(),
         )
@@ -1066,6 +1168,7 @@ fn tool_output_compression_changes_provider_output_only() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap();
@@ -1131,6 +1234,7 @@ fn cancellation_during_provider_callback_stops_before_tool_dispatch() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap_err();
@@ -1187,6 +1291,7 @@ fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap();
@@ -1245,6 +1350,7 @@ fn before_hook_block_prevents_target_tool_dispatch() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap();
@@ -1303,6 +1409,7 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap_err()
@@ -1370,6 +1477,7 @@ fn after_hook_block_action_stops_before_provider_continuation() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap_err()

@@ -24,7 +24,7 @@ use self::{
         collect_provider_events,
     },
     session_persistence::{SessionPersistence, emit_replay_diagnostics},
-    steering::AgentSteering,
+    steering::{AgentSteering, SteeringBatch},
     subdir_instructions::SubdirInstructionState,
     tool_lifecycle::{
         ToolLifecycleRun, record_provider_context_item, run_message_phase_hooks, run_tool_lifecycle,
@@ -66,11 +66,12 @@ use std::{
 
 fn inject_steering_update_at_continuation_boundary(
     steering: Option<&AgentSteering>,
+    batch: Option<SteeringBatch>,
     turn_state: &mut AgentTurnState,
     session_persistence: &SessionPersistence<'_>,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
 ) -> anyhow::Result<bool> {
-    let Some(batch) = steering.and_then(AgentSteering::observe_collapsed) else {
+    let Some(batch) = batch else {
         return Ok(false);
     };
 
@@ -166,6 +167,7 @@ pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) initial_instructions: &'a [InstructionFile],
     pub(crate) ttsr: crate::config::TtsrSettings,
     pub(crate) herdr_reporter: Option<HerdrReporter>,
+    pub(crate) continuation_auto_compaction_policy: Option<(usize, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,6 +260,7 @@ pub struct AgentRunOutput {
     pub tool_results: Vec<ToolResult>,
     pub(crate) persistence_degraded: bool,
     pub(crate) recovered_incomplete_stream: bool,
+    pub(crate) auto_compaction_blocked_by_recovery: bool,
 }
 
 #[derive(Debug)]
@@ -920,6 +923,7 @@ impl AgentSession {
                 initial_instructions: &[],
                 ttsr: crate::config::TtsrSettings::default(),
                 herdr_reporter: None,
+                continuation_auto_compaction_policy: None,
             },
             None,
             false,
@@ -973,7 +977,22 @@ impl AgentSession {
                 match self.build_turn_request_and_emit_context_usage(&mut state, &mut run) {
                     Ok(request) => request,
                     Err(error) => {
-                        let _ = self.record_terminal_failure(&mut state, &mut run, &error);
+                        state.output.persistence_degraded = state.session_persistence.is_degraded();
+                        let is_recoverable_continuation_budget =
+                            !state.output.persistence_degraded
+                                && run.continuation_auto_compaction_policy.is_some()
+                                && error.downcast_ref::<ContextBudgetError>().is_some_and(
+                                    |budget| budget.phase() == ContextBudgetPhase::Continuation,
+                                );
+                        if is_recoverable_continuation_budget {
+                            let _ = state.session_persistence.record_terminal_status(
+                                "compaction_required",
+                                &state.output.text,
+                                &mut run.output_sink,
+                            );
+                        } else {
+                            let _ = self.record_terminal_failure(&mut state, &mut run, &error);
+                        }
                         state.output.persistence_degraded = state.session_persistence.is_degraded();
                         return match error.downcast::<ContextBudgetError>() {
                             Ok(budget) if budget.phase() == ContextBudgetPhase::Continuation => {
@@ -1006,6 +1025,7 @@ impl AgentSession {
                 Err(failure) if failure.ttsr_match.is_some() && ttsr_retry_count < 3 => {
                     terminal_try!(cancellation.check());
                     ttsr_retry_count = ttsr_retry_count.saturating_add(1);
+                    state.output.auto_compaction_blocked_by_recovery = true;
                     let _ = self.record_ttsr_injection_and_retry(
                         &failure,
                         &mut state,
@@ -1033,6 +1053,7 @@ impl AgentSession {
                     );
                     terminal_try!(self.auto_continue_after_incomplete_stream(&mut state, &mut run));
                     state.output.recovered_incomplete_stream = true;
+                    state.output.auto_compaction_blocked_by_recovery = true;
                     auto_continue_used = true;
                     continue;
                 }
@@ -1072,6 +1093,7 @@ impl AgentSession {
                 && !auto_continue_used
             {
                 terminal_try!(self.auto_continue_after_reasoning_only_turn(&mut state, &mut run));
+                state.output.auto_compaction_blocked_by_recovery = true;
                 auto_continue_used = true;
                 continue;
             }
@@ -1082,19 +1104,20 @@ impl AgentSession {
                     &cancellation,
                 ));
                 terminal_try!(cancellation.check());
-                if !defer_final_steering
-                    && steering
-                        .as_ref()
-                        .is_some_and(|steering| steering.pending_count() > 0)
-                {
-                    state.turn_state.finish_text_action_for_continuation();
-                    if terminal_try!(inject_steering_update_at_continuation_boundary(
-                        steering.as_ref(),
-                        &mut state.turn_state,
-                        &state.session_persistence,
-                        &mut run.output_sink,
-                    )) {
-                        continue;
+                if !defer_final_steering {
+                    let steering_batch =
+                        steering.as_ref().and_then(AgentSteering::observe_collapsed);
+                    if steering_batch.is_some() {
+                        state.turn_state.finish_text_action_for_continuation();
+                        if terminal_try!(inject_steering_update_at_continuation_boundary(
+                            steering.as_ref(),
+                            steering_batch,
+                            &mut state.turn_state,
+                            &state.session_persistence,
+                            &mut run.output_sink,
+                        )) {
+                            continue;
+                        }
                     }
                 }
 
@@ -1112,8 +1135,48 @@ impl AgentSession {
                 let _ = self.record_cancelled_terminal_status(&mut state, &mut run);
                 return Err(error);
             }
+            let steering_batch = steering.as_ref().and_then(AgentSteering::observe_collapsed);
+            if !state.session_persistence.is_degraded()
+                && !state.output.auto_compaction_blocked_by_recovery
+                && let Some((soft_threshold, _display)) =
+                    run.continuation_auto_compaction_policy.as_ref()
+            {
+                let mut projected_items = state.turn_state.request_items_slice().to_vec();
+                if let Some(batch) = steering_batch.as_ref() {
+                    projected_items.push(ProviderConversationItem::Message(ChatMessage::user(
+                        batch.text.clone(),
+                    )));
+                }
+                let projected_request = self.request_from_shared_conversation(
+                    Arc::clone(&state.base_conversation),
+                    &projected_items,
+                    run.semantic_progress_timeout,
+                    state.prompt_cache_key.as_deref(),
+                    run.tools,
+                );
+                let projection =
+                    project_provider_request_input_tokens(&self.provider_id, &projected_request);
+                if projection.tokens >= *soft_threshold {
+                    let _ = state.session_persistence.record_terminal_status(
+                        "compaction_required",
+                        &state.output.text,
+                        &mut run.output_sink,
+                    );
+                    state.output.persistence_degraded = state.session_persistence.is_degraded();
+                    return Err(ContextBudgetError::new(
+                        ContextBudgetPhase::Continuation,
+                        projection.tokens,
+                        *soft_threshold,
+                        self.context_budget.max_tokens,
+                        self.context_budget.reserve_tokens,
+                    )
+                    .with_partial_output(std::mem::take(&mut state.output))
+                    .into());
+                }
+            }
             terminal_try!(inject_steering_update_at_continuation_boundary(
                 steering.as_ref(),
+                steering_batch,
                 &mut state.turn_state,
                 &state.session_persistence,
                 &mut run.output_sink,

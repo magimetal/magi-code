@@ -210,6 +210,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 herdr_reporter: None,
                 initial_instructions: &[],
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         );
         match run_result {

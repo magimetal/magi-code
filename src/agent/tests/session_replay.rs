@@ -146,6 +146,7 @@ fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap_err();
@@ -822,6 +823,7 @@ fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap();
@@ -916,6 +918,7 @@ fn after_hook_provider_context_reaches_next_request_and_session_replay() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap();
@@ -1004,6 +1007,7 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap_err()
