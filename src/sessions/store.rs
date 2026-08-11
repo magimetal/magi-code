@@ -648,8 +648,10 @@ fn stat_relative(
         return Err(io::Error::last_os_error());
     }
     let stat = unsafe { stat.assume_init() };
+    #[allow(clippy::unnecessary_cast)]
+    let device = stat.st_dev as u64;
     Ok((
-        stat.st_dev as u64,
+        device,
         stat.st_ino,
         stat.st_mode & libc::S_IFMT == libc::S_IFDIR,
     ))
