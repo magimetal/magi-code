@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.63.3] - 2026-08-10
+
 ### Fixed
 
 - Fixed incomplete provider stream recovery by automatically continuing once after recoverable partial text or parser-only tool-call progress, while keeping the synthetic continuation ephemeral and abandoning incomplete tool arguments without execution or session replay pollution.
