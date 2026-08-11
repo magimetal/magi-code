@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed history checkpoints attempting to snapshot files outside the working directory; outside paths are now silently skipped without checkpoint blobs, ledger records, or warnings.
+
 ## [0.63.3] - 2026-08-10
 
 ### Fixed

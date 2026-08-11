@@ -434,7 +434,9 @@ pub(crate) fn capture_file_snapshot(
     pre_bytes: Option<&[u8]>,
     post_bytes: Option<&[u8]>,
 ) -> anyhow::Result<()> {
-    let relative_path = sanitize_relative_path(path, cwd_canonical)?;
+    let Ok(relative_path) = sanitize_relative_path(path, cwd_canonical) else {
+        return Ok(());
+    };
     let event = match classify_snapshot_eligibility(path, cwd_canonical, &context.paths) {
         SnapshotEligibility::Eligible => FileSnapshotEvent {
             session_id: context.session_id.clone(),
@@ -1182,16 +1184,31 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_rejects_path_escape() {
+    fn snapshot_silently_skips_path_escape() {
         let temp = TempDir::new().unwrap();
         let outside = TempDir::new().unwrap();
-        let paths = paths(temp.path());
+        let context = ctx(&temp);
         let file = outside.path().join("file.txt");
         fs::write(&file, "x").unwrap();
         assert_eq!(
-            classify_snapshot_eligibility(&file, temp.path(), &paths),
+            classify_snapshot_eligibility(&file, temp.path(), &context.paths),
             SnapshotEligibility::Excluded(SnapshotExclusionReason::PathEscape)
         );
+
+        capture_file_snapshot(
+            &context,
+            temp.path(),
+            SnapshotTool::WriteFile,
+            &file,
+            Some(b"before"),
+            Some(b"after"),
+        )
+        .unwrap();
+
+        let read = context.store.read_records("session");
+        assert!(read.records.is_empty());
+        assert!(read.diagnostics.is_empty());
+        assert!(!context.store.blobs_dir().exists());
     }
 
     #[test]
