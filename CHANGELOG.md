@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-08-11
+
+### Added
+
+- Added complete structured Mission Control Selected Activity tool details with captured parameters, result metadata, sanitized output, and live `hash_edit` diffs; details reconcile across primary and subagent runs, cancellation, hook failures, and session hydration without changing classic output or provider compression.
+
+### Fixed
+
+- Fixed successful hook cleanup to terminate background descendant process trees, bound inherited-pipe reader shutdown, and preserve successful lifecycle status before returning.
+
 ### Documentation
 
 - Clarified normal-release authorization so explicit approval for an exact version and scoped crates.io or GitHub release flow remains valid through one unchanged run, while material version, scope, note, retry, or uncertainty changes require renewed approval.

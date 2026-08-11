@@ -13,6 +13,7 @@
 
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as normal install target.
 
+
 ## User install and source fallback
 
 ```sh
@@ -49,6 +50,19 @@ Do not run `cargo publish` until later operator approval.
 - One stable package version and matching immutable `vMAJOR.MINOR.PATCH` GitHub release.
 - Never move, delete, or retag published release tags.
 - Every stable release needs matching `CHANGELOG.md` entry and GitHub Release notes.
+
+## Release `v0.64.0`
+
+`v0.64.0` adds complete selected-activity tool details with secure redaction and durable reconciliation, cleans up hook descendants after successful execution, and clarifies exact-version release authorization.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.64.0`, changelog section is dated `2026-08-11`, and README exact install guidance matches.
+2. Confirm selected-activity details preserve complete redacted tool data through hydration, cancellation, and failure reconciliation, successful hooks clean up descendants, and release authorization remains scoped to one unchanged run.
+3. Run locked verification, inspect package/archive contents for required files and no credentials/private fixtures, and run `cargo publish --dry-run --locked`.
+4. After explicit approval, publish exact `magi-code 0.64.0`; verify crates.io and isolated exact-version installation before creating immutable `v0.64.0` and reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
 
 ## Release `v0.63.4`
 
