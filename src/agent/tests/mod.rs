@@ -501,6 +501,7 @@ enum AutoContinueStep {
     TextThenFunctionItemThenEligibleTimeout,
     TextThenHiddenToolProgressTimeout,
     TextThenDone(&'static str),
+    ReadThenDone,
 }
 impl AutoContinueProvider {
     fn new(steps: Vec<AutoContinueStep>) -> Self {
@@ -555,6 +556,10 @@ impl Provider for AutoContinueProvider {
                     "provider stream ended prematurely after partial response; response is incomplete: request or response body error; unsafe tool-call progress observed",
                 )
                 .into())
+            }
+            AutoContinueStep::ReadThenDone => {
+                on_event(read_call("recovery_read"))?;
+                on_event(done())
             }
             AutoContinueStep::TextThenDone(text) => {
                 on_event(crate::providers::ProviderEvent::TextDelta(text.to_string()))?;
@@ -832,6 +837,7 @@ fn run_request<'a, 'sink>(prompt: &'a str, cwd: &'a std::path::Path) -> AgentRun
         invocation_mode: crate::output::InvocationMode::Print,
         agent_id: None,
         herdr_reporter: None,
+        continuation_auto_compaction_policy: None,
     }
 }
 

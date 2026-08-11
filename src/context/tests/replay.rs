@@ -2369,6 +2369,45 @@ fn conversation_replay_replays_failed_partial_assistant_chunk() {
 }
 
 #[test]
+fn conversation_replay_preserves_compaction_required_tool_progress() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"run tool before compaction"}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "tool_call",
+        json!({"id":"compact_boundary_call","name":"read","arguments":{}}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "tool_result",
+        json!({"call_id":"compact_boundary_call","result":{"tool_name":"read","success":true,"content":"COMPACTION_BOUNDARY_RESULT"}}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "turn_status",
+        json!({"status":"compaction_required", "assistant_text":"tool phase"}),
+    );
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+    let material = replay_material(&replay);
+
+    assert!(material.contains("run tool before compaction"));
+    assert!(material.contains("compact_boundary_call"));
+    assert!(material.contains("COMPACTION_BOUNDARY_RESULT"));
+    assert!(material.contains("tool phase"));
+}
+
+#[test]
 fn conversation_replay_replays_cancelled_partial_assistant_chunk_at_eof() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));

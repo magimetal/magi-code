@@ -24,9 +24,9 @@ Users need an opt-in mode that reuses durable physical compaction after a clean 
 ### In Scope
 
 - Add non-secret `compaction.auto` configuration. Missing/default config is disabled. Enabling requires `enabled: true` and exactly one of `threshold_percent` (`1..=100`) or `threshold_tokens` (`>0`); both thresholds are invalid.
-- Evaluate automatic compaction only after a clean primary-agent turn boundary: provider response completed successfully, tool activity is settled, and no cancellation, incomplete response, or failed turn is being recovered.
+- Evaluate automatic compaction only at clean primary-agent boundaries: after a successfully completed turn or after a settled tool lifecycle before its provider continuation, with required persistence complete and no cancellation, incomplete response, failed turn, reasoning-only recovery, TTSR retry, or unsafe tool progress.
 - Limit automatic compaction to normal persisted primary sessions with context budgeting enabled. Exclude `--no-session`, subagents, session-title jobs, vision/tool-internal provider calls, and compaction provider request itself.
-- Project next provider request with pending steering when present, otherwise literal lowercase `continue`. Percentage trigger compares projection with active model maximum; token trigger compares projection with configured fixed count. Trigger at or above configured boundary.
+- Project the actual next provider request. Settled tool boundaries include pending steering without persisting or acknowledging it; completed-turn boundaries use pending steering when present, otherwise literal lowercase `continue`. Percentage trigger compares projection with active model maximum; token trigger compares projection with configured fixed count. Trigger at or above configured boundary.
 - Reuse `/compact` provider/model selection, prompt, summary validation, active-primary rotation, immutable history archive, and replay-boundary behavior.
 - After successful automatic compaction, append and submit one provider-visible continuation. With no queued steering, persist and submit literal `continue` with `user_input.origin = "automatic_compaction"`; UI labels it `automatic`. With pending steering, persist and submit existing collapsed steering message instead.
 - Preserve pending-steering order and precedence: queued user steering replaces fallback `continue`, and is acknowledged only after durable persistence.
@@ -49,16 +49,16 @@ Users need an opt-in mode that reuses durable physical compaction after a clean 
 - [x] `compaction.auto` is typed, non-secret, and disabled when missing/default or when `enabled` is false.
 - [x] Enabling requires exactly one trigger: `threshold_percent` accepts `1..=100`; `threshold_tokens` accepts values `>0`; neither while enabled, both together, zero tokens, and percentage outside range fail validation.
 - [x] Automatic mode is honored only for persisted primary-agent sessions with context budgeting enabled.
-- [x] Eligibility is checked only after successfully completed clean turn with settled tool state.
+- [x] Eligibility is checked after successfully completed clean turns and after settled tool lifecycles before another provider request.
 - [x] No automatic compaction runs for `--no-session`, subagents, internal provider jobs, cancelled/failed/incomplete turns, or compaction requests.
-- [x] Projection includes next input and provider-visible static, subagent, and dynamic tool schemas: pending collapsed steering when available, otherwise literal lowercase `continue`.
+- [x] Projection includes provider-visible current state and static, subagent, and dynamic tool schemas; settled tool boundaries also include observed pending steering, while completed-turn boundaries use pending collapsed steering when available or literal lowercase `continue`.
 - [x] Percentage trigger uses projected next-request tokens divided by active model maximum; token trigger uses fixed projected-token count; trigger occurs at or above configured boundary, not at `max_tokens - reserve_tokens`.
 - [x] Below-trigger turns finish without compaction or synthetic input. After compaction, projection must fall below same trigger before continuation is sent.
 - [x] Successful automatic compaction uses existing compaction provider/model resolution and produces same validated checkpoint, immutable history rotation, and active-primary replay boundary as `/compact`.
 - [x] With no pending steering, success durably appends and submits literal `continue`; persisted event is `user_input` with `origin = "automatic_compaction"`, and UI labels prompt `automatic`.
 - [x] If steering is pending after compaction, ordered collapsed steering message is durably appended and submitted instead of fallback `continue`.
 - [x] Pending steering is acknowledged only after session append succeeds; concurrent later message remains queued.
-- [x] Automatic compaction never loops recursively without new provider-visible growth.
+- [x] Automatic compaction never loops recursively without new provider-visible growth and is capped at four attempts per top-level run.
 - [x] Summary generation, validation, archive, replacement, continuation persistence, cancellation, or provider failure emits bounded sanitized diagnostic, sends no fallback continuation request, and leaves valid authoritative active session.
 - [x] Failure before checkpoint commit leaves old primary JSONL authoritative; continuation-append failure after checkpoint commit leaves new checkpoint authoritative and sends no provider request.
 - [x] Manual `/compact` remains explicit and never adds automatic continuation solely because `compaction.auto.enabled` is true.

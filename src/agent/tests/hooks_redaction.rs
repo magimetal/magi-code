@@ -149,6 +149,7 @@ fn visible_hook_lifecycle_activity_orders_around_target_dispatch() {
                 agent_id: None,
                 herdr_reporter: None,
                 ttsr: crate::config::TtsrSettings::default(),
+                continuation_auto_compaction_policy: None,
             },
         )
         .unwrap();

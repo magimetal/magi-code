@@ -50,6 +50,25 @@ fn reborrow_output_sink<'a>(
 }
 
 const AUTO_COMPACTION_DIAGNOSTIC_MAX_CHARS: usize = 512;
+const MAX_AUTO_COMPACTIONS_PER_RUN: usize = 4;
+
+fn auto_compaction_policy(
+    auto: &crate::config::AutoCompactionSettings,
+    model_max_tokens: usize,
+) -> Option<(usize, String)> {
+    if !auto.is_enabled() {
+        return None;
+    }
+    let threshold = match (auto.threshold_percent, auto.threshold_tokens) {
+        (Some(percent), None) => {
+            let numerator = (model_max_tokens as u128).saturating_mul(u128::from(percent));
+            usize::try_from(numerator.div_ceil(100)).unwrap_or(usize::MAX)
+        }
+        (None, Some(tokens)) => usize::try_from(tokens).unwrap_or(usize::MAX),
+        _ => return None,
+    };
+    Some((threshold, auto.threshold_display()?))
+}
 
 fn bounded_auto_compaction_diagnostic(message: impl std::fmt::Display) -> String {
     crate::output::redact_sensitive_text(&message.to_string())
@@ -787,9 +806,12 @@ fn run_provider_once_streaming_inner(
     let mut effective_prompt: Option<String> = None;
     let mut title_job = title_job;
     let mut combined = crate::agent::AgentRunOutput::default();
-    let mut auto_compaction_used = false;
+    let mut auto_compaction_count = 0_usize;
     let mut preflight_compaction_used = false;
     let mut projected_candidate: Option<(String, String)> = None;
+    let auto_policy = auto_eligible
+        .then(|| auto_compaction_policy(&auto, parent_agent_for_provider.context_max_tokens()))
+        .flatten();
     if auto_eligible {
         cancellation.check()?;
         let session = options
@@ -811,7 +833,6 @@ fn run_provider_once_streaming_inner(
                 Some(&tools),
             )?;
             if current_tokens > hard_threshold {
-                auto_compaction_used = true;
                 preflight_compaction_used = true;
                 if let Some(sink) = options.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::CompactionTriggered {
@@ -895,6 +916,7 @@ fn run_provider_once_streaming_inner(
                         max_tokens: parent_agent_for_provider.context_max_tokens(),
                     })?;
                 }
+                auto_compaction_count = auto_compaction_count.saturating_add(1);
             }
         }
     }
@@ -923,6 +945,10 @@ fn run_provider_once_streaming_inner(
             initial_instructions: instructions,
             ttsr: settings.ttsr.clone(),
             herdr_reporter: herdr_reporter.clone(),
+            continuation_auto_compaction_policy: (auto_eligible
+                && auto_compaction_count < MAX_AUTO_COMPACTIONS_PER_RUN)
+                .then(|| auto_policy.clone())
+                .flatten(),
         };
         let output_result = match steering.as_ref() {
             Some(steering) if auto_eligible => parent_agent_for_provider
@@ -945,7 +971,7 @@ fn run_provider_once_streaming_inner(
             Ok(output) => output,
             Err(error)
                 if auto_eligible
-                    && !auto_compaction_used
+                    && auto_compaction_count < MAX_AUTO_COMPACTIONS_PER_RUN
                     && error
                         .downcast_ref::<crate::agent::ContextBudgetError>()
                         .is_some_and(|budget| {
@@ -955,9 +981,15 @@ fn run_provider_once_streaming_inner(
                 let budget = error
                     .downcast::<crate::agent::ContextBudgetError>()
                     .expect("context budget error checked above");
+                let threshold = budget.threshold_tokens();
+                let threshold_display = auto_policy
+                    .as_ref()
+                    .filter(|(soft_threshold, _)| *soft_threshold == threshold)
+                    .map(|(_, display)| display.clone())
+                    .unwrap_or_else(|| format!("continuation hard budget ({threshold} tokens)"));
                 continuation_context_overflow = Some((
                     budget.estimated_tokens(),
-                    budget.threshold_tokens(),
+                    threshold_display,
                     budget.to_string(),
                 ));
                 budget.into_partial_output().unwrap_or_default()
@@ -980,7 +1012,7 @@ fn run_provider_once_streaming_inner(
                 return Err(anyhow::anyhow!(message));
             }
             Err(error)
-                if auto_compaction_used
+                if auto_compaction_count > 0
                     && error
                         .downcast_ref::<crate::agent::RequiredUserInputPersistenceError>()
                         .is_some() =>
@@ -1013,6 +1045,7 @@ fn run_provider_once_streaming_inner(
         }
         let persistence_degraded = output.persistence_degraded;
         let recovered_incomplete_stream = output.recovered_incomplete_stream;
+        let auto_compaction_blocked_by_recovery = output.auto_compaction_blocked_by_recovery;
         if !combined.text.is_empty() && !output.text.is_empty() {
             combined.text.push('\n');
         }
@@ -1026,11 +1059,12 @@ fn run_provider_once_streaming_inner(
         combined.tool_results.extend(output.tool_results);
         combined.persistence_degraded |= persistence_degraded;
         combined.recovered_incomplete_stream |= recovered_incomplete_stream;
+        combined.auto_compaction_blocked_by_recovery |= auto_compaction_blocked_by_recovery;
 
-        if !auto_eligible || auto_compaction_used {
+        if !auto_eligible || auto_compaction_count >= MAX_AUTO_COMPACTIONS_PER_RUN {
             return Ok(combined);
         }
-        if persistence_degraded || recovered_incomplete_stream {
+        if persistence_degraded || auto_compaction_blocked_by_recovery {
             if let Some((_, _, message)) = continuation_context_overflow {
                 return Err(anyhow::anyhow!(message));
             }
@@ -1074,15 +1108,9 @@ fn run_provider_once_streaming_inner(
             }
             return Ok(combined);
         }
-        auto_compaction_used = true;
         let (trigger_tokens, trigger_threshold) = continuation_context_overflow
             .as_ref()
-            .map(|(estimated, threshold, _)| {
-                (
-                    *estimated,
-                    format!("continuation hard budget ({threshold} tokens)"),
-                )
-            })
+            .map(|(estimated, threshold, _)| (*estimated, threshold.clone()))
             .unwrap_or_else(|| {
                 (
                     current_tokens,
@@ -1151,6 +1179,7 @@ fn run_provider_once_streaming_inner(
             }
         };
         drop(result);
+        auto_compaction_count = auto_compaction_count.saturating_add(1);
 
         let observed_steering = steering.as_ref().and_then(AgentSteering::observe_collapsed);
         let candidate = observed_steering
@@ -2002,7 +2031,7 @@ mod primary_agent_tests {
         let temp = tempfile::TempDir::new().unwrap();
         let (base_url, server) =
             start_auto_compact_server(vec![Ok("summary"), Ok("answer")], false);
-        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 400_000);
         let prompt = format!("PREFLIGHT_CURRENT_INPUT_MARKER\n{}", "x".repeat(1_500_000));
         let settings = Settings {
             context: Some(crate::context::ContextBudget {
@@ -2057,6 +2086,52 @@ mod primary_agent_tests {
             .filter(|text| *text == prompt)
             .count();
         assert_eq!(persisted, 1);
+    }
+
+    #[test]
+    fn auto_compaction_preflight_leaves_budget_for_post_tool_compaction() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_large_context_fixture(&temp);
+        let (base_url, server) = start_auto_compact_server(
+            vec![
+                Ok("preflight summary"),
+                Ok("__read_large_tool__"),
+                Ok("post-tool summary"),
+                Ok("continued done"),
+            ],
+            false,
+        );
+        let (config, settings, session) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 390_000, 200_000);
+        let prompt = format!("PREFLIGHT_TOOL_GROWTH_MARKER\n{}", "x".repeat(1_500_000));
+        let settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 400_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        let mut sink = AutoCompactSink::default();
+
+        let output = run_auto_compact_fixture_with_prompt(
+            &temp, &config, settings, &session, &mut sink, &prompt, None,
+        )
+        .unwrap();
+
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(
+            sink.events
+                .iter()
+                .filter(|event| matches!(event, OutputEvent::CompactionStarted))
+                .count(),
+            2
+        );
+        assert!(output.text.contains("continued done"));
+        assert_eq!(output.tool_results.len(), 1);
+        assert!(String::from_utf8_lossy(&requests[2]).contains("IN_TURN_CONTEXT_OVERFLOW_MARKER"));
+        assert_no_failed_turn_status(&session);
     }
 
     #[test]
@@ -2163,8 +2238,34 @@ mod primary_agent_tests {
         .unwrap();
     }
 
+    fn assert_no_failed_turn_status(session: &Session) {
+        let mut paths = vec![session.path().to_path_buf()];
+        let history = session
+            .path()
+            .parent()
+            .unwrap()
+            .join(".history")
+            .join(session.id());
+        if let Ok(entries) = std::fs::read_dir(history) {
+            paths.extend(entries.flatten().map(|entry| entry.path()));
+        }
+        for path in paths {
+            let Ok(contents) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for line in contents.lines() {
+                let event: serde_json::Value = serde_json::from_str(line).unwrap();
+                assert!(
+                    event["event_type"] != "turn_status" || event["payload"]["status"] != "failed",
+                    "recoverable compaction boundary persisted failed status in {}",
+                    path.display()
+                );
+            }
+        }
+    }
+
     #[test]
-    fn auto_compaction_recovers_from_in_turn_tool_context_overflow() {
+    fn auto_compaction_triggers_at_soft_threshold_inside_tool_continuation() {
         let temp = tempfile::TempDir::new().unwrap();
         write_large_context_fixture(&temp);
         let (base_url, server) = start_auto_compact_server(
@@ -2180,7 +2281,7 @@ mod primary_agent_tests {
             prepare_auto_compact_fixture_with_history(&temp, &base_url, 70_000, 100);
         let settings = Settings {
             context: Some(crate::context::ContextBudget {
-                max_tokens: 80_000,
+                max_tokens: 300_000,
                 reserve_tokens: 0,
                 ..settings.context.clone().unwrap()
             }),
@@ -2205,12 +2306,103 @@ mod primary_agent_tests {
                 current_tokens,
                 threshold,
                 ..
-            } if *current_tokens > 80_000 && threshold == "continuation hard budget (80000 tokens)"
+            } if *current_tokens >= 70_000 && *current_tokens < 300_000 && threshold == "70000 tokens"
         )));
         assert!(sink.events.iter().any(|event| matches!(
             event,
             OutputEvent::AutomaticUserPrompt { text } if text == "continue"
         )));
+        assert_no_failed_turn_status(&session);
+    }
+
+    #[test]
+    fn auto_compaction_recovers_from_hard_in_turn_context_overflow_without_false_failure() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_large_context_fixture(&temp);
+        let (base_url, server) = start_auto_compact_server(
+            vec![
+                Ok("__read_large_tool__"),
+                Ok("summary"),
+                Ok("continued done"),
+            ],
+            false,
+        );
+        let (config, settings, session) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 300_000, 100);
+        let settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 80_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        let mut sink = AutoCompactSink::default();
+
+        let output =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap();
+
+        assert!(output.text.contains("continued done"));
+        assert_eq!(server.join().unwrap().unwrap().len(), 3);
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::CompactionTriggered { current_tokens, threshold, .. }
+                if *current_tokens > 80_000
+                    && threshold == "continuation hard budget (80000 tokens)"
+        )));
+        assert_no_failed_turn_status(&session);
+    }
+
+    #[test]
+    fn auto_compaction_can_repeat_after_new_tool_growth() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_large_context_fixture(&temp);
+        let (base_url, server) = start_auto_compact_server(
+            vec![
+                Ok("__read_large_tool__"),
+                Ok("first summary"),
+                Ok("__read_large_tool__"),
+                Ok("second summary"),
+                Ok("final done"),
+            ],
+            false,
+        );
+        let (config, settings, session) =
+            prepare_auto_compact_fixture_with_history(&temp, &base_url, 70_000, 100);
+        let settings = Settings {
+            context: Some(crate::context::ContextBudget {
+                max_tokens: 300_000,
+                reserve_tokens: 0,
+                ..settings.context.clone().unwrap()
+            }),
+            ..settings
+        };
+        let mut sink = AutoCompactSink::default();
+
+        let output =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap();
+
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 5);
+        assert_eq!(
+            sink.events
+                .iter()
+                .filter(|event| matches!(event, OutputEvent::CompactionStarted))
+                .count(),
+            2
+        );
+        assert_eq!(
+            sink.events
+                .iter()
+                .filter(|event| matches!(event, OutputEvent::CompactionCompleted { .. }))
+                .count(),
+            2
+        );
+        assert_eq!(output.tool_results.len(), 2);
+        assert!(output.text.contains("final done"));
+        assert_no_failed_turn_status(&session);
     }
 
     #[cfg(unix)]

@@ -41,13 +41,13 @@ PRD-0075 adds explicit opt-in automatic compaction for long-running persisted pr
 
 ## Decision
 
-Chosen: **Opt-in compaction after clean primary-session turns, followed by explicit provider-visible continuation**.
+Chosen: **Opt-in compaction at clean primary-session boundaries, followed by explicit provider-visible continuation**.
 
 `settings.json` gains nested `compaction.auto`: `enabled` plus optional `threshold_percent` and `threshold_tokens`. Missing/default config is disabled. Enabling requires exactly one threshold. Percentage accepts `1..=100`; fixed tokens accepts values greater than zero. Both thresholds are invalid. Existing `compaction.provider` and `compaction.model` resolution remains unchanged.
 
-A clean boundary exists only after provider success, complete assistant/action processing, settled tool lifecycles, required session writes, and cancellation checks. Failed, cancelled, incomplete, partial, or unsafe-tool-progress turns are ineligible. Subagents, `--no-session` runs, title generation, vision/tool-internal calls, compaction calls, and other secondary provider jobs are ineligible. Automatic scheduling also requires enabled context budgeting and normal persisted primary session.
+A clean boundary exists only after provider success with either complete assistant/action processing or a settled tool lifecycle, required session writes, and cancellation checks. At a settled tool boundary, scheduling runs before the next provider continuation. Failed, cancelled, incomplete, partial, TTSR/reasoning-only recovery, or unsafe-tool-progress states are ineligible. Subagents, `--no-session` runs, title generation, vision/tool-internal calls, compaction calls, and other secondary provider jobs are ineligible. Automatic scheduling also requires enabled context budgeting and a normal persisted primary session.
 
-At eligible boundary, runtime projects next provider request using current provider-visible replay plus pending collapsed steering when present, otherwise literal lowercase `continue`. `threshold_percent` compares projected tokens with active model maximum; `threshold_tokens` compares projection with configured fixed count. Reaching or exceeding configured boundary triggers existing no-tools compaction using configured/inherited compaction provider/model and `prompts/compact.md`. This trigger is not derived from `max_tokens - reserve_tokens`.
+At an eligible boundary, runtime projects the actual next provider request. Tool boundaries include pending collapsed steering without persisting or acknowledging it; completed-turn boundaries use pending steering when present, otherwise literal lowercase `continue`. `threshold_percent` compares projected tokens with active model maximum; `threshold_tokens` compares projection with configured fixed count. Reaching or exceeding configured boundary triggers existing no-tools compaction using configured/inherited compaction provider/model and `prompts/compact.md`. This trigger is not derived from `max_tokens - reserve_tokens`.
 
 Successful compaction keeps ADR-0052's storage guarantees: snapshot and validate summary first; under session locks, copy active primary byte-for-byte to immutable `.history/`; synchronize; atomically replace top-level primary with valid checkpoint; keep top-level primary as only provider replay source. Manual `/compact` uses same path but remains user-triggered and does not receive synthetic continuation.
 
@@ -56,7 +56,7 @@ After automatic checkpoint commit, runtime chooses exactly one continuation:
 1. If steering is pending, observe ordered collapsed steering batch, durably append it as existing labeled user input, acknowledge only persisted prefix, and submit it. Do not append fallback `continue`.
 2. Otherwise, durably append and submit literal lowercase `continue`. Persist event as `user_input` with `origin = "automatic_compaction"`; CLI and Mission Control render it as `you [automatic]: continue`. UI label is not provider message content.
 
-Runtime projects compacted request against same configured trigger before sending continuation. New steering arriving after observed batch remains queued. Another automatic compaction requires subsequent provider-visible growth and later clean boundary.
+Runtime projects compacted request against same configured trigger before sending continuation. New steering arriving after observed batch remains queued. Another automatic compaction requires subsequent provider-visible growth and a later clean boundary; same-run automatic compaction is capped at four attempts.
 
 Failure authority follows commit stage:
 
@@ -106,3 +106,4 @@ ADR-0052 remains historical source for physical rotation rationale. This ADR car
 
 - 2026-08-09: Accepted; supersedes ADR-0052 by retaining physical history rotation and adding opt-in post-clean-turn automatic compaction and continuation.
 - 2026-08-09: Corrected approved settings shape and trigger contract; clarified literal `continue` payload, typed persistence origin, and automatic UI label.
+- 2026-08-11: Clarified that settled tool continuations are clean boundaries, required non-failure compaction handoff state, and bounded repeated compaction after new provider-visible growth.

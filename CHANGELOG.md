@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed automatic compaction at settled tool-continuation boundaries, preserving replayable tool progress under a recoverable status and allowing up to four compactions after distinct provider-visible growth phases in one run, including after preflight compaction; incomplete-stream, reasoning-only, and TTSR recovery paths remain excluded.
 - Fixed session title generation for OpenAI Codex reasoning models by requesting low reasoning effort, bounding background generation time and output, reporting timeouts, and redacting credential-like title content before persistence and display.
 - Fixed history checkpoints attempting to snapshot files outside the working directory; outside paths are now silently skipped without checkpoint blobs, ledger records, or warnings.
 
