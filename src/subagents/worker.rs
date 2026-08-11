@@ -258,7 +258,12 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 return completed_subagent_result(id, task, cwd, session.as_ref(), output, None);
             }
             Err(error) => {
-                child_sink.finish_assistant(ActivityStatus::Failed);
+                let finish_status = if cancellation.is_canceled() {
+                    ActivityStatus::Canceled
+                } else {
+                    ActivityStatus::Failed
+                };
+                child_sink.finish_assistant(finish_status);
                 let error = error.downcast_ref::<HookPolicyError>().map_or_else(
                     || error.to_string(),
                     |hook_error| hook_error.parent_safe_summary().to_string(),

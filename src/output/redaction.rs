@@ -2,12 +2,59 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 pub(crate) fn redact_sensitive_text(text: &str) -> String {
-    let out = data_url_base64_regex().replace_all(text, "data:<redacted>;base64,<redacted>");
+    let out = pem_private_key_regex().replace_all(text, "<redacted>");
+    let out = data_url_base64_regex().replace_all(&out, "data:<redacted>;base64,<redacted>");
+    let out = github_token_regex().replace_all(&out, "<redacted>");
+    let out = aws_access_key_regex().replace_all(&out, "<redacted>");
     let out = secret_token_regex().replace_all(&out, "<redacted>");
     let out = bearer_regex().replace_all(&out, "${prefix}<redacted>");
     assignment_regex()
         .replace_all(&out, "${key}${sep}<redacted>")
         .into_owned()
+}
+
+pub(crate) fn sanitize_display_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            if ch == '\r' {
+                if chars.peek() == Some(&'\n') {
+                    continue;
+                }
+                out.push('\n');
+                continue;
+            }
+            if ch.is_control() && !matches!(ch, '\n' | '\t') {
+                continue;
+            }
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                for ch in chars.by_ref() {
+                    if ('@'..='~').contains(&ch) {
+                        break;
+                    }
+                }
+            }
+            Some(']' | 'P' | '^' | '_' | 'X') => {
+                let mut escaped = false;
+                for ch in chars.by_ref() {
+                    if escaped && ch == '\\' {
+                        break;
+                    }
+                    if ch == '\u{7}' {
+                        break;
+                    }
+                    escaped = ch == '\u{1b}';
+                }
+            }
+            Some(_) | None => {}
+        }
+    }
+    redact_sensitive_text(&out)
 }
 
 #[derive(Debug, Default, Clone)]
@@ -397,6 +444,26 @@ pub(crate) fn is_credential_like_key(key: &str) -> bool {
         || normalized.ends_with("_secret")
 }
 
+fn pem_private_key_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----")
+            .unwrap()
+    })
+}
+
+fn github_token_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b").unwrap()
+    })
+}
+
+fn aws_access_key_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"\bAKIA[0-9A-Z]{16}\b").unwrap())
+}
+
 fn data_url_base64_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -702,4 +769,29 @@ mod tests {
             assert!(output.ends_with(" suffix"), "{output:?}");
         }
     }
+}
+
+#[test]
+fn high_confidence_credentials_redact_without_hiding_code_or_counters() {
+    let pem = "-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----";
+    let github = "ghp_123456789012345678901234567890";
+    let aws = "AKIAIOSFODNN7EXAMPLE";
+    let input =
+        format!("github={github} aws={aws} pem={pem} input_tokens=42 output_tokens=7 code=counter");
+    let output = redact_sensitive_text(&input);
+    assert!(!output.contains(github));
+    assert!(!output.contains(aws));
+    assert!(!output.contains("BEGIN PRIVATE KEY"));
+    assert!(output.contains("input_tokens=42"));
+    assert!(output.contains("output_tokens=7"));
+    assert!(output.contains("code=counter"));
+}
+
+#[test]
+fn sanitize_display_text_normalizes_carriage_returns_and_st_escapes() {
+    assert_eq!(sanitize_display_text("old\rnew\r\nlast"), "old\nnew\nlast");
+    assert_eq!(
+        sanitize_display_text("before\x1b]title\x1b\\after"),
+        "beforeafter"
+    );
 }

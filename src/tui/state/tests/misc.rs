@@ -43,9 +43,10 @@ fn tool_result_detail_uses_formatted_success_output() {
 
     let detail = state.selected_activity_text();
     assert!(!detail.contains("TOOL START"));
-    assert!(detail.contains("Status: success"));
-    assert!(detail.contains("Path: file.txt"));
-    assert!(detail.contains("Output preview\nhello"));
+    assert!(detail.contains("Status: SUCCESS"), "{detail}");
+    assert!(detail.contains("\"path\": \"file.txt\""), "{detail}");
+    assert!(detail.contains("Sanitized Output:"), "{detail}");
+    assert!(detail.contains("hello"), "{detail}");
     assert!(!detail.contains("TOOL END"));
     assert_eq!(
         state.nodes.get(&id).unwrap().status,
@@ -73,13 +74,15 @@ fn write_tool_result_detail_includes_destination_path_and_written_data() {
     );
 
     let detail = state.selected_activity_text();
-    assert!(detail.contains("Path: file.txt"));
-    assert!(detail.contains("Destination File: file.txt"));
+    assert!(detail.contains("\"path\": \"file.txt\""), "{detail}");
     assert!(
-        detail.contains("Written Data:\n  hello\nworld\n\nOutput preview"),
+        detail.contains("\"content\": \"hello\\nworld\""),
         "{detail}"
     );
-    assert!(detail.contains("Output preview\nwrote 11 bytes"));
+    assert!(
+        detail.contains("Sanitized Output:\nwrote 11 bytes"),
+        "{detail}"
+    );
 }
 
 #[test]
@@ -103,10 +106,8 @@ fn hash_edit_tool_result_detail_includes_display_diff() {
     apply_tool_result(&mut state, call, result);
 
     let detail = state.selected_activity_text();
-    assert!(
-        detail.contains("Diff preview\ndiff --git a/a.txt b/a.txt"),
-        "{detail}"
-    );
+    assert!(detail.contains("Applied Diff:"), "{detail}");
+    assert!(detail.contains("diff --git a/a.txt b/a.txt"), "{detail}");
     assert!(detail.contains("-old"), "{detail}");
     assert!(detail.contains("+new"), "{detail}");
 }
@@ -128,7 +129,7 @@ fn write_tool_result_detail_redacts_sensitive_written_data() {
 
     let detail = state.selected_activity_text();
     assert!(
-        detail.contains("Written Data:\n  token=<redacted>"),
+        detail.contains("\"content\": \"token=<redacted>\""),
         "{detail}"
     );
     assert!(!detail.contains(secret), "{detail}");
@@ -156,8 +157,11 @@ fn tool_result_detail_uses_formatted_failure_output_and_redacts_secrets() {
 
     let detail = state.selected_activity_text();
     assert!(!detail.contains("TOOL START"));
-    assert!(detail.contains("Status: failure"));
-    assert!(detail.contains("Output preview\ntoken=<redacted>\nboom"));
+    assert!(detail.contains("Status: FAILED"), "{detail}");
+    assert!(
+        detail.contains("Sanitized Output:\ntoken=<redacted>\nboom"),
+        "{detail}"
+    );
     assert!(!detail.contains(secret));
 }
 
@@ -864,4 +868,60 @@ fn thinking_level_cycle_uses_exact_available_levels() {
         vec![crate::thinking::ThinkingLevel::Default],
     );
     assert_eq!(state.next_thinking_level(), None);
+}
+#[test]
+fn tool_activity_detail_matrix_preserves_structured_contract_and_bounds() {
+    let cases = [
+        ("read", "read", serde_json::json!({"path":"builtin.txt"})),
+        ("shell", "shell", serde_json::json!({"cmd":"printf alias"})),
+        (
+            "mcp__server__lookup",
+            "mcp__server__lookup",
+            serde_json::json!({"query":"dynamic"}),
+        ),
+        (
+            "dynamic_tool",
+            "dynamic_tool",
+            serde_json::json!({"input":"dynamic"}),
+        ),
+    ];
+    let output = format!(
+        "{}\n{}",
+        "line".repeat(16 * 1024),
+        (0..201)
+            .map(|i| format!("row-{i}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    for (index, (name, label, params)) in cases.into_iter().enumerate() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(format!("matrix-{index}").as_str(), name, params);
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result(name, true, &output, serde_json::json!({"kind": name})),
+        );
+        let detail = state.selected_activity_text();
+        assert!(
+            detail.contains(&format!("Tool • {name} • {label}")),
+            "{detail}"
+        );
+        assert!(detail.contains("\"metadata\":"), "{detail}");
+        assert!(detail.contains("\"params\":"), "{detail}");
+        assert!(detail.contains("row-200"), "{detail}");
+        assert!(detail.contains("line"), "{detail}");
+        assert!(!detail.contains("activity preview truncated"), "{detail}");
+    }
+}
+
+#[test]
+fn empty_tool_activity_detail_has_explicit_empty_output() {
+    let mut state = MissionControlState::default();
+    apply_tool_result(
+        &mut state,
+        test_tool_call("empty", "dynamic_tool", serde_json::json!({"x":1})),
+        test_tool_result("dynamic_tool", true, "", serde_json::json!({})),
+    );
+    let detail = state.selected_activity_text();
+    assert!(detail.contains("Sanitized Output:"), "{detail}");
 }

@@ -82,6 +82,117 @@ fn subagent_activity_sink_emits_context_usage_for_task() {
 }
 
 #[test]
+fn subagent_activity_sink_delivers_only_terminal_canceled_after_cancel() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let sender: ActivitySender = Arc::new(move |event| captured.lock().unwrap().push(event));
+    let (cancellation, handle) = AgentCancellation::default().child_token();
+    let mut sink = SubagentActivitySink {
+        parent_id: ActivityId::new("task-cancel"),
+        activity_sender: Some(sender),
+        assistant_id: ActivityId::new("task-cancel/assistant"),
+        assistant_started: false,
+        reasoning_summary_group_count: 0,
+        reasoning_summary_group_lines: Vec::new(),
+        progress_reporter: None,
+        cancellation,
+    };
+    sink.assistant_delta("partial").unwrap();
+    handle.cancel();
+    sink.assistant_delta("late").unwrap();
+    sink.finish_assistant(ActivityStatus::Failed);
+    sink.finish_assistant(ActivityStatus::Failed);
+    sink.activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("tool-cancel"),
+        preview: "late tool output".to_string(),
+    })
+    .unwrap();
+    sink.activity_event(ActivityEvent::Finished {
+        id: ActivityId::new("tool-cancel"),
+        status: ActivityStatus::Canceled,
+        metadata: None,
+    })
+    .unwrap();
+
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 4);
+    assert!(matches!(
+        &events[0],
+        ActivityEvent::Started {
+            status: ActivityStatus::Running,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &events[1],
+        ActivityEvent::Delta { preview, .. } if preview == "partial"
+    ));
+    assert!(matches!(
+        &events[2],
+        ActivityEvent::Finished {
+            status: ActivityStatus::Canceled,
+            metadata: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &events[3],
+        ActivityEvent::Finished {
+            id,
+            status: ActivityStatus::Canceled,
+            metadata: None,
+        } if id.as_str() == "tool-cancel"
+    ));
+}
+
+#[test]
+fn subagent_activity_sink_preserves_tool_detail_when_canceled_after_start() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let sender: ActivitySender = Arc::new(move |event| captured.lock().unwrap().push(event));
+    let (cancellation, handle) = AgentCancellation::default().child_token();
+    let mut sink = SubagentActivitySink {
+        parent_id: ActivityId::new("task-cancel-tool"),
+        activity_sender: Some(sender),
+        assistant_id: ActivityId::new("task-cancel-tool/assistant"),
+        assistant_started: false,
+        reasoning_summary_group_count: 0,
+        reasoning_summary_group_lines: Vec::new(),
+        progress_reporter: None,
+        cancellation,
+    };
+    let call = ToolCall {
+        id: "child-tool".to_string(),
+        name: "bash".to_string(),
+        arguments: json!({"command":"printf retained","timeout":5}),
+    };
+    sink.activity_event(ActivityEvent::Started {
+        id: ActivityId::new("child-tool"),
+        parent_id: Some(ActivityId::new("task-cancel-tool")),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("bash printf retained"),
+    })
+    .unwrap();
+    handle.cancel();
+    sink.output_event(OutputEvent::ToolStarted {
+        call: Box::new(call),
+        label: "bash printf retained".to_string(),
+    })
+    .unwrap();
+
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        &events[1],
+        ActivityEvent::ToolStartedDetail { id, detail }
+            if id.as_str() == "child-tool"
+                && detail.tool_name.as_ref() == "bash"
+                && detail.params == json!({"command":"printf retained","timeout":5})
+    ));
+}
+
+#[test]
 fn subagent_activity_sink_groups_consecutive_reasoning_summary_lines() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let captured = events.clone();
@@ -262,15 +373,10 @@ fn subagent_activity_sink_tool_result_final_preview() {
     assert_eq!(events.len(), 1);
     assert!(matches!(
         &events[0],
-        ActivityEvent::FinalPreview {
-            id,
-            preview,
-            status: Some(ActivityStatus::Failed),
-            ..
-        } if id.as_str() == "child_tool"
-            && !preview.contains("TOOL START")
-            && preview.contains("Status: failure")
-            && preview.contains("Output preview\nstderr: boom")
+        ActivityEvent::ToolResultDetail { id, detail }
+            if id.as_str() == "child_tool"
+                && detail.status == ActivityStatus::Failed
+                && detail.output.as_ref() == "stderr: boom"
     ));
     assert!(!matches!(events[0], ActivityEvent::Delta { .. }));
 }
@@ -322,18 +428,11 @@ fn subagent_activity_sink_edit_tool_result_final_preview_includes_diff() {
     assert_eq!(events.len(), 1);
     assert!(matches!(
         &events[0],
-        ActivityEvent::FinalPreview {
-            id,
-            preview,
-            status: Some(ActivityStatus::Success),
-            ..
-        } if id.as_str() == "child_edit"
-            && !preview.contains("TOOL START")
-            && preview.contains("Status: success")
-            && preview.contains("Output preview\napplied 1 edits")
-            && preview.contains("Diff preview\ndiff --git a/src/lib.rs b/src/lib.rs")
-            && preview.contains("-old line")
-            && preview.contains("+new line")
+        ActivityEvent::ToolResultDetail { id, detail }
+            if id.as_str() == "child_edit"
+                && detail.status == ActivityStatus::Success
+                && detail.output.as_ref() == "applied 1 edits"
+                && detail.applied_diff.as_deref().is_some_and(|diff| diff.contains("diff --git"))
     ));
 }
 
@@ -1277,7 +1376,7 @@ fn subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result
                 .count(),
             1
         );
-    assert!(events.iter().any(|event| matches!(event, ActivityEvent::FinalPreview { id, status: Some(ActivityStatus::Success), .. } if id.as_str() == "bash_stall_1")));
+    assert!(events.iter().any(|event| matches!(event, ActivityEvent::ToolResultDetail { id, detail } if id.as_str() == "bash_stall_1" && detail.status == ActivityStatus::Success)));
     assert!(!events.iter().any(|event| matches!(event, ActivityEvent::FinalPreview { id, .. } if id.as_str() == "bash_after_cancel")));
     drop(events);
 

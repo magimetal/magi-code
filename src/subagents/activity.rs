@@ -6,7 +6,6 @@ use crate::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         OutputEvent, ToolStatus,
     },
-    tool_display::format_tool_activity_detail_block,
 };
 use std::sync::Arc;
 
@@ -50,13 +49,27 @@ pub(super) struct SubagentActivitySink {
 
 impl SubagentActivitySink {
     pub(super) fn finish_assistant(&mut self, status: ActivityStatus) {
-        if self.assistant_started {
-            let _ = self.activity_event(ActivityEvent::Finished {
-                id: self.assistant_id.clone(),
-                status,
-                metadata: None,
-            });
+        if !self.assistant_started {
+            return;
         }
+        self.assistant_started = false;
+        if self.cancellation.is_canceled()
+            && matches!(status, ActivityStatus::Canceled | ActivityStatus::Failed)
+        {
+            if let Some(sender) = &self.activity_sender {
+                sender(ActivityEvent::Finished {
+                    id: self.assistant_id.clone(),
+                    status: ActivityStatus::Canceled,
+                    metadata: None,
+                });
+            }
+            return;
+        }
+        let _ = self.emit_activity_event_raw(ActivityEvent::Finished {
+            id: self.assistant_id.clone(),
+            status,
+            metadata: None,
+        });
     }
 
     fn emit_reasoning_summary_lines(&mut self, text: &str) -> anyhow::Result<()> {
@@ -99,7 +112,15 @@ impl SubagentActivitySink {
     }
 
     pub(super) fn emit_activity_event_raw(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
-        if self.cancellation.is_canceled() {
+        let allowed_after_cancel = matches!(
+            event,
+            ActivityEvent::ToolStartedDetail { .. }
+                | ActivityEvent::Finished {
+                    status: ActivityStatus::Canceled,
+                    ..
+                }
+        );
+        if self.cancellation.is_canceled() && !allowed_after_cancel {
             return Ok(());
         }
         if let Some(progress) = &self.progress_reporter {
@@ -135,36 +156,37 @@ impl AgentOutputSink for SubagentActivitySink {
     }
 
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
-        if self.cancellation.is_canceled() {
+        if self.cancellation.is_canceled() && !matches!(event, OutputEvent::ToolStarted { .. }) {
             return Ok(());
         }
         match event {
-            OutputEvent::ToolStarted { .. } => {
+            OutputEvent::ToolStarted { call, label } => {
                 self.close_reasoning_summary_group();
-                Ok(())
+                let status = crate::output::pending_activity_status(&call);
+                self.activity_event(ActivityEvent::ToolStartedDetail {
+                    id: ActivityId::new(call.id.clone()),
+                    detail: crate::tool_display::tool_activity_detail_pending(&call, label, status),
+                })
             }
             OutputEvent::ToolResult {
                 call,
                 result,
                 summary,
             } => {
-                self.close_reasoning_summary_group();
-                let preview = format_tool_activity_detail_block(&call, &result);
                 let status = match summary.status {
                     ToolStatus::Running => ActivityStatus::Running,
                     ToolStatus::Writing => ActivityStatus::Writing,
                     ToolStatus::Success => ActivityStatus::Success,
                     ToolStatus::Failure => ActivityStatus::Failed,
                 };
-                self.activity_event(ActivityEvent::FinalPreview {
+                self.activity_event(ActivityEvent::ToolResultDetail {
                     id: ActivityId::new(call.id.clone()),
-                    preview,
-                    metadata: Some(ActivityMetadata {
-                        label: summary.label.clone(),
-                        detail: Some(final_preview_detail(&summary.tool_name)),
-                        fields: summary.metadata.clone(),
-                    }),
-                    status: Some(status),
+                    detail: crate::tool_display::tool_activity_detail(
+                        &call,
+                        &result,
+                        summary.label.clone(),
+                        status,
+                    ),
                 })
             }
             OutputEvent::AssistantDelta { text } => self.assistant_delta(&text),
@@ -234,11 +256,4 @@ pub(super) fn numbered_reasoning_lines(lines: &[String]) -> String {
         .map(|(index, line)| format!("{}. {line}", index + 1))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-pub(super) fn final_preview_detail(tool_name: &str) -> String {
-    match tool_name {
-        "bash" | "shell" => "bash preview: final output only".to_string(),
-        _ => "final tool output preview".to_string(),
-    }
 }

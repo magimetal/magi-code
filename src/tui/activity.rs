@@ -73,10 +73,11 @@ pub(crate) struct ActivityNode {
     pub(crate) parent_id: Option<ActivityId>,
     pub(crate) kind: ActivityKind,
     pub(crate) status: ActivityStatus,
-    pub(crate) metadata: ActivityMetadata,
     pub(crate) started_at: chrono::DateTime<chrono::Local>,
     pub(crate) preview: String,
     pub(crate) preview_truncated: bool,
+    pub(crate) tool_detail: Option<crate::output::ToolActivityDetail>,
+    pub(crate) metadata: ActivityMetadata,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +87,9 @@ pub(crate) struct ActivityDetailLines {
 }
 
 pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines {
+    if let Some(detail) = &node.tool_detail {
+        return tool_activity_detail_lines(detail);
+    }
     let mut summary = vec![
         field_line(
             "status",
@@ -103,7 +107,6 @@ pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines 
         ),
     ];
     let mut body = Vec::new();
-
     if let Some(detail) = &node.metadata.detail {
         let redacted_detail = redact_sensitive_text(detail);
         let detail_lines = redacted_detail.lines().collect::<Vec<_>>();
@@ -112,9 +115,6 @@ pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines 
                 "summary",
                 format!("{} lines", detail_lines.len()),
             ));
-            if !body.is_empty() {
-                body.push(DisplayLine::plain(""));
-            }
             body.push(section_line("Detail"));
             body.extend(detail_lines.into_iter().map(DisplayLine::plain));
         } else {
@@ -124,7 +124,6 @@ pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines 
             ));
         }
     }
-
     if !node.metadata.fields.is_empty() {
         body.push(section_line("Metadata"));
         for (key, value) in &node.metadata.fields {
@@ -134,7 +133,6 @@ pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines 
             ));
         }
     }
-
     if !node.preview.is_empty() {
         if !body.is_empty() {
             body.push(DisplayLine::plain(""));
@@ -142,7 +140,41 @@ pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines 
         body.push(section_line("Sanitized output preview"));
         body.extend(render_activity_preview_lines(&node.preview));
     }
+    ActivityDetailLines { summary, body }
+}
 
+fn tool_activity_detail_lines(detail: &crate::output::ToolActivityDetail) -> ActivityDetailLines {
+    let summary = vec![
+        DisplayLine::plain(format!("Status: {}", activity_status_label(detail.status))),
+        DisplayLine::plain(format!(
+            "Tool • {} • {}",
+            redact_sensitive_text(&detail.tool_name),
+            detail.label
+        )),
+    ];
+    let params = serde_json::json!({ "params": detail.params, "metadata": detail.metadata });
+    let json = serde_json::to_string_pretty(&params).unwrap_or_else(|_| "{}".to_string());
+    let separator = DisplayLine::plain("─");
+    let mut body = vec![separator.clone(), section_line("Metadata/Params:")];
+    body.extend(crate::rendering::render(
+        &json,
+        crate::rendering::RenderInputKind::Code {
+            language: Some("json".to_string()),
+        },
+    ));
+    body.push(separator);
+    body.push(section_line("Sanitized Output:"));
+    body.extend(crate::rendering::render(
+        &detail.output,
+        crate::rendering::RenderInputKind::Plain,
+    ));
+    if let Some(diff) = &detail.applied_diff {
+        body.push(section_line("Applied Diff:"));
+        body.extend(crate::rendering::render(
+            diff,
+            crate::rendering::RenderInputKind::Diff,
+        ));
+    }
     ActivityDetailLines { summary, body }
 }
 
@@ -311,13 +343,6 @@ fn bound_preview(text: &str) -> (String, bool) {
     (out, truncated)
 }
 
-pub(super) fn final_preview_detail(tool_name: &str) -> String {
-    match tool_name {
-        "bash" | "shell" => "bash preview: final output only".to_string(),
-        _ => "final tool output preview".to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +365,60 @@ mod tests {
         assert!(truncated);
         assert!(bounded.lines().count() <= MAX_ACTIVITY_PREVIEW_LINES);
         assert!(!bounded.contains(OLD_ACTIVITY_PREVIEW_TRUNCATED_MARKER));
+    }
+
+    #[test]
+    fn tool_detail_uses_exact_section_order_and_diff_roles() {
+        let detail = crate::output::ToolActivityDetail {
+            tool_name: "hash_edit".into(),
+            label: "hash_edit src/lib.rs".into(),
+            params: serde_json::json!({"input":"patch"}),
+            metadata: serde_json::json!({"files_changed":1}),
+            status: ActivityStatus::Success,
+            output: "applied patch".into(),
+            applied_diff: Some(
+                "diff --git a/src/lib.rs b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new".into(),
+            ),
+        };
+
+        let lines = tool_activity_detail_lines(&detail);
+        assert_eq!(lines.summary[0].plain_text(), "Status: SUCCESS");
+        assert_eq!(
+            lines.summary[1].plain_text(),
+            "Tool • hash_edit • hash_edit src/lib.rs"
+        );
+        let body = lines
+            .body
+            .iter()
+            .map(DisplayLine::plain_text)
+            .collect::<Vec<_>>();
+        let metadata = body
+            .iter()
+            .position(|line| line == "Metadata/Params:")
+            .unwrap();
+        let output = body
+            .iter()
+            .position(|line| line == "Sanitized Output:")
+            .unwrap();
+        let diff = body
+            .iter()
+            .position(|line| line == "Applied Diff:")
+            .unwrap();
+        assert!(metadata < output && output < diff, "{body:?}");
+        assert!(body.iter().any(|line| line == "applied patch"));
+        assert!(lines.body.iter().any(|line| {
+            line.plain_text() == "-old"
+                && line
+                    .spans
+                    .first()
+                    .is_some_and(|span| span.role == DisplayRole::DiffRemoved)
+        }));
+        assert!(lines.body.iter().any(|line| {
+            line.plain_text() == "+new"
+                && line
+                    .spans
+                    .first()
+                    .is_some_and(|span| span.role == DisplayRole::DiffInserted)
+        }));
     }
 }

@@ -132,6 +132,32 @@ fn render_scroll_view_persistent_impl<W: Widget>(
         .end_style(Style::new().fg(MATRIX_GREEN.green_dim).bg(Color::Reset));
     frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
 }
+pub(super) fn render_scrollbar(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    content_length: usize,
+    position: usize,
+    viewport_length: usize,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let mut scrollbar_state = ScrollbarState::new(content_length.max(1))
+        .viewport_content_length(viewport_length)
+        .position(position.min(content_length.saturating_sub(1)));
+    let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+        .symbols(Set {
+            track: "│",
+            thumb: "┃",
+            begin: VERTICAL.begin,
+            end: VERTICAL.end,
+        })
+        .thumb_style(Style::new().fg(MATRIX_GREEN.green_bright).bg(Color::Reset))
+        .track_style(Style::new().fg(MATRIX_GREEN.green_dim).bg(Color::Reset))
+        .begin_style(Style::new().fg(MATRIX_GREEN.green_dim).bg(Color::Reset))
+        .end_style(Style::new().fg(MATRIX_GREEN.green_dim).bg(Color::Reset));
+    frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
+}
 pub(super) fn render_scroll_view_persistent_state<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,

@@ -1,5 +1,6 @@
 use super::provider_context::provider_context_injection_transcript_row;
 use super::*;
+use crate::output::{StreamingRedactor, pending_tool_display_summary};
 
 impl MissionControlState {
     pub(crate) fn apply_output_event(&mut self, event: &OutputEvent) {
@@ -124,6 +125,15 @@ impl MissionControlState {
             OutputEvent::ToolStarted { call, label } => {
                 self.finish_hard_stream_boundary();
                 if !call.id.trim().is_empty() {
+                    let id = ActivityId::new(call.id.clone());
+                    self.apply_activity_event(crate::output::ActivityEvent::ToolStartedDetail {
+                        id,
+                        detail: crate::tool_display::tool_activity_detail_pending(
+                            call,
+                            label,
+                            crate::output::pending_activity_status(call),
+                        ),
+                    });
                     self.start_tool_transcript(call, label);
                 }
             }
@@ -139,21 +149,19 @@ impl MissionControlState {
                     transcript_tool_row(call, summary),
                 );
                 if !call.id.trim().is_empty() {
-                    let preview = format_tool_activity_detail_block(call, result);
-                    self.upsert_tool_result_preview(
-                        ActivityId::new(call.id.clone()),
-                        &preview,
-                        ActivityMetadata {
-                            label: summary.label.clone(),
-                            detail: Some(activity::final_preview_detail(&summary.tool_name)),
-                            fields: summary.metadata.clone(),
-                        },
-                        if result.success {
-                            ActivityStatus::Success
-                        } else {
-                            ActivityStatus::Failed
-                        },
-                    );
+                    self.apply_activity_event(crate::output::ActivityEvent::ToolResultDetail {
+                        id: ActivityId::new(call.id.clone()),
+                        detail: crate::tool_display::tool_activity_detail(
+                            call,
+                            result,
+                            summary.label.clone(),
+                            if result.success {
+                                ActivityStatus::Success
+                            } else {
+                                ActivityStatus::Failed
+                            },
+                        ),
+                    });
                 }
             }
         }
@@ -651,6 +659,7 @@ impl MissionControlState {
                     started_at: chrono::Local::now(),
                     preview: String::new(),
                     preview_truncated: false,
+                    tool_detail: None,
                 },
             );
         }
@@ -661,38 +670,5 @@ impl MissionControlState {
             node.preview_truncated = false;
             activity::append_preview(node, preview);
         }
-    }
-
-    fn upsert_tool_result_preview(
-        &mut self,
-        id: ActivityId,
-        preview: &str,
-        metadata: ActivityMetadata,
-        status: ActivityStatus,
-    ) {
-        if !self.nodes.contains_key(&id) {
-            self.attach(&id, None);
-            self.nodes.insert(
-                id.clone(),
-                ActivityNode {
-                    id: id.clone(),
-                    parent_id: None,
-                    kind: ActivityKind::Tool,
-                    status,
-                    metadata: metadata.clone(),
-                    started_at: chrono::Local::now(),
-                    preview: String::new(),
-                    preview_truncated: false,
-                },
-            );
-        }
-        if let Some(node) = self.nodes.get_mut(&id) {
-            node.status = status;
-            node.metadata = metadata;
-            node.preview.clear();
-            node.preview_truncated = false;
-            activity::append_preview(node, preview);
-        }
-        self.invalidate_activity_render_cache();
     }
 }

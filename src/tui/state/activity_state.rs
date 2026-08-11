@@ -301,6 +301,8 @@ impl MissionControlState {
             ActivityEvent::Started { id, .. }
             | ActivityEvent::Delta { id, .. }
             | ActivityEvent::UsageUpdate { id, .. }
+            | ActivityEvent::ToolStartedDetail { id, .. }
+            | ActivityEvent::ToolResultDetail { id, .. }
             | ActivityEvent::FinalPreview { id, .. }
             | ActivityEvent::Finished { id, .. } => id.clone(),
         };
@@ -357,6 +359,7 @@ impl MissionControlState {
                         started_at,
                         preview,
                         preview_truncated,
+                        tool_detail: self.nodes.get(&id).and_then(|n| n.tool_detail.clone()),
                     },
                 );
                 if let Some(parent_id) = parent_for_transcript.as_ref() {
@@ -384,6 +387,7 @@ impl MissionControlState {
                             started_at: chrono::Local::now(),
                             preview: String::new(),
                             preview_truncated: false,
+                            tool_detail: None,
                         },
                     );
                 }
@@ -407,6 +411,35 @@ impl MissionControlState {
                     source,
                     request_sequence,
                 );
+            }
+            ActivityEvent::ToolStartedDetail { id, detail }
+            | ActivityEvent::ToolResultDetail { id, detail } => {
+                let new_node = !self.nodes.contains_key(&id);
+                invalidate_visible_nodes |= new_node;
+                invalidate_selected_detail |=
+                    self.activity_update_affects_selected_detail(&previous_selected, &id);
+                if new_node {
+                    self.attach(&id, None);
+                    self.nodes.insert(
+                        id.clone(),
+                        ActivityNode {
+                            id: id.clone(),
+                            parent_id: None,
+                            kind: ActivityKind::Tool,
+                            status: detail.status,
+                            metadata: ActivityMetadata::new(detail.label.as_ref()),
+                            started_at: chrono::Local::now(),
+                            preview: String::new(),
+                            preview_truncated: false,
+                            tool_detail: Some(detail),
+                        },
+                    );
+                } else if let Some(node) = self.nodes.get_mut(&id)
+                    && node.status != ActivityStatus::Canceled
+                {
+                    node.status = detail.status;
+                    node.tool_detail = Some(detail);
+                }
             }
             ActivityEvent::FinalPreview {
                 id,
@@ -457,10 +490,16 @@ impl MissionControlState {
                             started_at: chrono::Local::now(),
                             preview: String::new(),
                             preview_truncated: false,
+                            tool_detail: None,
                         },
                     );
-                } else if let Some(node) = self.nodes.get_mut(&id) {
+                } else if let Some(node) = self.nodes.get_mut(&id)
+                    && node.status != ActivityStatus::Canceled
+                {
                     node.status = status;
+                    if let Some(detail) = node.tool_detail.as_mut() {
+                        detail.status = status;
+                    }
                     if let Some(metadata) = metadata {
                         node.metadata = metadata;
                     }

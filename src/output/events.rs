@@ -1,5 +1,5 @@
 use crate::{agent::cancellation::AgentCancellation, providers::ToolCall, tools::ToolResult};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use super::redact_sensitive_text;
 
@@ -144,6 +144,17 @@ pub(crate) enum OutputEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToolActivityDetail {
+    pub(crate) tool_name: Arc<str>,
+    pub(crate) label: Arc<str>,
+    pub(crate) params: serde_json::Value,
+    pub(crate) metadata: serde_json::Value,
+    pub(crate) status: ActivityStatus,
+    pub(crate) output: Arc<str>,
+    pub(crate) applied_diff: Option<Arc<str>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ToolDisplaySummary {
     pub tool_name: String,
     pub status: ToolStatus,
@@ -233,6 +244,14 @@ pub(crate) enum ActivityEvent {
         reasoning_tokens: Option<usize>,
         source: ContextUsageSource,
         request_sequence: u64,
+    },
+    ToolStartedDetail {
+        id: ActivityId,
+        detail: ToolActivityDetail,
+    },
+    ToolResultDetail {
+        id: ActivityId,
+        detail: ToolActivityDetail,
     },
     FinalPreview {
         id: ActivityId,

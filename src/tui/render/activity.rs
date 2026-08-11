@@ -168,22 +168,32 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     if body_height == 0 {
         return;
     }
+    let body_offset = state.detail_offset();
+    let content_height = state.detail_body_visual_rows(wrap_width);
     let body_lines = state
-        .selected_activity_body_lines()
+        .visible_activity_body_lines(body_offset, usize::from(body_height), wrap_width)
         .into_iter()
+        .map(|line| {
+            if line.plain_text() == "─" {
+                DisplayLine::plain("─".repeat(usize::from(wrap_width)))
+            } else {
+                line
+            }
+        })
         .map(display_line_to_tui_line)
         .collect::<Vec<_>>();
-    let body_offset = state.scroll_offset(&state.scroll_views.detail);
-    let content_height = state.detail_body_visual_rows(wrap_width).max(1);
-    render_scroll_view_persistent(
-        frame,
-        chunks[1],
-        super::usize_to_u16_saturating(body_offset),
-        super::usize_to_u16_saturating(content_height),
+    frame.render_widget(
         Paragraph::new(body_lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false }),
-        &state.scroll_views.detail,
+        chunks[1],
+    );
+    super::render_scrollbar(
+        frame,
+        text_area,
+        content_height,
+        body_offset,
+        usize::from(body_height),
     );
 }
 

@@ -1,5 +1,8 @@
 use crate::{
-    output::{ToolStatus, is_credential_like_key, redact_sensitive_text},
+    output::{
+        ActivityStatus, ToolActivityDetail, ToolStatus, is_credential_like_key,
+        redact_sensitive_text, sanitize_display_text,
+    },
     providers::ToolCall,
     subagents::SubagentsOutput,
     tools::{
@@ -11,29 +14,77 @@ use crate::{
     },
 };
 use serde_json::Value;
-
-pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
-    format_tool_block_with_options(call, result, false)
+use std::sync::Arc;
+pub(crate) fn tool_activity_detail_pending(
+    call: &ToolCall,
+    label: impl Into<String>,
+    status: ActivityStatus,
+) -> ToolActivityDetail {
+    ToolActivityDetail {
+        tool_name: Arc::from(sanitize_display_text(&call.name)),
+        label: Arc::from(sanitize_display_text(&label.into())),
+        params: sanitize_detail_json(&call.arguments),
+        metadata: serde_json::json!({}),
+        status,
+        output: Arc::from(""),
+        applied_diff: None,
+    }
 }
 
-pub(crate) fn format_tool_activity_detail_block(call: &ToolCall, result: &ToolResult) -> String {
-    format_tool_block_with_options(call, result, true)
-}
-
-fn format_tool_block_with_options(
+pub(crate) fn tool_activity_detail(
     call: &ToolCall,
     result: &ToolResult,
-    activity_detail: bool,
-) -> String {
+    label: impl Into<String>,
+    status: ActivityStatus,
+) -> ToolActivityDetail {
+    ToolActivityDetail {
+        tool_name: Arc::from(sanitize_display_text(&call.name)),
+        label: Arc::from(sanitize_display_text(&label.into())),
+        params: sanitize_detail_json(&call.arguments),
+        metadata: sanitize_detail_json(&result.metadata),
+        status,
+        output: Arc::from(sanitize_display_text(&result.content)),
+        applied_diff: result
+            .display
+            .edit_diff
+            .as_deref()
+            .map(sanitize_display_text)
+            .map(Arc::from),
+    }
+}
+
+fn sanitize_detail_json(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => Value::Object(
+            object
+                .iter()
+                .map(|(key, value)| {
+                    let value = if is_credential_like_key(key) {
+                        Value::String("<redacted>".to_string())
+                    } else {
+                        sanitize_detail_json(value)
+                    };
+                    (sanitize_display_text(key), value)
+                })
+                .collect(),
+        ),
+        Value::Array(values) => Value::Array(values.iter().map(sanitize_detail_json).collect()),
+        Value::String(text) => Value::String(sanitize_display_text(text)),
+        other => other.clone(),
+    }
+}
+
+pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
+    format_tool_block_with_options(call, result)
+}
+
+fn format_tool_block_with_options(call: &ToolCall, result: &ToolResult) -> String {
     let tool_name = if result.tool_name.is_empty() {
         call.name.as_str()
     } else {
         result.tool_name.as_str()
     };
     let use_subagents_safe_output = is_tool(tool_name, ToolCapability::Subagents);
-    if activity_detail {
-        return format_tool_activity_block(call, result, use_subagents_safe_output);
-    }
     let mut lines = Vec::new();
     lines.push(format!(
         "STATUS: {}",
@@ -60,95 +111,12 @@ fn format_tool_block_with_options(
     block
 }
 
-fn format_tool_activity_block(
-    call: &ToolCall,
-    result: &ToolResult,
-    use_subagents_safe_output: bool,
-) -> String {
-    let mut metadata = Vec::new();
-    append_metadata_lines(&mut metadata, call, result);
-    if result.success && is_tool(&call.name, ToolCapability::Write) {
-        append_write_activity_detail_lines(&mut metadata, &call.arguments);
-    }
-
-    let mut block = format!(
-        "Status: {}\n",
-        if result.success { "success" } else { "failure" }
-    );
-    if !metadata.is_empty() {
-        block.push_str("\nTool metadata\n");
-        for line in metadata {
-            block.push_str("  ");
-            block.push_str(&humanize_tool_metadata_line(&line));
-            block.push('\n');
-        }
-    }
-
-    if should_display_output(&call.name, result) {
-        block.push_str("\nOutput preview\n");
-        let display_content = if use_subagents_safe_output {
-            subagents_safe_output(result)
-        } else {
-            redact_sensitive_text(&result.content)
-        };
-        block.push_str(&display_content);
-        if !display_content.ends_with('\n') {
-            block.push('\n');
-        }
-    }
-    if result.success
-        && matches!(
-            ToolCapability::from_dispatch_name(&call.name),
-            Some(ToolCapability::HashEdit)
-        )
-        && let Some(diff) = result.display.edit_diff.as_deref()
-    {
-        block.push_str("\nDiff preview\n");
-        block.push_str(&redact_sensitive_text(diff));
-        if !block.ends_with('\n') {
-            block.push('\n');
-        }
-    }
-    block
-}
-
-fn humanize_tool_metadata_line(line: &str) -> String {
-    let Some((label, value)) = line.split_once(':') else {
-        return line.to_string();
-    };
-    format!("{}:{}", humanize_tool_label(label), value)
-}
-
-fn humanize_tool_label(label: &str) -> String {
-    label
-        .split('_')
-        .map(|part| {
-            let mut chars = part.chars();
-            let Some(first) = chars.next() else {
-                return String::new();
-            };
-            format!("{}{}", first.to_uppercase(), chars.as_str().to_lowercase())
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 fn should_display_output(_call_name: &str, result: &ToolResult) -> bool {
     !result.content.is_empty()
 }
 
 fn is_tool(name: &str, capability: ToolCapability) -> bool {
     ToolCapability::from_dispatch_name(name) == Some(capability)
-}
-
-fn append_write_activity_detail_lines(lines: &mut Vec<String>, args: &Value) {
-    if let Some(path) = args.get(arg_key::PATH).and_then(Value::as_str) {
-        lines.push(format!("DESTINATION_FILE: {}", redact_sensitive_text(path)));
-    }
-    if let Some(content) = args.get(arg_key::CONTENT).and_then(Value::as_str) {
-        lines.push("WRITTEN_DATA:".to_string());
-        lines.push(redact_sensitive_text(content));
-    }
 }
 
 fn subagents_safe_output(result: &ToolResult) -> String {
@@ -1343,15 +1311,6 @@ mod tests {
         );
         let summary = tool_summary_metadata(&hash_call, &result);
         assert_eq!(summary, vec![("bytes".to_string(), "26".to_string())]);
-        let block = format_tool_activity_detail_block(&hash_call, &result);
-        assert!(
-            block.contains("Output preview\napplied hash edit"),
-            "{block}"
-        );
-        assert!(
-            block.contains("Diff preview\ndiff --git a/a.txt b/a.txt"),
-            "{block}"
-        );
     }
 
     #[test]
@@ -1452,45 +1411,6 @@ mod tests {
         assert!(!block.contains("TOTAL_TOKENS:"), "{block}");
         assert!(!block.contains("total_tokens="), "{block}");
         assert!(!block.contains("child output"), "{block}");
-    }
-
-    #[test]
-    fn subagents_safe_output_parses_json_without_raw_child_newlines() {
-        let content = json!({
-            "summary": {"total": 1, "completed": 1, "failed": 0, "total_tokens": 42},
-            "results": [{
-                "id": "g1",
-                "status": "completed",
-                "intent": "inspect",
-                "agent": "researcher",
-                "identity": "tars-research-investigation",
-                "cwd": "/tmp/work",
-                "session_id": "session-1",
-                "session_path": "/tmp/work/session.jsonl",
-                "total_tokens": 42,
-                "changed_files": [],
-                "output": "line 1\nline 2",
-                "output_truncated": true,
-                "error": null
-            }]
-        })
-        .to_string();
-        let block = format_tool_activity_detail_block(
-            &call(
-                "subagents",
-                json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
-            ),
-            &result("subagents", true, &content, json!({})),
-        );
-
-        assert!(
-            block.contains("summary: total=1 completed=1 failed=0 total_tokens=42"),
-            "{block}"
-        );
-        assert!(block.contains("g1=completed"), "{block}");
-        assert!(block.contains("output_truncated=true"), "{block}");
-        assert!(!block.contains("line 1"), "{block}");
-        assert!(!block.contains("\\n"), "{block}");
     }
 
     #[test]
@@ -1601,45 +1521,6 @@ mod tests {
         );
         assert!(write.contains("CONTENT_BYTES: 14"));
         assert!(!write.contains("secret payload"));
-    }
-
-    #[test]
-    fn write_tool_result_detail_includes_written_data_for_success() {
-        let block = format_tool_activity_detail_block(
-            &call("write", json!({"path":"a.txt","content":"actual payload"})),
-            &result("write", true, "wrote 14 bytes", json!({})),
-        );
-
-        assert!(block.contains("Destination File: a.txt"));
-        assert!(block.contains("Written Data:\n  actual payload"));
-    }
-
-    #[test]
-    fn write_tool_result_detail_omits_attempted_payload_for_failure() {
-        let attempted_payload = "attempted payload that was not written";
-        let block = format_tool_activity_detail_block(
-            &call("write", json!({"path":"a.txt","content":attempted_payload})),
-            &result("write", false, "failed before writing", json!({})),
-        );
-
-        assert!(block.contains("Status: failure"));
-        assert!(block.contains("Path: a.txt"));
-        assert!(!block.contains("Destination File:"), "{block}");
-        assert!(!block.contains("Written Data:"), "{block}");
-        assert!(!block.contains(attempted_payload), "{block}");
-    }
-
-    #[test]
-    fn write_tool_result_detail_redacts_secret_written_data_for_success() {
-        let secret = "sk-writtenSecret123456";
-        let block = format_tool_activity_detail_block(
-            &call("write", json!({"path":"secret.txt","content":secret})),
-            &result("write", true, "wrote secret", json!({})),
-        );
-
-        assert!(block.contains("Destination File: secret.txt"));
-        assert!(block.contains("Written Data:\n  <redacted>"));
-        assert!(!block.contains(secret));
     }
 
     #[test]
@@ -1894,5 +1775,52 @@ mod tests {
         ] {
             assert!(!block.contains(leaked), "leaked {leaked} in {block}");
         }
+    }
+}
+
+#[test]
+fn structured_detail_matrix_preserves_exact_params_metadata_and_output() {
+    let names = [
+        "read",
+        "view_image",
+        "bash",
+        "shell",
+        "browser",
+        "hash_edit",
+        "write",
+        "grep",
+        "ffgrep",
+        "find",
+        "fffind",
+        "list_files",
+        "repo_map",
+        "subagents",
+        "web_search",
+        "code_search",
+        "ast_grep",
+        "diagnostics",
+        "references",
+        "mcp__server__dynamic",
+    ];
+    for name in names {
+        let params = serde_json::json!({"nested":{"name":name,"count":7},"enabled":true});
+        let metadata = serde_json::json!({"items":[name, "final-metadata"],"count":3});
+        let call = ToolCall {
+            id: "matrix".to_string(),
+            name: name.to_string(),
+            arguments: params.clone(),
+        };
+        let result = ToolResult {
+            tool_name: name.to_string(),
+            success: true,
+            content: format!("{name}-final-sentinel"),
+            metadata: metadata.clone(),
+            display: crate::tools::ToolResultDisplay::default(),
+        };
+        let detail = tool_activity_detail(&call, &result, "label", ActivityStatus::Success);
+        assert_eq!(detail.params, params, "params for {name}");
+        assert_eq!(detail.metadata, metadata, "metadata for {name}");
+        assert_eq!(detail.output.as_ref(), format!("{name}-final-sentinel"));
+        assert_eq!(detail.tool_name.as_ref(), name);
     }
 }

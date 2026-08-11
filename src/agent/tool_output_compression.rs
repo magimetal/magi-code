@@ -451,6 +451,24 @@ mod tests {
     }
 
     #[test]
+    fn compressed_provider_output_does_not_change_local_structured_detail() {
+        let call = bash_call("git status --short");
+        let result = bash_result("M src/lib.rs\n?? new.txt\n", "", true, Some(0));
+        let provider_output = provider_visible_tool_output(&call, &result, &enabled());
+        let detail = crate::tool_display::tool_activity_detail(
+            &call,
+            &result,
+            "bash git status --short",
+            crate::output::ActivityStatus::Success,
+        );
+
+        assert!(provider_output.starts_with("[tool_output_compression]"));
+        assert_ne!(provider_output, result.content);
+        assert_eq!(detail.output.as_ref(), result.content);
+        assert!(!detail.output.contains("[tool_output_compression]"));
+    }
+
+    #[test]
     fn invalid_grep_regex_provider_output_includes_diagnostic() {
         let result = ToolResult {
             tool_name: "grep".to_string(),

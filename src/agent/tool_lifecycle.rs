@@ -96,6 +96,20 @@ pub(crate) fn emit_tool_finished(
     Ok(())
 }
 
+pub(crate) fn emit_tool_canceled(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    activity_id: ActivityId,
+) -> anyhow::Result<()> {
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.activity_event(ActivityEvent::Finished {
+            id: activity_id,
+            status: ActivityStatus::Canceled,
+            metadata: None,
+        })?;
+    }
+    Ok(())
+}
+
 pub(crate) enum ToolExecutionOutcome {
     Dispatched {
         provider_result: ProviderToolResult,
@@ -151,6 +165,9 @@ pub(crate) fn execute_tool_call(
         let mut phase_diagnostics = outcome.diagnostics;
         if outcome.canceled {
             emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
+            if let Some(activity_id) = context.parent_activity_id.clone() {
+                emit_tool_canceled(output_sink, activity_id)?;
+            }
             return Err(AgentRunCanceled.into());
         }
         match outcome.action {
@@ -219,6 +236,12 @@ pub(crate) fn execute_tool_call(
             tools.dispatch_with_context_outcome(&call.name, call.arguments.clone(), context.clone())
         },
     );
+    if context.cancellation.is_canceled() {
+        if let Some(activity_id) = context.parent_activity_id.clone() {
+            emit_tool_canceled(output_sink, activity_id)?;
+        }
+        return Err(AgentRunCanceled.into());
+    }
     let mut result = dispatch_outcome.result;
     let touched_paths = dispatch_outcome.touched_paths;
     maybe_append_lsp_diagnostics(
@@ -228,6 +251,12 @@ pub(crate) fn execute_tool_call(
         &touched_paths,
         &context.cancellation,
     );
+    if context.cancellation.is_canceled() {
+        if let Some(activity_id) = context.parent_activity_id.clone() {
+            emit_tool_canceled(output_sink, activity_id)?;
+        }
+        return Err(AgentRunCanceled.into());
+    }
     session_persistence.record_required(
         SessionEventKind::ToolResult,
         json!({"call_id": call.id.clone(), "result": result.clone()}),
@@ -291,6 +320,9 @@ pub(crate) fn execute_tool_call(
         }
         emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
         if outcome.canceled {
+            if let Some(activity_id) = context.parent_activity_id.clone() {
+                emit_tool_canceled(output_sink, activity_id)?;
+            }
             return Err(AgentRunCanceled.into());
         }
     }
