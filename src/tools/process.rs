@@ -1,6 +1,6 @@
 use crate::agent::cancellation::AgentCancellation;
 use std::{
-    io::Read,
+    io::{self, Read},
     process::{Child, Command, ExitStatus},
     sync::{
         Arc,
@@ -16,7 +16,9 @@ const PROCESS_TABLE_PROBE_INTERVAL: Duration = Duration::from_millis(100);
 const TERM_GRACE: Duration = Duration::from_millis(50);
 const KILL_GRACE: Duration = Duration::from_millis(1000);
 pub(crate) const PIPE_READER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
-const PIPE_READER_JOIN_RETRY_TIMEOUT: Duration = Duration::from_millis(500);
+#[cfg(unix)]
+const PIPE_READER_POLL_TIMEOUT_MS: i32 = 100;
+const PIPE_READER_STOP_TIMEOUT: Duration = Duration::from_millis(500);
 static DETACHED_PIPE_READERS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone)]
@@ -26,13 +28,6 @@ pub(crate) struct CleanupOutcome {
 }
 
 impl CleanupOutcome {
-    pub(crate) fn completed(status: Option<ExitStatus>) -> Self {
-        Self {
-            status,
-            cleanup_warning: None,
-        }
-    }
-
     fn new(status: Option<ExitStatus>, warnings: Vec<&'static str>) -> Self {
         let cleanup_warning = (!warnings.is_empty())
             .then(|| format!("process cleanup incomplete: {}", warnings.join("; ")));
@@ -291,10 +286,6 @@ pub(crate) fn run_bounded_child_process(
         }
         thread::sleep(limits.poll_interval);
     };
-    if cancellation.is_canceled() {
-        let _ = terminate_child_tree_and_wait(&mut child);
-        cancellation.check()?;
-    }
 
     let stdout_result = recv_pipe_reader_with_timeout(stdout_receiver);
     let stderr_result = recv_pipe_reader_with_timeout(stderr_receiver);
@@ -305,6 +296,12 @@ pub(crate) fn run_bounded_child_process(
     if stderr_result.timed_out {
         reader_warnings.push("stderr reader still blocked after cleanup");
     }
+    if stdout_result.stopped_before_eof {
+        reader_warnings.push("stdout reader stopped before pipe EOF after cleanup");
+    }
+    if stderr_result.stopped_before_eof {
+        reader_warnings.push("stderr reader stopped before pipe EOF after cleanup");
+    }
     if stdout_result.join_timed_out {
         reader_warnings.push("stdout pipe reader thread did not exit within grace period");
     }
@@ -313,6 +310,9 @@ pub(crate) fn run_bounded_child_process(
     }
     let cleanup_warning =
         combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
+    if cancellation.is_canceled() {
+        cancellation.check()?;
+    }
 
     Ok(BoundedChildProcessOutput {
         stdout: stdout_result.output,
@@ -325,61 +325,180 @@ pub(crate) fn run_bounded_child_process(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn read_bounded_pipe(
-    mut pipe: impl Read,
+    pipe: impl Read,
     max_bytes: usize,
     truncated: Arc<AtomicBool>,
 ) -> String {
+    read_bounded_pipe_until_stopped(pipe, max_bytes, truncated, &AtomicBool::new(false), None)
+        .output
+}
+
+#[derive(Debug)]
+struct PipeReadOutput {
+    output: String,
+    stopped_before_eof: bool,
+}
+
+fn read_bounded_pipe_until_stopped(
+    mut pipe: impl Read,
+    max_bytes: usize,
+    truncated: Arc<AtomicBool>,
+    stop: &AtomicBool,
+    poll_fd: Option<i32>,
+) -> PipeReadOutput {
     // Intentional bounded read: preserves truncation hardening; replace only with benchmarked faster behavior.
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 8192];
+    let mut stopped_before_eof = false;
     while bytes.len() < max_bytes {
         let remaining = max_bytes - bytes.len();
         let read_len = remaining.min(buffer.len());
         match pipe.read(&mut buffer[..read_len]) {
             Ok(0) => break,
             Ok(count) => bytes.extend_from_slice(&buffer[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if poll_fd.is_some() && error.kind() == io::ErrorKind::WouldBlock => {
+                if !wait_for_pipe_retry(stop, poll_fd) {
+                    stopped_before_eof = true;
+                    break;
+                }
+            }
             Err(_) => break,
         }
     }
     if bytes.len() == max_bytes {
         let mut extra = [0u8; 1];
-        if matches!(pipe.read(&mut extra), Ok(count) if count > 0) {
-            truncated.store(true, Ordering::Relaxed);
+        loop {
+            match pipe.read(&mut extra) {
+                Ok(count) if count > 0 => {
+                    truncated.store(true, Ordering::Relaxed);
+                    break;
+                }
+                Ok(_) => break,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if poll_fd.is_some() && error.kind() == io::ErrorKind::WouldBlock => {
+                    if !wait_for_pipe_retry(stop, poll_fd) {
+                        stopped_before_eof = true;
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
         }
     }
-    String::from_utf8_lossy(&bytes).to_string()
+    PipeReadOutput {
+        output: String::from_utf8_lossy(&bytes).to_string(),
+        stopped_before_eof,
+    }
+}
+
+fn wait_for_pipe_retry(stop: &AtomicBool, poll_fd: Option<i32>) -> bool {
+    if stop.load(Ordering::Acquire) {
+        return false;
+    }
+    #[cfg(unix)]
+    if let Some(fd) = poll_fd {
+        let mut descriptor = libc::pollfd {
+            fd,
+            events: libc::POLLIN | libc::POLLHUP | libc::POLLERR,
+            revents: 0,
+        };
+        loop {
+            // SAFETY: descriptor points to one initialized pollfd for this call only.
+            let result = unsafe { libc::poll(&mut descriptor, 1, PIPE_READER_POLL_TIMEOUT_MS) };
+            if result >= 0 {
+                break;
+            }
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                thread::sleep(CLEANUP_POLL_INTERVAL);
+                break;
+            }
+        }
+    } else {
+        thread::sleep(CLEANUP_POLL_INTERVAL);
+    }
+    #[cfg(not(unix))]
+    let _ = poll_fd;
+    !stop.load(Ordering::Acquire)
 }
 
 pub(crate) struct PipeReaderHandle {
-    receiver: mpsc::Receiver<String>,
-    done_receiver: mpsc::Receiver<()>,
+    receiver: mpsc::Receiver<PipeReadOutput>,
     join_handle: JoinHandle<()>,
+    stop: Arc<AtomicBool>,
 }
 
 pub(crate) struct PipeReaderResult {
     pub(crate) output: String,
     pub(crate) timed_out: bool,
     pub(crate) join_timed_out: bool,
+    pub(crate) stopped_before_eof: bool,
 }
 
+#[cfg(unix)]
+pub(crate) fn spawn_bounded_pipe_reader(
+    pipe: impl Read + std::os::fd::AsRawFd + Send + 'static,
+    max_bytes: usize,
+    truncated: Arc<AtomicBool>,
+) -> PipeReaderHandle {
+    let fd = pipe.as_raw_fd();
+    let poll_fd = set_nonblocking(fd).is_ok().then_some(fd);
+    spawn_bounded_reader(pipe, max_bytes, truncated, poll_fd)
+}
+
+#[cfg(not(unix))]
 pub(crate) fn spawn_bounded_pipe_reader(
     pipe: impl Read + Send + 'static,
     max_bytes: usize,
     truncated: Arc<AtomicBool>,
 ) -> PipeReaderHandle {
+    spawn_bounded_reader(pipe, max_bytes, truncated, None)
+}
+
+fn spawn_bounded_reader(
+    pipe: impl Read + Send + 'static,
+    max_bytes: usize,
+    truncated: Arc<AtomicBool>,
+    poll_fd: Option<i32>,
+) -> PipeReaderHandle {
     let (sender, receiver) = mpsc::sync_channel(1);
-    let (done_sender, done_receiver) = mpsc::sync_channel(1);
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader_stop = Arc::clone(&stop);
     let join_handle = thread::spawn(move || {
-        let output = read_bounded_pipe(pipe, max_bytes, truncated);
+        let output =
+            read_bounded_pipe_until_stopped(pipe, max_bytes, truncated, &reader_stop, poll_fd);
         let _ = sender.send(output);
-        let _ = done_sender.send(());
     });
     PipeReaderHandle {
         receiver,
-        done_receiver,
         join_handle,
+        stop,
     }
+}
+
+#[cfg(test)]
+pub(crate) fn spawn_blocking_test_pipe_reader(
+    pipe: impl Read + Send + 'static,
+    max_bytes: usize,
+    truncated: Arc<AtomicBool>,
+) -> PipeReaderHandle {
+    spawn_bounded_reader(pipe, max_bytes, truncated, None)
+}
+
+#[cfg(unix)]
+fn set_nonblocking(fd: std::os::fd::RawFd) -> io::Result<()> {
+    // SAFETY: `fd` belongs to a live child pipe, and fcntl does not retain the descriptor.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: same live descriptor; F_SETFL updates only descriptor status flags.
+    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 pub(crate) fn recv_thread_completion_with_timeout<T>(
@@ -390,40 +509,50 @@ pub(crate) fn recv_thread_completion_with_timeout<T>(
 }
 
 pub(crate) fn recv_pipe_reader_with_timeout(handle: PipeReaderHandle) -> PipeReaderResult {
-    let (output, timed_out) =
-        match recv_thread_completion_with_timeout(&handle.receiver, PIPE_READER_JOIN_TIMEOUT) {
-            Some(output) => (output, false),
-            None => (String::new(), true),
-        };
-    let join_timed_out = match handle.done_receiver.recv_timeout(PIPE_READER_JOIN_TIMEOUT) {
-        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-            let _ = handle.join_handle.join();
-            false
+    match handle.receiver.recv_timeout(PIPE_READER_JOIN_TIMEOUT) {
+        Ok(output) => completed_pipe_reader(handle, output),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            completed_pipe_reader(handle, empty_pipe_completion())
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
-            match handle
-                .done_receiver
-                .recv_timeout(PIPE_READER_JOIN_RETRY_TIMEOUT)
-            {
-                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    let _ = handle.join_handle.join();
-                    false
+            handle.stop.store(true, Ordering::Release);
+            match handle.receiver.recv_timeout(PIPE_READER_STOP_TIMEOUT) {
+                Ok(output) => completed_pipe_reader(handle, output),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    completed_pipe_reader(handle, empty_pipe_completion())
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let detached_count = DETACHED_PIPE_READERS.fetch_add(1, Ordering::Relaxed) + 1;
                     eprintln!(
                         "magi-code warning: pipe reader thread did not exit after cleanup; detaching reader (detached pipe readers: {detached_count})"
                     );
-                    // ponytail: Rust JoinHandle has no timeout; caller already attempted process cleanup to close pipe FDs before this last-resort detach.
-                    true
+                    // ponytail: generic/non-Unix Read implementations may remain blocking; production Unix child pipes are nonblocking and honor `stop`.
+                    PipeReaderResult {
+                        output: String::new(),
+                        timed_out: true,
+                        join_timed_out: true,
+                        stopped_before_eof: false,
+                    }
                 }
             }
         }
-    };
+    }
+}
+
+fn completed_pipe_reader(handle: PipeReaderHandle, completion: PipeReadOutput) -> PipeReaderResult {
+    let _ = handle.join_handle.join();
     PipeReaderResult {
-        output,
-        timed_out,
-        join_timed_out,
+        output: completion.output,
+        timed_out: false,
+        join_timed_out: false,
+        stopped_before_eof: completion.stopped_before_eof,
+    }
+}
+
+fn empty_pipe_completion() -> PipeReadOutput {
+    PipeReadOutput {
+        output: String::new(),
+        stopped_before_eof: false,
     }
 }
 
@@ -605,39 +734,41 @@ mod tests {
     #[test]
     fn spawn_bounded_pipe_reader_reports_completion_over_channel() {
         let truncated = Arc::new(AtomicBool::new(false));
-        let handle = spawn_bounded_pipe_reader(Cursor::new(b"reader done"), 64, truncated);
+        let handle = spawn_bounded_reader(Cursor::new(b"reader done"), 64, truncated, None);
 
         let result = recv_pipe_reader_with_timeout(handle);
 
         assert_eq!(result.output, "reader done");
         assert!(!result.timed_out);
         assert!(!result.join_timed_out);
+        assert!(!result.stopped_before_eof);
     }
 
     #[test]
-    fn recv_pipe_reader_with_timeout_retries_join_after_initial_timeout() {
-        struct BlockingRead(mpsc::Receiver<()>);
+    fn recv_pipe_reader_with_timeout_preserves_late_output() {
+        struct DelayedRead(bool);
 
-        impl Read for BlockingRead {
-            fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
-                let _ = self.0.recv();
-                Ok(0)
+        impl Read for DelayedRead {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 {
+                    return Ok(0);
+                }
+                thread::sleep(PIPE_READER_JOIN_TIMEOUT + Duration::from_millis(50));
+                self.0 = true;
+                buffer[..4].copy_from_slice(b"late");
+                Ok(4)
             }
         }
 
-        let (block_sender, block_receiver) = mpsc::channel();
         let truncated = Arc::new(AtomicBool::new(false));
-        let handle = spawn_bounded_pipe_reader(BlockingRead(block_receiver), 64, truncated);
-        thread::spawn(move || {
-            thread::sleep(PIPE_READER_JOIN_TIMEOUT + Duration::from_millis(50));
-            drop(block_sender);
-        });
+        let handle = spawn_bounded_reader(DelayedRead(false), 64, truncated, None);
 
         let result = recv_pipe_reader_with_timeout(handle);
 
-        assert_eq!(result.output, "");
-        assert!(result.timed_out);
+        assert_eq!(result.output, "late");
+        assert!(!result.timed_out);
         assert!(!result.join_timed_out);
+        assert!(!result.stopped_before_eof);
     }
 
     #[test]
@@ -653,7 +784,7 @@ mod tests {
 
         let (_block_sender, block_receiver) = mpsc::channel();
         let truncated = Arc::new(AtomicBool::new(false));
-        let handle = spawn_bounded_pipe_reader(BlockingRead(block_receiver), 64, truncated);
+        let handle = spawn_bounded_reader(BlockingRead(block_receiver), 64, truncated, None);
         let start = Instant::now();
 
         let result = recv_pipe_reader_with_timeout(handle);
@@ -661,6 +792,26 @@ mod tests {
         assert_eq!(result.output, "");
         assert!(result.timed_out);
         assert!(result.join_timed_out);
+        assert!(!result.stopped_before_eof);
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nonblocking_pipe_reader_stops_when_writer_remains_open() {
+        use std::os::unix::net::UnixStream;
+
+        let (reader, _writer) = UnixStream::pair().unwrap();
+        let truncated = Arc::new(AtomicBool::new(false));
+        let handle = spawn_bounded_pipe_reader(reader, 64, truncated);
+        let start = Instant::now();
+
+        let result = recv_pipe_reader_with_timeout(handle);
+
+        assert_eq!(result.output, "");
+        assert!(!result.timed_out);
+        assert!(!result.join_timed_out);
+        assert!(result.stopped_before_eof);
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 

@@ -691,9 +691,9 @@ impl HookRuntime {
             if observed_status.is_none() {
                 observed_status = child.try_wait()?;
             }
-            if observed_status.is_some() && stdin_done {
+            if observed_status.is_some() {
                 completed_before_cancellation = true;
-                break crate::tools::process::CleanupOutcome::completed(observed_status);
+                break crate::tools::process::terminate_child_tree_and_wait(&mut child)?;
             }
             if cancellation.is_some_and(|cancellation| cancellation.is_canceled()) {
                 break crate::tools::process::terminate_child_tree_and_wait(&mut child)?;
@@ -745,6 +745,12 @@ impl HookRuntime {
         }
         if stderr_result.timed_out {
             reader_warnings.push("stderr reader still blocked after cleanup");
+        }
+        if stdout_result.stopped_before_eof {
+            reader_warnings.push("stdout reader stopped before pipe EOF after cleanup");
+        }
+        if stderr_result.stopped_before_eof {
+            reader_warnings.push("stderr reader stopped before pipe EOF after cleanup");
         }
         if stdout_result.join_timed_out {
             reader_warnings.push("stdout pipe reader thread did not exit within grace period");
