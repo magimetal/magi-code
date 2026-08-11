@@ -1,4 +1,5 @@
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 impl MissionControlState {
     pub(crate) fn focus_activity_layout(&mut self) {
@@ -374,6 +375,9 @@ impl MissionControlState {
                     continue;
                 }
                 let width = unicode_width::UnicodeWidthStr::width(grapheme);
+                if width > usize::from(wrap_width) {
+                    continue;
+                }
                 if column > 0 && column.saturating_add(width) > usize::from(wrap_width) {
                     total_rows = total_rows.saturating_add(1);
                     column = 0;
@@ -424,12 +428,22 @@ impl MissionControlState {
                     .get(row + 1)
                     .filter(|(next_line, _)| *next_line == line_index)
                     .map(|(_, byte)| *byte);
-                Self::slice_display_line(&detail.body_lines[line_index], byte_start, byte_end)
+                Self::slice_display_line(
+                    &detail.body_lines[line_index],
+                    byte_start,
+                    byte_end,
+                    wrap_width,
+                )
             })
             .collect()
     }
 
-    fn slice_display_line(line: &DisplayLine, start: usize, end: Option<usize>) -> DisplayLine {
+    fn slice_display_line(
+        line: &DisplayLine,
+        start: usize,
+        end: Option<usize>,
+        wrap_width: u16,
+    ) -> DisplayLine {
         let mut cursor = 0usize;
         let end = end.unwrap_or(usize::MAX);
         let mut spans = Vec::new();
@@ -440,10 +454,17 @@ impl MissionControlState {
             let from = start.max(span_start).min(span_end);
             let to = end.min(span_end).max(from);
             if from < to {
-                spans.push(crate::rendering::DisplaySpan::new(
-                    span.text[from - span_start..to - span_start].to_string(),
-                    span.role,
-                ));
+                let text = span.text[from - span_start..to - span_start]
+                    .graphemes(true)
+                    .filter(|grapheme| {
+                        !grapheme.chars().any(char::is_control)
+                            && unicode_width::UnicodeWidthStr::width(*grapheme)
+                                <= usize::from(wrap_width)
+                    })
+                    .collect::<String>();
+                if !text.is_empty() {
+                    spans.push(crate::rendering::DisplaySpan::new(text, span.role));
+                }
             }
         }
         DisplayLine { spans }

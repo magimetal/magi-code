@@ -326,6 +326,35 @@ fn detail_wrap_cache_filters_tabs_like_ratatui() {
 }
 
 #[test]
+fn round_ten_detail_projection_filters_overwide_graphemes_like_ratatui() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("tool-wide-grapheme");
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id,
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "dynamic".into(),
+            label: "wide grapheme".into(),
+            params: serde_json::json!({}),
+            metadata: serde_json::json!({}),
+            status: ActivityStatus::Success,
+            output: std::sync::Arc::from("🙂x"),
+            applied_diff: None,
+        },
+    });
+
+    let rows = state.visible_activity_body_lines(0, usize::MAX, 1);
+    let rendered = rows.iter().map(DisplayLine::plain_text).collect::<Vec<_>>();
+
+    assert!(!rendered.iter().any(|line| line.contains('🙂')));
+    assert!(rendered.iter().any(|line| line == "x"));
+    assert_eq!(
+        state.detail_body_visual_rows(1),
+        rendered.len(),
+        "projection and wrap index must describe the same rows"
+    );
+}
+
+#[test]
 fn cold_detail_scroll_clamps_empty_short_and_zero_height_content() {
     let mut empty = MissionControlState::default();
     assert!(!empty.scroll_detail_down_by(1, 10, 80));

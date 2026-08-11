@@ -80,7 +80,8 @@ fn sanitize_detail_output(text: &str) -> String {
         return serialize_sanitized_json(&sanitize_detail_json(&value), text.contains('\n'));
     }
 
-    let prefixed = sanitize_prefixed_json_blocks(text);
+    let unprefixed = sanitize_unprefixed_json_properties(text);
+    let prefixed = sanitize_prefixed_json_blocks(&unprefixed);
     let text = prefixed.as_str();
 
     let mut output = String::with_capacity(text.len());
@@ -119,6 +120,61 @@ fn sanitize_detail_output(text: &str) -> String {
         scan_from = end;
     }
     output.push_str(&sanitize_display_text(&text[copied_through..]));
+    output
+}
+
+fn sanitize_unprefixed_json_properties(text: &str) -> String {
+    let lines = text.split_inclusive('\n').collect::<Vec<_>>();
+    let mut output = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        let content = line.trim_end_matches(['\r', '\n']);
+        if matches!(content.chars().next(), Some('+' | '-' | ' '))
+            || !starts_json_property(content.trim_start())
+        {
+            output.push_str(line);
+            index += 1;
+            continue;
+        }
+
+        let mut candidate = String::new();
+        let mut end = index;
+        let mut replacement = None;
+        while end < lines.len() {
+            let candidate_line = lines[end];
+            candidate.push_str(candidate_line.trim_end_matches(['\r', '\n']));
+            if candidate_line.ends_with('\n') {
+                candidate.push('\n');
+            }
+            if let Some((value, _, trailing_comma)) = parse_json_property_fragment(&candidate) {
+                let sanitized = sanitize_detail_json(&value);
+                if sanitized != value {
+                    replacement = Some((
+                        end,
+                        serialize_sanitized_property_fragment(
+                            &sanitized,
+                            candidate.contains('\n'),
+                            trailing_comma,
+                        ),
+                    ));
+                }
+                break;
+            }
+            end += 1;
+        }
+
+        if let Some((end, replacement)) = replacement {
+            output.push_str(&replacement);
+            if lines[end].ends_with('\n') {
+                output.push('\n');
+            }
+            index = end + 1;
+        } else {
+            output.push_str(line);
+            index += 1;
+        }
+    }
     output
 }
 
@@ -2193,4 +2249,29 @@ fn round_nine_redacts_nested_json_strings_and_property_diff_fragments() {
     assert!(diff.contains("credential"));
     assert!(diff.contains("<redacted>"));
     assert!(diff.lines().all(|line| line.starts_with('+')));
+}
+
+#[test]
+fn round_ten_redacts_unprefixed_json_property_fragments() {
+    let call = ToolCall {
+        id: "unprefixed-json-property".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({}),
+    };
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: "Config:\n\"credential\": {\n \"value\": \"unprefixed-secret\"\n}\nDone"
+            .to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+
+    assert!(!detail.output.contains("unprefixed-secret"));
+    assert!(detail.output.contains("Config:"));
+    assert!(detail.output.contains("credential"));
+    assert!(detail.output.contains("<redacted>"));
+    assert!(detail.output.contains("Done"));
 }
