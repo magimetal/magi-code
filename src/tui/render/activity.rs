@@ -169,9 +169,9 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         return;
     }
     let content_height = state.detail_body_visual_rows(wrap_width);
-    let body_offset = state.detail_offset().min(
-        content_height.saturating_sub(usize::from(body_height)),
-    );
+    let body_offset = state
+        .detail_offset()
+        .min(content_height.saturating_sub(usize::from(body_height)));
     let body_lines = state
         .visible_activity_body_lines(body_offset, usize::from(body_height), wrap_width)
         .into_iter()
@@ -192,7 +192,7 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     );
     super::render_scrollbar(
         frame,
-        text_area,
+        chunks[1],
         content_height,
         body_offset,
         usize::from(body_height),
@@ -319,6 +319,50 @@ mod tests {
         assert!(find_text(buffer, "label: long preview").is_some());
         assert!(find_text(buffer, "body row 0").is_none());
         assert!(find_text(buffer, "body row 8").is_some());
+    }
+
+    #[test]
+    fn round_nine_detail_scrollbar_stays_in_body_pane() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-scrollbar");
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("scrollbar preview"),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Delta {
+            id,
+            preview: (0..20)
+                .map(|index| format!("body row {index}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
+        let area = Rect::new(0, 0, 80, 12);
+        let text_area = pane_text_area(themed_block("", false).inner(area));
+        let wrap_width = super::super::scroll_view_content_width(text_area).max(1);
+        let summary_height = text_area
+            .height
+            .saturating_sub(state.detail_body_viewport_rows(text_area.height, wrap_width));
+        let gutter_x = text_area.x + text_area.width - 1;
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_detail(frame, area, &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let scrollbar_symbols = ["│", "┃", "▲", "▼"];
+
+        assert!(
+            (text_area.y..text_area.y + summary_height)
+                .all(|y| !scrollbar_symbols.contains(&buffer[(gutter_x, y)].symbol()))
+        );
+        assert!(
+            (text_area.y + summary_height..text_area.y + text_area.height)
+                .any(|y| scrollbar_symbols.contains(&buffer[(gutter_x, y)].symbol()))
+        );
     }
 
     #[test]

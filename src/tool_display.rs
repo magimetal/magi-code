@@ -70,7 +70,7 @@ fn sanitize_detail_json(value: &Value) -> Value {
                 .collect(),
         ),
         Value::Array(values) => Value::Array(values.iter().map(sanitize_detail_json).collect()),
-        Value::String(text) => Value::String(sanitize_display_text(text)),
+        Value::String(text) => Value::String(sanitize_detail_output(text)),
         other => other.clone(),
     }
 }
@@ -135,7 +135,9 @@ fn sanitize_prefixed_json_blocks(text: &str) -> String {
             continue;
         };
         let unprefixed = &content[prefix.len_utf8()..];
-        if !matches!(unprefixed.trim_start().chars().next(), Some('{' | '[')) {
+        let trimmed = unprefixed.trim_start();
+        let property_fragment = starts_json_property(trimmed);
+        if !matches!(trimmed.chars().next(), Some('{' | '[')) && !property_fragment {
             output.push_str(line);
             index += 1;
             continue;
@@ -154,13 +156,23 @@ fn sanitize_prefixed_json_blocks(text: &str) -> String {
             if candidate_line.ends_with('\n') {
                 candidate.push('\n');
             }
-            if let Ok(value) = serde_json::from_str::<Value>(&candidate) {
+            let parsed = serde_json::from_str::<Value>(&candidate)
+                .ok()
+                .map(|value| (value, false, false))
+                .or_else(|| parse_json_property_fragment(&candidate));
+            if let Some((value, wrapped, trailing_comma)) = parsed {
                 let sanitized = sanitize_detail_json(&value);
                 if sanitized != value {
-                    replacement = Some((
-                        end,
-                        serialize_sanitized_json(&sanitized, candidate.contains('\n')),
-                    ));
+                    let replacement_text = if wrapped {
+                        serialize_sanitized_property_fragment(
+                            &sanitized,
+                            candidate.contains('\n'),
+                            trailing_comma,
+                        )
+                    } else {
+                        serialize_sanitized_json(&sanitized, candidate.contains('\n'))
+                    };
+                    replacement = Some((end, replacement_text));
                 }
                 break;
             }
@@ -184,6 +196,67 @@ fn sanitize_prefixed_json_blocks(text: &str) -> String {
         }
     }
     output
+}
+
+fn starts_json_property(text: &str) -> bool {
+    if !text.starts_with('"') {
+        return false;
+    }
+    let mut escaped = false;
+    for (index, character) in text[1..].char_indices() {
+        if escaped {
+            escaped = false;
+        } else if character == '\\' {
+            escaped = true;
+        } else if character == '"' {
+            return text[index + 2..].trim_start().starts_with(':');
+        }
+    }
+    false
+}
+
+fn parse_json_property_fragment(candidate: &str) -> Option<(Value, bool, bool)> {
+    let trimmed = candidate.trim_end();
+    let (body, trailing_comma) = trimmed
+        .strip_suffix(',')
+        .map_or((trimmed, false), |body| (body, true));
+    if !starts_json_property(body.trim_start()) {
+        return None;
+    }
+    serde_json::from_str::<Value>(&format!("{{{body}}}"))
+        .ok()
+        .map(|value| (value, true, trailing_comma))
+}
+
+fn serialize_sanitized_property_fragment(
+    value: &Value,
+    multiline: bool,
+    trailing_comma: bool,
+) -> String {
+    let serialized = serialize_sanitized_json(value, multiline);
+    let inner = if multiline {
+        serialized
+            .strip_prefix("{\n")
+            .and_then(|text| text.strip_suffix("\n}"))
+            .map(|text| {
+                text.lines()
+                    .map(|line| line.strip_prefix("  ").unwrap_or(line))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_else(|| serialized.clone())
+    } else {
+        serialized
+            .strip_prefix('{')
+            .and_then(|text| text.strip_suffix('}'))
+            .unwrap_or(&serialized)
+            .to_string()
+    };
+    if trailing_comma {
+        format!("{inner},")
+    } else {
+        inner
+    }
 }
 
 fn serialize_sanitized_json(value: &Value, multiline: bool) -> String {
@@ -1975,7 +2048,10 @@ fn round_four_redacts_credential_and_bearer_detail_values() {
 
     let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
 
-    assert_eq!(detail.params, serde_json::json!({"credential":"<redacted>"}));
+    assert_eq!(
+        detail.params,
+        serde_json::json!({"credential":"<redacted>"})
+    );
     assert_eq!(detail.metadata, serde_json::json!({"bearer":"<redacted>"}));
     assert!(!detail.output.contains("opaque-bearer"));
     assert!(detail.output.contains("<redacted>"));
@@ -1991,8 +2067,9 @@ fn round_six_structurally_redacts_nested_json_output_credentials() {
     let result = ToolResult {
         tool_name: "dynamic".to_string(),
         success: true,
-        content: "{\n  \"credential\": {\n    \"value\": \"opaque-secret\"\n  },\n  \"visible\": true\n}"
-            .to_string(),
+        content:
+            "{\n  \"credential\": {\n    \"value\": \"opaque-secret\"\n  },\n  \"visible\": true\n}"
+                .to_string(),
         metadata: serde_json::json!({}),
         display: crate::tools::ToolResultDisplay::default(),
     };
@@ -2079,5 +2156,41 @@ fn round_eight_redacts_prefixed_json_and_common_credential_keys() {
     assert_eq!(detail.params["input_tokens"], 42);
     let diff = detail.applied_diff.unwrap();
     assert!(!diff.contains("diff-nested-secret"));
+    assert!(diff.lines().all(|line| line.starts_with('+')));
+}
+
+#[test]
+fn round_nine_redacts_nested_json_strings_and_property_diff_fragments() {
+    let call = ToolCall {
+        id: "nested-json-string".to_string(),
+        name: "hash_edit".to_string(),
+        arguments: serde_json::json!({
+            "config": r#"{"credential":{"value":"nested-param-secret"}}"#
+        }),
+    };
+    let result = ToolResult {
+        tool_name: "hash_edit".to_string(),
+        success: true,
+        content: "updated config".to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay {
+            edit_diff: Some(
+                "+ \"credential\": {\n+ \"value\":\"property-diff-secret\"\n+ }".to_string(),
+            ),
+        },
+    };
+
+    let detail = tool_activity_detail(&call, &result, "hash edit", ActivityStatus::Success);
+
+    let nested = detail.params["config"].as_str().unwrap();
+    assert!(!nested.contains("nested-param-secret"));
+    assert_eq!(
+        serde_json::from_str::<Value>(nested).unwrap()["credential"],
+        "<redacted>"
+    );
+    let diff = detail.applied_diff.unwrap();
+    assert!(!diff.contains("property-diff-secret"));
+    assert!(diff.contains("credential"));
+    assert!(diff.contains("<redacted>"));
     assert!(diff.lines().all(|line| line.starts_with('+')));
 }
