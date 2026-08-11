@@ -140,7 +140,8 @@ pub fn try_record_session_event(
 }
 
 pub fn sanitize_session_title(raw: &str) -> Option<String> {
-    let trimmed = raw
+    let redacted = redact_sensitive_text(raw);
+    let trimmed = redacted
         .trim()
         .trim_matches(|ch| matches!(ch, '"' | '\'' | '“' | '”' | '‘' | '’'));
     let collapsed = trimmed
@@ -808,6 +809,12 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
+    #[test]
+    fn session_title_redacts_credentials_before_persistence() {
+        let title = sanitize_session_title("Deploy api_key=sentinelTitleSecret123").unwrap();
+        assert_eq!(title, "Deploy api_key=<redacted>");
+        assert!(!title.contains("sentinelTitleSecret123"));
+    }
     #[test]
     fn session_jsonl_append_and_read_round_trip() {
         let temp = TempDir::new().unwrap();
