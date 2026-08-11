@@ -1024,12 +1024,14 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
             .count(),
         1
     );
-    assert!(
-        !sink
-            .outputs
-            .iter()
-            .any(|event| matches!(event, OutputEvent::ToolResult { .. }))
-    );
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::ToolResult { call, result, .. }
+            if call.id == "call_write"
+                && !result.success
+                && result.metadata["hook_failed"] == true
+                && !result.content.contains("before-secret")
+    )));
     assert!(sink.activities.iter().any(|event| matches!(
         event,
         ActivityEvent::Finished {
@@ -1049,8 +1051,19 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
             "hook_lifecycle",
             "hook_lifecycle",
             "hook_diagnostic",
+            "tool_display_result",
             "turn_status",
         ]
+    );
+    let display_event = events
+        .iter()
+        .find(|event| event.event_type == "tool_display_result")
+        .unwrap();
+    assert_eq!(display_event.payload["call_id"], "call_write");
+    assert_eq!(display_event.payload["result"]["success"], false);
+    assert_eq!(
+        display_event.payload["result"]["metadata"]["hook_failed"],
+        true
     );
     let hook_event = events
         .iter()

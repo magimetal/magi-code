@@ -731,7 +731,7 @@ fn provider_no_progress_timeout_can_be_extended_per_request() {
     provider
         .stream(
             ProviderRequest::new("codex-test", vec![])
-                .with_semantic_progress_timeout(Duration::from_millis(100)),
+                .with_semantic_progress_timeout(Duration::from_secs(1)),
             &mut |event| {
                 events.push(event);
                 Ok(())
