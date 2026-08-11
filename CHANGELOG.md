@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Clarified normal-release authorization so explicit approval for an exact version and scoped crates.io or GitHub release flow remains valid through one unchanged run, while material version, scope, note, retry, or uncertainty changes require renewed approval.
+
 ## [0.63.4] - 2026-08-11
 
 ### Fixed

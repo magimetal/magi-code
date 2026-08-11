@@ -18,11 +18,20 @@ description: Use when executing or planning a normal magi-code crates.io release
     - Read [PUBLISH.md](../../../PUBLISH.md), [docs/release.md](../../../docs/release.md), [ADR-0054](../../../docs/adr/0054-apache-2-with-commons-clause-for-magi-code.md), and current changelog.
     - Label evidence observed, supplied, or inferred. Never infer legal, business, account, ownership, human approval, or crates.io acceptance.
   </Inputs-And-Evidence>
+  <Release-Authorization-Contract>
+    - This contract applies only to normal releases for an existing CRATE. First publication follows PUBLISH.md checkpoints unchanged.
+    - Valid authorization is an explicit human instruction in the active release run that names exact VERSION and authorizes one or both scoped actions: one `cargo publish --locked` attempt for CRATE; or the matching GitHub release flow, comprising immutable TAG creation/push, draft creation, and stable GitHub Release publication. Planning, preparation, verification, prior-run authorization, or inferred intent is not publication authority.
+    - Active release run means the current conversation/execution while the original authorization remains available verbatim. It ends when authorized actions finish, the human revokes authorization, or execution resumes with only inferred or summarized approval. Tool calls and subagent delegation do not end the run while the controlling agent retains the verbatim instruction.
+    - Record supplied authorization fingerprint: VERSION, CRATE/TAG, authorized actions, intended content scope, and release-note basis. Bind COMMIT and archive identity as observed evidence when established; first binding within authorized scope does not alter the fingerprint. Metadata preparation within intended scope does not invalidate authorization.
+    - Valid authorization remains effective through reversible gates and later checkpoints while its fingerprint and note substance remain unchanged, bound COMMIT/archive evidence remains identical to its first recorded values and matches authorized scope, and no uncertainty exists. MUST NOT request confirmation again solely because an authorized irreversible action is imminent.
+    - Stop and obtain renewed explicit authorization before the next irreversible action if fingerprint scope or note substance changes materially; bound COMMIT/archive evidence changes or mismatches authorized scope; another publish attempt is needed; or authorization, legal/business approval, ownership, account/authentication state, or crates.io acceptance becomes uncertain. Material note changes add or remove shipped changes or alter impact, compatibility, security, or license claims; formatting and grammar corrections that preserve substance are not material.
+    - Authorization never waives gates, evidence requirements, reviewed notes, collision checks, or stop conditions.
+  </Release-Authorization-Contract>
   <Hard-Rules>
     - crates.io is normal distribution. `main` is development-only; stable installs use exact crate versions or immutable tags.
     - Never release from dirty, unmerged, or non-main state. Never force-push, move, delete, reuse, or retag published VERSION/TAG.
     - Never use `--allow-dirty`, `--generate-notes`, blind publish retry, or inspect/expose Cargo credentials, tokens, account IDs, or provider credentials.
-    - `cargo publish` requires explicit human confirmation. Make one initial publish attempt per VERSION. A further attempt is allowed only after observing exact-version non-acceptance and rerunning the full gate, archive inspection, and dry-run.
+    - Follow the Release-Authorization-Contract for crates.io and GitHub publication. Each crates.io authorization covers one `cargo publish` attempt. A further attempt requires renewed authorization, observed exact-version non-acceptance, and rerunning the full gate, archive inspection, and dry-run.
     - License wording: Apache License 2.0 plus Commons Clause License Condition v1.0; source-available and non-OSI. Never call it plain Apache-2.0 or open source. Cargo uses `license-file = "LICENSE"`, not combined SPDX.
     - Failed gates stop release. Fix forward and rerun required gates. Never claim completion without evidence.
   </Hard-Rules>
@@ -75,14 +84,14 @@ description: Use when executing or planning a normal magi-code crates.io release
       Record archive identity, secret-scan classification, cleanup, and dry-run success.
     </Phase>
     <Phase name="4-publication-checkpoint" irreversible="true">
-      Stop for explicit human confirmation immediately before publish. Confirm clean merged-main COMMIT, VERSION/CRATE/owner, unused VERSION, secure auth readiness, archive/dry-run evidence, and legal/business approval. Do not automate or infer approval.
+      Revalidate recorded crates.io authorization and confirm clean merged-main COMMIT, VERSION/CRATE/owner, unused VERSION, secure auth readiness, archive/dry-run evidence, and supplied legal/business approval. If authorization remains valid, MUST NOT request another confirmation; proceed. If authorization is absent, invalidated, or uncertain, stop and obtain renewed explicit authorization. Never automate or infer approval.
     </Phase>
     <Phase name="5-publish" irreversible="true">
-      After approval, make one initial attempt:
+      Under valid crates.io authorization, make one attempt:
       ```sh
       cargo publish --locked
       ```
-      Query crates.io exact CRATE/VERSION and owner/status after any ambiguity or timeout. A further attempt is permitted only when exact VERSION is observed not accepted; before it, fix any cause and rerun phases 2 and 3 in full. Never retry blindly or reuse an accepted VERSION.
+      Query crates.io exact CRATE/VERSION and owner/status after any ambiguity or timeout. A further attempt requires renewed explicit authorization and is permitted only after exact VERSION is observed not accepted, any cause is fixed, and phases 2 and 3 are rerun in full. Never retry blindly or reuse an accepted VERSION.
     </Phase>
     <Phase name="6-acceptance-install" reversible="false">
       Verify crates.io exact VERSION, owner, archive, README, and license presentation. License must not appear plain Apache/open source. In isolated root:
@@ -95,7 +104,8 @@ description: Use when executing or planning a normal magi-code crates.io release
       Require `magi-code VERSION`. Wrong page, archive, license, install, help, or version stops tagging; fix forward, never republish VERSION.
     </Phase>
     <Phase name="7-tag-push-draft" irreversible="true">
-      Reconfirm clean tree and HEAD equals published COMMIT. Create annotated TAG once, then push main before tag:
+      Revalidate GitHub release-flow authorization, then reconfirm clean tree and HEAD equals published COMMIT. If authorization is absent, invalidated, or uncertain, stop before creating TAG. Create annotated TAG once, then push main before tag:
+
       ```sh
       git tag -a "$TAG" -m "magi-code $TAG"
       git show --no-patch --format=fuller "$TAG"
@@ -103,10 +113,10 @@ description: Use when executing or planning a normal magi-code crates.io release
       git push origin main
       git push origin "$TAG"
       ```
-      Build reviewed notes from VERSION changelog section. Create non-empty draft with `gh release create "$TAG" --draft --notes-file ...`; inspect title, tag, body, status; edit if needed. Never use `--generate-notes`.
+      Build non-empty notes from the reviewed VERSION changelog section. Create a draft with `gh release create "$TAG" --draft --notes-file ...`; inspect exact title, tag, body, and status against the reviewed basis. Formatting or grammar corrections may proceed without renewed authorization; material note changes invalidate authorization. Never use `--generate-notes`.
     </Phase>
-    <Phase name="8-draft-approval-final-alignment" irreversible="true">
-      Stop for explicit human approval of inspected draft. Then run `gh release edit "$TAG" --draft=false`. Verify clean tree, HEAD/tag/published COMMIT equality, remote TAG, crates.io VERSION, and published stable GitHub URL/status. Perform approved backup-owner follow-up or report blocked/deferred rationale when no approved identity exists. Report evidence and unknowns.
+    <Phase name="8-draft-validation-final-alignment" irreversible="true">
+      Compare the inspected draft with authorized VERSION/TAG, release scope, and reviewed note basis. If aligned and GitHub Release authorization remains valid, MUST NOT request another confirmation; run `gh release edit "$TAG" --draft=false`. Otherwise stop and obtain renewed explicit authorization before finalization. Verify clean tree, HEAD/tag/published COMMIT equality, remote TAG, crates.io VERSION, and published stable GitHub URL/status. Perform approved backup-owner follow-up or report blocked/deferred rationale when no approved identity exists. Report evidence and unknowns.
     </Phase>
   </Release-State-Machine>
   <Incident-Handling>
