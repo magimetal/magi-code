@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed session title generation for OpenAI Codex reasoning models by requesting low reasoning effort, bounding background generation time and output, reporting timeouts, and redacting credential-like title content before persistence and display.
+
 ## [0.63.3] - 2026-08-10
 
 ### Fixed

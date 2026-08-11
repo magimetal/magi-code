@@ -7,10 +7,32 @@ use crate::{
         try_record_session_event,
     },
 };
-use std::{path::PathBuf, sync::Arc, thread};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc},
+    thread,
+    time::Duration,
+};
 
 pub(crate) const SESSION_TITLE_MAX_CHARS: usize = 50;
 const TITLE_CONTEXT_MAX_CHARS: usize = 2000;
+const TITLE_OUTPUT_MAX_CHARS: usize = 512;
+const TITLE_OVERALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Debug)]
+struct SessionTitleTimeout(Duration);
+
+impl std::fmt::Display for SessionTitleTimeout {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "session title provider timed out after {:?}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for SessionTitleTimeout {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionTitleUpdate {
@@ -57,6 +79,9 @@ pub(crate) fn spawn_background(job: SessionTitleJob) -> thread::JoinHandle<()> {
             "provider returned no title text after sanitization",
         ),
         Err(error) if is_run_canceled(&error) => {}
+        Err(error) if error.downcast_ref::<SessionTitleTimeout>().is_some() => {
+            record_title_generation_diagnostic(&job, "timeout", &safe_error_message(&error))
+        }
         Err(error) => {
             record_title_generation_diagnostic(&job, "failed", &safe_error_message(&error))
         }
@@ -76,6 +101,7 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
     job.cancellation.check()?;
     let Some(title) = generate_title_cancellable_with_verbosity(
         provider.as_ref(),
+        &selection.provider,
         &selection.model,
         title_context(&job),
         settings.text_verbosity_for(&selection.provider),
@@ -152,21 +178,50 @@ pub(crate) fn generate_title_cancellable(
     first_prompt: &str,
     cancellation: &AgentCancellation,
 ) -> anyhow::Result<Option<String>> {
-    generate_title_cancellable_with_verbosity(provider, model, first_prompt, None, cancellation)
+    generate_title_cancellable_with_verbosity(
+        provider,
+        crate::providers::OPENAI_CODEX_PROVIDER,
+        model,
+        first_prompt,
+        None,
+        cancellation,
+    )
 }
+
 fn generate_title_cancellable_with_verbosity(
     provider: &dyn Provider,
+    provider_id: &str,
     model: &str,
     first_prompt: &str,
     text_verbosity: Option<crate::config::TextVerbosity>,
     cancellation: &AgentCancellation,
+) -> anyhow::Result<Option<String>> {
+    generate_title_cancellable_with_timeout(
+        provider,
+        provider_id,
+        model,
+        first_prompt,
+        text_verbosity,
+        cancellation,
+        TITLE_OVERALL_TIMEOUT,
+    )
+}
+
+fn generate_title_cancellable_with_timeout(
+    provider: &dyn Provider,
+    provider_id: &str,
+    model: &str,
+    first_prompt: &str,
+    text_verbosity: Option<crate::config::TextVerbosity>,
+    cancellation: &AgentCancellation,
+    overall_timeout: Duration,
 ) -> anyhow::Result<Option<String>> {
     cancellation.check()?;
     let bounded_context = first_prompt
         .chars()
         .take(TITLE_CONTEXT_MAX_CHARS)
         .collect::<String>();
-    let request = ProviderRequest::new_without_tools(
+    let mut request = ProviderRequest::new_without_tools(
         model.to_string(),
         vec![
             ChatMessage::system(format!(
@@ -178,15 +233,40 @@ fn generate_title_cancellable_with_verbosity(
         ],
     )
     .with_text_verbosity(text_verbosity);
-    let mut raw = String::new();
-    provider.stream_cancellable(request, cancellation, &mut |event| {
-        cancellation.check()?;
-        if let ProviderEvent::TextDelta(delta) = event {
-            raw.push_str(&delta);
+    if provider_id == crate::providers::OPENAI_CODEX_PROVIDER {
+        request = request
+            .with_thinking_level(crate::thinking::ThinkingLevel::Low)
+            .with_default_reasoning_summary(true);
+    }
+    let (title_cancellation, timeout_handle) = cancellation.child_token();
+    let (done_sender, done_receiver) = mpsc::channel();
+    let timeout_thread = thread::spawn(move || {
+        if matches!(
+            done_receiver.recv_timeout(overall_timeout),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            timeout_handle.cancel();
+            true
+        } else {
+            false
         }
-        cancellation.check()?;
+    });
+    let mut raw = String::new();
+    let result = provider.stream_cancellable(request, &title_cancellation, &mut |event| {
+        title_cancellation.check()?;
+        if let ProviderEvent::TextDelta(delta) = event {
+            let remaining = TITLE_OUTPUT_MAX_CHARS.saturating_sub(raw.chars().count());
+            raw.extend(delta.chars().take(remaining));
+        }
+        title_cancellation.check()?;
         Ok(())
-    })?;
+    });
+    let _ = done_sender.send(());
+    let timed_out = timeout_thread.join().unwrap_or(false);
+    if timed_out && !cancellation.is_canceled() {
+        return Err(SessionTitleTimeout(overall_timeout).into());
+    }
+    result?;
     cancellation.check()?;
     Ok(crate::sessions::sanitize_session_title(&raw))
 }
@@ -366,6 +446,10 @@ mod tests {
         .unwrap();
         assert_eq!(title, "Fix parser bug extra");
         let request = provider.request.lock().unwrap().clone().unwrap();
+        assert_eq!(request.thinking_level, crate::thinking::ThinkingLevel::Low);
+        assert!(request.send_default_reasoning_summary());
+        let body = crate::providers::codex_responses_body("title-model", &request);
+        assert_eq!(body["reasoning"]["effort"], "low");
         assert_eq!(request.model, "title-model");
         assert!(
             request.messages()[0]
@@ -375,6 +459,69 @@ mod tests {
         assert!(request.messages()[1].content.len() < 2200);
         assert!(request.tool_results().is_empty());
         assert!(!request.tools_enabled());
+    }
+
+    #[test]
+    fn non_codex_title_request_does_not_add_reasoning_fields() {
+        let provider = CapturingProvider {
+            request: Mutex::new(None),
+            deltas: vec!["Custom provider title"],
+        };
+
+        let title = generate_title_cancellable_with_timeout(
+            &provider,
+            "custom-provider",
+            "title-model",
+            "initial prompt",
+            None,
+            &AgentCancellation::default(),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+
+        assert_eq!(title.as_deref(), Some("Custom provider title"));
+        let request = provider.request.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            request.thinking_level,
+            crate::thinking::ThinkingLevel::Default
+        );
+        assert!(!request.send_default_reasoning_summary());
+        let body =
+            crate::providers::openai_compatible_chat_completions_body("title-model", &request);
+        assert!(body.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn title_timeout_is_distinct_from_parent_cancellation() {
+        struct WaitForCancellation;
+
+        impl Provider for WaitForCancellation {
+            fn stream_cancellable(
+                &self,
+                _request: ProviderRequest,
+                cancellation: &AgentCancellation,
+                _on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+            ) -> anyhow::Result<()> {
+                while !cancellation.is_canceled() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                cancellation.check()
+            }
+        }
+
+        let error = generate_title_cancellable_with_timeout(
+            &WaitForCancellation,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "title-model",
+            "initial prompt",
+            None,
+            &AgentCancellation::default(),
+            Duration::from_millis(10),
+        )
+        .unwrap_err();
+
+        assert!(error.downcast_ref::<SessionTitleTimeout>().is_some());
+        assert!(!is_run_canceled(&error));
     }
 
     #[test]
