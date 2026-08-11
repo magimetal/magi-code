@@ -458,16 +458,15 @@ pub(crate) fn run_bash_mode_once(
                 return Err(crate::hooks::HookPolicyError::new(diagnostic).into());
             }
         }
-        crate::agent::tool_lifecycle::ToolExecutionOutcome::BeforeHookFailed { diagnostic } => {
-            let local_result = crate::agent::tool_lifecycle::before_hook_failure_activity_result(
-                &call,
-                &diagnostic,
-            );
+        crate::agent::tool_lifecycle::ToolExecutionOutcome::BeforeHookFailed {
+            diagnostic,
+            tool_result,
+        } => {
             crate::agent::tool_lifecycle::emit_tool_finished(
                 &mut options.output_sink,
                 activity.activity_id,
                 &call,
-                &local_result,
+                &tool_result,
             )?;
             return Err(crate::hooks::HookPolicyError::new(diagnostic).into());
         }

@@ -168,8 +168,10 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     if body_height == 0 {
         return;
     }
-    let body_offset = state.detail_offset();
     let content_height = state.detail_body_visual_rows(wrap_width);
+    let body_offset = state.detail_offset().min(
+        content_height.saturating_sub(usize::from(body_height)),
+    );
     let body_lines = state
         .visible_activity_body_lines(body_offset, usize::from(body_height), wrap_width)
         .into_iter()
@@ -317,6 +319,32 @@ mod tests {
         assert!(find_text(buffer, "label: long preview").is_some());
         assert!(find_text(buffer, "body row 0").is_none());
         assert!(find_text(buffer, "body row 8").is_some());
+    }
+
+    #[test]
+    fn regression_preserves_detail_content_after_width_expands() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-resize");
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("resize preview"),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Delta {
+            id,
+            preview: "retained body content ".repeat(12),
+        });
+        state.set_scroll_offset(&state.scroll_views.detail, 20);
+        let backend = TestBackend::new(120, 20);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_detail(frame, Rect::new(0, 0, 120, 20), &state))
+            .unwrap();
+
+        assert!(find_text(terminal.backend().buffer(), "retained body content").is_some());
     }
 
     #[test]

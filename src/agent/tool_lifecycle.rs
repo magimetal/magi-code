@@ -120,6 +120,7 @@ pub(crate) enum ToolExecutionOutcome {
     },
     BeforeHookFailed {
         diagnostic: HookDiagnostic,
+        tool_result: Box<ToolResult>,
     },
 }
 
@@ -216,7 +217,18 @@ pub(crate) fn execute_tool_call(
             HookAction::Fail(diagnostic) => {
                 phase_diagnostics.push(diagnostic.clone());
                 emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
-                return Ok(ToolExecutionOutcome::BeforeHookFailed { diagnostic });
+                let result = before_hook_failure_activity_result(&call, &diagnostic);
+                if let Some(sink) = output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::ToolResult {
+                        summary: Box::new(tool_display_summary(&call, &result)),
+                        call: Box::new(display_tool_result_call(&call, &context)),
+                        result: Box::new(result.clone()),
+                    })?;
+                }
+                return Ok(ToolExecutionOutcome::BeforeHookFailed {
+                    diagnostic,
+                    tool_result: Box::new(result),
+                });
             }
         }
     }
@@ -236,12 +248,6 @@ pub(crate) fn execute_tool_call(
             tools.dispatch_with_context_outcome(&call.name, call.arguments.clone(), context.clone())
         },
     );
-    if context.cancellation.is_canceled() {
-        if let Some(activity_id) = context.parent_activity_id.clone() {
-            emit_tool_canceled(output_sink, activity_id)?;
-        }
-        return Err(AgentRunCanceled.into());
-    }
     let mut result = dispatch_outcome.result;
     let touched_paths = dispatch_outcome.touched_paths;
     maybe_append_lsp_diagnostics(
@@ -251,12 +257,6 @@ pub(crate) fn execute_tool_call(
         &touched_paths,
         &context.cancellation,
     );
-    if context.cancellation.is_canceled() {
-        if let Some(activity_id) = context.parent_activity_id.clone() {
-            emit_tool_canceled(output_sink, activity_id)?;
-        }
-        return Err(AgentRunCanceled.into());
-    }
     session_persistence.record_required(
         SessionEventKind::ToolResult,
         json!({"call_id": call.id.clone(), "result": result.clone()}),
@@ -920,9 +920,11 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
                     return Err(HookPolicyError::new(diagnostic).into());
                 }
             }
-            ToolExecutionOutcome::BeforeHookFailed { diagnostic } => {
-                let local_result = before_hook_failure_activity_result(&call, &diagnostic);
-                emit_tool_finished(run.output_sink, activity.activity_id, &call, &local_result)?;
+            ToolExecutionOutcome::BeforeHookFailed {
+                diagnostic,
+                tool_result,
+            } => {
+                emit_tool_finished(run.output_sink, activity.activity_id, &call, &tool_result)?;
                 return Err(HookPolicyError::new(diagnostic).into());
             }
         }
@@ -1248,6 +1250,60 @@ while True:
         fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
             Ok(())
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn regression_preserves_post_dispatch_result_during_cancellation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let marker = temp.path().join("dispatched.txt");
+        let marker_for_cancel = marker.clone();
+        let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
+        let cancel_thread = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !marker_for_cancel.exists() && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            assert!(marker_for_cancel.exists());
+            cancel_handle.cancel();
+        });
+        let mut context = ToolDispatchContext::new(Some(ActivityId::new("call_cancel")), None);
+        context.cancellation = cancellation;
+        let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
+        let mut capture = CaptureSink::default();
+        let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut capture);
+
+        let outcome = execute_tool_call(
+            Some(&tools),
+            None,
+            &mut session_persistence,
+            &mut output_sink,
+            None,
+            ToolCall {
+                id: "call_cancel".to_string(),
+                name: tool_name::BASH.to_string(),
+                arguments: json!({"command":"printf done > dispatched.txt; sleep 5"}),
+            },
+            context,
+        )
+        .unwrap();
+        cancel_thread.join().unwrap();
+
+        assert!(matches!(outcome, ToolExecutionOutcome::Dispatched { .. }));
+        assert!(marker.exists());
+        assert!(session
+            .read_events()
+            .unwrap()
+            .iter()
+            .any(|event| event.event_type == "tool_result"));
+        assert!(capture
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::ToolResult { .. })));
     }
 
     fn context_record(status: HookContextInjectionStatus) -> HookContextInjectionRecord {
@@ -1762,7 +1818,7 @@ while True:
 
     #[cfg(unix)]
     #[test]
-    fn before_fail_lifecycle_records_without_tool_result() {
+    fn regression_preserves_before_hook_failure_activity_detail() {
         let temp = tempfile::TempDir::new().unwrap();
         let session = SessionManager::new(temp.path().join("sessions"))
             .create()
@@ -1783,7 +1839,8 @@ while True:
         )
         .unwrap();
         let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
-        let mut output_sink = None;
+        let mut capture = CaptureSink::default();
+        let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut capture);
         let call = call("bash");
         session_persistence
             .try_record(
@@ -1808,6 +1865,12 @@ while True:
             outcome,
             ToolExecutionOutcome::BeforeHookFailed { .. }
         ));
+        assert!(capture.outputs.iter().any(|event| matches!(
+            event,
+            OutputEvent::ToolResult { result, .. }
+                if result.metadata["hook_failed"] == true
+                    && result.content.contains("before_tool hook policy")
+        )));
         assert_eq!(
             event_types(&session),
             vec![

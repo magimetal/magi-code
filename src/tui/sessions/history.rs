@@ -152,13 +152,11 @@ pub(crate) fn hydrate_session_history(
                     status: crate::output::pending_activity_status(&call),
                     metadata: ActivityMetadata::new(crate::output::tool_display_label(&call)),
                 });
-                ui_state.apply_activity_event(ActivityEvent::ToolStartedDetail {
-                    id: activity_id,
-                    detail: crate::tool_display::tool_activity_detail_pending(
-                        &call,
-                        crate::output::tool_display_label(&call),
-                        crate::output::pending_activity_status(&call),
-                    ),
+                let mut display_call = call.clone();
+                display_call.id = activity_id.as_str().to_string();
+                ui_state.apply_output_event(&OutputEvent::ToolStarted {
+                    label: crate::output::tool_display_label(&call),
+                    call: Box::new(display_call),
                 });
             }
             Some(SessionEventKind::ToolResult) => {
@@ -174,18 +172,12 @@ pub(crate) fn hydrate_session_history(
                             .get(&call.id)
                             .cloned()
                             .unwrap_or_else(|| ActivityId::new(history_tool_activity_id(&call)));
-                        ui_state.apply_activity_event(ActivityEvent::ToolResultDetail {
-                            id: activity_id,
-                            detail: crate::tool_display::tool_activity_detail(
-                                &call,
-                                &result,
-                                crate::output::tool_display_label(&call),
-                                if result.success {
-                                    crate::output::ActivityStatus::Success
-                                } else {
-                                    crate::output::ActivityStatus::Failed
-                                },
-                            ),
+                        let mut display_call = call.clone();
+                        display_call.id = activity_id.as_str().to_string();
+                        ui_state.apply_output_event(&OutputEvent::ToolResult {
+                            summary: Box::new(crate::output::tool_display_summary(&call, &result)),
+                            call: Box::new(display_call),
+                            result: Box::new(result),
                         });
                     }
                     Err(message) => {
@@ -1038,7 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn hydrate_session_history_replays_tool_result_details() {
+    fn regression_preserves_hydrated_tool_detail_and_transcript_row() {
         let temp = tempfile::TempDir::new().unwrap();
         let session_id = "tool-session";
         let events = vec![
@@ -1067,6 +1059,10 @@ mod tests {
         assert!(detail.contains("Sanitized Output:"));
         assert!(detail.contains("stderr: boom"));
         assert!(!detail.contains("TOOL END"));
+        assert!(ui_state
+            .transcript
+            .iter()
+            .any(|line| line.starts_with("tool:") && line.contains("bash")));
     }
 
     #[test]
