@@ -1305,15 +1305,19 @@ while True:
 
         assert!(matches!(outcome, ToolExecutionOutcome::Dispatched { .. }));
         assert!(marker.exists());
-        assert!(session
-            .read_events()
-            .unwrap()
-            .iter()
-            .any(|event| event.event_type == "tool_result"));
-        assert!(capture
-            .outputs
-            .iter()
-            .any(|event| matches!(event, OutputEvent::ToolResult { .. })));
+        assert!(
+            session
+                .read_events()
+                .unwrap()
+                .iter()
+                .any(|event| event.event_type == "tool_result")
+        );
+        assert!(
+            capture
+                .outputs
+                .iter()
+                .any(|event| matches!(event, OutputEvent::ToolResult { .. }))
+        );
     }
 
     fn context_record(status: HookContextInjectionStatus) -> HookContextInjectionRecord {
@@ -1897,9 +1901,15 @@ while True:
             .into_iter()
             .find(|event| event.event_type == "tool_display_result")
             .unwrap();
-        assert_eq!(display_event.kind(), Some(SessionEventKind::ToolDisplayResult));
+        assert_eq!(
+            display_event.kind(),
+            Some(SessionEventKind::ToolDisplayResult)
+        );
         assert!(display_event.kind().unwrap().is_local_only());
-        assert_eq!(display_event.payload["result"]["metadata"]["hook_failed"], true);
+        assert_eq!(
+            display_event.payload["result"]["metadata"]["hook_failed"],
+            true
+        );
     }
 
     #[cfg(unix)]
@@ -1969,7 +1979,10 @@ while True:
         )));
         assert!(!capture.activities.iter().any(|event| matches!(
             event,
-            ActivityEvent::Finished { status: ActivityStatus::Canceled, .. }
+            ActivityEvent::Finished {
+                status: ActivityStatus::Canceled,
+                ..
+            }
         )));
     }
 

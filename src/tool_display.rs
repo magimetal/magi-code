@@ -299,12 +299,14 @@ fn balanced_json_container_end(text: &str, start: usize) -> Option<usize> {
             '"' => in_string = true,
             '{' => stack.push('}'),
             '[' => stack.push(']'),
-            '}' | ']' if stack.pop() == Some(character) => {
+            '}' | ']' => {
+                if stack.pop() != Some(character) {
+                    return None;
+                }
                 if stack.is_empty() {
                     return Some(start + offset + character.len_utf8());
                 }
             }
-            '}' | ']' => return None,
             _ => {}
         }
     }

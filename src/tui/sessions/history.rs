@@ -1059,10 +1059,12 @@ mod tests {
         assert!(detail.contains("Sanitized Output:"));
         assert!(detail.contains("stderr: boom"));
         assert!(!detail.contains("TOOL END"));
-        assert!(ui_state
-            .transcript
-            .iter()
-            .any(|line| line.starts_with("tool:") && line.contains("bash")));
+        assert!(
+            ui_state
+                .transcript
+                .iter()
+                .any(|line| line.starts_with("tool:") && line.contains("bash"))
+        );
     }
 
     #[test]

@@ -258,6 +258,19 @@ mod tests {
         terminal.backend().buffer().clone()
     }
 
+    fn rendered_buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
+        (buffer.area.y..buffer.area.y + buffer.area.height)
+            .map(|y| {
+                (buffer.area.x..buffer.area.x + buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     #[test]
     fn activity_tree_header_omits_border_count_and_dims_hotkey() {
         let state = state_with_activity(2);
@@ -286,6 +299,62 @@ mod tests {
         assert_eq!(title.1, 0);
         assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
         assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn selected_tool_detail_renders_structured_sanitized_content() {
+        let mut state = MissionControlState::default();
+        let call = crate::providers::ToolCall {
+            id: "rendered-detail".to_string(),
+            name: "mcp__demo__lookup".to_string(),
+            arguments: serde_json::json!({
+                "query": "release status",
+                "credential": "must-not-render"
+            }),
+        };
+        let result = crate::tools::ToolResult {
+            tool_name: call.name.clone(),
+            success: true,
+            content: "Complete locally available result: release is ready".to_string(),
+            metadata: serde_json::json!({"items": 3, "truncated": false}),
+            display: crate::tools::ToolResultDisplay::default(),
+        };
+        let summary = crate::output::tool_display_summary(&call, &result);
+        state.apply_output_event(&crate::output::OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        });
+        let backend = TestBackend::new(100, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_detail(frame, Rect::new(0, 0, 100, 24), &state))
+            .unwrap();
+        let rendered = rendered_buffer_text(terminal.backend().buffer());
+
+        assert!(rendered.contains("Status: SUCCESS"), "{rendered}");
+        assert!(
+            rendered.contains("Tool • mcp__demo__lookup • mcp__demo__lookup"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Metadata/Params:"), "{rendered}");
+        assert!(
+            rendered.contains("\"query\": \"release status\""),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("\"credential\": \"<redacted>\""),
+            "{rendered}"
+        );
+        assert!(rendered.contains("\"truncated\": false"), "{rendered}");
+        assert!(rendered.contains("Sanitized Output:"), "{rendered}");
+        assert!(
+            rendered.contains("Complete locally available result: release is ready"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("must-not-render"), "{rendered}");
+        println!("{rendered}");
     }
 
     #[test]
