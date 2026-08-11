@@ -3365,7 +3365,10 @@ fn sessions_command_opens_modal_without_provider_submission() {
     );
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(receiver.try_recv().is_err());
+    assert!(matches!(
+        receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
+        TuiEvent::SessionPreviewLoaded { session_id, .. } if session_id == "saved-session"
+    ));
 }
 
 #[test]
