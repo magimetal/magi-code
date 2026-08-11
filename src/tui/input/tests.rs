@@ -1356,6 +1356,12 @@ fn alt_up_down_scroll_detail_when_detail_focused() {
 #[test]
 fn changing_activity_selection_resets_detail() {
     let mut state = state_with_activity();
+    for id in ["running", "failed"] {
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: ActivityId::new(id),
+            preview: "detail row 1\ndetail row 2\ndetail row 3".to_string(),
+        });
+    }
     state.focus_activity_tree();
     state.scroll_detail_down();
     assert_eq!(state.detail_offset(), 1);
@@ -1403,6 +1409,10 @@ fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
         kind: ActivityKind::Tool,
         status: ActivityStatus::Success,
         metadata: ActivityMetadata::new("child activity"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("child"),
+        preview: "detail row 1\ndetail row 2".to_string(),
     });
     assert_eq!(state.visible_nodes().len(), 2);
     state.selected = 1;

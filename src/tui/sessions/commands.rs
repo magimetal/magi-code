@@ -1230,7 +1230,7 @@ mod tests {
     }
 
     #[test]
-    fn selecting_session_switches_current_session_and_hydrates_display() {
+    fn round_five_session_switch_hydrates_completed_tool_row() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let active = manager.open("active-session").unwrap();

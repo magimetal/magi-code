@@ -1126,15 +1126,14 @@ fn multi_file_read_result_detail_and_transcript_show_path_values() {
     );
 
     let detail = state.selected_activity_text();
-    assert!(detail.contains("Status: success"), "{detail}");
-    assert!(detail.contains("Paths: a.txt, b.txt"), "{detail}");
-    assert!(detail.contains("Limit: 2"), "{detail}");
-    assert!(!detail.contains("TOOL START"), "{detail}");
-    assert!(!detail.contains("TOOL END"), "{detail}");
+    assert!(detail.contains("Status: SUCCESS"), "{detail}");
+    assert!(detail.contains("\"paths\": ["), "{detail}");
+    assert!(detail.contains("\"a.txt\""), "{detail}");
+    assert!(detail.contains("\"b.txt\""), "{detail}");
     assert!(!detail.contains("activity preview truncated"), "{detail}");
 
     let visual = state.transcript_visual_text();
-    assert!(visual.contains("Paths: a.txt, b.txt"), "{visual}");
+    assert!(visual.contains("✓ read 2 files"), "{visual}");
     assert!(!visual.contains("TOOL START"), "{visual}");
     assert!(!visual.contains("activity preview truncated"), "{visual}");
 }
@@ -1573,7 +1572,7 @@ fn bash_tool_result_transcript_uses_compact_label_but_detail_keeps_command() {
     assert_eq!(node.metadata.label, format!("bash {command}"));
 
     let detail = state.selected_activity_text();
-    assert!(detail.contains(&format!("label: bash {command}")));
+    assert!(detail.contains(&format!("Tool • bash • bash {command}")));
     assert!(detail.contains("ok"));
 }
 

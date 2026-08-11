@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::ProviderContextInjectionDisplay;
 
 pub(super) fn provider_context_injection_transcript_row(
     metadata: &ProviderContextInjectionDisplay,

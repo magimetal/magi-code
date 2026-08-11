@@ -287,6 +287,187 @@ fn detail_body_visual_rows_reuses_width_cache_and_rebuilds_new_width() {
 }
 
 #[test]
+fn detail_wrap_cache_filters_tabs_like_ratatui() {
+    fn state_with_preview(id: &str, preview: &str) -> MissionControlState {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new(id);
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("tab detail"),
+        });
+        state.apply_activity_event(ActivityEvent::Delta {
+            id,
+            preview: preview.to_string(),
+        });
+        state
+    }
+
+    let with_tab = state_with_preview("tool-tab-wrap", "a\tb");
+    let without_tab = state_with_preview("tool-plain-wrap", "ab");
+    for width in 1..=4 {
+        assert_eq!(
+            with_tab.detail_body_visual_rows(width),
+            without_tab.detail_body_visual_rows(width),
+            "width={width}"
+        );
+        assert_eq!(
+            with_tab
+                .visible_activity_body_lines(0, usize::MAX, width)
+                .len(),
+            without_tab
+                .visible_activity_body_lines(0, usize::MAX, width)
+                .len(),
+            "width={width}"
+        );
+    }
+}
+
+#[test]
+fn round_ten_detail_projection_filters_overwide_graphemes_like_ratatui() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("tool-wide-grapheme");
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id,
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "dynamic".into(),
+            label: "wide grapheme".into(),
+            params: serde_json::json!({}),
+            metadata: serde_json::json!({}),
+            status: ActivityStatus::Success,
+            output: std::sync::Arc::from("🙂x"),
+            applied_diff: None,
+        },
+    });
+
+    let rows = state.visible_activity_body_lines(0, usize::MAX, 1);
+    let rendered = rows.iter().map(DisplayLine::plain_text).collect::<Vec<_>>();
+
+    assert!(!rendered.iter().any(|line| line.contains('🙂')));
+    assert!(rendered.iter().any(|line| line == "x"));
+    assert_eq!(
+        state.detail_body_visual_rows(1),
+        rendered.len(),
+        "projection and wrap index must describe the same rows"
+    );
+}
+
+#[test]
+fn round_thirteen_detail_projection_keeps_wide_graphemes_observable() {
+    let mut state = MissionControlState::default();
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id: ActivityId::new("tool-wide-fallback"),
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "dynamic".into(),
+            label: "wide fallback".into(),
+            params: serde_json::json!({}),
+            metadata: serde_json::json!({}),
+            status: ActivityStatus::Success,
+            output: std::sync::Arc::from("🙂"),
+            applied_diff: None,
+        },
+    });
+
+    let rendered = state
+        .visible_activity_body_lines(0, usize::MAX, 1)
+        .iter()
+        .map(DisplayLine::plain_text)
+        .collect::<Vec<_>>();
+
+    assert!(rendered.iter().any(|line| line == "�"));
+    assert_eq!(state.detail_body_visual_rows(1), rendered.len());
+}
+
+#[test]
+fn cold_detail_scroll_clamps_empty_short_and_zero_height_content() {
+    let mut empty = MissionControlState::default();
+    assert!(!empty.scroll_detail_down_by(1, 10, 80));
+    assert_eq!(empty.detail_offset(), 0);
+
+    let mut short = MissionControlState::default();
+    let id = ActivityId::new("tool-short-detail");
+    short.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("short detail"),
+    });
+    short.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: "one row".to_string(),
+    });
+    assert!(!short.scroll_detail_down_by(1, 10, 80));
+    assert_eq!(short.detail_offset(), 0);
+
+    let mut zero_height = MissionControlState::default();
+    let id = ActivityId::new("tool-zero-height-detail");
+    zero_height.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("zero height detail"),
+    });
+    zero_height.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: "many rows\n".repeat(20),
+    });
+    assert!(!zero_height.scroll_detail_down_by(1, 0, 80));
+    assert_eq!(zero_height.detail_offset(), 0);
+}
+
+#[test]
+fn detail_scroll_reaches_final_row_beyond_u16_limit() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("tool-many-rows");
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id: id.clone(),
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "write".into(),
+            label: "write large".into(),
+            params: serde_json::json!({"path":"large.txt"}),
+            metadata: serde_json::json!({}),
+            status: ActivityStatus::Success,
+            output: std::sync::Arc::from((0..70_000).map(|_| "x\n").collect::<String>()),
+            applied_diff: None,
+        },
+    });
+    let rows = state.detail_body_visual_rows(1);
+    assert!(rows > 65_535, "rows={rows}");
+    assert!(state.scroll_detail_down_by(u16::MAX, 1, 1));
+    assert!(state.detail_offset() > 65_000);
+}
+
+#[test]
+fn detail_width_cache_has_small_bounded_cardinality() {
+    let mut state = MissionControlState::default();
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("tool-width-bound"),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("width bound"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("tool-width-bound"),
+        preview: "x".repeat(100),
+    });
+    for width in 1..=12 {
+        state.detail_body_visual_rows(width);
+    }
+    let cache = state.activity_render_cache.borrow();
+    let widths = cache
+        .selected_detail
+        .as_ref()
+        .map(|detail| detail.body_wrap_cache.len())
+        .unwrap_or_default();
+    assert!(widths <= 4, "retained widths: {widths}");
+}
+
+#[test]
 fn provider_context_injection_child_does_not_fail_successful_parent_tool() {
     let mut state = MissionControlState::default();
     let tool = ActivityId::new("tool-1");
@@ -407,12 +588,17 @@ fn hook_activity_child_rows_attach_without_overriding_successful_tool() {
 fn activity_finished_applies_canceled_status() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("tool-1");
-    state.apply_activity_event(ActivityEvent::Started {
+    state.apply_activity_event(ActivityEvent::ToolStartedDetail {
         id: id.clone(),
-        parent_id: None,
-        kind: ActivityKind::Tool,
-        status: ActivityStatus::Running,
-        metadata: ActivityMetadata::new("read file"),
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "read".into(),
+            label: "read file".into(),
+            params: serde_json::json!({"path":"file.txt"}),
+            metadata: serde_json::json!({}),
+            status: ActivityStatus::Running,
+            output: "".into(),
+            applied_diff: None,
+        },
     });
 
     state.apply_activity_event(ActivityEvent::Finished {
@@ -420,16 +606,28 @@ fn activity_finished_applies_canceled_status() {
         status: ActivityStatus::Canceled,
         metadata: None,
     });
-    state.apply_activity_event(ActivityEvent::Finished {
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
         id: id.clone(),
-        status: ActivityStatus::Canceled,
-        metadata: None,
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "read".into(),
+            label: "read file".into(),
+            params: serde_json::json!({"path":"file.txt"}),
+            metadata: serde_json::json!({"bytes": 4}),
+            status: ActivityStatus::Success,
+            output: "late".into(),
+            applied_diff: None,
+        },
     });
 
     assert_eq!(
         state.nodes.get(&id).unwrap().status,
         ActivityStatus::Canceled
     );
+    let detail = state.selected_activity_text();
+    assert!(detail.contains("Status: CANCELED"), "{detail}");
+    assert!(detail.contains("\"path\": \"file.txt\""), "{detail}");
+    assert!(detail.contains("\"metadata\": {}"), "{detail}");
+    assert!(!detail.contains("late"), "{detail}");
 }
 
 #[test]
@@ -1197,10 +1395,10 @@ fn tool_result_reconciles_final_preview_and_metadata_when_delta_dropped() {
     });
 
     let detail = state.selected_activity_text();
-    assert!(detail.contains("✓ SUCCESS"));
-    assert!(detail.contains("label: bash printf hi"));
-    assert!(detail.contains("summary: bash preview: final output only"));
-    assert!(detail.contains("exit: 0"));
+    assert!(detail.contains("Status: SUCCESS"));
+    assert!(detail.contains("Tool • bash • bash printf hi"));
+    assert!(detail.contains("Metadata/Params:"));
+    assert!(detail.contains("exit_code"));
     assert!(detail.contains("hi"));
 }
 
@@ -1238,8 +1436,8 @@ fn selected_activity_text_uses_namespaced_tool_result_id() {
     });
 
     let detail = state.selected_activity_text();
-    assert!(detail.contains("id: run-1/call_bash"));
-    assert!(detail.contains("✓ SUCCESS"));
-    assert!(detail.contains("label: bash printf hi"));
+    assert!(detail.contains("Status: SUCCESS"));
+    assert!(detail.contains("Tool • bash • bash printf hi"));
+    assert!(detail.contains("Metadata/Params:"));
     assert!(detail.contains("hi"));
 }

@@ -168,22 +168,34 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     if body_height == 0 {
         return;
     }
+    let content_height = state.detail_body_visual_rows(wrap_width);
+    let body_offset = state
+        .detail_offset()
+        .min(content_height.saturating_sub(usize::from(body_height)));
     let body_lines = state
-        .selected_activity_body_lines()
+        .visible_activity_body_lines(body_offset, usize::from(body_height), wrap_width)
         .into_iter()
+        .map(|line| {
+            if line.plain_text() == "─" {
+                DisplayLine::plain("─".repeat(usize::from(wrap_width)))
+            } else {
+                line
+            }
+        })
         .map(display_line_to_tui_line)
         .collect::<Vec<_>>();
-    let body_offset = state.scroll_offset(&state.scroll_views.detail);
-    let content_height = state.detail_body_visual_rows(wrap_width).max(1);
-    render_scroll_view_persistent(
-        frame,
-        chunks[1],
-        super::usize_to_u16_saturating(body_offset),
-        super::usize_to_u16_saturating(content_height),
+    frame.render_widget(
         Paragraph::new(body_lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false }),
-        &state.scroll_views.detail,
+        chunks[1],
+    );
+    super::render_scrollbar(
+        frame,
+        chunks[1],
+        content_height,
+        body_offset,
+        usize::from(body_height),
     );
 }
 
@@ -246,6 +258,19 @@ mod tests {
         terminal.backend().buffer().clone()
     }
 
+    fn rendered_buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
+        (buffer.area.y..buffer.area.y + buffer.area.height)
+            .map(|y| {
+                (buffer.area.x..buffer.area.x + buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     #[test]
     fn activity_tree_header_omits_border_count_and_dims_hotkey() {
         let state = state_with_activity(2);
@@ -274,6 +299,62 @@ mod tests {
         assert_eq!(title.1, 0);
         assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
         assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn selected_tool_detail_renders_structured_sanitized_content() {
+        let mut state = MissionControlState::default();
+        let call = crate::providers::ToolCall {
+            id: "rendered-detail".to_string(),
+            name: "mcp__demo__lookup".to_string(),
+            arguments: serde_json::json!({
+                "query": "release status",
+                "credential": "must-not-render"
+            }),
+        };
+        let result = crate::tools::ToolResult {
+            tool_name: call.name.clone(),
+            success: true,
+            content: "Complete locally available result: release is ready".to_string(),
+            metadata: serde_json::json!({"items": 3, "truncated": false}),
+            display: crate::tools::ToolResultDisplay::default(),
+        };
+        let summary = crate::output::tool_display_summary(&call, &result);
+        state.apply_output_event(&crate::output::OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        });
+        let backend = TestBackend::new(100, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_detail(frame, Rect::new(0, 0, 100, 24), &state))
+            .unwrap();
+        let rendered = rendered_buffer_text(terminal.backend().buffer());
+
+        assert!(rendered.contains("Status: SUCCESS"), "{rendered}");
+        assert!(
+            rendered.contains("Tool • mcp__demo__lookup • mcp__demo__lookup"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Metadata/Params:"), "{rendered}");
+        assert!(
+            rendered.contains("\"query\": \"release status\""),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("\"credential\": \"<redacted>\""),
+            "{rendered}"
+        );
+        assert!(rendered.contains("\"truncated\": false"), "{rendered}");
+        assert!(rendered.contains("Sanitized Output:"), "{rendered}");
+        assert!(
+            rendered.contains("Complete locally available result: release is ready"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("must-not-render"), "{rendered}");
+        println!("{rendered}");
     }
 
     #[test]
@@ -307,6 +388,76 @@ mod tests {
         assert!(find_text(buffer, "label: long preview").is_some());
         assert!(find_text(buffer, "body row 0").is_none());
         assert!(find_text(buffer, "body row 8").is_some());
+    }
+
+    #[test]
+    fn round_nine_detail_scrollbar_stays_in_body_pane() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-scrollbar");
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("scrollbar preview"),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Delta {
+            id,
+            preview: (0..20)
+                .map(|index| format!("body row {index}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
+        let area = Rect::new(0, 0, 80, 12);
+        let text_area = pane_text_area(themed_block("", false).inner(area));
+        let wrap_width = super::super::scroll_view_content_width(text_area).max(1);
+        let summary_height = text_area
+            .height
+            .saturating_sub(state.detail_body_viewport_rows(text_area.height, wrap_width));
+        let gutter_x = text_area.x + text_area.width - 1;
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_detail(frame, area, &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let scrollbar_symbols = ["│", "┃", "▲", "▼"];
+
+        assert!(
+            (text_area.y..text_area.y + summary_height)
+                .all(|y| !scrollbar_symbols.contains(&buffer[(gutter_x, y)].symbol()))
+        );
+        assert!(
+            (text_area.y + summary_height..text_area.y + text_area.height)
+                .any(|y| scrollbar_symbols.contains(&buffer[(gutter_x, y)].symbol()))
+        );
+    }
+
+    #[test]
+    fn regression_preserves_detail_content_after_width_expands() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-resize");
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("resize preview"),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Delta {
+            id,
+            preview: "retained body content ".repeat(12),
+        });
+        state.set_scroll_offset(&state.scroll_views.detail, 20);
+        let backend = TestBackend::new(120, 20);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_detail(frame, Rect::new(0, 0, 120, 20), &state))
+            .unwrap();
+
+        assert!(find_text(terminal.backend().buffer(), "retained body content").is_some());
     }
 
     #[test]

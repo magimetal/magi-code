@@ -369,6 +369,10 @@ fn keyboard_detail_keeps_five_row_step_and_render_clamps() {
         status: ActivityStatus::Running,
         metadata: ActivityMetadata::new("detail"),
     });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("tool-1"),
+        preview: "detail row 1\ndetail row 2".to_string(),
+    });
 
     state.scroll_detail_down();
     assert_eq!(

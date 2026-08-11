@@ -138,6 +138,14 @@ pub(super) fn namespace_activity_event(
             status,
             metadata,
         },
+        ActivityEvent::ToolStartedDetail { id, detail } => ActivityEvent::ToolStartedDetail {
+            id: namespace_activity_id(id, activity_namespace),
+            detail,
+        },
+        ActivityEvent::ToolResultDetail { id, detail } => ActivityEvent::ToolResultDetail {
+            id: namespace_activity_id(id, activity_namespace),
+            detail,
+        },
         ActivityEvent::Delta { id, preview } => ActivityEvent::Delta {
             id: namespace_activity_id(id, activity_namespace),
             preview,

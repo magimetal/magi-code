@@ -874,8 +874,8 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
         .expect("assistant delta");
     let tool_preview = events
         .iter()
-        .position(|event| matches!(event, ActivityEvent::FinalPreview { id, .. } if id.as_str().contains("child_read")))
-        .expect("child tool final preview");
+        .position(|event| matches!(event, ActivityEvent::ToolResultDetail { id, .. } if id.as_str().contains("child_read")))
+        .expect("child tool final detail");
     let tool_finished = events
         .iter()
         .position(|event| matches!(event, ActivityEvent::Finished { id, .. } if id.as_str().contains("child_read")))

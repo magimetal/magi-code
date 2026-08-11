@@ -1,4 +1,5 @@
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 impl MissionControlState {
     pub(crate) fn focus_activity_layout(&mut self) {
@@ -283,7 +284,7 @@ impl MissionControlState {
 
     #[cfg(test)]
     pub(crate) fn scroll_detail_down(&mut self) {
-        let _ = self.scroll_detail_down_by(1, u16::MAX, 80);
+        let _ = self.scroll_detail_down_by(1, 1, 80);
     }
 
     #[cfg(test)]
@@ -297,19 +298,6 @@ impl MissionControlState {
         wrap_width: u16,
     ) -> bool {
         let before = self.detail_offset();
-        let cache_ready = self
-            .activity_render_cache
-            .borrow()
-            .selected_detail
-            .as_ref()
-            .is_some_and(|detail| detail.body_wrap_cache.contains_key(&wrap_width.max(1)));
-        if !cache_ready && usize::from(rows) <= usize::from(visible_rows.max(1)) {
-            self.set_scroll_offset(
-                &self.scroll_views.detail,
-                before.saturating_add(usize::from(rows)),
-            );
-            return self.detail_offset() != before;
-        }
         let overflow = self.detail_overflow(visible_rows, wrap_width);
         self.set_scroll_offset(
             &self.scroll_views.detail,
@@ -346,16 +334,6 @@ impl MissionControlState {
             .sum()
     }
 
-    pub(crate) fn selected_activity_body_lines(&self) -> Vec<DisplayLine> {
-        self.ensure_selected_activity_detail_cache();
-        self.activity_render_cache
-            .borrow()
-            .selected_detail
-            .as_ref()
-            .map(|detail| detail.body_lines.clone())
-            .unwrap_or_default()
-    }
-
     pub(crate) fn detail_body_visual_rows(&self, wrap_width: u16) -> usize {
         let wrap_width = wrap_width.max(1);
         self.ensure_selected_activity_body_wrap_cache(wrap_width);
@@ -378,16 +356,119 @@ impl MissionControlState {
         if detail.body_wrap_cache.contains_key(&wrap_width) {
             return;
         }
-        let mut total_rows = 0usize;
-        for line in &detail.body_lines {
-            total_rows = total_rows.saturating_add(transcript::ratatui_wrapped_visual_rows(
-                &line.plain_text(),
-                wrap_width,
-            ));
+        const MAX_WIDTH_CACHE_ENTRIES: usize = 4;
+        if detail.body_wrap_cache.len() >= MAX_WIDTH_CACHE_ENTRIES
+            && let Some(old_width) = detail.body_wrap_widths.pop_front()
+        {
+            detail.body_wrap_cache.remove(&old_width);
         }
-        detail
-            .body_wrap_cache
-            .insert(wrap_width, ActivityBodyWrapCache { total_rows });
+        let mut total_rows = 0usize;
+        let mut visual_starts = Vec::new();
+        for (line_index, line) in detail.body_lines.iter().enumerate() {
+            let text = line.plain_text();
+            let mut column = 0usize;
+            visual_starts.push((line_index, 0));
+            for (byte, grapheme) in
+                unicode_segmentation::UnicodeSegmentation::grapheme_indices(text.as_str(), true)
+            {
+                if grapheme.chars().any(char::is_control) {
+                    continue;
+                }
+                let width =
+                    unicode_width::UnicodeWidthStr::width(grapheme).min(usize::from(wrap_width));
+                if column > 0 && column.saturating_add(width) > usize::from(wrap_width) {
+                    total_rows = total_rows.saturating_add(1);
+                    column = 0;
+                    visual_starts.push((line_index, byte));
+                }
+                column = column.saturating_add(width);
+            }
+            total_rows = total_rows.saturating_add(1);
+        }
+        detail.body_wrap_cache.insert(
+            wrap_width,
+            ActivityBodyWrapCache {
+                total_rows,
+                visual_starts,
+            },
+        );
+        detail.body_wrap_widths.push_back(wrap_width);
+    }
+
+    pub(crate) fn visible_activity_body_lines(
+        &self,
+        offset: usize,
+        visible_rows: usize,
+        wrap_width: u16,
+    ) -> Vec<DisplayLine> {
+        if visible_rows == 0 {
+            return Vec::new();
+        }
+        self.ensure_selected_activity_body_wrap_cache(wrap_width);
+        let cache = self.activity_render_cache.borrow();
+        let Some(detail) = cache.selected_detail.as_ref() else {
+            return Vec::new();
+        };
+        let Some(wrap) = detail.body_wrap_cache.get(&wrap_width.max(1)) else {
+            return Vec::new();
+        };
+        let start = offset.min(wrap.visual_starts.len());
+        let end = start
+            .saturating_add(visible_rows)
+            .min(wrap.visual_starts.len());
+        wrap.visual_starts[start..end]
+            .iter()
+            .enumerate()
+            .map(|(relative_row, &(line_index, byte_start))| {
+                let row = start + relative_row;
+                let byte_end = wrap
+                    .visual_starts
+                    .get(row + 1)
+                    .filter(|(next_line, _)| *next_line == line_index)
+                    .map(|(_, byte)| *byte);
+                Self::slice_display_line(
+                    &detail.body_lines[line_index],
+                    byte_start,
+                    byte_end,
+                    wrap_width,
+                )
+            })
+            .collect()
+    }
+
+    fn slice_display_line(
+        line: &DisplayLine,
+        start: usize,
+        end: Option<usize>,
+        wrap_width: u16,
+    ) -> DisplayLine {
+        let mut cursor = 0usize;
+        let end = end.unwrap_or(usize::MAX);
+        let mut spans = Vec::new();
+        for span in &line.spans {
+            let span_start = cursor;
+            let span_end = cursor.saturating_add(span.text.len());
+            cursor = span_end;
+            let from = start.max(span_start).min(span_end);
+            let to = end.min(span_end).max(from);
+            if from < to {
+                let mut text = String::new();
+                for grapheme in span.text[from - span_start..to - span_start].graphemes(true) {
+                    if grapheme.chars().any(char::is_control) {
+                        continue;
+                    }
+                    if unicode_width::UnicodeWidthStr::width(grapheme) > usize::from(wrap_width) {
+                        text.push('\u{fffd}');
+                    } else {
+                        text.push_str(grapheme);
+                    }
+                }
+                if !text.is_empty() {
+                    spans.push(crate::rendering::DisplaySpan::new(text, span.role));
+                }
+            }
+        }
+        DisplayLine { spans }
     }
 
     pub(crate) fn scroll_help_up_by(

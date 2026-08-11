@@ -1,5 +1,8 @@
 use crate::{
-    output::{ToolStatus, is_credential_like_key, redact_sensitive_text},
+    output::{
+        ActivityStatus, ToolActivityDetail, ToolStatus, is_credential_like_key,
+        redact_sensitive_text, sanitize_display_controls, sanitize_display_text,
+    },
     providers::ToolCall,
     subagents::SubagentsOutput,
     tools::{
@@ -11,29 +14,316 @@ use crate::{
     },
 };
 use serde_json::Value;
-
-pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
-    format_tool_block_with_options(call, result, false)
+use std::sync::Arc;
+pub(crate) fn tool_activity_detail_pending(
+    call: &ToolCall,
+    label: impl Into<String>,
+    status: ActivityStatus,
+) -> ToolActivityDetail {
+    ToolActivityDetail {
+        tool_name: Arc::from(sanitize_display_text(&call.name)),
+        label: Arc::from(sanitize_display_text(&label.into())),
+        params: sanitize_detail_json(&call.arguments),
+        metadata: serde_json::json!({}),
+        status,
+        output: Arc::from(""),
+        applied_diff: None,
+    }
 }
 
-pub(crate) fn format_tool_activity_detail_block(call: &ToolCall, result: &ToolResult) -> String {
-    format_tool_block_with_options(call, result, true)
-}
-
-fn format_tool_block_with_options(
+pub(crate) fn tool_activity_detail(
     call: &ToolCall,
     result: &ToolResult,
-    activity_detail: bool,
-) -> String {
+    label: impl Into<String>,
+    status: ActivityStatus,
+) -> ToolActivityDetail {
+    ToolActivityDetail {
+        tool_name: Arc::from(sanitize_display_text(&call.name)),
+        label: Arc::from(sanitize_display_text(&label.into())),
+        params: sanitize_detail_json(&call.arguments),
+        metadata: sanitize_detail_json(&result.metadata),
+        status,
+        output: Arc::from(sanitize_detail_output(&result.content)),
+        applied_diff: result
+            .display
+            .edit_diff
+            .as_deref()
+            .map(sanitize_detail_output)
+            .map(Arc::from),
+    }
+}
+
+fn sanitize_detail_json(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let mut sanitized = serde_json::Map::new();
+            for (key, value) in object {
+                let key = sanitize_display_text(key);
+                let value = if is_credential_like_key(&key) {
+                    Value::String("<redacted>".to_string())
+                } else {
+                    sanitize_detail_json(value)
+                };
+                let key = unique_sanitized_key(&sanitized, key);
+                sanitized.insert(key, value);
+            }
+            Value::Object(sanitized)
+        }
+        Value::Array(values) => Value::Array(values.iter().map(sanitize_detail_json).collect()),
+        Value::String(text) => Value::String(sanitize_detail_output(text)),
+        other => other.clone(),
+    }
+}
+
+fn unique_sanitized_key(object: &serde_json::Map<String, Value>, key: String) -> String {
+    if !object.contains_key(&key) {
+        return key;
+    }
+    let mut index = 2usize;
+    loop {
+        let candidate = format!("{key} [{index}]");
+        if !object.contains_key(&candidate) {
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
+fn sanitize_detail_output(text: &str) -> String {
+    sanitize_detail_text(text, 0)
+}
+
+fn sanitize_detail_text(text: &str, depth: usize) -> String {
+    let mut replacements = Vec::<(usize, usize, String)>::new();
+    collect_detail_replacements(text, depth, &mut replacements);
+    if replacements.is_empty() {
+        return sanitize_display_text(text);
+    }
+    let mut output = String::with_capacity(text.len());
+    let mut copied_through = 0;
+    for (start, end, replacement) in replacements {
+        if start < copied_through {
+            continue;
+        }
+        output.push_str(&sanitize_display_text(&text[copied_through..start]));
+        output.push_str(&replacement);
+        copied_through = end;
+    }
+    output.push_str(&sanitize_display_text(&text[copied_through..]));
+    output
+}
+
+fn collect_detail_replacements(
+    text: &str,
+    depth: usize,
+    replacements: &mut Vec<(usize, usize, String)>,
+) {
+    const MAX_JSON_STRING_DEPTH: usize = 32;
+    if depth >= MAX_JSON_STRING_DEPTH {
+        replacements.push((0, text.len(), "<redacted>".to_string()));
+        return;
+    }
+
+    let mut scan_from = 0;
+    while scan_from < text.len() {
+        let Some(relative_start) = text[scan_from..].find('"') else {
+            break;
+        };
+        let start = scan_from + relative_start;
+        let Some((token_end, decoded)) = parse_json_string_at(text, start) else {
+            scan_from = start + 1;
+            continue;
+        };
+        let after_token = skip_json_whitespace(text, token_end);
+        if text.as_bytes().get(after_token) == Some(&b':') {
+            let key = sanitize_display_text(&decoded);
+            if is_credential_like_key(&key) {
+                let value_start = skip_diff_prefixed_value_start(text, start, after_token + 1);
+                let value_end = json_value_end(text, value_start).unwrap_or(text.len());
+                let mut replacement = sanitize_display_controls(&text[start..value_start]);
+                replacement.push_str("\"<redacted>\"");
+                replacements.push((start, value_end, replacement));
+                scan_from = value_end.max(value_start + 1).min(text.len());
+            } else {
+                scan_from = token_end;
+            }
+            continue;
+        }
+
+        let mut nested = Vec::new();
+        collect_detail_replacements(&decoded, depth + 1, &mut nested);
+        if !nested.is_empty()
+            && let Some(boundaries) = json_string_boundary_map(&text[start..token_end], &decoded)
+        {
+            for (nested_start, nested_end, replacement) in nested {
+                let Ok(start_index) =
+                    boundaries.binary_search_by_key(&nested_start, |(decoded, _)| *decoded)
+                else {
+                    continue;
+                };
+                let Ok(end_index) =
+                    boundaries.binary_search_by_key(&nested_end, |(decoded, _)| *decoded)
+                else {
+                    continue;
+                };
+                replacements.push((
+                    start + boundaries[start_index].1,
+                    start + boundaries[end_index].1,
+                    encode_json_string_fragment(&replacement),
+                ));
+            }
+        }
+        scan_from = token_end;
+    }
+}
+
+fn parse_json_string_at(text: &str, start: usize) -> Option<(usize, String)> {
+    let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<String>();
+    let value = values.next()?.ok()?;
+    let consumed = values.byte_offset();
+    (consumed > 0).then_some((start + consumed, value))
+}
+
+fn skip_json_whitespace(text: &str, mut index: usize) -> usize {
+    while matches!(
+        text.as_bytes().get(index),
+        Some(b' ' | b'\t' | b'\r' | b'\n')
+    ) {
+        index += 1;
+    }
+    index
+}
+
+fn skip_diff_prefixed_value_start(text: &str, key_start: usize, index: usize) -> usize {
+    let line_start = text[..key_start].rfind('\n').map_or(0, |offset| offset + 1);
+    let prefix = text
+        .as_bytes()
+        .get(line_start)
+        .copied()
+        .filter(|prefix| matches!(prefix, b'+' | b'-'));
+    let mut value_start = skip_json_whitespace(text, index);
+    while prefix == text.as_bytes().get(value_start).copied()
+        && (value_start == 0 || text.as_bytes().get(value_start - 1) == Some(&b'\n'))
+    {
+        value_start = skip_json_whitespace(text, value_start + 1);
+    }
+    value_start
+}
+
+fn json_string_boundary_map(token: &str, decoded: &str) -> Option<Vec<(usize, usize)>> {
+    let raw = token.strip_prefix('"')?.strip_suffix('"')?;
+    let mut boundaries = vec![(0, 1)];
+    let mut raw_offset = 0;
+    let mut decoded_offset = 0;
+    while raw_offset < raw.len() {
+        let consumed = if raw.as_bytes()[raw_offset] == b'\\' {
+            json_escape_len(&raw[raw_offset..])?
+        } else {
+            raw[raw_offset..].chars().next()?.len_utf8()
+        };
+        let raw_end = raw_offset + consumed;
+        let piece =
+            serde_json::from_str::<String>(&format!("\"{}\"", &raw[raw_offset..raw_end])).ok()?;
+        decoded_offset += piece.len();
+        raw_offset = raw_end;
+        boundaries.push((decoded_offset, raw_offset + 1));
+    }
+    (decoded_offset == decoded.len()).then_some(boundaries)
+}
+
+fn json_escape_len(text: &str) -> Option<usize> {
+    match text.as_bytes().get(1).copied()? {
+        b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => Some(2),
+        b'u' => {
+            let first = u16::from_str_radix(text.get(2..6)?, 16).ok()?;
+            if (0xD800..=0xDBFF).contains(&first) {
+                text.get(6..12)
+                    .filter(|trail| trail.starts_with("\\u"))
+                    .map(|_| 12)
+            } else {
+                Some(6)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn encode_json_string_fragment(text: &str) -> String {
+    serde_json::to_string(text)
+        .ok()
+        .and_then(|encoded| {
+            encoded
+                .strip_prefix('"')
+                .and_then(|inner| inner.strip_suffix('"'))
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "<redacted>".to_string())
+}
+
+fn json_value_end(text: &str, start: usize) -> Option<usize> {
+    if start >= text.len() {
+        return None;
+    }
+    let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
+    if matches!(values.next(), Some(Ok(_))) && values.byte_offset() > 0 {
+        return Some(start + values.byte_offset());
+    }
+    if matches!(text.as_bytes().get(start), Some(b'{' | b'[')) {
+        return balanced_json_container_end(text, start).or(Some(text.len()));
+    }
+    let relative_end = text[start..]
+        .char_indices()
+        .find(|(_, character)| {
+            character.is_whitespace() || matches!(character, ',' | ';' | '}' | ']')
+        })
+        .map_or(text.len() - start, |(offset, _)| offset);
+    Some(start + relative_end.max(1))
+}
+
+fn balanced_json_container_end(text: &str, start: usize) -> Option<usize> {
+    let mut stack = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for (offset, character) in text[start..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match character {
+            '"' => in_string = true,
+            '{' => stack.push('}'),
+            '[' => stack.push(']'),
+            '}' | ']' => {
+                if stack.pop() != Some(character) {
+                    return None;
+                }
+                if stack.is_empty() {
+                    return Some(start + offset + character.len_utf8());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
+    format_tool_block_with_options(call, result)
+}
+
+fn format_tool_block_with_options(call: &ToolCall, result: &ToolResult) -> String {
     let tool_name = if result.tool_name.is_empty() {
         call.name.as_str()
     } else {
         result.tool_name.as_str()
     };
     let use_subagents_safe_output = is_tool(tool_name, ToolCapability::Subagents);
-    if activity_detail {
-        return format_tool_activity_block(call, result, use_subagents_safe_output);
-    }
     let mut lines = Vec::new();
     lines.push(format!(
         "STATUS: {}",
@@ -60,95 +350,12 @@ fn format_tool_block_with_options(
     block
 }
 
-fn format_tool_activity_block(
-    call: &ToolCall,
-    result: &ToolResult,
-    use_subagents_safe_output: bool,
-) -> String {
-    let mut metadata = Vec::new();
-    append_metadata_lines(&mut metadata, call, result);
-    if result.success && is_tool(&call.name, ToolCapability::Write) {
-        append_write_activity_detail_lines(&mut metadata, &call.arguments);
-    }
-
-    let mut block = format!(
-        "Status: {}\n",
-        if result.success { "success" } else { "failure" }
-    );
-    if !metadata.is_empty() {
-        block.push_str("\nTool metadata\n");
-        for line in metadata {
-            block.push_str("  ");
-            block.push_str(&humanize_tool_metadata_line(&line));
-            block.push('\n');
-        }
-    }
-
-    if should_display_output(&call.name, result) {
-        block.push_str("\nOutput preview\n");
-        let display_content = if use_subagents_safe_output {
-            subagents_safe_output(result)
-        } else {
-            redact_sensitive_text(&result.content)
-        };
-        block.push_str(&display_content);
-        if !display_content.ends_with('\n') {
-            block.push('\n');
-        }
-    }
-    if result.success
-        && matches!(
-            ToolCapability::from_dispatch_name(&call.name),
-            Some(ToolCapability::HashEdit)
-        )
-        && let Some(diff) = result.display.edit_diff.as_deref()
-    {
-        block.push_str("\nDiff preview\n");
-        block.push_str(&redact_sensitive_text(diff));
-        if !block.ends_with('\n') {
-            block.push('\n');
-        }
-    }
-    block
-}
-
-fn humanize_tool_metadata_line(line: &str) -> String {
-    let Some((label, value)) = line.split_once(':') else {
-        return line.to_string();
-    };
-    format!("{}:{}", humanize_tool_label(label), value)
-}
-
-fn humanize_tool_label(label: &str) -> String {
-    label
-        .split('_')
-        .map(|part| {
-            let mut chars = part.chars();
-            let Some(first) = chars.next() else {
-                return String::new();
-            };
-            format!("{}{}", first.to_uppercase(), chars.as_str().to_lowercase())
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 fn should_display_output(_call_name: &str, result: &ToolResult) -> bool {
     !result.content.is_empty()
 }
 
 fn is_tool(name: &str, capability: ToolCapability) -> bool {
     ToolCapability::from_dispatch_name(name) == Some(capability)
-}
-
-fn append_write_activity_detail_lines(lines: &mut Vec<String>, args: &Value) {
-    if let Some(path) = args.get(arg_key::PATH).and_then(Value::as_str) {
-        lines.push(format!("DESTINATION_FILE: {}", redact_sensitive_text(path)));
-    }
-    if let Some(content) = args.get(arg_key::CONTENT).and_then(Value::as_str) {
-        lines.push("WRITTEN_DATA:".to_string());
-        lines.push(redact_sensitive_text(content));
-    }
 }
 
 fn subagents_safe_output(result: &ToolResult) -> String {
@@ -1343,15 +1550,6 @@ mod tests {
         );
         let summary = tool_summary_metadata(&hash_call, &result);
         assert_eq!(summary, vec![("bytes".to_string(), "26".to_string())]);
-        let block = format_tool_activity_detail_block(&hash_call, &result);
-        assert!(
-            block.contains("Output preview\napplied hash edit"),
-            "{block}"
-        );
-        assert!(
-            block.contains("Diff preview\ndiff --git a/a.txt b/a.txt"),
-            "{block}"
-        );
     }
 
     #[test]
@@ -1452,45 +1650,6 @@ mod tests {
         assert!(!block.contains("TOTAL_TOKENS:"), "{block}");
         assert!(!block.contains("total_tokens="), "{block}");
         assert!(!block.contains("child output"), "{block}");
-    }
-
-    #[test]
-    fn subagents_safe_output_parses_json_without_raw_child_newlines() {
-        let content = json!({
-            "summary": {"total": 1, "completed": 1, "failed": 0, "total_tokens": 42},
-            "results": [{
-                "id": "g1",
-                "status": "completed",
-                "intent": "inspect",
-                "agent": "researcher",
-                "identity": "tars-research-investigation",
-                "cwd": "/tmp/work",
-                "session_id": "session-1",
-                "session_path": "/tmp/work/session.jsonl",
-                "total_tokens": 42,
-                "changed_files": [],
-                "output": "line 1\nline 2",
-                "output_truncated": true,
-                "error": null
-            }]
-        })
-        .to_string();
-        let block = format_tool_activity_detail_block(
-            &call(
-                "subagents",
-                json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
-            ),
-            &result("subagents", true, &content, json!({})),
-        );
-
-        assert!(
-            block.contains("summary: total=1 completed=1 failed=0 total_tokens=42"),
-            "{block}"
-        );
-        assert!(block.contains("g1=completed"), "{block}");
-        assert!(block.contains("output_truncated=true"), "{block}");
-        assert!(!block.contains("line 1"), "{block}");
-        assert!(!block.contains("\\n"), "{block}");
     }
 
     #[test]
@@ -1601,45 +1760,6 @@ mod tests {
         );
         assert!(write.contains("CONTENT_BYTES: 14"));
         assert!(!write.contains("secret payload"));
-    }
-
-    #[test]
-    fn write_tool_result_detail_includes_written_data_for_success() {
-        let block = format_tool_activity_detail_block(
-            &call("write", json!({"path":"a.txt","content":"actual payload"})),
-            &result("write", true, "wrote 14 bytes", json!({})),
-        );
-
-        assert!(block.contains("Destination File: a.txt"));
-        assert!(block.contains("Written Data:\n  actual payload"));
-    }
-
-    #[test]
-    fn write_tool_result_detail_omits_attempted_payload_for_failure() {
-        let attempted_payload = "attempted payload that was not written";
-        let block = format_tool_activity_detail_block(
-            &call("write", json!({"path":"a.txt","content":attempted_payload})),
-            &result("write", false, "failed before writing", json!({})),
-        );
-
-        assert!(block.contains("Status: failure"));
-        assert!(block.contains("Path: a.txt"));
-        assert!(!block.contains("Destination File:"), "{block}");
-        assert!(!block.contains("Written Data:"), "{block}");
-        assert!(!block.contains(attempted_payload), "{block}");
-    }
-
-    #[test]
-    fn write_tool_result_detail_redacts_secret_written_data_for_success() {
-        let secret = "sk-writtenSecret123456";
-        let block = format_tool_activity_detail_block(
-            &call("write", json!({"path":"secret.txt","content":secret})),
-            &result("write", true, "wrote secret", json!({})),
-        );
-
-        assert!(block.contains("Destination File: secret.txt"));
-        assert!(block.contains("Written Data:\n  <redacted>"));
-        assert!(!block.contains(secret));
     }
 
     #[test]
@@ -1895,4 +2015,398 @@ mod tests {
             assert!(!block.contains(leaked), "leaked {leaked} in {block}");
         }
     }
+}
+
+#[test]
+fn structured_detail_matrix_preserves_exact_params_metadata_and_output() {
+    let names = [
+        "read",
+        "view_image",
+        "bash",
+        "shell",
+        "browser",
+        "hash_edit",
+        "write",
+        "grep",
+        "ffgrep",
+        "find",
+        "fffind",
+        "list_files",
+        "repo_map",
+        "subagents",
+        "web_search",
+        "code_search",
+        "ast_grep",
+        "diagnostics",
+        "references",
+        "mcp__server__dynamic",
+    ];
+    for name in names {
+        let params = serde_json::json!({"nested":{"name":name,"count":7},"enabled":true});
+        let metadata = serde_json::json!({"items":[name, "final-metadata"],"count":3});
+        let call = ToolCall {
+            id: "matrix".to_string(),
+            name: name.to_string(),
+            arguments: params.clone(),
+        };
+        let result = ToolResult {
+            tool_name: name.to_string(),
+            success: true,
+            content: format!("{name}-final-sentinel"),
+            metadata: metadata.clone(),
+            display: crate::tools::ToolResultDisplay::default(),
+        };
+        let detail = tool_activity_detail(&call, &result, "label", ActivityStatus::Success);
+        assert_eq!(detail.params, params, "params for {name}");
+        assert_eq!(detail.metadata, metadata, "metadata for {name}");
+        assert_eq!(detail.output.as_ref(), format!("{name}-final-sentinel"));
+        assert_eq!(detail.tool_name.as_ref(), name);
+    }
+}
+
+#[test]
+fn display_safety_classifies_sanitized_credential_keys() {
+    let call = ToolCall {
+        id: "sanitized-key".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({"api_\u{1b}[31mkey":"must-not-display"}),
+    };
+    let detail = tool_activity_detail_pending(&call, "dynamic", ActivityStatus::Running);
+
+    assert_eq!(detail.params, serde_json::json!({"api_key":"<redacted>"}));
+}
+
+#[test]
+fn round_four_redacts_credential_and_bearer_detail_values() {
+    let call = ToolCall {
+        id: "credential-detail".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({"credential":"opaque-credential"}),
+    };
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: r#"{"bearer":"opaque-bearer"}"#.to_string(),
+        metadata: serde_json::json!({"bearer":"metadata-bearer"}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+
+    assert_eq!(
+        detail.params,
+        serde_json::json!({"credential":"<redacted>"})
+    );
+    assert_eq!(detail.metadata, serde_json::json!({"bearer":"<redacted>"}));
+    assert!(!detail.output.contains("opaque-bearer"));
+    assert!(detail.output.contains("<redacted>"));
+}
+
+#[test]
+fn round_six_structurally_redacts_nested_json_output_credentials() {
+    let call = ToolCall {
+        id: "nested-credential-detail".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({}),
+    };
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content:
+            "{\n  \"credential\": {\n    \"value\": \"opaque-secret\"\n  },\n  \"visible\": true\n}"
+                .to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+    let output: Value = serde_json::from_str(&detail.output).unwrap();
+
+    assert_eq!(output["credential"], "<redacted>");
+    assert_eq!(output["visible"], true);
+    assert!(!detail.output.contains("opaque-secret"));
+}
+
+#[test]
+fn round_seven_redacts_embedded_json_in_output_and_diff() {
+    let output_secret = "embedded-output-secret";
+    let diff_secret = "embedded-diff-secret";
+    let call = ToolCall {
+        id: "embedded-credential-detail".to_string(),
+        name: "hash_edit".to_string(),
+        arguments: serde_json::json!({}),
+    };
+    let result = ToolResult {
+        tool_name: "hash_edit".to_string(),
+        success: true,
+        content: format!(
+            "Result:\n{{\"credential\": {{\n\"value\":\"{output_secret}\"}}, \"visible\": true}}\nComplete"
+        ),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay {
+            edit_diff: Some(format!(
+                "+config = {{\"bearer\": {{\n\"value\":\"{diff_secret}\"}}, \"enabled\": true}}"
+            )),
+        },
+    };
+
+    let detail = tool_activity_detail(&call, &result, "hash edit", ActivityStatus::Success);
+
+    assert!(!detail.output.contains(output_secret));
+    assert!(detail.output.contains("Result:"));
+    assert!(detail.output.contains("Complete"));
+    let diff = detail.applied_diff.unwrap();
+    assert!(!diff.contains(diff_secret));
+    assert!(diff.contains("+config ="));
+    assert!(diff.contains("\"enabled\": true"));
+}
+
+#[test]
+fn round_eight_redacts_prefixed_json_and_common_credential_keys() {
+    let secrets = [
+        ("aws_secret_access_key", "aws-secret"),
+        ("aws_session_token", "aws-session"),
+        ("session_token", "session-secret"),
+        ("secret_key", "generic-secret"),
+    ];
+    let call = ToolCall {
+        id: "prefixed-credentials".to_string(),
+        name: "hash_edit".to_string(),
+        arguments: serde_json::json!({
+            "aws_secret_access_key": secrets[0].1,
+            "aws_session_token": secrets[1].1,
+            "session_token": secrets[2].1,
+            "secret_key": secrets[3].1,
+            "input_tokens": 42
+        }),
+    };
+    let result = ToolResult {
+        tool_name: "hash_edit".to_string(),
+        success: true,
+        content: format!("{{\"aws_secret_access_key\":\"{}\"}}", secrets[0].1),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay {
+            edit_diff: Some(
+                "+{\"credential\": {\n+\"value\":\"diff-nested-secret\"\n+}}".to_string(),
+            ),
+        },
+    };
+
+    let detail = tool_activity_detail(&call, &result, "hash edit", ActivityStatus::Success);
+
+    for (key, secret) in secrets {
+        assert_eq!(detail.params[key], "<redacted>");
+        assert!(!detail.output.contains(secret));
+    }
+    assert_eq!(detail.params["input_tokens"], 42);
+    let diff = detail.applied_diff.unwrap();
+    assert!(!diff.contains("diff-nested-secret"));
+    assert!(diff.lines().all(|line| line.starts_with('+')));
+}
+
+#[test]
+fn round_nine_redacts_nested_json_strings_and_property_diff_fragments() {
+    let call = ToolCall {
+        id: "nested-json-string".to_string(),
+        name: "hash_edit".to_string(),
+        arguments: serde_json::json!({
+            "config": r#"{"credential":{"value":"nested-param-secret"}}"#
+        }),
+    };
+    let result = ToolResult {
+        tool_name: "hash_edit".to_string(),
+        success: true,
+        content: "updated config".to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay {
+            edit_diff: Some(
+                "+ \"credential\": {\n+ \"value\":\"property-diff-secret\"\n+ }".to_string(),
+            ),
+        },
+    };
+
+    let detail = tool_activity_detail(&call, &result, "hash edit", ActivityStatus::Success);
+
+    let nested = detail.params["config"].as_str().unwrap();
+    assert!(!nested.contains("nested-param-secret"));
+    assert_eq!(
+        serde_json::from_str::<Value>(nested).unwrap()["credential"],
+        "<redacted>"
+    );
+    let diff = detail.applied_diff.unwrap();
+    assert!(!diff.contains("property-diff-secret"));
+    assert!(diff.contains("credential"));
+    assert!(diff.contains("<redacted>"));
+    assert!(diff.lines().all(|line| line.starts_with('+')));
+}
+
+#[test]
+fn round_ten_redacts_unprefixed_json_property_fragments() {
+    let call = ToolCall {
+        id: "unprefixed-json-property".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({}),
+    };
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: "Config:\n\"credential\": {\n \"value\": \"unprefixed-secret\"\n}\nDone"
+            .to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+
+    assert!(!detail.output.contains("unprefixed-secret"));
+    assert!(detail.output.contains("Config:"));
+    assert!(detail.output.contains("credential"));
+    assert!(detail.output.contains("<redacted>"));
+    assert!(detail.output.contains("Done"));
+}
+
+#[test]
+fn round_eleven_redacts_inline_multiline_properties_without_reformatting() {
+    let exact_json = "{  \"number\": 1e+02, \"dup\": 1, \"dup\": 2 }";
+    let call = ToolCall {
+        id: "inline-multiline-property".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({"config": exact_json}),
+    };
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: format!(
+            "Config: \"credential\": {{\n\"value\":\"inline-secret\"\n}}\n{exact_json}"
+        ),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+
+    assert_eq!(detail.params["config"], exact_json);
+    assert!(!detail.output.contains("inline-secret"));
+    assert!(
+        detail
+            .output
+            .contains("Config: \"credential\": \"<redacted>\"")
+    );
+    assert!(detail.output.ends_with(exact_json));
+}
+
+#[test]
+fn round_eleven_preserves_exact_benign_json_and_invalid_property_text() {
+    let exact_json = "{\n  \"number\" : 1e+02,\n  \"dup\": 1, \"dup\": 2\n}";
+    let invalid_properties = "\"label\": not-json\n".repeat(4_096);
+    let call = ToolCall {
+        id: "exact-json-detail".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({}),
+    };
+
+    for content in [exact_json, invalid_properties.as_str()] {
+        let result = ToolResult {
+            tool_name: "dynamic".to_string(),
+            success: true,
+            content: content.to_string(),
+            metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
+        };
+        let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+        assert_eq!(detail.output.as_ref(), content);
+    }
+}
+
+#[test]
+fn round_twelve_redacts_split_diff_values_after_line_prefixes() {
+    for prefix in ['+', '-'] {
+        let call = ToolCall {
+            id: format!("split-diff-{prefix}"),
+            name: "hash_edit".to_string(),
+            arguments: serde_json::json!({}),
+        };
+        let diff = format!(
+            "{prefix}\"credential\":\n{prefix}{{\n{prefix}\"value\":\"split-diff-secret\"\n{prefix}}}"
+        );
+        let result = ToolResult {
+            tool_name: "hash_edit".to_string(),
+            success: true,
+            content: "updated".to_string(),
+            metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay {
+                edit_diff: Some(diff),
+            },
+        };
+
+        let detail = tool_activity_detail(&call, &result, "hash edit", ActivityStatus::Success);
+        let sanitized = detail.applied_diff.unwrap();
+
+        assert!(!sanitized.contains("split-diff-secret"));
+        assert!(sanitized.contains(&format!("{prefix}\"<redacted>\"")));
+        assert!(sanitized.lines().all(|line| line.starts_with(prefix)));
+    }
+}
+
+#[test]
+fn round_twelve_preserves_unrelated_escapes_in_nested_json_tokens() {
+    let call = ToolCall {
+        id: "nested-token-escapes".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({}),
+    };
+    let content =
+        r#""{\"credential\":\"nested-token-secret\",\"path\":\"a\/b\",\"letter\":\"\u0061\"}""#;
+    let expected = r#""{\"credential\":\"<redacted>\",\"path\":\"a\/b\",\"letter\":\"\u0061\"}""#;
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: content.to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+
+    assert_eq!(detail.output.as_ref(), expected);
+}
+
+#[test]
+fn round_thirteen_normalizes_sensitive_prefix_controls() {
+    let call = ToolCall {
+        id: "credential-prefix-controls".to_string(),
+        name: "dynamic".to_string(),
+        arguments: serde_json::json!({}),
+    };
+    let result = ToolResult {
+        tool_name: "dynamic".to_string(),
+        success: true,
+        content: "{\"credential\":\r\"prefix-secret\"}".to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+
+    let detail = tool_activity_detail(&call, &result, "dynamic", ActivityStatus::Success);
+
+    assert!(!detail.output.contains('\r'));
+    assert!(!detail.output.contains("prefix-secret"));
+    assert_eq!(detail.output.as_ref(), "{\"credential\":\n\"<redacted>\"}");
+}
+
+#[test]
+fn round_thirteen_preserves_values_when_sanitized_keys_collide() {
+    let mut arguments = serde_json::Map::new();
+    arguments.insert("field".to_string(), serde_json::json!("first"));
+    arguments.insert("field\u{1}".to_string(), serde_json::json!("second"));
+    let call = ToolCall {
+        id: "sanitized-key-collision".to_string(),
+        name: "dynamic".to_string(),
+        arguments: Value::Object(arguments),
+    };
+
+    let detail = tool_activity_detail_pending(&call, "dynamic", ActivityStatus::Running);
+
+    assert_eq!(detail.params["field"], "first");
+    assert_eq!(detail.params["field [2]"], "second");
+    assert_eq!(detail.params.as_object().unwrap().len(), 2);
 }

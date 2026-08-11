@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::StreamingRedactor;
 
 impl MissionControlState {
     pub(crate) fn prompt_text(&self) -> String {

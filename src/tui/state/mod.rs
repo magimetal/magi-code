@@ -14,12 +14,11 @@ use super::{
 use crate::output::ActivityEvent;
 use crate::output::{
     ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ContextUsageSource, OutputEvent,
-    ProviderContextInjectionDisplay, StreamingRedactor, pending_tool_display_summary,
+    StreamingRedactor,
 };
 use crate::rendering::DisplayLine;
 #[cfg(test)]
 use crate::rendering::plain_projection;
-use crate::tool_display::format_tool_activity_detail_block;
 use crate::tui::{PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators};
 use ratatui::layout::Position;
 #[cfg(test)]
@@ -104,6 +103,7 @@ pub(crate) struct ActivityRenderCache {
 #[derive(Debug, Clone)]
 struct ActivityBodyWrapCache {
     total_rows: usize,
+    visual_starts: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +112,7 @@ struct ActivityDetailCache {
     summary_lines: Vec<DisplayLine>,
     body_lines: Vec<DisplayLine>,
     body_wrap_cache: HashMap<u16, ActivityBodyWrapCache>,
+    body_wrap_widths: VecDeque<u16>,
 }
 
 impl ActivityRenderCache {
@@ -177,6 +178,7 @@ pub(crate) struct MissionControlState {
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
 
     pub(crate) scroll_views: ScrollViewStates,
+    pub(crate) detail_scroll_offset: Cell<usize>,
     pub(crate) transcript_tail_distance: Cell<usize>,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
@@ -248,6 +250,10 @@ impl MissionControlState {
         view: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
         offset: usize,
     ) {
+        if std::ptr::eq(view, &self.scroll_views.detail) {
+            self.detail_scroll_offset.set(offset);
+            return;
+        }
         let offset = offset.min(usize::from(u16::MAX));
         if std::ptr::eq(view, &self.scroll_views.transcript) {
             self.transcript_tail_distance.set(offset);
@@ -267,7 +273,7 @@ impl MissionControlState {
         self.scroll_offset(&self.scroll_views.activity_tree)
     }
     pub(crate) fn detail_offset(&self) -> usize {
-        self.scroll_offset(&self.scroll_views.detail)
+        self.detail_scroll_offset.get()
     }
     pub(crate) fn help_offset(&self) -> usize {
         self.scroll_offset(&self.scroll_views.help)
@@ -277,7 +283,7 @@ impl MissionControlState {
         self.set_scroll_offset(&self.scroll_views.prompt, 0);
         self.set_scroll_offset(&self.scroll_views.transcript, 0);
         self.set_scroll_offset(&self.scroll_views.activity_tree, 0);
-        self.set_scroll_offset(&self.scroll_views.detail, 0);
+        self.detail_scroll_offset.set(0);
         self.set_scroll_offset(&self.scroll_views.help, 0);
     }
     pub(crate) fn refresh_thinking_levels(
@@ -618,6 +624,7 @@ impl MissionControlState {
             summary_lines,
             body_lines,
             body_wrap_cache: HashMap::new(),
+            body_wrap_widths: VecDeque::new(),
         });
     }
 

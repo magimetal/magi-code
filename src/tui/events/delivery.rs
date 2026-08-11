@@ -44,6 +44,8 @@ pub(super) fn activity_event_delivery(event: &ActivityEvent) -> EventDelivery {
         ActivityEvent::Delta { .. } => EventDelivery::BestEffort,
         ActivityEvent::Started { .. }
         | ActivityEvent::UsageUpdate { .. }
+        | ActivityEvent::ToolStartedDetail { .. }
+        | ActivityEvent::ToolResultDetail { .. }
         | ActivityEvent::FinalPreview { .. }
         | ActivityEvent::Finished { .. } => EventDelivery::Critical,
     }

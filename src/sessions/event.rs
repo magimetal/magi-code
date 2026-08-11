@@ -13,6 +13,7 @@ pub(crate) enum SessionEventKind {
     ReasoningSummary,
     ToolCall,
     ToolResult,
+    ToolDisplayResult,
     ProviderContextItem,
     HookDiagnostic,
     HookLifecycle,
@@ -39,6 +40,7 @@ impl SessionEventKind {
             Self::ReasoningSummary => "reasoning_summary",
             Self::ToolCall => "tool_call",
             Self::ToolResult => "tool_result",
+            Self::ToolDisplayResult => "tool_display_result",
             Self::ProviderContextItem => "provider_context_item",
             Self::HookDiagnostic => "hook_diagnostic",
             Self::HookLifecycle => "hook_lifecycle",
@@ -65,6 +67,7 @@ impl SessionEventKind {
             "reasoning_summary" => Some(Self::ReasoningSummary),
             "tool_call" => Some(Self::ToolCall),
             "tool_result" => Some(Self::ToolResult),
+            "tool_display_result" => Some(Self::ToolDisplayResult),
             "provider_context_item" => Some(Self::ProviderContextItem),
             "hook_diagnostic" => Some(Self::HookDiagnostic),
             "hook_lifecycle" => Some(Self::HookLifecycle),
@@ -87,6 +90,7 @@ impl SessionEventKind {
         matches!(
             self,
             Self::HookDiagnostic
+                | Self::ToolDisplayResult
                 | Self::HookLifecycle
                 | Self::HookContextInjection
                 | Self::TurnStatus

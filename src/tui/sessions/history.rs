@@ -146,14 +146,20 @@ pub(crate) fn hydrate_session_history(
                     tool_calls.insert(call.id.clone(), call.clone());
                 }
                 ui_state.apply_activity_event(ActivityEvent::Started {
-                    id: activity_id,
+                    id: activity_id.clone(),
                     parent_id: None,
                     kind: ActivityKind::Tool,
                     status: crate::output::pending_activity_status(&call),
                     metadata: ActivityMetadata::new(crate::output::tool_display_label(&call)),
                 });
+                let mut display_call = call.clone();
+                display_call.id = activity_id.as_str().to_string();
+                ui_state.apply_output_event(&OutputEvent::ToolStarted {
+                    label: crate::output::tool_display_label(&call),
+                    call: Box::new(display_call),
+                });
             }
-            Some(SessionEventKind::ToolResult) => {
+            Some(SessionEventKind::ToolResult | SessionEventKind::ToolDisplayResult) => {
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
@@ -161,11 +167,17 @@ pub(crate) fn hydrate_session_history(
                 );
                 match session_event_tool_result(event, &tool_calls) {
                     Ok((call, result)) => {
-                        let summary = crate::output::tool_display_summary(&call, &result);
+                        tool_calls.remove(&call.id);
+                        let activity_id = tool_activity_ids
+                            .get(&call.id)
+                            .cloned()
+                            .unwrap_or_else(|| ActivityId::new(history_tool_activity_id(&call)));
+                        let mut display_call = call.clone();
+                        display_call.id = activity_id.as_str().to_string();
                         ui_state.apply_output_event(&OutputEvent::ToolResult {
-                            call: Box::new(call),
+                            summary: Box::new(crate::output::tool_display_summary(&call, &result)),
+                            call: Box::new(display_call),
                             result: Box::new(result),
-                            summary: Box::new(summary),
                         });
                     }
                     Err(message) => {
@@ -174,6 +186,29 @@ pub(crate) fn hydrate_session_history(
                             message,
                         });
                     }
+                }
+            }
+            Some(SessionEventKind::TurnStatus) => {
+                let status = match event
+                    .payload
+                    .get("status")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    Some("cancelled") => Some(ActivityStatus::Canceled),
+                    Some("failed") => Some(ActivityStatus::Failed),
+                    _ => None,
+                };
+                if let Some(status) = status {
+                    for call_id in tool_calls.keys() {
+                        if let Some(id) = tool_activity_ids.get(call_id) {
+                            ui_state.apply_activity_event(ActivityEvent::Finished {
+                                id: id.clone(),
+                                status,
+                                metadata: None,
+                            });
+                        }
+                    }
+                    tool_calls.clear();
                 }
             }
             Some(SessionEventKind::HookLifecycle) => {
@@ -995,7 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn hydrate_session_history_replays_tool_result_details() {
+    fn regression_preserves_hydrated_tool_detail_and_transcript_row() {
         let temp = tempfile::TempDir::new().unwrap();
         let session_id = "tool-session";
         let events = vec![
@@ -1018,10 +1053,75 @@ mod tests {
 
         let detail = ui_state.selected_activity_text();
         assert!(!detail.contains("TOOL START"));
-        assert!(detail.contains("Status: failure"));
-        assert!(detail.contains("Command: false"));
-        assert!(detail.contains("Output preview\nstderr: boom"));
+        assert!(detail.contains("Status: FAILED"));
+        assert!(detail.contains("Metadata/Params:"));
+        assert!(detail.contains("\"command\": \"false\""));
+        assert!(detail.contains("Sanitized Output:"));
+        assert!(detail.contains("stderr: boom"));
         assert!(!detail.contains("TOOL END"));
+        assert!(
+            ui_state
+                .transcript
+                .iter()
+                .any(|line| line.starts_with("tool:") && line.contains("bash"))
+        );
+    }
+
+    #[test]
+    fn round_four_hydrates_local_before_hook_failure_detail() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "tool_call",
+                "hook-failure".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"id":"call_hook","name":"bash","arguments":{"command":"false"}}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "tool_display_result",
+                "hook-failure".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"call_id":"call_hook","result":{"tool_name":"bash","success":false,"content":"tool call failed by local before_tool hook policy: tool=bash hook=<redacted> category=exit","metadata":{"call_id":"call_hook","hook_failed":true}}}),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        let detail = ui_state.selected_activity_text();
+        assert!(detail.contains("Status: FAILED"), "{detail}");
+        assert!(detail.contains("\"hook_failed\": true"), "{detail}");
+        assert!(detail.contains("before_tool hook policy"), "{detail}");
+    }
+
+    #[test]
+    fn hydrate_interrupted_tool_uses_terminal_status_and_keeps_params() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "tool_call",
+                "interrupted".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"id":"call_write","name":"write","arguments":{"path":"a.txt","content":"draft"}}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "turn_status",
+                "interrupted".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"status":"cancelled","assistant_text":""}),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        let detail = ui_state.selected_activity_text();
+        assert!(detail.contains("Status: CANCELED"), "{detail}");
+        assert!(detail.contains("\"path\": \"a.txt\""), "{detail}");
+        assert!(detail.contains("\"content\": \"draft\""), "{detail}");
+        assert!(detail.contains("\"metadata\": {}"), "{detail}");
+        let (_, output) = detail.split_once("Sanitized Output:").unwrap();
+        assert!(output.trim().is_empty(), "{detail}");
     }
 
     #[test]

@@ -119,6 +119,8 @@ Map repository layout first. #tree
 
 `#git-status` and `#tree` work in `--print`, classic shell, and Mission Control. Commands run from active cwd through guarded bash; failures become bounded context blocks instead of aborting prompt.
 
+Mission Control exposes sanitized full local tool details in Selected Activity Detail; see [Mission Control TUI](docs/features/mission-control-tui.md) for the display and hydration boundaries.
+
 Update installed binary by reinstalling desired crates.io version:
 
 ```sh
