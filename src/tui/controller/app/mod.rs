@@ -1,7 +1,5 @@
 use super::*;
 
-const PASTE_BURST_THRESHOLD_MS: u128 = 10;
-
 #[derive(Debug, Default)]
 struct DrainLoopBudgetState {
     draw_before_next_drain: bool,
@@ -29,24 +27,13 @@ impl DrainLoopBudgetState {
     }
 }
 
-fn should_record_key_event_at(key: &crossterm::event::KeyEvent) -> bool {
-    key.kind != crossterm::event::KeyEventKind::Release
-}
-
-fn should_treat_enter_as_paste_newline(
+fn accepted_prompt_key_burst_text(
     state: &state::MissionControlState,
-    key: &crossterm::event::KeyEvent,
-    now: Instant,
-    threshold_ms: u128,
-) -> bool {
-    state
-        .last_key_event_at
-        .is_some_and(|last| now.duration_since(last).as_millis() < threshold_ms)
-        && key.kind != crossterm::event::KeyEventKind::Release
-        && key.code == crossterm::event::KeyCode::Enter
-        && key.modifiers == crossterm::event::KeyModifiers::NONE
-        && state.is_prompt_focused()
-        && !state.modal_active()
+    keys: &[crossterm::event::KeyEvent],
+) -> Option<String> {
+    input::prompt_accepts_paste(state)
+        .then(|| input::text_for_key_burst(keys))
+        .flatten()
 }
 
 fn draw_initial_frame<B>(
@@ -524,7 +511,7 @@ impl MissionControlApp {
         let startup_request_id = self.start_startup_loader();
         state.pending_startup_request_id = Some(startup_request_id);
         let mut redraw_intent = RedrawIntent::Immediate;
-        let mut pending_input_events = VecDeque::new();
+        let mut pending_input_events: VecDeque<TerminalInputEvent> = VecDeque::new();
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
         let mut last_footer_git_branch_refresh = Instant::now();
@@ -724,33 +711,26 @@ impl MissionControlApp {
                     }
                 }
             };
+            let input_event = match input_event {
+                TerminalInputEvent::KeyBurst(keys) => {
+                    if let Some(text) = accepted_prompt_key_burst_text(&state, &keys) {
+                        let viewports = viewports::paste_viewports(last_area, &state);
+                        let _ = input::handle_paste_with_all_viewports(
+                            &text,
+                            &mut state,
+                            viewports,
+                            &autocomplete_candidates,
+                        );
+                        redraw_intent.request_immediate();
+                    }
+                    continue;
+                }
+                TerminalInputEvent::Event(event) => event,
+            };
             match input_event {
                 crossterm::event::Event::Key(key) => {
                     let focus_before = state.focus_pane;
-                    let now = Instant::now();
-                    let treat_enter_as_paste_newline = should_treat_enter_as_paste_newline(
-                        &state,
-                        &key,
-                        now,
-                        PASTE_BURST_THRESHOLD_MS,
-                    );
-                    if should_record_key_event_at(&key) {
-                        state.last_key_event_at = Some(now);
-                    }
                     let viewports = viewports::key_viewports(last_area, &state);
-                    if treat_enter_as_paste_newline {
-                        let prompt_viewport = viewports.prompt.unwrap_or(input::PromptViewport {
-                            visible_rows: 1,
-                            wrap_width: 80,
-                        });
-                        state.insert_prompt_char(
-                            '\n',
-                            prompt_viewport.visible_rows.max(1),
-                            prompt_viewport.wrap_width.max(1),
-                        );
-                        redraw_intent.request_immediate();
-                        continue;
-                    }
                     let action = input::handle_key_with_all_viewports(
                         key,
                         &mut state,
@@ -852,19 +832,26 @@ impl MissionControlApp {
 mod tests {
     use super::*;
 
-    fn enter_key() -> crossterm::event::KeyEvent {
-        crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Enter,
-            crossterm::event::KeyModifiers::NONE,
-        )
-    }
-
-    fn state_with_last_key(now: Instant) -> state::MissionControlState {
-        state::MissionControlState {
+    #[test]
+    fn rejected_prompt_key_burst_cannot_confirm_rewind_modal() {
+        let keys = [
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('x'),
+                crossterm::event::KeyModifiers::NONE,
+            ),
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Enter,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+        ];
+        let mut state = state::MissionControlState {
             focus_pane: state::TuiFocusPane::Prompt,
-            last_key_event_at: Some(now - Duration::from_millis(1)),
             ..Default::default()
-        }
+        };
+        state.open_rewind_modal("rewind".to_string(), None, false);
+
+        assert!(accepted_prompt_key_burst_text(&state, &keys).is_none());
+        assert!(state.rewind_modal_visible());
     }
 
     fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
@@ -1334,58 +1321,6 @@ mod tests {
             .push((2, Some("main".to_string())));
         assert!(app.handle_footer_git_branch_drain(&mut ui_state, &current));
         assert_eq!(ui_state.footer_git_branch.as_deref(), Some("main"));
-    }
-
-    #[test]
-    fn paste_burst_bare_enter_while_prompt_focused_is_newline() {
-        let now = Instant::now();
-        let state = state_with_last_key(now);
-
-        assert!(should_treat_enter_as_paste_newline(
-            &state,
-            &enter_key(),
-            now,
-            PASTE_BURST_THRESHOLD_MS
-        ));
-    }
-
-    #[test]
-    fn paste_burst_enter_at_threshold_is_not_newline() {
-        let now = Instant::now();
-        let state = state::MissionControlState {
-            focus_pane: state::TuiFocusPane::Prompt,
-            last_key_event_at: Some(now - Duration::from_millis(PASTE_BURST_THRESHOLD_MS as u64)),
-            ..Default::default()
-        };
-
-        assert!(!should_treat_enter_as_paste_newline(
-            &state,
-            &enter_key(),
-            now,
-            PASTE_BURST_THRESHOLD_MS
-        ));
-    }
-
-    #[test]
-    fn release_event_does_not_prime_next_enter_as_paste_burst() {
-        let now = Instant::now();
-        let release_key = crossterm::event::KeyEvent::new_with_kind(
-            crossterm::event::KeyCode::Char('x'),
-            crossterm::event::KeyModifiers::NONE,
-            crossterm::event::KeyEventKind::Release,
-        );
-        let state = state::MissionControlState {
-            focus_pane: state::TuiFocusPane::Prompt,
-            last_key_event_at: should_record_key_event_at(&release_key).then_some(now),
-            ..Default::default()
-        };
-
-        assert!(!should_treat_enter_as_paste_newline(
-            &state,
-            &enter_key(),
-            now + Duration::from_millis(1),
-            PASTE_BURST_THRESHOLD_MS
-        ));
     }
 
     #[test]

@@ -57,24 +57,28 @@ pub(crate) fn coalesce_mouse_scroll_event(
     first: crossterm::event::MouseEvent,
     terminal_area: ratatui::layout::Rect,
     state: &state::MissionControlState,
-    bridged_events: &Receiver<crossterm::event::Event>,
-    pending_events: &mut VecDeque<crossterm::event::Event>,
+    bridged_events: &Receiver<TerminalInputEvent>,
+    pending_events: &mut VecDeque<TerminalInputEvent>,
 ) -> (crossterm::event::MouseEvent, u16) {
     let Some(first_batch) = mouse_scroll_batch(first, terminal_area, state) else {
         return (first, state::MOUSE_WHEEL_SCROLL_ROWS);
     };
     let mut notches = 1u16;
     while let Ok(event) = bridged_events.try_recv() {
-        let crossterm::event::Event::Mouse(mouse) = event else {
+        let TerminalInputEvent::Event(crossterm::event::Event::Mouse(mouse)) = event else {
             pending_events.push_back(event);
             break;
         };
         let Some(next_batch) = mouse_scroll_batch(mouse, terminal_area, state) else {
-            pending_events.push_back(crossterm::event::Event::Mouse(mouse));
+            pending_events.push_back(TerminalInputEvent::Event(crossterm::event::Event::Mouse(
+                mouse,
+            )));
             break;
         };
         if !first_batch.coalesces_with(next_batch) {
-            pending_events.push_back(crossterm::event::Event::Mouse(mouse));
+            pending_events.push_back(TerminalInputEvent::Event(crossterm::event::Event::Mouse(
+                mouse,
+            )));
             break;
         }
         notches = notches.saturating_add(1);

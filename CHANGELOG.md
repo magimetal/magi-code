@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed incomplete provider stream recovery by automatically continuing once after recoverable partial text or parser-only tool-call progress, while keeping the synthetic continuation ephemeral and abandoning incomplete tool arguments without execution or session replay pollution.
+- Fixed Mission Control prompt input responsiveness by batching paste bursts, coalescing redraw intent, and preserving immediate redraws for critical state changes.
 
 ## [0.63.2] - 2026-08-10
 

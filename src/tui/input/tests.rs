@@ -2017,6 +2017,24 @@ fn prompt_paste_multiline_inserts_newlines_without_submitting() {
 }
 
 #[test]
+fn prompt_paste_is_ignored_while_rewind_modal_is_active() {
+    let mut state = MissionControlState {
+        input: "draft".to_string(),
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        prompt_cursor: "draft".len(),
+        ..Default::default()
+    };
+    state.open_rewind_modal("rewind".to_string(), None, false);
+
+    assert_eq!(
+        handle_paste_with_viewport("hidden", &mut state, None, &[]),
+        InputAction::None
+    );
+    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_cursor, "draft".len());
+}
+
+#[test]
 fn submit_after_middle_insertion_returns_canonical_text_and_resets_editor_state() {
     let mut state = MissionControlState {
         input: "ac".to_string(),

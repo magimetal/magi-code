@@ -3,9 +3,24 @@ use std::io;
 
 const INPUT_POLL_IDLE_TIMEOUT: Duration = Duration::from_millis(100);
 const INPUT_POLL_DRAIN_TIMEOUT: Duration = Duration::ZERO;
+const INPUT_SEND_TIMEOUT: Duration = Duration::from_millis(10);
+const KEY_BURST_CHUNK_SIZE: usize = 256;
+const WINDOWS_KEY_BURST_GAP_TIMEOUT: Duration = Duration::from_millis(10);
+
+fn key_burst_gap_timeout() -> Option<Duration> {
+    // ponytail: crossterm 0.29 lacks reliable Windows paste events. Group only Windows key
+    // records arriving within 10ms; remove this heuristic after upstream emits Event::Paste.
+    cfg!(windows).then_some(WINDOWS_KEY_BURST_GAP_TIMEOUT)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TerminalInputEvent {
+    Event(crossterm::event::Event),
+    KeyBurst(Vec<crossterm::event::KeyEvent>),
+}
 
 pub(crate) struct TerminalInputBridge {
-    pub(crate) receiver: Receiver<crossterm::event::Event>,
+    pub(crate) receiver: Receiver<TerminalInputEvent>,
     shutdown: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -36,11 +51,21 @@ impl TerminalInputBridge {
     where
         R: TerminalEventReader,
     {
-        let (sender, receiver) = bounded::<crossterm::event::Event>(1024);
+        Self::spawn_with_reader_and_burst_timeout(reader, key_burst_gap_timeout())
+    }
+
+    fn spawn_with_reader_and_burst_timeout<R>(
+        reader: R,
+        burst_gap_timeout: Option<Duration>,
+    ) -> Self
+    where
+        R: TerminalEventReader,
+    {
+        let (sender, receiver) = bounded::<TerminalInputEvent>(1024);
         let shutdown = Arc::new(AtomicBool::new(false));
         let thread_shutdown = Arc::clone(&shutdown);
         let handle = thread::spawn(move || {
-            run_input_reader(reader, sender, thread_shutdown);
+            run_input_reader(reader, sender, thread_shutdown, burst_gap_timeout);
         });
         Self {
             receiver,
@@ -50,38 +75,162 @@ impl TerminalInputBridge {
     }
 }
 
+fn is_burst_key(key: crossterm::event::KeyEvent) -> bool {
+    crate::tui::input::text_char_for_key_burst(key).is_some()
+}
+
+fn send_event(
+    sender: &crossbeam_channel::Sender<TerminalInputEvent>,
+    mut event: TerminalInputEvent,
+    shutdown: &AtomicBool,
+) -> bool {
+    loop {
+        if shutdown.load(Ordering::SeqCst) {
+            return false;
+        }
+        match sender.send_timeout(event, INPUT_SEND_TIMEOUT) {
+            Ok(()) => return true,
+            Err(crossbeam_channel::SendTimeoutError::Timeout(returned)) => event = returned,
+            Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => return false,
+        }
+    }
+}
+
+fn key_run_event(
+    keys: Vec<crossterm::event::KeyEvent>,
+    confirmed_burst: bool,
+) -> TerminalInputEvent {
+    if confirmed_burst {
+        TerminalInputEvent::KeyBurst(keys)
+    } else {
+        TerminalInputEvent::Event(crossterm::event::Event::Key(keys[0]))
+    }
+}
+
 fn run_input_reader<R>(
     mut reader: R,
-    sender: crossbeam_channel::Sender<crossterm::event::Event>,
+    sender: crossbeam_channel::Sender<TerminalInputEvent>,
     shutdown: Arc<AtomicBool>,
+    burst_gap_timeout: Option<Duration>,
 ) where
     R: TerminalEventReader,
 {
-    // crossterm 0.29 exposes no public wake handle for blocking read(). Its internal
-    // waker is crate-private and tied to EventStream, so this uses a bounded poll:
-    // idle waits cut wakeups; zero-timeout drains queued bursts without the old 10ms tick.
     let mut poll_timeout = INPUT_POLL_IDLE_TIMEOUT;
-    while !shutdown.load(Ordering::SeqCst) {
-        match reader.poll(poll_timeout) {
-            Ok(true) => {
-                let event = match reader.read() {
+    let mut pending = None;
+    'input: while !shutdown.load(Ordering::SeqCst) {
+        let event = match pending.take() {
+            Some(event) => event,
+            None => match reader.poll(poll_timeout) {
+                Ok(true) => match reader.read() {
                     Ok(event) => event,
                     Err(_) => break,
-                };
-                if shutdown.load(Ordering::SeqCst) {
+                },
+                Ok(false) => {
+                    poll_timeout = INPUT_POLL_IDLE_TIMEOUT;
+                    continue;
+                }
+                Err(_) => break,
+            },
+        };
+
+        if shutdown.load(Ordering::SeqCst) {
+            break;
+        }
+        let crossterm::event::Event::Key(first) = event else {
+            if !send_event(&sender, TerminalInputEvent::Event(event), &shutdown) {
+                break;
+            }
+            poll_timeout = INPUT_POLL_DRAIN_TIMEOUT;
+            continue;
+        };
+        if burst_gap_timeout.is_none() || !is_burst_key(first) {
+            if !send_event(
+                &sender,
+                TerminalInputEvent::Event(crossterm::event::Event::Key(first)),
+                &shutdown,
+            ) {
+                break;
+            }
+            poll_timeout = INPUT_POLL_DRAIN_TIMEOUT;
+            continue;
+        }
+
+        let mut keys = vec![first];
+        let mut confirmed_burst = false;
+        let mut queue_drained = false;
+        loop {
+            while keys.len() < KEY_BURST_CHUNK_SIZE {
+                match reader.poll(burst_gap_timeout.unwrap_or(INPUT_POLL_DRAIN_TIMEOUT)) {
+                    Ok(true) => {
+                        let next = match reader.read() {
+                            Ok(event) => event,
+                            Err(_) => {
+                                if !send_event(
+                                    &sender,
+                                    key_run_event(keys, confirmed_burst),
+                                    &shutdown,
+                                ) {
+                                    break 'input;
+                                }
+                                break 'input;
+                            }
+                        };
+                        match next {
+                            crossterm::event::Event::Key(key) if is_burst_key(key) => {
+                                confirmed_burst = true;
+                                keys.push(key);
+                            }
+                            other => {
+                                pending = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                    Ok(false) => {
+                        queue_drained = true;
+                        break;
+                    }
+                    Err(_) => {
+                        if !send_event(&sender, key_run_event(keys, confirmed_burst), &shutdown) {
+                            break 'input;
+                        }
+                        break 'input;
+                    }
+                }
+            }
+
+            let chunk_full = keys.len() == KEY_BURST_CHUNK_SIZE;
+            if !send_event(&sender, key_run_event(keys, confirmed_burst), &shutdown) {
+                break 'input;
+            }
+            if pending.is_some() || queue_drained || !chunk_full {
+                break;
+            }
+
+            match reader.poll(burst_gap_timeout.unwrap_or(INPUT_POLL_DRAIN_TIMEOUT)) {
+                Ok(true) => match reader.read() {
+                    Ok(crossterm::event::Event::Key(key)) if is_burst_key(key) => {
+                        keys = vec![key];
+                        confirmed_burst = true;
+                    }
+                    Ok(other) => {
+                        pending = Some(other);
+                        break;
+                    }
+                    Err(_) => break 'input,
+                },
+                Ok(false) => {
+                    queue_drained = true;
                     break;
                 }
-                match sender.try_send(event) {
-                    Ok(()) | Err(crossbeam_channel::TrySendError::Full(_)) => {}
-                    Err(crossbeam_channel::TrySendError::Disconnected(_)) => break,
-                }
-                poll_timeout = INPUT_POLL_DRAIN_TIMEOUT;
+                Err(_) => break 'input,
             }
-            Ok(false) => {
-                poll_timeout = INPUT_POLL_IDLE_TIMEOUT;
-            }
-            Err(_) => break,
         }
+        poll_timeout = if queue_drained {
+            INPUT_POLL_IDLE_TIMEOUT
+        } else {
+            INPUT_POLL_DRAIN_TIMEOUT
+        };
     }
 }
 
@@ -106,6 +255,14 @@ mod tests {
             KeyModifiers::NONE,
             KeyEventKind::Press,
         ))
+    }
+
+    fn enter_event() -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    }
+
+    fn tab_event() -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
     }
 
     struct ScriptedReader {
@@ -181,6 +338,20 @@ mod tests {
         }
     }
 
+    fn finished_events(bridge: &TerminalInputBridge) -> Vec<TerminalInputEvent> {
+        while !bridge.handle.as_ref().unwrap().is_finished() {
+            thread::yield_now();
+        }
+        bridge.receiver.try_iter().collect()
+    }
+
+    fn spawn_with_paste_fallback(reader: ScriptedReader) -> TerminalInputBridge {
+        TerminalInputBridge::spawn_with_reader_and_burst_timeout(
+            reader,
+            Some(WINDOWS_KEY_BURST_GAP_TIMEOUT),
+        )
+    }
+
     #[test]
     fn drop_sets_shutdown_and_joins_reader_thread() {
         let first_poll_started = Arc::new(AtomicBool::new(false));
@@ -210,37 +381,173 @@ mod tests {
             },
             sender,
             shutdown,
+            None,
         );
         assert!(receiver.try_recv().is_err());
     }
 
     #[test]
-    fn forwards_events_and_drops_when_channel_is_full() {
-        let observed_timeouts = Arc::new(Mutex::new(Vec::new()));
-        let mut steps = VecDeque::new();
-        for _ in 0..1030 {
-            steps.push_back(Ok(Some(key_event('x'))));
-        }
-        steps.push_back(Err(io::Error::other("done")));
+    fn single_enter_remains_a_submit_key_event() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let steps = VecDeque::from([
+            Ok(Some(enter_event())),
+            Ok(None),
+            Err(io::Error::other("done")),
+        ]);
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
 
-        let bridge = TerminalInputBridge::spawn_with_reader(ScriptedReader::new(
-            steps,
-            Arc::clone(&observed_timeouts),
-        ));
-        if let Some(handle) = bridge.handle.as_ref() {
-            while !handle.is_finished() {
-                thread::sleep(Duration::from_millis(1));
-            }
-        }
-
-        let received: Vec<_> = bridge.receiver.try_iter().collect();
-        assert_eq!(received.len(), 1024);
-        assert!(received.iter().all(|event| *event == key_event('x')));
-        drop(bridge);
+        assert_eq!(
+            finished_events(&bridge),
+            vec![TerminalInputEvent::Event(enter_event())]
+        );
     }
 
     #[test]
-    fn adaptive_poll_uses_idle_timeout_then_zero_timeout_to_drain_burst() {
+    fn disabled_fallback_preserves_queued_character_and_enter_events() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let steps = VecDeque::from([
+            Ok(Some(key_event('a'))),
+            Ok(Some(enter_event())),
+            Err(io::Error::other("done")),
+        ]);
+        let bridge = TerminalInputBridge::spawn_with_reader_and_burst_timeout(
+            ScriptedReader::new(steps, observed),
+            None,
+        );
+
+        assert_eq!(
+            finished_events(&bridge),
+            vec![
+                TerminalInputEvent::Event(key_event('a')),
+                TerminalInputEvent::Event(enter_event()),
+            ]
+        );
+    }
+
+    #[test]
+    fn idle_gap_preserves_character_then_enter_as_normal_input() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let steps = VecDeque::from([
+            Ok(Some(key_event('a'))),
+            Ok(None),
+            Ok(Some(enter_event())),
+            Ok(None),
+            Err(io::Error::other("done")),
+        ]);
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+
+        assert_eq!(
+            finished_events(&bridge),
+            vec![
+                TerminalInputEvent::Event(key_event('a')),
+                TerminalInputEvent::Event(enter_event()),
+            ]
+        );
+    }
+
+    #[test]
+    fn text_keys_batch_in_exact_order_with_unicode_tab_and_newline() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let mut steps = VecDeque::new();
+        for event in [
+            key_event('a'),
+            key_event('é'),
+            tab_event(),
+            enter_event(),
+            key_event('🙂'),
+        ] {
+            steps.push_back(Ok(Some(event)));
+        }
+        steps.push_back(Err(io::Error::other("done")));
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+        let events = finished_events(&bridge);
+
+        let TerminalInputEvent::KeyBurst(keys) = &events[0] else {
+            panic!("expected key burst");
+        };
+        assert_eq!(
+            crate::tui::input::text_for_key_burst(keys).as_deref(),
+            Some("aé\t\n🙂")
+        );
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn non_text_event_splits_key_bursts_without_reordering() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let resize = Event::Resize(100, 30);
+        let steps = VecDeque::from([
+            Ok(Some(key_event('a'))),
+            Ok(Some(key_event('b'))),
+            Ok(Some(resize.clone())),
+            Ok(Some(key_event('c'))),
+            Ok(Some(key_event('d'))),
+            Err(io::Error::other("done")),
+        ]);
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+        let events = finished_events(&bridge);
+
+        assert!(
+            matches!(&events[0], TerminalInputEvent::KeyBurst(keys) if crate::tui::input::text_for_key_burst(keys).as_deref() == Some("ab"))
+        );
+        assert_eq!(events[1], TerminalInputEvent::Event(resize));
+        assert!(
+            matches!(&events[2], TerminalInputEvent::KeyBurst(keys) if crate::tui::input::text_for_key_burst(keys).as_deref() == Some("cd"))
+        );
+    }
+
+    #[test]
+    fn large_burst_chunks_without_loss() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let expected = KEY_BURST_CHUNK_SIZE * 4 + 7;
+        let mut steps = VecDeque::new();
+        for _ in 0..expected {
+            steps.push_back(Ok(Some(key_event('x'))));
+        }
+        steps.push_back(Err(io::Error::other("done")));
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+        let text: String = finished_events(&bridge)
+            .iter()
+            .map(|event| match event {
+                TerminalInputEvent::KeyBurst(keys) => {
+                    crate::tui::input::text_for_key_burst(keys).unwrap()
+                }
+                TerminalInputEvent::Event(_) => String::new(),
+            })
+            .collect();
+
+        assert_eq!(text.len(), expected);
+        assert!(text.bytes().all(|byte| byte == b'x'));
+    }
+
+    #[test]
+    fn backpressure_preserves_more_events_than_channel_capacity() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let expected = 1030;
+        let mut steps = VecDeque::new();
+        for index in 0..expected {
+            steps.push_back(Ok(Some(Event::Resize(index as u16, 1))));
+        }
+        steps.push_back(Err(io::Error::other("done")));
+        let bridge = TerminalInputBridge::spawn_with_reader(ScriptedReader::new(steps, observed));
+        let mut received = Vec::new();
+        while !bridge.handle.as_ref().unwrap().is_finished() || !bridge.receiver.is_empty() {
+            if let Ok(event) = bridge.receiver.recv_timeout(Duration::from_millis(10)) {
+                received.push(event);
+            }
+        }
+
+        assert_eq!(received.len(), expected);
+        for (index, event) in received.into_iter().enumerate() {
+            assert_eq!(
+                event,
+                TerminalInputEvent::Event(Event::Resize(index as u16, 1))
+            );
+        }
+    }
+
+    #[test]
+    fn adaptive_poll_uses_gap_timeout_then_idle_timeout_to_drain_burst() {
         let observed_timeouts = Arc::new(Mutex::new(Vec::new()));
         let steps = VecDeque::from([
             Ok(None),
@@ -249,28 +556,22 @@ mod tests {
             Ok(None),
             Err(io::Error::other("done")),
         ]);
-        let bridge = TerminalInputBridge::spawn_with_reader(ScriptedReader::new(
-            steps,
-            Arc::clone(&observed_timeouts),
-        ));
-        if let Some(handle) = bridge.handle.as_ref() {
-            while !handle.is_finished() {
-                thread::sleep(Duration::from_millis(1));
-            }
-        }
+        let bridge =
+            spawn_with_paste_fallback(ScriptedReader::new(steps, Arc::clone(&observed_timeouts)));
+        let events = finished_events(&bridge);
 
-        let timeouts = observed_timeouts.lock().unwrap().clone();
         assert_eq!(
-            timeouts,
+            *observed_timeouts.lock().unwrap(),
             vec![
                 INPUT_POLL_IDLE_TIMEOUT,
                 INPUT_POLL_IDLE_TIMEOUT,
-                INPUT_POLL_DRAIN_TIMEOUT,
-                INPUT_POLL_DRAIN_TIMEOUT,
+                WINDOWS_KEY_BURST_GAP_TIMEOUT,
+                WINDOWS_KEY_BURST_GAP_TIMEOUT,
                 INPUT_POLL_IDLE_TIMEOUT,
             ]
         );
-        assert_eq!(bridge.receiver.try_iter().collect::<Vec<_>>().len(), 2);
-        drop(bridge);
+        assert!(
+            matches!(&events[..], [TerminalInputEvent::KeyBurst(keys)] if crate::tui::input::text_for_key_burst(keys).as_deref() == Some("ab"))
+        );
     }
 }

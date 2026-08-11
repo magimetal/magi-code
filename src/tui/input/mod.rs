@@ -307,7 +307,7 @@ fn handle_paste_inner(
     InputAction::None
 }
 
-fn prompt_accepts_paste(state: &MissionControlState) -> bool {
+pub(crate) fn prompt_accepts_paste(state: &MissionControlState) -> bool {
     state.is_prompt_focused()
         && !state.session_picker_visible()
         && !state.skills_modal_visible()
@@ -317,6 +317,7 @@ fn prompt_accepts_paste(state: &MissionControlState) -> bool {
         && !state.models_modal_visible()
         && !state.system_prompt_modal_visible()
         && !state.usage_modal_visible()
+        && !state.rewind_modal_visible()
         && state.modals.logout_confirmation.is_none()
         && state
             .modals
@@ -574,6 +575,24 @@ pub(super) fn printable_char_for_text_input(key: KeyEvent) -> Option<char> {
     } else {
         None
     }
+}
+
+pub(crate) fn text_char_for_key_burst(key: KeyEvent) -> Option<char> {
+    if key.kind == KeyEventKind::Release {
+        return None;
+    }
+    if key.modifiers == KeyModifiers::NONE {
+        return match key.code {
+            KeyCode::Enter => Some('\n'),
+            KeyCode::Tab => Some('\t'),
+            _ => printable_char_for_text_input(key),
+        };
+    }
+    printable_char_for_text_input(key)
+}
+
+pub(crate) fn text_for_key_burst(keys: &[KeyEvent]) -> Option<String> {
+    keys.iter().copied().map(text_char_for_key_burst).collect()
 }
 
 fn shift_printable_char(ch: char) -> char {

@@ -311,26 +311,6 @@ pub(crate) struct ModalState {
     pub(crate) session_picker: Option<SessionPickerState>,
 }
 
-impl ModalState {
-    fn is_active(&self) -> bool {
-        self.model_picker.is_some()
-            || self.login_picker.is_some()
-            || self.active_login.is_some()
-            || self.custom_provider_setup.is_some()
-            || self.logout_confirmation.is_some()
-            || self.custom_provider_replacement_confirmation.is_some()
-            || self.system_prompt_modal.is_some()
-            || self.usage_modal.is_some()
-            || self.rewind_modal.is_some()
-            || self.skills_modal.is_some()
-            || self.mcp_modal.is_some()
-            || self.tools_modal.is_some()
-            || self.subagents_modal.is_some()
-            || self.models_modal.is_some()
-            || self.session_picker.is_some()
-    }
-}
-
 use super::MissionControlState;
 use crate::tui::transcript;
 
@@ -374,10 +354,6 @@ fn format_preview_message(message: &PreviewMessage) -> String {
 }
 
 impl MissionControlState {
-    pub(crate) fn modal_active(&self) -> bool {
-        self.modals.is_active()
-    }
-
     pub(crate) fn open_session_picker(
         &mut self,
         rows: Vec<SessionPickerRow>,
