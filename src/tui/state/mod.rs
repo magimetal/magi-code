@@ -186,6 +186,7 @@ pub(crate) struct MissionControlState {
     // StreamingRedactor holds back a short tail so split credentials are not exposed mid-stream.
     pub(crate) active_assistant_redactor: StreamingRedactor,
     pub(crate) active_assistant_transcript_index: Option<usize>,
+    pub(crate) pending_assistant_completion_index: Option<usize>,
     pub(crate) active_thinking_text: String,
     #[cfg(test)]
     pub(crate) thinking_append_work_bytes: usize,

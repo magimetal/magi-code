@@ -23,7 +23,8 @@ pub(crate) fn hydrate_session_history(
     let mut hook_activity_sequence = 0usize;
     let mut started_hooks = std::collections::HashSet::<ActivityId>::new();
     let mut pending_assistant_text = String::new();
-    let mut flushed_assistant_text = String::new();
+    let mut projected_assistant_chunk_text = String::new();
+    let mut prior_assistant_chunk_text = String::new();
     let mut reasoning_group = ReasoningSummaryGroup::default();
     let mut reasoning_turn_sequence = 0usize;
 
@@ -33,9 +34,10 @@ pub(crate) fn hydrate_session_history(
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
+                    &mut projected_assistant_chunk_text,
                 );
-                flushed_assistant_text.clear();
+                projected_assistant_chunk_text.clear();
+                prior_assistant_chunk_text.clear();
                 reasoning_group.reset();
                 reasoning_turn_sequence = reasoning_turn_sequence.saturating_add(1);
                 if let Some(text) = event
@@ -58,20 +60,25 @@ pub(crate) fn hydrate_session_history(
                 }
             }
             Some(SessionEventKind::AssistantOutput) => {
-                let text = event
+                let output_text = event
                     .payload
                     .get("text")
                     .and_then(serde_json::Value::as_str)
-                    .map(|full_text| {
-                        full_text
-                            .strip_prefix(&flushed_assistant_text)
-                            .unwrap_or(full_text)
-                            .to_string()
-                    })
-                    .unwrap_or_else(|| pending_assistant_text.clone());
+                    .unwrap_or(&pending_assistant_text)
+                    .to_string();
                 pending_assistant_text.clear();
+                let cumulative_suffix = output_text.strip_prefix(&prior_assistant_chunk_text);
+                let text = if !prior_assistant_chunk_text.is_empty()
+                    && cumulative_suffix
+                        .is_some_and(|suffix| suffix.starts_with(&projected_assistant_chunk_text))
+                {
+                    cumulative_suffix.unwrap_or_default().to_string()
+                } else {
+                    output_text
+                };
+                projected_assistant_chunk_text.clear();
+                prior_assistant_chunk_text.clear();
                 if !text.is_empty() {
-                    flushed_assistant_text.push_str(&text);
                     ui_state.apply_output_event(&OutputEvent::AssistantComplete { text });
                 }
             }
@@ -79,7 +86,7 @@ pub(crate) fn hydrate_session_history(
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
+                    &mut projected_assistant_chunk_text,
                 );
                 if let Some(text) = event
                     .payload
@@ -135,8 +142,10 @@ pub(crate) fn hydrate_session_history(
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
+                    &mut projected_assistant_chunk_text,
                 );
+                prior_assistant_chunk_text.push_str(&projected_assistant_chunk_text);
+                projected_assistant_chunk_text.clear();
                 let Some(call) = session_event_tool_call(event) else {
                     continue;
                 };
@@ -163,8 +172,10 @@ pub(crate) fn hydrate_session_history(
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
+                    &mut projected_assistant_chunk_text,
                 );
+                prior_assistant_chunk_text.push_str(&projected_assistant_chunk_text);
+                projected_assistant_chunk_text.clear();
                 match session_event_tool_result(event, &tool_calls) {
                     Ok((call, result)) => {
                         tool_calls.remove(&call.id);
@@ -215,7 +226,7 @@ pub(crate) fn hydrate_session_history(
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
+                    &mut projected_assistant_chunk_text,
                 );
                 hydrate_hook_lifecycle_event(
                     ui_state,
@@ -229,7 +240,7 @@ pub(crate) fn hydrate_session_history(
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
+                    &mut projected_assistant_chunk_text,
                 );
                 hydrate_hook_context_injection_event(
                     ui_state,
@@ -243,7 +254,7 @@ pub(crate) fn hydrate_session_history(
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
+                    &mut projected_assistant_chunk_text,
                 );
                 hydrate_diagnostic_event(ui_state, event);
             }
@@ -251,7 +262,7 @@ pub(crate) fn hydrate_session_history(
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
+                    &mut projected_assistant_chunk_text,
                 );
                 hydrate_hook_diagnostic_event(ui_state, event);
             }
@@ -259,7 +270,7 @@ pub(crate) fn hydrate_session_history(
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
+                    &mut projected_assistant_chunk_text,
                 );
                 hydrate_subdir_instruction_load_event(ui_state, event, &tool_activity_ids);
             }
@@ -269,7 +280,7 @@ pub(crate) fn hydrate_session_history(
     flush_pending_assistant_history(
         ui_state,
         &mut pending_assistant_text,
-        &mut flushed_assistant_text,
+        &mut projected_assistant_chunk_text,
     );
     ui_state.finish_assistant_streaming();
 }
@@ -604,12 +615,12 @@ fn bounded_injected_content(text: &str) -> String {
 fn flush_pending_assistant_history(
     ui_state: &mut state::MissionControlState,
     pending_assistant_text: &mut String,
-    flushed_assistant_text: &mut String,
+    projected_assistant_chunk_text: &mut String,
 ) {
     if !pending_assistant_text.is_empty() {
         let text = std::mem::take(pending_assistant_text);
-        flushed_assistant_text.push_str(&text);
-        ui_state.apply_output_event(&OutputEvent::AssistantComplete { text });
+        projected_assistant_chunk_text.push_str(&text);
+        ui_state.apply_output_event(&OutputEvent::AssistantDelta { text });
     }
 }
 
@@ -877,6 +888,118 @@ mod tests {
                 "assistant: shared prefix and new content".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn hydrate_session_history_reconciles_segment_output_after_diagnostic() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "assistant-diagnostic-session";
+        let event = |event_type, payload| {
+            crate::sessions::SessionEvent::new(
+                event_type,
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+        let events = vec![
+            event("assistant_chunk", serde_json::json!({"text":"I'll read."})),
+            event(
+                "tool_call",
+                serde_json::json!({"id":"call_read","name":"read","arguments":{"paths":["src/lib.rs"]}}),
+            ),
+            event(
+                "tool_result",
+                serde_json::json!({"call_id":"call_read","result":{"tool_name":"read","success":true,"content":"contents","metadata":{}}}),
+            ),
+            event("assistant_chunk", serde_json::json!({"text":"Done."})),
+            event(
+                "diagnostic",
+                serde_json::json!({"level":"info","message":"provider metadata"}),
+            ),
+            event("assistant_output", serde_json::json!({"text":"Done."})),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+        assert_eq!(ui_state.transcript.len(), 4);
+        assert_eq!(ui_state.transcript[0], "assistant: I'll read.");
+        assert!(ui_state.transcript[1].starts_with("tool: "));
+        assert_eq!(ui_state.transcript[2], "assistant: Done.");
+        assert_eq!(ui_state.transcript[3], "info: provider metadata");
+    }
+
+    #[test]
+    fn hydrate_session_history_strips_prior_segment_from_cumulative_output() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "cumulative-assistant-session";
+        let event = |event_type, payload| {
+            crate::sessions::SessionEvent::new(
+                event_type,
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+        let events = vec![
+            event("assistant_chunk", serde_json::json!({"text":"I'll read."})),
+            event(
+                "tool_call",
+                serde_json::json!({"id":"call_read","name":"read","arguments":{"paths":["src/lib.rs"]}}),
+            ),
+            event(
+                "tool_result",
+                serde_json::json!({"call_id":"call_read","result":{"tool_name":"read","success":true,"content":"contents","metadata":{}}}),
+            ),
+            event("assistant_chunk", serde_json::json!({"text":"Found it."})),
+            event(
+                "assistant_output",
+                serde_json::json!({"text":"I'll read.Found it."}),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        assert_eq!(ui_state.transcript.len(), 3);
+        assert_eq!(ui_state.transcript[0], "assistant: I'll read.");
+        assert!(ui_state.transcript[1].starts_with("tool: "));
+        assert_eq!(ui_state.transcript[2], "assistant: Found it.");
+    }
+
+    #[test]
+    fn hydrate_session_history_handles_repeated_identical_cumulative_segments() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "repeated-cumulative-assistant-session";
+        let event = |event_type, payload| {
+            crate::sessions::SessionEvent::new(
+                event_type,
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+        let events = vec![
+            event("assistant_chunk", serde_json::json!({"text":"Same."})),
+            event(
+                "tool_call",
+                serde_json::json!({"id":"call_read","name":"read","arguments":{"paths":["src/lib.rs"]}}),
+            ),
+            event(
+                "tool_result",
+                serde_json::json!({"call_id":"call_read","result":{"tool_name":"read","success":true,"content":"contents","metadata":{}}}),
+            ),
+            event("assistant_chunk", serde_json::json!({"text":"Same."})),
+            event("assistant_output", serde_json::json!({"text":"Same.Same."})),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        assert_eq!(ui_state.transcript.len(), 3);
+        assert_eq!(ui_state.transcript[0], "assistant: Same.");
+        assert!(ui_state.transcript[1].starts_with("tool: "));
+        assert_eq!(ui_state.transcript[2], "assistant: Same.");
     }
 
     #[test]

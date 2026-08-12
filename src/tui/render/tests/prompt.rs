@@ -35,7 +35,7 @@ fn render_skill_autocomplete_popup_title_and_rows() {
 }
 
 #[test]
-fn render_prompt_shows_provider_model_and_thinking_on_bottom_right_border() {
+fn render_prompt_shows_compact_provider_model_and_reasoning_on_bottom_right_border() {
     let mut state = MissionControlState {
         provider: "openai-codex".to_string(),
         model: "gpt-5.5".to_string(),
@@ -51,7 +51,7 @@ fn render_prompt_shows_provider_model_and_thinking_on_bottom_right_border() {
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let metadata = find_text(buffer, " • openai-codex • gpt-5.5 • Thinking: High [Alt-T]").unwrap();
+    let metadata = find_text(buffer, "[Alt-M] openai-codex/gpt-5.5 (High) [Alt-T]").unwrap();
     let alt_t = find_text(buffer, "[Alt-T]").unwrap();
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 

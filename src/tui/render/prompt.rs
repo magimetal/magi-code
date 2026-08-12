@@ -239,32 +239,20 @@ fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
     }
     let mut parts = Vec::new();
     if !provider.is_empty() {
-        parts.push(provider.to_string());
+        parts.push(provider);
     }
     if !model.is_empty() {
-        parts.push(model.to_string());
+        parts.push(model);
     }
     let show_setmodel_hint = state.running_prompt.is_none();
-    let prefix = if show_setmodel_hint {
-        format!(
-            " {PADDED_INLINE_SEPARATOR}{}{PADDED_INLINE_SEPARATOR}Thinking: {} ",
-            parts.join(PADDED_INLINE_SEPARATOR),
-            state.thinking_label()
-        )
-    } else {
-        format!(
-            " {}{PADDED_INLINE_SEPARATOR}Thinking: {} ",
-            parts.join(PADDED_INLINE_SEPARATOR),
-            state.thinking_label()
-        )
-    };
+    let metadata = format!("{} ({}) ", parts.join("/"), state.thinking_label());
     let mut spans = Vec::new();
     spans.push(Span::styled(" ", muted));
     if show_setmodel_hint {
         spans.push(hotkey_span("[Alt-M]"));
         spans.push(Span::styled(" ", muted));
     }
-    spans.push(Span::styled(prefix, muted));
+    spans.push(Span::styled(metadata, muted));
     spans.push(hotkey_span("[Alt-T]"));
     spans.push(Span::styled(" ", muted));
     Line::from(spans)
