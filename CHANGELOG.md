@@ -6,6 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.64.1] - 2026-08-12
+
+### Changed
+
+- Changed Mission Control prompt metadata to compact provider/model (reasoning-level) display.
+
+### Fixed
+
+- Fixed Mission Control streamed assistant completion reconciliation across diagnostic and non-semantic events to prevent duplicate transcript cards while preserving split-secret redaction.
+- Fixed resumed-session hydration for segmented and cumulative assistant output around tool calls.
+
 ## [0.64.0] - 2026-08-11
 
 ### Added
