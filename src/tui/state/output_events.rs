@@ -90,6 +90,7 @@ impl MissionControlState {
                 self.reconcile_thinking_summary(text, item_id.as_deref(), turn_id.as_deref());
             }
             OutputEvent::AssistantDelta { text } => {
+                self.pending_assistant_completion_index = None;
                 self.finish_thinking_live_redaction();
                 self.assistant_streaming = true;
                 self.append_assistant_delta(text);
@@ -97,10 +98,13 @@ impl MissionControlState {
             OutputEvent::AssistantComplete { text } => {
                 self.assistant_streaming = false;
                 let _ = self.finish_assistant_live_redaction();
+                self.active_assistant_transcript_index = self
+                    .active_assistant_transcript_index
+                    .or(self.pending_assistant_completion_index.take());
                 self.reconcile_assistant_text(text);
             }
             OutputEvent::Diagnostic { level, message } => {
-                self.finish_hard_stream_boundary();
+                self.finish_nonsemantic_stream_boundary();
                 self.push_transcript(format!(
                     "{}: {}",
                     level,
@@ -108,15 +112,15 @@ impl MissionControlState {
                 ));
             }
             OutputEvent::HookDiagnostic { diagnostic } => {
-                self.finish_hard_stream_boundary();
+                self.finish_nonsemantic_stream_boundary();
                 self.push_transcript(format!("hook: {}", diagnostic.sanitized_message()));
             }
             OutputEvent::ProviderContextInjection { metadata } => {
-                self.finish_hard_stream_boundary();
+                self.finish_nonsemantic_stream_boundary();
                 self.push_transcript(provider_context_injection_transcript_row(metadata));
             }
             OutputEvent::SubdirInstructionInjection { path, .. } => {
-                self.finish_hard_stream_boundary();
+                self.finish_nonsemantic_stream_boundary();
                 self.push_transcript(format!(
                     "Loaded subdirectory instructions: {}",
                     crate::output::redact_sensitive_text(&path.display().to_string())
@@ -373,6 +377,9 @@ impl MissionControlState {
         self.active_assistant_transcript_index = self
             .active_assistant_transcript_index
             .and_then(|index| index.checked_sub(drained));
+        self.pending_assistant_completion_index = self
+            .pending_assistant_completion_index
+            .and_then(|index| index.checked_sub(drained));
         self.active_thinking_transcript_index = self
             .active_thinking_transcript_index
             .and_then(|index| index.checked_sub(drained));
@@ -400,12 +407,19 @@ impl MissionControlState {
         self.active_thinking_control_sanitizer.reset();
     }
 
+    fn finish_nonsemantic_stream_boundary(&mut self) {
+        self.finish_thinking_live_redaction();
+        self.active_thinking_transcript_index = None;
+        self.thinking_transcript_identities.clear();
+    }
+
     fn finish_hard_stream_boundary(&mut self) {
         let changed_index = self.active_assistant_transcript_index();
         let visible_tail = self.finish_assistant_live_redaction();
         self.append_assistant_visible_delta(&visible_tail);
         self.finish_thinking_live_redaction();
         self.active_assistant_transcript_index = None;
+        self.pending_assistant_completion_index = None;
         self.active_thinking_transcript_index = None;
         self.thinking_transcript_identities.clear();
         self.assistant_streaming = false;
@@ -415,13 +429,6 @@ impl MissionControlState {
     fn append_assistant_delta(&mut self, text: &str) {
         if text.is_empty() || (self.active_assistant_text.is_empty() && text.trim().is_empty()) {
             return;
-        }
-        if self.active_assistant_text.is_empty()
-            && self.active_assistant_transcript_index.is_some()
-            && transcript::latest_current_segment_entry_for_prefix(&self.transcript, "assistant: ")
-                .is_none()
-        {
-            self.active_assistant_transcript_index = None;
         }
         self.active_assistant_text.push_str(text);
         let visible_delta = self.active_assistant_redactor.push(text);
@@ -504,6 +511,7 @@ impl MissionControlState {
         );
         self.normalize_transcript_indices_after_drain(drained);
         self.active_assistant_transcript_index = None;
+        self.pending_assistant_completion_index = index;
         self.invalidate_transcript_changed_entry_cache(drained, index);
         self.mark_final_assistant_plain_first(index);
     }

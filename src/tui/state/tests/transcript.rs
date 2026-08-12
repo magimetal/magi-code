@@ -91,6 +91,104 @@ fn assistant_complete_updates_assistant_card_after_interleaved_thinking() {
 }
 
 #[test]
+fn assistant_complete_reconciles_streamed_card_across_diagnostic() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "Hi. What are we working on?".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::Diagnostic {
+        level: "info".to_string(),
+        message: "provider metadata".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "Hi. What are we working on?".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec![
+            "assistant: Hi. What are we working on?",
+            "info: provider metadata",
+        ]
+    );
+}
+
+#[test]
+fn assistant_stream_resumes_same_card_after_diagnostic() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "hello ".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::Diagnostic {
+        level: "info".to_string(),
+        message: "provider metadata".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "world".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "hello world".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["assistant: hello world", "info: provider metadata"]
+    );
+}
+
+#[test]
+fn assistant_complete_stays_idempotent_across_diagnostic() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "answer".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::Diagnostic {
+        level: "info".to_string(),
+        message: "provider metadata".to_string(),
+    });
+    for _ in 0..2 {
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "answer".to_string(),
+        });
+    }
+
+    assert_eq!(
+        state.transcript,
+        vec!["assistant: answer", "info: provider metadata"]
+    );
+}
+
+#[test]
+fn chained_diagnostics_do_not_duplicate_assistant_completion() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "answer".to_string(),
+    });
+    for message in ["provider metadata", "another note"] {
+        state.apply_output_event(&OutputEvent::Diagnostic {
+            level: "info".to_string(),
+            message: message.to_string(),
+        });
+    }
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "answer".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec![
+            "assistant: answer",
+            "info: provider metadata",
+            "info: another note",
+        ]
+    );
+}
+
+#[test]
 fn assistant_complete_before_tool_boundary_updates_existing_card() {
     let mut state = MissionControlState::default();
 
@@ -1315,6 +1413,26 @@ fn assistant_deltas_redact_split_secret_preview_without_buffering_safe_text() {
     });
     state.apply_output_event(&OutputEvent::AssistantDelta {
         text: "key=".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: format!("{secret}\n"),
+    });
+
+    let joined = state.transcript.join("\n");
+    assert!(joined.contains("api_key=<redacted>"), "{joined}");
+    assert!(!joined.contains(secret), "{joined}");
+}
+
+#[test]
+fn assistant_deltas_redact_secret_split_by_diagnostic() {
+    let secret = "sentinelDiagnosticSplit123";
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "api_key=".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::Diagnostic {
+        level: "info".to_string(),
+        message: "provider metadata".to_string(),
     });
     state.apply_output_event(&OutputEvent::AssistantDelta {
         text: format!("{secret}\n"),

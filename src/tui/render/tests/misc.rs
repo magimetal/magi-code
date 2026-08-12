@@ -209,7 +209,7 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert!(!buffer[agent_help].modifier.contains(Modifier::BOLD));
     assert!(prompt.contains(" Recent action/status "));
     assert!(
-        prompt.contains(" [Alt-M]   • provider • model "),
+        prompt.contains(" [Alt-M] provider/model (default) [Alt-T] "),
         "{prompt}"
     );
 }
