@@ -1,8 +1,8 @@
 use super::{
     ACTIVITY_BUTTON_LABEL, CARD_LAYOUT_MIN_WIDTH, TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
     projection::{
-        SquadSummary, TranscriptCard, TranscriptCardRole, TranscriptCardStatus,
-        cached_project_entry, project_cards,
+        SquadSummary, TranscriptCard, TranscriptCardRole, TranscriptCardStatus, project_card_spans,
+        project_card_spans_reverse, project_cards,
     },
 };
 use crate::{
@@ -212,8 +212,9 @@ pub(crate) fn visible_visual_lines_windowed(
     let mut user_turn_seen = false;
     let mut byte_base = 0usize;
     let mut copy_line_seen = false;
-    for (entry_index, entry) in state.transcript.iter().enumerate() {
-        let card = cached_project_entry(state, entry_index, entry);
+    for span in project_card_spans(state) {
+        let entry_index = span.first_entry_index;
+        let card = span.card;
         let prepend_separator = card.role == TranscriptCardRole::UserPrompt && user_turn_seen;
         let mut block = card_visual_lines(
             &card,
@@ -287,10 +288,13 @@ pub(crate) fn visible_scrollback_visual_lines(
 
     let mut blocks = Vec::new();
     let mut collected_rows = 0usize;
+    let mut consumed_source_rows = 0usize;
     let mut reached_start = false;
-    for entry_index in (0..state.transcript.len()).rev() {
-        let entry = &state.transcript[entry_index];
-        let card = cached_project_entry(state, entry_index, entry);
+    for span in project_card_spans_reverse(state) {
+        let entry_index = span.first_entry_index;
+        consumed_source_rows =
+            consumed_source_rows.saturating_add(span.end_entry_index.saturating_sub(entry_index));
+        let card = span.card;
         let prepend_separator = card.role == TranscriptCardRole::UserPrompt
             && has_user_prompt_before(state, entry_index);
         let block = card_visual_lines(
@@ -315,7 +319,7 @@ pub(crate) fn visible_scrollback_visual_lines(
     } else {
         collected_rows
             .saturating_mul(state.transcript.len())
-            .div_ceil(blocks.len().max(1))
+            .div_ceil(consumed_source_rows.max(1))
             .max(
                 visible_rows
                     .saturating_add(scrollback_rows)

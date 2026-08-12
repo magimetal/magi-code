@@ -267,6 +267,55 @@ fn identified_completion_claims_active_delta_row_and_replaces_draft() {
 }
 
 #[test]
+fn identified_completion_reconciles_new_active_row_without_stranding_it() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft A".into(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final A".into(),
+        item_id: Some("rs_1".into()),
+        turn_id: Some("turn_1".into()),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft B".into(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final B".into(),
+        item_id: Some("rs_1".into()),
+        turn_id: Some("turn_1".into()),
+    });
+
+    assert_eq!(state.transcript, vec!["thinking: final B"]);
+    assert_eq!(state.active_thinking_transcript_index, None);
+}
+
+#[test]
+fn identified_revision_preserves_order_across_distinct_reasoning_identity() {
+    let mut state = MissionControlState::default();
+    for (item_id, text) in [("rs_a", "final A"), ("rs_b", "final B")] {
+        state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: text.into(),
+            item_id: Some(item_id.into()),
+            turn_id: Some("turn_1".into()),
+        });
+    }
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft A revision".into(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "revised A".into(),
+        item_id: Some("rs_a".into()),
+        turn_id: Some("turn_1".into()),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["thinking: revised A", "thinking: final B"]
+    );
+    assert_eq!(state.active_thinking_transcript_index, None);
+}
+#[test]
 fn identified_completion_updates_same_identity_without_appending() {
     let mut state = MissionControlState::default();
     for text in ["draft", "final", "final revised"] {
@@ -554,6 +603,53 @@ fn transcript_cache_invalidates_after_tool_error_and_reset_entries() {
     let _ = state.transcript_visual_rows(8);
     state.reset_for_new_session();
     assert!(state.transcript_cache.borrow().visual_rows.is_empty());
+}
+
+#[test]
+fn non_anchor_reasoning_revision_invalidates_grouped_visual_geometry() {
+    let mut state = MissionControlState::default();
+    for (item_id, text) in [("rs_a", "first"), ("rs_b", "short")] {
+        state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: text.to_string(),
+            item_id: Some(item_id.to_string()),
+            turn_id: Some("turn_1".to_string()),
+        });
+    }
+    let rows_before = state.transcript_visual_rows(20);
+    assert!(
+        state
+            .transcript_cache
+            .borrow()
+            .visual_rows
+            .contains_key(&20)
+    );
+
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "expanded reasoning member ".repeat(20),
+        item_id: Some("rs_b".to_string()),
+        turn_id: Some("turn_1".to_string()),
+    });
+
+    assert!(state.transcript_cache.borrow().visual_rows.is_empty());
+    assert!(state.transcript_cache.borrow().scrollbar_rows.is_empty());
+    assert!(state.transcript_visual_rows(20) > rows_before);
+}
+
+#[test]
+fn transcript_rollover_rebases_cached_reasoning_group_anchor() {
+    let mut state = MissionControlState::default();
+    for index in 0..498 {
+        state.push_transcript(format!("info: line {index}"));
+    }
+    state.push_transcript("thinking: first".to_string());
+    state.push_transcript("thinking: second".to_string());
+    assert_eq!(project_cards(&state).last().unwrap().id.entry_index, 498);
+
+    state.push_transcript("thinking: third".to_string());
+
+    let reasoning = project_cards(&state).pop().unwrap();
+    assert_eq!(reasoning.id.entry_index, 497);
+    assert_eq!(reasoning.body, "first\n\nsecond\n\nthird");
 }
 
 #[test]

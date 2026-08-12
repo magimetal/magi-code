@@ -186,6 +186,8 @@ impl MissionControlState {
         self.children.clear();
         self.expanded.clear();
         self.transcript.clear();
+        self.transcript_index_base = 0;
+        self.thinking_transcript_identities.clear();
         self.transcript_activity_links.clear();
         self.active_tool_transcripts.clear();
         self.running_prompt = None;
@@ -193,6 +195,7 @@ impl MissionControlState {
         self.active_assistant_text.clear();
         self.active_assistant_redactor = StreamingRedactor::default();
         self.active_assistant_transcript_index = None;
+        self.pending_assistant_completion_index = None;
         self.active_thinking_text.clear();
         self.active_thinking_redactor = StreamingRedactor::default();
         self.active_thinking_control_sanitizer.reset();

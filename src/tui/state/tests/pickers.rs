@@ -210,6 +210,15 @@ fn reset_for_new_session_clears_previous_session_display_state() {
         autocomplete_dismissed_token: Some("/n".to_string()),
         ..Default::default()
     };
+    state.transcript_index_base = 42;
+    state.pending_assistant_completion_index = Some(0);
+    state.thinking_transcript_identities.insert(
+        ThinkingTranscriptIdentity {
+            item_id: "old".to_string(),
+            turn_id: Some("turn".to_string()),
+        },
+        0,
+    );
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "old prompt".to_string(),
     });
@@ -238,6 +247,9 @@ fn reset_for_new_session_clears_previous_session_display_state() {
     assert!(state.expanded.is_empty());
     assert!(state.transcript.is_empty());
     assert!(state.context_usage.is_none());
+    assert_eq!(state.transcript_index_base, 0);
+    assert!(state.thinking_transcript_identities.is_empty());
+    assert_eq!(state.pending_assistant_completion_index, None);
     assert_eq!(state.selected_activity_text(), "No activity selected.");
     assert_eq!(state.selected, 0);
     assert_eq!(state.transcript_scroll_offset(), 0);
