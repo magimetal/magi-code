@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.64.2] - 2026-08-12
+
 ### Fixed
 
 - Fixed Mission Control reasoning-summary transcript runs rendering as one card across full, windowed, and reverse-scroll paths, while preserving provider identity reconciliation and persisted session schema.

@@ -51,6 +51,19 @@ Do not run `cargo publish` until later operator approval.
 - Never move, delete, or retag published release tags.
 - Every stable release needs matching `CHANGELOG.md` entry and GitHub Release notes.
 
+
+## Release `v0.64.2`
+
+`v0.64.2` fixes Mission Control reasoning-summary transcript runs rendering as one card across full, windowed, and reverse-scroll paths while preserving provider identity reconciliation and persisted session schema.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.64.2`, changelog section is dated `2026-08-12`, and README exact install guidance matches.
+2. Confirm reasoning-summary transcript rendering stays one card across full, windowed, and reverse-scroll paths, with provider identity reconciliation and persisted session schema preserved.
+3. Run locked verification, inspect package/archive contents for required files and no credentials/private fixtures, and run `cargo publish --dry-run --locked`.
+4. After explicit approval, publish exact `magi-code 0.64.2`; verify crates.io and isolated exact-version installation before creating immutable `v0.64.2` and reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
 ## Release `v0.64.1`
 
 `v0.64.1` fixes Mission Control streamed assistant completion reconciliation and resumed-session assistant hydration, and compacts prompt metadata display.
