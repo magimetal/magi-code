@@ -288,9 +288,12 @@ pub(crate) fn visible_scrollback_visual_lines(
 
     let mut blocks = Vec::new();
     let mut collected_rows = 0usize;
+    let mut consumed_source_rows = 0usize;
     let mut reached_start = false;
     for span in project_card_spans_reverse(state) {
         let entry_index = span.first_entry_index;
+        consumed_source_rows =
+            consumed_source_rows.saturating_add(span.end_entry_index.saturating_sub(entry_index));
         let card = span.card;
         let prepend_separator = card.role == TranscriptCardRole::UserPrompt
             && has_user_prompt_before(state, entry_index);
@@ -316,7 +319,7 @@ pub(crate) fn visible_scrollback_visual_lines(
     } else {
         collected_rows
             .saturating_mul(state.transcript.len())
-            .div_ceil(blocks.len().max(1))
+            .div_ceil(consumed_source_rows.max(1))
             .max(
                 visible_rows
                     .saturating_add(scrollback_rows)

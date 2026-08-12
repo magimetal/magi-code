@@ -121,6 +121,36 @@ fn groups_adjacent_reasoning_rows_with_boundaries_and_identity_preserved() {
         assert!(rendered.contains("B"), "{rendered}");
     }
 }
+
+#[test]
+fn grouped_tail_scrollbar_estimate_scales_by_consumed_source_rows() {
+    let mut state = MissionControlState::default();
+    for index in 0..400 {
+        state
+            .transcript
+            .push_back(format!("session: ordinary entry {index}"));
+    }
+    for index in 0..100 {
+        state
+            .transcript
+            .push_back(format!("thinking: reasoning member {index}"));
+    }
+
+    let width = 80;
+    let exact_rows = visual_lines(&state, width)
+        .iter()
+        .map(|line| visual_line_rows(line, width))
+        .sum::<usize>();
+    state.invalidate_transcript_cache();
+    let visible = visible_scrollback_visual_lines(&state, width, 6, 0);
+
+    assert!(visible.scrollbar.content_length > 6);
+    assert!(
+        visible.scrollbar.content_length <= exact_rows.saturating_mul(2),
+        "estimate {} should stay proportional to exact rows {exact_rows}",
+        visible.scrollbar.content_length
+    );
+}
 #[test]
 fn projects_bash_command_as_bash_card_not_user_turn() {
     let mut state = MissionControlState::default();

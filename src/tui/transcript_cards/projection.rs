@@ -120,7 +120,7 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
 pub(crate) struct ProjectedTranscriptCard {
     pub(crate) card: TranscriptCard,
     pub(crate) first_entry_index: usize,
-    pub(crate) _end_entry_index: usize,
+    pub(crate) end_entry_index: usize,
 }
 
 fn project_card_span(
@@ -144,7 +144,7 @@ fn project_card_span(
     ProjectedTranscriptCard {
         card,
         first_entry_index: first,
-        _end_entry_index: end,
+        end_entry_index: end,
     }
 }
 
@@ -221,7 +221,9 @@ pub(super) fn cached_project_entry(
     if let Some(cached) = state.transcript_cache.borrow().cards.get(&cache_index)
         && cached.content_marker == content_marker
     {
-        return cached.card.clone();
+        let mut card = cached.card.clone();
+        card.id.entry_index = entry_index;
+        return card;
     }
 
     let card = project_entry(state, entry_index, entry);

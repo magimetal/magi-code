@@ -70,12 +70,14 @@ impl MissionControlState {
             OutputEvent::ThinkingSummaryDelta { text } => {
                 let changed_index = self.active_assistant_transcript_index();
                 self.assistant_streaming = false;
+                self.invalidate_transcript_visual_projection_cache();
                 self.invalidate_transcript_changed_entry_cache(0, changed_index);
                 self.append_thinking_delta(text);
             }
             OutputEvent::ThinkingSummaryComplete { text } => {
                 let changed_index = self.active_assistant_transcript_index();
                 self.assistant_streaming = false;
+                self.invalidate_transcript_visual_projection_cache();
                 self.invalidate_transcript_changed_entry_cache(0, changed_index);
                 self.reconcile_thinking_summary(text, None, None);
             }
@@ -86,6 +88,7 @@ impl MissionControlState {
             } => {
                 let changed_index = self.active_assistant_transcript_index();
                 self.assistant_streaming = false;
+                self.invalidate_transcript_visual_projection_cache();
                 self.invalidate_transcript_changed_entry_cache(0, changed_index);
                 self.reconcile_thinking_summary(text, item_id.as_deref(), turn_id.as_deref());
             }

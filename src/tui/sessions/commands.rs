@@ -331,8 +331,11 @@ pub(crate) const SESSION_SWITCH_MAX_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub(crate) struct SessionHydrationSnapshot {
     pub(crate) transcript: std::collections::VecDeque<String>,
+    pub(crate) transcript_index_base: usize,
     pub(crate) transcript_activity_links:
         std::collections::HashMap<usize, crate::tui::transcript_cards::TranscriptActivityLink>,
+    pub(crate) thinking_transcript_identities:
+        std::collections::HashMap<state::ThinkingTranscriptIdentity, usize>,
     pub(crate) nodes:
         std::collections::HashMap<crate::output::ActivityId, crate::tui::activity::ActivityNode>,
     pub(crate) roots: Vec<crate::output::ActivityId>,
@@ -362,7 +365,9 @@ pub(crate) fn hydrate_session_history_snapshot(
     history::hydrate_session_history(&mut ui_state, events, injected_content_settings);
     SessionHydrationSnapshot {
         transcript: ui_state.transcript,
+        transcript_index_base: ui_state.transcript_index_base,
         transcript_activity_links: ui_state.transcript_activity_links,
+        thinking_transcript_identities: ui_state.thinking_transcript_identities,
         nodes: ui_state.nodes,
         roots: ui_state.roots,
         children: ui_state.children,
@@ -378,7 +383,9 @@ pub(crate) fn apply_session_hydration_snapshot(
     snapshot: SessionHydrationSnapshot,
 ) {
     ui_state.transcript = snapshot.transcript;
+    ui_state.transcript_index_base = snapshot.transcript_index_base;
     ui_state.transcript_activity_links = snapshot.transcript_activity_links;
+    ui_state.thinking_transcript_identities = snapshot.thinking_transcript_identities;
     ui_state.nodes = snapshot.nodes;
     ui_state.roots = snapshot.roots;
     ui_state.children = snapshot.children;
@@ -728,6 +735,46 @@ mod tests {
         assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
         assert!(ui_state.nodes.is_empty());
         assert_eq!(ui_state.help_offset(), 0);
+    }
+
+    #[test]
+    fn hydration_snapshot_preserves_transcript_index_and_reasoning_identity_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "snapshot-rollover";
+        let mut events = (0..500)
+            .map(|index| {
+                crate::sessions::SessionEvent::new(
+                    "user_input",
+                    session_id.to_string(),
+                    temp.path().to_path_buf(),
+                    serde_json::json!({"text": format!("prompt {index}")}),
+                )
+            })
+            .collect::<Vec<_>>();
+        events.push(crate::sessions::SessionEvent::new(
+            "reasoning_summary",
+            session_id.to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({"text":"summary","item_id":"rs_1","turn_id":"turn_1"}),
+        ));
+        let snapshot = hydrate_session_history_snapshot(
+            &events,
+            &crate::config::InjectedContentSettings::default(),
+        );
+        assert!(snapshot.transcript_index_base > 0);
+        assert_eq!(snapshot.thinking_transcript_identities.len(), 1);
+
+        let expected_base = snapshot.transcript_index_base;
+        let expected_identities = snapshot.thinking_transcript_identities.clone();
+        let mut ui_state = state::MissionControlState {
+            transcript_index_base: 99,
+            ..Default::default()
+        };
+        apply_session_hydration_snapshot(&mut ui_state, snapshot);
+
+        assert_eq!(ui_state.transcript_index_base, expected_base);
+        assert_eq!(ui_state.thinking_transcript_identities, expected_identities);
+        assert!(ui_state.transcript_absolute_index(0).is_some());
     }
 
     #[test]
