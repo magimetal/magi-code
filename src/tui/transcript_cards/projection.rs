@@ -114,13 +114,99 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
             squad: None,
         }];
     }
+    project_card_spans(state).map(|span| span.card).collect()
+}
 
-    state
+pub(crate) struct ProjectedTranscriptCard {
+    pub(crate) card: TranscriptCard,
+    pub(crate) first_entry_index: usize,
+    pub(crate) _end_entry_index: usize,
+}
+
+fn project_card_span(
+    state: &MissionControlState,
+    first: usize,
+    end: usize,
+) -> ProjectedTranscriptCard {
+    let mut card = cached_project_entry(state, first, &state.transcript[first]);
+    if card.role == TranscriptCardRole::Reasoning && end > first + 1 {
+        card.body = (first..end)
+            .filter_map(|index| state.transcript.get(index))
+            .map(|entry| {
+                entry
+                    .strip_prefix("thinking: ")
+                    .unwrap_or(entry)
+                    .trim_end_matches('\n')
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
+    ProjectedTranscriptCard {
+        card,
+        first_entry_index: first,
+        _end_entry_index: end,
+    }
+}
+
+fn next_forward_span(state: &MissionControlState, first: usize) -> usize {
+    if !state
         .transcript
-        .iter()
-        .enumerate()
-        .map(|(entry_index, entry)| cached_project_entry(state, entry_index, entry))
-        .collect()
+        .get(first)
+        .is_some_and(|entry| entry.starts_with("thinking: "))
+    {
+        return first + 1;
+    }
+    let mut end = first + 1;
+    while state
+        .transcript
+        .get(end)
+        .is_some_and(|entry| entry.starts_with("thinking: "))
+    {
+        end += 1;
+    }
+    end
+}
+
+pub(crate) fn project_card_spans(
+    state: &MissionControlState,
+) -> impl Iterator<Item = ProjectedTranscriptCard> + '_ {
+    let mut index = 0;
+    std::iter::from_fn(move || {
+        if index >= state.transcript.len() {
+            return None;
+        }
+        let end = next_forward_span(state, index);
+        let span = project_card_span(state, index, end);
+        index = end;
+        Some(span)
+    })
+}
+
+pub(crate) fn project_card_spans_reverse(
+    state: &MissionControlState,
+) -> impl Iterator<Item = ProjectedTranscriptCard> + '_ {
+    let mut end = state.transcript.len();
+    std::iter::from_fn(move || {
+        if end == 0 {
+            return None;
+        }
+        let mut first = end - 1;
+        while first > 0
+            && state
+                .transcript
+                .get(first - 1)
+                .is_some_and(|entry| entry.starts_with("thinking: "))
+            && state
+                .transcript
+                .get(first)
+                .is_some_and(|entry| entry.starts_with("thinking: "))
+        {
+            first -= 1;
+        }
+        let span = project_card_span(state, first, end);
+        end = first;
+        Some(span)
+    })
 }
 
 pub(super) fn cached_project_entry(

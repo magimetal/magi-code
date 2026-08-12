@@ -572,7 +572,7 @@ impl MissionControlState {
         self.active_thinking_control_sanitizer.reset();
         let text = transcript::sanitize_preview(text);
         let text = transcript::StreamingControlSanitizer::default().push(&text);
-        if text.is_empty() {
+        if text.trim().is_empty() {
             self.active_thinking_transcript_index = None;
             return;
         }
@@ -581,6 +581,35 @@ impl MissionControlState {
             item_id: item.to_string(),
             turn_id: turn_id.map(str::to_string),
         });
+        if let Some(identity_key) = identity_key.as_ref()
+            && let Some(identity_index) = self
+                .thinking_transcript_identities
+                .get(identity_key)
+                .copied()
+            && let Some(active_index) = self.active_thinking_transcript_index
+            && active_index != identity_index
+            && active_index + 1 == self.transcript.len()
+            && (identity_index..=active_index).all(|index| {
+                self.transcript
+                    .get(index)
+                    .is_some_and(|line| line.starts_with("thinking: "))
+            })
+            && !self
+                .thinking_transcript_identities
+                .iter()
+                .any(|(key, index)| key != identity_key && *index == active_index)
+        {
+            let active_absolute_index = self.transcript_absolute_index(active_index);
+            self.transcript.pop_back();
+            self.active_thinking_transcript_index = None;
+            self.retain_valid_active_tool_transcripts();
+            if let Some(active_absolute_index) = active_absolute_index {
+                self.transcript_cache
+                    .borrow_mut()
+                    .evict_card(active_absolute_index);
+            }
+            self.invalidate_transcript_visual_projection_cache();
+        }
         if let Some(identity_key) = identity_key.as_ref()
             && let Some(index) = self
                 .thinking_transcript_identities

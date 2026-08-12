@@ -267,6 +267,55 @@ fn identified_completion_claims_active_delta_row_and_replaces_draft() {
 }
 
 #[test]
+fn identified_completion_reconciles_new_active_row_without_stranding_it() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft A".into(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final A".into(),
+        item_id: Some("rs_1".into()),
+        turn_id: Some("turn_1".into()),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft B".into(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "final B".into(),
+        item_id: Some("rs_1".into()),
+        turn_id: Some("turn_1".into()),
+    });
+
+    assert_eq!(state.transcript, vec!["thinking: final B"]);
+    assert_eq!(state.active_thinking_transcript_index, None);
+}
+
+#[test]
+fn identified_revision_preserves_order_across_distinct_reasoning_identity() {
+    let mut state = MissionControlState::default();
+    for (item_id, text) in [("rs_a", "final A"), ("rs_b", "final B")] {
+        state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+            text: text.into(),
+            item_id: Some(item_id.into()),
+            turn_id: Some("turn_1".into()),
+        });
+    }
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "draft A revision".into(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryCompleteIdentified {
+        text: "revised A".into(),
+        item_id: Some("rs_a".into()),
+        turn_id: Some("turn_1".into()),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["thinking: revised A", "thinking: final B"]
+    );
+    assert_eq!(state.active_thinking_transcript_index, None);
+}
+#[test]
 fn identified_completion_updates_same_identity_without_appending() {
     let mut state = MissionControlState::default();
     for text in ["draft", "final", "final revised"] {
