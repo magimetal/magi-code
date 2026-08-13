@@ -84,11 +84,19 @@ pub(crate) struct ActivityNode {
 pub(crate) struct ActivityDetailLines {
     pub(crate) summary: Vec<DisplayLine>,
     pub(crate) body: Vec<DisplayLine>,
+    pub(crate) metadata_header: Option<usize>,
 }
 
-pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines {
+pub(crate) fn disclosure_marker(expanded: bool) -> &'static str {
+    if expanded { "▾" } else { "▸" }
+}
+
+pub(crate) fn activity_detail_lines(
+    node: &ActivityNode,
+    metadata_expanded: bool,
+) -> ActivityDetailLines {
     if let Some(detail) = &node.tool_detail {
-        return tool_activity_detail_lines(detail);
+        return tool_activity_detail_lines(detail, metadata_expanded);
     }
     let mut summary = vec![
         field_line(
@@ -124,15 +132,24 @@ pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines 
             ));
         }
     }
-    if !node.metadata.fields.is_empty() {
-        body.push(section_line("Metadata"));
-        for (key, value) in &node.metadata.fields {
-            body.push(field_line(
-                display_metadata_key(key),
-                redact_activity_metadata_value(key, value),
-            ));
+    let metadata_header = if node.metadata.fields.is_empty() {
+        None
+    } else {
+        let header = body.len();
+        body.push(section_line(format!(
+            "{} Metadata",
+            disclosure_marker(metadata_expanded)
+        )));
+        if metadata_expanded {
+            for (key, value) in &node.metadata.fields {
+                body.push(field_line(
+                    display_metadata_key(key),
+                    redact_activity_metadata_value(key, value),
+                ));
+            }
         }
-    }
+        Some(header)
+    };
     if !node.preview.is_empty() {
         if !body.is_empty() {
             body.push(DisplayLine::plain(""));
@@ -140,10 +157,17 @@ pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines 
         body.push(section_line("Sanitized output preview"));
         body.extend(render_activity_preview_lines(&node.preview));
     }
-    ActivityDetailLines { summary, body }
+    ActivityDetailLines {
+        summary,
+        body,
+        metadata_header,
+    }
 }
 
-fn tool_activity_detail_lines(detail: &crate::output::ToolActivityDetail) -> ActivityDetailLines {
+fn tool_activity_detail_lines(
+    detail: &crate::output::ToolActivityDetail,
+    metadata_expanded: bool,
+) -> ActivityDetailLines {
     let summary = vec![
         DisplayLine::plain(format!("Status: {}", activity_status_label(detail.status))),
         DisplayLine::plain(format!(
@@ -155,13 +179,20 @@ fn tool_activity_detail_lines(detail: &crate::output::ToolActivityDetail) -> Act
     let params = serde_json::json!({ "params": detail.params, "metadata": detail.metadata });
     let json = serde_json::to_string_pretty(&params).unwrap_or_else(|_| "{}".to_string());
     let separator = DisplayLine::plain("─");
-    let mut body = vec![separator.clone(), section_line("Metadata/Params:")];
-    body.extend(crate::rendering::render(
-        &json,
-        crate::rendering::RenderInputKind::Code {
-            language: Some("json".to_string()),
-        },
-    ));
+    let mut body = vec![separator.clone()];
+    let metadata_header = body.len();
+    body.push(section_line(format!(
+        "{} Metadata / Params",
+        disclosure_marker(metadata_expanded)
+    )));
+    if metadata_expanded {
+        body.extend(crate::rendering::render(
+            &json,
+            crate::rendering::RenderInputKind::Code {
+                language: Some("json".to_string()),
+            },
+        ));
+    }
     body.push(separator);
     body.push(section_line("Sanitized Output:"));
     body.extend(crate::rendering::render(
@@ -175,7 +206,11 @@ fn tool_activity_detail_lines(detail: &crate::output::ToolActivityDetail) -> Act
             crate::rendering::RenderInputKind::Diff,
         ));
     }
-    ActivityDetailLines { summary, body }
+    ActivityDetailLines {
+        summary,
+        body,
+        metadata_header: Some(metadata_header),
+    }
 }
 
 fn section_line<T: Into<String>>(text: T) -> DisplayLine {
@@ -368,6 +403,37 @@ mod tests {
     }
 
     #[test]
+    fn disclosure_marker_matches_tree_and_detail_states() {
+        assert_eq!(disclosure_marker(false), "▸");
+        assert_eq!(disclosure_marker(true), "▾");
+    }
+
+    #[test]
+    fn tool_detail_collapses_only_metadata_section() {
+        let detail = crate::output::ToolActivityDetail {
+            tool_name: "read".into(),
+            label: "read file".into(),
+            params: serde_json::json!({"path":"secret-path"}),
+            metadata: serde_json::json!({"lines":3}),
+            status: ActivityStatus::Success,
+            output: "visible output".into(),
+            applied_diff: None,
+        };
+
+        let lines = tool_activity_detail_lines(&detail, false);
+        let body = lines
+            .body
+            .iter()
+            .map(DisplayLine::plain_text)
+            .collect::<Vec<_>>();
+        assert!(body.iter().any(|line| line == "▸ Metadata / Params"));
+        assert!(!body.iter().any(|line| line.contains("secret-path")));
+        assert!(body.iter().any(|line| line == "Sanitized Output:"));
+        assert!(body.iter().any(|line| line == "visible output"));
+        assert_eq!(lines.metadata_header, Some(1));
+    }
+
+    #[test]
     fn tool_detail_uses_exact_section_order_and_diff_roles() {
         let detail = crate::output::ToolActivityDetail {
             tool_name: "hash_edit".into(),
@@ -381,7 +447,7 @@ mod tests {
             ),
         };
 
-        let lines = tool_activity_detail_lines(&detail);
+        let lines = tool_activity_detail_lines(&detail, true);
         assert_eq!(lines.summary[0].plain_text(), "Status: SUCCESS");
         assert_eq!(
             lines.summary[1].plain_text(),
@@ -394,7 +460,7 @@ mod tests {
             .collect::<Vec<_>>();
         let metadata = body
             .iter()
-            .position(|line| line == "Metadata/Params:")
+            .position(|line| line == "▾ Metadata / Params")
             .unwrap();
         let output = body
             .iter()

@@ -189,6 +189,55 @@ fn activity_detail_renders_subagent_prompt_detail() {
 }
 
 #[test]
+fn activity_metadata_defaults_collapsed_toggles_and_resets_on_selection() {
+    let mut state = MissionControlState::default();
+    for (id, value) in [("first", "hidden-first"), ("second", "hidden-second")] {
+        let mut metadata = ActivityMetadata::new(id);
+        metadata.fields = vec![("value".to_string(), value.to_string())];
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new(id),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Success,
+            metadata,
+        });
+    }
+    state.selected = 0;
+    state.reset_detail();
+
+    let collapsed = state
+        .visible_activity_body_lines(0, usize::MAX, 80)
+        .iter()
+        .map(DisplayLine::plain_text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(collapsed.contains("▸ Metadata"), "{collapsed}");
+    assert!(!collapsed.contains("hidden-first"), "{collapsed}");
+
+    assert!(state.toggle_detail_metadata(20, 80));
+    let expanded = state
+        .visible_activity_body_lines(0, usize::MAX, 80)
+        .iter()
+        .map(DisplayLine::plain_text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(expanded.contains("▾ Metadata"), "{expanded}");
+    assert!(expanded.contains("hidden-first"), "{expanded}");
+
+    state.selected = 1;
+    state.reset_detail();
+    let next = state
+        .visible_activity_body_lines(0, usize::MAX, 80)
+        .iter()
+        .map(DisplayLine::plain_text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!state.detail_metadata_expanded());
+    assert!(next.contains("▸ Metadata"), "{next}");
+    assert!(!next.contains("hidden-second"), "{next}");
+}
+
+#[test]
 fn activity_detail_cache_invalidates_after_preview_append() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("tool-1");
@@ -199,7 +248,7 @@ fn activity_detail_cache_invalidates_after_preview_append() {
         status: ActivityStatus::Running,
         metadata: ActivityMetadata::new("read file"),
     });
-    assert!(!state.selected_activity_text().contains("line 1"));
+    assert!(!state.selected_activity_cached_text().contains("line 1"));
     assert!(
         state
             .activity_render_cache
@@ -213,7 +262,7 @@ fn activity_detail_cache_invalidates_after_preview_append() {
         preview: "line 1".to_string(),
     });
 
-    assert!(state.selected_activity_text().contains("line 1"));
+    assert!(state.selected_activity_cached_text().contains("line 1"));
 }
 
 #[test]
@@ -227,7 +276,7 @@ fn activity_detail_cache_invalidates_after_status_change() {
         status: ActivityStatus::Running,
         metadata: ActivityMetadata::new("read file"),
     });
-    assert!(state.selected_activity_text().contains("RUNNING"));
+    assert!(state.selected_activity_cached_text().contains("RUNNING"));
 
     state.apply_activity_event(ActivityEvent::Finished {
         id,
@@ -235,7 +284,7 @@ fn activity_detail_cache_invalidates_after_status_change() {
         metadata: None,
     });
 
-    assert!(state.selected_activity_text().contains("SUCCESS"));
+    assert!(state.selected_activity_cached_text().contains("SUCCESS"));
 }
 
 #[test]
@@ -1397,7 +1446,7 @@ fn tool_result_reconciles_final_preview_and_metadata_when_delta_dropped() {
     let detail = state.selected_activity_text();
     assert!(detail.contains("Status: SUCCESS"));
     assert!(detail.contains("Tool • bash • bash printf hi"));
-    assert!(detail.contains("Metadata/Params:"));
+    assert!(detail.contains("▾ Metadata / Params"));
     assert!(detail.contains("exit_code"));
     assert!(detail.contains("hi"));
 }
@@ -1438,6 +1487,6 @@ fn selected_activity_text_uses_namespaced_tool_result_id() {
     let detail = state.selected_activity_text();
     assert!(detail.contains("Status: SUCCESS"));
     assert!(detail.contains("Tool • bash • bash printf hi"));
-    assert!(detail.contains("Metadata/Params:"));
+    assert!(detail.contains("▾ Metadata / Params"));
     assert!(detail.contains("hi"));
 }

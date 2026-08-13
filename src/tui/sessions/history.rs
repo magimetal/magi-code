@@ -1177,7 +1177,7 @@ mod tests {
         let detail = ui_state.selected_activity_text();
         assert!(!detail.contains("TOOL START"));
         assert!(detail.contains("Status: FAILED"));
-        assert!(detail.contains("Metadata/Params:"));
+        assert!(detail.contains("▾ Metadata / Params"));
         assert!(detail.contains("\"command\": \"false\""));
         assert!(detail.contains("Sanitized Output:"));
         assert!(detail.contains("stderr: boom"));

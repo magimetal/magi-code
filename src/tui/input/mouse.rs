@@ -360,6 +360,21 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                 },
             ))
         }
+        (Some(render::TuiPane::Detail), MouseEventKind::Down(MouseButton::Left)) => layout
+            .pane_area(render::TuiPane::Detail)
+            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Detail, area))
+            .map(|(row, _, text_area)| {
+                let selection_changed = state.clear_selection();
+                let focus_changed = !state.is_activity_detail_focused();
+                state.focus_activity_detail();
+                let wrap_width = render::scroll_view_content_width(text_area).max(1);
+                let metadata_clicked = state
+                    .detail_metadata_header_viewport_rows(text_area.height, wrap_width)
+                    .is_some_and(|header_rows| header_rows.contains(&row))
+                    && state.toggle_detail_metadata(text_area.height, wrap_width);
+                MouseHandlingResult::changed(selection_changed || focus_changed || metadata_clicked)
+            })
+            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
         (Some(render::TuiPane::Prompt), MouseEventKind::ScrollUp) => {
             MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Prompt).is_some_and(
                 |area| {

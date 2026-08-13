@@ -346,7 +346,7 @@ impl MissionControlState {
             .unwrap_or_default()
     }
 
-    fn ensure_selected_activity_body_wrap_cache(&self, wrap_width: u16) {
+    pub(super) fn ensure_selected_activity_body_wrap_cache(&self, wrap_width: u16) {
         let wrap_width = wrap_width.max(1);
         self.ensure_selected_activity_detail_cache();
         let mut cache = self.activity_render_cache.borrow_mut();
@@ -434,6 +434,38 @@ impl MissionControlState {
                 )
             })
             .collect()
+    }
+
+    pub(crate) fn detail_metadata_header_viewport_rows(
+        &self,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> Option<std::ops::Range<u16>> {
+        let wrap_width = wrap_width.max(1);
+        let body_rows = self.detail_body_viewport_rows(visible_rows, wrap_width);
+        if body_rows == 0 {
+            return None;
+        }
+        let summary_rows = visible_rows.saturating_sub(body_rows);
+        let content_rows = self.detail_body_visual_rows(wrap_width);
+        let offset = self
+            .detail_offset()
+            .min(content_rows.saturating_sub(usize::from(body_rows)));
+        let header = self.detail_metadata_header_visual_rows(wrap_width)?;
+        let visible_start = header.start.max(offset);
+        let visible_end = header
+            .end
+            .min(offset.saturating_add(usize::from(body_rows)));
+        if visible_start >= visible_end {
+            return None;
+        }
+        let start = summary_rows.saturating_add(super::super::render::usize_to_u16_saturating(
+            visible_start - offset,
+        ));
+        let end = summary_rows.saturating_add(super::super::render::usize_to_u16_saturating(
+            visible_end - offset,
+        ));
+        Some(start..end)
     }
 
     fn slice_display_line(
@@ -524,6 +556,10 @@ impl MissionControlState {
 
     pub(crate) fn reset_detail(&mut self) {
         self.set_scroll_offset(&self.scroll_views.detail, 0);
+        if self.detail_metadata_expanded {
+            self.detail_metadata_expanded = false;
+            self.invalidate_selected_activity_detail_cache();
+        }
     }
 
     pub(crate) fn selected_activity_id(&self) -> Option<ActivityId> {
