@@ -1,6 +1,81 @@
 use super::*;
 
 #[test]
+fn provider_response_identity_warning_is_emitted_once_and_persisted() {
+    use crate::providers::error::ResponseAttemptIdentity;
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let identity = |attempt, reported_model: Option<&str>, outcome: &str| {
+        ProviderEvent::ResponseIdentity(ResponseAttemptIdentity {
+            schema_version: 1,
+            provider: "openai-compatible".to_string(),
+            attempt,
+            requested_model: "requested-model".to_string(),
+            provider_response_model: reported_model.map(str::to_string),
+            request_id: None,
+            outcome: outcome.to_string(),
+        })
+    };
+    let provider = ScriptedProvider::new(vec![vec![
+        identity(1, None, "error"),
+        identity(2, Some("reported\nmodel"), "success"),
+        text("answer"),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("requested-model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "prompt",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "answer");
+    let diagnostics = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::Diagnostic { level, message } => Some((level, message)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].0, "warning");
+    assert_eq!(
+        diagnostics[0].1,
+        "provider request recovered after 2 attempts; provider-reported model metadata differed from request metadata; requested model 'requested-model', reported model 'reported model'; observability signal only, not proof of model substitution"
+    );
+
+    let persisted = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .filter(|event| {
+            event.event_type == "diagnostic"
+                && event.payload["category"] == "provider_response_identity"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(persisted.len(), 1);
+    assert_eq!(persisted[0].payload["level"], "warning");
+    assert_eq!(persisted[0].payload["message"], diagnostics[0].1.as_str());
+    println!(
+        "assistant_output={}\ndisplayed_diagnostic_level={}\ndisplayed_diagnostic={}\npersisted_diagnostic={}",
+        output.text,
+        diagnostics[0].0,
+        diagnostics[0].1,
+        serde_json::to_string(&persisted[0].payload).unwrap()
+    );
+}
+
+#[test]
 fn session_persistence_warning_is_emitted_once_per_run() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
