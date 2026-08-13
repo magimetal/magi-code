@@ -14,8 +14,8 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(defaults.list_files.absolute_paths);
     assert!(defaults.repo_map.absolute_paths);
     assert!(defaults.ast_grep.absolute_paths);
-    assert!(defaults.diagnostics.absolute_paths);
-    assert!(defaults.references.absolute_paths);
+    assert!(defaults.diagnostics().absolute_paths);
+    assert!(defaults.references().absolute_paths);
     assert!(defaults.bash.absolute_paths);
     assert!(defaults.bash.shell_expansion);
     assert!(defaults.subagents.absolute_paths);
@@ -77,13 +77,22 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!false_values.list_files.absolute_paths);
     assert!(!false_values.repo_map.absolute_paths);
     assert!(!false_values.ast_grep.absolute_paths);
-    assert!(!false_values.diagnostics.absolute_paths);
-    assert!(!false_values.references.absolute_paths);
+    assert!(!false_values.diagnostics().absolute_paths);
+    assert!(!false_values.references().absolute_paths);
     assert!(!false_values.bash.absolute_paths);
     assert!(!false_values.bash.shell_expansion);
     assert!(!false_values.subagents.absolute_paths);
     assert_eq!(false_values.subagents.max_depth, 1);
     assert!(false_values.output_compression.enabled);
+
+    let serialized = serde_json::to_value(&false_values).unwrap();
+    assert_eq!(serialized["diagnostics"]["absolute_paths"], json!(false));
+    assert_eq!(serialized["references"]["absolute_paths"], json!(false));
+    assert_eq!(serialized.get("disabled"), None);
+    assert_eq!(
+        serde_json::from_value::<ToolSettings>(serialized).unwrap(),
+        false_values
+    );
 
     let temp = TempDir::new().unwrap();
     let runtime = ToolRuntime::new_with_settings(temp.path(), false_values)

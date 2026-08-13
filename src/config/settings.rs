@@ -746,58 +746,207 @@ impl ToolOutputCompressionSettings {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolSettings {
-    #[serde(default, skip_serializing_if = "ReadToolSettings::is_default")]
     pub read: ReadToolSettings,
-    #[serde(default, skip_serializing_if = "ViewImageToolSettings::is_default")]
     pub view_image: ViewImageToolSettings,
-    #[serde(default, skip_serializing_if = "HashEditToolSettings::is_default")]
     pub hash_edit: HashEditToolSettings,
-    #[serde(default, skip_serializing_if = "WriteToolSettings::is_default")]
     pub write: WriteToolSettings,
-    #[serde(
-        default,
-        alias = "ffgrep",
-        skip_serializing_if = "GrepToolSettings::is_default"
-    )]
     pub grep: GrepToolSettings,
-    #[serde(
-        default,
-        alias = "fffind",
-        skip_serializing_if = "FindToolSettings::is_default"
-    )]
     pub find: FindToolSettings,
-    #[serde(default, skip_serializing_if = "ListFilesToolSettings::is_default")]
     pub list_files: ListFilesToolSettings,
-    #[serde(default, skip_serializing_if = "RepoMapToolSettings::is_default")]
     pub repo_map: RepoMapToolSettings,
-    #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
     pub ast_grep: AstGrepToolSettings,
-    #[serde(default, skip_serializing_if = "DiagnosticsToolSettings::is_default")]
-    pub diagnostics: DiagnosticsToolSettings,
-    #[serde(default, skip_serializing_if = "ReferencesToolSettings::is_default")]
-    pub references: ReferencesToolSettings,
-    #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
     pub bash: BashToolSettings,
-    #[serde(
-        default,
-        alias = "parallel_subagents",
-        skip_serializing_if = "SubagentsToolSettings::is_default"
-    )]
     pub subagents: SubagentsToolSettings,
-    #[serde(
-        default,
-        skip_serializing_if = "ToolOutputCompressionSettings::is_default"
-    )]
     pub output_compression: ToolOutputCompressionSettings,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled: Vec<String>,
 }
 
 impl ToolSettings {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
+    }
+
+    /// Returns configuration for the diagnostics tool.
+    pub fn diagnostics(&self) -> DiagnosticsToolSettings {
+        DiagnosticsToolSettings {
+            absolute_paths: !self
+                .disabled
+                .iter()
+                .any(|value| value == DIAGNOSTICS_ABSOLUTE_PATHS_DISABLED),
+        }
+    }
+
+    /// Returns configuration for the references tool.
+    pub fn references(&self) -> ReferencesToolSettings {
+        ReferencesToolSettings {
+            absolute_paths: !self
+                .disabled
+                .iter()
+                .any(|value| value == REFERENCES_ABSOLUTE_PATHS_DISABLED),
+        }
+    }
+
+    /// Updates configuration for the diagnostics tool.
+    pub fn set_diagnostics(&mut self, settings: DiagnosticsToolSettings) {
+        set_tool_path_policy_marker(
+            &mut self.disabled,
+            DIAGNOSTICS_ABSOLUTE_PATHS_DISABLED,
+            settings.absolute_paths,
+        );
+    }
+
+    /// Updates configuration for the references tool.
+    pub fn set_references(&mut self, settings: ReferencesToolSettings) {
+        set_tool_path_policy_marker(
+            &mut self.disabled,
+            REFERENCES_ABSOLUTE_PATHS_DISABLED,
+            settings.absolute_paths,
+        );
+    }
+}
+
+// `ToolSettings` is publicly constructible, so its field set must remain stable. Encode the two
+// additive wire settings in the existing representation and keep the markers out of serialized
+// `tools.disabled` values.
+const DIAGNOSTICS_ABSOLUTE_PATHS_DISABLED: &str = "@diagnostics.absolute_paths=false";
+const REFERENCES_ABSOLUTE_PATHS_DISABLED: &str = "@references.absolute_paths=false";
+
+fn set_tool_path_policy_marker(disabled: &mut Vec<String>, marker: &str, absolute_paths: bool) {
+    disabled.retain(|value| value != marker);
+    if !absolute_paths {
+        disabled.push(marker.to_owned());
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct ToolSettingsWire {
+    #[serde(default, skip_serializing_if = "ReadToolSettings::is_default")]
+    read: ReadToolSettings,
+    #[serde(default, skip_serializing_if = "ViewImageToolSettings::is_default")]
+    view_image: ViewImageToolSettings,
+    #[serde(default, skip_serializing_if = "HashEditToolSettings::is_default")]
+    hash_edit: HashEditToolSettings,
+    #[serde(default, skip_serializing_if = "WriteToolSettings::is_default")]
+    write: WriteToolSettings,
+    #[serde(
+        default,
+        alias = "ffgrep",
+        skip_serializing_if = "GrepToolSettings::is_default"
+    )]
+    grep: GrepToolSettings,
+    #[serde(
+        default,
+        alias = "fffind",
+        skip_serializing_if = "FindToolSettings::is_default"
+    )]
+    find: FindToolSettings,
+    #[serde(default, skip_serializing_if = "ListFilesToolSettings::is_default")]
+    list_files: ListFilesToolSettings,
+    #[serde(default, skip_serializing_if = "RepoMapToolSettings::is_default")]
+    repo_map: RepoMapToolSettings,
+    #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
+    ast_grep: AstGrepToolSettings,
+    #[serde(default, skip_serializing_if = "DiagnosticsToolSettings::is_default")]
+    diagnostics: DiagnosticsToolSettings,
+    #[serde(default, skip_serializing_if = "ReferencesToolSettings::is_default")]
+    references: ReferencesToolSettings,
+    #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
+    bash: BashToolSettings,
+    #[serde(
+        default,
+        alias = "parallel_subagents",
+        skip_serializing_if = "SubagentsToolSettings::is_default"
+    )]
+    subagents: SubagentsToolSettings,
+    #[serde(
+        default,
+        skip_serializing_if = "ToolOutputCompressionSettings::is_default"
+    )]
+    output_compression: ToolOutputCompressionSettings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    disabled: Vec<String>,
+}
+
+impl From<ToolSettingsWire> for ToolSettings {
+    fn from(wire: ToolSettingsWire) -> Self {
+        let mut settings = Self {
+            read: wire.read,
+            view_image: wire.view_image,
+            hash_edit: wire.hash_edit,
+            write: wire.write,
+            grep: wire.grep,
+            find: wire.find,
+            list_files: wire.list_files,
+            repo_map: wire.repo_map,
+            ast_grep: wire.ast_grep,
+            bash: wire.bash,
+            subagents: wire.subagents,
+            output_compression: wire.output_compression,
+            disabled: wire.disabled,
+        };
+        settings.set_diagnostics(wire.diagnostics);
+        settings.set_references(wire.references);
+        settings
+    }
+}
+
+impl From<&ToolSettings> for ToolSettingsWire {
+    fn from(settings: &ToolSettings) -> Self {
+        Self {
+            read: settings.read.clone(),
+            view_image: settings.view_image.clone(),
+            hash_edit: settings.hash_edit.clone(),
+            write: settings.write.clone(),
+            grep: settings.grep.clone(),
+            find: settings.find.clone(),
+            list_files: settings.list_files.clone(),
+            repo_map: settings.repo_map.clone(),
+            ast_grep: settings.ast_grep.clone(),
+            diagnostics: settings.diagnostics(),
+            references: settings.references(),
+            bash: settings.bash.clone(),
+            subagents: settings.subagents.clone(),
+            output_compression: settings.output_compression.clone(),
+            disabled: settings
+                .disabled
+                .iter()
+                .filter(|value| {
+                    value.as_str() != DIAGNOSTICS_ABSOLUTE_PATHS_DISABLED
+                        && value.as_str() != REFERENCES_ABSOLUTE_PATHS_DISABLED
+                })
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
+impl Serialize for ToolSettings {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        ToolSettingsWire::from(self).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ToolSettings {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        ToolSettingsWire::deserialize(deserializer).map(Into::into)
+    }
+}
+
+impl JsonSchema for ToolSettings {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ToolSettings".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        ToolSettingsWire::json_schema(generator)
     }
 }
 
@@ -2859,8 +3008,8 @@ mod tests {
         assert!(!canonical.tools.list_files.absolute_paths);
         assert!(!canonical.tools.repo_map.absolute_paths);
         assert!(!canonical.tools.ast_grep.absolute_paths);
-        assert!(!canonical.tools.diagnostics.absolute_paths);
-        assert!(!canonical.tools.references.absolute_paths);
+        assert!(!canonical.tools.diagnostics().absolute_paths);
+        assert!(!canonical.tools.references().absolute_paths);
         assert!(!canonical.tools.subagents.absolute_paths);
         assert_eq!(canonical.tools.subagents.max_depth, 2);
 

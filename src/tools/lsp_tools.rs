@@ -175,8 +175,12 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let outside = tempfile::NamedTempFile::new().unwrap();
         let mut settings = crate::config::ToolSettings::default();
-        settings.diagnostics.absolute_paths = false;
-        settings.references.absolute_paths = false;
+        settings.set_diagnostics(crate::config::DiagnosticsToolSettings {
+            absolute_paths: false,
+        });
+        settings.set_references(crate::config::ReferencesToolSettings {
+            absolute_paths: false,
+        });
         let runtime = ToolRuntime::new_with_settings(root.path(), settings).unwrap();
 
         let diagnostics = runtime.dispatch("diagnostics", json!({"path": outside.path()}));
