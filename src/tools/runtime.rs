@@ -32,6 +32,8 @@ pub struct ToolRuntime {
     pub(super) find_absolute_paths: bool,
     pub(super) list_files_absolute_paths: bool,
     pub(super) repo_map_absolute_paths: bool,
+    pub(super) diagnostics_absolute_paths: bool,
+    pub(super) references_absolute_paths: bool,
     pub(super) ast_grep_absolute_paths: bool,
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
@@ -84,6 +86,11 @@ impl std::fmt::Debug for ToolRuntime {
             .field("write_absolute_paths", &self.write_absolute_paths)
             .field("grep_absolute_paths", &self.grep_absolute_paths)
             .field("find_absolute_paths", &self.find_absolute_paths)
+            .field(
+                "diagnostics_absolute_paths",
+                &self.diagnostics_absolute_paths,
+            )
+            .field("references_absolute_paths", &self.references_absolute_paths)
             .field("list_files_absolute_paths", &self.list_files_absolute_paths)
             .field("repo_map_absolute_paths", &self.repo_map_absolute_paths)
             .field("ast_grep_absolute_paths", &self.ast_grep_absolute_paths)
@@ -141,6 +148,8 @@ impl ToolRuntime {
             )),
             checkpoint_context: Arc::new(Mutex::new(None)),
             hashline_absolute_paths: settings.hash_edit.absolute_paths,
+            diagnostics_absolute_paths: settings.diagnostics.absolute_paths,
+            references_absolute_paths: settings.references.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
             grep_absolute_paths: settings.grep.absolute_paths,
             find_absolute_paths: settings.find.absolute_paths,
@@ -304,6 +313,8 @@ impl ToolRuntime {
             session_manager: Arc::clone(&self.session_manager),
             checkpoint_context: Arc::clone(&self.checkpoint_context),
             hashline_absolute_paths: self.hashline_absolute_paths,
+            diagnostics_absolute_paths: self.diagnostics_absolute_paths,
+            references_absolute_paths: self.references_absolute_paths,
             write_absolute_paths: self.write_absolute_paths,
             grep_absolute_paths: self.grep_absolute_paths,
             find_absolute_paths: self.find_absolute_paths,

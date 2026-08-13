@@ -22,7 +22,12 @@ impl ToolRuntime {
         let path = args
             .path
             .as_deref()
-            .map(|path| self.resolve_existing_path(path, ExistingPathPolicy::lsp()))
+            .map(|path| {
+                self.resolve_existing_path(
+                    path,
+                    ExistingPathPolicy::diagnostics(self.diagnostics_absolute_paths),
+                )
+            })
             .transpose()?;
         cancellation.check()?;
         let Some(manager) = self.lsp_manager() else {
@@ -58,7 +63,10 @@ impl ToolRuntime {
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         let limit = args.limit();
-        let path = self.resolve_existing_path(&args.path, ExistingPathPolicy::lsp())?;
+        let path = self.resolve_existing_path(
+            &args.path,
+            ExistingPathPolicy::references(self.references_absolute_paths),
+        )?;
         cancellation.check()?;
         let Some(manager) = self.lsp_manager() else {
             return Ok(lsp_tool_result(
@@ -145,21 +153,50 @@ mod tests {
     }
 
     #[test]
-    fn diagnostics_and_references_reject_paths_outside_cwd() {
+    fn diagnostics_and_references_allow_outside_absolute_paths_by_default() {
         let root = tempfile::TempDir::new().unwrap();
         let outside = tempfile::NamedTempFile::new().unwrap();
         let runtime = ToolRuntime::new(root.path()).unwrap();
 
         let diagnostics = runtime.dispatch("diagnostics", json!({"path": outside.path()}));
+        assert!(diagnostics.success, "{}", diagnostics.content);
+        assert!(diagnostics.content.contains("lsp.enabled=true"));
+
+        let references = runtime.dispatch(
+            "references",
+            json!({"path": outside.path(), "line": 1, "column": 1}),
+        );
+        assert!(references.success, "{}", references.content);
+        assert!(references.content.contains("lsp.enabled=true"));
+    }
+
+    #[test]
+    fn diagnostics_and_references_reject_outside_absolute_paths_when_disabled() {
+        let root = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        let mut settings = crate::config::ToolSettings::default();
+        settings.diagnostics.absolute_paths = false;
+        settings.references.absolute_paths = false;
+        let runtime = ToolRuntime::new_with_settings(root.path(), settings).unwrap();
+
+        let diagnostics = runtime.dispatch("diagnostics", json!({"path": outside.path()}));
         assert!(!diagnostics.success);
-        assert!(diagnostics.content.contains("escapes cwd"));
+        assert!(
+            diagnostics
+                .content
+                .contains("tools.diagnostics.absolute_paths")
+        );
 
         let references = runtime.dispatch(
             "references",
             json!({"path": outside.path(), "line": 1, "column": 1}),
         );
         assert!(!references.success);
-        assert!(references.content.contains("escapes cwd"));
+        assert!(
+            references
+                .content
+                .contains("tools.references.absolute_paths")
+        );
     }
 
     fn lsp_error_server_script() -> String {

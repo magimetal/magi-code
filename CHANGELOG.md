@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added default-`true` `tools.diagnostics.absolute_paths` and `tools.references.absolute_paths` settings, completing independent absolute-path policy across built-in tools with caller-controlled OS paths.
+
+### Fixed
+
+- Fixed `list_files`, `find`, `repo_map`, `ast_grep`, and `view_image` absolute-path policy coverage and aligned configuration docs/examples with runtime behavior.
+
 ## [0.64.2] - 2026-08-12
 
 ### Fixed

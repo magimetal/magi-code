@@ -98,18 +98,13 @@ impl ToolRuntime {
         http: &dyn VisionHttpClient,
     ) -> anyhow::Result<ToolResult> {
         cancellation.check()?;
-        let config = self.resolve_vision_config(cancellation)?;
         let max_image_bytes =
             crate::config::validate_view_image_max_image_bytes(self.view_image_max_image_bytes)?;
-        if !self.view_image_absolute_paths {
-            anyhow::bail!(
-                "view_image is disabled because tools.view_image.absolute_paths is false"
-            );
-        }
         let path = self.resolve_existing_path(
             &args.path,
             ExistingPathPolicy::view_image(self.view_image_absolute_paths),
         )?;
+        let config = self.resolve_vision_config(cancellation)?;
         let image_format = image_format_for_path(&path)?;
         let media_type = image_format.media_type();
         let bytes = read_bounded_image_bytes(&path, max_image_bytes)?;
@@ -1426,17 +1421,31 @@ mod tests {
             .to_string()
             .contains("No such file")
         );
-
         let mut disabled = runtime(&temp, "local-vision", 8);
         disabled.view_image_absolute_paths = false;
-        assert!(
-            disabled
-                .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
-                .unwrap_err()
-                .to_string()
-                .contains("absolute_paths is false")
-        );
+        let inside_image = write_image(&temp, "inside.png", PNG_BYTES);
+        let inside_fake = FakeVisionHttpClient::with_response(openai_response("ok"));
+        let inside = disabled
+            .view_image_with_http(
+                view_args(&inside_image),
+                &AgentCancellation::default(),
+                &inside_fake,
+            )
+            .unwrap();
+        assert!(inside.success);
+        assert_eq!(inside_fake.request_count(), 1);
 
+        let outside = tempfile::TempDir::new().unwrap();
+        let outside_image = write_image(&outside, "outside.png", PNG_BYTES);
+        let error = disabled
+            .view_image_with_http(
+                view_args(&outside_image),
+                &AgentCancellation::default(),
+                &fake,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("tools.view_image.absolute_paths"), "{error}");
         let image_dir = temp.path().join("dir.png");
         fs::create_dir(&image_dir).unwrap();
         assert!(

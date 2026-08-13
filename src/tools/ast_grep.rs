@@ -382,6 +382,38 @@ mod tests {
         (temp, runtime)
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn ast_grep_respects_absolute_paths_setting() {
+        let (temp, runtime) = runtime();
+        let outside = TempDir::new().unwrap();
+        fs::write(outside.path().join("outside.rs"), "fn outside() {}\n").unwrap();
+        let fake = temp.path().join("fake-ast-grep-path-policy");
+        fs::write(&fake, "#!/bin/sh\necho match\n").unwrap();
+        make_executable(&fake);
+
+        let args = AstGrepArgs {
+            pattern: "fn $NAME() {}".to_string(),
+            language: Some("rust".to_string()),
+            path: Some(outside.path().display().to_string()),
+            rewrite: None,
+            limit: Some(10),
+        };
+        let allowed = runtime
+            .ast_grep_with_bin(args.clone(), &fake, &AgentCancellation::default())
+            .unwrap();
+        assert!(allowed.success, "{}", allowed.content);
+
+        let mut settings = crate::config::ToolSettings::default();
+        settings.ast_grep.absolute_paths = false;
+        let restricted = ToolRuntime::new_with_settings(temp.path(), settings).unwrap();
+        let error = restricted
+            .ast_grep_with_bin(args, &fake, &AgentCancellation::default())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("tools.ast_grep.absolute_paths"), "{error}");
+    }
+
     #[test]
     fn rejects_empty_pattern() {
         let (_temp, runtime) = runtime();

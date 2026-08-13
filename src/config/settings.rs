@@ -774,6 +774,10 @@ pub struct ToolSettings {
     pub repo_map: RepoMapToolSettings,
     #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
     pub ast_grep: AstGrepToolSettings,
+    #[serde(default, skip_serializing_if = "DiagnosticsToolSettings::is_default")]
+    pub diagnostics: DiagnosticsToolSettings,
+    #[serde(default, skip_serializing_if = "ReferencesToolSettings::is_default")]
+    pub references: ReferencesToolSettings,
     #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
     pub bash: BashToolSettings,
     #[serde(
@@ -876,6 +880,8 @@ absolute_path_tool_settings!(
     HashEditToolSettings,
     WriteToolSettings,
     GrepToolSettings,
+    DiagnosticsToolSettings,
+    ReferencesToolSettings,
     FindToolSettings,
     ListFilesToolSettings,
     RepoMapToolSettings,
@@ -2047,6 +2053,8 @@ const KNOWN_TOOL_KEYS: &[&str] = &[
     "hash_edit",
     "write",
     "grep",
+    "diagnostics",
+    "references",
     "ffgrep",
     "find",
     "fffind",
@@ -2843,12 +2851,16 @@ mod tests {
     #[test]
     fn tool_settings_accept_canonical_and_legacy_tool_keys() {
         let canonical: Settings = serde_json::from_str(
-            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"list_files":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
+            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"list_files":{"absolute_paths":false},"repo_map":{"absolute_paths":false},"ast_grep":{"absolute_paths":false},"diagnostics":{"absolute_paths":false},"references":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
         )
         .unwrap();
         assert!(!canonical.tools.grep.absolute_paths);
         assert!(!canonical.tools.find.absolute_paths);
         assert!(!canonical.tools.list_files.absolute_paths);
+        assert!(!canonical.tools.repo_map.absolute_paths);
+        assert!(!canonical.tools.ast_grep.absolute_paths);
+        assert!(!canonical.tools.diagnostics.absolute_paths);
+        assert!(!canonical.tools.references.absolute_paths);
         assert!(!canonical.tools.subagents.absolute_paths);
         assert_eq!(canonical.tools.subagents.max_depth, 2);
 

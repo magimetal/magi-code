@@ -90,10 +90,17 @@ impl ExistingPathPolicy {
         }
     }
 
-    pub(super) fn lsp() -> Self {
+    pub(super) fn diagnostics(allow_absolute_paths: bool) -> Self {
         Self {
-            allow_absolute_paths: false,
-            setting_name: "lsp.workspace_root",
+            allow_absolute_paths,
+            setting_name: "tools.diagnostics.absolute_paths",
+        }
+    }
+
+    pub(super) fn references(allow_absolute_paths: bool) -> Self {
+        Self {
+            allow_absolute_paths,
+            setting_name: "tools.references.absolute_paths",
         }
     }
 }
@@ -172,7 +179,7 @@ impl ToolRuntime {
     ) -> anyhow::Result<()> {
         if !canonical.starts_with(&self.cwd_canonical) {
             anyhow::bail!(
-                "path '{}' escapes cwd '{}' ({} is false)",
+                "path '{}' escapes cwd '{}' ({} does not allow this path)",
                 canonical.display(),
                 self.cwd_canonical.display(),
                 setting_name

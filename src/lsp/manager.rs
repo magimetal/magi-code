@@ -139,7 +139,7 @@ impl LspManager {
             };
             return Ok(format_diagnostics_tool(None, summary));
         };
-        if !self.is_inside_workspace(path) || route_for_path(path, &self.settings).is_none() {
+        if route_for_path(path, &self.settings).is_none() {
             return Ok(redact_sensitive_text(&format!(
                 "no cached diagnostics for {}; run after edit or use project checks",
                 path.display()
@@ -179,8 +179,8 @@ impl LspManager {
         if !self.is_enabled() {
             return Ok("LSP references disabled; set lsp.enabled=true in settings".to_string());
         }
-        if !self.is_inside_workspace(path) {
-            anyhow::bail!("path is outside LSP workspace root");
+        if route_for_path(path, &self.settings).is_none() {
+            anyhow::bail!("unsupported file type for LSP references");
         }
         let text = read_text_for_sync(path)?;
         let position = one_based_to_lsp(line, column, &text)?;

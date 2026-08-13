@@ -27,6 +27,19 @@ LSP is disabled by default. Enable it in non-secret `settings.json` only when th
 }
 ```
 
+Path-scoped LSP tools use the same default-allow absolute-path policy as other file tools:
+
+```json
+{
+  "tools": {
+    "diagnostics": { "absolute_paths": true },
+    "references": { "absolute_paths": true }
+  }
+}
+```
+
+Set either value to `false` independently to keep that tool's absolute paths within runtime cwd. Relative traversal always remains blocked. External documents are queried through the cwd-rooted language server and therefore remain language-server-dependent; edit diagnostic injection stays workspace-bound.
+
 Fields:
 
 | Field | Behavior |
@@ -72,7 +85,7 @@ The `diagnostics` tool reads the latest cached LSP diagnostics.
 
 Modes:
 
-- Path scoped: pass `path` to return latest diagnostics for one safe existing file.
+- Path scoped: pass `path` to return latest diagnostics for one existing file allowed by `tools.diagnostics.absolute_paths`.
 - Workspace summary: omit `path` to return a bounded summary across cached files.
 
 If no cached diagnostics exist for a path, output says the cache is empty and suggests running after an edit or using project checks. It must not be read as proof that the file has no errors.
@@ -81,7 +94,7 @@ The tool output is bounded, redacted, and capped at 200 diagnostics.
 
 ## `references` tool
 
-The `references` tool queries LSP `textDocument/references` for one safe file position. Inputs use 1-based `line` and `column` values. Output returns bounded locations as `path:line:column`.
+The `references` tool queries LSP `textDocument/references` for one existing file position allowed by `tools.references.absolute_paths`. Inputs use 1-based `line` and `column` values. Output returns bounded locations as `path:line:column`; locations outside cwd remain absolute.
 
 Default behavior excludes the declaration site:
 
@@ -128,7 +141,7 @@ LSP output follows normal tool-output privacy rules:
 - Diagnostics and references are redacted before provider-visible output or session persistence.
 - Raw language-server stdout/stderr is never exposed to provider context, sessions, hooks, or docs.
 - Server child processes run with filtered environment handling; provider API keys and token-shaped environment variables are not forwarded.
-- Paths pass existing cwd/root validation before query tools run.
+- Query paths follow `tools.diagnostics.absolute_paths` and `tools.references.absolute_paths`, both defaulting to `true`; relative traversal remains blocked. Edit diagnostic injection remains workspace-bound.
 - `settings.json` is non-secret; do not place credentials in LSP server command args.
 
 ## Troubleshooting
