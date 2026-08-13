@@ -141,7 +141,7 @@ LSP output follows normal tool-output privacy rules:
 - Diagnostics and references are redacted before provider-visible output or session persistence.
 - Raw language-server stdout/stderr is never exposed to provider context, sessions, hooks, or docs.
 - Server child processes run with filtered environment handling; provider API keys and token-shaped environment variables are not forwarded.
-- Query paths follow `tools.diagnostics.absolute_paths` and `tools.references.absolute_paths`, both defaulting to `true`; relative traversal remains blocked. Edit diagnostic injection remains workspace-bound.
+- Query paths follow the per-tool settings described above; relative traversal remains blocked. Edit diagnostic injection remains workspace-bound.
 - `settings.json` is non-secret; do not place credentials in LSP server command args.
 
 ## Troubleshooting

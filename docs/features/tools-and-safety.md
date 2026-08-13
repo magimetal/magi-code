@@ -217,7 +217,7 @@ Rules:
 - LSP is disabled by default; enable `lsp.enabled` and install matching language servers on `PATH` before expecting useful output.
 - `diagnostics` accepts optional `path`; with no path it returns a bounded workspace summary from cached diagnostics.
 - `references` requires an existing file path plus 1-based `line` and `column`; `include_declaration` defaults to `false`.
-- Path-scoped calls follow independent `tools.diagnostics.absolute_paths` and `tools.references.absolute_paths` policies. Both default to `true`; relative traversal remains blocked.
+- Path-scoped calls follow the independent absolute-path policies in [Configuration](configuration.md); relative traversal remains blocked.
 - Outputs are redacted and capped. Raw LSP stdout/stderr is never returned in tool content, metadata, sessions, or provider context.
 - LSP failures never make `write` or `hash_edit` fail; missing, slow, crashed, stale, or indexing servers skip edit injection or return concise query guidance.
 - LSP diagnostics complement project checks. They do not replace `cargo check`, tests, linters, or repository-specific verification.
@@ -225,7 +225,7 @@ Rules:
 Safety boundaries:
 
 - Tool calls and effects are represented in the session transcript.
-- Relative paths resolve from active working directory and cannot escape it. Every built-in tool accepting caller-controlled OS paths has independent `tools.<tool>.absolute_paths` configuration, default `true`: `read`, `view_image`, `hash_edit`, `write`, `grep` (`ffgrep`), `find` (`fffind`), `list_files`, `repo_map`, `ast_grep`, `diagnostics`, `references`, `bash` (`shell`), and `subagents` (`parallel_subagents`). Set one to `false` to keep that tool's absolute paths cwd-bounded. LSP edit-diagnostic injection remains workspace-bound because it has no caller path argument.
+- Relative paths resolve from active working directory and cannot escape it. Built-ins accepting caller-controlled OS paths have independent, default-allow absolute-path settings; see the authoritative [Configuration](configuration.md) matrix for keys, aliases, exceptions, and opt-out behavior. LSP edit-diagnostic injection remains workspace-bound because it has no caller path argument.
 - `bash` / `shell` allows shell expansion by default. Set `tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
 - `read`, `ffgrep`, and `fffind` are read-only.
 - `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored or unseen-line hunks, and guards `REM` to regular files only.
