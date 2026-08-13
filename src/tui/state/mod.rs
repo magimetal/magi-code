@@ -111,6 +111,7 @@ struct ActivityDetailCache {
     id: Option<ActivityId>,
     summary_lines: Vec<DisplayLine>,
     body_lines: Vec<DisplayLine>,
+    metadata_header: Option<usize>,
     body_wrap_cache: HashMap<u16, ActivityBodyWrapCache>,
     body_wrap_widths: VecDeque<u16>,
 }
@@ -179,6 +180,7 @@ pub(crate) struct MissionControlState {
 
     pub(crate) scroll_views: ScrollViewStates,
     pub(crate) detail_scroll_offset: Cell<usize>,
+    pub(crate) detail_metadata_expanded: bool,
     pub(crate) transcript_tail_distance: Cell<usize>,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
@@ -558,6 +560,18 @@ impl MissionControlState {
 
     #[cfg(test)]
     pub(crate) fn selected_activity_text(&self) -> String {
+        self.selected_activity_id()
+            .as_ref()
+            .and_then(|id| self.nodes.get(id))
+            .map(|node| {
+                let detail = activity::activity_detail_lines(node, true);
+                activity_detail_plain_text(&detail.summary, &detail.body)
+            })
+            .unwrap_or_else(|| no_activity_selected_text().to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected_activity_cached_text(&self) -> String {
         self.ensure_selected_activity_detail_cache();
         self.activity_render_cache
             .borrow()
@@ -607,26 +621,68 @@ impl MissionControlState {
             return;
         }
 
-        let (summary_lines, body_lines) = selected_id
+        let lines = selected_id
             .as_ref()
             .and_then(|id| self.nodes.get(id))
-            .map(|node| {
-                let lines = activity::activity_detail_lines(node);
-                (lines.summary, lines.body)
-            })
-            .unwrap_or_else(|| {
-                (
-                    vec![DisplayLine::plain(no_activity_selected_text())],
-                    Vec::new(),
-                )
+            .map(|node| activity::activity_detail_lines(node, self.detail_metadata_expanded))
+            .unwrap_or_else(|| activity::ActivityDetailLines {
+                summary: vec![DisplayLine::plain(no_activity_selected_text())],
+                body: Vec::new(),
+                metadata_header: None,
             });
         self.activity_render_cache.borrow_mut().selected_detail = Some(ActivityDetailCache {
             id: selected_id,
-            summary_lines,
-            body_lines,
+            summary_lines: lines.summary,
+            body_lines: lines.body,
+            metadata_header: lines.metadata_header,
             body_wrap_cache: HashMap::new(),
             body_wrap_widths: VecDeque::new(),
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn detail_metadata_expanded(&self) -> bool {
+        self.detail_metadata_expanded
+    }
+
+    pub(crate) fn toggle_detail_metadata(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
+        self.ensure_selected_activity_detail_cache();
+        if self
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .is_none_or(|detail| detail.metadata_header.is_none())
+        {
+            return false;
+        }
+        let offset = self.detail_offset();
+        self.detail_metadata_expanded = !self.detail_metadata_expanded;
+        self.invalidate_selected_activity_detail_cache();
+        let body_rows = self.detail_body_viewport_rows(visible_rows, wrap_width);
+        let clamped = offset.min(self.detail_overflow(body_rows, wrap_width));
+        self.set_scroll_offset(&self.scroll_views.detail, clamped);
+        true
+    }
+
+    pub(crate) fn detail_metadata_header_visual_rows(
+        &self,
+        wrap_width: u16,
+    ) -> Option<std::ops::Range<usize>> {
+        self.ensure_selected_activity_body_wrap_cache(wrap_width);
+        let cache = self.activity_render_cache.borrow();
+        let detail = cache.selected_detail.as_ref()?;
+        let header = detail.metadata_header?;
+        let starts = &detail
+            .body_wrap_cache
+            .get(&wrap_width.max(1))?
+            .visual_starts;
+        let start = starts.iter().position(|(line, _)| *line == header)?;
+        let end = starts[start..]
+            .iter()
+            .position(|(line, _)| *line != header)
+            .map_or(starts.len(), |offset| start + offset);
+        Some(start..end)
     }
 
     pub(crate) fn start_selection(&mut self, pane: TuiPane, position: TextPosition) {

@@ -5,7 +5,9 @@ use crate::{
     output::{ActivityKind, redact_sensitive_text},
     rendering::DisplayLine,
     tui::{
-        PADDED_INLINE_SEPARATOR, normalize_inline_separators,
+        PADDED_INLINE_SEPARATOR,
+        activity::disclosure_marker,
+        normalize_inline_separators,
         state::{MissionControlState, activity_status_mark, compact_activity_metadata},
         theme::MATRIX_GREEN,
     },
@@ -72,9 +74,9 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             let marker = if !state.has_activity_children(id) {
                 "•"
             } else if state.expanded.contains(id) {
-                "▾"
+                disclosure_marker(true)
             } else {
-                "▸"
+                disclosure_marker(false)
             };
             let prefix = "  ".repeat(*depth);
             let selected = index == state.selected;
@@ -338,7 +340,30 @@ mod tests {
             rendered.contains("Tool • mcp__demo__lookup • mcp__demo__lookup"),
             "{rendered}"
         );
-        assert!(rendered.contains("Metadata/Params:"), "{rendered}");
+        assert!(rendered.contains("▸ Metadata / Params"), "{rendered}");
+        assert!(
+            !rendered.contains("\"query\": \"release status\""),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains("\"credential\": \"<redacted>\""),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("\"truncated\": false"), "{rendered}");
+        assert!(rendered.contains("Sanitized Output:"), "{rendered}");
+        assert!(
+            rendered.contains("Complete locally available result: release is ready"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("must-not-render"), "{rendered}");
+        println!("{rendered}");
+
+        assert!(state.toggle_detail_metadata(20, 97));
+        terminal
+            .draw(|frame| draw_detail(frame, Rect::new(0, 0, 100, 24), &state))
+            .unwrap();
+        let rendered = rendered_buffer_text(terminal.backend().buffer());
+        assert!(rendered.contains("▾ Metadata / Params"), "{rendered}");
         assert!(
             rendered.contains("\"query\": \"release status\""),
             "{rendered}"
@@ -348,13 +373,7 @@ mod tests {
             "{rendered}"
         );
         assert!(rendered.contains("\"truncated\": false"), "{rendered}");
-        assert!(rendered.contains("Sanitized Output:"), "{rendered}");
-        assert!(
-            rendered.contains("Complete locally available result: release is ready"),
-            "{rendered}"
-        );
         assert!(!rendered.contains("must-not-render"), "{rendered}");
-        println!("{rendered}");
     }
 
     #[test]

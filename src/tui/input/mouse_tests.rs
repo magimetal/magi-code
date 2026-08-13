@@ -508,6 +508,115 @@ fn mouse_activity_tree_click_selects_and_second_click_toggles() {
 }
 
 #[test]
+fn mouse_detail_metadata_heading_toggles_but_other_detail_rows_do_not() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut state = state::MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+    let mut metadata = crate::output::ActivityMetadata::new("metadata click");
+    metadata.fields = vec![("value".to_string(), "visible expanded value".to_string())];
+    state.apply_activity_event(crate::output::ActivityEvent::Started {
+        id: crate::output::ActivityId::new("metadata-click"),
+        parent_id: None,
+        kind: crate::output::ActivityKind::Tool,
+        status: crate::output::ActivityStatus::Success,
+        metadata,
+    });
+    let detail = render::layout_for(area, &state)
+        .pane_area(render::TuiPane::Detail)
+        .unwrap();
+    let text = render::content_text_area_for_pane(render::TuiPane::Detail, detail);
+    let wrap_width = render::scroll_view_content_width(text).max(1);
+    let header_row = state
+        .detail_metadata_header_viewport_rows(text.height, wrap_width)
+        .unwrap()
+        .start;
+
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            text.x,
+            text.y + header_row,
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(state.is_activity_detail_focused());
+    assert!(state.detail_metadata_expanded());
+    assert!(
+        state
+            .visible_activity_body_lines(0, usize::MAX, wrap_width)
+            .iter()
+            .any(|line| line.plain_text().contains("visible expanded value"))
+    );
+
+    assert!(!handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            text.x,
+            text.y,
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(state.detail_metadata_expanded());
+
+    let header_row = state
+        .detail_metadata_header_viewport_rows(text.height, wrap_width)
+        .unwrap()
+        .start;
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            text.x,
+            text.y + header_row,
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(!state.detail_metadata_expanded());
+}
+
+#[test]
+fn mouse_detail_wrapped_metadata_heading_accepts_continuation_row_click() {
+    let area = ratatui::layout::Rect::new(0, 0, 30, 30);
+    let mut state = state::MissionControlState::default();
+    state.apply_activity_event(crate::output::ActivityEvent::ToolResultDetail {
+        id: crate::output::ActivityId::new("wrapped-metadata-click"),
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "read".into(),
+            label: "read file".into(),
+            params: serde_json::json!({"path":"file.txt"}),
+            metadata: serde_json::json!({"lines":1}),
+            status: crate::output::ActivityStatus::Success,
+            output: "visible output".into(),
+            applied_diff: None,
+        },
+    });
+    let detail = render::layout_for(area, &state)
+        .pane_area(render::TuiPane::Detail)
+        .unwrap();
+    let text = render::content_text_area_for_pane(render::TuiPane::Detail, detail);
+    let wrap_width = 8;
+    let header_rows = state
+        .detail_metadata_header_viewport_rows(text.height, wrap_width)
+        .unwrap();
+    assert!(header_rows.len() > 1);
+
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            text.x,
+            text.y + header_rows.end - 1,
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(state.detail_metadata_expanded());
+}
+
+#[test]
 fn mouse_transcript_activity_button_selects_activity_and_focuses_tree() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let target = crate::output::ActivityId::new("call_read");

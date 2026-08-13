@@ -203,6 +203,7 @@ impl MissionControlState {
         self.context_usage = None;
         self.pending_steering_count = 0;
         self.selected = 0;
+        self.detail_metadata_expanded = false;
         self.reset_core_scroll_views();
         self.activity_follow_tail = false;
         self.modals.system_prompt_modal = None;
