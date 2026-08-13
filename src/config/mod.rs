@@ -31,12 +31,13 @@ pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
 pub use settings::{
     AnthropicCacheTtl, AutoCompactionSettings, BashToolSettings, CompactionSettings,
-    DEFAULT_MCP_TIMEOUT_SECONDS, FindToolSettings, GrepToolSettings, HashEditToolSettings,
-    HerdrSettings, InstructionsSettings, IntegrationsSettings, LspServerConfig, LspServersSettings,
-    LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,
-    McpStdioServerConfig, OpenAiCodexSettings, ProviderStreamSettings, ReadToolSettings,
-    RepoMapToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SettingsListKind,
-    SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
+    DEFAULT_MCP_TIMEOUT_SECONDS, DiagnosticsToolSettings, FindToolSettings, GrepToolSettings,
+    HashEditToolSettings, HerdrSettings, InstructionsSettings, IntegrationsSettings,
+    LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig, McpOAuthConfig,
+    McpServerConfig, McpServersSettings, McpStdioServerConfig, OpenAiCodexSettings,
+    ProviderStreamSettings, ReadToolSettings, ReferencesToolSettings, RepoMapToolSettings,
+    SelectedModelSettings, SessionTitleSettings, Settings, SettingsListKind, SettingsScope,
+    SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
     ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
     ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
 };

@@ -1,6 +1,6 @@
 use magi_code::{
     ChatMessage, MessageRole, ThinkingLevel, Usage,
-    config::{McPaths, Settings},
+    config::{McPaths, Settings, ToolSettings},
     context::{ContextBudget, estimate_messages_tokens, usage_input_tokens},
     sessions::{SessionManager, latest_session_title, validate_session_id},
 };
@@ -25,6 +25,24 @@ fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
         ..Settings::default()
     };
     assert!(settings.context.unwrap().enabled);
+
+    let tools = ToolSettings {
+        read: Default::default(),
+        view_image: Default::default(),
+        hash_edit: Default::default(),
+        write: Default::default(),
+        grep: Default::default(),
+        find: Default::default(),
+        list_files: Default::default(),
+        repo_map: Default::default(),
+        ast_grep: Default::default(),
+        bash: Default::default(),
+        subagents: Default::default(),
+        output_compression: Default::default(),
+        disabled: Vec::new(),
+    };
+    assert!(tools.diagnostics().absolute_paths);
+    assert!(tools.references().absolute_paths);
     assert_eq!(ThinkingLevel::Low.to_string(), "low");
 
     let paths = McPaths::from_root(std::path::PathBuf::from("/tmp/magi-code-foundation"));

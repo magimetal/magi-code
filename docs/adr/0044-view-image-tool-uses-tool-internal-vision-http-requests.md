@@ -68,7 +68,7 @@ Add typed non-secret settings under `tools.view_image`:
 
 `vision_model.provider` names an existing configured provider family or custom provider id. `vision_model.model` is the vision-capable model id to send. Missing `vision_model` is a configuration error; the tool must not fall back to `selected_model`, the active conversation provider, or an implicit default.
 
-`tools.view_image.absolute_paths` defaults to `true`, matching ADR-0020's per-tool default-allowed pattern. PRD-0063 requires absolute image paths in v1, so setting this field to `false` is an explicit safety opt-out that rejects `view_image` path inputs.
+`tools.view_image.absolute_paths` defaults to `true`, matching ADR-0020's per-tool default-allowed pattern. PRD-0063 requires absolute image paths in v1. Setting this field to `false` keeps those paths bounded to runtime cwd, while `true` also permits paths outside cwd.
 
 `tools.view_image.max_image_bytes` is a non-secret local read limit. The tool checks file metadata/read size before base64 encoding and fails with a bounded diagnostic when the image exceeds the configured limit. The setting controls only the maximum local image bytes read; it does not store image bytes or provider payloads.
 
@@ -113,7 +113,7 @@ Expected source and documentation impact:
 
 - **Automated:** Config tests prove `tools.view_image.vision_model`, `absolute_paths`, and `max_image_bytes` deserialize/default correctly and reject invalid provider/model/limit values.
 - **Automated:** Tool schema tests prove `view_image` requires exactly an absolute image path and prompt, rejects unknown properties, and reports missing configuration clearly.
-- **Automated:** Path and file tests prove relative paths, disabled `absolute_paths`, directories, missing files, unsupported types, unreadable files, and oversized images fail before provider submission.
+- **Automated:** Path and file tests prove relative paths, outside-cwd paths when `absolute_paths` is disabled, directories, missing files, unsupported types, unreadable files, and oversized images fail before provider submission, while cwd-contained absolute paths remain usable.
 - **Automated:** Request-construction tests prove OpenAI Responses, OpenAI-compatible Chat Completions, Anthropic Messages, and Claude Code Anthropic Messages bodies include the controlled system markdown prompt, MIME-correct base64 image block, and user prompt with `stream: false`.
 - **Automated:** Redaction/persistence tests prove credentials, request headers, raw bodies, image bytes, and base64 data URLs do not appear in tool results, sessions, hooks, logs, display metadata, or snapshots.
 - **Manual:** In an isolated `MC_HOME`, configure one OpenAI-compatible custom provider and one Anthropic vision model; run `view_image` against a small local PNG and confirm the tool returns text while diagnostics stay bounded and secret-free.
@@ -126,5 +126,6 @@ Keep test fixtures synthetic and tiny. Real screenshots can accidentally contain
 
 ## Status History
 
+- 2026-08-13: Clarified that `absolute_paths = false` keeps absolute image paths cwd-bounded instead of disabling path input.
 - 2026-06-20: Accepted
 - 2026-06-20: Added Claude Code direct Anthropic Messages support using Claude Code OAuth headers with API-key fallback.

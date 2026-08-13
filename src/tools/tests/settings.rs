@@ -12,6 +12,10 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(defaults.grep.absolute_paths);
     assert!(defaults.find.absolute_paths);
     assert!(defaults.list_files.absolute_paths);
+    assert!(defaults.repo_map.absolute_paths);
+    assert!(defaults.ast_grep.absolute_paths);
+    assert!(defaults.diagnostics().absolute_paths);
+    assert!(defaults.references().absolute_paths);
     assert!(defaults.bash.absolute_paths);
     assert!(defaults.bash.shell_expansion);
     assert!(defaults.subagents.absolute_paths);
@@ -26,6 +30,10 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "grep": {},
         "find": {},
         "list_files": {},
+        "repo_map": {},
+        "ast_grep": {},
+        "diagnostics": {},
+        "references": {},
         "bash": {},
         "subagents": {},
         "output_compression": {}
@@ -41,6 +49,10 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "grep": {"absolute_paths": false},
         "find": {"absolute_paths": false},
         "list_files": {"absolute_paths": false},
+        "repo_map": {"absolute_paths": false},
+        "ast_grep": {"absolute_paths": false},
+        "diagnostics": {"absolute_paths": false},
+        "references": {"absolute_paths": false},
         "bash": {"absolute_paths": false, "shell_expansion": false},
         "subagents": {"absolute_paths": false, "max_depth": 1},
         "output_compression": {"enabled": true}
@@ -63,11 +75,24 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!false_values.grep.absolute_paths);
     assert!(!false_values.find.absolute_paths);
     assert!(!false_values.list_files.absolute_paths);
+    assert!(!false_values.repo_map.absolute_paths);
+    assert!(!false_values.ast_grep.absolute_paths);
+    assert!(!false_values.diagnostics().absolute_paths);
+    assert!(!false_values.references().absolute_paths);
     assert!(!false_values.bash.absolute_paths);
     assert!(!false_values.bash.shell_expansion);
     assert!(!false_values.subagents.absolute_paths);
     assert_eq!(false_values.subagents.max_depth, 1);
     assert!(false_values.output_compression.enabled);
+
+    let serialized = serde_json::to_value(&false_values).unwrap();
+    assert_eq!(serialized["diagnostics"]["absolute_paths"], json!(false));
+    assert_eq!(serialized["references"]["absolute_paths"], json!(false));
+    assert_eq!(serialized.get("disabled"), None);
+    assert_eq!(
+        serde_json::from_value::<ToolSettings>(serialized).unwrap(),
+        false_values
+    );
 
     let temp = TempDir::new().unwrap();
     let runtime = ToolRuntime::new_with_settings(temp.path(), false_values)
@@ -86,6 +111,10 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(!runtime.grep_absolute_paths);
     assert!(!runtime.find_absolute_paths);
     assert!(!runtime.list_files_absolute_paths);
+    assert!(!runtime.repo_map_absolute_paths);
+    assert!(!runtime.ast_grep_absolute_paths);
+    assert!(!runtime.diagnostics_absolute_paths);
+    assert!(!runtime.references_absolute_paths);
     assert!(!runtime.bash_absolute_paths);
     assert!(!runtime.bash_shell_expansion);
     assert!(!runtime.subagents_absolute_paths);

@@ -550,6 +550,46 @@ mod tests {
     }
 
     #[test]
+    fn repo_map_respects_absolute_paths_setting() {
+        let cwd = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        fs::write(outside.path().join("lib.rs"), "fn outside_symbol() {}\n").unwrap();
+
+        let allowed = ToolRuntime::new(cwd.path())
+            .unwrap()
+            .repo_map(
+                RepoMapArgs {
+                    path: Some(outside.path().display().to_string()),
+                    query: Some("outside_symbol".to_string()),
+                    max_tokens: Some(512),
+                },
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+        assert!(
+            allowed.content.contains("outside_symbol"),
+            "{}",
+            allowed.content
+        );
+
+        let mut settings = crate::config::ToolSettings::default();
+        settings.repo_map.absolute_paths = false;
+        let error = ToolRuntime::new_with_settings(cwd.path(), settings)
+            .unwrap()
+            .repo_map(
+                RepoMapArgs {
+                    path: Some(outside.path().display().to_string()),
+                    query: None,
+                    max_tokens: Some(512),
+                },
+                &AgentCancellation::default(),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("tools.repo_map.absolute_paths"), "{error}");
+    }
+
+    #[test]
     fn repo_map_collect_files_excludes_gitignored_sources() {
         let temp = tempfile::TempDir::new().unwrap();
         fs::create_dir(temp.path().join(".git")).unwrap();

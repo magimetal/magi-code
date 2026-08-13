@@ -208,7 +208,7 @@ Optional LSP diagnostics are disabled by default. Enable them only when matching
 }
 ```
 
-When enabled, successful `write`/`hash_edit` calls can append a redacted `DIAGNOSTICS` block capped at 20 diagnostics and about 2 KiB. Missing, slow, crashed, or indexing servers degrade silently for edit injection; edits still succeed or fail only by normal file-tool rules. The `diagnostics` tool reads cached file/workspace diagnostics, and `references` returns bounded `path:line:column` reference sites for safe paths. See [LSP diagnostics](docs/features/lsp-diagnostics.md).
+When enabled, successful `write`/`hash_edit` calls can append a redacted `DIAGNOSTICS` block capped at 20 diagnostics and about 2 KiB. Missing, slow, crashed, or indexing servers degrade silently for edit injection; edits still succeed or fail only by normal file-tool rules. The `diagnostics` tool reads cached file/workspace diagnostics, and `references` returns bounded `path:line:column` reference sites. See [LSP diagnostics](docs/features/lsp-diagnostics.md) for query path settings and behavior.
 
 ## Security essentials
 
