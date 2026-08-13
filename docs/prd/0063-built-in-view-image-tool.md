@@ -91,10 +91,12 @@ Resolved by accepted implementation plan and [ADR-0042](../adr/0042-view-image-t
 - Settings keys: `tools.view_image.vision_model.provider`, `tools.view_image.vision_model.model`, `tools.view_image.absolute_paths`, and `tools.view_image.max_image_bytes`.
 - Supported v1 formats: `.png`, `.jpg`, `.jpeg`, `.gif`, and `.webp` inferred by extension.
 - Default image byte limit: `5_242_880`; hard cap: `20_971_520`.
-- Path access: absolute image path required; `tools.view_image.absolute_paths = false` disables the tool's path input.
+- Path access: absolute image path required; `tools.view_image.absolute_paths = false` limits accepted absolute paths to files within runtime cwd.
 - Controlled system prompt: `prompts/view_image_system.md`; provider-visible tool description: `prompts/tools/view_image.md`.
 
 ## Revision History
+
+- 2026-08-13: Aligned the completed path-policy contract with the normalized per-tool behavior: `absolute_paths = false` keeps absolute image paths cwd-bounded instead of disabling path input.
 
 - 2026-06-20: Marked PRD Completed after implementation finished, execution review passed, and standard verification passed (`cargo fmt --check`, `cargo check`, `cargo test --quiet` with 1702 passed/0 failed/10 ignored, `cargo clippy -- -D warnings`, and `cargo run --bin magi-code -- --help`); live provider smoke test requiring real credentials and image was not exercised.
 
