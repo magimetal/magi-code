@@ -8,7 +8,7 @@ use crate::{
     },
     agent::ttsr::{TtsrInterrupted, TtsrMatch, TtsrRuleSet},
     context::{project_text_tokens, usage_input_tokens},
-    output::{ContextUsageSource, OutputEvent, redact_sensitive_text},
+    output::{ContextUsageSource, OutputEvent, redact_sensitive_text, sanitize_display_text},
     providers::{
         ANTHROPIC_PROVIDER, Provider, ProviderEvent, ProviderRequest, ReasoningSummary, ToolCall,
         Usage,
@@ -170,6 +170,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     let mut reasoning_completion_sequence = 0u64;
     let mut observed_function_response_item = false;
     let mut observed_reasoning_delta = false;
+    let mut response_identities = Vec::new();
     let mut reasoning_preview = String::new();
     let mut provider_input_tokens = None;
     let mut projection_tracker = ContextProjectionTracker::new(
@@ -181,7 +182,9 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     );
     let stream_result =
         provider.stream_cancellable(request, collector.cancellation, &mut |event| {
-            if collector.cancellation.is_canceled() {
+            if collector.cancellation.is_canceled()
+                && !matches!(event, ProviderEvent::ResponseIdentity(_))
+            {
                 return Err(AgentRunCanceled.into());
             }
             match event {
@@ -307,13 +310,34 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                 }
                 ProviderEvent::ReasoningSummaryComplete(text) => {
                     reasoning_completion_sequence = reasoning_completion_sequence.saturating_add(1);
-                    let item_id = Some(format!("legacy-{}-{reasoning_completion_sequence}", collector.request_sequence));
+                    let item_id = Some(format!(
+                        "legacy-{}-{reasoning_completion_sequence}",
+                        collector.request_sequence
+                    ));
                     let turn_id = Some(collector.request_sequence.to_string());
-                    handle_reasoning_summary_completion(&mut collector, &mut reasoning_summaries, &mut observed_reasoning_delta, &mut reasoning_preview, text, Some((item_id, turn_id)))?;
+                    handle_reasoning_summary_completion(
+                        &mut collector,
+                        &mut reasoning_summaries,
+                        &mut observed_reasoning_delta,
+                        &mut reasoning_preview,
+                        text,
+                        Some((item_id, turn_id)),
+                    )?;
                 }
-                ProviderEvent::ReasoningSummaryCompleteIdentified(ReasoningSummary { text, item_id, turn_id }) => {
+                ProviderEvent::ReasoningSummaryCompleteIdentified(ReasoningSummary {
+                    text,
+                    item_id,
+                    turn_id,
+                }) => {
                     let turn_id = turn_id.or_else(|| Some(collector.request_sequence.to_string()));
-                    handle_reasoning_summary_completion(&mut collector, &mut reasoning_summaries, &mut observed_reasoning_delta, &mut reasoning_preview, text, Some((item_id, turn_id)))?;
+                    handle_reasoning_summary_completion(
+                        &mut collector,
+                        &mut reasoning_summaries,
+                        &mut observed_reasoning_delta,
+                        &mut reasoning_preview,
+                        text,
+                        Some((item_id, turn_id)),
+                    )?;
                 }
                 ProviderEvent::ToolCall(call) => {
                     if let Some(event) = projection_tracker.force_event_if_changed()
@@ -369,12 +393,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         json!({"response_identity": identity}),
                         collector.output_sink,
                     )?;
-                    if let Some(sink) = collector.output_sink.as_deref_mut() {
-                        sink.output_event(OutputEvent::Diagnostic {
-                            level: "info".to_string(),
-                            message: format!("OpenAI Responses attempt {} observed provider-reported model metadata", identity.attempt),
-                        })?;
-                    }
+                    response_identities.push(identity);
                 }
                 ProviderEvent::Done => {
                     if let Some(event) = projection_tracker.force_event_if_changed()
@@ -434,11 +453,205 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             ttsr_match: None,
         });
     }
+    emit_response_identity_diagnostic(
+        &response_identities,
+        collector.session_persistence,
+        collector.output_sink,
+    )?;
     Ok(ProviderStreamResult {
         tool_calls,
         reasoning_summaries,
         provider_input_tokens,
     })
+}
+
+#[cfg(test)]
+mod response_identity_diagnostic_tests {
+    use super::*;
+    use crate::providers::error::ResponseAttemptIdentity;
+
+    fn identity(
+        attempt: usize,
+        requested_model: &str,
+        provider_response_model: Option<&str>,
+        outcome: &str,
+    ) -> ResponseAttemptIdentity {
+        ResponseAttemptIdentity {
+            schema_version: 1,
+            provider: "openai-compatible".to_string(),
+            attempt,
+            requested_model: requested_model.to_string(),
+            provider_response_model: provider_response_model.map(str::to_string),
+            request_id: None,
+            outcome: outcome.to_string(),
+        }
+    }
+
+    #[test]
+    fn normal_first_attempt_is_silent() {
+        assert!(
+            response_identity_diagnostic_event(&[identity(
+                1,
+                "requested",
+                Some("requested"),
+                "success"
+            )])
+            .is_none()
+        );
+        assert!(
+            response_identity_diagnostic_event(&[identity(1, "requested", None, "success")])
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn retry_recovery_is_informational() {
+        let event = response_identity_diagnostic_event(&[
+            identity(1, "requested", None, "error"),
+            identity(2, "requested", Some("requested"), "success"),
+        ])
+        .expect("retry recovery should be visible");
+
+        assert_eq!(
+            event,
+            OutputEvent::Diagnostic {
+                level: "info".to_string(),
+                message: "provider request recovered after 2 attempts".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn model_metadata_difference_is_warning_without_substitution_claim() {
+        let event = response_identity_diagnostic_event(&[identity(
+            1,
+            "requested",
+            Some("reported"),
+            "success",
+        )])
+        .expect("different model metadata should be visible");
+
+        assert_eq!(
+            event,
+            OutputEvent::Diagnostic {
+                level: "warning".to_string(),
+                message: "provider-reported model metadata differed from request metadata; requested model 'requested', reported model 'reported'; observability signal only, not proof of model substitution".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn model_metadata_difference_sanitizes_provider_control_sequences() {
+        let event = response_identity_diagnostic_event(&[identity(
+            1,
+            "requested\nmodel",
+            Some("reported\x1b]52;c;clipboard\x07\nmodel"),
+            "success",
+        )])
+        .expect("different model metadata should be visible");
+
+        let OutputEvent::Diagnostic { message, .. } = event else {
+            unreachable!("response identity diagnostics are diagnostic events");
+        };
+        assert!(message.contains("requested model 'requested model'"));
+        assert!(message.contains("reported model 'reported model'"));
+        assert!(!message.contains('\x1b'));
+        assert!(!message.contains('\n'));
+        assert!(!message.contains("clipboard"));
+    }
+
+    #[test]
+    fn unsuccessful_terminal_identity_does_not_duplicate_provider_error() {
+        assert!(
+            response_identity_diagnostic_event(&[identity(
+                1,
+                "requested",
+                Some("reported"),
+                "error"
+            )])
+            .is_none()
+        );
+    }
+}
+
+fn emit_response_identity_diagnostic(
+    identities: &[crate::providers::error::ResponseAttemptIdentity],
+    session_persistence: &mut SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+) -> anyhow::Result<()> {
+    let Some(event) = response_identity_diagnostic_event(identities) else {
+        return Ok(());
+    };
+    let OutputEvent::Diagnostic { level, message } = &event else {
+        unreachable!("response identity diagnostics are diagnostic events");
+    };
+    session_persistence.try_record(
+        SessionEventKind::Diagnostic,
+        json!({
+            "category": "provider_response_identity",
+            "level": level,
+            "message": message,
+        }),
+        output_sink,
+    )?;
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(event)?;
+    }
+    Ok(())
+}
+
+fn response_identity_diagnostic_event(
+    identities: &[crate::providers::error::ResponseAttemptIdentity],
+) -> Option<OutputEvent> {
+    let last = identities.last()?;
+    if last.outcome != "success" {
+        return None;
+    }
+    let mismatch = identities.iter().find_map(|identity| {
+        identity
+            .provider_response_model
+            .as_deref()
+            .filter(|model| !model.trim().is_empty() && *model != identity.requested_model)
+            .map(|model| {
+                (
+                    sanitize_response_identity_display_value(&identity.requested_model),
+                    sanitize_response_identity_display_value(model),
+                )
+            })
+    });
+    let recovered = last.attempt > 1;
+    if !recovered && mismatch.is_none() {
+        return None;
+    }
+    let level = if mismatch.is_some() {
+        "warning"
+    } else {
+        "info"
+    };
+    let mut message = if recovered {
+        format!("provider request recovered after {} attempts", last.attempt)
+    } else {
+        String::new()
+    };
+    if let Some((requested, reported)) = mismatch {
+        if !message.is_empty() {
+            message.push_str("; ");
+        }
+        message.push_str(&format!(
+            "provider-reported model metadata differed from request metadata; requested model '{requested}', reported model '{reported}'; observability signal only, not proof of model substitution"
+        ));
+    }
+    Some(OutputEvent::Diagnostic {
+        level: level.to_string(),
+        message,
+    })
+}
+
+fn sanitize_response_identity_display_value(value: &str) -> String {
+    sanitize_display_text(value)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 struct ContextProjectionTracker<'a> {
