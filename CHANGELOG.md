@@ -6,9 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-08-13
+
 ### Added
 
 - Added default-`true` `tools.diagnostics.absolute_paths` and `tools.references.absolute_paths` settings, completing independent absolute-path policy across built-in tools with caller-controlled OS paths.
+
+### Changed
+
+- Changed Mission Control selected-activity details to collapse metadata by default while preserving access to full sanitized tool details.
+- Changed OpenAI Responses identity diagnostics so ordinary first-attempt success stays silent, successful retry recovery emits one locally persisted informational diagnostic, and requested/provider-reported model metadata mismatches emit one warning without claiming model substitution.
 
 ### Fixed
 
