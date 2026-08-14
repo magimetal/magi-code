@@ -76,6 +76,36 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             .wrap(Wrap { trim: false }),
         &state.scroll_views.transcript,
     );
+    if !state.transcript_media_overlays_suppressed() {
+        let visual = state.visible_transcript_visual_lines(wrap_width, visible_rows);
+        let scroll_offset = i16::try_from(visual.scroll_offset).unwrap_or(i16::MAX);
+        let mut top = scroll_offset.saturating_neg();
+        let mut seen = std::collections::HashSet::new();
+        for line in visual.lines {
+            if let Some(media) = &line.media
+                && seen.insert(media.activity_id.clone())
+                && let Some(crate::tui::image_preview::PreviewCacheEntry {
+                    state: crate::tui::image_preview::PreviewState::Ready(protocol),
+                    ..
+                }) = state.preview_cache_entry(&media.activity_id)
+            {
+                let x = text_area.x.saturating_add(1);
+                let width = wrap_width.saturating_sub(2).min(80);
+                if width > 0 {
+                    let row_index = i16::try_from(media.row_index).unwrap_or(i16::MAX);
+                    crate::tui::image_preview::render(
+                        &protocol,
+                        Rect::new(x, text_area.y, width, text_area.height),
+                        top.saturating_sub(row_index),
+                        frame.buffer_mut(),
+                    );
+                }
+            }
+            top = top.saturating_add(crate::tui::transcript_cards::visual_line_rows(
+                &line, wrap_width,
+            ) as i16);
+        }
+    }
 }
 
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
@@ -1230,6 +1260,7 @@ mod tests {
             copyable: true,
             copy_continuation: false,
             visual_copy_column_offset: 0,
+            media: None,
         };
         let start = "x".len();
         let end = copy_text.len() - "z".len();

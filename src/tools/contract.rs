@@ -94,6 +94,7 @@ pub(crate) mod metadata_key {
     pub(crate) const MODEL: &str = "model";
     pub(crate) const MEDIA_TYPE: &str = "media_type";
     pub(crate) const IMAGE_BYTES: &str = "image_bytes";
+    pub(crate) const IMAGE_SHA256: &str = "image_sha256";
     pub(crate) const PROMPT_CHARS: &str = "prompt_chars";
     pub(crate) const TOTAL_LINES: &str = "total_lines";
     pub(crate) const BYTES: &str = "bytes";

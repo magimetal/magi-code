@@ -5,18 +5,20 @@ mod visual_lines;
 #[cfg(test)]
 pub(crate) use copy_mapping::visual_text;
 pub(crate) use copy_mapping::{text_position_for_visual_cell, visual_text_for_width};
+#[cfg(test)]
+pub(crate) use projection::project_cards;
 pub(crate) use projection::{TranscriptActivityLink, TranscriptCard};
 #[cfg(test)]
 pub(crate) use projection::{
-    TranscriptCardRole, TranscriptCardStatus, project_cards, project_entry_count_for_test,
+    TranscriptCardRole, TranscriptCardStatus, project_entry_count_for_test,
     reset_project_entry_count_for_test,
 };
 #[cfg(test)]
 pub(crate) use visual_lines::visual_lines;
 pub(crate) use visual_lines::{
-    TranscriptVisualLine, VisibleTranscriptLines, cached_visual_lines_ref, rendered_line_text,
-    visible_scrollback_lines, visible_scrollback_visual_lines, visible_tail_lines,
-    visual_line_rows,
+    TranscriptMediaRow, TranscriptVisualLine, VisibleTranscriptLines, VisibleTranscriptVisualLines,
+    cached_visual_lines_ref, rendered_line_text, visible_scrollback_lines,
+    visible_scrollback_visual_lines, visible_tail_lines, visual_line_rows,
 };
 
 #[cfg(test)]
@@ -63,7 +65,7 @@ fn spans_display_width(spans: &[Span<'static>]) -> usize {
 pub(crate) const CARD_LAYOUT_MIN_WIDTH: u16 = 48;
 pub(super) const TOOL_PREVIEW_LINES: usize = 4;
 pub(super) const BASH_MODE_RESPONSE_TITLE: &str = "Bash Mode Response";
-pub(super) const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: usize = 2;
+pub(crate) const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: u16 = 2;
 pub(super) const PREVIEW_LINE_MAX_DISPLAY_WIDTH: usize = 240;
 
 #[cfg(test)]

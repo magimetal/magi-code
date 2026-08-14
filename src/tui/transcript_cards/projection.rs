@@ -43,8 +43,10 @@ pub(crate) enum TranscriptCardRole {
     Grep,
     Find,
     Tool,
+    HashEdit,
     SubagentBatch,
     Assistant,
+    ViewImage,
     Session,
     Diagnostic,
     Compaction,
@@ -67,6 +69,14 @@ pub(crate) struct TranscriptActivityLink {
     pub(crate) tool_name: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptMediaAttachment {
+    pub(crate) activity_id: ActivityId,
+    pub(crate) source_path: std::path::PathBuf,
+    pub(crate) expected_bytes: u64,
+    pub(crate) expected_digest: crate::tui::image_preview::ImageDigest,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TranscriptCard {
     pub(crate) id: TranscriptCardId,
@@ -78,6 +88,7 @@ pub(crate) struct TranscriptCard {
     pub(crate) assistant_lines: Vec<DisplayLine>,
     pub(crate) children: Vec<TranscriptCardChild>,
     pub(crate) squad: Option<SquadSummary>,
+    pub(crate) media: Option<TranscriptMediaAttachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +122,7 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
             assistant_lines: Vec::new(),
             children: Vec::new(),
             squad: None,
+            media: None,
         }];
     }
     project_card_spans(state).map(|span| span.card).collect()
@@ -305,7 +317,17 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
                     && state.final_assistant_plain_first_marker(entry_index) == 1,
             ),
             "tool" => {
-                if link.as_ref().is_some_and(|link| link.tool_name == "read") {
+                if link
+                    .as_ref()
+                    .is_some_and(|link| link.tool_name == "view_image")
+                {
+                    view_image_card(state, id, link, body)
+                } else if link
+                    .as_ref()
+                    .is_some_and(|link| link.tool_name == "hash_edit")
+                {
+                    hash_edit_card(state, id, link, body)
+                } else if link.as_ref().is_some_and(|link| link.tool_name == "read") {
                     read_card(state, id, link, body)
                 } else if link
                     .as_ref()
@@ -381,6 +403,7 @@ fn basic_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
+        media: None,
     }
 }
 
@@ -417,7 +440,509 @@ fn assistant_card(
         assistant_lines,
         children: Vec::new(),
         squad: None,
+        media: None,
     }
+}
+
+fn view_image_card(
+    state: &MissionControlState,
+    id: TranscriptCardId,
+    link: Option<TranscriptActivityLink>,
+    body: &str,
+) -> TranscriptCard {
+    use crate::tools::contract::{arg_key, metadata_key};
+    let detail = link
+        .as_ref()
+        .and_then(|link| state.nodes.get(&link.activity_id))
+        .and_then(|node| node.tool_detail.as_ref());
+    let metadata = detail.map(|detail| &detail.metadata);
+    let status = detail
+        .map(|detail| transcript_status_from_activity(detail.status))
+        .or_else(|| {
+            link.as_ref()
+                .and_then(|link| state.nodes.get(&link.activity_id))
+                .map(|node| transcript_status_from_activity(node.status))
+        })
+        .unwrap_or_else(|| status_from_tool_body(body));
+    let source_path = metadata
+        .and_then(|value| value.get(metadata_key::PATH))
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            detail
+                .and_then(|detail| detail.params.get(arg_key::PATH))
+                .and_then(serde_json::Value::as_str)
+        });
+    let path = source_path.map(sanitized_single_line);
+    let mut card_metadata = Vec::new();
+    if let Some(media_type) = metadata
+        .and_then(|value| value.get(metadata_key::MEDIA_TYPE))
+        .and_then(serde_json::Value::as_str)
+    {
+        card_metadata.push(format!("media {}", sanitized_single_line(media_type)));
+    }
+    if let Some(provider) = metadata
+        .and_then(|value| value.get(metadata_key::PROVIDER))
+        .and_then(serde_json::Value::as_str)
+    {
+        card_metadata.push(format!("provider {}", sanitized_single_line(provider)));
+    }
+    if let Some(model) = metadata
+        .and_then(|value| value.get(metadata_key::MODEL))
+        .and_then(serde_json::Value::as_str)
+    {
+        card_metadata.push(format!("model {}", sanitized_single_line(model)));
+    }
+    if let Some(bytes) = metadata
+        .and_then(|value| value.get(metadata_key::IMAGE_BYTES))
+        .and_then(serde_json::Value::as_u64)
+    {
+        card_metadata.push(format!("{bytes} bytes"));
+    }
+    if let Some(chars) = metadata
+        .and_then(|value| value.get(metadata_key::PROMPT_CHARS))
+        .and_then(serde_json::Value::as_u64)
+    {
+        card_metadata.push(format!("prompt {chars} chars"));
+    }
+    if metadata
+        .and_then(|value| value.get(metadata_key::TRUNCATED))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+    {
+        card_metadata.push("response truncated".to_string());
+    }
+    let response = if status == TranscriptCardStatus::Success {
+        let source = detail
+            .map(|detail| detail.output.as_ref())
+            .filter(|output| !output.trim().is_empty())
+            .unwrap_or("");
+        bounded_preview_lines(source)
+    } else if matches!(
+        status,
+        TranscriptCardStatus::Failed | TranscriptCardStatus::Canceled
+    ) {
+        let source = detail.map(|detail| detail.output.as_ref()).unwrap_or(body);
+        bounded_error_line(source)
+    } else {
+        String::new()
+    };
+    let title = match status {
+        TranscriptCardStatus::Running => "⟳ View Image",
+        TranscriptCardStatus::Success => "✓ View Image",
+        TranscriptCardStatus::Failed => "✗ View Image",
+        TranscriptCardStatus::Canceled => "✗ View Image · canceled",
+        TranscriptCardStatus::None => "View Image",
+    };
+    let media = if status == TranscriptCardStatus::Success {
+        metadata
+            .and_then(|value| value.get(metadata_key::PATH))
+            .and_then(serde_json::Value::as_str)
+            .filter(|path| !path.is_empty())
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .zip(
+                metadata
+                    .and_then(|value| value.get(metadata_key::IMAGE_BYTES))
+                    .and_then(serde_json::Value::as_u64),
+            )
+            .zip(
+                metadata
+                    .and_then(|value| value.get(metadata_key::IMAGE_SHA256))
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(parse_image_digest),
+            )
+            .and_then(|((source_path, expected_bytes), expected_digest)| {
+                link.as_ref().map(|link| TranscriptMediaAttachment {
+                    activity_id: link.activity_id.clone(),
+                    source_path,
+                    expected_bytes,
+                    expected_digest,
+                })
+            })
+    } else {
+        None
+    };
+    if let Some(path) = path {
+        card_metadata.insert(0, path);
+    }
+    TranscriptCard {
+        id,
+        role: TranscriptCardRole::ViewImage,
+        status,
+        title: title.to_string(),
+        metadata: card_metadata,
+        body: response,
+        assistant_lines: Vec::new(),
+        children: Vec::new(),
+        squad: None,
+        media,
+    }
+}
+fn parse_image_digest(value: &str) -> Option<crate::tui::image_preview::ImageDigest> {
+    if value.len() != 64 {
+        return None;
+    }
+    let nibble = |byte| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    };
+    let mut bytes = [0_u8; 32];
+    for (slot, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+        *slot = nibble(pair[0])? << 4 | nibble(pair[1])?;
+    }
+    Some(crate::tui::image_preview::ImageDigest(bytes))
+}
+fn bounded_preview_lines(text: &str) -> String {
+    let lines = text
+        .lines()
+        .map(|line| {
+            truncate_preview_line(
+                &transcript::sanitize_preview(line),
+                PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+            )
+        })
+        .collect::<Vec<_>>();
+    if lines.len() <= TOOL_PREVIEW_LINES {
+        return lines.join("\n");
+    }
+    format!(
+        "{}\n… response preview limited to {TOOL_PREVIEW_LINES} lines",
+        lines[..TOOL_PREVIEW_LINES].join("\n")
+    )
+}
+
+fn bounded_error_line(text: &str) -> String {
+    let line = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("operation failed");
+    truncate_preview_line(
+        &transcript::sanitize_preview(line),
+        PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+    )
+}
+
+fn hash_edit_running_ops(input: &str) -> Vec<String> {
+    crate::tools::hash_edit_operation_summaries(input)
+        .into_iter()
+        .map(|operation| match operation {
+            crate::tools::HashEditOperationSummary::Update { path } => {
+                format!("Update {}", sanitized_single_line(&path))
+            }
+            crate::tools::HashEditOperationSummary::Move { path, destination } => format!(
+                "Move {} → {}",
+                sanitized_single_line(&path),
+                sanitized_single_line(&destination)
+            ),
+            crate::tools::HashEditOperationSummary::Delete { path } => {
+                format!("Delete {}", sanitized_single_line(&path))
+            }
+        })
+        .collect()
+}
+
+fn hash_edit_card(
+    state: &MissionControlState,
+    id: TranscriptCardId,
+    link: Option<TranscriptActivityLink>,
+    body: &str,
+) -> TranscriptCard {
+    let node = link
+        .as_ref()
+        .and_then(|link| state.nodes.get(&link.activity_id));
+    let detail = node.and_then(|node| node.tool_detail.as_ref());
+    let metadata = detail.map(|detail| &detail.metadata);
+    let error_kind = hash_edit_metadata_str(metadata, "error_kind");
+    let outcome = hash_edit_metadata_str(metadata, "outcome");
+    let mut status = node
+        .map(|node| transcript_status_from_activity(node.status))
+        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
+        .unwrap_or_else(|| status_from_tool_body(body));
+    if error_kind == Some("canceled") && outcome != Some("partial") {
+        status = TranscriptCardStatus::Canceled;
+    }
+    let files = metadata
+        .and_then(|metadata| metadata.get("files"))
+        .and_then(serde_json::Value::as_array);
+    let added = hash_edit_metadata_usize(metadata, "added").unwrap_or(0);
+    let removed = hash_edit_metadata_usize(metadata, "removed").unwrap_or(0);
+    let stale = outcome == Some("stale_tag") || error_kind == Some("stale_tag");
+    let partial = outcome == Some("partial");
+    let (title, lines) = if status == TranscriptCardStatus::Running {
+        let operations = detail
+            .and_then(|detail| detail.params.get("input"))
+            .and_then(serde_json::Value::as_str)
+            .map(hash_edit_running_ops)
+            .unwrap_or_default();
+        (
+            "⟳ Hash Edit".to_string(),
+            hash_edit_bounded_rows(operations),
+        )
+    } else if status == TranscriptCardStatus::Canceled {
+        (
+            "✗ Hash Edit · canceled".to_string(),
+            vec!["Canceled before completion".to_string()],
+        )
+    } else if stale {
+        let path = hash_edit_metadata_str(metadata, "path")
+            .map(sanitized_single_line)
+            .unwrap_or_default();
+        let expected = hash_edit_metadata_str(metadata, "expected_tag")
+            .map(sanitized_single_line)
+            .unwrap_or_default();
+        let current = hash_edit_metadata_str(metadata, "current_tag")
+            .map(sanitized_single_line)
+            .unwrap_or_default();
+        (
+            "✗ Hash Edit · stale tag".to_string(),
+            vec![
+                path,
+                format!("Expected #{expected} · current #{current}"),
+                "Re-read file, then retry.".to_string(),
+            ],
+        )
+    } else if partial {
+        let committed = hash_edit_metadata_usize(metadata, "committed").unwrap_or(0);
+        let changed = hash_edit_metadata_usize(metadata, "changed").unwrap_or(committed);
+        let sections = hash_edit_metadata_usize(metadata, "sections")
+            .unwrap_or_else(|| files.map_or(0, Vec::len));
+        let rows = files
+            .map(|files| {
+                files
+                    .iter()
+                    .filter_map(hash_edit_partial_row)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let mut rows = hash_edit_bounded_rows(rows);
+        rows.push(format!(
+            "Changes to {changed} {} remain on disk.",
+            plural(changed, "file", "files")
+        ));
+        (
+            format!("✗ Hash Edit · partial {committed}/{sections}"),
+            rows,
+        )
+    } else if status == TranscriptCardStatus::Failed {
+        let mut rows = Vec::new();
+        if let Some(path) = hash_edit_failure_path(detail, files) {
+            rows.push(path);
+        }
+        rows.push(
+            detail
+                .and_then(|detail| first_non_empty_line(detail.output.as_ref()))
+                .unwrap_or_else(|| "hash_edit failed".to_string()),
+        );
+        ("✗ Hash Edit".to_string(), rows)
+    } else {
+        let total = files.map_or(0, Vec::len);
+        let operations = files
+            .map(|files| {
+                files
+                    .iter()
+                    .filter_map(hash_edit_success_row)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let mut rows = hash_edit_bounded_rows(operations);
+        let title = hash_edit_success_title(files, added, removed);
+        let contains_delete = files.is_some_and(|files| {
+            files.iter().any(|file| {
+                file.get("operation").and_then(serde_json::Value::as_str) == Some("delete")
+            })
+        });
+        if !contains_delete
+            && (added > 0 || removed > 0)
+            && let Some(diff) = detail.and_then(|detail| detail.applied_diff.as_deref())
+        {
+            rows.extend(hash_edit_diff_preview(
+                diff,
+                metadata
+                    .and_then(|metadata| metadata.get("diff_truncated"))
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
+            ));
+        }
+        debug_assert!(total == 0 || !rows.is_empty());
+        (title, rows)
+    };
+    TranscriptCard {
+        id,
+        role: TranscriptCardRole::HashEdit,
+        status,
+        title,
+        metadata: Vec::new(),
+        body: lines.join("\n"),
+        assistant_lines: Vec::new(),
+        children: Vec::new(),
+        squad: None,
+        media: None,
+    }
+}
+
+fn hash_edit_metadata_str<'a>(
+    metadata: Option<&'a serde_json::Value>,
+    key: &str,
+) -> Option<&'a str> {
+    metadata?.get(key)?.as_str()
+}
+
+fn hash_edit_metadata_usize(metadata: Option<&serde_json::Value>, key: &str) -> Option<usize> {
+    metadata?
+        .get(key)?
+        .as_u64()
+        .and_then(|value| usize::try_from(value).ok())
+}
+
+fn hash_edit_bounded_rows(mut rows: Vec<String>) -> Vec<String> {
+    if rows.len() <= TOOL_PREVIEW_LINES {
+        return rows;
+    }
+    let remaining = rows.len() - TOOL_PREVIEW_LINES;
+    rows.truncate(TOOL_PREVIEW_LINES);
+    rows.push(format!("… {remaining} more files"));
+    rows
+}
+
+fn hash_edit_success_title(
+    files: Option<&Vec<serde_json::Value>>,
+    added: usize,
+    removed: usize,
+) -> String {
+    let total = files.map_or(0, Vec::len);
+    if total > 1 {
+        let all_noop = files.is_some_and(|files| {
+            files.iter().all(|file| {
+                file.get("operation").and_then(serde_json::Value::as_str) == Some("noop")
+            })
+        });
+        return if all_noop {
+            format!("✓ Hash Edit · {total} files · no changes")
+        } else {
+            format!("✓ Hash Edit · {total} files · +{added} −{removed}")
+        };
+    }
+    match files
+        .and_then(|files| files.first())
+        .and_then(|file| file.get("operation"))
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("move") if added + removed > 0 => {
+            format!("✓ Hash Edit · moved · +{added} −{removed}")
+        }
+        Some("move") => "✓ Hash Edit · moved".to_string(),
+        Some("delete") => format!("✓ Hash Edit · deleted · −{removed}"),
+        Some("noop") => "✓ Hash Edit · no changes".to_string(),
+        Some("update") => format!("✓ Hash Edit · +{added} −{removed}"),
+        _ => "✓ Hash Edit".to_string(),
+    }
+}
+
+fn hash_edit_partial_row(value: &serde_json::Value) -> Option<String> {
+    let path = value
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(sanitized_single_line)?;
+    let status = value
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    match status {
+        "committed" => hash_edit_success_row(value).map(|row| format!("✓ {row}")),
+        "failed"
+        | "committed_but_undurable"
+        | "committed_with_error"
+        | "destination_written_source_retained"
+        | "partially_applied" => Some(format!(
+            "✗ {path} · {}",
+            value
+                .get("error")
+                .and_then(serde_json::Value::as_str)
+                .and_then(first_non_empty_line)
+                .unwrap_or_else(|| "error".to_string())
+        )),
+        _ => Some(format!("○ {path} · not written")),
+    }
+}
+
+fn hash_edit_success_row(value: &serde_json::Value) -> Option<String> {
+    let path = value
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(sanitized_single_line)?;
+    match value.get("operation").and_then(serde_json::Value::as_str) {
+        Some("move") => Some(format!(
+            "Moved {path} → {}",
+            value
+                .get("destination")
+                .and_then(serde_json::Value::as_str)
+                .map(sanitized_single_line)
+                .unwrap_or_default()
+        )),
+        Some("delete") => Some(format!("Deleted {path}")),
+        Some("noop") => Some(format!("Unchanged {path}")),
+        _ => Some(format!("Updated {path}")),
+    }
+}
+
+fn hash_edit_failure_path(
+    detail: Option<&crate::output::ToolActivityDetail>,
+    files: Option<&Vec<serde_json::Value>>,
+) -> Option<String> {
+    files
+        .and_then(|files| files.first())
+        .and_then(|file| file.get("path"))
+        .and_then(serde_json::Value::as_str)
+        .map(sanitized_single_line)
+        .or_else(|| {
+            detail
+                .and_then(|detail| detail.metadata.get("path"))
+                .and_then(serde_json::Value::as_str)
+                .map(sanitized_single_line)
+        })
+        .or_else(|| {
+            detail
+                .and_then(|detail| detail.params.get("input"))
+                .and_then(serde_json::Value::as_str)
+                .map(hash_edit_running_ops)
+                .and_then(|rows| rows.first().cloned())
+                .and_then(|row| row.split_once(' ').map(|(_, path)| path.to_string()))
+        })
+}
+
+fn hash_edit_diff_preview(diff: &str, diff_truncated: bool) -> Vec<String> {
+    let mut changed = Vec::new();
+    let mut header_rows_remaining = 0usize;
+    for line in diff.lines() {
+        if line.starts_with("diff --git ") {
+            header_rows_remaining = 2;
+            continue;
+        }
+        if header_rows_remaining > 0 {
+            header_rows_remaining -= 1;
+            continue;
+        }
+        if line.starts_with("--- a/")
+            || line == "--- /dev/null"
+            || line.starts_with("+++ b/")
+            || line == "+++ /dev/null"
+        {
+            continue;
+        }
+        if !(line.starts_with('+') || line.starts_with('-')) {
+            continue;
+        }
+        let safe = transcript::sanitize_preview(line);
+        changed.push(truncate_preview_line(&safe, PREVIEW_LINE_MAX_DISPLAY_WIDTH));
+    }
+    let limited = diff_truncated || changed.len() > TOOL_PREVIEW_LINES;
+    changed.truncate(TOOL_PREVIEW_LINES);
+    if limited {
+        changed.push("… diff preview limited to 4 changed lines".to_string());
+    }
+    changed
 }
 
 fn read_card(
@@ -497,6 +1022,7 @@ fn read_card(
         body: sanitize_display_controls(&card_body),
         assistant_lines: Vec::new(),
         children: Vec::new(),
+        media: None,
         squad: None,
     }
 }
@@ -663,6 +1189,7 @@ fn bash_card(
         body: body_lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
+        media: None,
         squad: None,
     }
 }
@@ -861,6 +1388,7 @@ fn grep_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
+        media: None,
     }
 }
 
@@ -1045,6 +1573,7 @@ fn find_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
+        media: None,
     }
 }
 
@@ -1202,6 +1731,7 @@ fn tool_card(
         assistant_lines: Vec::new(),
         children,
         squad,
+        media: None,
     }
 }
 

@@ -1,5 +1,6 @@
 mod activity;
 mod events;
+pub(crate) mod image_preview;
 mod input;
 mod layout;
 mod perf;

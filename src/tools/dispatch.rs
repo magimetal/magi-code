@@ -203,13 +203,7 @@ impl ToolRuntime {
                 })
                 .into_iter()
                 .collect(),
-            ToolCapability::HashEdit if result.success => result
-                .metadata
-                .get("path")
-                .and_then(Value::as_str)
-                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::HashEdit, true))
-                .into_iter()
-                .collect(),
+            ToolCapability::HashEdit => self.touched_hash_edit_paths(result),
             ToolCapability::Write if result.success => result
                 .metadata
                 .get("path")
@@ -241,6 +235,46 @@ impl ToolRuntime {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    fn touched_hash_edit_paths(&self, result: &ToolResult) -> Vec<TouchedPath> {
+        if let Some(files) = result.metadata.get("files").and_then(Value::as_array) {
+            return files
+                .iter()
+                .filter(|file| {
+                    matches!(
+                        file.get("status").and_then(Value::as_str),
+                        Some(
+                            "committed"
+                                | "committed_but_undurable"
+                                | "committed_with_error"
+                                | "destination_written_source_retained"
+                                | "partially_applied"
+                        )
+                    )
+                })
+                .filter_map(|file| {
+                    if file.get("operation").and_then(Value::as_str) == Some("move") {
+                        file.get("destination").and_then(Value::as_str)
+                    } else {
+                        file.get("path").and_then(Value::as_str)
+                    }
+                })
+                .filter_map(|path| {
+                    self.touched_existing_path(path, TouchedPathKind::HashEdit, true)
+                })
+                .collect();
+        }
+        if result.success {
+            return result
+                .metadata
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::HashEdit, true))
+                .into_iter()
+                .collect();
+        }
+        Vec::new()
     }
 
     fn touched_read_paths(&self, result: &ToolResult) -> Vec<TouchedPath> {
@@ -430,6 +464,46 @@ mod tests {
         assert!(result.success, "{}", result.content);
         assert_eq!(result.tool_name, "hash_edit");
         assert_eq!(std::fs::read_to_string(file).unwrap(), "new\n");
+    }
+
+    #[test]
+    fn hash_edit_touched_paths_include_multi_file_and_partial_commits() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("a.txt"), "a\n").unwrap();
+        std::fs::write(temp.path().join("b.txt"), "b\n").unwrap();
+        std::fs::write(temp.path().join("moved.txt"), "moved\n").unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let result = ToolResult {
+            tool_name: "hash_edit".to_string(),
+            success: false,
+            content: "partial".to_string(),
+            metadata: json!({
+                "outcome":"partial",
+                "files":[
+                    {"path":"a.txt","destination":null,"operation":"update","status":"committed"},
+                    {"path":"source.txt","destination":"moved.txt","operation":"move","status":"committed"},
+                    {"path":"b.txt","destination":null,"operation":"update","status":"failed"}
+                ]
+            }),
+            display: ToolResultDisplay::default(),
+        };
+
+        let touched = runtime.touched_paths_for_dispatch("hash_edit", None, &result);
+
+        assert_eq!(touched.len(), 2);
+        assert_eq!(
+            touched[0].canonical,
+            temp.path().join("a.txt").canonicalize().unwrap()
+        );
+        assert_eq!(
+            touched[1].canonical,
+            temp.path().join("moved.txt").canonicalize().unwrap()
+        );
+        assert!(
+            touched
+                .iter()
+                .all(|path| path.kind == TouchedPathKind::HashEdit && path.success)
+        );
     }
 
     #[test]

@@ -40,6 +40,9 @@ pub(crate) use capability::mvp_tool_definitions_json;
 pub(crate) use capability::mvp_tool_definitions_json_with_subagents;
 pub(crate) use capability::tool_definitions_json_with_dynamic;
 pub(crate) use capability::{MVP_TOOL_CAPABILITIES, lsp_tool_provider_definitions};
+pub(crate) use hash_edit::{
+    HashEditOperationSummary, operation_summaries as hash_edit_operation_summaries,
+};
 pub use result::{ToolResult, ToolResultDisplay};
 pub use runtime::ToolRuntime;
 

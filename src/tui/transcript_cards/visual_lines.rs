@@ -22,6 +22,15 @@ use std::cell::Ref;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptMediaRow {
+    pub(crate) activity_id: crate::output::ActivityId,
+    pub(crate) source_path: std::path::PathBuf,
+    pub(crate) expected_bytes: u64,
+    pub(crate) expected_digest: crate::tui::image_preview::ImageDigest,
+    pub(crate) row_index: usize,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct TranscriptVisualLine {
     pub(crate) line: Line<'static>,
@@ -30,12 +39,14 @@ pub(crate) struct TranscriptVisualLine {
     pub(crate) copyable: bool,
     pub(crate) copy_continuation: bool,
     pub(crate) visual_copy_column_offset: u16,
+    pub(crate) media: Option<TranscriptMediaRow>,
 }
 
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
     let mut lines = Vec::new();
     for (index, card) in project_cards(state).iter().enumerate() {
         append_card_visual_lines(
+            state,
             &mut lines,
             card,
             state.is_transcript_focused(),
@@ -175,7 +186,7 @@ pub(crate) fn visible_visual_lines_windowed(
 ) -> VisibleTranscriptVisualLines {
     let width = width.max(1);
     let visible_end = visible_start.saturating_add(usize::from(visible_rows));
-    let stop_row = visible_end.saturating_add(TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS);
+    let stop_row = visible_end.saturating_add(usize::from(TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS));
     let mut current_row = 0usize;
     let mut visible_lines = Vec::new();
     let mut scroll_offset = 0usize;
@@ -211,8 +222,13 @@ pub(crate) fn visible_visual_lines_windowed(
     for span in project_card_spans(state) {
         let entry_index = span.first_entry_index;
         let card = span.card;
-        let mut block =
-            card_visual_lines(&card, state.is_transcript_focused(), width, entry_index > 0);
+        let mut block = card_visual_lines(
+            state,
+            &card,
+            state.is_transcript_focused(),
+            width,
+            entry_index > 0,
+        );
         let (next_byte_base, next_copy_line_seen) =
             annotate_copy_byte_ranges(&mut block, byte_base, copy_line_seen);
         byte_base = next_byte_base;
@@ -268,7 +284,7 @@ pub(crate) fn visible_scrollback_visual_lines(
     let visible_rows = usize::from(visible_rows);
     let target_rows = visible_rows
         .saturating_add(scrollback_rows)
-        .saturating_add(TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS);
+        .saturating_add(usize::from(TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS));
     if state.transcript.is_empty() {
         return visible_visual_lines_windowed(state, width, 0, visible_rows as u16);
     }
@@ -282,7 +298,13 @@ pub(crate) fn visible_scrollback_visual_lines(
         consumed_source_rows =
             consumed_source_rows.saturating_add(span.end_entry_index.saturating_sub(entry_index));
         let card = span.card;
-        let block = card_visual_lines(&card, state.is_transcript_focused(), width, entry_index > 0);
+        let block = card_visual_lines(
+            state,
+            &card,
+            state.is_transcript_focused(),
+            width,
+            entry_index > 0,
+        );
         collected_rows = collected_rows.saturating_add(visual_rows_for_lines(&block, width));
         blocks.push((entry_index, block));
         if entry_index == 0 {
@@ -396,17 +418,19 @@ fn visible_visual_lines_from_visual_lines(
 }
 
 fn card_visual_lines(
+    state: &MissionControlState,
     card: &TranscriptCard,
     active: bool,
     width: u16,
     prepend_blank: bool,
 ) -> Vec<TranscriptVisualLine> {
     let mut lines = Vec::new();
-    append_card_visual_lines(&mut lines, card, active, width, prepend_blank);
+    append_card_visual_lines(state, &mut lines, card, active, width, prepend_blank);
     lines
 }
 
 fn append_card_visual_lines(
+    state: &MissionControlState,
     lines: &mut Vec<TranscriptVisualLine>,
     card: &TranscriptCard,
     active: bool,
@@ -416,7 +440,7 @@ fn append_card_visual_lines(
     if prepend_blank {
         lines.push(blank_visual_line(card, width));
     }
-    append_wide_card_lines(lines, card, active, width);
+    append_wide_card_lines(state, lines, card, active, width);
 }
 
 pub(crate) fn rendered_line_text(line: &Line<'static>) -> String {
@@ -439,7 +463,9 @@ fn card_header_title(card: &TranscriptCard) -> String {
     }
     if matches!(
         card.role,
-        TranscriptCardRole::Read
+        TranscriptCardRole::HashEdit
+            | TranscriptCardRole::ViewImage
+            | TranscriptCardRole::Read
             | TranscriptCardRole::Bash
             | TranscriptCardRole::Grep
             | TranscriptCardRole::Find
@@ -506,6 +532,7 @@ fn squad_tally(squad: &SquadSummary) -> String {
 }
 
 fn append_wide_card_lines(
+    state: &MissionControlState,
     lines: &mut Vec<TranscriptVisualLine>,
     card: &TranscriptCard,
     active: bool,
@@ -542,9 +569,10 @@ fn append_wide_card_lines(
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: if width >= 3 { 1 } else { 0 },
+        media: None,
     });
     push_body_blank(lines, card, width);
-    append_card_body_lines(lines, card, active, body_style, width);
+    append_card_body_lines(lines, state, card, active, body_style, width);
     push_body_blank(lines, card, width);
 }
 
@@ -559,6 +587,7 @@ fn push_body_blank(lines: &mut Vec<TranscriptVisualLine>, card: &TranscriptCard,
         copyable: false,
         copy_continuation: false,
         visual_copy_column_offset: 0,
+        media: None,
     });
 }
 
@@ -580,6 +609,7 @@ fn body_line_copy_offset(width: u16, extra: u16) -> u16 {
 
 fn append_card_body_lines(
     lines: &mut Vec<TranscriptVisualLine>,
+    state: &MissionControlState,
     card: &TranscriptCard,
     active: bool,
     body_style: Style,
@@ -599,6 +629,41 @@ fn append_card_body_lines(
             width,
             body_style,
         );
+    }
+    if let Some(media) = &card.media {
+        let preview_state = state
+            .preview_cache_entry(&media.activity_id)
+            .map(|entry| entry.state);
+        let placeholder = match preview_state {
+            Some(crate::tui::image_preview::PreviewState::Ready(_)) => None,
+            Some(crate::tui::image_preview::PreviewState::Error) => Some("Preview unavailable"),
+            _ => Some("Loading preview…"),
+        };
+        for row_index in 0..crate::tui::image_preview::RESERVED_ROWS {
+            let text = if row_index == 0 {
+                placeholder.unwrap_or("")
+            } else {
+                ""
+            };
+            lines.push(TranscriptVisualLine {
+                line: Line::from(Span::styled(
+                    pad_full_width(text.to_string(), width),
+                    body_style,
+                )),
+                copy_text: String::new(),
+                copy_byte_range: None,
+                copyable: false,
+                copy_continuation: false,
+                visual_copy_column_offset: 0,
+                media: Some(TranscriptMediaRow {
+                    activity_id: media.activity_id.clone(),
+                    source_path: media.source_path.clone(),
+                    expected_bytes: media.expected_bytes,
+                    expected_digest: media.expected_digest,
+                    row_index,
+                }),
+            });
+        }
     }
     if card.role == TranscriptCardRole::Assistant {
         for line in &card.assistant_lines {
@@ -734,6 +799,7 @@ fn append_squad_body_lines(
                 copyable: true,
                 copy_continuation: index > 0,
                 visual_copy_column_offset: body_line_copy_offset(width, 0),
+                media: None,
             });
         }
         if child.status == TranscriptCardStatus::Failed && !child.body.is_empty() {
@@ -801,6 +867,7 @@ fn push_wide_spans(
             copyable: true,
             copy_continuation: index > 0,
             visual_copy_column_offset: body_line_copy_offset(width, 0),
+            media: None,
         });
     }
 }
@@ -854,6 +921,7 @@ fn push_wide_assistant_spans(
             copyable: true,
             copy_continuation: index > 0,
             visual_copy_column_offset: body_line_copy_offset(width, gutter),
+            media: None,
         });
     }
 }
@@ -1050,6 +1118,7 @@ fn blank_visual_line(_card: &TranscriptCard, width: u16) -> TranscriptVisualLine
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: 0,
+        media: None,
     }
 }
 
@@ -1086,6 +1155,8 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
         | TranscriptCardRole::Empty => MATRIX_GREEN.muted(active),
         TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Tool
+        | TranscriptCardRole::HashEdit
+        | TranscriptCardRole::ViewImage
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
         | TranscriptCardRole::Find
@@ -1104,6 +1175,8 @@ fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
             MATRIX_GREEN.transcript_user_body()
         }
         TranscriptCardRole::Tool
+        | TranscriptCardRole::HashEdit
+        | TranscriptCardRole::ViewImage
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
         | TranscriptCardRole::Find
