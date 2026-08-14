@@ -439,7 +439,7 @@ fn card_header_title(card: &TranscriptCard) -> String {
     }
     if matches!(
         card.role,
-        TranscriptCardRole::Read | TranscriptCardRole::Bash
+        TranscriptCardRole::Read | TranscriptCardRole::Bash | TranscriptCardRole::Grep
     ) {
         return card.title.clone();
     }
@@ -1082,7 +1082,10 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
         | TranscriptCardRole::Compaction
         | TranscriptCardRole::Empty => MATRIX_GREEN.muted(active),
         TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(active).add_modifier(Modifier::BOLD),
-        TranscriptCardRole::Tool | TranscriptCardRole::Read | TranscriptCardRole::SubagentBatch => {
+        TranscriptCardRole::Tool
+        | TranscriptCardRole::Read
+        | TranscriptCardRole::Grep
+        | TranscriptCardRole::SubagentBatch => {
             MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD)
         }
         TranscriptCardRole::UserPrompt | TranscriptCardRole::Assistant => {
@@ -1096,9 +1099,10 @@ fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
         TranscriptCardRole::UserPrompt | TranscriptCardRole::Bash => {
             MATRIX_GREEN.transcript_user_body()
         }
-        TranscriptCardRole::Tool | TranscriptCardRole::Read | TranscriptCardRole::SubagentBatch => {
-            MATRIX_GREEN.transcript_tool_body()
-        }
+        TranscriptCardRole::Tool
+        | TranscriptCardRole::Read
+        | TranscriptCardRole::Grep
+        | TranscriptCardRole::SubagentBatch => MATRIX_GREEN.transcript_tool_body(),
         TranscriptCardRole::Error => MATRIX_GREEN.transcript_error_body(),
         TranscriptCardRole::Session
         | TranscriptCardRole::Diagnostic

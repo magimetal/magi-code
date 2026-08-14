@@ -4,14 +4,13 @@ use crate::{
     tools::workspace::{WorkspaceWalkOptions, WorkspaceWalker},
 };
 use crossbeam_channel as channel;
-use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch};
+use grep_searcher::{
+    BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkContextKind, SinkMatch,
+};
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
+    sync::Arc,
 };
 
 pub(super) const ORDERED_STREAMING_STOP_MAX_COUNT: usize = 64;
@@ -20,11 +19,14 @@ pub(super) const GREP_STREAM_WINDOW: usize = 512;
 #[derive(Debug, Default, Clone)]
 pub(super) struct GrepScan {
     pub(super) matches: Vec<String>,
+    pub(super) matched_lines: usize,
     pub(super) files_scanned: usize,
     pub(super) bytes_scanned: u64,
     pub(super) truncated: bool,
     pub(super) timed_out: bool,
     pub(super) limit_reason: Option<&'static str>,
+    pub(super) match_limit_reached: bool,
+    pub(super) byte_limit_reached: bool,
 }
 
 pub(super) struct GrepRequest<'a> {
@@ -39,7 +41,6 @@ pub(super) struct GrepRequest<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Strategy {
-    Parallel,
     Sequential,
     Windowed,
 }
@@ -50,14 +51,6 @@ pub(super) fn run(request: GrepRequest<'_>) -> anyhow::Result<GrepScan> {
     let limit = request.raw_limit.unwrap_or(100);
     let strategy = select_strategy(request.raw_limit);
     match strategy {
-        Strategy::Parallel => run_parallel(
-            &files,
-            request.cwd,
-            matcher,
-            limit,
-            request.context,
-            request.cancellation,
-        ),
         Strategy::Sequential => run_sequential(
             &files,
             request.cwd,
@@ -113,7 +106,7 @@ fn files_for_request(
 
 fn select_strategy(raw_limit: Option<usize>) -> Strategy {
     match raw_limit {
-        None => Strategy::Parallel,
+        None => Strategy::Windowed,
         Some(1..=ORDERED_STREAMING_STOP_MAX_COUNT) => Strategy::Sequential,
         Some(_) => Strategy::Windowed,
     }
@@ -136,7 +129,7 @@ fn run_sequential(
             break;
         }
         let remaining = limit - scan.matches.len();
-        let result = scan_file(file, cwd, matcher, remaining, context, cancellation, None)?;
+        let result = scan_file(file, cwd, matcher, remaining, context, cancellation)?;
         append_file_scan(&mut scan, result, limit);
         if scan.matches.len() >= limit {
             break;
@@ -154,21 +147,11 @@ fn run_windowed(
     cancellation: &AgentCancellation,
 ) -> anyhow::Result<GrepScan> {
     let mut scan = GrepScan::default();
-    for window in files.chunks(GREP_STREAM_WINDOW) {
+    let window_size = GREP_STREAM_WINDOW.min(limit.max(1));
+    for window in files.chunks(window_size) {
         cancellation.check()?;
-        let stop = AtomicBool::new(false);
-        let mut results = scan_parallel_window(
-            window,
-            cwd,
-            matcher.clone(),
-            limit,
-            context,
-            cancellation,
-            ParallelStop {
-                stop: &stop,
-                accepted_matches: None,
-            },
-        )?;
+        let mut results =
+            scan_parallel_window(window, cwd, matcher.clone(), limit, context, cancellation)?;
         results.sort_by_key(|(index, _)| *index);
         for (_, result) in results {
             append_file_scan(&mut scan, result, limit);
@@ -180,43 +163,6 @@ fn run_windowed(
     Ok(scan)
 }
 
-fn run_parallel(
-    files: &[PathBuf],
-    cwd: &Path,
-    matcher: Arc<grep_regex::RegexMatcher>,
-    limit: usize,
-    context: usize,
-    cancellation: &AgentCancellation,
-) -> anyhow::Result<GrepScan> {
-    let stop = AtomicBool::new(false);
-    let accepted_matches = AtomicUsize::new(0);
-    let mut results = scan_parallel_window(
-        files,
-        cwd,
-        matcher,
-        limit,
-        context,
-        cancellation,
-        ParallelStop {
-            stop: &stop,
-            accepted_matches: Some(&accepted_matches),
-        },
-    )?;
-    let mut scan = GrepScan::default();
-    for (_, result) in results.drain(..) {
-        append_file_scan(&mut scan, result, limit);
-        if scan.matches.len() >= limit {
-            break;
-        }
-    }
-    Ok(scan)
-}
-
-struct ParallelStop<'a> {
-    stop: &'a AtomicBool,
-    accepted_matches: Option<&'a AtomicUsize>,
-}
-
 fn scan_parallel_window(
     files: &[PathBuf],
     cwd: &Path,
@@ -224,7 +170,6 @@ fn scan_parallel_window(
     limit: usize,
     context: usize,
     cancellation: &AgentCancellation,
-    state: ParallelStop<'_>,
 ) -> anyhow::Result<Vec<(usize, FileScan)>> {
     if files.is_empty() {
         return Ok(Vec::new());
@@ -235,8 +180,6 @@ fn scan_parallel_window(
         .max(1);
     let chunk_size = files.len().div_ceil(workers);
     let (tx, rx) = channel::bounded(files.len().clamp(1, GREP_STREAM_WINDOW));
-    let stop = state.stop;
-    let accepted_matches = state.accepted_matches;
 
     std::thread::scope(|scope| {
         for (chunk_index, chunk) in files.chunks(chunk_size).enumerate() {
@@ -244,40 +187,9 @@ fn scan_parallel_window(
             let matcher = matcher.clone();
             scope.spawn(move || {
                 for (offset, file) in chunk.iter().enumerate() {
-                    if stop.load(Ordering::Relaxed) {
-                        break;
-                    }
                     let index = chunk_index * chunk_size + offset;
-                    let result = scan_file(
-                        file,
-                        cwd,
-                        &matcher,
-                        limit,
-                        context,
-                        cancellation,
-                        Some(stop),
-                    );
-                    let should_stop = result.as_ref().is_ok_and(|scan| {
-                        if let Some(accepted_matches) = accepted_matches {
-                            if scan.matches.is_empty() {
-                                return false;
-                            }
-                            let accepted = accepted_matches
-                                .fetch_add(scan.matches.len(), Ordering::Relaxed)
-                                + scan.matches.len();
-                            accepted >= limit
-                        } else {
-                            scan.limit_reached
-                        }
-                    });
-                    if should_stop {
-                        stop.store(true, Ordering::Relaxed);
-                    }
+                    let result = scan_file(file, cwd, &matcher, limit, context, cancellation);
                     if tx.send((index, result)).is_err() {
-                        break;
-                    }
-                    if should_stop {
-                        stop.store(true, Ordering::Relaxed);
                         break;
                     }
                 }
@@ -288,14 +200,8 @@ fn scan_parallel_window(
         let mut first_error = None;
         for (index, result) in rx {
             match result {
-                Ok(file_scan) => {
-                    if file_scan.matches.len() >= limit {
-                        stop.store(true, Ordering::Relaxed);
-                    }
-                    results.push((index, file_scan));
-                }
+                Ok(file_scan) => results.push((index, file_scan)),
                 Err(error) => {
-                    stop.store(true, Ordering::Relaxed);
                     first_error.get_or_insert(error);
                 }
             }
@@ -313,23 +219,37 @@ fn append_file_scan(scan: &mut GrepScan, mut file: FileScan, limit: usize) {
     scan.bytes_scanned = scan.bytes_scanned.saturating_add(file.bytes_scanned);
     if file.read_truncated {
         scan.truncated = true;
+        scan.byte_limit_reached = true;
         scan.limit_reason.get_or_insert("bytes");
     }
     let remaining = limit.saturating_sub(scan.matches.len());
     if file.matches.len() > remaining {
         file.matches.truncate(remaining);
+        file.matched_flags.truncate(remaining);
         file.limit_reached = true;
     }
+    scan.matched_lines = scan.matched_lines.saturating_add(
+        file.matched_flags
+            .iter()
+            .filter(|matched| **matched)
+            .count(),
+    );
     scan.matches.extend(file.matches);
     if file.limit_reached || scan.matches.len() >= limit {
         scan.truncated = true;
-        scan.limit_reason = Some("matches");
+        scan.match_limit_reached = true;
+        scan.limit_reason = Some(if scan.byte_limit_reached {
+            "multiple"
+        } else {
+            "matches"
+        });
     }
 }
 
 #[derive(Debug, Default)]
 struct FileScan {
     matches: Vec<String>,
+    matched_flags: Vec<bool>,
     files_scanned: usize,
     bytes_scanned: u64,
     read_truncated: bool,
@@ -343,7 +263,6 @@ fn scan_file(
     limit: usize,
     context: usize,
     cancellation: &AgentCancellation,
-    stop: Option<&AtomicBool>,
 ) -> anyhow::Result<FileScan> {
     cancellation.check()?;
     let reader::ReadOutcome::Bytes {
@@ -372,15 +291,16 @@ fn scan_file(
         cwd,
         file,
         matches: Vec::new(),
+        matched_flags: Vec::new(),
         limit,
         limit_reached: false,
         cancellation,
-        stop,
     };
     searcher
         .search_slice(matcher, &bytes, &mut collector)
         .map_err(|error| anyhow::anyhow!(error))?;
     scan.matches = collector.matches;
+    scan.matched_flags = collector.matched_flags;
     scan.limit_reached = collector.limit_reached;
     Ok(scan)
 }
@@ -389,19 +309,25 @@ struct MatchCollector<'a> {
     cwd: &'a Path,
     file: &'a Path,
     matches: Vec<String>,
+    matched_flags: Vec<bool>,
     limit: usize,
     limit_reached: bool,
     cancellation: &'a AgentCancellation,
-    stop: Option<&'a AtomicBool>,
 }
 
 impl MatchCollector<'_> {
-    fn push(&mut self, line_no: Option<u64>, bytes: &[u8]) -> io::Result<bool> {
+    fn push(
+        &mut self,
+        line_no: Option<u64>,
+        bytes: &[u8],
+        matched: bool,
+        reserve_match_slot: bool,
+    ) -> io::Result<bool> {
         self.cancellation
             .check()
             .map_err(|error| io::Error::new(io::ErrorKind::Interrupted, error.to_string()))?;
-        if self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
-            return Ok(false);
+        if reserve_match_slot && self.matches.len() >= self.limit.saturating_sub(1) {
+            return Ok(true);
         }
         let Ok(line) = std::str::from_utf8(bytes) else {
             return Ok(false);
@@ -413,11 +339,9 @@ impl MatchCollector<'_> {
             line_no.unwrap_or(0) as usize,
             line,
         );
+        self.matched_flags.push(matched);
         if self.matches.len() >= self.limit {
             self.limit_reached = true;
-            if let Some(stop) = self.stop {
-                stop.store(true, Ordering::Relaxed);
-            }
             return Ok(false);
         }
         Ok(true)
@@ -428,7 +352,7 @@ impl Sink for MatchCollector<'_> {
     type Error = io::Error;
 
     fn matched(&mut self, _searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, Self::Error> {
-        self.push(mat.line_number(), mat.bytes())
+        self.push(mat.line_number(), mat.bytes(), true, false)
     }
 
     fn context(
@@ -436,7 +360,12 @@ impl Sink for MatchCollector<'_> {
         _searcher: &Searcher,
         context: &SinkContext<'_>,
     ) -> Result<bool, Self::Error> {
-        self.push(context.line_number(), context.bytes())
+        self.push(
+            context.line_number(),
+            context.bytes(),
+            false,
+            matches!(context.kind(), SinkContextKind::Before),
+        )
     }
 
     fn binary_data(
@@ -469,7 +398,7 @@ mod tests {
 
     #[test]
     fn selector_chooses_required_strategies() {
-        assert_eq!(select_strategy(None), Strategy::Parallel);
+        assert_eq!(select_strategy(None), Strategy::Windowed);
         assert_eq!(select_strategy(Some(1)), Strategy::Sequential);
         assert_eq!(select_strategy(Some(64)), Strategy::Sequential);
         assert_eq!(select_strategy(Some(65)), Strategy::Windowed);
@@ -485,8 +414,11 @@ mod tests {
         let scan = run_temp(&temp, Some(1));
 
         assert_eq!(scan.matches, vec!["001.txt:1:needle"]);
+        assert_eq!(scan.matched_lines, 1);
         assert_eq!(scan.files_scanned, 1);
         assert!(scan.truncated);
+        assert!(scan.match_limit_reached);
+        assert!(!scan.byte_limit_reached);
         assert_eq!(scan.limit_reason, Some("matches"));
     }
 
@@ -506,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn parallel_aggregates_results_for_no_limit() {
+    fn windowed_aggregates_results_in_order_for_default_limit() {
         let temp = tempfile::TempDir::new().unwrap();
         for index in 0..16 {
             fs::write(temp.path().join(format!("{index:03}.txt")), "needle\n").unwrap();
@@ -515,17 +447,71 @@ mod tests {
         let scan = run_temp(&temp, None);
 
         assert_eq!(scan.matches.len(), 16);
-        for index in 0..16 {
-            assert!(
-                scan.matches
-                    .iter()
-                    .any(|line| line == &format!("{index:03}.txt:1:needle"))
-            );
-        }
+        let expected = (0..16)
+            .map(|index| format!("{index:03}.txt:1:needle"))
+            .collect::<Vec<_>>();
+        assert_eq!(scan.matches, expected);
     }
 
     #[test]
-    fn parallel_default_limit_sets_cumulative_stop() {
+    fn context_lines_do_not_inflate_matched_line_count() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::write(temp.path().join("a.txt"), "before\nneedle\nafter\n").unwrap();
+
+        let scan = run(GrepRequest {
+            cwd: temp.path(),
+            walker: &WorkspaceWalker,
+            pattern: "needle",
+            root: temp.path(),
+            raw_limit: Some(10),
+            context: 1,
+            cancellation: &AgentCancellation::default(),
+        })
+        .unwrap();
+
+        assert_eq!(scan.matched_lines, 1);
+        assert_eq!(scan.matches.len(), 3);
+    }
+
+    #[test]
+    fn output_limit_prioritizes_match_and_preserves_fitting_context() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::write(temp.path().join("a.txt"), "before\nneedle\nafter\n").unwrap();
+
+        let scan = run(GrepRequest {
+            cwd: temp.path(),
+            walker: &WorkspaceWalker,
+            pattern: "needle",
+            root: temp.path(),
+            raw_limit: Some(1),
+            context: 1,
+            cancellation: &AgentCancellation::default(),
+        })
+        .unwrap();
+
+        assert_eq!(scan.matches, vec!["a.txt:2:needle"]);
+        assert_eq!(scan.matched_lines, 1);
+
+        let scan = run(GrepRequest {
+            cwd: temp.path(),
+            walker: &WorkspaceWalker,
+            pattern: "needle",
+            root: temp.path(),
+            raw_limit: Some(3),
+            context: 1,
+            cancellation: &AgentCancellation::default(),
+        })
+        .unwrap();
+
+        assert_eq!(
+            scan.matches,
+            vec!["a.txt:1:before", "a.txt:2:needle", "a.txt:3:after"]
+        );
+        assert_eq!(scan.matched_lines, 1);
+    }
+
+    #[test]
+    fn windowed_default_limit_returns_deterministic_ordered_subset() {
         let temp = tempfile::TempDir::new().unwrap();
         let total_files = std::thread::available_parallelism()
             .map_or(1, usize::from)
@@ -537,9 +523,15 @@ mod tests {
 
         let scan = run_temp(&temp, None);
 
-        assert!(scan.matches.len() <= 100);
+        assert_eq!(scan.matches.len(), 100);
+        let expected = (0..100)
+            .map(|index| format!("{index:04}.txt:1:needle"))
+            .collect::<Vec<_>>();
+        assert_eq!(scan.matches, expected);
         assert!(scan.files_scanned < total_files);
         assert!(scan.truncated);
+        assert!(scan.match_limit_reached);
+        assert!(!scan.byte_limit_reached);
         assert_eq!(scan.limit_reason, Some("matches"));
     }
 
@@ -552,8 +544,29 @@ mod tests {
         let scan = run_temp(&temp, Some(10));
 
         assert!(scan.truncated);
+        assert!(!scan.match_limit_reached);
+        assert!(scan.byte_limit_reached);
         assert_eq!(scan.limit_reason, Some("bytes"));
         assert_eq!(scan.bytes_scanned, reader::MAX_FILE_BYTES);
+    }
+
+    #[test]
+    fn match_and_byte_limits_report_multiple_reason() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("huge.txt");
+        let line = b"needle\n";
+        let mut content = Vec::with_capacity(reader::MAX_FILE_BYTES as usize + line.len());
+        while content.len() <= reader::MAX_FILE_BYTES as usize {
+            content.extend_from_slice(line);
+        }
+        fs::write(&path, content).unwrap();
+
+        let scan = run_temp(&temp, Some(10));
+
+        assert!(scan.truncated);
+        assert!(scan.match_limit_reached);
+        assert!(scan.byte_limit_reached);
+        assert_eq!(scan.limit_reason, Some("multiple"));
     }
 
     #[test]

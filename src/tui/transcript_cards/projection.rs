@@ -40,6 +40,7 @@ pub(crate) enum TranscriptCardRole {
     Bash,
     Reasoning,
     Read,
+    Grep,
     Tool,
     SubagentBatch,
     Assistant,
@@ -311,6 +312,11 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
                     && !is_bash_mode_response_card(state, entry_index, link.as_ref())
                 {
                     bash_card(state, id, link, body)
+                } else if link
+                    .as_ref()
+                    .is_some_and(|link| matches!(link.tool_name.as_str(), "grep" | "ffgrep"))
+                {
+                    grep_card(state, id, link, body)
                 } else {
                     tool_card(state, id, link, body)
                 }
@@ -772,6 +778,168 @@ fn bash_error_from_output(output: &str) -> Option<String> {
                 && !line.starts_with("[output truncated:")
         })
         .map(|line| normalize_inline_separators(&redact_sensitive_text(line)))
+}
+
+fn grep_card(
+    state: &MissionControlState,
+    id: TranscriptCardId,
+    link: Option<TranscriptActivityLink>,
+    body: &str,
+) -> TranscriptCard {
+    let node = link
+        .as_ref()
+        .and_then(|link| state.nodes.get(&link.activity_id));
+    let detail = node.and_then(|node| node.tool_detail.as_ref());
+    let status = node
+        .map(|node| transcript_status_from_activity(node.status))
+        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
+        .unwrap_or_else(|| status_from_tool_body(body));
+    let timed_out = grep_bool(detail, "timed_out");
+    let truncated = grep_bool(detail, "truncated");
+    let matches = grep_usize(detail, "matches_returned");
+    let title = match status {
+        TranscriptCardStatus::Running => "⟳ Grep".to_string(),
+        TranscriptCardStatus::Success if truncated => matches.map_or_else(
+            || "✓ Grep · results returned".to_string(),
+            |count| {
+                format!(
+                    "✓ Grep · {count} {} returned",
+                    plural(count, "match", "matches")
+                )
+            },
+        ),
+        TranscriptCardStatus::Success => matches.map_or_else(
+            || "✓ Grep".to_string(),
+            |count| format!("✓ Grep · {count} {}", plural(count, "match", "matches")),
+        ),
+        TranscriptCardStatus::Failed if timed_out => "✗ Grep · timed out".to_string(),
+        TranscriptCardStatus::Failed => "✗ Grep".to_string(),
+        TranscriptCardStatus::Canceled => "✗ Grep · canceled".to_string(),
+        TranscriptCardStatus::None => "Grep".to_string(),
+    };
+    let mut lines = Vec::new();
+    if let Some(pattern) = grep_param(detail, "pattern") {
+        lines.push(grep_quoted_pattern(pattern));
+    }
+    let scope = grep_param(detail, "path").unwrap_or(".");
+    lines.push(format!("in {}", grep_single_line(scope)));
+    match status {
+        TranscriptCardStatus::Running => {}
+        TranscriptCardStatus::Success => {
+            if let Some(preview) = detail.map(|detail| grep_preview(detail.output.as_ref()))
+                && !preview.is_empty()
+            {
+                lines.extend(preview.lines().map(str::to_string));
+            }
+            if truncated {
+                lines.extend(grep_truncation_messages(detail));
+            }
+        }
+        TranscriptCardStatus::Failed if timed_out => lines.push("search timed out".to_string()),
+        TranscriptCardStatus::Failed => lines.push(
+            detail
+                .and_then(|detail| first_non_empty_line(detail.output.as_ref()))
+                .or_else(|| node.and_then(|node| first_non_empty_line(&node.preview)))
+                .unwrap_or_else(|| "grep failed".to_string()),
+        ),
+        TranscriptCardStatus::Canceled => lines.push("canceled".to_string()),
+        TranscriptCardStatus::None => {}
+    }
+    TranscriptCard {
+        id,
+        role: TranscriptCardRole::Grep,
+        status,
+        title,
+        metadata: Vec::new(),
+        body: lines.join("\n"),
+        assistant_lines: Vec::new(),
+        children: Vec::new(),
+        squad: None,
+    }
+}
+
+fn grep_param<'a>(
+    detail: Option<&'a crate::output::ToolActivityDetail>,
+    key: &str,
+) -> Option<&'a str> {
+    detail?
+        .params
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty())
+}
+
+fn grep_bool(detail: Option<&crate::output::ToolActivityDetail>, key: &str) -> bool {
+    detail
+        .and_then(|detail| detail.metadata.get(key))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn grep_usize(detail: Option<&crate::output::ToolActivityDetail>, key: &str) -> Option<usize> {
+    detail?
+        .metadata
+        .get(key)?
+        .as_u64()
+        .and_then(|value| usize::try_from(value).ok())
+}
+
+fn plural<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
+    if count == 1 { singular } else { plural }
+}
+
+fn grep_quoted_pattern(text: &str) -> String {
+    serde_json::to_string(&transcript::sanitize_preview(text))
+        .unwrap_or_else(|_| "\"grep pattern\"".to_string())
+}
+
+fn grep_single_line(text: &str) -> String {
+    transcript::sanitize_preview(text)
+        .chars()
+        .flat_map(|character| match character {
+            '\n' | '\r' => "\\n".chars().collect::<Vec<_>>(),
+            '\t' => "\\t".chars().collect::<Vec<_>>(),
+            character => vec![character],
+        })
+        .collect()
+}
+
+fn grep_preview(output: &str) -> String {
+    let sanitized = transcript::sanitize_preview(output.trim_end_matches('\n'));
+    let mut lines = sanitized.lines();
+    let mut preview = lines
+        .by_ref()
+        .take(TOOL_PREVIEW_LINES)
+        .map(|line| truncate_preview_line(line, PREVIEW_LINE_MAX_DISPLAY_WIDTH))
+        .collect::<Vec<_>>();
+    if lines.next().is_some() {
+        preview.push(format!("… preview limited to {TOOL_PREVIEW_LINES} lines"));
+    }
+    preview.join("\n")
+}
+
+fn grep_truncation_messages(detail: Option<&crate::output::ToolActivityDetail>) -> Vec<String> {
+    let match_limit = grep_bool(detail, "match_limit_reached");
+    let byte_limit = grep_bool(detail, "byte_limit_reached");
+    let mut messages = Vec::new();
+    if match_limit {
+        messages.push("… more matches may exist".to_string());
+    }
+    if byte_limit {
+        messages.push("… search incomplete: file size limit".to_string());
+    }
+    if !messages.is_empty() {
+        return messages;
+    }
+    vec![match detail
+        .and_then(|detail| detail.metadata.get("limit_reason"))
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("matches") => "… more matches may exist".to_string(),
+        Some("bytes") => "… search incomplete: file size limit".to_string(),
+        Some("multiple") => "… search incomplete: multiple limits".to_string(),
+        _ => "… search incomplete".to_string(),
+    }]
 }
 
 fn tool_card(
