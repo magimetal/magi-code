@@ -469,6 +469,7 @@ fn card_header_title(card: &TranscriptCard) -> String {
             | TranscriptCardRole::Read
             | TranscriptCardRole::Bash
             | TranscriptCardRole::Grep
+            | TranscriptCardRole::AstGrep
             | TranscriptCardRole::Find
             | TranscriptCardRole::ListFiles
             | TranscriptCardRole::RepoMap
@@ -1163,6 +1164,7 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
         | TranscriptCardRole::ViewImage
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
+        | TranscriptCardRole::AstGrep
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
         | TranscriptCardRole::RepoMap
@@ -1183,6 +1185,7 @@ fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
         | TranscriptCardRole::ViewImage
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
+        | TranscriptCardRole::AstGrep
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
         | TranscriptCardRole::RepoMap
