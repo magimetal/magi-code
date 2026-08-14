@@ -471,6 +471,7 @@ fn card_header_title(card: &TranscriptCard) -> String {
             | TranscriptCardRole::Grep
             | TranscriptCardRole::Find
             | TranscriptCardRole::ListFiles
+            | TranscriptCardRole::RepoMap
     ) {
         return card.title.clone();
     }
@@ -1164,6 +1165,7 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
         | TranscriptCardRole::Grep
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
+        | TranscriptCardRole::RepoMap
         | TranscriptCardRole::SubagentBatch
         | TranscriptCardRole::UserPrompt
         | TranscriptCardRole::Assistant => MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD),
@@ -1183,6 +1185,7 @@ fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
         | TranscriptCardRole::Grep
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
+        | TranscriptCardRole::RepoMap
         | TranscriptCardRole::SubagentBatch => MATRIX_GREEN.transcript_tool_body(),
         TranscriptCardRole::Error => MATRIX_GREEN.transcript_error_body(),
         TranscriptCardRole::Session

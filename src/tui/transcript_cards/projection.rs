@@ -43,6 +43,7 @@ pub(crate) enum TranscriptCardRole {
     Grep,
     Find,
     ListFiles,
+    RepoMap,
     Tool,
     Write,
     HashEdit,
@@ -349,6 +350,10 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
                     .is_some_and(|link| link.tool_name == "list_files")
                 {
                     list_files_card(state, id, link, body)
+                } else if link.as_ref().is_some_and(|link| {
+                    link.tool_name == crate::tools::contract::tool_name::REPO_MAP
+                }) {
+                    repo_map_card(state, id, link, body)
                 } else if link
                     .as_ref()
                     .is_some_and(|link| matches!(link.tool_name.as_str(), "find" | "fffind"))
@@ -1514,6 +1519,9 @@ fn grep_usize(detail: Option<&crate::output::ToolActivityDetail>, key: &str) -> 
 fn plural<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
     if count == 1 { singular } else { plural }
 }
+fn plural_u64<'a>(count: u64, singular: &'a str, plural: &'a str) -> &'a str {
+    if count == 1 { singular } else { plural }
+}
 
 fn grep_quoted_pattern(text: &str) -> String {
     serde_json::to_string(&transcript::sanitize_preview(text))
@@ -1683,6 +1691,180 @@ fn list_files_card(
         role: TranscriptCardRole::ListFiles,
         status,
         title,
+        metadata: Vec::new(),
+        body: lines.join("\n"),
+        assistant_lines: Vec::new(),
+        children: Vec::new(),
+        squad: None,
+        media: None,
+    }
+}
+
+fn repo_map_card(
+    state: &MissionControlState,
+    id: TranscriptCardId,
+    link: Option<TranscriptActivityLink>,
+    body: &str,
+) -> TranscriptCard {
+    use crate::tools::contract::{arg_key, metadata_key};
+    fn repo_map_str(value: Option<&serde_json::Value>) -> Option<&str> {
+        value
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.is_empty())
+    }
+    let node = link
+        .as_ref()
+        .and_then(|link| state.nodes.get(&link.activity_id));
+    let detail = node.and_then(|node| node.tool_detail.as_ref());
+    let mut status = node
+        .map(|node| transcript_status_from_activity(node.status))
+        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
+        .unwrap_or_else(|| status_from_tool_body(body));
+    if status == TranscriptCardStatus::Failed
+        && detail.is_some_and(|detail| detail.output.trim() == "prompt canceled")
+    {
+        status = TranscriptCardStatus::Canceled;
+    }
+    let metadata = detail.map(|detail| &detail.metadata);
+    let params = detail.map(|detail| &detail.params);
+    let path = if status == TranscriptCardStatus::Success {
+        repo_map_str(metadata.and_then(|v| v.get(metadata_key::PATH)))
+            .or_else(|| repo_map_str(params.and_then(|v| v.get(arg_key::PATH))))
+    } else {
+        repo_map_str(params.and_then(|v| v.get(arg_key::PATH)))
+            .or_else(|| repo_map_str(metadata.and_then(|v| v.get(metadata_key::PATH))))
+    }
+    .unwrap_or(".");
+    let path = sanitized_single_line(path);
+    let query = repo_map_str(params.and_then(|v| v.get(arg_key::QUERY)))
+        .or_else(|| repo_map_str(metadata.and_then(|v| v.get(metadata_key::QUERY))));
+    let budget = if status == TranscriptCardStatus::Success {
+        metadata
+            .and_then(|v| v.get(metadata_key::MAX_TOKENS))
+            .and_then(serde_json::Value::as_u64)
+            .or_else(|| {
+                params
+                    .and_then(|v| v.get(arg_key::MAX_TOKENS))
+                    .and_then(serde_json::Value::as_u64)
+            })
+    } else {
+        params
+            .and_then(|v| v.get(arg_key::MAX_TOKENS))
+            .and_then(serde_json::Value::as_u64)
+            .or_else(|| {
+                metadata
+                    .and_then(|v| v.get(metadata_key::MAX_TOKENS))
+                    .and_then(serde_json::Value::as_u64)
+            })
+    };
+    let mut lines = vec![truncate_preview_line(
+        &format!("in {path}"),
+        PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+    )];
+    if let Some(query) = query {
+        let query = serde_json::to_string(&transcript::sanitize_preview(query))
+            .unwrap_or_else(|_| "\"query\"".to_string());
+        lines.push(truncate_preview_line(
+            &format!("query {query}"),
+            PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+        ));
+    }
+    if let Some(budget) = budget {
+        lines.push(truncate_preview_line(
+            &format!("{budget} token budget"),
+            PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+        ));
+    }
+    match status {
+        TranscriptCardStatus::Success => {
+            let stats = [
+                (metadata_key::FILES_SCANNED, "scanned", "scanned"),
+                (metadata_key::FILES_PARSED, "parsed", "parsed"),
+                (metadata_key::SYMBOLS, "symbol", "symbols"),
+                (metadata_key::REFERENCES, "reference", "references"),
+            ];
+            let parts = stats
+                .iter()
+                .filter_map(|(key, label, singular)| {
+                    metadata
+                        .and_then(|v| v.get(*key))
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|n| format!("{n} {}", plural_u64(n, label, singular)))
+                })
+                .collect::<Vec<_>>();
+            if !parts.is_empty() {
+                lines.push(truncate_preview_line(
+                    &parts.join(" · "),
+                    PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+                ));
+            }
+            if let Some(languages) = metadata
+                .and_then(|v| v.get(metadata_key::LANGUAGES))
+                .and_then(serde_json::Value::as_array)
+            {
+                let languages = languages
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(sanitized_single_line)
+                    .filter(|v| !v.is_empty())
+                    .collect::<Vec<_>>();
+                if !languages.is_empty() {
+                    lines.push(truncate_preview_line(
+                        &format!("languages {}", languages.join(", ")),
+                        PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+                    ));
+                }
+            }
+            let output = detail.map(|d| d.output.as_ref()).unwrap_or("");
+            let output_lines = output
+                .lines()
+                .map(|line| {
+                    truncate_preview_line(
+                        &sanitized_single_line(line),
+                        PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+                    )
+                })
+                .collect::<Vec<_>>();
+            lines.extend(output_lines.iter().take(TOOL_PREVIEW_LINES).cloned());
+            if output_lines.len() > TOOL_PREVIEW_LINES {
+                lines.push(format!("… preview limited to {TOOL_PREVIEW_LINES} lines"));
+            }
+            if metadata
+                .and_then(|v| v.get(metadata_key::TRUNCATED))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            {
+                lines.push(
+                    match metadata
+                        .and_then(|v| v.get(metadata_key::LIMIT_REASON))
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        Some("file_count") => "… map incomplete: file count limit",
+                        Some("output_bytes") => "… map incomplete: output limit",
+                        _ => "… map incomplete",
+                    }
+                    .to_string(),
+                );
+            }
+        }
+        TranscriptCardStatus::Failed => lines.push(bounded_error_line(
+            detail.map_or(body, |detail| detail.output.as_ref()),
+        )),
+        TranscriptCardStatus::Canceled => lines.push("Canceled before completion".to_string()),
+        _ => {}
+    }
+    let title = match status {
+        TranscriptCardStatus::Running => "⟳ Repo Map",
+        TranscriptCardStatus::Success => "✓ Repo Map",
+        TranscriptCardStatus::Failed => "✗ Repo Map",
+        TranscriptCardStatus::Canceled => "✗ Repo Map · canceled",
+        TranscriptCardStatus::None => "Repo Map",
+    };
+    TranscriptCard {
+        id,
+        role: TranscriptCardRole::RepoMap,
+        status,
+        title: title.to_string(),
         metadata: Vec::new(),
         body: lines.join("\n"),
         assistant_lines: Vec::new(),
