@@ -43,6 +43,7 @@ pub(crate) enum TranscriptCardRole {
     Grep,
     Find,
     Tool,
+    Write,
     HashEdit,
     SubagentBatch,
     Assistant,
@@ -322,6 +323,8 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
                     .is_some_and(|link| link.tool_name == "view_image")
                 {
                     view_image_card(state, id, link, body)
+                } else if link.as_ref().is_some_and(|link| link.tool_name == "write") {
+                    write_card(state, id, link, body)
                 } else if link
                     .as_ref()
                     .is_some_and(|link| link.tool_name == "hash_edit")
@@ -438,6 +441,90 @@ fn assistant_card(
         metadata: Vec::new(),
         body,
         assistant_lines,
+        children: Vec::new(),
+        squad: None,
+        media: None,
+    }
+}
+
+fn write_card(
+    state: &MissionControlState,
+    id: TranscriptCardId,
+    link: Option<TranscriptActivityLink>,
+    body: &str,
+) -> TranscriptCard {
+    use crate::tools::contract::{arg_key, metadata_key};
+    let node = link
+        .as_ref()
+        .and_then(|link| state.nodes.get(&link.activity_id));
+    let detail = node.and_then(|node| node.tool_detail.as_ref());
+    let mut status = node
+        .map(|node| transcript_status_from_activity(node.status))
+        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
+        .unwrap_or_else(|| status_from_tool_body(body));
+    if status == TranscriptCardStatus::Failed && tool_was_canceled(detail) {
+        status = TranscriptCardStatus::Canceled;
+    }
+    let metadata = detail.map(|detail| &detail.metadata);
+    let params = detail.map(|detail| &detail.params);
+    let path = if status == TranscriptCardStatus::Success {
+        metadata
+            .and_then(|value| value.get(metadata_key::PATH))
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| {
+                params
+                    .and_then(|value| value.get(arg_key::PATH))
+                    .and_then(serde_json::Value::as_str)
+            })
+    } else {
+        params
+            .and_then(|value| value.get(arg_key::PATH))
+            .and_then(serde_json::Value::as_str)
+    }
+    .map(sanitized_single_line)
+    .map(|path| truncate_preview_line(&path, PREVIEW_LINE_MAX_DISPLAY_WIDTH))
+    .unwrap_or_default();
+    let bytes = (status == TranscriptCardStatus::Success)
+        .then(|| {
+            metadata
+                .and_then(|value| value.get(metadata_key::BYTES))
+                .and_then(serde_json::Value::as_u64)
+        })
+        .flatten();
+    let title = match status {
+        TranscriptCardStatus::Running => "⟳ Write".to_string(),
+        TranscriptCardStatus::Success => bytes.map_or_else(
+            || "✓ Write".to_string(),
+            |bytes| format!("✓ Write · {bytes} bytes"),
+        ),
+        TranscriptCardStatus::Failed => "✗ Write".to_string(),
+        TranscriptCardStatus::Canceled => "✗ Write · canceled".to_string(),
+        TranscriptCardStatus::None => "Write".to_string(),
+    };
+    let body = match status {
+        TranscriptCardStatus::Canceled => [path.as_str(), "Canceled before completion"]
+            .into_iter()
+            .filter(|row| !row.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        TranscriptCardStatus::Failed => {
+            let error = bounded_error_line(detail.map_or(body, |detail| detail.output.as_ref()));
+            [path, error]
+                .into_iter()
+                .filter(|row| !row.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        _ => path,
+    };
+    TranscriptCard {
+        id,
+        role: TranscriptCardRole::Write,
+        status,
+        title,
+        metadata: Vec::new(),
+        body,
+        assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
         media: None,
@@ -1136,7 +1223,7 @@ fn bash_card(
         .map(|node| transcript_status_from_activity(node.status))
         .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
         .unwrap_or_else(|| status_from_tool_body(body));
-    if status == TranscriptCardStatus::Failed && bash_was_canceled(detail) {
+    if status == TranscriptCardStatus::Failed && tool_was_canceled(detail) {
         status = TranscriptCardStatus::Canceled;
     }
     let timed_out = detail
@@ -1291,7 +1378,7 @@ fn bash_failure_reason(detail: Option<&crate::output::ToolActivityDetail>) -> Op
         .or_else(|| bash_error_from_output(detail.output.as_ref()))
 }
 
-fn bash_was_canceled(detail: Option<&crate::output::ToolActivityDetail>) -> bool {
+fn tool_was_canceled(detail: Option<&crate::output::ToolActivityDetail>) -> bool {
     detail.is_some_and(|detail| {
         detail
             .output

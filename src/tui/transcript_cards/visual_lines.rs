@@ -464,6 +464,7 @@ fn card_header_title(card: &TranscriptCard) -> String {
     if matches!(
         card.role,
         TranscriptCardRole::HashEdit
+            | TranscriptCardRole::Write
             | TranscriptCardRole::ViewImage
             | TranscriptCardRole::Read
             | TranscriptCardRole::Bash
@@ -1156,16 +1157,14 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
         TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Tool
         | TranscriptCardRole::HashEdit
+        | TranscriptCardRole::Write
         | TranscriptCardRole::ViewImage
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
         | TranscriptCardRole::Find
-        | TranscriptCardRole::SubagentBatch => {
-            MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD)
-        }
-        TranscriptCardRole::UserPrompt | TranscriptCardRole::Assistant => {
-            MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD)
-        }
+        | TranscriptCardRole::SubagentBatch
+        | TranscriptCardRole::UserPrompt
+        | TranscriptCardRole::Assistant => MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD),
     }
 }
 
@@ -1176,6 +1175,7 @@ fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
         }
         TranscriptCardRole::Tool
         | TranscriptCardRole::HashEdit
+        | TranscriptCardRole::Write
         | TranscriptCardRole::ViewImage
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
