@@ -42,6 +42,8 @@ pub(crate) enum TranscriptCardRole {
     Read,
     Grep,
     AstGrep,
+    CodeSearch,
+    WebSearch,
     Find,
     ListFiles,
     RepoMap,
@@ -345,6 +347,28 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
                     link.tool_name == crate::tools::contract::tool_name::AST_GREP
                 }) {
                     ast_grep_card(state, id, link, body)
+                } else if link.as_ref().is_some_and(|link| {
+                    link.tool_name == crate::tools::contract::tool_name::CODE_SEARCH
+                }) {
+                    search_card(
+                        state,
+                        id,
+                        link,
+                        body,
+                        TranscriptCardRole::CodeSearch,
+                        "Code Search",
+                    )
+                } else if link.as_ref().is_some_and(|link| {
+                    link.tool_name == crate::tools::contract::tool_name::WEB_SEARCH
+                }) {
+                    search_card(
+                        state,
+                        id,
+                        link,
+                        body,
+                        TranscriptCardRole::WebSearch,
+                        "Web Search",
+                    )
                 } else if link
                     .as_ref()
                     .is_some_and(|link| matches!(link.tool_name.as_str(), "grep" | "ffgrep"))
@@ -1414,6 +1438,159 @@ fn bash_error_from_output(output: &str) -> Option<String> {
                 && !line.starts_with("[output truncated:")
         })
         .map(|line| normalize_inline_separators(&redact_sensitive_text(line)))
+}
+
+fn search_card(
+    state: &MissionControlState,
+    id: TranscriptCardId,
+    link: Option<TranscriptActivityLink>,
+    body: &str,
+    role: TranscriptCardRole,
+    label: &str,
+) -> TranscriptCard {
+    let node = link
+        .as_ref()
+        .and_then(|link| state.nodes.get(&link.activity_id));
+    let detail = node.and_then(|node| node.tool_detail.as_ref());
+    let mut status = node
+        .map(|node| transcript_status_from_activity(node.status))
+        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
+        .unwrap_or_else(|| status_from_tool_body(body));
+    if status == TranscriptCardStatus::Failed
+        && detail.is_some_and(|detail| detail.output.trim() == "prompt canceled")
+    {
+        status = TranscriptCardStatus::Canceled;
+    }
+    let timed_out = search_bool(detail, "timed_out") || search_bool(detail, "timeout");
+    let rate_limited = search_bool(detail, "rate_limited") || search_bool(detail, "rate_limit");
+    let truncated = search_bool(detail, "truncated");
+    let count = search_usize(
+        detail,
+        if role == TranscriptCardRole::WebSearch {
+            "total_results"
+        } else {
+            "results"
+        },
+    );
+    let title = match status {
+        TranscriptCardStatus::Running => format!("⟳ {label}"),
+        TranscriptCardStatus::Success => {
+            let suffix = count.map(|count| {
+                format!(
+                    " · {count} {}{}",
+                    plural(count, "result", "results"),
+                    if truncated { " returned" } else { "" }
+                )
+            });
+            format!("✓ {label}{}", suffix.unwrap_or_default())
+        }
+        TranscriptCardStatus::Failed if timed_out => format!("✗ {label} · timed out"),
+        TranscriptCardStatus::Failed if rate_limited => format!("✗ {label} · rate limited"),
+        TranscriptCardStatus::Failed => format!("✗ {label}"),
+        TranscriptCardStatus::Canceled => format!("✗ {label} · canceled"),
+        TranscriptCardStatus::None => label.to_string(),
+    };
+    let mut lines = if role == TranscriptCardRole::WebSearch {
+        detail
+            .and_then(|detail| detail.params.get("queries"))
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .map(search_quoted)
+            .collect::<Vec<_>>()
+    } else {
+        detail
+            .and_then(|detail| detail.params.get("query"))
+            .and_then(serde_json::Value::as_str)
+            .map(search_quoted)
+            .into_iter()
+            .collect()
+    };
+    match status {
+        TranscriptCardStatus::Success => {
+            let output = detail.map(|detail| detail.output.as_ref()).unwrap_or("");
+            lines.extend(search_preview(output));
+            if truncated {
+                lines.push("… search incomplete".to_string());
+            }
+            if role == TranscriptCardRole::WebSearch {
+                if timed_out {
+                    lines.push("… some queries timed out".to_string());
+                } else if rate_limited {
+                    lines.push("… some queries rate limited".to_string());
+                }
+            }
+        }
+        TranscriptCardStatus::Failed if timed_out => lines.push("search timed out".to_string()),
+        TranscriptCardStatus::Failed if rate_limited => {
+            lines.push("search rate limited".to_string())
+        }
+        TranscriptCardStatus::Failed => {
+            let error = detail
+                .and_then(|detail| first_non_empty_line(detail.output.as_ref()))
+                .or_else(|| first_non_empty_line(body));
+            lines.push(search_body_row(error.as_deref().unwrap_or("search failed")));
+        }
+        TranscriptCardStatus::Canceled => lines.push("canceled".to_string()),
+        _ => {}
+    }
+    TranscriptCard {
+        id,
+        role,
+        status,
+        title,
+        metadata: Vec::new(),
+        body: lines.join("\n"),
+        assistant_lines: Vec::new(),
+        children: Vec::new(),
+        media: None,
+        squad: None,
+    }
+}
+
+fn search_body_row(value: &str) -> String {
+    truncate_preview_line(
+        &redact_sensitive_text(&transcript::sanitize_preview(value)),
+        PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+    )
+}
+
+fn search_bool(detail: Option<&crate::output::ToolActivityDetail>, key: &str) -> bool {
+    detail
+        .and_then(|detail| detail.metadata.get(key))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn search_usize(detail: Option<&crate::output::ToolActivityDetail>, key: &str) -> Option<usize> {
+    detail
+        .and_then(|detail| detail.metadata.get(key))
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+}
+
+fn search_quoted(value: &str) -> String {
+    let sanitized = redact_sensitive_text(&transcript::sanitize_preview(value));
+    let quoted = serde_json::to_string(&sanitized).unwrap_or_else(|_| "\"query\"".to_string());
+    truncate_preview_line(&quoted, PREVIEW_LINE_MAX_DISPLAY_WIDTH)
+}
+
+fn search_preview(output: &str) -> Vec<String> {
+    let lines = output
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(search_body_row)
+        .collect::<Vec<_>>();
+    let mut preview = lines
+        .iter()
+        .take(TOOL_PREVIEW_LINES)
+        .cloned()
+        .collect::<Vec<_>>();
+    if lines.len() > TOOL_PREVIEW_LINES {
+        preview.push(format!("… preview limited to {TOOL_PREVIEW_LINES} lines"));
+    }
+    preview
 }
 
 fn grep_card(
