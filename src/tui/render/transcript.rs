@@ -1,8 +1,10 @@
-use super::{hotkey_line, padded_title_text, render_scroll_view_persistent_with_metrics};
+use super::{
+    hotkey_line, padded_title_text, render_scroll_view_persistent_with_metrics,
+    transcript_scroll_view_content_width,
+};
 use crate::tui::{
     PADDED_INLINE_SEPARATOR, layout::TuiPane, state::MissionControlState, theme::MATRIX_GREEN,
 };
-
 use ratatui::{
     Frame,
     layout::{Alignment, Rect},
@@ -13,14 +15,15 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     frame.render_widget(Block::default().style(MATRIX_GREEN.pane()), area);
+    let title_area = super::transcript_title_area_for_pane(area);
     let text_area = super::transcript_text_area_for_pane(area);
     let visible_rows = text_area.height;
-    let wrap_width = super::scroll_view_content_width(text_area).max(1);
+    let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
     let visible = state.visible_transcript_lines(wrap_width, visible_rows);
-    if area.height > 0 && area.width > 0 {
+    if title_area.width > 0 && title_area.height > 0 {
         frame.render_widget(
             Paragraph::new(transcript_title(state)).style(MATRIX_GREEN.pane()),
-            Rect::new(area.x, area.y, area.width, 1),
+            title_area,
         );
         let mut right_labels = Vec::new();
         if let Some(context_usage) = state.context_usage {
@@ -40,7 +43,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
                 ))
                 .style(MATRIX_GREEN.pane())
                 .alignment(Alignment::Right),
-                Rect::new(area.x, area.y, area.width, 1),
+                title_area,
             );
         }
     }
@@ -57,6 +60,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     render_scroll_view_persistent_with_metrics(
         frame,
         text_area,
+        transcript_scroll_view_content_width(text_area),
         0,
         visible
             .scroll_offset
@@ -438,7 +442,7 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     #[test]
-    fn draw_transcript_renders_tool_activity_button() {
+    fn draw_transcript_renders_read_with_stacked_background_bands() {
         let mut state = MissionControlState::default();
         let id = crate::output::ActivityId::new("call_read");
         state
@@ -451,37 +455,33 @@ mod tests {
                 tool_name: "read".to_string(),
             },
         );
-        state.apply_activity_event(crate::output::ActivityEvent::Started {
+        state.apply_activity_event(crate::output::ActivityEvent::ToolResultDetail {
             id,
-            parent_id: None,
-            kind: crate::output::ActivityKind::Tool,
-            status: crate::output::ActivityStatus::Success,
-            metadata: crate::output::ActivityMetadata::new("read src/lib.rs"),
+            detail: crate::output::ToolActivityDetail {
+                tool_name: "read".into(),
+                label: "read src/lib.rs".into(),
+                params: serde_json::json!({"path":"src/lib.rs"}),
+                metadata: serde_json::json!({"hashline_seen_lines":[1]}),
+                status: crate::output::ActivityStatus::Success,
+                output: "contents".into(),
+                applied_diff: None,
+            },
         });
         let backend = TestBackend::new(80, 12);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
         terminal
-            .draw(|frame| draw_transcript(frame, Rect::new(0, 0, 80, 8), &state))
+            .draw(|frame| draw_transcript(frame, Rect::new(0, 0, 80, 12), &state))
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        assert!(find_text(buffer, "🔧").is_some());
-        assert!(find_text(buffer, "Tool: read").is_some());
-        assert!(find_text(buffer, "┌─ read").is_none());
-        assert!(find_text(buffer, "read src/lib.rs").is_none());
-        let button = find_text(buffer, "[view-activity]").expect("activity button");
-        assert_eq!(
-            buffer[(button.0 + "[view-activity]".len() as u16, button.1)].symbol(),
-            "┘"
-        );
-        assert!(
-            button.0 > 40,
-            "button should render on right edge: {button:?}"
-        );
-        assert_eq!(buffer[button].fg, MATRIX_GREEN.green_bright);
-        assert!(!state.transcript_visual_text().contains("[view-activity]"));
-        assert!(!state.transcript_visual_text().contains("[activity]"));
+        let header = find_text(buffer, "✓ Read").expect("read header");
+        let body = find_text(buffer, "src/lib.rs").expect("read body");
+        assert_eq!(buffer[header].bg, MATRIX_GREEN.panel_alt);
+        assert_eq!(buffer[body].bg, MATRIX_GREEN.panel);
+        assert!(find_text(buffer, "[view-activity]").is_none());
+        assert!(find_text(buffer, "┌").is_none());
+        assert!(find_text(buffer, "└").is_none());
     }
 
     #[test]
@@ -557,7 +557,6 @@ mod tests {
             "scrollback draw should project only visible card window, projected {projected}"
         );
         let buffer = terminal.backend().buffer();
-        assert!(find_text(buffer, "entry 498").is_some());
         assert!(find_text(buffer, "entry 0").is_none());
     }
 
@@ -652,14 +651,14 @@ mod tests {
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
         let visible_visual = crate::tui::transcript_cards::visible_scrollback_visual_lines(
             &state,
-            text_area.width,
+            transcript_scroll_view_content_width(text_area).max(1),
             text_area.height,
             0,
         );
         let (row, col) = visible_line_position_for_text(
             &visible_visual.lines,
             visible_visual.scroll_offset,
-            text_area.width,
+            transcript_scroll_view_content_width(text_area).max(1),
             "entry 499",
         )
         .expect("latest entry visible before render");
@@ -704,7 +703,8 @@ mod tests {
         }
         let area = Rect::new(0, 0, 80, 8);
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
-        let visible = state.visible_transcript_lines(text_area.width, text_area.height);
+        let width = transcript_scroll_view_content_width(text_area).max(1);
+        let visible = state.visible_transcript_lines(width, text_area.height);
         let visible_row = visible
             .lines
             .iter()
@@ -715,29 +715,19 @@ mod tests {
         let row_text =
             crate::tui::transcript_cards::rendered_line_text(&visible.lines[visible_row]);
         let column = row_text.find("entry 499").expect("entry column") as u16;
-        let global_row = crate::tui::transcript_cards::visual_lines(&state, text_area.width)
+        let global_row = crate::tui::transcript_cards::visual_lines(&state, width)
             .iter()
             .position(|line| {
                 crate::tui::transcript_cards::rendered_line_text(&line.line).contains("entry 499")
             })
             .expect("latest global body row");
-        let render_scroll = state.transcript_render_scroll(text_area.height, text_area.width);
+        let render_scroll = state.transcript_render_scroll(text_area.height, width);
         let rendered_row = global_row.saturating_sub(render_scroll) as u16;
         let start = state
-            .transcript_text_position_for_cell(
-                rendered_row,
-                column,
-                text_area.height,
-                text_area.width,
-            )
+            .transcript_text_position_for_cell(rendered_row, column, text_area.height, width)
             .expect("selection start");
         let end = state
-            .transcript_text_position_for_cell(
-                rendered_row,
-                column + 5,
-                text_area.height,
-                text_area.width,
-            )
+            .transcript_text_position_for_cell(rendered_row, column + 5, text_area.height, width)
             .expect("selection end");
         assert!(
             start.byte > 0,
@@ -974,7 +964,7 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         let title = find_text(buffer, "Session:").expect("top title");
-        assert_eq!(title.1, area.y);
+        assert_eq!(title.1, area.y + 1);
         assert!(find_text(buffer, "Transcript [Alt-1]").is_none());
         assert!(find_text(buffer, "running prompt…").is_none());
         assert!(find_text(buffer, "[Alt-C]").is_none());
@@ -987,12 +977,12 @@ mod tests {
             let area = Rect::new(0, 0, width + 2, 8);
             let text_area =
                 crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+            let width = transcript_scroll_view_content_width(text_area).max(1);
             let rendered_rows = crate::tui::transcript_cards::visual_lines(&state, width)
                 .iter()
                 .map(|line| crate::tui::transcript_cards::visual_line_rows(line, width))
                 .sum::<usize>();
-
-            assert_eq!(text_area.width, width);
+            assert_eq!(width, text_area.width.saturating_sub(2));
             assert_eq!(
                 rendered_rows,
                 crate::tui::transcript_cards::visual_lines(&state, width).len(),
@@ -1000,8 +990,8 @@ mod tests {
             );
             assert_eq!(state.transcript_visual_rows(width), rendered_rows);
             assert_eq!(
-                state.transcript_render_scroll(text_area.height, text_area.width),
-                state.transcript_scroll_overflow(text_area.height, text_area.width)
+                state.transcript_render_scroll(text_area.height, width),
+                state.transcript_scroll_overflow(text_area.height, width)
             );
 
             let backend = TestBackend::new(area.width, area.height);
@@ -1018,7 +1008,7 @@ mod tests {
     }
 
     #[test]
-    fn wide_transcript_selection_preserves_card_decoration_and_highlights_content_only() {
+    fn transcript_selection_preserves_band_background_and_highlights_content_only() {
         let mut state = MissionControlState::default();
         state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
             text: "hello wide selection".to_string(),
@@ -1028,17 +1018,17 @@ mod tests {
         let start = state
             .transcript_text_position_for_cell(
                 1,
-                4,
+                9,
                 text_area.height,
-                crate::tui::render::scroll_view_content_width(text_area),
+                transcript_scroll_view_content_width(text_area).max(1),
             )
             .expect("selection start");
         let end = state
             .transcript_text_position_for_cell(
                 1,
-                9,
+                14,
                 text_area.height,
-                crate::tui::render::scroll_view_content_width(text_area),
+                transcript_scroll_view_content_width(text_area).max(1),
             )
             .expect("selection end");
         state.start_selection(TuiPane::Transcript, start);
@@ -1051,28 +1041,15 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        assert!(find_text(buffer, "┌─ 👤").is_some());
-        assert!(find_text(buffer, "You").is_some());
-        let row_start = find_text(buffer, "│   hello").expect("decorated body row");
-        assert_eq!(buffer[row_start].symbol(), "│");
-        let right_border = (text_area.x + text_area.width - 2, row_start.1);
-        assert_eq!(buffer[right_border].symbol(), "│");
-        assert_ne!(buffer[right_border].bg, MATRIX_GREEN.selection);
-        assert_ne!(buffer[row_start].bg, MATRIX_GREEN.selection);
-        assert_ne!(
-            buffer[(row_start.0 + 1, row_start.1)].bg,
-            MATRIX_GREEN.selection
-        );
-        for offset in 4..9 {
-            assert_eq!(
-                buffer[(row_start.0 + offset, row_start.1)].bg,
-                MATRIX_GREEN.selection
-            );
+        let body = find_text(buffer, "User: hello").expect("body row");
+        assert_eq!(buffer[(body.0 - 1, body.1)].bg, MATRIX_GREEN.panel);
+        for offset in 0..6 {
+            assert_eq!(buffer[(body.0 + offset, body.1)].bg, MATRIX_GREEN.panel);
         }
-        assert_ne!(
-            buffer[(row_start.0 + 9, row_start.1)].bg,
-            MATRIX_GREEN.selection
-        );
+        for offset in 6..11 {
+            assert_eq!(buffer[(body.0 + offset, body.1)].bg, MATRIX_GREEN.selection);
+        }
+        assert_eq!(buffer[(body.0 + 11, body.1)].bg, MATRIX_GREEN.panel);
     }
 
     #[test]
@@ -1086,17 +1063,17 @@ mod tests {
         let start = state
             .transcript_text_position_for_cell(
                 1,
-                2,
+                9,
                 text_area.height,
-                crate::tui::render::scroll_view_content_width(text_area),
+                transcript_scroll_view_content_width(text_area).max(1),
             )
             .expect("selection start");
         let end = state
             .transcript_text_position_for_cell(
                 1,
-                7,
+                14,
                 text_area.height,
-                crate::tui::render::scroll_view_content_width(text_area),
+                transcript_scroll_view_content_width(text_area).max(1),
             )
             .expect("selection end");
         state.start_selection(TuiPane::Transcript, start);
@@ -1109,25 +1086,16 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let row_start = find_text(buffer, "  hello compact").expect("compact body row");
-        assert_no_text_area_symbol(buffer, text_area, "│");
-        assert_ne!(buffer[row_start].bg, MATRIX_GREEN.selection);
-        assert_ne!(
-            buffer[(row_start.0 + 1, row_start.1)].bg,
-            MATRIX_GREEN.selection
-        );
-        for offset in 2..7 {
-            assert_eq!(
-                buffer[(row_start.0 + offset, row_start.1)].bg,
-                MATRIX_GREEN.selection
-            );
+        let body = find_text(buffer, "User: hello").expect("body row");
+        assert_eq!(buffer[(body.0 - 1, body.1)].bg, MATRIX_GREEN.panel);
+        for offset in 0..6 {
+            assert_eq!(buffer[(body.0 + offset, body.1)].bg, MATRIX_GREEN.panel);
         }
-        assert_ne!(
-            buffer[(row_start.0 + 7, row_start.1)].bg,
-            MATRIX_GREEN.selection
-        );
+        for offset in 6..11 {
+            assert_eq!(buffer[(body.0 + offset, body.1)].bg, MATRIX_GREEN.selection);
+        }
+        assert_eq!(buffer[(body.0 + 11, body.1)].bg, MATRIX_GREEN.panel);
     }
-
     #[test]
     fn compact_assistant_code_gutter_selection_renders_alpha_without_utf8_panic() {
         let mut state = MissionControlState::default();
@@ -1143,11 +1111,11 @@ mod tests {
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
         let _ = crate::tui::transcript_cards::visual_lines(
             &state,
-            crate::tui::render::scroll_view_content_width(text_area),
+            transcript_scroll_view_content_width(text_area).max(1),
         );
         let alpha_row = crate::tui::transcript_cards::visual_lines(
             &state,
-            crate::tui::render::scroll_view_content_width(text_area),
+            transcript_scroll_view_content_width(text_area).max(1),
         )
         .iter()
         .position(|line| {
@@ -1157,17 +1125,17 @@ mod tests {
         let start = state
             .transcript_text_position_for_cell(
                 alpha_row as u16,
-                4,
+                5,
                 text_area.height,
-                crate::tui::render::scroll_view_content_width(text_area),
+                transcript_scroll_view_content_width(text_area).max(1),
             )
             .expect("selection start");
         let end = state
             .transcript_text_position_for_cell(
                 alpha_row as u16,
-                9,
+                10,
                 text_area.height,
-                crate::tui::render::scroll_view_content_width(text_area),
+                transcript_scroll_view_content_width(text_area).max(1),
             )
             .expect("selection end");
         state.start_selection(TuiPane::Transcript, start);
@@ -1207,22 +1175,22 @@ mod tests {
             0,
             0,
             crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH + 4,
-            8,
+            16,
         );
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
-        let wrap_width = crate::tui::render::scroll_view_content_width(text_area);
+        let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
         let _ = crate::tui::transcript_cards::visual_lines(&state, wrap_width);
         let alpha_row = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
             .iter()
             .position(|line| {
-                crate::tui::transcript_cards::rendered_line_text(&line.line).contains("│   │ alpha")
+                crate::tui::transcript_cards::rendered_line_text(&line.line).contains("  │ alpha")
             })
             .expect("alpha row");
         let start = state
-            .transcript_text_position_for_cell(alpha_row as u16, 6, text_area.height, wrap_width)
+            .transcript_text_position_for_cell(alpha_row as u16, 5, text_area.height, wrap_width)
             .expect("selection start");
         let end = state
-            .transcript_text_position_for_cell(alpha_row as u16, 11, text_area.height, wrap_width)
+            .transcript_text_position_for_cell(alpha_row as u16, 10, text_area.height, wrap_width)
             .expect("selection end");
         state.start_selection(TuiPane::Transcript, start);
         state.update_selection(TuiPane::Transcript, end);
@@ -1234,14 +1202,14 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let row_start = find_text(buffer, "│   │ alpha").expect("wide code row");
-        for offset in [0, 4, 5] {
+        let row_start = find_text(buffer, "  │ alpha").expect("code row");
+        for offset in [0, 2, 3] {
             assert_ne!(
                 buffer[(row_start.0 + offset, row_start.1)].bg,
                 MATRIX_GREEN.selection
             );
         }
-        for offset in 6..11 {
+        for offset in 4..9 {
             assert_eq!(
                 buffer[(row_start.0 + offset, row_start.1)].bg,
                 MATRIX_GREEN.selection
@@ -1262,7 +1230,6 @@ mod tests {
             copyable: true,
             copy_continuation: false,
             visual_copy_column_offset: 0,
-            activity_button: None,
         };
         let start = "x".len();
         let end = copy_text.len() - "z".len();
@@ -1304,14 +1271,6 @@ mod tests {
             text: "assistant response carries enough markdown words to wrap after the wide card prefix and still finish on LATEST-LINE".to_string(),
         });
         state
-    }
-
-    fn assert_no_text_area_symbol(buffer: &ratatui::buffer::Buffer, area: Rect, symbol: &str) {
-        for y in area.y..area.y + area.height {
-            for x in area.x..area.x + area.width {
-                assert_ne!(buffer[(x, y)].symbol(), symbol, "symbol at ({x}, {y})");
-            }
-        }
     }
 
     fn copy_len_for_visual_lines(

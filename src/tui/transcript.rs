@@ -12,8 +12,6 @@ use unicode_width::UnicodeWidthStr;
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
 
-pub(crate) const TRANSCRIPT_TURN_SEPARATOR: &str = "── user turn ──";
-
 #[derive(Debug, Clone)]
 pub(crate) struct CachedTranscriptCard {
     pub(crate) content_marker: u64,
@@ -508,10 +506,6 @@ fn push_visual_line_rows(
             end: start + grapheme.len(),
             columns: UnicodeWidthStr::width(grapheme),
         };
-        if unit.columns > wrap_width {
-            continue;
-        }
-
         let is_whitespace = grapheme.chars().all(char::is_whitespace);
         let word_found = non_whitespace_previous && is_whitespace;
         let untrimmed_overflow = pending_line.is_empty()
@@ -677,10 +671,6 @@ fn push_visual_unit(
     non_whitespace_previous: &mut bool,
     rows: &mut Vec<VisualRow>,
 ) {
-    if unit.columns > wrap_width {
-        return;
-    }
-
     let word_found = *non_whitespace_previous && is_whitespace;
     let untrimmed_overflow = pending_line.is_empty()
         && word_width
@@ -936,6 +926,23 @@ mod visual_row_tests {
             visual_row_ranges(text, 4).len(),
             ratatui_wrapped_visual_rows(text, 4)
         );
+    }
+
+    #[test]
+    fn oversized_graphemes_remain_addressable_at_width_one() {
+        for text in ["界", "😀"] {
+            let rows = visual_row_ranges(text, 1);
+            assert_eq!(rows.len(), 1, "text={text:?}");
+            assert_eq!(rows[0].start, 0);
+            assert_eq!(rows[0].end, text.len());
+            assert_eq!(rows[0].columns, UnicodeWidthStr::width(text));
+
+            let position = text_position_for_visual_cell(text, 0, 0, 1).unwrap();
+            assert_eq!(position.byte, 0);
+            assert!(text.is_char_boundary(position.byte));
+            let end = text_position_for_visual_cell(text, 0, rows[0].columns, 1).unwrap();
+            assert_eq!(end.byte, text.len());
+        }
     }
 }
 

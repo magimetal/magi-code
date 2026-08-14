@@ -1,7 +1,7 @@
 use super::{BASH_MODE_RESPONSE_TITLE, PREVIEW_LINE_MAX_DISPLAY_WIDTH, TOOL_PREVIEW_LINES};
 use crate::{
     hash::stable_hash,
-    output::{ActivityId, ActivityStatus, redact_sensitive_text},
+    output::{ActivityId, ActivityStatus, redact_sensitive_text, sanitize_display_controls},
     rendering::{DisplayLine, RenderInputKind, render},
     tui::{
         INLINE_SEPARATOR_CHAR, normalize_inline_separators, rsplit_once_inline_separator,
@@ -32,7 +32,6 @@ pub(crate) fn project_entry_count_for_test() -> usize {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct TranscriptCardId {
     pub(crate) entry_index: usize,
-    pub(crate) activity_id: Option<ActivityId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +39,7 @@ pub(crate) enum TranscriptCardRole {
     UserPrompt,
     Bash,
     Reasoning,
+    Read,
     Tool,
     SubagentBatch,
     Assistant,
@@ -100,10 +100,7 @@ pub(crate) struct SquadSummary {
 pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> {
     if state.transcript.is_empty() {
         return vec![TranscriptCard {
-            id: TranscriptCardId {
-                entry_index: 0,
-                activity_id: None,
-            },
+            id: TranscriptCardId { entry_index: 0 },
             role: TranscriptCardRole::Empty,
             status: TranscriptCardStatus::None,
             title: "Transcript".to_string(),
@@ -285,16 +282,12 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
         .transcript_absolute_index(entry_index)
         .and_then(|index| state.transcript_activity_links.get(&index))
         .cloned();
-    let activity_id = link.as_ref().map(|link| link.activity_id.clone());
-    let id = TranscriptCardId {
-        entry_index,
-        activity_id,
-    };
+    let id = TranscriptCardId { entry_index };
     let active_assistant = state.active_assistant_transcript_index() == Some(entry_index);
 
     if let Some((_, kind, body)) = transcript::transcript_entry_parts(entry) {
         return match kind {
-            "you" => basic_card(id, TranscriptCardRole::UserPrompt, "👤You", body),
+            "you" => basic_card(id, TranscriptCardRole::UserPrompt, "", body),
             "bash" => basic_card(id, TranscriptCardRole::Bash, "⌘ Bash", body),
             "thinking" => basic_card(
                 id,
@@ -309,7 +302,19 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
                 !state.transcript_selection_active()
                     && state.final_assistant_plain_first_marker(entry_index) == 1,
             ),
-            "tool" => tool_card(state, id, link, body),
+            "tool" => {
+                if link.as_ref().is_some_and(|link| link.tool_name == "read") {
+                    read_card(state, id, link, body)
+                } else if link
+                    .as_ref()
+                    .is_some_and(|link| matches!(link.tool_name.as_str(), "bash" | "shell"))
+                    && !is_bash_mode_response_card(state, entry_index, link.as_ref())
+                {
+                    bash_card(state, id, link, body)
+                } else {
+                    tool_card(state, id, link, body)
+                }
+            }
             "error" => basic_card(id, TranscriptCardRole::Error, "Error", body),
             "session" => basic_card(id, TranscriptCardRole::Session, "Session", body),
             "compact" => basic_card(id, TranscriptCardRole::Compaction, "🗜Compaction", body),
@@ -401,6 +406,372 @@ fn assistant_card(
         children: Vec::new(),
         squad: None,
     }
+}
+
+fn read_card(
+    state: &MissionControlState,
+    id: TranscriptCardId,
+    link: Option<TranscriptActivityLink>,
+    body: &str,
+) -> TranscriptCard {
+    let node = link
+        .as_ref()
+        .and_then(|link| state.nodes.get(&link.activity_id));
+    let detail = node.and_then(|node| node.tool_detail.as_ref());
+    let status = node
+        .map(|node| transcript_status_from_activity(node.status))
+        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
+        .unwrap_or_else(|| status_from_tool_body(body));
+    let targets = detail
+        .and_then(|detail| read_targets(&detail.params))
+        .unwrap_or_default();
+    let results = detail
+        .and_then(|detail| detail.metadata.get("results"))
+        .and_then(serde_json::Value::as_array);
+    let total = read_usize(detail, "files")
+        .unwrap_or_else(|| results.map_or(targets.len(), Vec::len).max(targets.len()));
+    let succeeded = read_usize(detail, "succeeded").unwrap_or_else(|| {
+        results.map_or(0, |items| {
+            items
+                .iter()
+                .filter(|item| {
+                    item.get("success").and_then(serde_json::Value::as_bool) == Some(true)
+                })
+                .count()
+        })
+    });
+    let failed = read_usize(detail, "failed").unwrap_or_else(|| total.saturating_sub(succeeded));
+    let multi = total > 1;
+    let title = if multi {
+        match status {
+            TranscriptCardStatus::Running => format!("⟳ Read · {total} resources"),
+            TranscriptCardStatus::Success if failed > 0 => {
+                format!("✓ Read · {succeeded}/{total} resources")
+            }
+            TranscriptCardStatus::Success => format!("✓ Read · {total} resources"),
+            TranscriptCardStatus::Failed => format!("✗ Read · {total} resources"),
+            _ => format!("Read · {total} resources"),
+        }
+    } else {
+        match status {
+            TranscriptCardStatus::Running => "⟳ Read",
+            TranscriptCardStatus::Success => "✓ Read",
+            TranscriptCardStatus::Failed => "✗ Read",
+            _ => "Read",
+        }
+        .to_string()
+    };
+    let card_body = if status == TranscriptCardStatus::Running {
+        targets.join("\n")
+    } else if multi {
+        read_multi_body(&targets, results)
+    } else {
+        let target = targets.first().cloned().unwrap_or_default();
+        if status == TranscriptCardStatus::Failed {
+            let error = detail
+                .and_then(read_single_error)
+                .unwrap_or_else(|| "read failed".to_string());
+            format!("{target}\n{error}")
+        } else {
+            format!("{target}\n{} lines", read_line_count(detail))
+        }
+    };
+    TranscriptCard {
+        id,
+        role: TranscriptCardRole::Read,
+        status,
+        title,
+        metadata: Vec::new(),
+        body: sanitize_display_controls(&card_body),
+        assistant_lines: Vec::new(),
+        children: Vec::new(),
+        squad: None,
+    }
+}
+
+fn read_targets(params: &serde_json::Value) -> Option<Vec<String>> {
+    params
+        .get("paths")
+        .and_then(serde_json::Value::as_array)
+        .map(|paths| {
+            paths
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(sanitize_read_target)
+                .collect()
+        })
+        .or_else(|| {
+            params
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .map(|path| vec![sanitize_read_target(path)])
+        })
+}
+
+fn sanitize_read_target(text: &str) -> String {
+    sanitize_display_controls(text)
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect()
+}
+
+fn read_multi_body(targets: &[String], results: Option<&Vec<serde_json::Value>>) -> String {
+    targets
+        .iter()
+        .enumerate()
+        .map(|(index, target)| {
+            let result = results.and_then(|items| items.get(index));
+            if result
+                .and_then(|item| item.get("success"))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+            {
+                format!("✓ {target}")
+            } else {
+                format!(
+                    "✗ {target}\n  {}",
+                    result
+                        .and_then(|item| item.get("error"))
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(read_first_non_empty_line)
+                        .unwrap_or_else(|| "read failed".to_string())
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn read_usize(detail: Option<&crate::output::ToolActivityDetail>, key: &str) -> Option<usize> {
+    detail?
+        .metadata
+        .get(key)?
+        .as_u64()
+        .and_then(|value| usize::try_from(value).ok())
+}
+
+fn read_single_error(detail: &crate::output::ToolActivityDetail) -> Option<String> {
+    detail
+        .metadata
+        .get("error")
+        .and_then(serde_json::Value::as_str)
+        .and_then(read_first_non_empty_line)
+        .or_else(|| read_first_non_empty_line(detail.output.as_ref()))
+}
+
+fn read_first_non_empty_line(text: &str) -> Option<String> {
+    sanitize_display_controls(text)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
+}
+
+fn read_line_count(detail: Option<&crate::output::ToolActivityDetail>) -> usize {
+    let seen_lines = detail
+        .and_then(|detail| {
+            detail.metadata.get("hashline_seen_lines").or_else(|| {
+                detail
+                    .metadata
+                    .get("results")
+                    .and_then(serde_json::Value::as_array)
+                    .and_then(|results| results.first())
+                    .and_then(|result| result.get("hashline_seen_lines"))
+            })
+        })
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::len);
+    seen_lines.unwrap_or_else(|| detail.map_or(0, |detail| detail.output.lines().count()))
+}
+
+fn bash_card(
+    state: &MissionControlState,
+    id: TranscriptCardId,
+    link: Option<TranscriptActivityLink>,
+    body: &str,
+) -> TranscriptCard {
+    let node = link
+        .as_ref()
+        .and_then(|link| state.nodes.get(&link.activity_id));
+    let detail = node.and_then(|node| node.tool_detail.as_ref());
+    let mut status = node
+        .map(|node| transcript_status_from_activity(node.status))
+        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
+        .unwrap_or_else(|| status_from_tool_body(body));
+    if status == TranscriptCardStatus::Failed && bash_was_canceled(detail) {
+        status = TranscriptCardStatus::Canceled;
+    }
+    let timed_out = detail
+        .and_then(|detail| detail.metadata.get("timed_out"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let exit_code = detail
+        .and_then(|detail| detail.metadata.get("exit_code"))
+        .and_then(serde_json::Value::as_i64);
+    let command = detail
+        .and_then(bash_command)
+        .or_else(|| node.and_then(|node| bash_command_from_preview(&node.preview)))
+        .or_else(|| node.and_then(|node| bash_command_from_activity_label(&node.metadata.label)))
+        .unwrap_or_default();
+    let title = bash_title(status, timed_out, exit_code);
+    let mut body_lines = Vec::new();
+    if !command.is_empty() {
+        body_lines.push(command);
+    }
+    match status {
+        TranscriptCardStatus::Running => {}
+        TranscriptCardStatus::Success => {
+            let lines = bash_output_line_count(detail);
+            body_lines.push(format!(
+                "{lines} {}",
+                if lines == 1 { "line" } else { "lines" }
+            ));
+        }
+        TranscriptCardStatus::Failed if timed_out => {
+            let timeout = detail
+                .and_then(|detail| detail.params.get("timeout"))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(30);
+            body_lines.push(format!("timed out after {timeout}s"));
+        }
+        TranscriptCardStatus::Failed => body_lines.push(
+            bash_failure_reason(detail)
+                .or_else(|| node.and_then(|node| first_non_empty_line(&node.preview)))
+                .unwrap_or_else(|| "command failed".to_string()),
+        ),
+        TranscriptCardStatus::Canceled => body_lines.push("canceled".to_string()),
+        TranscriptCardStatus::None => {}
+    }
+    TranscriptCard {
+        id,
+        role: TranscriptCardRole::Bash,
+        status,
+        title,
+        metadata: Vec::new(),
+        body: body_lines.join("\n"),
+        assistant_lines: Vec::new(),
+        children: Vec::new(),
+        squad: None,
+    }
+}
+
+fn bash_title(status: TranscriptCardStatus, timed_out: bool, exit_code: Option<i64>) -> String {
+    if timed_out {
+        return "✗ Bash · timed out".to_string();
+    }
+    let title = match status {
+        TranscriptCardStatus::Running => "⟳ Bash",
+        TranscriptCardStatus::Success => "✓ Bash",
+        TranscriptCardStatus::Failed => "✗ Bash",
+        TranscriptCardStatus::Canceled => "✗ Bash · canceled",
+        TranscriptCardStatus::None => "Bash",
+    };
+    if matches!(
+        status,
+        TranscriptCardStatus::Success | TranscriptCardStatus::Failed
+    ) && let Some(exit_code) = exit_code
+    {
+        format!("{title} · exit {exit_code}")
+    } else {
+        title.to_string()
+    }
+}
+
+fn bash_command(detail: &crate::output::ToolActivityDetail) -> Option<String> {
+    ["command", "cmd"].iter().find_map(|key| {
+        detail
+            .params
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(str::to_string)
+    })
+}
+
+fn bash_command_from_preview(preview: &str) -> Option<String> {
+    preview.lines().find_map(|line| {
+        line.strip_prefix("COMMAND:")
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(transcript::sanitize_preview)
+    })
+}
+
+fn bash_command_from_activity_label(label: &str) -> Option<String> {
+    let label = label.trim();
+    ["bash", "shell"].iter().find_map(|prefix| {
+        label
+            .strip_prefix(prefix)
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(transcript::sanitize_preview)
+    })
+}
+
+fn bash_output_line_count(detail: Option<&crate::output::ToolActivityDetail>) -> usize {
+    ["stdout", "stderr"]
+        .iter()
+        .filter_map(|key| {
+            detail?
+                .metadata
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+        })
+        .map(|stream| stream.lines().count())
+        .sum()
+}
+
+fn bash_failure_reason(detail: Option<&crate::output::ToolActivityDetail>) -> Option<String> {
+    let detail = detail?;
+    detail
+        .metadata
+        .get("cleanup_warning")
+        .and_then(serde_json::Value::as_str)
+        .and_then(first_non_empty_line)
+        .or_else(|| {
+            (detail
+                .metadata
+                .get("stdout_truncated")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+                || detail
+                    .metadata
+                    .get("stderr_truncated")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true))
+            .then(|| "output truncated".to_string())
+        })
+        .or_else(|| {
+            detail
+                .metadata
+                .get("stderr")
+                .and_then(serde_json::Value::as_str)
+                .and_then(first_non_empty_line)
+        })
+        .or_else(|| bash_error_from_output(detail.output.as_ref()))
+}
+
+fn bash_was_canceled(detail: Option<&crate::output::ToolActivityDetail>) -> bool {
+    detail.is_some_and(|detail| {
+        detail
+            .output
+            .lines()
+            .map(str::trim)
+            .any(|line| line == "prompt canceled")
+    })
+}
+
+fn bash_error_from_output(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .find(|line| {
+            !line.is_empty()
+                && !matches!(*line, "stdout:" | "stderr:")
+                && !line.starts_with("[output truncated:")
+        })
+        .map(|line| normalize_inline_separators(&redact_sensitive_text(line)))
 }
 
 fn tool_card(

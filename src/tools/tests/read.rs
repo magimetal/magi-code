@@ -144,7 +144,11 @@ fn read_multi_file_preserves_successes_and_reports_file_errors() {
 
     let result = runtime.dispatch("read", json!({"paths":["ok.txt", "missing.txt"]}));
 
-    assert!(!result.success);
+    assert!(
+        result.success,
+        "partial read should succeed: {}",
+        result.content
+    );
     assert!(
         result.content.contains("--- FILE: ok.txt ---\n["),
         "{}",
@@ -192,7 +196,7 @@ fn read_multi_file_reports_oversized_file_without_hiding_other_files() {
 
     let result = runtime.dispatch("read", json!({"paths":["ok.txt", "big.txt"]}));
 
-    assert!(!result.success);
+    assert!(result.success, "{}", result.content);
     assert!(
         result.content.contains("--- FILE: ok.txt ---\n["),
         "{}",
@@ -201,6 +205,44 @@ fn read_multi_file_reports_oversized_file_without_hiding_other_files() {
     assert!(result.content.contains("\n1:ok"), "{}", result.content);
     assert!(result.content.contains("--- FILE: big.txt ---\nERROR:"));
     assert!(result.content.contains("read limit"));
+}
+
+#[test]
+fn read_multi_file_fails_only_when_all_resources_fail() {
+    let (_temp, runtime) = runtime();
+
+    let result = runtime.dispatch("read", json!({"paths":["missing-a.txt", "missing-b.txt"]}));
+
+    assert!(!result.success);
+    assert_eq!(result.metadata["succeeded"], 0);
+    assert_eq!(result.metadata["failed"], 2);
+    assert_eq!(result.metadata["results"].as_array().map(Vec::len), Some(2));
+    assert!(
+        result
+            .content
+            .contains("--- FILE: missing-a.txt ---\nERROR:")
+    );
+    assert!(
+        result
+            .content
+            .contains("--- FILE: missing-b.txt ---\nERROR:")
+    );
+}
+
+#[test]
+fn read_multi_file_aggregate_truncation_preserves_prior_success() {
+    let (temp, runtime) = runtime();
+    fs::write(temp.path().join("large.txt"), "line\n".repeat(209_700)).unwrap();
+    fs::write(temp.path().join("later.txt"), "later\n").unwrap();
+
+    let result = runtime.dispatch("read", json!({"paths":["large.txt:raw", "later.txt"]}));
+
+    assert!(result.success, "{}", result.content);
+    assert_eq!(result.metadata["succeeded"], 2);
+    assert_eq!(result.metadata["failed"], 0);
+    assert_eq!(result.metadata["aggregate_truncated"], true);
+    assert_eq!(result.metadata["truncated"], true);
+    assert_eq!(result.metadata["results"].as_array().map(Vec::len), Some(2));
 }
 
 #[test]

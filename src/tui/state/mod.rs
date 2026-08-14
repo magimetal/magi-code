@@ -745,54 +745,6 @@ impl MissionControlState {
         .map(|position| TextPosition::new(position.byte, usize::from(row), position.col))
     }
 
-    pub(crate) fn transcript_activity_button_for_cell(
-        &self,
-        row: u16,
-        column: u16,
-        visible_rows: u16,
-        wrap_width: u16,
-    ) -> Option<ActivityId> {
-        let render_scroll = self.transcript_render_scroll(visible_rows, wrap_width);
-        super::transcript_cards::activity_button_for_visual_cell(
-            self,
-            render_scroll.saturating_add(usize::from(row)),
-            usize::from(column),
-            wrap_width,
-        )
-    }
-
-    pub(crate) fn select_activity_id(&mut self, id: &ActivityId) -> bool {
-        if !self.nodes.contains_key(id) {
-            return false;
-        }
-
-        let previous_selection = self.selected_activity_id();
-        let mut parent = self.nodes.get(id).and_then(|node| node.parent_id.clone());
-        let mut expanded_changed = false;
-        while let Some(parent_id) = parent {
-            expanded_changed |= self.expanded.insert(parent_id.clone());
-            parent = self
-                .nodes
-                .get(&parent_id)
-                .and_then(|node| node.parent_id.clone());
-        }
-        if expanded_changed {
-            self.invalidate_activity_render_cache();
-        }
-
-        let Some(index) = self.visible_node_index(id) else {
-            return expanded_changed;
-        };
-        let visible_len = self.visible_node_count();
-        let selected_changed = self.selected != index;
-        self.selected = index;
-        self.activity_follow_tail = index >= visible_len.saturating_sub(1);
-        if selected_changed || previous_selection.as_ref() != Some(id) {
-            self.reset_detail();
-        }
-        expanded_changed || selected_changed
-    }
-
     pub(crate) fn show_copy_success_toast(&mut self, now: Instant) {
         self.toast = Some(ToastState::new(
             COPIED_TO_CLIPBOARD,

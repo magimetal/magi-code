@@ -706,7 +706,7 @@ fn cached_transcript_lines_reuses_width_cache() {
         cached_render_line_text(&second),
         cached_render_line_text(&narrow)
     );
-    assert!(cached_render_line_text(&second).contains('┌'));
+    assert!(!cached_render_line_text(&second).contains('┌'));
     assert!(!cached_render_line_text(&narrow).contains('┌'));
 }
 
@@ -776,7 +776,7 @@ fn active_assistant_row_mutation_changes_generation_and_refreshes_cache() {
 }
 
 #[test]
-fn linked_activity_update_changes_generation_only_for_affected_entries() {
+fn linked_read_activity_update_changes_generation_without_showing_content_preview() {
     let mut state = MissionControlState::default();
     let call = test_tool_call(
         "call_read",
@@ -785,7 +785,7 @@ fn linked_activity_update_changes_generation_only_for_affected_entries() {
     );
     let id = ActivityId::new(call.id.clone());
     apply_tool_started(&mut state, call, "read src/lib.rs");
-    let _ = state.cached_transcript_lines(80);
+    let before = cached_render_line_text(&state.cached_transcript_lines(80));
     let generation = state.transcript_visual_generation();
 
     state.apply_activity_event(ActivityEvent::Delta {
@@ -801,10 +801,11 @@ fn linked_activity_update_changes_generation_only_for_affected_entries() {
     let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
 
     assert_ne!(state.transcript_visual_generation(), generation);
-    assert!(rendered.contains("fresh preview"), "{rendered}");
+    assert_eq!(rendered, before);
+    assert!(!rendered.contains("fresh preview"), "{rendered}");
 }
 #[test]
-fn activity_events_reproject_only_affected_linked_transcript_card() {
+fn activity_events_reproject_only_affected_linked_read_card() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "first".to_string(),
@@ -841,7 +842,7 @@ fn activity_events_reproject_only_affected_linked_transcript_card() {
 
     assert_eq!(project_entry_count_for_test(), 1);
     assert!(rendered.contains("historical answer"), "{rendered}");
-    assert!(rendered.contains("fresh preview"), "{rendered}");
+    assert!(!rendered.contains("fresh preview"), "{rendered}");
 
     reset_project_entry_count_for_test();
     state.apply_activity_event(ActivityEvent::Finished {
@@ -866,7 +867,7 @@ fn activity_events_reproject_only_affected_linked_transcript_card() {
 
     assert_eq!(project_entry_count_for_test(), 0);
     assert!(rendered.contains("historical answer"), "{rendered}");
-    assert!(rendered.contains("fresh preview"), "{rendered}");
+    assert!(!rendered.contains("fresh preview"), "{rendered}");
 }
 
 #[test]
@@ -952,7 +953,7 @@ fn cached_transcript_lines_reprojects_only_changed_transcript_card() {
 
     assert_eq!(project_entry_count_for_test(), 1);
     assert!(rendered.contains("historical answer"));
-    assert!(rendered.contains("read"));
+    assert!(rendered.contains("Read"));
 }
 
 #[test]
@@ -1315,7 +1316,15 @@ fn multi_file_read_result_detail_and_transcript_show_path_values() {
             "read",
             true,
             "--- FILE: a.txt ---\na\n--- FILE: b.txt ---\nb",
-            serde_json::json!({}),
+            serde_json::json!({
+                "files": 2,
+                "succeeded": 2,
+                "failed": 0,
+                "results": [
+                    {"requested_path":"a.txt", "success":true},
+                    {"requested_path":"b.txt", "success":true}
+                ]
+            }),
         ),
     );
 
@@ -1327,7 +1336,9 @@ fn multi_file_read_result_detail_and_transcript_show_path_values() {
     assert!(!detail.contains("activity preview truncated"), "{detail}");
 
     let visual = state.transcript_visual_text();
-    assert!(visual.contains("✓ read 2 files"), "{visual}");
+    assert!(visual.contains("✓ Read · 2 resources"), "{visual}");
+    assert!(visual.contains("✓ a.txt"), "{visual}");
+    assert!(visual.contains("✓ b.txt"), "{visual}");
     assert!(!visual.contains("TOOL START"), "{visual}");
     assert!(!visual.contains("activity preview truncated"), "{visual}");
 }
@@ -1551,7 +1562,7 @@ fn transcript_visual_text_adds_scannable_role_blocks() {
 
     assert_eq!(
         state.transcript_visual_text(),
-        "👤You\n  inspect\n  then summarize\n\n🤖Assistant …\n  I'll read."
+        "  User: inspect\n  then summarize\n\n🤖Assistant …\n  I'll read."
     );
 }
 
@@ -1593,7 +1604,7 @@ fn transcript_run_finish_reset_clears_streaming_assistant_label() {
 }
 
 #[test]
-fn transcript_visual_text_adds_separator_before_later_user_turns() {
+fn transcript_visual_text_has_no_separator_before_later_user_turns() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "first".to_string(),
@@ -1607,7 +1618,7 @@ fn transcript_visual_text_adds_separator_before_later_user_turns() {
 
     assert_eq!(
         state.transcript_visual_text(),
-        "👤You\n  first\n\n🤖Assistant\n  answer\n\n── user turn ──\n👤You\n  second"
+        "  User: first\n\n🤖Assistant\n  answer\n\n  User: second"
     );
 }
 
@@ -1716,36 +1727,30 @@ fn transcript_mouse_hit_testing_uses_word_wrap_for_spaces_and_long_words() {
     };
     let visual = state.transcript_visual_text();
 
-    assert_eq!(state.transcript_visual_rows(8), 7);
+    assert_eq!(state.transcript_visual_rows(8), 9);
     assert_eq!(
         state
-            .transcript_text_position_for_cell(2, 0, 10, 8)
+            .transcript_text_position_for_cell(2, 1, 10, 8)
             .map(|position| position.byte),
         Some(visual.find("alpha").unwrap().saturating_sub(2))
     );
     assert_eq!(
         state
-            .transcript_text_position_for_cell(2, 2, 10, 8)
+            .transcript_text_position_for_cell(2, 3, 10, 8)
             .map(|position| position.byte),
         visual.find("alpha")
     );
     assert_eq!(
         state
-            .transcript_text_position_for_cell(3, 0, 10, 8)
+            .transcript_text_position_for_cell(3, 1, 10, 8)
             .map(|position| position.byte),
-        visual.find("beta")
+        Some(visual.find("alpha").unwrap() + 4)
     );
     assert_eq!(
         state
-            .transcript_text_position_for_cell(4, 0, 10, 8)
+            .transcript_text_position_for_cell(6, 1, 10, 8)
             .map(|position| position.byte),
-        visual.find("superca")
-    );
-    assert_eq!(
-        state
-            .transcript_text_position_for_cell(5, 0, 10, 8)
-            .map(|position| position.byte),
-        Some(visual.find("superca").unwrap() + 8)
+        Some(visual.find("supercalifragilistic").unwrap() + 11)
     );
 }
 

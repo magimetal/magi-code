@@ -256,51 +256,36 @@ impl ToolRuntime {
             match self.read_one_resource(requested_path, offset, limit, cancellation) {
                 Ok(resource) => {
                     let body = resource.content;
-                    if append_multi_read_section(&mut output, requested_path, &body) {
-                        succeeded += 1;
-                        truncated |= resource.truncated;
-                        let mut summary = resource.metadata;
-                        summary.insert("requested_path".to_string(), json!(requested_path));
-                        summary.insert("success".to_string(), json!(true));
-                        summaries.push(Value::Object(summary));
-                    } else {
-                        failed += 1;
+                    succeeded += 1;
+                    truncated |= resource.truncated;
+                    let mut summary = resource.metadata;
+                    summary.insert("requested_path".to_string(), json!(requested_path));
+                    summary.insert("success".to_string(), json!(true));
+                    summaries.push(Value::Object(summary));
+                    if !append_multi_read_section(&mut output, requested_path, &body) {
                         aggregate_truncated = true;
                         truncated = true;
-                        summaries.push(json!({
-                            "requested_path": requested_path,
-                            "success": false,
-                            "error": "aggregate read output limit exceeded",
-                        }));
-                        break;
                     }
                 }
                 Err(error) => {
-                    let error_text = format!("ERROR: {error}");
-                    if !append_multi_read_section(&mut output, requested_path, &error_text) {
-                        aggregate_truncated = true;
-                        truncated = true;
-                        summaries.push(json!({
-                            "requested_path": requested_path,
-                            "success": false,
-                            "error": "aggregate read output limit exceeded",
-                        }));
-                        failed += 1;
-                        break;
-                    }
                     failed += 1;
                     summaries.push(json!({
                         "requested_path": requested_path,
                         "success": false,
                         "error": error.to_string(),
                     }));
+                    let error_text = format!("ERROR: {error}");
+                    if !append_multi_read_section(&mut output, requested_path, &error_text) {
+                        aggregate_truncated = true;
+                        truncated = true;
+                    }
                 }
             }
         }
 
         Ok(ToolResult {
             tool_name: tool_name::READ.to_string(),
-            success: failed == 0 && !aggregate_truncated,
+            success: succeeded > 0,
             content: output,
             metadata: json!({
                 (meta::PATHS): requested_paths,

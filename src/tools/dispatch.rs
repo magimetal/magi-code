@@ -469,9 +469,11 @@ mod tests {
         );
 
         assert!(
-            !outcome.result.success,
-            "aggregate multi-read should fail with one missing file"
+            outcome.result.success,
+            "partial multi-read should succeed when at least one resource succeeds"
         );
+        assert_eq!(outcome.result.metadata["succeeded"], 1);
+        assert_eq!(outcome.result.metadata["failed"], 1);
         assert_eq!(outcome.touched_paths.len(), 1);
         let touched = &outcome.touched_paths[0];
         assert_eq!(touched.canonical, file.canonicalize().unwrap());
@@ -480,6 +482,23 @@ mod tests {
         assert!(touched.inside_root);
         assert!(!touched.is_dir);
         assert!(!touched.self_authored_agents_md);
+    }
+
+    #[test]
+    fn touched_path_outcome_is_empty_when_all_multi_read_resources_fail() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let outcome = runtime.dispatch_with_context_outcome(
+            "read",
+            json!({"paths":["missing-a.rs", "missing-b.rs"]}),
+            ToolDispatchContext::new(None, None),
+        );
+
+        assert!(!outcome.result.success);
+        assert_eq!(outcome.result.metadata["succeeded"], 0);
+        assert_eq!(outcome.result.metadata["failed"], 2);
+        assert!(outcome.touched_paths.is_empty());
     }
 
     #[test]

@@ -4,9 +4,7 @@ mod visual_lines;
 
 #[cfg(test)]
 pub(crate) use copy_mapping::visual_text;
-pub(crate) use copy_mapping::{
-    activity_button_for_visual_cell, text_position_for_visual_cell, visual_text_for_width,
-};
+pub(crate) use copy_mapping::{text_position_for_visual_cell, visual_text_for_width};
 pub(crate) use projection::{TranscriptActivityLink, TranscriptCard};
 #[cfg(test)]
 pub(crate) use projection::{
@@ -28,13 +26,9 @@ pub(crate) use crate::{
     tui::{state::MissionControlState, theme::MATRIX_GREEN},
 };
 #[cfg(test)]
-pub(crate) use ratatui::{
-    style::Modifier,
-    text::{Line, Span},
-};
+pub(crate) use ratatui::text::{Line, Span};
 #[cfg(test)]
 pub(crate) use unicode_width::UnicodeWidthStr;
-
 #[cfg(test)]
 fn bounded_lines(text: &str, max_lines: usize) -> String {
     projection::bounded_lines(text, max_lines)
@@ -65,10 +59,10 @@ fn spans_display_width(spans: &[Span<'static>]) -> usize {
     visual_lines::spans_display_width(spans)
 }
 
+#[cfg(test)]
 pub(crate) const CARD_LAYOUT_MIN_WIDTH: u16 = 48;
 pub(super) const TOOL_PREVIEW_LINES: usize = 4;
 pub(super) const BASH_MODE_RESPONSE_TITLE: &str = "Bash Mode Response";
-pub(super) const ACTIVITY_BUTTON_LABEL: &str = "[view-activity]";
 pub(super) const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: usize = 2;
 pub(super) const PREVIEW_LINE_MAX_DISPLAY_WIDTH: usize = 240;
 

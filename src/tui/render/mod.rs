@@ -20,7 +20,7 @@ pub(crate) use modals::{
 use ratatui::{
     Frame,
     layout::{Alignment, Margin, Position, Rect, Size},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     symbols::scrollbar::{Set, VERTICAL},
     text::{Line, Span},
     widgets::{
@@ -37,6 +37,10 @@ pub(super) fn scroll_view_content_width(area: Rect) -> u16 {
     area.width.saturating_sub(1)
 }
 
+pub(super) fn transcript_scroll_view_content_width(area: Rect) -> u16 {
+    area.width.saturating_sub(2)
+}
+
 pub(super) fn render_scroll_view_persistent<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -48,6 +52,7 @@ pub(super) fn render_scroll_view_persistent<W: Widget>(
     render_scroll_view_persistent_impl(
         frame,
         area,
+        scroll_view_content_width(area),
         offset,
         content_height,
         None,
@@ -60,6 +65,7 @@ pub(super) fn render_scroll_view_persistent<W: Widget>(
 pub(super) fn render_scroll_view_persistent_with_metrics<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
+    content_width: u16,
     offset: u16,
     content_height: u16,
     scrollbar_content_length: usize,
@@ -71,6 +77,7 @@ pub(super) fn render_scroll_view_persistent_with_metrics<W: Widget>(
     render_scroll_view_persistent_impl(
         frame,
         area,
+        content_width,
         offset,
         content_height,
         Some((
@@ -87,6 +94,7 @@ pub(super) fn render_scroll_view_persistent_with_metrics<W: Widget>(
 fn render_scroll_view_persistent_impl<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
+    content_width: u16,
     offset: u16,
     content_height: u16,
     scrollbar_metrics: Option<(usize, usize, usize)>,
@@ -97,7 +105,7 @@ fn render_scroll_view_persistent_impl<W: Widget>(
         return;
     }
     let size = Size::new(
-        scroll_view_content_width(area),
+        content_width.min(area.width),
         content_height.max(area.height),
     );
     let mut view = ScrollView::new(size)
@@ -109,6 +117,17 @@ fn render_scroll_view_persistent_impl<W: Widget>(
         scroll_state.set_offset(Position::new(0, offset));
     }
     frame.render_stateful_widget(view, area, &mut *scroll_state);
+    if content_width < area.width {
+        frame.render_widget(
+            Block::default().style(Style::new().bg(MATRIX_GREEN.background)),
+            Rect::new(
+                area.x.saturating_add(content_width),
+                area.y,
+                area.width.saturating_sub(content_width),
+                area.height,
+            ),
+        );
+    }
     let mut scrollbar_state =
         if let Some((content_length, position, viewport_length)) = scrollbar_metrics {
             ScrollbarState::new(content_length)
@@ -126,10 +145,26 @@ fn render_scroll_view_persistent_impl<W: Widget>(
             begin: VERTICAL.begin,
             end: VERTICAL.end,
         })
-        .thumb_style(Style::new().fg(MATRIX_GREEN.green_bright).bg(Color::Reset))
-        .track_style(Style::new().fg(MATRIX_GREEN.green_dim).bg(Color::Reset))
-        .begin_style(Style::new().fg(MATRIX_GREEN.green_dim).bg(Color::Reset))
-        .end_style(Style::new().fg(MATRIX_GREEN.green_dim).bg(Color::Reset));
+        .thumb_style(
+            Style::new()
+                .fg(MATRIX_GREEN.green_bright)
+                .bg(MATRIX_GREEN.background),
+        )
+        .track_style(
+            Style::new()
+                .fg(MATRIX_GREEN.green_dim)
+                .bg(MATRIX_GREEN.background),
+        )
+        .begin_style(
+            Style::new()
+                .fg(MATRIX_GREEN.green_dim)
+                .bg(MATRIX_GREEN.background),
+        )
+        .end_style(
+            Style::new()
+                .fg(MATRIX_GREEN.green_dim)
+                .bg(MATRIX_GREEN.background),
+        );
     frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
 }
 pub(super) fn render_scrollbar(
@@ -152,10 +187,26 @@ pub(super) fn render_scrollbar(
             begin: VERTICAL.begin,
             end: VERTICAL.end,
         })
-        .thumb_style(Style::new().fg(MATRIX_GREEN.green_bright).bg(Color::Reset))
-        .track_style(Style::new().fg(MATRIX_GREEN.green_dim).bg(Color::Reset))
-        .begin_style(Style::new().fg(MATRIX_GREEN.green_dim).bg(Color::Reset))
-        .end_style(Style::new().fg(MATRIX_GREEN.green_dim).bg(Color::Reset));
+        .thumb_style(
+            Style::new()
+                .fg(MATRIX_GREEN.green_bright)
+                .bg(MATRIX_GREEN.background),
+        )
+        .track_style(
+            Style::new()
+                .fg(MATRIX_GREEN.green_dim)
+                .bg(MATRIX_GREEN.background),
+        )
+        .begin_style(
+            Style::new()
+                .fg(MATRIX_GREEN.green_dim)
+                .bg(MATRIX_GREEN.background),
+        )
+        .end_style(
+            Style::new()
+                .fg(MATRIX_GREEN.green_dim)
+                .bg(MATRIX_GREEN.background),
+        );
     frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
 }
 pub(super) fn render_scroll_view_persistent_state<W: Widget>(
@@ -339,10 +390,25 @@ pub(super) fn render_overlay_fill_horizontal(frame: &mut Frame<'_>, block_inner:
     pane_text_area(block_inner)
 }
 
+pub(crate) fn transcript_title_area_for_pane(area: Rect) -> Rect {
+    let surface = inset_when_space_allows(area, 1, 1);
+    Rect::new(
+        surface.x,
+        surface.y,
+        surface.width,
+        u16::from(surface.height > 0),
+    )
+}
+
 pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
-    let y = area.y.saturating_add(u16::from(area.height > 0));
-    let height = area.height.saturating_sub(u16::from(area.height > 0));
-    pane_text_area(Rect::new(area.x, y, area.width, height))
+    let surface = inset_when_space_allows(area, 1, 1);
+    let title_height = u16::from(surface.height > 0);
+    Rect::new(
+        surface.x,
+        surface.y.saturating_add(title_height),
+        surface.width,
+        surface.height.saturating_sub(title_height),
+    )
 }
 
 pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {

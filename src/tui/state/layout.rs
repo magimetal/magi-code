@@ -620,11 +620,6 @@ impl MissionControlState {
             .get(index)
             .map(|(_, id)| id.clone())
     }
-    pub(crate) fn visible_node_index(&self, target: &ActivityId) -> Option<usize> {
-        self.cached_visible_nodes()
-            .iter()
-            .position(|(_, id)| id == target)
-    }
 
     pub(crate) fn visible_activity_ids(&self) -> Vec<ActivityId> {
         self.cached_visible_nodes()

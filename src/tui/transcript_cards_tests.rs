@@ -51,6 +51,286 @@ fn linked_tool_state(
     state
 }
 
+fn read_card_state(
+    id: &str,
+    status: ActivityStatus,
+    params: serde_json::Value,
+    metadata: serde_json::Value,
+    output: &str,
+) -> MissionControlState {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new(id);
+    state.transcript.push_back(format!(
+        "tool: {} read",
+        status_mark(transcript_status_from_activity(status))
+    ));
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: id.clone(),
+            tool_name: "read".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id,
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "read".into(),
+            label: "read".into(),
+            params,
+            metadata,
+            status,
+            output: output.into(),
+            applied_diff: None,
+        },
+    });
+    state
+}
+
+fn read_result(requested_path: &str, success: bool, error: Option<&str>) -> serde_json::Value {
+    let mut result = serde_json::json!({
+        "requested_path": requested_path,
+        "success": success,
+    });
+    if let Some(error) = error {
+        result["error"] = serde_json::Value::String(error.to_string());
+    }
+    result
+}
+fn bash_card_state(
+    id: &str,
+    tool_name: &str,
+    status: ActivityStatus,
+    params: serde_json::Value,
+    metadata: serde_json::Value,
+    output: &str,
+) -> MissionControlState {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new(id);
+    state.transcript.push_back(format!(
+        "tool: {} {tool_name}",
+        status_mark(transcript_status_from_activity(status))
+    ));
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: id.clone(),
+            tool_name: tool_name.to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id,
+        detail: crate::output::ToolActivityDetail {
+            tool_name: tool_name.into(),
+            label: tool_name.into(),
+            params,
+            metadata,
+            status,
+            output: output.into(),
+            applied_diff: None,
+        },
+    });
+    state
+}
+
+#[test]
+fn read_card_projects_single_running_success_failure_and_selectors() {
+    let running = read_card_state(
+        "read-running",
+        ActivityStatus::Running,
+        serde_json::json!({"path":"src/lib.rs:raw:2-3"}),
+        serde_json::json!({}),
+        "",
+    );
+    let running = &project_cards(&running)[0];
+    assert_eq!(running.role, TranscriptCardRole::Read);
+    assert_eq!(running.title, "⟳ Read");
+    assert_eq!(running.body, "src/lib.rs:raw:2-3");
+
+    let success = read_card_state(
+        "read-success",
+        ActivityStatus::Success,
+        serde_json::json!({"path":"skill://rust-dev:3+"}),
+        serde_json::json!({"hashline_seen_lines":[3,4]}),
+        "secret file content",
+    );
+    let success = &project_cards(&success)[0];
+    assert_eq!(success.title, "✓ Read");
+    assert_eq!(success.body, "skill://rust-dev:3+\n2 lines");
+    assert!(!success.body.contains("secret file content"));
+
+    let failed = read_card_state(
+        "read-failed",
+        ActivityStatus::Failed,
+        serde_json::json!({"path":"docs/missing.md"}),
+        serde_json::json!({}),
+        "No such file or directory\nbacktrace omitted",
+    );
+    let failed = &project_cards(&failed)[0];
+    assert_eq!(failed.title, "✗ Read");
+    assert_eq!(failed.body, "docs/missing.md\nNo such file or directory");
+}
+
+#[test]
+fn read_card_projects_multi_all_partial_and_all_failed_in_request_order() {
+    let all = read_card_state(
+        "read-all",
+        ActivityStatus::Success,
+        serde_json::json!({"paths":["src/lib.rs", "https://example.com:raw", "issue://42"]}),
+        serde_json::json!({
+            "files":3,
+            "succeeded":3,
+            "failed":0,
+            "results":[
+                read_result("src/lib.rs", true, None),
+                read_result("https://example.com:raw", true, None),
+                read_result("issue://42", true, None)
+            ]
+        }),
+        "unshown content",
+    );
+    let all = &project_cards(&all)[0];
+    assert_eq!(all.title, "✓ Read · 3 resources");
+    assert_eq!(
+        all.body,
+        "✓ src/lib.rs\n✓ https://example.com:raw\n✓ issue://42"
+    );
+
+    let partial = read_card_state(
+        "read-partial",
+        ActivityStatus::Success,
+        serde_json::json!({"paths":["src/lib.rs", "docs/missing.md", "pr://7"]}),
+        serde_json::json!({
+            "files":3,
+            "succeeded":2,
+            "failed":1,
+            "aggregate_truncated":true,
+            "results":[
+                read_result("src/lib.rs", true, None),
+                read_result("docs/missing.md", false, Some("No such file or directory")),
+                read_result("pr://7", true, None)
+            ]
+        }),
+        "unshown content",
+    );
+    let partial = &project_cards(&partial)[0];
+    assert_eq!(partial.title, "✓ Read · 2/3 resources");
+    assert_eq!(
+        partial.body,
+        "✓ src/lib.rs\n✗ docs/missing.md\n  No such file or directory\n✓ pr://7"
+    );
+
+    let failed = read_card_state(
+        "read-none",
+        ActivityStatus::Failed,
+        serde_json::json!({"paths":["missing-a", "missing-b"]}),
+        serde_json::json!({
+            "files":2,
+            "succeeded":0,
+            "failed":2,
+            "results":[
+                read_result("missing-a", false, Some("first failure")),
+                read_result("missing-b", false, Some("second failure"))
+            ]
+        }),
+        "",
+    );
+    let failed = &project_cards(&failed)[0];
+    assert_eq!(failed.title, "✗ Read · 2 resources");
+    assert!(failed.body.contains("✗ missing-a\n  first failure"));
+    assert!(failed.body.contains("✗ missing-b\n  second failure"));
+}
+
+#[test]
+fn read_card_treats_one_element_paths_as_single_resource() {
+    let state = read_card_state(
+        "read-one-paths",
+        ActivityStatus::Success,
+        serde_json::json!({"paths":["session://abc:2"]}),
+        serde_json::json!({
+            "files":1,
+            "succeeded":1,
+            "failed":0,
+            "results":[{
+                "requested_path":"session://abc:2",
+                "success":true,
+                "hashline_seen_lines":[2]
+            }]
+        }),
+        "selected session line",
+    );
+
+    let card = &project_cards(&state)[0];
+    assert_eq!(card.title, "✓ Read");
+    assert_eq!(card.body, "session://abc:2\n1 lines");
+}
+
+#[test]
+fn read_card_preserves_targets_errors_and_copy_text_except_display_controls() {
+    let state = read_card_state(
+        "read-safe",
+        ActivityStatus::Failed,
+        serde_json::json!({
+            "path":"https://user:secret@example.com/file?token=literal\u{1b}[31m:raw:2-4\nforged\trow\u{1b}]0;hidden\u{7}"
+        }),
+        serde_json::json!({}),
+        "authorization: Bearer useful-error\u{1b}[2J\nraw file contents",
+    );
+    let card = &project_cards(&state)[0];
+    let target = "https://user:secret@example.com/file?token=literal:raw:2-4forgedrow";
+    assert_eq!(
+        card.body,
+        format!("{target}\nauthorization: Bearer useful-error")
+    );
+    assert!(!card.body.contains('\u{1b}'));
+    assert!(!card.body.contains('\u{7}'));
+    assert!(!card.body.contains("hidden"));
+    assert!(!card.body.contains("raw file contents"));
+
+    for width in [1, 2, 12] {
+        let copied = visual_text_for_width(&state, width);
+        assert!(copied.contains("Read"), "width {width}: {copied:?}");
+        assert!(copied.contains(target), "width {width}: {copied:?}");
+        assert!(
+            copied.contains("authorization: Bearer useful-error"),
+            "width {width}: {copied:?}"
+        );
+        assert!(!copied.contains("raw file contents"));
+        assert!(!copied.contains("STATUS:"));
+        assert!(!copied.contains("OUTPUT:"));
+        assert!(!copied.contains('\u{1b}'));
+    }
+}
+
+#[test]
+fn read_card_preserves_multi_resource_errors_except_display_controls() {
+    let state = read_card_state(
+        "read-multi-safe",
+        ActivityStatus::Success,
+        serde_json::json!({"paths":["ok?api_key=literal", "missing?token=literal\nforged\trow\u{1b}[31m"]}),
+        serde_json::json!({
+            "files":2,
+            "succeeded":1,
+            "failed":1,
+            "results":[
+                read_result("ok?api_key=literal", true, None),
+                read_result(
+                    "missing?token=literal\nforged\trow\u{1b}[31m",
+                    false,
+                    Some("authorization: Bearer useful-error\u{1b}]0;hidden\u{7}")
+                )
+            ]
+        }),
+        "unshown content",
+    );
+
+    let card = &project_cards(&state)[0];
+    assert_eq!(card.title, "✓ Read · 1/2 resources");
+    assert_eq!(
+        card.body,
+        "✓ ok?api_key=literal\n✗ missing?token=literalforgedrow\n  authorization: Bearer useful-error"
+    );
+}
+
 #[test]
 fn projects_core_transcript_roles_and_stable_ids() {
     let mut state = MissionControlState::default();
@@ -77,7 +357,7 @@ fn projects_core_transcript_roles_and_stable_ids() {
     );
     assert_eq!(cards[0].id.entry_index, 0);
     assert_eq!(cards[2].id.entry_index, 2);
-    assert_eq!(cards[0].title, "👤You");
+    assert_eq!(cards[0].title, "");
     assert_eq!(cards[1].title, "🧠Reasoning Summary");
     assert_eq!(cards[2].title, "🤖Assistant");
 }
@@ -216,28 +496,139 @@ fn bash_mode_tool_card_uses_full_activity_preview_inline() {
 }
 
 #[test]
-fn normal_bash_tool_card_keeps_compact_preview() {
-    let state = linked_tool_state(
+fn normal_bash_tool_card_uses_structured_command_and_result_summary() {
+    let state = bash_card_state(
         "call_bash",
         "bash",
-        "bash printf",
         ActivityStatus::Success,
-        Vec::new(),
-        "STATUS: success\nCOMMAND: printf\nEXIT_CODE: 0\nOUTPUT:\none\ntwo\nthree\nfour\nfive\n",
+        serde_json::json!({"command":"printf hi"}),
+        serde_json::json!({
+            "exit_code":0,
+            "timed_out":false,
+            "stdout":"one\ntwo\nthree\nfour\nfive\n",
+            "stderr":""
+        }),
+        "stdout:\none\ntwo\nthree\nfour\nfive\nstderr:\n",
     );
 
     let cards = project_cards(&state);
-    assert_eq!(cards[0].title, "bash");
-    assert_eq!(cards[0].body.lines().count(), TOOL_PREVIEW_LINES);
-    assert!(cards[0].body.contains("OUTPUT:"), "{}", cards[0].body);
-    assert!(!cards[0].body.contains("one"), "{}", cards[0].body);
+    assert_eq!(cards[0].role, TranscriptCardRole::Bash);
+    assert_eq!(cards[0].title, "✓ Bash · exit 0");
+    assert_eq!(cards[0].body, "printf hi\n5 lines");
 
     let visual = state.transcript_visual_text();
     assert!(
-        visual.contains("🔧Tool: bash\n  STATUS: success"),
+        visual.contains("✓ Bash · exit 0\n  printf hi\n  5 lines"),
         "{visual}"
     );
-    assert!(!visual.contains("five"), "{visual}");
+    assert!(!visual.contains("🔧Tool:"), "{visual}");
+    assert!(!visual.contains("STATUS:"), "{visual}");
+    assert!(!visual.contains("COMMAND:"), "{visual}");
+    assert!(!visual.contains("OUTPUT:"), "{visual}");
+    assert!(!visual.contains("one"), "{visual}");
+}
+
+#[test]
+fn bash_card_projects_running_failure_timeout_cancel_and_alias() {
+    let running = bash_card_state(
+        "bash-running",
+        "shell",
+        ActivityStatus::Running,
+        serde_json::json!({"cmd":"cargo check"}),
+        serde_json::json!({}),
+        "",
+    );
+    let card = &project_cards(&running)[0];
+    assert_eq!(card.title, "⟳ Bash");
+    assert_eq!(card.body, "cargo check");
+
+    let failed = bash_card_state(
+        "bash-failed",
+        "bash",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"cargo test"}),
+        serde_json::json!({"exit_code":101,"timed_out":false,"stdout":"","stderr":"test parser failed\nmore"}),
+        "stdout:\n\nstderr:\ntest parser failed\nmore",
+    );
+    let card = &project_cards(&failed)[0];
+    assert_eq!(card.title, "✗ Bash · exit 101");
+    assert_eq!(card.body, "cargo test\ntest parser failed");
+
+    let timed_out = bash_card_state(
+        "bash-timeout",
+        "bash",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"sleep 60","timeout":9}),
+        serde_json::json!({"exit_code":null,"timed_out":true,"stdout":"","stderr":""}),
+        "stdout:\n\nstderr:\n",
+    );
+    let card = &project_cards(&timed_out)[0];
+    assert_eq!(card.title, "✗ Bash · timed out");
+    assert_eq!(card.body, "sleep 60\ntimed out after 9s");
+
+    let canceled = bash_card_state(
+        "bash-canceled",
+        "bash",
+        ActivityStatus::Canceled,
+        serde_json::json!({"command":"sleep 60"}),
+        serde_json::json!({}),
+        "prompt canceled",
+    );
+    let card = &project_cards(&canceled)[0];
+    assert_eq!(card.title, "✗ Bash · canceled");
+    assert_eq!(card.body, "sleep 60\ncanceled");
+
+    let runtime_canceled = bash_card_state(
+        "bash-runtime-canceled",
+        "bash",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"sleep 60"}),
+        serde_json::json!({}),
+        "prompt canceled",
+    );
+    let card = &project_cards(&runtime_canceled)[0];
+    assert_eq!(card.status, TranscriptCardStatus::Canceled);
+    assert_eq!(card.title, "✗ Bash · canceled");
+    assert_eq!(card.body, "sleep 60\ncanceled");
+}
+
+#[test]
+fn bash_card_handles_metadata_free_failure_truncation_and_cleanup_warning() {
+    let failed = bash_card_state(
+        "bash-preflight",
+        "bash",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"cat ../outside"}),
+        serde_json::json!({}),
+        "cwd-scope preflight rejected parent traversal",
+    );
+    assert_eq!(
+        project_cards(&failed)[0].body,
+        "cat ../outside\ncwd-scope preflight rejected parent traversal"
+    );
+
+    let truncated = bash_card_state(
+        "bash-truncated",
+        "bash",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"yes"}),
+        serde_json::json!({"exit_code":0,"stdout_truncated":true,"stderr_truncated":false,"stdout":"many","stderr":""}),
+        "stdout:\nmany\nstderr:\n\n[output truncated]",
+    );
+    assert_eq!(project_cards(&truncated)[0].body, "yes\noutput truncated");
+
+    let cleanup = bash_card_state(
+        "bash-cleanup",
+        "bash",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"sleep 1"}),
+        serde_json::json!({"cleanup_warning":"process cleanup incomplete"}),
+        "stdout:\n\nstderr:\n\n[process cleanup incomplete]",
+    );
+    assert_eq!(
+        project_cards(&cleanup)[0].body,
+        "sleep 1\nprocess cleanup incomplete"
+    );
 }
 
 #[test]
@@ -441,6 +832,81 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
 }
 
 #[test]
+fn wrapped_squad_child_keeps_body_background_and_selection_mapping() {
+    let mut state = MissionControlState::default();
+    let parent = ActivityId::new("squad_wrap");
+    state
+        .transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: parent.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("subagents • 1 tasks"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("squad_wrap/g1"),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 • depth 2 • wrapped selection fragment"),
+    });
+
+    let width = 24;
+    let lines = visual_lines(&state, width);
+    let wrapped = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.copyable
+                && (line.copy_text.contains("select") || line.copy_text.contains("fragment"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        wrapped.len() >= 2,
+        "expected wrapped child lines: {lines:?}"
+    );
+    assert_eq!(
+        visual_text_for_width(&state, width)
+            .matches("wrapped")
+            .count(),
+        1
+    );
+    for (_, line) in &wrapped {
+        assert!(
+            line.line
+                .spans
+                .iter()
+                .all(|span| span.style.bg == Some(MATRIX_GREEN.panel))
+        );
+    }
+    let (fragment_row, fragment_line) = wrapped
+        .iter()
+        .find(|(_, line)| line.copy_text.contains("fragment"))
+        .copied()
+        .expect("fragment on wrapped line");
+    let column = fragment_line.visual_copy_column_offset as usize
+        + UnicodeWidthStr::width(
+            &fragment_line.copy_text[..fragment_line.copy_text.find("fragment").expect("fragment")],
+        );
+    let position = text_position_for_visual_cell(&state, fragment_row, column, width)
+        .expect("wrapped Squad child selection position");
+    let copied = visual_text_for_width(&state, width);
+    assert_eq!(
+        &copied[position.byte..position.byte + "fragment".len()],
+        "fragment"
+    );
+}
+
+#[test]
 fn squad_card_handles_no_separator_label_shape() {
     let mut state = MissionControlState::default();
     let parent = ActivityId::new("call_parallel");
@@ -488,97 +954,49 @@ fn squad_card_handles_no_separator_label_shape() {
 }
 
 #[test]
-fn tool_card_headers_show_tool_label_while_body_keeps_metadata() {
-    let mut state = linked_tool_state(
-        "call_read",
-        "read",
-        "read src/tui/transcript_cards.rs",
+fn generic_tool_card_keeps_existing_preview_behavior() {
+    let state = linked_tool_state(
+        "call_dynamic",
+        "dynamic_tool",
+        "dynamic_tool inspect",
         ActivityStatus::Success,
-        vec![(
-            "path".to_string(),
-            "src/tui/transcript_cards.rs".to_string(),
-        )],
-        "STATUS: success\nPATH: src/tui/transcript_cards.rs\nOUTPUT:\ncontents",
+        vec![("path".to_string(), "src/lib.rs".to_string())],
+        "STATUS: success\nPATH: src/lib.rs\nOUTPUT:\ncontents",
     );
 
     let cards = project_cards(&state);
-    assert_eq!(cards[0].title, "read");
+    assert_eq!(cards[0].role, TranscriptCardRole::Tool);
+    assert_eq!(cards[0].title, "dynamic_tool");
     assert!(cards[0].body.contains("STATUS: success"));
-    assert!(cards[0].body.contains("PATH: src/tui/transcript_cards.rs"));
-
-    let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
-    let wide_header = line_text(&wide_lines[0].line);
-    assert!(wide_header.starts_with("┌─ 🔧Tool: read"), "{wide_header}");
-    assert!(!wide_header.starts_with("┌─ read"), "{wide_header}");
-    assert!(!wide_header.contains('✓'), "{wide_header}");
-    assert!(
-        !wide_header.contains("src/tui/transcript_cards.rs"),
-        "{wide_header}"
-    );
-    assert!(!wide_header.contains("STATUS"), "{wide_header}");
-
-    let compact_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH - 1);
-    let compact_header = line_text(&compact_lines[0].line);
-    assert_eq!(compact_header, "🔧Tool: read");
+    assert!(cards[0].body.contains("PATH: src/lib.rs"));
 
     let visual = state.transcript_visual_text();
     assert!(
-        visual.contains("🔧Tool: read\n  STATUS: success"),
+        visual.contains("🔧Tool: dynamic_tool\n  STATUS: success"),
         "{visual}"
     );
-    assert!(
-        visual.contains("PATH: src/tui/transcript_cards.rs"),
-        "{visual}"
-    );
-    assert!(
-        !visual.contains("🔧Tool: read src/tui/transcript_cards.rs\n  STATUS"),
-        "{visual}"
-    );
-
-    state.start_selection(
-        crate::tui::layout::TuiPane::Transcript,
-        crate::tui::input::selection::TextPosition::new(0, 0, 0),
-    );
-    state.update_selection(
-        crate::tui::layout::TuiPane::Transcript,
-        crate::tui::input::selection::TextPosition::new(visual.len(), 0, visual.len()),
-    );
-    let copied = state
-        .finish_selection(
-            crate::tui::layout::TuiPane::Transcript,
-            CARD_LAYOUT_MIN_WIDTH,
-        )
-        .expect("copied text");
-    assert!(
-        copied.contains("🔧Tool: read\n  STATUS: success"),
-        "{copied}"
-    );
-    assert!(!copied.contains('┌'), "{copied}");
+    assert!(visual.contains("PATH: src/lib.rs"), "{visual}");
 }
 
 #[test]
-fn bash_tool_card_header_omits_metadata_kept_in_body() {
-    let state = linked_tool_state(
-        "call_bash",
+fn bash_tool_card_header_and_body_use_dedicated_projection() {
+    let state = bash_card_state(
+        "call_bash_header",
         "bash",
-        "bash cargo check",
         ActivityStatus::Success,
-        vec![("exit_code".to_string(), "0".to_string())],
-        "STATUS: success\nCOMMAND: cargo check\nEXIT_CODE: 0\nOUTPUT:\nok",
+        serde_json::json!({"command":"cargo check"}),
+        serde_json::json!({"exit_code":0,"timed_out":false,"stdout":"ok","stderr":""}),
+        "stdout:\nok\nstderr:\n",
     );
 
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
     let wide_header = line_text(&wide_lines[0].line);
-    assert!(wide_header.starts_with("┌─ 🔧Tool: bash"), "{wide_header}");
-    assert!(!wide_header.starts_with("┌─ bash"), "{wide_header}");
+    assert!(wide_header.starts_with(" ✓ Bash · exit 0"), "{wide_header}");
+    assert!(!wide_header.contains("🔧Tool:"), "{wide_header}");
     assert!(!wide_header.contains("cargo check"), "{wide_header}");
 
     let visual = state.transcript_visual_text();
-    assert!(
-        visual.contains("🔧Tool: bash\n  STATUS: success"),
-        "{visual}"
-    );
-    assert!(visual.contains("COMMAND: cargo check"), "{visual}");
+    assert_eq!(visual, "✓ Bash · exit 0\n  cargo check\n  1 line");
 }
 
 #[test]
@@ -606,7 +1024,7 @@ fn subagents_card_header_uses_dispatch_name_without_task_metadata() {
 
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
     let wide_header = line_text(&wide_lines[0].line);
-    assert!(wide_header.starts_with("┌─ 🛰 Squad ──"), "{wide_header}");
+    assert!(wide_header.starts_with(" 🛰 Squad ──"), "{wide_header}");
     assert!(wide_header.contains("0/2"), "{wide_header}");
     // Raw tool-output noise stays out of the card.
     assert!(!wide_header.contains("TASK_COUNT"), "{wide_header}");
@@ -617,16 +1035,14 @@ fn subagents_card_header_uses_dispatch_name_without_task_metadata() {
         .map(|line| line_text(&line.line))
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(rendered.contains(ACTIVITY_BUTTON_LABEL), "{rendered}");
+    assert!(!rendered.contains("[view-activity]"), "{rendered}");
     assert!(!rendered.contains("TASK_COUNT"), "{rendered}");
     assert!(!rendered.contains("TASK_IDS"), "{rendered}");
 }
 
 #[test]
-fn tool_and_subagent_cards_expose_activity_button_without_copy_text() {
+fn tool_and_subagent_cards_have_no_activity_affordance() {
     let mut state = MissionControlState::default();
-    let tool_id = ActivityId::new("call_read");
-    let batch_id = ActivityId::new("call_parallel");
     state
         .transcript
         .push_back("tool: ✓ read • done".to_string());
@@ -636,279 +1052,34 @@ fn tool_and_subagent_cards_expose_activity_button_without_copy_text() {
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
-            activity_id: tool_id.clone(),
+            activity_id: ActivityId::new("call_read"),
             tool_name: "read".to_string(),
         },
     );
     state.transcript_activity_links.insert(
         1,
         TranscriptActivityLink {
-            activity_id: batch_id.clone(),
+            activity_id: ActivityId::new("call_parallel"),
             tool_name: "subagents".to_string(),
         },
     );
     state.invalidate_transcript_cache();
 
-    for width in [CARD_LAYOUT_MIN_WIDTH - 1, CARD_LAYOUT_MIN_WIDTH] {
-        let lines = visual_lines(&state, width);
-        let rendered = lines
+    for width in [20, CARD_LAYOUT_MIN_WIDTH, 80] {
+        let rendered = visual_lines(&state, width)
             .iter()
             .map(|line| line_text(&line.line))
             .collect::<Vec<_>>()
             .join("\n");
-        assert_eq!(
-            rendered.matches(ACTIVITY_BUTTON_LABEL).count(),
-            2,
-            "width {width}"
-        );
-        assert!(!rendered.contains("[activity]"), "width {width}");
         assert!(
-            lines.iter().any(|line| line
-                .activity_button
-                .as_ref()
-                .map(|button| &button.activity_id)
-                == Some(&tool_id)),
-            "tool button missing at width {width}"
+            !rendered.contains("[view-activity]"),
+            "width {width}: {rendered}"
         );
         assert!(
-            lines.iter().any(|line| line
-                .activity_button
-                .as_ref()
-                .map(|button| &button.activity_id)
-                == Some(&batch_id)),
-            "subagent batch button missing at width {width}"
+            !rendered.contains("[activity]"),
+            "width {width}: {rendered}"
         );
     }
-
-    let copy_text = visual_text(&state);
-    assert!(!copy_text.contains(ACTIVITY_BUTTON_LABEL), "{copy_text}");
-    assert!(!copy_text.contains("[activity]"), "{copy_text}");
-}
-
-#[test]
-fn wide_activity_button_renders_on_bottom_right_border_line() {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new("call_read");
-    state
-        .transcript
-        .push_back("tool: ✓ read • done".to_string());
-    state.transcript_activity_links.insert(
-        0,
-        TranscriptActivityLink {
-            activity_id: id.clone(),
-            tool_name: "read".to_string(),
-        },
-    );
-    state.invalidate_transcript_cache();
-
-    let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
-    let wide_button_line = wide_lines
-        .iter()
-        .find(|line| line_text(&line.line).contains(ACTIVITY_BUTTON_LABEL))
-        .expect("wide activity button");
-    let wide_text = line_text(&wide_button_line.line);
-    let label_byte_start = wide_text
-        .find(ACTIVITY_BUTTON_LABEL)
-        .expect("right-aligned activity label");
-    let label_column = UnicodeWidthStr::width(&wide_text[..label_byte_start]);
-    assert_eq!(
-        label_column,
-        usize::from(CARD_LAYOUT_MIN_WIDTH) - 1 - ACTIVITY_BUTTON_LABEL.len(),
-        "{wide_text}"
-    );
-    assert!(wide_text.starts_with('└'), "{wide_text}");
-    assert!(
-        wide_text.ends_with(&format!("{ACTIVITY_BUTTON_LABEL}┘")),
-        "{wide_text}"
-    );
-    assert_eq!(
-        wide_text.chars().count(),
-        usize::from(CARD_LAYOUT_MIN_WIDTH)
-    );
-    assert_eq!(
-        wide_button_line.activity_button.as_ref().map(|button| (
-            button.activity_id.clone(),
-            button.start_column,
-            button.end_column,
-        )),
-        Some((
-            id.clone(),
-            (usize::from(CARD_LAYOUT_MIN_WIDTH) - 1 - ACTIVITY_BUTTON_LABEL.len()) as u16,
-            (usize::from(CARD_LAYOUT_MIN_WIDTH) - 1) as u16,
-        ))
-    );
-    assert!(!wide_text.contains("[activity]"));
-
-    let compact_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH - 1);
-    let compact_text = compact_lines
-        .iter()
-        .map(|line| line_text(&line.line))
-        .find(|text| text.contains(ACTIVITY_BUTTON_LABEL))
-        .expect("compact activity button");
-    assert!(
-        compact_text.starts_with(&format!("  {ACTIVITY_BUTTON_LABEL}")),
-        "{compact_text}"
-    );
-    assert!(!compact_text.contains('└'));
-}
-
-#[test]
-fn wide_assistant_card_border_spans_use_header_style_without_coloring_body() {
-    let mut state = MissionControlState::default();
-    state.apply_output_event(&OutputEvent::AssistantComplete {
-        text: "plain answer".into(),
-    });
-
-    let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
-    let header_style = wide_lines[0].line.spans[0].style;
-    let body_line = wide_lines
-        .iter()
-        .find(|line| line_text(&line.line).starts_with('│'))
-        .expect("assistant body line");
-    let bottom_line = wide_lines.last().expect("assistant bottom line");
-
-    assert_eq!(body_line.line.spans.first().unwrap().style, header_style);
-    assert_eq!(body_line.line.spans.last().unwrap().style, header_style);
-    assert_eq!(bottom_line.line.spans.first().unwrap().style, header_style);
-
-    let body_span = body_line
-        .line
-        .spans
-        .iter()
-        .find(|span| span.content.as_ref().contains("plain answer"))
-        .expect("assistant body span");
-    assert_ne!(body_span.style, header_style);
-    assert_eq!(body_span.style, MATRIX_GREEN.pane());
-}
-
-#[test]
-fn wide_tool_card_border_spans_match_header_and_keep_button_hit_target() {
-    let state = linked_tool_state(
-        "call_read",
-        "read",
-        "read src/lib.rs",
-        ActivityStatus::Success,
-        Vec::new(),
-        "STATUS: success\nOUTPUT:\ncontents",
-    );
-
-    let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
-    let header_style = wide_lines[0].line.spans[0].style;
-    let body_line = wide_lines
-        .iter()
-        .find(|line| line_text(&line.line).contains("STATUS: success"))
-        .expect("tool body line");
-    assert_eq!(body_line.line.spans.first().unwrap().style, header_style);
-    assert_eq!(body_line.line.spans.last().unwrap().style, header_style);
-    let body_span = body_line
-        .line
-        .spans
-        .iter()
-        .find(|span| span.content.as_ref().contains("STATUS: success"))
-        .expect("tool body span");
-    assert_ne!(body_span.style, header_style);
-    assert_eq!(body_span.style, MATRIX_GREEN.transcript_tool_body());
-
-    let button_line = wide_lines
-        .iter()
-        .find(|line| line.activity_button.is_some())
-        .expect("activity button line");
-    assert_eq!(button_line.line.spans.first().unwrap().style, header_style);
-    assert_eq!(button_line.line.spans.last().unwrap().style, header_style);
-    let button_span = button_line
-        .line
-        .spans
-        .iter()
-        .find(|span| span.content.as_ref() == ACTIVITY_BUTTON_LABEL)
-        .expect("button span");
-    assert_ne!(button_span.style, header_style);
-    assert!(
-        button_span
-            .style
-            .add_modifier
-            .contains(Modifier::UNDERLINED)
-    );
-    assert_eq!(
-        button_line.activity_button.as_ref().map(|button| (
-            &button.activity_id,
-            button.start_column,
-            button.end_column
-        )),
-        Some((
-            &ActivityId::new("call_read"),
-            (usize::from(CARD_LAYOUT_MIN_WIDTH) - 1 - ACTIVITY_BUTTON_LABEL.len()) as u16,
-            (usize::from(CARD_LAYOUT_MIN_WIDTH) - 1) as u16,
-        ))
-    );
-}
-
-#[test]
-fn activity_button_hit_testing_only_matches_button_columns() {
-    let mut state = MissionControlState::default();
-    let id = ActivityId::new("call_read");
-    state
-        .transcript
-        .push_back("tool: ✓ read • done".to_string());
-    state.transcript_activity_links.insert(
-        0,
-        TranscriptActivityLink {
-            activity_id: id.clone(),
-            tool_name: "read".to_string(),
-        },
-    );
-    state.invalidate_transcript_cache();
-
-    for width in [CARD_LAYOUT_MIN_WIDTH - 1, CARD_LAYOUT_MIN_WIDTH] {
-        let lines = visual_lines(&state, width);
-        let (row, button) = lines
-            .iter()
-            .enumerate()
-            .find_map(|(row, line)| line.activity_button.as_ref().map(|button| (row, button)))
-            .expect("activity button");
-
-        assert_eq!(
-            activity_button_for_visual_cell(&state, row, usize::from(button.start_column), width,),
-            Some(id.clone()),
-            "width {width}"
-        );
-        assert_eq!(
-            activity_button_for_visual_cell(
-                &state,
-                row,
-                usize::from(button.start_column.saturating_sub(1)),
-                width,
-            ),
-            None,
-            "width {width}"
-        );
-        assert_eq!(
-            activity_button_for_visual_cell(&state, row, usize::from(button.end_column), width),
-            None,
-            "width {width}"
-        );
-    }
-}
-
-#[test]
-fn tool_card_without_activity_link_has_no_activity_button() {
-    let state = MissionControlState {
-        transcript: vec!["tool: ✓ read • done".to_string()].into(),
-        ..Default::default()
-    };
-
-    let rendered = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH)
-        .iter()
-        .map(|line| line_text(&line.line))
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    assert!(!rendered.contains(ACTIVITY_BUTTON_LABEL));
-    assert!(!rendered.contains("[activity]"));
-    assert!(
-        visual_lines(&state, CARD_LAYOUT_MIN_WIDTH)
-            .iter()
-            .all(|line| line.activity_button.is_none())
-    );
 }
 
 #[test]
@@ -922,8 +1093,9 @@ fn visual_text_excludes_card_decoration_and_keeps_labels() {
     });
 
     let text = visual_text(&state);
-    assert!(text.contains("👤You\n  hello"));
+    assert!(text.contains("User: hello"));
     assert!(text.contains("🤖Assistant\n  world"));
+    assert!(text.contains("  User: hello"));
     assert!(!text.contains('┌'));
     assert!(!text.contains('│'));
 }
@@ -974,6 +1146,43 @@ fn wraps_warning_emoji_sequence_by_display_width() {
 }
 
 #[test]
+fn narrow_wrap_preserves_wide_graphemes_in_copy_projection() {
+    for width in [1, 2] {
+        for text in ["界", "😀", "👩‍💻", "⚠️", "e\u{0301}"] {
+            let rows = wrap_spans_to_width(vec![Span::raw(text.to_string())], width);
+            assert_eq!(
+                rows.iter().map(|row| spans_text(row)).collect::<String>(),
+                text,
+                "width {width}, text {text:?}"
+            );
+            assert!(!rows.is_empty());
+        }
+    }
+}
+
+#[test]
+fn narrow_assistant_copy_projection_preserves_wide_graphemes() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "界 😀 👩‍💻 ⚠️ e\u{0301}".to_string(),
+    });
+
+    for width in [1, 2] {
+        let copied = visual_text_for_width(&state, width);
+        assert!(
+            copied.contains("界 😀 👩‍💻 ⚠️ e\u{0301}"),
+            "width {width}: {copied:?}"
+        );
+        assert!(
+            visual_lines(&state, width)
+                .iter()
+                .filter(|line| line.copyable)
+                .all(|line| !line.copy_text.is_empty())
+        );
+    }
+}
+
+#[test]
 fn wide_card_borders_hold_with_grapheme_clusters() {
     let state = linked_tool_state(
         "call_read",
@@ -1010,39 +1219,42 @@ fn bounded_lines_truncates_long_display_width_without_breaking_graphemes() {
 }
 
 #[test]
-fn wide_visual_lines_draw_full_borders_and_wrap_body_rows() {
+fn card_bands_fill_width_and_wrap_body_rows() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu".into(),
     });
 
-    let rendered = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH)
-        .into_iter()
+    let lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
+    let rendered = lines
+        .iter()
         .map(|line| line_text(&line.line))
         .collect::<Vec<_>>();
 
-    assert!(rendered.first().is_some_and(|line| line.starts_with('┌')));
-    assert!(rendered.first().is_some_and(|line| line.ends_with('┐')));
-    assert!(rendered.last().is_some_and(|line| line.starts_with('└')));
-    assert!(rendered.last().is_some_and(|line| line.ends_with('┘')));
+    assert!(
+        rendered
+            .iter()
+            .filter(|line| line.starts_with("   User: "))
+            .count()
+            >= 1
+    );
+    assert!(rendered.len() > 1, "body should wrap: {rendered:?}");
     for line in &rendered {
         assert_eq!(
             UnicodeWidthStr::width(line.as_str()),
             usize::from(CARD_LAYOUT_MIN_WIDTH),
             "{line}"
         );
+        assert!(!line.contains(['┌', '┐', '└', '┘']));
     }
-    let body_rows = rendered
-        .iter()
-        .filter(|line| line.starts_with('│'))
-        .collect::<Vec<_>>();
+    assert_eq!(lines[0].line.spans[0].style.bg, Some(MATRIX_GREEN.panel));
     assert!(
-        body_rows.len() > 1,
-        "body should wrap into bordered rows: {rendered:?}"
+        lines[0]
+            .line
+            .spans
+            .iter()
+            .all(|span| span.style.bg == Some(MATRIX_GREEN.panel))
     );
-    for row in body_rows {
-        assert!(row.ends_with('│'), "{row}");
-    }
 }
 
 #[test]
@@ -1108,8 +1320,8 @@ fn compact_code_gutter_visual_selection_copy_starts_at_visible_code_text() {
         .iter()
         .position(|line| line_text(&line.line).contains("  │ alpha"))
         .expect("alpha row");
-    let start = text_position_for_visual_cell(&state, alpha_row, 4, width).expect("alpha start");
-    let end = text_position_for_visual_cell(&state, alpha_row, 9, width).expect("alpha end");
+    let start = text_position_for_visual_cell(&state, alpha_row, 5, width).expect("alpha start");
+    let end = text_position_for_visual_cell(&state, alpha_row, 10, width).expect("alpha end");
     state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
     state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
 
@@ -1132,14 +1344,14 @@ fn wide_code_gutter_visual_selection_copy_starts_at_visible_code_text() {
         .map(|line| line_text(&line.line))
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(rendered.contains("│   │ alpha"), "{rendered}");
+    assert!(rendered.contains("  │ alpha"), "{rendered}");
 
     let alpha_row = visual_lines(&state, width)
         .iter()
-        .position(|line| line_text(&line.line).contains("│   │ alpha"))
+        .position(|line| line_text(&line.line).contains("  │ alpha"))
         .expect("alpha row");
-    let start = text_position_for_visual_cell(&state, alpha_row, 6, width).expect("alpha start");
-    let end = text_position_for_visual_cell(&state, alpha_row, 11, width).expect("alpha end");
+    let start = text_position_for_visual_cell(&state, alpha_row, 5, width).expect("alpha start");
+    let end = text_position_for_visual_cell(&state, alpha_row, 10, width).expect("alpha end");
     state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
     state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
 
@@ -1162,10 +1374,14 @@ fn wide_assistant_literal_pipe_copy_selection_preserves_authored_text() {
         .map(|line| line_text(&line.line))
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(rendered.contains("│   │ literal"), "{rendered}");
+    assert!(rendered.contains("  │ literal"), "{rendered}");
 
-    let start = text_position_for_visual_cell(&state, 1, 4, width).expect("pipe start");
-    let end = text_position_for_visual_cell(&state, 1, 13, width).expect("literal end");
+    let pipe_row = visual_lines(&state, width)
+        .iter()
+        .position(|line| line_text(&line.line).contains("  │ literal"))
+        .expect("literal pipe row");
+    let start = text_position_for_visual_cell(&state, pipe_row, 3, width).expect("pipe start");
+    let end = text_position_for_visual_cell(&state, pipe_row, 12, width).expect("literal end");
     state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
     state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
 
@@ -1184,7 +1400,7 @@ fn wide_visual_text_copy_excludes_full_card_border_glyphs() {
 
     let copy_text = visual_text(&state);
 
-    assert!(copy_text.contains("👤You"));
+    assert!(copy_text.contains("User: "));
     assert!(copy_text.contains("copy text without decoration"));
     for border in ['┌', '┐', '└', '┘', '│', '─'] {
         assert!(
@@ -1236,7 +1452,7 @@ fn compact_visual_lines_at_narrow_widths_have_no_card_border_and_copy_has_no_art
 }
 
 #[test]
-fn wide_and_compact_visual_lines_branch_at_card_layout_threshold() {
+fn card_shell_is_consistent_across_widths() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "hello".into(),
@@ -1244,62 +1460,98 @@ fn wide_and_compact_visual_lines_branch_at_card_layout_threshold() {
     state
         .transcript
         .push_back("tool: ⟳ bash • running".to_string());
-    let compact = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH - 1);
-    let threshold = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
-    let wide = visual_lines(&state, 80);
 
-    assert!(compact.iter().any(|line| line.copy_text == "👤You"));
-    assert!(threshold.iter().any(|line| line.copy_text == "👤You"));
-    assert!(
-        threshold
+    for width in [20, CARD_LAYOUT_MIN_WIDTH, 80] {
+        let lines = visual_lines(&state, width);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.copy_text.starts_with("  User: "))
+        );
+        assert!(lines.iter().all(|line| {
+            let text = line_text(&line.line);
+            UnicodeWidthStr::width(text.as_str()) == usize::from(width)
+                && !text.contains(['┌', '┐', '└', '┘'])
+        }));
+        let body = lines
             .iter()
-            .map(|line| line_text(&line.line))
-            .any(|text| text.starts_with('┌'))
-    );
-    assert!(
-        wide.iter()
-            .map(|line| line_text(&line.line))
-            .any(|text| text.starts_with('┌'))
-    );
-    assert!(
-        compact
-            .iter()
-            .map(|line| line_text(&line.line))
-            .all(|text| !text.starts_with('┌') && !text.starts_with('│'))
-    );
-    assert_ne!(
-        compact
-            .iter()
-            .map(|line| line_text(&line.line))
-            .collect::<Vec<_>>(),
-        threshold
-            .iter()
-            .map(|line| line_text(&line.line))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        compact
-            .iter()
-            .filter(|line| !line.copy_text.is_empty())
-            .map(|line| line.copy_text.as_str())
-            .collect::<Vec<_>>(),
-        wide.iter()
-            .filter(|line| !line.copy_text.is_empty())
-            .map(|line| line.copy_text.as_str())
-            .collect::<Vec<_>>()
-    );
+            .find(|line| line.copy_text == "  User: hello")
+            .unwrap();
+        assert!(
+            body.line
+                .spans
+                .iter()
+                .all(|span| span.style.bg == Some(MATRIX_GREEN.panel))
+        );
+    }
 }
 
 #[test]
-fn wide_visual_text_position_maps_decorated_body_to_copy_text() {
+fn top_level_card_content_uses_consistent_horizontal_padding() {
+    let mut user = MissionControlState::default();
+    user.apply_output_event(&OutputEvent::UserPrompt { text: "u".into() });
+
+    let mut assistant = MissionControlState::default();
+    assistant.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "answer".into(),
+    });
+
+    let read = read_card_state(
+        "padding-read",
+        ActivityStatus::Success,
+        serde_json::json!({"path":"r"}),
+        serde_json::json!({"hashline_seen_lines":[1]}),
+        "content",
+    );
+    let tool = linked_tool_state(
+        "padding-tool",
+        "dynamic_tool",
+        "dynamic_tool",
+        ActivityStatus::Success,
+        Vec::new(),
+        "STATUS: success",
+    );
+
+    for width in [20, CARD_LAYOUT_MIN_WIDTH, 80] {
+        for (state, marker) in [
+            (&user, "User: u"),
+            (&assistant, "answer"),
+            (&read, "r"),
+            (&tool, "STATUS: success"),
+        ] {
+            let rendered = visual_lines(state, width)
+                .into_iter()
+                .map(|line| line_text(&line.line))
+                .find(|line| line.contains(marker))
+                .unwrap_or_else(|| panic!("missing {marker:?} at width {width}"));
+            assert_eq!(rendered.find(marker), Some(3), "{rendered:?}");
+            assert_eq!(
+                UnicodeWidthStr::width(rendered.as_str()),
+                usize::from(width),
+                "{rendered:?}"
+            );
+            assert!(rendered.ends_with(' '), "{rendered:?}");
+        }
+    }
+
+    for width in [1, 2] {
+        for state in [&user, &assistant, &read, &tool] {
+            assert!(!visual_lines(state, width).is_empty());
+        }
+    }
+}
+
+#[test]
+fn visual_text_position_maps_indented_body_to_copy_text() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "hello".into(),
     });
 
     let start =
-        text_position_for_visual_cell(&state, 1, 4, CARD_LAYOUT_MIN_WIDTH).expect("body start");
-    let end = text_position_for_visual_cell(&state, 1, 9, CARD_LAYOUT_MIN_WIDTH).expect("body end");
+        text_position_for_visual_cell(&state, 1, 9, CARD_LAYOUT_MIN_WIDTH).expect("body start");
+    let end =
+        text_position_for_visual_cell(&state, 1, 14, CARD_LAYOUT_MIN_WIDTH).expect("body end");
 
     assert_eq!(
         state.transcript_visual_text().get(start.byte..end.byte),
@@ -1317,17 +1569,17 @@ fn wide_visual_text_position_maps_decorated_body_to_copy_text() {
 }
 
 #[test]
-fn activity_preview_updates_invalidate_transcript_card_projection() {
+fn activity_preview_updates_invalidate_generic_tool_card_projection() {
     let mut state = MissionControlState::default();
-    let id = ActivityId::new("call_read");
+    let id = ActivityId::new("call_dynamic");
     state
         .transcript
-        .push_back("tool: ⟳ read src/lib.rs • running".to_string());
+        .push_back("tool: ⟳ dynamic_tool • running".to_string());
     state.transcript_activity_links.insert(
         0,
         TranscriptActivityLink {
             activity_id: id.clone(),
-            tool_name: "read".to_string(),
+            tool_name: "dynamic_tool".to_string(),
         },
     );
     state.apply_activity_event(ActivityEvent::Started {
@@ -1335,7 +1587,7 @@ fn activity_preview_updates_invalidate_transcript_card_projection() {
         parent_id: None,
         kind: ActivityKind::Tool,
         status: ActivityStatus::Running,
-        metadata: ActivityMetadata::new("read src/lib.rs"),
+        metadata: ActivityMetadata::new("dynamic_tool"),
     });
     let before = state.transcript_visual_text();
     assert!(!before.contains("fresh preview"));

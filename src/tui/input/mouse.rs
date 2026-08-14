@@ -257,10 +257,12 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
     let pane = layout.pane_at(mouse.column, mouse.row).filter(|pane| {
         layout.pane_area(*pane).is_none_or(|area| {
             let text_area = render::content_text_area_for_pane(*pane, area);
-            mouse.column
-                < text_area
-                    .x
-                    .saturating_add(render::scroll_view_content_width(text_area))
+            let width = if *pane == render::TuiPane::Transcript {
+                render::transcript_scroll_view_content_width(text_area)
+            } else {
+                render::scroll_view_content_width(text_area)
+            };
+            mouse.column < text_area.x.saturating_add(width)
         })
     });
 
@@ -273,7 +275,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     state.scroll_transcript_up_by(
                         scroll_rows,
                         text_area.height,
-                        render::scroll_view_content_width(text_area).max(1),
+                        render::transcript_scroll_view_content_width(text_area).max(1),
                     )
                 },
             ))
@@ -286,7 +288,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     state.scroll_transcript_down_by(
                         scroll_rows,
                         text_area.height,
-                        render::scroll_view_content_width(text_area).max(1),
+                        render::transcript_scroll_view_content_width(text_area).max(1),
                     )
                 },
             ))
@@ -444,36 +446,12 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
             .pane_area(render::TuiPane::Transcript)
             .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area))
             .map(|(row, col, text_area)| {
-                if let Some(activity_id) = state.transcript_activity_button_for_cell(
-                    row,
-                    col,
-                    text_area.height.max(1),
-                    render::scroll_view_content_width(text_area).max(1),
-                ) {
-                    let selection_changed = state.clear_selection();
-                    let focus_changed = !state.is_activity_tree_focused();
-                    state.focus_activity_tree();
-                    let activity_changed = state.select_activity_id(&activity_id);
-                    if let Some(activity_rows) =
-                        layout.pane_area(render::TuiPane::ActivityTree).map(|area| {
-                            render::content_text_area_for_pane(render::TuiPane::ActivityTree, area)
-                                .height
-                                .max(1)
-                        })
-                    {
-                        state.ensure_activity_selection_visible(activity_rows);
-                    }
-                    return MouseHandlingResult::changed(
-                        selection_changed || focus_changed || activity_changed,
-                    );
-                }
-
                 state
                     .transcript_text_position_for_cell(
                         row,
                         col,
                         text_area.height.max(1),
-                        render::scroll_view_content_width(text_area).max(1),
+                        render::transcript_scroll_view_content_width(text_area).max(1),
                     )
                     .map(|pos| {
                         state.start_selection(render::TuiPane::Transcript, pos);
@@ -503,7 +481,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     row,
                     col,
                     text_area.height.max(1),
-                    render::scroll_view_content_width(text_area).max(1),
+                    render::transcript_scroll_view_content_width(text_area).max(1),
                 )
             })
             .map(|pos| {
@@ -544,7 +522,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     render::content_text_area_for_pane(render::TuiPane::Transcript, area);
                 state.finish_selection(
                     render::TuiPane::Transcript,
-                    render::scroll_view_content_width(text_area).max(1),
+                    render::transcript_scroll_view_content_width(text_area).max(1),
                 )
             })
             .map(MouseHandlingResult::copy)
@@ -590,12 +568,14 @@ fn text_cell(
     pane_area: ratatui::layout::Rect,
 ) -> Option<(u16, u16, ratatui::layout::Rect)> {
     let text_area = render::content_text_area_for_pane(pane, pane_area);
+    let width = if pane == render::TuiPane::Transcript {
+        render::transcript_scroll_view_content_width(text_area)
+    } else {
+        render::scroll_view_content_width(text_area)
+    };
     if column < text_area.x
         || row < text_area.y
-        || column
-            >= text_area
-                .x
-                .saturating_add(render::scroll_view_content_width(text_area))
+        || column >= text_area.x.saturating_add(width)
         || row >= text_area.y.saturating_add(text_area.height)
     {
         return None;

@@ -1,17 +1,17 @@
 use super::{
-    ACTIVITY_BUTTON_LABEL, CARD_LAYOUT_MIN_WIDTH, TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
+    TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
     projection::{
         SquadSummary, TranscriptCard, TranscriptCardRole, TranscriptCardStatus, project_card_spans,
         project_card_spans_reverse, project_cards,
     },
 };
 use crate::{
-    output::{ActivityId, ActivityStatus},
-    rendering::{DisplayLine, DisplayRole, plain_projection},
+    output::ActivityStatus,
+    rendering::DisplayRole,
     tui::{
         state::{MissionControlState, activity_status_mark},
         theme::MATRIX_GREEN,
-        transcript::{self, TRANSCRIPT_TURN_SEPARATOR},
+        transcript,
     },
 };
 use ratatui::{
@@ -22,13 +22,6 @@ use std::cell::Ref;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TranscriptActivityButton {
-    pub(crate) activity_id: ActivityId,
-    pub(crate) start_column: u16,
-    pub(crate) end_column: u16,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct TranscriptVisualLine {
     pub(crate) line: Line<'static>,
@@ -37,15 +30,19 @@ pub(crate) struct TranscriptVisualLine {
     pub(crate) copyable: bool,
     pub(crate) copy_continuation: bool,
     pub(crate) visual_copy_column_offset: u16,
-    pub(crate) activity_button: Option<TranscriptActivityButton>,
 }
 
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
-    let mut lines = if width >= CARD_LAYOUT_MIN_WIDTH {
-        wide_visual_lines(state, width)
-    } else {
-        compact_visual_lines(state)
-    };
+    let mut lines = Vec::new();
+    for (index, card) in project_cards(state).iter().enumerate() {
+        append_card_visual_lines(
+            &mut lines,
+            card,
+            state.is_transcript_focused(),
+            width.max(1),
+            index > 0,
+        );
+    }
     annotate_copy_byte_ranges(&mut lines, 0, false);
     lines
 }
@@ -209,23 +206,13 @@ pub(crate) fn visible_visual_lines_windowed(
         };
     }
 
-    let mut user_turn_seen = false;
     let mut byte_base = 0usize;
     let mut copy_line_seen = false;
     for span in project_card_spans(state) {
         let entry_index = span.first_entry_index;
         let card = span.card;
-        let prepend_separator = card.role == TranscriptCardRole::UserPrompt && user_turn_seen;
-        let mut block = card_visual_lines(
-            &card,
-            state.is_transcript_focused(),
-            width,
-            entry_index > 0,
-            prepend_separator,
-        );
-        if card.role == TranscriptCardRole::UserPrompt {
-            user_turn_seen = true;
-        }
+        let mut block =
+            card_visual_lines(&card, state.is_transcript_focused(), width, entry_index > 0);
         let (next_byte_base, next_copy_line_seen) =
             annotate_copy_byte_ranges(&mut block, byte_base, copy_line_seen);
         byte_base = next_byte_base;
@@ -295,15 +282,7 @@ pub(crate) fn visible_scrollback_visual_lines(
         consumed_source_rows =
             consumed_source_rows.saturating_add(span.end_entry_index.saturating_sub(entry_index));
         let card = span.card;
-        let prepend_separator = card.role == TranscriptCardRole::UserPrompt
-            && has_user_prompt_before(state, entry_index);
-        let block = card_visual_lines(
-            &card,
-            state.is_transcript_focused(),
-            width,
-            entry_index > 0,
-            prepend_separator,
-        );
+        let block = card_visual_lines(&card, state.is_transcript_focused(), width, entry_index > 0);
         collected_rows = collected_rows.saturating_add(visual_rows_for_lines(&block, width));
         blocks.push((entry_index, block));
         if entry_index == 0 {
@@ -415,54 +394,15 @@ fn visible_visual_lines_from_visual_lines(
         visual_start_row: visible_start,
     }
 }
-fn compact_visual_lines(state: &MissionControlState) -> Vec<TranscriptVisualLine> {
-    transcript_visual_lines_for_width(state, CARD_LAYOUT_MIN_WIDTH.saturating_sub(1))
-}
-
-fn wide_visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
-    transcript_visual_lines_for_width(state, width)
-}
-
-fn transcript_visual_lines_for_width(
-    state: &MissionControlState,
-    width: u16,
-) -> Vec<TranscriptVisualLine> {
-    let cards = project_cards(state);
-    let mut lines = Vec::new();
-    let mut user_turn_seen = false;
-    for (index, card) in cards.iter().enumerate() {
-        let prepend_separator = card.role == TranscriptCardRole::UserPrompt && user_turn_seen;
-        append_card_visual_lines(
-            &mut lines,
-            card,
-            state.is_transcript_focused(),
-            width,
-            index > 0,
-            prepend_separator,
-        );
-        if card.role == TranscriptCardRole::UserPrompt {
-            user_turn_seen = true;
-        }
-    }
-    lines
-}
 
 fn card_visual_lines(
     card: &TranscriptCard,
     active: bool,
     width: u16,
     prepend_blank: bool,
-    prepend_separator: bool,
 ) -> Vec<TranscriptVisualLine> {
     let mut lines = Vec::new();
-    append_card_visual_lines(
-        &mut lines,
-        card,
-        active,
-        width,
-        prepend_blank,
-        prepend_separator,
-    );
+    append_card_visual_lines(&mut lines, card, active, width, prepend_blank);
     lines
 }
 
@@ -472,33 +412,11 @@ fn append_card_visual_lines(
     active: bool,
     width: u16,
     prepend_blank: bool,
-    prepend_separator: bool,
 ) {
     if prepend_blank {
-        lines.push(blank_visual_line(card));
+        lines.push(blank_visual_line(card, width));
     }
-    if prepend_separator {
-        if width >= CARD_LAYOUT_MIN_WIDTH {
-            lines.push(wide_separator_visual_line(card, width));
-        } else {
-            lines.push(separator_visual_line(card));
-        }
-    }
-    if width >= CARD_LAYOUT_MIN_WIDTH {
-        append_wide_card_lines(lines, card, active, width);
-    } else {
-        append_compact_card_lines(lines, card, active);
-    }
-}
-
-fn visual_rows_for_lines(lines: &[TranscriptVisualLine], width: u16) -> usize {
-    lines.iter().map(|line| visual_line_rows(line, width)).sum()
-}
-
-fn has_user_prompt_before(state: &MissionControlState, entry_index: usize) -> bool {
-    state.transcript.iter().take(entry_index).any(|entry| {
-        transcript::transcript_entry_parts(entry).is_some_and(|(_, kind, _)| kind == "you")
-    })
+    append_wide_card_lines(lines, card, active, width);
 }
 
 pub(crate) fn rendered_line_text(line: &Line<'static>) -> String {
@@ -518,6 +436,12 @@ fn card_header_title(card: &TranscriptCard) -> String {
     }
     if matches!(card.role, TranscriptCardRole::Tool) {
         return format!("🔧Tool: {}", card.title);
+    }
+    if matches!(
+        card.role,
+        TranscriptCardRole::Read | TranscriptCardRole::Bash
+    ) {
+        return card.title.clone();
     }
 
     let status = display_status_mark(card);
@@ -542,6 +466,10 @@ fn squad_header_text(card: &TranscriptCard) -> String {
             squad.done, squad.total, tally
         )
     }
+}
+
+fn visual_rows_for_lines(lines: &[TranscriptVisualLine], width: u16) -> usize {
+    lines.iter().map(|line| visual_line_rows(line, width)).sum()
 }
 
 fn squad_progress_bar(squad: &SquadSummary, cells: usize) -> String {
@@ -574,52 +502,77 @@ fn squad_tally(squad: &SquadSummary) -> String {
     parts.join(" ")
 }
 
-fn append_compact_card_lines(
-    lines: &mut Vec<TranscriptVisualLine>,
-    card: &TranscriptCard,
-    active: bool,
-) {
-    let label_style = role_label_style(card.role, active);
-    let body_style = role_body_style(card.role, active);
-    let title = card_header_title(card);
-    lines.push(TranscriptVisualLine {
-        line: Line::from(Span::styled(title.clone(), label_style)),
-        copy_text: title,
-        copy_byte_range: None,
-        copyable: true,
-        copy_continuation: false,
-        visual_copy_column_offset: 0,
-        activity_button: None,
-    });
-
-    append_card_body_lines(lines, card, active, body_style, None, label_style);
-}
-
 fn append_wide_card_lines(
     lines: &mut Vec<TranscriptVisualLine>,
     card: &TranscriptCard,
     active: bool,
     width: u16,
 ) {
-    let label_style = role_label_style(card.role, active);
-    let body_style = role_body_style(card.role, active);
+    let body_style = role_body_style(card.role, active).bg(card_body_background(card.role));
+    if card.role == TranscriptCardRole::UserPrompt {
+        append_user_prompt_lines(lines, card, body_style, width);
+        return;
+    }
+    let label_style = if card.role == TranscriptCardRole::Error {
+        role_label_style(card.role, active)
+    } else {
+        role_label_style(card.role, active).bg(MATRIX_GREEN.panel_alt)
+    };
     let title = card_header_title(card);
-    let title_text = format!("┌─ {title}");
+    let inner_width = usize::from(width).saturating_sub(if width >= 3 { 2 } else { 0 });
+    let rendered_title = truncate_to_display_width(&title, inner_width);
+    let mut header = Vec::new();
+    if width >= 3 {
+        header.push(Span::styled(" ", label_style));
+    }
+    header.push(Span::styled(
+        pad_full_width(rendered_title, display_width_to_u16(inner_width)),
+        label_style,
+    ));
+    if width >= 3 {
+        header.push(Span::styled(" ", label_style));
+    }
     lines.push(TranscriptVisualLine {
-        line: Line::from(Span::styled(
-            pad_wide_edge(title_text, width, '┐'),
-            label_style,
-        )),
+        line: Line::from(header),
         copy_text: title,
         copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
-        visual_copy_column_offset: 3,
-        activity_button: None,
+        visual_copy_column_offset: if width >= 3 { 1 } else { 0 },
     });
+    push_body_blank(lines, card, width);
+    append_card_body_lines(lines, card, active, body_style, width);
+    push_body_blank(lines, card, width);
+}
 
-    append_card_body_lines(lines, card, active, body_style, Some(width), label_style);
-    lines.push(wide_bottom_visual_line(card, width, label_style, active));
+fn push_body_blank(lines: &mut Vec<TranscriptVisualLine>, card: &TranscriptCard, width: u16) {
+    lines.push(TranscriptVisualLine {
+        line: Line::from(Span::styled(
+            " ".repeat(usize::from(width)),
+            Style::default().bg(card_body_background(card.role)),
+        )),
+        copy_text: String::new(),
+        copy_byte_range: None,
+        copyable: false,
+        copy_continuation: false,
+        visual_copy_column_offset: 0,
+    });
+}
+
+fn horizontal_padding(width: u16) -> (usize, usize) {
+    if width >= 3 { (1, 1) } else { (0, 0) }
+}
+fn body_wrap_width(width: u16) -> usize {
+    let (left, right) = horizontal_padding(width);
+    usize::from(width)
+        .saturating_sub(left)
+        .saturating_sub(right)
+        .max(1)
+}
+
+fn body_line_copy_offset(width: u16, extra: u16) -> u16 {
+    let (left, _) = horizontal_padding(width);
+    display_width_to_u16(left.saturating_add(usize::from(extra)))
 }
 
 fn append_card_body_lines(
@@ -627,55 +580,41 @@ fn append_card_body_lines(
     card: &TranscriptCard,
     active: bool,
     body_style: Style,
-    wide_width: Option<u16>,
-    border_style: Style,
+    width: u16,
 ) {
     if card.role == TranscriptCardRole::SubagentBatch {
-        append_squad_body_lines(lines, card, active, wide_width, border_style);
+        append_squad_body_lines(lines, card, active, width, body_style);
         return;
     }
-
     for metadata in &card.metadata {
         push_text_line(
             lines,
             card,
             format!("  {metadata}"),
-            MATRIX_GREEN.dim(active),
+            MATRIX_GREEN.dim(active).bg(card_body_background(card.role)),
             false,
-            wide_width,
-            border_style,
+            width,
+            body_style,
         );
     }
-
-    if wide_width.is_none() {
-        push_activity_button_line(lines, card, active);
-    }
-
     if card.role == TranscriptCardRole::Assistant {
         for line in &card.assistant_lines {
-            let copy_text = assistant_copy_projection(line);
-            if let Some(width) = wide_width {
-                let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
-                spans.push(AssistantVisualSpan::styled("  ", MATRIX_GREEN.pane(), None));
-                spans.extend(line.spans.iter().cloned().map(|span| {
-                    AssistantVisualSpan::styled(
-                        span.text,
-                        MATRIX_GREEN.display_role(span.role),
-                        Some(span.role),
-                    )
-                }));
-                push_wide_assistant_spans(lines, card, spans, true, width, border_style);
-            } else {
-                lines.push(TranscriptVisualLine {
-                    line: indent_display_line(line.clone(), "  "),
-                    copy_text: format!("  {copy_text}"),
-                    copy_byte_range: None,
-                    copyable: true,
-                    copy_continuation: false,
-                    visual_copy_column_offset: code_block_gutter_copy_offset(line),
-                    activity_button: None,
-                });
-            }
+            let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
+            spans.push(AssistantVisualSpan::styled(
+                "  ",
+                MATRIX_GREEN.pane().bg(card_body_background(card.role)),
+                None,
+            ));
+            spans.extend(line.spans.iter().cloned().map(|span| {
+                AssistantVisualSpan::styled(
+                    span.text,
+                    MATRIX_GREEN
+                        .display_role(span.role)
+                        .bg(card_body_background(card.role)),
+                    Some(span.role),
+                )
+            }));
+            push_wide_assistant_spans(lines, card, spans, true, width, body_style);
         }
     } else {
         for body_line in card.body.lines() {
@@ -685,12 +624,11 @@ fn append_card_body_lines(
                 format!("  {body_line}"),
                 body_style,
                 true,
-                wide_width,
-                border_style,
+                width,
+                body_style,
             );
         }
     }
-
     for child in &card.children {
         let child_status = status_mark(child.status);
         let label = if child_status.is_empty() {
@@ -702,65 +640,72 @@ fn append_card_body_lines(
             lines,
             card,
             label,
-            MATRIX_GREEN.transcript_tool_body(),
+            MATRIX_GREEN
+                .transcript_tool_body()
+                .bg(card_body_background(card.role)),
             true,
-            wide_width,
-            border_style,
+            width,
+            body_style,
         );
-        for metadata in &child.metadata {
-            push_text_line(
-                lines,
-                card,
-                format!("    {metadata}"),
-                MATRIX_GREEN.dim(active),
-                true,
-                wide_width,
-                border_style,
-            );
-        }
-        for body_line in child.body.lines() {
-            push_text_line(
-                lines,
-                card,
-                format!("    {body_line}"),
-                MATRIX_GREEN.transcript_tool_body(),
-                true,
-                wide_width,
-                border_style,
-            );
-        }
     }
 }
 
-/// Squad panel body: one intent-led row per child.
-/// Row shape: `  <status> <task_id>  <identity>  <intent>`.
-/// Failing children append a dimmed detail line.
+fn append_user_prompt_lines(
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    body_style: Style,
+    width: u16,
+) {
+    push_body_blank(lines, card, width);
+    let mut first = true;
+    for body_line in card.body.lines() {
+        let text = if first {
+            format!("  User: {body_line}")
+        } else {
+            format!("  {body_line}")
+        };
+        push_text_line(lines, card, text, body_style, true, width, body_style);
+        first = false;
+    }
+    if first {
+        push_text_line(
+            lines,
+            card,
+            "  User: ".to_string(),
+            body_style,
+            true,
+            width,
+            body_style,
+        );
+    }
+    push_body_blank(lines, card, width);
+}
+
 fn append_squad_body_lines(
     lines: &mut Vec<TranscriptVisualLine>,
     card: &TranscriptCard,
-    _active: bool,
-    wide_width: Option<u16>,
-    border_style: Style,
+    active: bool,
+    width: u16,
+    body_style: Style,
 ) {
-    if wide_width.is_none() {
-        // compact: button is emitted after children below
-    }
     for child in &card.children {
         let status_glyph = status_mark(child.status);
         let status_style = child_status_style(child.status);
         let mut spans: Vec<Span<'static>> = Vec::new();
-        spans.push(Span::styled("  ", border_style));
+        spans.push(Span::styled("  ", body_style));
         spans.push(Span::styled(format!("{status_glyph:>2} "), status_style));
         if !child.task_id.is_empty() {
             spans.push(Span::styled(
                 format!("{} ", child.task_id),
-                MATRIX_GREEN.accent(_active),
+                MATRIX_GREEN
+                    .accent(active)
+                    .bg(card_body_background(card.role)),
             ));
         }
         if let Some(identity) = &child.identity {
             spans.push(Span::styled(
                 format!("{identity}  "),
-                MATRIX_GREEN.dim(_active),
+                MATRIX_GREEN.dim(active).bg(card_body_background(card.role)),
             ));
         }
         let intent = if child.intent.is_empty() {
@@ -770,39 +715,22 @@ fn append_squad_body_lines(
         };
         spans.push(Span::styled(
             intent.clone(),
-            MATRIX_GREEN.transcript_tool_body(),
+            MATRIX_GREEN
+                .transcript_tool_body()
+                .bg(card_body_background(card.role)),
         ));
-        let copy_text = format!(
-            "  {} {} {} {}",
-            status_glyph,
-            child.task_id,
-            child.identity.as_deref().unwrap_or(""),
-            intent
-        );
-        if let Some(width) = wide_width {
-            for (index, row_spans) in wrap_spans_to_width(spans, wide_content_width(width))
-                .into_iter()
-                .enumerate()
-            {
-                lines.push(TranscriptVisualLine {
-                    line: wide_body_line(row_spans, width, border_style),
-                    copy_text: copy_text.clone(),
-                    copy_byte_range: None,
-                    copyable: true,
-                    copy_continuation: index > 0,
-                    visual_copy_column_offset: 2,
-                    activity_button: None,
-                });
-            }
-        } else {
+        for (index, row_spans) in wrap_spans_to_width(spans, body_wrap_width(width))
+            .into_iter()
+            .enumerate()
+        {
+            let copy_text = spans_text(&row_spans);
             lines.push(TranscriptVisualLine {
-                line: Line::from(spans),
+                line: wide_body_line(row_spans, width, body_style),
                 copy_text,
                 copy_byte_range: None,
                 copyable: true,
-                copy_continuation: false,
-                visual_copy_column_offset: 0,
-                activity_button: None,
+                copy_continuation: index > 0,
+                visual_copy_column_offset: body_line_copy_offset(width, 0),
             });
         }
         if child.status == TranscriptCardStatus::Failed && !child.body.is_empty() {
@@ -811,16 +739,13 @@ fn append_squad_body_lines(
                     lines,
                     card,
                     format!("      └ {body_line}"),
-                    MATRIX_GREEN.dim(false),
+                    MATRIX_GREEN.dim(false).bg(card_body_background(card.role)),
                     true,
-                    wide_width,
-                    border_style,
+                    width,
+                    body_style,
                 );
             }
         }
-    }
-    if wide_width.is_none() {
-        push_activity_button_line(lines, card, _active);
     }
 }
 
@@ -840,72 +765,17 @@ fn push_text_line(
     text: String,
     style: Style,
     is_body: bool,
-    wide_width: Option<u16>,
-    wide_edge_style: Style,
+    width: u16,
+    body_style: Style,
 ) {
-    if let Some(width) = wide_width {
-        push_wide_spans(
-            lines,
-            card,
-            vec![Span::styled(text, style)],
-            is_body,
-            width,
-            wide_edge_style,
-        );
-        return;
-    }
-
-    lines.push(TranscriptVisualLine {
-        line: Line::from(Span::styled(text.clone(), style)),
-        copy_text: text,
-        copy_byte_range: None,
-        copyable: true,
-        copy_continuation: false,
-        visual_copy_column_offset: 0,
-        activity_button: None,
-    });
-}
-
-fn push_activity_button_line(
-    lines: &mut Vec<TranscriptVisualLine>,
-    card: &TranscriptCard,
-    active: bool,
-) {
-    let Some(activity_id) = card_activity_button_id(card) else {
-        return;
-    };
-    let button = ACTIVITY_BUTTON_LABEL;
-    let button_style = MATRIX_GREEN
-        .accent(active)
-        .add_modifier(Modifier::UNDERLINED);
-    let edge_style = MATRIX_GREEN.transcript_tool_body();
-    let activity_button = |start_column: u16| TranscriptActivityButton {
-        activity_id: activity_id.clone(),
-        start_column,
-        end_column: start_column.saturating_add(button.len() as u16),
-    };
-
-    lines.push(TranscriptVisualLine {
-        line: Line::from(vec![
-            Span::styled("  ", edge_style),
-            Span::styled(button.to_string(), button_style),
-        ]),
-        copy_text: String::new(),
-        copy_byte_range: None,
-        copyable: true,
-        copy_continuation: true,
-        visual_copy_column_offset: 0,
-        activity_button: Some(activity_button(2)),
-    });
-}
-
-fn card_activity_button_id(card: &TranscriptCard) -> Option<ActivityId> {
-    matches!(
-        card.role,
-        TranscriptCardRole::Tool | TranscriptCardRole::SubagentBatch
-    )
-    .then(|| card.id.activity_id.clone())
-    .flatten()
+    push_wide_spans(
+        lines,
+        card,
+        vec![Span::styled(text, style)],
+        is_body,
+        width,
+        body_style,
+    );
 }
 
 fn push_wide_spans(
@@ -916,7 +786,7 @@ fn push_wide_spans(
     width: u16,
     edge_style: Style,
 ) {
-    for (index, row_spans) in wrap_spans_to_width(spans, wide_content_width(width))
+    for (index, row_spans) in wrap_spans_to_width(spans, body_wrap_width(width))
         .into_iter()
         .enumerate()
     {
@@ -927,8 +797,7 @@ fn push_wide_spans(
             copy_byte_range: None,
             copyable: true,
             copy_continuation: index > 0,
-            visual_copy_column_offset: 2,
-            activity_button: None,
+            visual_copy_column_offset: body_line_copy_offset(width, 0),
         });
     }
 }
@@ -962,13 +831,12 @@ fn push_wide_assistant_spans(
     width: u16,
     edge_style: Style,
 ) {
-    for (index, row_spans) in wrap_assistant_spans_to_width(spans, wide_content_width(width))
+    for (index, row_spans) in wrap_assistant_spans_to_width(spans, body_wrap_width(width))
         .into_iter()
         .enumerate()
     {
         let copy_text = assistant_wide_copy_text(&row_spans);
-        let visual_copy_column_offset =
-            2u16.saturating_add(assistant_code_gutter_width(&row_spans));
+        let gutter = assistant_code_gutter_width(&row_spans);
         lines.push(TranscriptVisualLine {
             line: wide_body_line(
                 row_spans
@@ -982,8 +850,7 @@ fn push_wide_assistant_spans(
             copy_byte_range: None,
             copyable: true,
             copy_continuation: index > 0,
-            visual_copy_column_offset,
-            activity_button: None,
+            visual_copy_column_offset: body_line_copy_offset(width, gutter),
         });
     }
 }
@@ -994,32 +861,6 @@ fn assistant_wide_copy_text(spans: &[AssistantVisualSpan]) -> String {
         .filter(|span| span.role != Some(DisplayRole::CodeBlockGutter))
         .map(|span| span.text.as_str())
         .collect()
-}
-
-fn assistant_copy_projection(line: &DisplayLine) -> String {
-    if line
-        .spans
-        .iter()
-        .all(|span| span.role != DisplayRole::CodeBlockGutter)
-    {
-        return plain_projection(std::slice::from_ref(line));
-    }
-
-    line.spans
-        .iter()
-        .filter(|span| span.role != DisplayRole::CodeBlockGutter)
-        .map(|span| span.text.as_str())
-        .collect()
-}
-
-fn code_block_gutter_copy_offset(line: &DisplayLine) -> u16 {
-    display_width_to_u16(
-        line.spans
-            .iter()
-            .filter(|span| span.role == DisplayRole::CodeBlockGutter)
-            .map(|span| UnicodeWidthStr::width(span.text.as_str()))
-            .sum(),
-    )
 }
 
 fn assistant_code_gutter_width(spans: &[AssistantVisualSpan]) -> u16 {
@@ -1039,19 +880,29 @@ fn display_width_to_u16(width: usize) -> u16 {
 fn wide_body_line(
     mut content_spans: Vec<Span<'static>>,
     width: u16,
-    edge_style: Style,
+    body_style: Style,
 ) -> Line<'static> {
-    let mut spans = Vec::with_capacity(content_spans.len().saturating_add(3));
-    spans.push(Span::styled("│ ", edge_style));
-    let content_width = spans_display_width(&content_spans);
-    spans.append(&mut content_spans);
-    let total_without_padding = 2usize.saturating_add(content_width).saturating_add(1);
-    let padding = usize::from(width).saturating_sub(total_without_padding);
-    if padding > 0 {
-        spans.push(Span::styled(" ".repeat(padding), edge_style));
+    for span in &mut content_spans {
+        span.style = span.style.bg(body_style.bg.unwrap_or(MATRIX_GREEN.panel));
     }
-    spans.push(Span::styled("│", edge_style));
-    Line::from(spans)
+    let (left, right) = horizontal_padding(width);
+    let content_width = spans_display_width(&content_spans);
+    let available = usize::from(width)
+        .saturating_sub(left)
+        .saturating_sub(right);
+    let padding = available.saturating_sub(content_width);
+    let mut result = Vec::new();
+    if left > 0 {
+        result.push(Span::styled(" ".repeat(left), body_style));
+    }
+    result.extend(content_spans);
+    if padding.saturating_add(right) > 0 {
+        result.push(Span::styled(
+            " ".repeat(padding.saturating_add(right)),
+            body_style,
+        ));
+    }
+    Line::from(result)
 }
 
 pub(super) fn wrap_spans_to_width(
@@ -1071,9 +922,6 @@ pub(super) fn wrap_spans_to_width(
         while let Some(unit) = next_display_width_unit(content, index) {
             index = unit.end;
             let unit_width = unit.width;
-            if unit_width > max_width {
-                continue;
-            }
             if row_width.saturating_add(unit_width) > max_width
                 && (!row.is_empty() || !segment.is_empty())
             {
@@ -1085,7 +933,7 @@ pub(super) fn wrap_spans_to_width(
             }
             segment.push_str(unit.text);
             row_width = row_width.saturating_add(unit_width);
-            if row_width == max_width {
+            if row_width >= max_width {
                 row.push(Span::styled(std::mem::take(&mut segment), style));
                 rows.push(std::mem::take(&mut row));
                 row_width = 0;
@@ -1119,9 +967,6 @@ fn wrap_assistant_spans_to_width(
         while let Some(unit) = next_display_width_unit(&span.text, index) {
             index = unit.end;
             let unit_width = unit.width;
-            if unit_width > max_width {
-                continue;
-            }
             if row_width.saturating_add(unit_width) > max_width
                 && (!row.is_empty() || !segment.is_empty())
             {
@@ -1137,7 +982,7 @@ fn wrap_assistant_spans_to_width(
             }
             segment.push_str(unit.text);
             row_width = row_width.saturating_add(unit_width);
-            if row_width == max_width {
+            if row_width >= max_width {
                 row.push(AssistantVisualSpan::styled(
                     std::mem::take(&mut segment),
                     style,
@@ -1177,10 +1022,6 @@ fn next_display_width_unit(text: &str, start: usize) -> Option<DisplayWidthUnit<
     })
 }
 
-fn wide_content_width(width: u16) -> usize {
-    usize::from(width).saturating_sub(3).max(1)
-}
-
 pub(super) fn spans_text(spans: &[Span<'static>]) -> String {
     spans
         .iter()
@@ -1195,103 +1036,25 @@ pub(super) fn spans_display_width(spans: &[Span<'static>]) -> usize {
         .sum()
 }
 
-fn blank_visual_line(_card: &TranscriptCard) -> TranscriptVisualLine {
+fn blank_visual_line(_card: &TranscriptCard, width: u16) -> TranscriptVisualLine {
     TranscriptVisualLine {
-        line: Line::from(""),
+        line: Line::from(Span::styled(
+            " ".repeat(usize::from(width)),
+            MATRIX_GREEN.pane().bg(MATRIX_GREEN.background),
+        )),
         copy_text: String::new(),
         copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: 0,
-        activity_button: None,
     }
 }
 
-fn separator_visual_line(_card: &TranscriptCard) -> TranscriptVisualLine {
-    TranscriptVisualLine {
-        line: Line::from(Span::styled(
-            TRANSCRIPT_TURN_SEPARATOR,
-            MATRIX_GREEN.dim(false).add_modifier(Modifier::DIM),
-        )),
-        copy_text: TRANSCRIPT_TURN_SEPARATOR.to_string(),
-        copy_byte_range: None,
-        copyable: true,
-        copy_continuation: false,
-        visual_copy_column_offset: 0,
-        activity_button: None,
-    }
-}
-
-fn wide_separator_visual_line(_card: &TranscriptCard, width: u16) -> TranscriptVisualLine {
-    TranscriptVisualLine {
-        line: Line::from(Span::styled(
-            pad_wide_edge("├─ user turn ".to_string(), width, '┤'),
-            MATRIX_GREEN.dim(false).add_modifier(Modifier::DIM),
-        )),
-        copy_text: TRANSCRIPT_TURN_SEPARATOR.to_string(),
-        copy_byte_range: None,
-        copyable: true,
-        copy_continuation: false,
-        visual_copy_column_offset: 0,
-        activity_button: None,
-    }
-}
-
-fn wide_bottom_visual_line(
-    card: &TranscriptCard,
-    width: u16,
-    style: Style,
-    active: bool,
-) -> TranscriptVisualLine {
-    let width = usize::from(width.max(2));
-    let button = card_activity_button_id(card).map(|activity_id| {
-        let button_width = UnicodeWidthStr::width(ACTIVITY_BUTTON_LABEL);
-        let start_column = width.saturating_sub(1 + button_width) as u16;
-        TranscriptActivityButton {
-            activity_id,
-            start_column,
-            end_column: start_column.saturating_add(button_width as u16),
-        }
-    });
-    let line = if button.is_some() {
-        let button_style = MATRIX_GREEN
-            .accent(active)
-            .add_modifier(Modifier::UNDERLINED);
-        let button_width = UnicodeWidthStr::width(ACTIVITY_BUTTON_LABEL);
-        let left_edge_width = width.saturating_sub(1 + button_width + 1);
-        Line::from(vec![
-            Span::styled("└", style),
-            Span::styled("─".repeat(left_edge_width), style),
-            Span::styled(ACTIVITY_BUTTON_LABEL.to_string(), button_style),
-            Span::styled("┘", style),
-        ])
-    } else {
-        Line::from(Span::styled(
-            format!("└{}┘", "─".repeat(width.saturating_sub(2))),
-            style,
-        ))
-    };
-
-    TranscriptVisualLine {
-        line,
-        copy_text: String::new(),
-        copy_byte_range: None,
-        copyable: false,
-        copy_continuation: false,
-        visual_copy_column_offset: 0,
-        activity_button: button,
-    }
-}
-
-fn pad_wide_edge(text: String, width: u16, end: char) -> String {
-    let width = usize::from(width.max(1));
-    let target_width = width.saturating_sub(1);
-    let mut text = truncate_to_display_width(&text, target_width);
-    let current = UnicodeWidthStr::width(text.as_str());
-    if current < target_width {
-        text.push_str(&"─".repeat(target_width - current));
-    }
-    text.push(end);
+fn pad_full_width(text: String, width: u16) -> String {
+    let width = usize::from(width);
+    let mut text = truncate_to_display_width(&text, width);
+    let padding = width.saturating_sub(UnicodeWidthStr::width(text.as_str()));
+    text.push_str(&" ".repeat(padding));
     text
 }
 
@@ -1319,7 +1082,7 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
         | TranscriptCardRole::Compaction
         | TranscriptCardRole::Empty => MATRIX_GREEN.muted(active),
         TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(active).add_modifier(Modifier::BOLD),
-        TranscriptCardRole::Tool | TranscriptCardRole::SubagentBatch => {
+        TranscriptCardRole::Tool | TranscriptCardRole::Read | TranscriptCardRole::SubagentBatch => {
             MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD)
         }
         TranscriptCardRole::UserPrompt | TranscriptCardRole::Assistant => {
@@ -1333,7 +1096,7 @@ fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
         TranscriptCardRole::UserPrompt | TranscriptCardRole::Bash => {
             MATRIX_GREEN.transcript_user_body()
         }
-        TranscriptCardRole::Tool | TranscriptCardRole::SubagentBatch => {
+        TranscriptCardRole::Tool | TranscriptCardRole::Read | TranscriptCardRole::SubagentBatch => {
             MATRIX_GREEN.transcript_tool_body()
         }
         TranscriptCardRole::Error => MATRIX_GREEN.transcript_error_body(),
@@ -1342,6 +1105,14 @@ fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
         | TranscriptCardRole::Compaction => MATRIX_GREEN.transcript_session_body(),
         TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(false),
         TranscriptCardRole::Assistant | TranscriptCardRole::Empty => MATRIX_GREEN.pane(),
+    }
+}
+
+fn card_body_background(role: TranscriptCardRole) -> ratatui::style::Color {
+    if role == TranscriptCardRole::Error {
+        MATRIX_GREEN.error_bg
+    } else {
+        MATRIX_GREEN.panel
     }
 }
 
@@ -1363,15 +1134,4 @@ pub(super) fn status_mark(status: TranscriptCardStatus) -> &'static str {
         TranscriptCardStatus::Canceled => activity_status_mark(ActivityStatus::Canceled),
         TranscriptCardStatus::None => "",
     }
-}
-
-fn indent_display_line(line: DisplayLine, indent: &'static str) -> Line<'static> {
-    let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
-    spans.push(Span::styled(indent, MATRIX_GREEN.pane()));
-    spans.extend(
-        line.spans
-            .into_iter()
-            .map(|span| Span::styled(span.text, MATRIX_GREEN.display_role(span.role))),
-    );
-    Line::from(spans)
 }
