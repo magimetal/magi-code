@@ -4358,6 +4358,18 @@ fn squad_tail_uses_latest_own_and_descendant_lines_without_prompt_context() {
     assert!(detail.contains("task intent 1"), "{detail}");
     assert!(detail.contains("tool final"), "{detail}");
     assert!(!detail.contains("FORBIDDEN CHILD PROMPT"), "{detail}");
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("later-root"),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("Later root"),
+    });
+    assert_eq!(
+        state.selected_activity_id(),
+        Some(ActivityId::new("tail-batch/g1"))
+    );
 }
 
 #[test]

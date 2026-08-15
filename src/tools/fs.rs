@@ -249,22 +249,41 @@ impl ToolRuntime {
         let mut summaries = Vec::with_capacity(requested_paths.len());
         let mut succeeded = 0usize;
         let mut failed = 0usize;
+        let mut omitted = 0usize;
         let mut truncated = false;
         let mut aggregate_truncated = false;
 
-        for requested_path in requested_paths {
+        for (index, requested_path) in requested_paths.iter().enumerate() {
             match self.read_one_resource(requested_path, offset, limit, cancellation) {
                 Ok(resource) => {
                     let body = resource.content;
-                    succeeded += 1;
-                    truncated |= resource.truncated;
                     let mut summary = resource.metadata;
                     summary.insert("requested_path".to_string(), json!(requested_path));
-                    summary.insert("success".to_string(), json!(true));
-                    summaries.push(Value::Object(summary));
-                    if !append_multi_read_section(&mut output, requested_path, &body) {
+                    if append_multi_read_section(&mut output, requested_path, &body) {
+                        succeeded += 1;
+                        truncated |= resource.truncated;
+                        summary.insert("success".to_string(), json!(true));
+                        summaries.push(Value::Object(summary));
+                    } else {
                         aggregate_truncated = true;
                         truncated = true;
+                        omitted = requested_paths.len() - index;
+                        summary.insert("success".to_string(), json!(false));
+                        summary.insert("omitted".to_string(), json!(true));
+                        summary.insert(
+                            "error".to_string(),
+                            json!("aggregate read output limit exceeded"),
+                        );
+                        summaries.push(Value::Object(summary));
+                        summaries.extend(requested_paths[index + 1..].iter().map(|path| {
+                            json!({
+                                "requested_path": path,
+                                "success": false,
+                                "omitted": true,
+                                "error": "aggregate read output limit exceeded",
+                            })
+                        }));
+                        break;
                     }
                 }
                 Err(error) => {
@@ -278,6 +297,16 @@ impl ToolRuntime {
                     if !append_multi_read_section(&mut output, requested_path, &error_text) {
                         aggregate_truncated = true;
                         truncated = true;
+                        omitted = requested_paths.len().saturating_sub(index + 1);
+                        summaries.extend(requested_paths[index + 1..].iter().map(|path| {
+                            json!({
+                                "requested_path": path,
+                                "success": false,
+                                "omitted": true,
+                                "error": "aggregate read output limit exceeded",
+                            })
+                        }));
+                        break;
                     }
                 }
             }
@@ -292,6 +321,7 @@ impl ToolRuntime {
                 (meta::FILES): requested_paths.len(),
                 (meta::SUCCEEDED): succeeded,
                 (meta::FAILED): failed,
+                "omitted": omitted,
                 (meta::OFFSET): offset,
                 (meta::LIMIT): limit,
                 (meta::BYTE_LIMIT): FILE_READ_MAX_BYTES,

@@ -177,10 +177,14 @@ fn commit_error(
     let current_operation_completed = error
         .downcast_ref::<FilesystemMutationError>()
         .is_some_and(|mutation| mutation.operation_completed);
-    let committed = results.len() + usize::from(current_operation_completed);
     let error_kind = error_kind_for(&error);
     let current_paths = current_mutation_paths(&error, &prepared[index]);
     let current_mutated = !current_paths.is_empty();
+    let current_operation_committed = current_operation_completed
+        || (current_mutated
+            && error_kind == "undurable"
+            && !matches!(prepared[index].section.file_op, Some(FileOp::Move { .. })));
+    let committed = results.len() + usize::from(current_operation_committed);
     let current_changed = current_mutated && operation_changes_disk(&prepared[index]);
     let changed =
         results.iter().filter(|result| result.changed).count() + usize::from(current_changed);
@@ -1476,6 +1480,32 @@ mod tests {
         assert_eq!(
             partial.metadata["files"][0]["status"],
             "committed_with_error"
+        );
+    }
+
+    #[test]
+    fn hash_edit_undurable_update_counts_as_committed() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let tag = read_tag(&runtime, "a.txt", "one\n");
+        let input = format!("[a.txt#{tag}]\nSWAP 1.=1:\n+ONE");
+        let sections = parse_input(&input, SplitOptions::default()).unwrap();
+        let resolved = runtime.resolve_hash_edit_sections(sections).unwrap();
+        let prepared = runtime.prepare_hash_edit_sections(resolved).unwrap();
+        let error = crate::persistence::AtomicWriteCommittedButUndurable::test_error(
+            prepared[0].source.clone(),
+        );
+
+        let partial = commit_error(&prepared, &[], 0, error);
+
+        assert_eq!(partial.metadata["outcome"], "partial");
+        assert_eq!(partial.metadata["error_kind"], "undurable");
+        assert_eq!(partial.metadata["committed"], 1);
+        assert_eq!(partial.metadata["changed"], 1);
+        assert_eq!(
+            partial.metadata["files"][0]["status"],
+            "committed_but_undurable"
         );
     }
 

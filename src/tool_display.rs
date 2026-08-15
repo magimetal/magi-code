@@ -49,7 +49,7 @@ pub(crate) fn tool_activity_detail(
         },
         status,
         output: Arc::from(if read && !result.success {
-            sanitize_display_controls(&result.content)
+            sanitize_read_target(&result.content)
         } else {
             sanitize_detail_output(&result.content)
         }),
@@ -71,7 +71,7 @@ fn sanitize_tool_label(call: &ToolCall, label: &str) -> String {
 }
 
 fn sanitize_read_target(text: &str) -> String {
-    sanitize_display_controls(text)
+    sanitize_display_text(text)
         .chars()
         .filter(|character| !character.is_control())
         .collect()
@@ -125,7 +125,7 @@ fn sanitize_read_metadata_value(value: &Value, parent_key: Option<&str>) -> Valu
             Some("path" | "paths" | "source" | "requested_path" | "url") => {
                 Value::String(sanitize_read_target(text))
             }
-            Some("error") => Value::String(sanitize_display_controls(text)),
+            Some("error") => Value::String(sanitize_read_target(text)),
             _ => Value::String(sanitize_detail_output(text)),
         },
         other => other.clone(),
@@ -432,7 +432,7 @@ fn format_tool_block_with_options(call: &ToolCall, result: &ToolResult) -> Strin
 
 fn sanitize_read_block_output(result: &ToolResult) -> String {
     if !result.success {
-        return sanitize_display_controls(&result.content);
+        return sanitize_read_target(&result.content);
     }
     let results = result
         .metadata
@@ -452,10 +452,10 @@ fn sanitize_read_block_output(result: &ToolResult) -> String {
             {
                 failed_section = item.get("success").and_then(Value::as_bool) == Some(false);
                 next_result += 1;
-                return sanitize_display_controls(line);
+                return sanitize_read_target(line);
             }
             if failed_section {
-                sanitize_display_controls(line)
+                sanitize_read_target(line)
             } else {
                 sanitize_display_text(line)
             }
@@ -1802,7 +1802,7 @@ mod tests {
     }
 
     #[test]
-    fn read_activity_detail_preserves_targets_labels_and_errors_except_controls() {
+    fn read_activity_detail_redacts_credentials_and_strips_controls() {
         let target =
             "https://user:secret@example.com/file?token=literal\x1b[31m:raw:2-4\nforged\trow";
         let read_call = call("read", json!({"path":target}));
@@ -1812,15 +1812,15 @@ mod tests {
 
         assert_eq!(
             pending.params["path"],
-            "https://user:secret@example.com/file?token=literal:raw:2-4forgedrow"
+            "https://user:secret@example.com/file?token=<redacted>forgedrow"
         );
         assert_eq!(
             pending.label.as_ref(),
-            "read https://user:secret@example.com/file?token=literal:raw:2-4forgedrow"
+            "read https://user:secret@example.com/file?token=<redacted>forgedrow"
         );
         assert_eq!(
             tool_display_label(&read_call),
-            "read https://user:secret@example.com/file?token=literal:raw:2-4forgedrow"
+            "read https://user:secret@example.com/file?token=<redacted>forgedrow"
         );
 
         let read_result = result(
@@ -1839,20 +1839,23 @@ mod tests {
         );
         let detail = tool_activity_detail(&read_call, &read_result, label, ActivityStatus::Failed);
 
-        assert_eq!(detail.metadata["error"], "could not read token=literal");
+        assert_eq!(detail.metadata["error"], "could not read token=<redacted>");
         assert_eq!(
             detail.metadata["results"][0]["requested_path"],
-            "https://user:secret@example.com/file?token=literal:raw:2-4forgedrow"
+            "https://user:secret@example.com/file?token=<redacted>forgedrow"
         );
         assert_eq!(
             detail.metadata["results"][0]["error"],
-            "authorization: Bearer useful-error"
+            "authorization: <redacted> <redacted>"
         );
         assert_eq!(
             detail.metadata["title"],
             "authorization: <redacted> <redacted>"
         );
-        assert_eq!(detail.output.as_ref(), "authorization: Bearer useful-error");
+        assert_eq!(
+            detail.output.as_ref(),
+            "authorization: <redacted> <redacted>"
+        );
     }
 
     #[test]
@@ -1902,14 +1905,15 @@ mod tests {
         );
 
         assert!(
-            block.contains("--- FILE: https://user:secret@example.com/file?token=literal:2-4 ---"),
+            block.contains("--- FILE: https://user:secret@example.com/file?token=<redacted>"),
             "{block}"
         );
         assert!(
-            block.contains("ERROR: authorization: Bearer useful-error"),
+            block.contains("ERROR: authorization: <redacted> <redacted>"),
             "{block}"
         );
         assert!(!block.contains("file-secret"), "{block}");
+        assert!(!block.contains("useful-error"), "{block}");
         assert!(!block.contains("hidden"), "{block}");
         assert!(!block.contains('\x1b'), "{block}");
     }

@@ -238,11 +238,16 @@ fn read_multi_file_aggregate_truncation_preserves_prior_success() {
     let result = runtime.dispatch("read", json!({"paths":["large.txt:raw", "later.txt"]}));
 
     assert!(result.success, "{}", result.content);
-    assert_eq!(result.metadata["succeeded"], 2);
+    assert_eq!(result.metadata["succeeded"], 1);
     assert_eq!(result.metadata["failed"], 0);
+    assert_eq!(result.metadata["omitted"], 1);
     assert_eq!(result.metadata["aggregate_truncated"], true);
     assert_eq!(result.metadata["truncated"], true);
     assert_eq!(result.metadata["results"].as_array().map(Vec::len), Some(2));
+    assert_eq!(result.metadata["results"][0]["success"], true);
+    assert_eq!(result.metadata["results"][1]["success"], false);
+    assert_eq!(result.metadata["results"][1]["omitted"], true);
+    assert!(!result.content.contains("later\n"), "{}", result.content);
 }
 
 #[test]
