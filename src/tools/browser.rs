@@ -11,12 +11,16 @@ use crate::agent::cancellation::AgentCancellation;
 use regex::Regex;
 use serde_json::json;
 use std::{
-    fs,
+    fs::{self, File},
+    io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
 };
 use uuid::Uuid;
+
+#[cfg(unix)]
+use std::os::unix::io::FromRawFd;
 
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -87,6 +91,86 @@ struct ParsedBrowserCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BrowserCommandSummary {
+    pub(crate) action: String,
+    pub(crate) context: Option<String>,
+}
+
+pub(crate) fn browser_command_summary(command: &str) -> Option<BrowserCommandSummary> {
+    let parsed = parse_command(command).ok()?;
+    let built = build_command(&parsed, "browser").ok()?;
+    let args = parsed.args.as_slice();
+    let context = match built.action.as_str() {
+        "open" => browser_origin(args.first()?),
+        "snapshot" => Some(if args.first().is_some_and(|arg| arg == "-i") {
+            "interactive".to_string()
+        } else {
+            "page".to_string()
+        }),
+        "click" => Some(args.first()?.to_ascii_lowercase()),
+        "fill" | "type" | "select" => Some(format!(
+            "{} · {}",
+            args.first()?.to_ascii_lowercase(),
+            if built.action == "select" {
+                "value hidden"
+            } else {
+                "text hidden"
+            }
+        )),
+        "press" => None,
+        "scroll" => Some(format!(
+            "{} {}px",
+            args.first()?.to_ascii_lowercase(),
+            args.get(1)
+                .and_then(|value| parse_positive_integer(value, "").ok())
+                .unwrap_or(500)
+                .min(i32::MAX as u64)
+        )),
+        "get" => Some(match args.get(1) {
+            Some(reference) => format!("{} {}", args.first()?.to_ascii_lowercase(), reference),
+            None => args.first()?.to_ascii_lowercase(),
+        }),
+        "wait" => Some(
+            if args[0].chars().all(|character| character.is_ascii_digit()) {
+                format!(
+                    "{}ms",
+                    parse_positive_integer(&args[0], "")
+                        .ok()?
+                        .min(BROWSER_TIMEOUT_SECS * 1000)
+                )
+            } else {
+                args[0].to_ascii_lowercase()
+            },
+        ),
+        "screenshot" => Some(if args.first().is_some_and(|arg| arg == "--full") {
+            "full-page".to_string()
+        } else {
+            "viewport".to_string()
+        }),
+        "close" => Some("page".to_string()),
+        _ => None,
+    };
+    Some(BrowserCommandSummary {
+        action: built.action,
+        context,
+    })
+}
+
+fn browser_origin(value: &str) -> Option<String> {
+    let url = reqwest::Url::parse(value).ok()?;
+    let host = url.host_str()?;
+    let host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    let mut origin = format!("{}://{host}", url.scheme());
+    if let Some(port) = url.port() {
+        origin.push(':');
+        origin.push_str(&port.to_string());
+    }
+    Some(origin)
+}
 struct BuiltBrowserCommand {
     action: String,
     command: String,
@@ -171,8 +255,9 @@ impl ToolRuntime {
         );
         let temp_cleanup_warning = temp.cleanup();
         if let Ok(tool_result) = &mut result {
+            let execution_succeeded = tool_result.success;
             merge_cleanup_warning(tool_result, temp_cleanup_warning);
-            if tool_result.success {
+            if execution_succeeded {
                 let mut state = self
                     .browser_state
                     .lock()
@@ -264,7 +349,12 @@ impl ToolRuntime {
             && !stderr_truncated
             && cleanup_warning.is_none();
         let mut content = if success {
-            browser_success_content(&built.action, raw_stdout, &mut metadata)
+            browser_success_content(
+                &built.action,
+                raw_stdout,
+                &mut metadata,
+                self.view_image_max_image_bytes,
+            )
         } else if output.timed_out {
             "dev-browser command timed out".to_string()
         } else if stdout_truncated || stderr_truncated {
@@ -369,6 +459,7 @@ fn merge_cleanup_warning(result: &mut ToolResult, extra_warning: Option<String>)
         Some(existing) => format!("{existing}; {extra_warning}"),
         None => extra_warning,
     };
+    result.success = false;
     result.metadata[meta::CLEANUP_WARNING] = json!(merged);
     if !result.content.is_empty() {
         result.content.push('\n');
@@ -382,7 +473,12 @@ fn merge_cleanup_warning(result: &mut ToolResult, extra_warning: Option<String>)
     result.content.push(']');
 }
 
-fn browser_success_content(action: &str, stdout: &str, metadata: &mut serde_json::Value) -> String {
+fn browser_success_content(
+    action: &str,
+    stdout: &str,
+    metadata: &mut serde_json::Value,
+    max_image_bytes: u64,
+) -> String {
     let output = if stdout.is_empty() {
         "(no output)"
     } else {
@@ -392,7 +488,13 @@ fn browser_success_content(action: &str, stdout: &str, metadata: &mut serde_json
         "snapshot" => transform_snapshot_output(output),
         "screenshot" => {
             if let Some(path) = extract_screenshot_path(output) {
-                metadata[meta::SCREENSHOT_PATH] = json!(path);
+                if let Some(identity) = validate_screenshot_artifact(
+                    Path::new(&path),
+                    &expected_screenshot_root(),
+                    max_image_bytes,
+                ) {
+                    metadata[meta::SCREENSHOT_PATH] = json!(identity.path);
+                }
                 format!("Screenshot saved: {path}")
             } else {
                 output.to_string()
@@ -400,6 +502,157 @@ fn browser_success_content(action: &str, stdout: &str, metadata: &mut serde_json
         }
         _ => output.to_string(),
     }
+}
+
+fn expected_screenshot_root() -> PathBuf {
+    dirs::home_dir()
+        .map(|home| home.join(".dev-browser").join("tmp"))
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ScreenshotArtifactIdentity {
+    path: PathBuf,
+}
+
+fn validate_screenshot_artifact(
+    path: &Path,
+    trusted_root: &Path,
+    max_image_bytes: u64,
+) -> Option<ScreenshotArtifactIdentity> {
+    if !path.is_absolute() || !trusted_root.is_absolute() || trusted_root.as_os_str().is_empty() {
+        return None;
+    }
+    let relative = path.strip_prefix(trusted_root).ok()?;
+    let (file, identity_path) = open_screenshot_artifact(trusted_root, relative).ok()?;
+    let length = file.metadata().ok()?.len();
+    if length == 0 || length > max_image_bytes {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(max_image_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 != length || bytes.len() as u64 > max_image_bytes {
+        return None;
+    }
+    image::guess_format(&bytes).ok()?;
+    Some(ScreenshotArtifactIdentity {
+        path: identity_path,
+    })
+}
+
+#[cfg(unix)]
+fn open_screenshot_artifact(root: &Path, relative: &Path) -> std::io::Result<(File, PathBuf)> {
+    use std::ffi::CString;
+    use std::os::unix::{ffi::OsStrExt, io::AsRawFd};
+
+    if root
+        .as_os_str()
+        .as_bytes()
+        .split(|byte| *byte == b'/')
+        .any(|component| component == b"." || component == b"..")
+        || relative
+            .as_os_str()
+            .as_bytes()
+            .split(|byte| *byte == b'/')
+            .any(|component| component == b"." || component == b"..")
+    {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    let mut components = root.components();
+    if !matches!(components.next(), Some(std::path::Component::RootDir)) {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    let root_name = CString::new("/").expect("literal root path has no NUL");
+    // SAFETY: root_name is a valid NUL-terminated path; flags request a read-only directory fd.
+    let root_fd = unsafe {
+        libc::open(
+            root_name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if root_fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: root_fd is a newly-owned descriptor returned by open.
+    let mut directory = unsafe { File::from_raw_fd(root_fd) };
+    for component in components {
+        let std::path::Component::Normal(name) = component else {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        };
+        let name = CString::new(name.as_bytes())?;
+        // SAFETY: directory fd is live; name is NUL-terminated; flags reject symlink traversal.
+        let fd = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: fd is a newly-owned descriptor returned by openat.
+        directory = unsafe { File::from_raw_fd(fd) };
+    }
+    let components = relative.components().collect::<Vec<_>>();
+    if components.is_empty() {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    for component in &components[..components.len() - 1] {
+        let std::path::Component::Normal(name) = component else {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        };
+        let name = CString::new(name.as_bytes())?;
+        // SAFETY: directory fd is live; name is NUL-terminated; flags reject symlink traversal.
+        let fd = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: fd is a newly-owned descriptor returned by openat.
+        directory = unsafe { File::from_raw_fd(fd) };
+    }
+    let std::path::Component::Normal(name) = components[components.len() - 1] else {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    };
+    let name = CString::new(name.as_bytes())?;
+    // SAFETY: directory fd is live; name is NUL-terminated; flags prevent symlink opens and blocking FIFO reads.
+    let fd = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOCTTY,
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: fd is a newly-owned descriptor returned by openat.
+    let file = unsafe { File::from_raw_fd(fd) };
+    if !file.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    Ok((file, root.join(relative)))
+}
+
+#[cfg(not(unix))]
+fn open_screenshot_artifact(root: &Path, relative: &Path) -> std::io::Result<(File, PathBuf)> {
+    let path = root.join(relative);
+    let canonical = fs::canonicalize(&path)?;
+    if !canonical.starts_with(root) || !fs::symlink_metadata(&path)?.file_type().is_file() {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    Ok((
+        fs::OpenOptions::new().read(true).open(&canonical)?,
+        canonical,
+    ))
 }
 
 fn build_dev_browser_args(
@@ -592,7 +845,7 @@ fn build_command(
                 anyhow::bail!("Usage: screenshot [--full]");
             }
             let full_page = args.first().is_some_and(|arg| arg == "--full");
-            let file_name = format!("{browser_name}-${{Date.now()}}.png");
+            let file_name = format!("{browser_name}-{}.png", Uuid::new_v4());
             format!(
                 "const page = await browser.getPage({page});\nconst buffer = await page.screenshot({{ fullPage: {full_page} }});\nconst path = await saveScreenshot(buffer, {file_name});\nconsole.log(path);",
                 page = json_string(PAGE_NAME),
@@ -802,6 +1055,16 @@ mod tests {
         time::Duration,
     };
 
+    fn test_png() -> Vec<u8> {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(1, 1)
+            .write_to(&mut cursor, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = cursor.into_inner();
+        image::load_from_memory(&bytes).unwrap();
+        bytes
+    }
+
     #[test]
     fn browser_args_validate_transport_defaults_and_rejections() {
         let defaulted: BrowserArgs =
@@ -959,6 +1222,165 @@ mod tests {
         assert!(built.script.contains(&format!("pixels: {}", i32::MAX)));
     }
 
+    #[test]
+    fn screenshot_paths_are_unique_and_not_template_expressions() {
+        let parsed = parse_command("screenshot").unwrap();
+        let first = build_command(&parsed, "magi-code-browser-test").unwrap();
+        let second = build_command(&parsed, "magi-code-browser-test").unwrap();
+        assert_ne!(first.script, second.script);
+        for script in [first.script, second.script] {
+            assert!(!script.contains("${Date.now()}"));
+            assert!(!script.contains("__Date.now__"));
+        }
+    }
+
+    #[test]
+    fn screenshot_artifact_validation_accepts_png_and_rejects_invalid_identity() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap().join("tmp");
+        fs::create_dir(&root).unwrap();
+        let valid = root.join("valid.png");
+        let png = test_png();
+        fs::write(&valid, &png).unwrap();
+        let identity = validate_screenshot_artifact(&valid, &root, 1024).unwrap();
+        assert_eq!(identity.path, fs::canonicalize(&valid).unwrap());
+
+        assert!(validate_screenshot_artifact(&root, &root, 1024).is_none());
+        let relative = Path::new("valid.png");
+        assert!(validate_screenshot_artifact(relative, &root, 1024).is_none());
+        let invalid = root.join("invalid.png");
+        fs::write(&invalid, b"not an image").unwrap();
+        assert!(validate_screenshot_artifact(&invalid, &root, 1024).is_none());
+        assert!(validate_screenshot_artifact(&valid, &root, 1).is_none());
+        #[cfg(unix)]
+        assert!(validate_screenshot_artifact(&root.join("missing.png"), &root, 1024).is_none());
+        #[cfg(unix)]
+        {
+            let link = root.join("link.png");
+            std::os::unix::fs::symlink(&valid, &link).unwrap();
+            assert!(validate_screenshot_artifact(&link, &root, 1024).is_none());
+        }
+        let outside = temp.path().join("outside.png");
+        fs::write(&outside, &png).unwrap();
+        assert!(validate_screenshot_artifact(&outside, &root, 1024).is_none());
+        #[cfg(unix)]
+        {
+            let nested = root.join("nested");
+            fs::create_dir(&nested).unwrap();
+            let link = root.join("nested-link");
+            std::os::unix::fs::symlink(&nested, &link).unwrap();
+            let nested_file = nested.join("nested.png");
+            fs::write(&nested_file, &png).unwrap();
+            assert!(validate_screenshot_artifact(&link.join("nested.png"), &root, 1024).is_none());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn screenshot_artifact_validation_rejects_symlinked_trusted_root_components() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let temp_root = fs::canonicalize(temp.path()).unwrap();
+        let real_root = temp_root.join("real-root");
+        let nested = real_root.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let symlinked_root = temp_root.join("root-link");
+        symlink(&real_root, &symlinked_root).unwrap();
+        let final_path = nested.join("image.png");
+        fs::write(&final_path, test_png()).unwrap();
+        assert!(
+            validate_screenshot_artifact(&final_path, &real_root, 1024).is_some(),
+            "real trusted root must validate before testing its symlink"
+        );
+        assert!(
+            validate_screenshot_artifact(
+                &symlinked_root.join("nested/image.png"),
+                &symlinked_root,
+                1024
+            )
+            .is_none()
+        );
+
+        let real_parent = temp_root.join("real-parent");
+        let real_subroot = real_parent.join("subroot");
+        fs::create_dir_all(&real_subroot).unwrap();
+        let intermediate_link = temp_root.join("intermediate-link");
+        symlink(&real_parent, &intermediate_link).unwrap();
+        let trusted_root = intermediate_link.join("subroot");
+        let path = trusted_root.join("image.png");
+        fs::write(real_subroot.join("image.png"), test_png()).unwrap();
+        assert!(
+            validate_screenshot_artifact(&real_subroot.join("image.png"), &real_subroot, 1024)
+                .is_some(),
+            "real trusted root must validate before testing an intermediate symlink"
+        );
+        assert!(validate_screenshot_artifact(&path, &trusted_root, 1024).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn screenshot_artifact_validation_rejects_fifo_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let fifo = root.join("image.png");
+        let fifo_name = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: fifo_name is a valid NUL-terminated path; mode is a normal FIFO permission mask.
+        let result = unsafe { libc::mkfifo(fifo_name.as_ptr(), 0o600) };
+        assert_eq!(
+            result,
+            0,
+            "mkfifo failed: {}",
+            std::io::Error::last_os_error()
+        );
+        assert!(validate_screenshot_artifact(&fifo, &root, 1024).is_none());
+    }
+
+    #[test]
+    fn merge_cleanup_warning_marks_failure_and_preserves_metadata() {
+        let mut result = ToolResult {
+            tool_name: tool_name::BROWSER.to_string(),
+            success: true,
+            content: "browser output".to_string(),
+            metadata: json!({
+                meta::CLEANUP_WARNING: "process cleanup failed",
+                meta::EXIT_CODE: 0,
+            }),
+            display: ToolResultDisplay::default(),
+        };
+        merge_cleanup_warning(&mut result, Some("temp script cleanup failed".to_string()));
+        assert!(!result.success);
+        assert_eq!(result.metadata[meta::EXIT_CODE], 0);
+        assert_eq!(
+            result.metadata[meta::CLEANUP_WARNING],
+            "process cleanup failed; temp script cleanup failed"
+        );
+        assert!(
+            result
+                .content
+                .contains("[process cleanup failed; temp script cleanup failed]")
+        );
+    }
+
+    #[test]
+    fn browser_transport_false_ignore_https_errors_stays_false() {
+        let args: BrowserArgs = serde_json::from_value(json!({
+            "command": "snapshot",
+            "ignoreHttpsErrors": false
+        }))
+        .unwrap();
+        let transport = BrowserTransport::from_args(&args.validate().unwrap());
+        assert!(!transport.ignore_https_errors);
+        assert!(
+            !build_dev_browser_args(&transport, "browser", Path::new("script.js"))
+                .iter()
+                .any(|arg| arg == "--ignore-https-errors")
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn temp_script_dir_uses_restrictive_permissions() {
@@ -1004,6 +1426,13 @@ mod tests {
 
         assert!(result.success, "{}", result.content);
         assert_eq!(result.content, "Screenshot saved: /tmp/screen.png");
+        assert_eq!(
+            result
+                .metadata
+                .get(meta::SCREENSHOT_PATH)
+                .and_then(serde_json::Value::as_str),
+            None
+        );
         let args = fs::read_to_string(&log).unwrap();
         assert!(args.contains("--browser\n"));
 
@@ -1307,5 +1736,44 @@ mod tests {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(path, permissions).unwrap();
+    }
+}
+
+#[test]
+fn command_summary_is_safe_and_complete() {
+    let cases = [
+        (
+            "open \"https://user:secret@[::1]:8443/path?q=secret#frag\"",
+            "open",
+            Some("https://[::1]:8443"),
+        ),
+        ("snapshot -i", "snapshot", Some("interactive")),
+        ("click @e12", "click", Some("@e12")),
+        ("fill @e12 super-secret", "fill", Some("@e12 · text hidden")),
+        ("type @e12 super-secret", "type", Some("@e12 · text hidden")),
+        (
+            "select @e12 super-secret",
+            "select",
+            Some("@e12 · value hidden"),
+        ),
+        ("press Enter", "press", None),
+        ("scroll down", "scroll", Some("down 500px")),
+        (
+            "scroll left 999999999999",
+            "scroll",
+            Some("left 2147483647px"),
+        ),
+        ("get text @e12", "get", Some("text @e12")),
+        ("wait 999999999999", "wait", Some("60000ms")),
+        ("screenshot --full", "screenshot", Some("full-page")),
+        ("close", "close", Some("page")),
+    ];
+    for (command, action, context) in cases {
+        let summary = browser_command_summary(command).unwrap_or_else(|| panic!("{command}"));
+        assert_eq!(summary.action, action, "{command}");
+        assert_eq!(summary.context.as_deref(), context, "{command}");
+    }
+    for command in ["snapshot nope", "open not a url", "unknown secret"] {
+        assert!(browser_command_summary(command).is_none(), "{command}");
     }
 }

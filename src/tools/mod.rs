@@ -33,6 +33,7 @@ pub(crate) mod url_fetch;
 mod view_image;
 mod workspace;
 
+pub(crate) use browser::browser_command_summary;
 pub use capability::ToolCapability;
 #[cfg(test)]
 pub(crate) use capability::mvp_tool_definitions_json;

@@ -14,7 +14,7 @@ use super::{
 use crate::output::ActivityEvent;
 use crate::output::{
     ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ContextUsageSource, OutputEvent,
-    StreamingRedactor,
+    StreamingRedactor, redact_sensitive_text,
 };
 use crate::rendering::DisplayLine;
 #[cfg(test)]
@@ -158,6 +158,12 @@ pub(crate) struct ScrollViewStates {
     pub(crate) usage_modal: RefCell<tui_scrollview::ScrollViewState>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SquadSelection {
+    pub(crate) task_id: Option<ActivityId>,
+    pub(crate) follow_live: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     // layout/activity tree
@@ -169,11 +175,9 @@ pub(crate) struct MissionControlState {
     pub(crate) transcript: VecDeque<String>,
     pub(crate) transcript_index_base: usize,
     pub(crate) transcript_activity_links: HashMap<usize, TranscriptActivityLink>,
+    pub(crate) squad_selection: HashMap<ActivityId, SquadSelection>,
+    pub(crate) activity_update_sequence: u64,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
-    pub(crate) preview_cache:
-        RefCell<HashMap<ActivityId, crate::tui::image_preview::PreviewCacheEntry>>,
-    pub(super) preview_generation: Cell<u64>,
-    pub(super) preview_cache_clock: Cell<u64>,
     pub(super) final_assistant_plain_first_entries: RefCell<HashSet<usize>>,
     pub(super) final_assistant_rich_refresh_entries: RefCell<HashSet<usize>>,
     pub(super) final_assistant_plain_first_enabled: Cell<bool>,
@@ -245,6 +249,68 @@ pub(crate) struct MissionControlState {
 }
 
 impl MissionControlState {
+    pub(crate) fn pin_squad_task(&mut self, batch_id: ActivityId, task_id: ActivityId) {
+        self.squad_selection.insert(
+            batch_id,
+            SquadSelection {
+                task_id: Some(task_id),
+                follow_live: false,
+            },
+        );
+        self.invalidate_transcript_cache();
+    }
+    pub(crate) fn follow_squad_live(&mut self, batch_id: ActivityId) {
+        let task_id = self
+            .squad_selection
+            .get(&batch_id)
+            .and_then(|selection| selection.task_id.clone());
+        self.squad_selection.insert(
+            batch_id,
+            SquadSelection {
+                task_id,
+                follow_live: true,
+            },
+        );
+        self.invalidate_transcript_cache();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn squad_selection_for(&self, batch_id: &ActivityId) -> SquadSelection {
+        self.squad_selection
+            .get(batch_id)
+            .cloned()
+            .unwrap_or(SquadSelection {
+                task_id: None,
+                follow_live: false,
+            })
+    }
+
+    pub(crate) fn open_squad_transcript(&mut self, task_id: ActivityId) -> bool {
+        let mut ancestor = self
+            .nodes
+            .get(&task_id)
+            .and_then(|node| node.parent_id.clone());
+        while let Some(parent) = ancestor {
+            self.expanded.insert(parent.clone());
+            ancestor = self
+                .nodes
+                .get(&parent)
+                .and_then(|node| node.parent_id.clone());
+        }
+        self.invalidate_activity_visible_nodes_cache();
+        let Some(index) = self
+            .cached_visible_nodes()
+            .iter()
+            .position(|(_, id)| *id == task_id)
+        else {
+            return false;
+        };
+        self.selected = index;
+        self.set_scroll_offset(&self.scroll_views.activity_tree, index);
+        self.focus_activity_detail();
+        self.reset_detail();
+        true
+    }
     pub(crate) fn scroll_offset(
         &self,
         view: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
@@ -628,7 +694,21 @@ impl MissionControlState {
         let lines = selected_id
             .as_ref()
             .and_then(|id| self.nodes.get(id))
-            .map(|node| activity::activity_detail_lines(node, self.detail_metadata_expanded))
+            .map(|node| {
+                let mut detail =
+                    activity::activity_detail_lines(node, self.detail_metadata_expanded);
+                if node.kind == ActivityKind::SubagentTask {
+                    let descendants = self.safe_subagent_descendant_lines(&node.id);
+                    if !descendants.is_empty() {
+                        if !detail.body.is_empty() {
+                            detail.body.push(DisplayLine::plain(""));
+                        }
+                        detail.body.push(DisplayLine::plain("Recent activity"));
+                        detail.body.extend(descendants);
+                    }
+                }
+                detail
+            })
             .unwrap_or_else(|| activity::ActivityDetailLines {
                 summary: vec![DisplayLine::plain(no_activity_selected_text())],
                 body: Vec::new(),
@@ -642,6 +722,44 @@ impl MissionControlState {
             body_wrap_cache: HashMap::new(),
             body_wrap_widths: VecDeque::new(),
         });
+    }
+    fn safe_subagent_descendant_lines(&self, task_id: &ActivityId) -> Vec<DisplayLine> {
+        let mut nodes = self
+            .nodes
+            .values()
+            .filter(|node| self.activity_is_descendant_of(&node.id, task_id))
+            .collect::<Vec<_>>();
+        nodes.sort_by(|left, right| {
+            right
+                .own_update_sequence
+                .cmp(&left.own_update_sequence)
+                .then_with(|| right.id.as_str().cmp(left.id.as_str()))
+        });
+        let mut lines = Vec::new();
+        for node in nodes {
+            let source = if node.preview.trim().is_empty() {
+                node.metadata.label.as_str()
+            } else {
+                node.preview.as_str()
+            };
+            let Some(line) = source.lines().rev().find(|line| !line.trim().is_empty()) else {
+                continue;
+            };
+            let line = normalize_inline_separators(&transcript::sanitize_preview(
+                &redact_sensitive_text(line),
+            ));
+            if !line.is_empty()
+                && lines
+                    .last()
+                    .is_none_or(|last: &DisplayLine| last.plain_text() != line)
+            {
+                lines.push(DisplayLine::plain(line));
+            }
+            if lines.len() == 6 {
+                break;
+            }
+        }
+        lines
     }
 
     #[cfg(test)]
@@ -787,200 +905,6 @@ impl MissionControlState {
         } else {
             false
         }
-    }
-    pub(crate) fn visible_transcript_visual_lines(
-        &self,
-        width: u16,
-        rows: u16,
-    ) -> super::transcript_cards::VisibleTranscriptVisualLines {
-        super::transcript_cards::visible_scrollback_visual_lines(
-            self,
-            width,
-            rows,
-            self.transcript_scroll_offset(),
-        )
-    }
-    pub(crate) fn transcript_media_overlays_suppressed(&self) -> bool {
-        self.modals.active_login.is_some()
-            || self.show_help
-            || self.toast.is_some()
-            || self.autocomplete.is_some()
-            || self.modals.session_picker.is_some()
-            || self.modals.login_picker.is_some()
-            || self.modals.model_picker.is_some()
-            || self.modals.skills_modal.is_some()
-            || self.modals.mcp_modal.is_some()
-            || self.modals.tools_modal.is_some()
-            || self.modals.subagents_modal.is_some()
-            || self.modals.models_modal.is_some()
-            || self.modals.rewind_modal.is_some()
-            || self.modals.usage_modal.is_some()
-            || self.modals.system_prompt_modal.is_some()
-            || self.modals.logout_confirmation.is_some()
-            || self
-                .modals
-                .custom_provider_replacement_confirmation
-                .is_some()
-            || self.modals.custom_provider_setup.is_some()
-    }
-
-    pub(crate) fn preview_cache_entry(
-        &self,
-        id: &ActivityId,
-    ) -> Option<crate::tui::image_preview::PreviewCacheEntry> {
-        self.preview_cache.borrow().get(id).cloned()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn prepare_preview_request(
-        &self,
-        activity_id: ActivityId,
-        path: std::path::PathBuf,
-        expected_bytes: u64,
-        width: u16,
-    ) -> Option<crate::tui::image_preview::PreviewRequest> {
-        self.prepare_preview_request_with_digest(
-            activity_id,
-            path,
-            expected_bytes,
-            crate::tui::image_preview::ImageDigest([0; 32]),
-            width,
-        )
-    }
-
-    pub(crate) fn prepare_preview_request_with_digest(
-        &self,
-        activity_id: ActivityId,
-        path: std::path::PathBuf,
-        expected_bytes: u64,
-        expected_digest: crate::tui::image_preview::ImageDigest,
-        width: u16,
-    ) -> Option<crate::tui::image_preview::PreviewRequest> {
-        if width == 0 || expected_bytes == 0 {
-            return None;
-        }
-        let last_used = self.preview_cache_clock.get().wrapping_add(1);
-        self.preview_cache_clock.set(last_used);
-        if let Some(entry) = self.preview_cache.borrow_mut().get_mut(&activity_id)
-            && entry.width == width
-            && entry.path == path
-            && entry.expected_bytes == expected_bytes
-            && entry.expected_digest == expected_digest
-        {
-            entry.last_used = last_used;
-            return None;
-        }
-        let generation = self.preview_generation.get().wrapping_add(1);
-        self.preview_generation.set(generation);
-        self.preview_cache.borrow_mut().insert(
-            activity_id.clone(),
-            crate::tui::image_preview::PreviewCacheEntry {
-                generation,
-                path: path.clone(),
-                expected_bytes,
-                expected_digest,
-                width,
-                state: crate::tui::image_preview::PreviewState::Pending,
-                last_used,
-            },
-        );
-        self.evict_preview_cache_to_limit();
-        self.invalidate_transcript_visual_projection_cache();
-        Some(crate::tui::image_preview::PreviewRequest {
-            activity_id,
-            generation,
-            path,
-            expected_bytes,
-            expected_digest,
-            width,
-        })
-    }
-
-    pub(crate) fn reject_preview_request(
-        &self,
-        request: &crate::tui::image_preview::PreviewRequest,
-    ) {
-        let matches = self
-            .preview_cache
-            .borrow()
-            .get(&request.activity_id)
-            .is_some_and(|entry| entry.generation == request.generation);
-        if matches {
-            self.preview_cache.borrow_mut().remove(&request.activity_id);
-        }
-    }
-
-    pub(crate) fn retain_preview_ids(&self, ids: &HashSet<ActivityId>) {
-        self.preview_cache
-            .borrow_mut()
-            .retain(|activity_id, entry| {
-                ids.contains(activity_id)
-                    || !matches!(
-                        entry.state,
-                        crate::tui::image_preview::PreviewState::Pending
-                    )
-            });
-        self.evict_preview_cache_to_limit();
-    }
-
-    fn evict_preview_cache_to_limit(&self) {
-        let mut cache = self.preview_cache.borrow_mut();
-        while cache.len() > crate::tui::image_preview::MAX_CACHE_ENTRIES {
-            let Some(oldest) = cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_used)
-                .map(|(activity_id, _)| activity_id.clone())
-            else {
-                break;
-            };
-            cache.remove(&oldest);
-        }
-    }
-
-    pub(crate) fn store_preview_result(
-        &self,
-        result: crate::tui::image_preview::PreparedPreview,
-    ) -> bool {
-        let Some(entry) = self
-            .preview_cache
-            .borrow()
-            .get(&result.activity_id)
-            .cloned()
-        else {
-            return false;
-        };
-        if entry.generation != result.generation
-            || entry.width != result.width
-            || entry.path != result.path
-            || entry.expected_bytes != result.expected_bytes
-        {
-            return false;
-        }
-        if result.result.is_ok()
-            && result.source_identity.is_none_or(|identity| {
-                !identity.matches(&result.path, result.expected_bytes, entry.expected_digest)
-            })
-        {
-            return false;
-        }
-        let preview_state = match result.result {
-            Ok(protocol) => crate::tui::image_preview::PreviewState::Ready(protocol),
-            Err(_) => crate::tui::image_preview::PreviewState::Error,
-        };
-        self.preview_cache.borrow_mut().insert(
-            result.activity_id,
-            crate::tui::image_preview::PreviewCacheEntry {
-                generation: result.generation,
-                path: result.path,
-                expected_bytes: result.expected_bytes,
-                expected_digest: entry.expected_digest,
-                width: result.width,
-                state: preview_state,
-                last_used: entry.last_used,
-            },
-        );
-        self.invalidate_transcript_visual_projection_cache();
-        true
     }
 }
 

@@ -157,7 +157,7 @@ fn activity_detail_omits_visible_preview_truncation_marker() {
 }
 
 #[test]
-fn activity_detail_renders_subagent_prompt_detail() {
+fn activity_detail_hides_subagent_prompt_and_context() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("call_subagents/g1");
     let secret = format!("sk-{}", "x".repeat(24));
@@ -178,14 +178,40 @@ fn activity_detail_renders_subagent_prompt_detail() {
 
     let detail = state.selected_activity_text();
     assert!(detail.contains("type: subagent task"), "{detail}");
-    assert!(
-        detail.contains("summary: Subagent g1 task intent:"),
-        "{detail}"
-    );
-    assert!(detail.contains("visible context line"), "{detail}");
-    assert!(detail.contains("final context line"), "{detail}");
+    assert!(detail.contains("label: g1 • inspect detail"), "{detail}");
+    assert!(!detail.contains("Subagent g1 task intent"), "{detail}");
+    assert!(!detail.contains("visible context line"), "{detail}");
+    assert!(!detail.contains("final context line"), "{detail}");
     assert!(!detail.contains(&secret), "{detail}");
-    assert!(detail.contains("api_key=<redacted>"), "{detail}");
+    assert!(!detail.contains("api_key"), "{detail}");
+}
+
+#[test]
+fn selected_subagent_detail_cache_invalidates_when_descendant_starts() {
+    let mut state = MissionControlState::default();
+    let task = ActivityId::new("cache-task");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: task.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 • cache task"),
+    });
+    let primed = state.selected_activity_cached_text();
+    assert!(!primed.contains("new child activity"));
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("cache-task/tool-1"),
+        parent_id: Some(task),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("new child activity"),
+    });
+    assert!(
+        state
+            .selected_activity_cached_text()
+            .contains("new child activity")
+    );
 }
 
 #[test]
@@ -800,9 +826,14 @@ fn activity_render_cache_clears_on_reset() {
             .is_some()
     );
 
+    state.pin_squad_task(ActivityId::new("batch"), ActivityId::new("batch/g1"));
+    assert!(!state.squad_selection.is_empty());
+    assert!(state.activity_update_sequence > 0);
     state.reset_for_new_session();
 
     assert!(state.nodes.is_empty());
+    assert!(state.squad_selection.is_empty());
+    assert_eq!(state.activity_update_sequence, 0);
     assert!(state.activity_render_cache.borrow().visible_nodes.is_none());
     assert!(
         state
@@ -811,6 +842,26 @@ fn activity_render_cache_clears_on_reset() {
             .selected_detail
             .is_none()
     );
+}
+
+#[test]
+fn transcript_pruning_clears_stale_squad_selection() {
+    let mut state = MissionControlState::default();
+    let batch = ActivityId::new("pruned-batch");
+    state.transcript.push_back("tool: ⟳ subagents".to_string());
+    state.transcript_activity_links.insert(
+        0,
+        crate::tui::transcript_cards::TranscriptActivityLink {
+            activity_id: batch.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.pin_squad_task(batch.clone(), ActivityId::new("pruned-batch/g1"));
+    assert!(state.squad_selection.contains_key(&batch));
+
+    state.transcript_index_base = 1;
+    state.retain_valid_active_tool_transcripts();
+    assert!(!state.squad_selection.contains_key(&batch));
 }
 
 #[test]

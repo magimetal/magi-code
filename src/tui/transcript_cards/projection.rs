@@ -14,6 +14,7 @@ use std::cell::Cell;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+pub(super) const SQUAD_LIVE_TAIL_ROWS: usize = 5;
 #[cfg(test)]
 thread_local! {
     static PROJECT_ENTRY_COUNT: Cell<usize> = const { Cell::new(0) };
@@ -37,6 +38,7 @@ pub(crate) struct TranscriptCardId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TranscriptCardRole {
     UserPrompt,
+    Browser,
     Bash,
     Reasoning,
     Read,
@@ -75,14 +77,6 @@ pub(crate) struct TranscriptActivityLink {
     pub(crate) tool_name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TranscriptMediaAttachment {
-    pub(crate) activity_id: ActivityId,
-    pub(crate) source_path: std::path::PathBuf,
-    pub(crate) expected_bytes: u64,
-    pub(crate) expected_digest: crate::tui::image_preview::ImageDigest,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TranscriptCard {
     pub(crate) id: TranscriptCardId,
@@ -94,7 +88,6 @@ pub(crate) struct TranscriptCard {
     pub(crate) assistant_lines: Vec<DisplayLine>,
     pub(crate) children: Vec<TranscriptCardChild>,
     pub(crate) squad: Option<SquadSummary>,
-    pub(crate) media: Option<TranscriptMediaAttachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +99,9 @@ pub(crate) struct TranscriptCardChild {
     pub(crate) task_id: String,
     pub(crate) intent: String,
     pub(crate) identity: Option<String>,
+    pub(crate) live_tail: Vec<String>,
+    pub(crate) activity_id: Option<ActivityId>,
+    pub(crate) update_sequence: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +110,9 @@ pub(crate) struct SquadSummary {
     pub(crate) done: usize,
     pub(crate) failed: usize,
     pub(crate) running: usize,
+    pub(crate) selected_task_id: Option<String>,
+    pub(crate) follow_live: bool,
+    pub(crate) batch_id: Option<ActivityId>,
 }
 
 pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> {
@@ -128,7 +127,6 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
             assistant_lines: Vec::new(),
             children: Vec::new(),
             squad: None,
-            media: None,
         }];
     }
     project_card_spans(state).map(|span| span.card).collect()
@@ -344,6 +342,10 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
                 {
                     bash_card(state, id, link, body)
                 } else if link.as_ref().is_some_and(|link| {
+                    link.tool_name == crate::tools::contract::tool_name::BROWSER
+                }) {
+                    browser_card(state, id, link, body)
+                } else if link.as_ref().is_some_and(|link| {
                     link.tool_name == crate::tools::contract::tool_name::AST_GREP
                 }) {
                     ast_grep_card(state, id, link, body)
@@ -446,7 +448,6 @@ fn basic_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
-        media: None,
     }
 }
 
@@ -483,7 +484,6 @@ fn assistant_card(
         assistant_lines,
         children: Vec::new(),
         squad: None,
-        media: None,
     }
 }
 
@@ -567,7 +567,6 @@ fn write_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
-        media: None,
     }
 }
 
@@ -601,12 +600,6 @@ fn view_image_card(
         });
     let path = source_path.map(sanitized_single_line);
     let mut card_metadata = Vec::new();
-    if let Some(media_type) = metadata
-        .and_then(|value| value.get(metadata_key::MEDIA_TYPE))
-        .and_then(serde_json::Value::as_str)
-    {
-        card_metadata.push(format!("media {}", sanitized_single_line(media_type)));
-    }
     if let Some(provider) = metadata
         .and_then(|value| value.get(metadata_key::PROVIDER))
         .and_then(serde_json::Value::as_str)
@@ -660,35 +653,6 @@ fn view_image_card(
         TranscriptCardStatus::Canceled => "✗ View Image · canceled",
         TranscriptCardStatus::None => "View Image",
     };
-    let media = if status == TranscriptCardStatus::Success {
-        metadata
-            .and_then(|value| value.get(metadata_key::PATH))
-            .and_then(serde_json::Value::as_str)
-            .filter(|path| !path.is_empty())
-            .map(std::path::PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .zip(
-                metadata
-                    .and_then(|value| value.get(metadata_key::IMAGE_BYTES))
-                    .and_then(serde_json::Value::as_u64),
-            )
-            .zip(
-                metadata
-                    .and_then(|value| value.get(metadata_key::IMAGE_SHA256))
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(parse_image_digest),
-            )
-            .and_then(|((source_path, expected_bytes), expected_digest)| {
-                link.as_ref().map(|link| TranscriptMediaAttachment {
-                    activity_id: link.activity_id.clone(),
-                    source_path,
-                    expected_bytes,
-                    expected_digest,
-                })
-            })
-    } else {
-        None
-    };
     if let Some(path) = path {
         card_metadata.insert(0, path);
     }
@@ -702,24 +666,7 @@ fn view_image_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
-        media,
     }
-}
-fn parse_image_digest(value: &str) -> Option<crate::tui::image_preview::ImageDigest> {
-    if value.len() != 64 {
-        return None;
-    }
-    let nibble = |byte| match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    };
-    let mut bytes = [0_u8; 32];
-    for (slot, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
-        *slot = nibble(pair[0])? << 4 | nibble(pair[1])?;
-    }
-    Some(crate::tui::image_preview::ImageDigest(bytes))
 }
 fn bounded_preview_lines(text: &str) -> String {
     let lines = text
@@ -905,7 +852,6 @@ fn hash_edit_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
-        media: None,
     }
 }
 
@@ -1149,7 +1095,6 @@ fn read_card(
         body: sanitize_display_controls(&card_body),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        media: None,
         squad: None,
     }
 }
@@ -1249,6 +1194,252 @@ fn read_line_count(detail: Option<&crate::output::ToolActivityDetail>) -> usize 
     seen_lines.unwrap_or_else(|| detail.map_or(0, |detail| detail.output.lines().count()))
 }
 
+fn browser_card(
+    state: &MissionControlState,
+    id: TranscriptCardId,
+    link: Option<TranscriptActivityLink>,
+    body: &str,
+) -> TranscriptCard {
+    use crate::tools::{browser_command_summary, contract::metadata_key};
+    let node = link
+        .as_ref()
+        .and_then(|link| state.nodes.get(&link.activity_id));
+    let detail = node.and_then(|node| node.tool_detail.as_ref());
+    let metadata = detail.map(|detail| &detail.metadata);
+    let params = detail.map(|detail| &detail.params);
+    let current_status = node
+        .map(|node| transcript_status_from_activity(node.status))
+        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
+        .unwrap_or_else(|| status_from_tool_body(body));
+    let explicit_canceled = node.is_some_and(|node| node.status == ActivityStatus::Canceled)
+        || detail.is_some_and(|detail| detail.status == ActivityStatus::Canceled);
+    let canceled_fallback = current_status == TranscriptCardStatus::Failed
+        && detail.is_some_and(|detail| detail.output.trim() == "prompt canceled");
+    let canceled = explicit_canceled || canceled_fallback;
+    let timed_out = metadata_bool(metadata, metadata_key::TIMED_OUT);
+    let truncated = metadata_bool(metadata, metadata_key::TRUNCATED)
+        || metadata_bool(metadata, metadata_key::STDOUT_TRUNCATED)
+        || metadata_bool(metadata, metadata_key::STDERR_TRUNCATED);
+    let cleanup_incomplete = metadata
+        .and_then(|metadata| metadata.get(metadata_key::CLEANUP_WARNING))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|warning| !warning.trim().is_empty());
+    let status = if canceled {
+        TranscriptCardStatus::Canceled
+    } else if timed_out || truncated || cleanup_incomplete {
+        TranscriptCardStatus::Failed
+    } else {
+        current_status
+    };
+    let command = params
+        .and_then(|params| params.get(crate::tools::contract::arg_key::COMMAND))
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            metadata
+                .and_then(|metadata| metadata.get(metadata_key::COMMAND))
+                .and_then(serde_json::Value::as_str)
+        });
+    let summary = command.and_then(browser_command_summary);
+    let action = summary
+        .as_ref()
+        .and_then(|summary| supported_browser_action(&summary.action))
+        .or_else(|| {
+            metadata
+                .and_then(|metadata| metadata.get(metadata_key::ACTION))
+                .and_then(serde_json::Value::as_str)
+                .and_then(supported_browser_action)
+        });
+    let screenshot_path = if status == TranscriptCardStatus::Success && action == Some("screenshot")
+    {
+        metadata
+            .and_then(|value| value.get(metadata_key::SCREENSHOT_PATH))
+            .and_then(serde_json::Value::as_str)
+            .filter(|path| !path.is_empty())
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+    } else {
+        None
+    };
+    let mut title = browser_title(status, action, timed_out, truncated);
+    if canceled {
+        title.push_str(" · canceled");
+    }
+    let mut rows = Vec::new();
+    if let Some(context) = summary
+        .as_ref()
+        .and_then(|summary| summary.context.as_ref())
+    {
+        rows.push(context.clone());
+    }
+    let mode = metadata
+        .and_then(|metadata| metadata.get(metadata_key::MODE))
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            params
+                .and_then(|params| params.get(crate::tools::contract::arg_key::MODE))
+                .and_then(serde_json::Value::as_str)
+        })
+        .filter(|mode| matches!(*mode, "headless" | "headed" | "connect"))
+        .unwrap_or("headless");
+    rows.push(format!("mode {mode}"));
+    let ignore_https_errors = metadata
+        .and_then(|metadata| metadata.get(metadata_key::IGNORE_HTTPS_ERRORS))
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| {
+            params
+                .and_then(|params| params.get(crate::tools::contract::arg_key::IGNORE_HTTPS_ERRORS))
+                .and_then(serde_json::Value::as_bool)
+        })
+        .unwrap_or(false);
+    if ignore_https_errors {
+        rows.push("HTTPS errors ignored".to_string());
+    }
+    if let Some(path) = screenshot_path
+        .as_ref()
+        .map(|path| path.display().to_string())
+    {
+        rows.push(format!("saved {}", sanitized_single_line(&path)));
+    } else if status == TranscriptCardStatus::Failed {
+        let cleanup_is_primary = cleanup_incomplete
+            && !timed_out
+            && !truncated
+            && metadata
+                .and_then(|metadata| metadata.get(metadata_key::EXIT_CODE))
+                .and_then(serde_json::Value::as_i64)
+                .is_none_or(|code| code == 0)
+            && !detail.is_some_and(|detail| {
+                detail.output.contains("dev-browser is not installed")
+                    || detail.output.contains("dev-browser binary not found")
+            });
+        rows.push(browser_failure_reason(
+            detail, metadata, timed_out, truncated,
+        ));
+        if cleanup_incomplete && !cleanup_is_primary {
+            rows.push("browser cleanup incomplete".to_string());
+        }
+    } else if status == TranscriptCardStatus::Canceled {
+        rows.push("canceled".to_string());
+    }
+    let body = rows
+        .into_iter()
+        .map(|row| {
+            truncate_preview_line(
+                &redact_sensitive_text(&transcript::sanitize_preview(&row)),
+                PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    TranscriptCard {
+        id,
+        role: TranscriptCardRole::Browser,
+        status,
+        title,
+        metadata: Vec::new(),
+        body,
+        assistant_lines: Vec::new(),
+        children: Vec::new(),
+        squad: None,
+    }
+}
+
+fn browser_failure_reason(
+    detail: Option<&crate::output::ToolActivityDetail>,
+    metadata: Option<&serde_json::Value>,
+    timed_out: bool,
+    truncated: bool,
+) -> String {
+    if timed_out {
+        return "browser command timed out".to_string();
+    }
+    if truncated {
+        return "browser output exceeded limits".to_string();
+    }
+    if detail.is_some_and(|detail| {
+        detail.output.contains("dev-browser is not installed")
+            || detail.output.contains("dev-browser binary not found")
+    }) {
+        return "Install dev-browser to continue".to_string();
+    }
+    if let Some(code) = metadata
+        .and_then(|metadata| metadata.get(crate::tools::contract::metadata_key::EXIT_CODE))
+        .and_then(serde_json::Value::as_i64)
+        .filter(|code| *code != 0)
+    {
+        return format!("exit code {code}");
+    }
+    if metadata
+        .and_then(|metadata| metadata.get(crate::tools::contract::metadata_key::CLEANUP_WARNING))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|warning| !warning.trim().is_empty())
+    {
+        return "browser cleanup incomplete".to_string();
+    }
+    "browser command failed".to_string()
+}
+
+fn supported_browser_action(action: &str) -> Option<&'static str> {
+    [
+        "open",
+        "snapshot",
+        "click",
+        "fill",
+        "type",
+        "select",
+        "press",
+        "scroll",
+        "get",
+        "wait",
+        "screenshot",
+        "close",
+    ]
+    .iter()
+    .find(|candidate| **candidate == action)
+    .copied()
+}
+
+fn browser_title(
+    status: TranscriptCardStatus,
+    action: Option<&str>,
+    timed_out: bool,
+    truncated: bool,
+) -> String {
+    let prefix = match status {
+        TranscriptCardStatus::Running => "⟳",
+        TranscriptCardStatus::Success => "✓",
+        TranscriptCardStatus::Failed | TranscriptCardStatus::Canceled => "✗",
+        TranscriptCardStatus::None => "",
+    };
+    let action = action.map(|action| {
+        let mut chars = action.chars();
+        chars.next().map_or_else(String::new, |first| {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        })
+    });
+    let mut title = if prefix.is_empty() {
+        "Browser".to_string()
+    } else {
+        format!("{prefix} Browser")
+    };
+    if let Some(action) = action {
+        title.push_str(" · ");
+        title.push_str(&action);
+    }
+    if timed_out && status == TranscriptCardStatus::Failed {
+        title.push_str(" · timed out");
+    } else if truncated && status == TranscriptCardStatus::Failed {
+        title.push_str(" · output truncated");
+    }
+    title
+}
+
+fn metadata_bool(metadata: Option<&serde_json::Value>, key: &str) -> bool {
+    metadata
+        .and_then(|metadata| metadata.get(key))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
 fn bash_card(
     state: &MissionControlState,
     id: TranscriptCardId,
@@ -1316,7 +1507,6 @@ fn bash_card(
         body: body_lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        media: None,
         squad: None,
     }
 }
@@ -1544,7 +1734,6 @@ fn search_card(
         body: lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        media: None,
         squad: None,
     }
 }
@@ -1668,7 +1857,6 @@ fn grep_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
-        media: None,
     }
 }
 
@@ -1896,7 +2084,6 @@ fn ast_grep_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
-        media: None,
     }
 }
 
@@ -2035,7 +2222,6 @@ fn list_files_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
-        media: None,
     }
 }
 
@@ -2209,7 +2395,6 @@ fn repo_map_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
-        media: None,
     }
 }
 
@@ -2317,7 +2502,6 @@ fn find_card(
         assistant_lines: Vec::new(),
         children: Vec::new(),
         squad: None,
-        media: None,
     }
 }
 
@@ -2459,6 +2643,8 @@ fn tool_card(
     }
     let squad = if role == TranscriptCardRole::SubagentBatch {
         Some(squad_summary_from_children(
+            state,
+            link.as_ref().map(|link| &link.activity_id),
             &children,
             activity.map(|(_, node)| node),
         ))
@@ -2475,7 +2661,6 @@ fn tool_card(
         assistant_lines: Vec::new(),
         children,
         squad,
-        media: None,
     }
 }
 
@@ -2556,20 +2741,13 @@ fn subagent_children(
                     let label = normalize_inline_separators(&node.metadata.label);
                     let (task_id, intent) = parse_subagent_intent(&label);
                     let identity = identity_from_fields(&node.metadata.fields);
-                    let status = transcript_status_from_activity(node.status);
-                    // Failed children surface a one-line reason inline.
+                    let status = squad_status_from_activity(node.status);
                     let body = if status == TranscriptCardStatus::Failed {
-                        first_non_empty_line(&node.preview)
-                            .or_else(|| {
-                                node.metadata
-                                    .detail
-                                    .as_deref()
-                                    .and_then(first_non_empty_line)
-                            })
-                            .unwrap_or_default()
+                        first_non_empty_line(&node.preview).unwrap_or_default()
                     } else {
                         String::new()
                     };
+                    let live_tail = task_live_tail(state, child_id);
                     Some(TranscriptCardChild {
                         label,
                         status,
@@ -2578,6 +2756,9 @@ fn subagent_children(
                         task_id,
                         intent,
                         identity,
+                        live_tail,
+                        activity_id: Some(child_id.clone()),
+                        update_sequence: node.update_sequence,
                     })
                 })
                 .collect::<Vec<_>>()
@@ -2594,7 +2775,7 @@ fn subagent_children(
                 .strip_prefix("├─ ")
                 .or_else(|| trimmed.strip_prefix("└─ "))?;
             let (label, status) = rsplit_once_inline_separator(rest)
-                .map(|(label, status)| (label, status_from_text(status)))
+                .map(|(label, status)| (label, squad_status_from_text(status)))
                 .unwrap_or((rest, TranscriptCardStatus::None));
             let sanitized = transcript::sanitize_preview(label);
             let (task_id, intent) = parse_subagent_intent(&sanitized);
@@ -2606,6 +2787,9 @@ fn subagent_children(
                 task_id,
                 intent,
                 identity: None,
+                live_tail: Vec::new(),
+                activity_id: None,
+                update_sequence: 0,
             })
         })
         .collect()
@@ -2666,7 +2850,130 @@ fn first_non_empty_line(preview: &str) -> Option<String> {
         .map(|line| normalize_inline_separators(&redact_sensitive_text(line)))
 }
 
+fn task_live_tail(state: &MissionControlState, task_id: &ActivityId) -> Vec<String> {
+    let mut events = state
+        .nodes
+        .values()
+        .filter(|node| node.id == *task_id || activity_is_descendant_of(state, &node.id, task_id))
+        .collect::<Vec<_>>();
+    events.sort_by(|left, right| {
+        right
+            .own_update_sequence
+            .cmp(&left.own_update_sequence)
+            .then_with(|| right.id.as_str().cmp(left.id.as_str()))
+    });
+
+    events
+        .into_iter()
+        .filter_map(squad_activity_line)
+        .take(SQUAD_LIVE_TAIL_ROWS)
+        .collect()
+}
+
+fn activity_is_descendant_of(
+    state: &MissionControlState,
+    id: &ActivityId,
+    ancestor: &ActivityId,
+) -> bool {
+    let mut parent = state.nodes.get(id).and_then(|node| node.parent_id.as_ref());
+    let mut remaining = state.nodes.len();
+    while let Some(parent_id) = parent {
+        if parent_id == ancestor {
+            return true;
+        }
+        if remaining == 0 {
+            break;
+        }
+        remaining -= 1;
+        parent = state
+            .nodes
+            .get(parent_id)
+            .and_then(|node| node.parent_id.as_ref());
+    }
+    false
+}
+
+fn squad_activity_line(node: &crate::tui::activity::ActivityNode) -> Option<String> {
+    match node.kind {
+        crate::output::ActivityKind::SubagentTask if node.preview.trim().is_empty() => None,
+        crate::output::ActivityKind::Tool => squad_tool_activity_line(node),
+        crate::output::ActivityKind::Assistant => {
+            let reasoning = node.metadata.label.starts_with("reasoning summaries");
+            let source = if reasoning {
+                node.metadata
+                    .detail
+                    .as_deref()
+                    .unwrap_or(&node.metadata.label)
+            } else if node.preview.trim().is_empty() {
+                &node.metadata.label
+            } else {
+                &node.preview
+            };
+            squad_activity_source_line(source, if reasoning { "🧠" } else { "🤖" })
+        }
+        crate::output::ActivityKind::SubagentTask => {
+            squad_activity_source_line(&node.preview, "🤖")
+        }
+        crate::output::ActivityKind::Diagnostic => squad_activity_source_line(
+            if node.preview.trim().is_empty() {
+                &node.metadata.label
+            } else {
+                &node.preview
+            },
+            "•",
+        ),
+        crate::output::ActivityKind::Hook
+        | crate::output::ActivityKind::ProviderContextInjection => {
+            squad_activity_source_line(&node.metadata.label, "↪")
+        }
+        crate::output::ActivityKind::SubagentBatch => {
+            squad_activity_source_line(&node.metadata.label, "◈")
+        }
+        crate::output::ActivityKind::Compaction => {
+            squad_activity_source_line(&node.metadata.label, "◇")
+        }
+    }
+}
+
+fn squad_tool_activity_line(node: &crate::tui::activity::ActivityNode) -> Option<String> {
+    if node.tool_detail.is_none() && !node.preview.trim().is_empty() {
+        return squad_activity_source_line(&node.preview, "⚙");
+    }
+    let status = match node.status {
+        ActivityStatus::Queued => "○",
+        ActivityStatus::Running | ActivityStatus::Writing => "●",
+        ActivityStatus::Success => "✓",
+        ActivityStatus::Failed => "✗",
+        ActivityStatus::Canceled => "⊘",
+    };
+    let (name, label) = node.tool_detail.as_ref().map_or_else(
+        || ("tool".to_string(), node.metadata.label.clone()),
+        |detail| (detail.tool_name.to_string(), detail.label.to_string()),
+    );
+    let name = squad_sanitized_line(&name)?;
+    let label = squad_sanitized_line(&label);
+    let summary = label
+        .filter(|label| !label.eq_ignore_ascii_case(&name))
+        .map_or_else(|| name.clone(), |label| format!("{name} · {label}"));
+    Some(format!("⚙ {summary} {status}"))
+}
+
+fn squad_activity_source_line(source: &str, prefix: &str) -> Option<String> {
+    let latest = source.lines().rev().find(|line| !line.trim().is_empty())?;
+    squad_sanitized_line(latest).map(|line| format!("{prefix} {line}"))
+}
+
+fn squad_sanitized_line(source: &str) -> Option<String> {
+    let sanitized = normalize_inline_separators(&transcript::sanitize_preview(
+        &redact_sensitive_text(source.trim()),
+    ));
+    (!sanitized.is_empty())
+        .then(|| truncate_preview_line(&sanitized, PREVIEW_LINE_MAX_DISPLAY_WIDTH))
+}
+
 fn squad_summary_from_children(
+    state: &MissionControlState,
+    batch_id: Option<&ActivityId>,
     children: &[TranscriptCardChild],
     node: Option<&crate::tui::activity::ActivityNode>,
 ) -> SquadSummary {
@@ -2683,11 +2990,43 @@ fn squad_summary_from_children(
     let total = children
         .len()
         .max(node.and_then(squad_total_from_fields).unwrap_or(0));
+    let selection = batch_id.and_then(|id| state.squad_selection.get(id));
+    let selected = batch_id.and_then(|batch_id| {
+        let pinned = selection
+            .filter(|selection| !selection.follow_live)
+            .and_then(|selection| selection.task_id.as_ref())
+            .and_then(|task_id| {
+                children
+                    .iter()
+                    .find(|child| child.activity_id.as_ref() == Some(task_id))
+            });
+        let candidate = if selection.is_some_and(|selection| selection.follow_live) {
+            children
+                .iter()
+                .filter(|child| child.status == TranscriptCardStatus::Running)
+                .max_by_key(|child| child.update_sequence)
+                .or_else(|| children.iter().max_by_key(|child| child.update_sequence))
+        } else {
+            children.first()
+        };
+        pinned.or(candidate).and_then(|child| {
+            child.activity_id.clone().or_else(|| {
+                (!child.task_id.is_empty())
+                    .then(|| ActivityId::new(format!("{}/{}", batch_id.as_str(), child.task_id)))
+            })
+        })
+    });
+
     SquadSummary {
         total: total.max(done + failed + running),
         done,
         failed,
         running,
+        selected_task_id: selected
+            .as_ref()
+            .map(|id| id.as_str().rsplit('/').next().unwrap_or("").to_string()),
+        follow_live: selection.is_some_and(|selection| selection.follow_live),
+        batch_id: batch_id.cloned(),
     }
 }
 
@@ -2706,6 +3045,21 @@ fn legacy_diagnostic_card(id: TranscriptCardId, entry: &str) -> TranscriptCard {
         "Legacy diagnostic",
         entry,
     )
+}
+
+fn squad_status_from_activity(status: ActivityStatus) -> TranscriptCardStatus {
+    match status {
+        ActivityStatus::Queued => TranscriptCardStatus::None,
+        status => transcript_status_from_activity(status),
+    }
+}
+
+fn squad_status_from_text(text: &str) -> TranscriptCardStatus {
+    if text.trim() == "queued" {
+        TranscriptCardStatus::None
+    } else {
+        status_from_text(text)
+    }
 }
 
 pub(super) fn transcript_status_from_activity(status: ActivityStatus) -> TranscriptCardStatus {

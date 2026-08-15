@@ -442,24 +442,34 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                 MouseHandlingResult::changed(true)
             })
             .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
-        (Some(render::TuiPane::Transcript), MouseEventKind::Down(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::Transcript)
-            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area))
-            .map(|(row, col, text_area)| {
-                state
-                    .transcript_text_position_for_cell(
-                        row,
-                        col,
-                        text_area.height.max(1),
-                        render::transcript_scroll_view_content_width(text_area).max(1),
-                    )
-                    .map(|pos| {
-                        state.start_selection(render::TuiPane::Transcript, pos);
-                        MouseHandlingResult::changed(true)
+        (Some(render::TuiPane::Transcript), MouseEventKind::Down(MouseButton::Left)) => {
+            if let Some(changed) = squad_click(mouse, terminal_area, state) {
+                MouseHandlingResult::changed(changed)
+            } else {
+                layout
+                    .pane_area(render::TuiPane::Transcript)
+                    .and_then(|area| {
+                        text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area)
+                    })
+                    .map(|(row, col, text_area)| {
+                        state
+                            .transcript_text_position_for_cell(
+                                row,
+                                col,
+                                text_area.height.max(1),
+                                render::transcript_scroll_view_content_width(text_area).max(1),
+                            )
+                            .map(|pos| {
+                                state.start_selection(render::TuiPane::Transcript, pos);
+                                MouseHandlingResult::changed(true)
+                            })
+                            .unwrap_or_else(|| {
+                                MouseHandlingResult::changed(state.clear_selection())
+                            })
                     })
                     .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection()))
-            })
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
+            }
+        }
         (Some(render::TuiPane::Prompt), MouseEventKind::Drag(MouseButton::Left)) => layout
             .pane_area(render::TuiPane::Prompt)
             .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
@@ -559,6 +569,65 @@ fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
                 .x
                 .saturating_add(render::scroll_view_content_width(area))
         && row < area.y.saturating_add(area.height)
+}
+
+fn squad_click(
+    mouse: crossterm::event::MouseEvent,
+    terminal_area: ratatui::layout::Rect,
+    state: &mut state::MissionControlState,
+) -> Option<bool> {
+    let pane_area =
+        render::layout_for(terminal_area, state).pane_area(render::TuiPane::Transcript)?;
+    let area = render::content_text_area_for_pane(render::TuiPane::Transcript, pane_area);
+    let content_width = render::transcript_scroll_view_content_width(area).max(1);
+    if mouse.column < area.x
+        || mouse.column >= area.x.saturating_add(content_width)
+        || mouse.row < area.y
+        || mouse.row >= area.y.saturating_add(area.height)
+    {
+        return None;
+    }
+    let visible = crate::tui::transcript_cards::visible_scrollback_visual_lines(
+        state,
+        content_width,
+        area.height,
+        state.transcript_scroll_offset(),
+    );
+    let mut visual_row =
+        usize::from(mouse.row.saturating_sub(area.y)).saturating_add(visible.scroll_offset);
+    let line = visible.lines.iter().find(|line| {
+        let rows = crate::tui::transcript_cards::visual_line_rows(line, content_width);
+        if visual_row < rows {
+            true
+        } else {
+            visual_row = visual_row.saturating_sub(rows);
+            false
+        }
+    })?;
+    if visual_row != 0 {
+        return None;
+    }
+    let column = mouse.column.saturating_sub(area.x);
+    let target = line
+        .hit_regions
+        .iter()
+        .find(|region| region.columns.contains(&column))?
+        .target
+        .clone();
+    state.clear_selection();
+    match target {
+        crate::tui::transcript_cards::TranscriptHitTarget::SelectTask { batch_id, task_id } => {
+            state.pin_squad_task(batch_id, task_id);
+            Some(true)
+        }
+        crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id } => {
+            state.follow_squad_live(batch_id);
+            Some(true)
+        }
+        crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript { task_id } => {
+            Some(state.open_squad_transcript(task_id))
+        }
+    }
 }
 
 fn text_cell(

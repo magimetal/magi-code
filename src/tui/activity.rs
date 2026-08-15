@@ -74,6 +74,8 @@ pub(crate) struct ActivityNode {
     pub(crate) kind: ActivityKind,
     pub(crate) status: ActivityStatus,
     pub(crate) started_at: chrono::DateTime<chrono::Local>,
+    pub(crate) update_sequence: u64,
+    pub(crate) own_update_sequence: u64,
     pub(crate) preview: String,
     pub(crate) preview_truncated: bool,
     pub(crate) tool_detail: Option<crate::output::ToolActivityDetail>,
@@ -95,6 +97,10 @@ pub(crate) fn activity_detail_lines(
     node: &ActivityNode,
     metadata_expanded: bool,
 ) -> ActivityDetailLines {
+    if node.kind == ActivityKind::SubagentTask {
+        return subagent_task_detail_lines(node);
+    }
+
     if let Some(detail) = &node.tool_detail {
         return tool_activity_detail_lines(detail, metadata_expanded);
     }
@@ -161,6 +167,45 @@ pub(crate) fn activity_detail_lines(
         summary,
         body,
         metadata_header,
+    }
+}
+
+fn subagent_task_detail_lines(node: &ActivityNode) -> ActivityDetailLines {
+    let mut summary = vec![
+        field_line(
+            "status",
+            format!(
+                "{} {}",
+                activity_status_mark(node.status),
+                activity_status_label(node.status)
+            ),
+        ),
+        field_line("id", node.id.as_str()),
+        field_line("type", "subagent task"),
+        field_line(
+            "label",
+            normalize_inline_separators(&redact_sensitive_text(&node.metadata.label)),
+        ),
+    ];
+    for (key, value) in &node.metadata.fields {
+        if matches!(key.as_str(), "identity" | "agent") {
+            summary.push(field_line(
+                display_metadata_key(key),
+                redact_activity_metadata_value(key, value),
+            ));
+        }
+    }
+    let mut body = Vec::new();
+    if !node.preview.is_empty() {
+        body.push(section_line("Sanitized output preview"));
+        body.extend(render_activity_preview_lines(&redact_sensitive_text(
+            &node.preview,
+        )));
+    }
+    ActivityDetailLines {
+        summary,
+        body,
+        metadata_header: None,
     }
 }
 

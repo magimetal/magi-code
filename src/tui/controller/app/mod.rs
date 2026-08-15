@@ -128,7 +128,6 @@ pub(crate) struct MissionControlApp {
     pub(crate) active_run: bool,
     pub(crate) last_steering_pending_count: usize,
     pub(crate) worker: Option<WorkerState>,
-    preview_worker: Option<crate::tui::image_preview::PreviewWorker>,
     pub(crate) model_catalog_loading: bool,
     pub(crate) next_model_catalog_request_id: u64,
     pub(crate) next_usage_request_id: u64,
@@ -213,7 +212,6 @@ impl MissionControlApp {
             pending_session_switch: None,
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
-            preview_worker: None,
             #[cfg(any(test, debug_assertions))]
             tui_perf_enabled: crate::tui::perf::TuiPerfCounters::from_env().enabled(),
         }
@@ -465,74 +463,6 @@ impl MissionControlApp {
         changed
     }
 
-    fn visible_image_preview_sources(
-        ui_state: &state::MissionControlState,
-        terminal_area: ratatui::layout::Rect,
-    ) -> (u16, Vec<crate::tui::transcript_cards::TranscriptMediaRow>) {
-        let transcript_area = render::layout_for(terminal_area, ui_state).transcript;
-        let text_area = render::transcript_text_area_for_pane(transcript_area);
-        let wrap_width = render::transcript_scroll_view_content_width(text_area).max(1);
-        let preview_width = wrap_width.saturating_sub(2).min(80);
-        let mut seen = std::collections::HashSet::new();
-        let mut media = Vec::new();
-        for rows in [
-            text_area.height,
-            text_area
-                .height
-                .saturating_add(crate::tui::transcript_cards::TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS),
-        ] {
-            for line in ui_state
-                .visible_transcript_visual_lines(wrap_width, rows)
-                .lines
-            {
-                if let Some(media_row) = line.media
-                    && seen.insert(media_row.activity_id.clone())
-                {
-                    media.push(media_row);
-                }
-            }
-        }
-        media.truncate(crate::tui::image_preview::MAX_CACHE_ENTRIES);
-        (preview_width, media)
-    }
-
-    fn sync_image_preview_requests(
-        &self,
-        ui_state: &state::MissionControlState,
-        terminal_area: ratatui::layout::Rect,
-    ) {
-        let Some(worker) = &self.preview_worker else {
-            return;
-        };
-        if ui_state.transcript_media_overlays_suppressed() {
-            let desired = std::collections::HashSet::new();
-            worker.retain_requests(&desired);
-            ui_state.retain_preview_ids(&desired);
-            return;
-        }
-        let (width, media) = Self::visible_image_preview_sources(ui_state, terminal_area);
-        let desired = media
-            .iter()
-            .map(|media| media.activity_id.clone())
-            .collect::<std::collections::HashSet<_>>();
-        worker.retain_requests(&desired);
-        ui_state.retain_preview_ids(&desired);
-        for media in media {
-            let Some(request) = ui_state.prepare_preview_request_with_digest(
-                media.activity_id,
-                media.source_path,
-                media.expected_bytes,
-                media.expected_digest,
-                width,
-            ) else {
-                continue;
-            };
-            if !worker.request(request.clone()) {
-                ui_state.reject_preview_request(&request);
-            }
-        }
-    }
-
     pub(crate) fn run(&mut self, receiver: Receiver<TuiEvent>) -> Result<()> {
         let _terminal_guard = terminal::TerminalGuard::enter()?;
         let mut terminal =
@@ -579,9 +509,6 @@ impl MissionControlApp {
         state.refresh_thinking_levels(self.config.thinking_level, thinking_levels);
         let mut autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
         draw_initial_frame(&mut terminal, &mut state)?;
-        self.preview_worker = Some(crate::tui::image_preview::PreviewWorker::start(
-            crate::tui::image_preview::picker_for_terminal(),
-        ));
         let startup_request_id = self.start_startup_loader();
         state.pending_startup_request_id = Some(startup_request_id);
         let mut redraw_intent = RedrawIntent::Immediate;
@@ -593,11 +520,6 @@ impl MissionControlApp {
         let mut last_footer_git_branch_refresh = Instant::now();
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let input_events = TerminalInputBridge::spawn();
-        let mut preview_results = self
-            .preview_worker
-            .as_ref()
-            .map(crate::tui::image_preview::PreviewWorker::result_receiver)
-            .unwrap_or_else(crossbeam_channel::never);
         let mut drain_budget_state = DrainLoopBudgetState::default();
         loop {
             let drain_outcome = if drain_budget_state.should_drain_at_loop_top() {
@@ -671,21 +593,10 @@ impl MissionControlApp {
                 last_prompt_cursor_blink = Instant::now();
                 redraw_intent.request_immediate();
             }
-            if let Some(worker) = &self.preview_worker {
-                let mut preview_result_received = false;
-                while let Some(result) = worker.try_result() {
-                    preview_result_received = true;
-                    let _ = state.store_preview_result(result);
-                }
-                if preview_result_received {
-                    redraw_intent.request_immediate();
-                }
-            }
             if should_draw_frame(redraw_intent) {
                 let terminal_size = terminal.size()?;
                 last_area =
                     ratatui::layout::Rect::new(0, 0, terminal_size.width, terminal_size.height);
-                self.sync_image_preview_requests(&state, last_area);
             }
             if should_draw_frame(redraw_intent) {
                 state.begin_final_assistant_plain_first_paint();
@@ -796,16 +707,6 @@ impl MissionControlApp {
                             }
                             Err(_) => break,
                         }
-                    }
-                    recv(preview_results) -> result => {
-                        match result {
-                            Ok(result) => {
-                                let _ = state.store_preview_result(result);
-                                redraw_intent.request_immediate();
-                            }
-                            Err(_) => preview_results = crossbeam_channel::never(),
-                        }
-                        continue;
                     }
                     recv(input_events.receiver) -> event => {
                         match event {
@@ -1046,80 +947,6 @@ mod tests {
 
     fn test_area() -> ratatui::layout::Rect {
         ratatui::layout::Rect::new(0, 0, 100, 30)
-    }
-
-    fn append_view_image_card(ui_state: &mut state::MissionControlState, id: &str, path: &str) {
-        let activity_id = crate::output::ActivityId::new(id);
-        let entry_index = ui_state.transcript_index_base + ui_state.transcript.len();
-        ui_state
-            .transcript
-            .push_back("tool: ✓ view_image".to_string());
-        ui_state.transcript_activity_links.insert(
-            entry_index,
-            crate::tui::state::TranscriptActivityLink {
-                activity_id: activity_id.clone(),
-                tool_name: "view_image".to_string(),
-            },
-        );
-        ui_state.apply_activity_event(crate::output::ActivityEvent::ToolResultDetail {
-            id: activity_id,
-            detail: crate::output::ToolActivityDetail {
-                tool_name: "view_image".into(),
-                label: "view_image".into(),
-                params: serde_json::json!({"path":path}),
-                metadata: serde_json::json!({
-                    "path":path,
-                    "image_bytes":10,
-                    "image_sha256":"0000000000000000000000000000000000000000000000000000000000000000"
-                }),
-                status: crate::output::ActivityStatus::Success,
-                output: "image inspected".into(),
-                applied_diff: None,
-            },
-        });
-    }
-
-    #[test]
-    fn image_preview_sources_are_visible_window_only_and_use_current_geometry() {
-        let mut ui_state = state::MissionControlState::default();
-        append_view_image_card(&mut ui_state, "old-image", "/tmp/old-image.png");
-        for index in 0..100 {
-            ui_state
-                .transcript
-                .push_back(format!("session: filler {index}"));
-        }
-        append_view_image_card(&mut ui_state, "visible-image", "/tmp/visible-image.png");
-        crate::tui::transcript_cards::reset_project_entry_count_for_test();
-
-        let (narrow_width, narrow) = MissionControlApp::visible_image_preview_sources(
-            &ui_state,
-            ratatui::layout::Rect::new(0, 0, 80, 24),
-        );
-        let (wide_width, wide) = MissionControlApp::visible_image_preview_sources(
-            &ui_state,
-            ratatui::layout::Rect::new(0, 0, 120, 40),
-        );
-
-        assert!(
-            narrow
-                .iter()
-                .any(|media| media.activity_id.as_str() == "visible-image")
-        );
-        assert!(
-            wide.iter()
-                .any(|media| media.activity_id.as_str() == "visible-image")
-        );
-        assert!(
-            narrow
-                .iter()
-                .all(|media| media.activity_id.as_str() != "old-image")
-        );
-        assert!(
-            wide.iter()
-                .all(|media| media.activity_id.as_str() != "old-image")
-        );
-        assert!(wide_width > narrow_width);
-        assert!(crate::tui::transcript_cards::project_entry_count_for_test() < 50);
     }
 
     #[test]

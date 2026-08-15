@@ -22,7 +22,6 @@ use crate::{
 use anyhow::Context;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -111,10 +110,6 @@ impl ToolRuntime {
         let bytes = read_bounded_image_bytes(&path, max_image_bytes)?;
         let image_bytes = bytes.len();
         validate_image_magic_bytes_for_path(&path, &bytes, image_format)?;
-        let image_sha256 = Sha256::digest(&bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
         let base64 = encode_image_base64(bytes);
         let request = build_vision_request(
             &config,
@@ -158,7 +153,6 @@ impl ToolRuntime {
                 (meta::MODEL): config.model,
                 (meta::MEDIA_TYPE): media_type,
                 (meta::IMAGE_BYTES): image_bytes,
-                (meta::IMAGE_SHA256): image_sha256,
                 (meta::PROMPT_CHARS): args.prompt.chars().count(),
                 (meta::TRUNCATED): truncated,
             }),
@@ -1505,17 +1499,6 @@ mod tests {
         assert!(body_text.contains("data:image/png;base64,iVBORw0KGgo="));
         assert_eq!(body["stream"], false);
         assert_eq!(body["model"], "vision-model");
-        let image_sha256 = result.metadata[meta::IMAGE_SHA256]
-            .as_str()
-            .expect("image digest metadata");
-        assert_eq!(image_sha256.len(), 64);
-        assert_eq!(
-            image_sha256,
-            Sha256::digest(PNG_BYTES)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        );
         let surfaces = format!(
             "{}{}{}",
             result.content,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::output::{ActivityEvent, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent};
+use ratatui::style::Modifier;
 
 fn roles(state: &MissionControlState) -> Vec<TranscriptCardRole> {
     project_cards(state)
@@ -201,6 +202,441 @@ fn ast_grep_card_state(
     state
 }
 
+fn browser_card_state(
+    id: &str,
+    tool_name: &str,
+    status: ActivityStatus,
+    params: serde_json::Value,
+    metadata: serde_json::Value,
+    output: &str,
+) -> MissionControlState {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new(id);
+    state.transcript.push_back(format!(
+        "tool: {} browser",
+        status_mark(transcript_status_from_activity(status))
+    ));
+    state.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: id.clone(),
+            tool_name: tool_name.into(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id,
+        detail: crate::output::ToolActivityDetail {
+            tool_name: tool_name.into(),
+            label: tool_name.into(),
+            params,
+            metadata,
+            status,
+            output: output.into(),
+            applied_diff: None,
+        },
+    });
+    state
+}
+
+#[test]
+fn browser_cards_route_only_canonical_name_and_cover_action_contexts() {
+    for tool_name in ["Browser", "browser-tool"] {
+        let state = browser_card_state(
+            tool_name,
+            tool_name,
+            ActivityStatus::Success,
+            serde_json::json!({"command":"open https://example.test/private"}),
+            serde_json::json!({}),
+            "",
+        );
+        assert_eq!(project_cards(&state)[0].role, TranscriptCardRole::Tool);
+    }
+    let cases = [
+        (
+            "open https://user:pass@example.test/path?q=secret#frag",
+            "✓ Browser · Open",
+            "https://example.test",
+        ),
+        ("snapshot", "✓ Browser · Snapshot", "page"),
+        ("snapshot -i", "✓ Browser · Snapshot", "interactive"),
+        ("click @e12", "✓ Browser · Click", "@e12"),
+        ("fill @e12 secret", "✓ Browser · Fill", "@e12 · text hidden"),
+        ("type @e12 secret", "✓ Browser · Type", "@e12 · text hidden"),
+        (
+            "select @e12 secret",
+            "✓ Browser · Select",
+            "@e12 · value hidden",
+        ),
+        ("press Enter", "✓ Browser · Press", "mode headless"),
+        ("scroll down", "✓ Browser · Scroll", "down 500px"),
+        ("scroll left 12", "✓ Browser · Scroll", "left 12px"),
+        ("get title", "✓ Browser · Get", "title"),
+        ("get text @e12", "✓ Browser · Get", "text @e12"),
+        ("wait 25", "✓ Browser · Wait", "25ms"),
+        ("wait @e12", "✓ Browser · Wait", "@e12"),
+        ("screenshot", "✓ Browser · Screenshot", "viewport"),
+        ("screenshot --full", "✓ Browser · Screenshot", "full-page"),
+        ("close", "✓ Browser · Close", "page"),
+    ];
+    for (index, (command, title, context)) in cases.into_iter().enumerate() {
+        let state = browser_card_state(
+            &format!("browser-action-{index}"),
+            "browser",
+            ActivityStatus::Success,
+            serde_json::json!({"command":command}),
+            serde_json::json!({}),
+            "raw output must not render",
+        );
+        let card = &project_cards(&state)[0];
+        assert_eq!(card.role, TranscriptCardRole::Browser);
+        assert_eq!(card.title, title, "{command}: body={:?}", card.body);
+        assert!(card.body.contains(context), "{command}: {}", card.body);
+        assert!(card.metadata.is_empty());
+        assert!(!card.body.contains("secret"));
+        assert!(!card.body.contains("raw output"));
+    }
+}
+
+#[test]
+fn browser_cards_project_lifecycle_and_failure_reasons() {
+    let running = browser_card_state(
+        "browser-running",
+        "browser",
+        ActivityStatus::Running,
+        serde_json::json!({"command":"open https://example.test"}),
+        serde_json::json!({}),
+        "",
+    );
+    assert_eq!(project_cards(&running)[0].title, "⟳ Browser · Open");
+    let success = browser_card_state(
+        "browser-success",
+        "browser",
+        ActivityStatus::Success,
+        serde_json::json!({"command":"open https://example.test"}),
+        serde_json::json!({}),
+        "ignored output",
+    );
+    assert_eq!(project_cards(&success)[0].title, "✓ Browser · Open");
+    for (id, metadata, output, title, reason) in [
+        (
+            "exit",
+            serde_json::json!({"exit_code":7}),
+            "failure",
+            "✗ Browser · Click",
+            "exit code 7",
+        ),
+        (
+            "timeout",
+            serde_json::json!({"timed_out":true}),
+            "partial",
+            "✗ Browser · Click · timed out",
+            "browser command timed out",
+        ),
+        (
+            "truncated",
+            serde_json::json!({"truncated":true}),
+            "partial",
+            "✗ Browser · Click · output truncated",
+            "browser output exceeded limits",
+        ),
+        (
+            "missing",
+            serde_json::json!({}),
+            "dev-browser is not installed",
+            "✗ Browser · Click",
+            "Install dev-browser to continue",
+        ),
+        (
+            "cleanup",
+            serde_json::json!({"cleanup_warning":"leftover"}),
+            "failure",
+            "✗ Browser · Click",
+            "browser cleanup incomplete",
+        ),
+    ] {
+        let state = browser_card_state(
+            id,
+            "browser",
+            ActivityStatus::Failed,
+            serde_json::json!({"command":"click @e1"}),
+            metadata,
+            output,
+        );
+        let card = &project_cards(&state)[0];
+        assert_eq!(card.title, title);
+        assert!(card.body.contains(reason), "{}", card.body);
+    }
+}
+
+#[test]
+fn browser_cleanup_warning_overrides_legacy_success_but_not_cancel() {
+    let failed = browser_card_state(
+        "browser-legacy-cleanup",
+        "browser",
+        ActivityStatus::Success,
+        serde_json::json!({"command":"click @e1"}),
+        serde_json::json!({"cleanup_warning":"leftover temp script"}),
+        "ok",
+    );
+    let card = &project_cards(&failed)[0];
+    assert_eq!(card.status, TranscriptCardStatus::Failed);
+    assert_eq!(card.title, "✗ Browser · Click");
+    assert!(card.body.contains("browser cleanup incomplete"));
+
+    let canceled = browser_card_state(
+        "browser-canceled-cleanup",
+        "browser",
+        ActivityStatus::Canceled,
+        serde_json::json!({"command":"click @e1"}),
+        serde_json::json!({"cleanup_warning":"leftover temp script"}),
+        "prompt canceled\ncleanup pending",
+    );
+    assert_eq!(
+        project_cards(&canceled)[0].status,
+        TranscriptCardStatus::Canceled
+    );
+}
+
+#[test]
+fn browser_cleanup_failure_reason_does_not_use_zero_exit_or_duplicate_cleanup() {
+    let cleanup_only = browser_card_state(
+        "browser-cleanup-only",
+        "browser",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"click @e1"}),
+        serde_json::json!({"cleanup_warning":"leftover temp script", "exit_code":0}),
+        "ok",
+    );
+    let cleanup_body = &project_cards(&cleanup_only)[0].body;
+    assert_eq!(
+        cleanup_body.matches("browser cleanup incomplete").count(),
+        1
+    );
+    assert!(!cleanup_body.contains("exit code 0"));
+
+    let nonzero = browser_card_state(
+        "browser-cleanup-secondary",
+        "browser",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"click @e1"}),
+        serde_json::json!({"cleanup_warning":"leftover temp script", "exit_code":7}),
+        "failed",
+    );
+    let nonzero_body = &project_cards(&nonzero)[0].body;
+    assert!(nonzero_body.contains("exit code 7"));
+    assert!(nonzero_body.contains("browser cleanup incomplete"));
+}
+
+#[test]
+fn browser_success_prompt_canceled_output_stays_success_even_multiline() {
+    for output in ["prompt canceled", "browser output\nprompt canceled"] {
+        let state = browser_card_state(
+            "browser-success-cancel-text",
+            "browser",
+            ActivityStatus::Success,
+            serde_json::json!({"command":"snapshot"}),
+            serde_json::json!({}),
+            output,
+        );
+        let card = &project_cards(&state)[0];
+        assert_eq!(card.status, TranscriptCardStatus::Success);
+        assert_eq!(card.title, "✓ Browser · Snapshot");
+    }
+}
+
+#[test]
+fn browser_cards_distinguish_explicit_and_prompt_cancellation() {
+    let explicit = browser_card_state(
+        "browser-explicit-cancel",
+        "browser",
+        ActivityStatus::Canceled,
+        serde_json::json!({"command":"close"}),
+        serde_json::json!({}),
+        "partial",
+    );
+    assert_eq!(
+        project_cards(&explicit)[0].title,
+        "✗ Browser · Close · canceled"
+    );
+    let fallback = browser_card_state(
+        "browser-fallback-cancel",
+        "browser",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"close"}),
+        serde_json::json!({}),
+        "prompt canceled",
+    );
+    assert_eq!(
+        project_cards(&fallback)[0].status,
+        TranscriptCardStatus::Canceled
+    );
+
+    let multiline = browser_card_state(
+        "browser-multiline-failure",
+        "browser",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"close"}),
+        serde_json::json!({}),
+        "real failure\nprompt canceled",
+    );
+    assert_eq!(
+        project_cards(&multiline)[0].status,
+        TranscriptCardStatus::Failed
+    );
+}
+
+#[test]
+fn browser_copy_hides_sensitive_action_and_generic_envelope() {
+    let state = browser_card_state(
+        "browser-copy-secret",
+        "browser",
+        ActivityStatus::Success,
+        serde_json::json!({"command":"fill @e1 super-secret"}),
+        serde_json::json!({}),
+        "super-secret",
+    );
+    let copied = visual_text_for_width(&state, CARD_LAYOUT_MIN_WIDTH);
+    assert!(copied.contains("Browser · Fill"));
+    assert!(copied.contains("text hidden"));
+    assert!(!copied.contains("super-secret"));
+    assert!(!copied.contains("OUTPUT:"));
+}
+
+#[test]
+fn browser_metadata_action_fallback_is_title_cased_and_unsupported_is_generic() {
+    let supported = browser_card_state(
+        "browser-action-fallback",
+        "browser",
+        ActivityStatus::Success,
+        serde_json::json!({}),
+        serde_json::json!({"action":"snapshot"}),
+        "",
+    );
+    assert_eq!(project_cards(&supported)[0].title, "✓ Browser · Snapshot");
+    let unsupported = browser_card_state(
+        "browser-action-unsupported",
+        "browser",
+        ActivityStatus::Success,
+        serde_json::json!({}),
+        serde_json::json!({"action":"launch"}),
+        "",
+    );
+    assert_eq!(project_cards(&unsupported)[0].title, "✓ Browser");
+}
+
+#[test]
+fn browser_cards_use_safe_metadata_precedence_and_hide_transport_values() {
+    let state = browser_card_state(
+        "browser-meta",
+        "browser",
+        ActivityStatus::Running,
+        serde_json::json!({"command":"open https://example.test", "mode":"headed", "ignoreHttpsErrors":true, "connectUrl":"secret-param"}),
+        serde_json::json!({"mode":"connect", "ignore_https_errors":false, "connect_url":"secret-meta"}),
+        "",
+    );
+    let card = &project_cards(&state)[0];
+    assert!(card.body.contains("mode connect"));
+    assert!(!card.body.contains("secret-param"));
+    assert!(!card.body.contains("secret-meta"));
+    let fallback = browser_card_state(
+        "browser-param-fallback",
+        "browser",
+        ActivityStatus::Running,
+        serde_json::json!({"command":"open https://example.test", "mode":"headed", "ignoreHttpsErrors":true}),
+        serde_json::json!({}),
+        "",
+    );
+    assert!(project_cards(&fallback)[0].body.contains("mode headed"));
+    assert!(
+        project_cards(&fallback)[0]
+            .body
+            .contains("HTTPS errors ignored")
+    );
+}
+
+#[test]
+fn browser_cards_keep_only_successful_screenshot_path_and_bound_rows() {
+    let secret = "browser-card-secret";
+    let long = "界".repeat(PREVIEW_LINE_MAX_DISPLAY_WIDTH);
+    let success = browser_card_state(
+        "browser-shot",
+        "browser",
+        ActivityStatus::Success,
+        serde_json::json!({"command":"screenshot"}),
+        serde_json::json!({"screenshot_path":"/tmp/screenshot.png", "bytes":999}),
+        &format!("raw snapshot {secret}\n{long}"),
+    );
+    let card = &project_cards(&success)[0];
+    assert!(card.body.contains("saved /tmp/screenshot.png"));
+    assert!(!card.body.contains('\u{1b}'));
+    assert!(
+        card.body
+            .lines()
+            .all(|line| UnicodeWidthStr::width(line) <= PREVIEW_LINE_MAX_DISPLAY_WIDTH)
+    );
+    let failed = browser_card_state(
+        "browser-shot-failed",
+        "browser",
+        ActivityStatus::Failed,
+        serde_json::json!({"command":"screenshot"}),
+        serde_json::json!({"screenshot_path":"/tmp/hidden.png", "bytes":999}),
+        "raw snapshot and screenshot bytes",
+    );
+    assert!(!project_cards(&failed)[0].body.contains("saved"));
+    assert!(!project_cards(&failed)[0].body.contains("hidden.png"));
+    for width in [1, 2, 3, 12, CARD_LAYOUT_MIN_WIDTH, 80] {
+        let state = browser_card_state(
+            &format!("browser-width-{width}"),
+            "browser",
+            ActivityStatus::Success,
+            serde_json::json!({"command":"open https://safe.test"}),
+            serde_json::json!({}),
+            "safe output",
+        );
+        let lines = visual_lines(&state, width);
+        assert!(lines.iter().all(
+            |line| UnicodeWidthStr::width(line_text(&line.line).as_str()) == usize::from(width)
+        ));
+        let visual = state.transcript_visual_text();
+        assert!(!visual.contains("🔧Tool:"));
+        let copied = visual_text_for_width(&state, width);
+        assert!(copied.contains("Browser"));
+        assert!(copied.contains("safe.test"));
+        assert!(copied.contains("mode headless"));
+    }
+}
+
+#[test]
+fn browser_card_cache_refreshes_running_to_success() {
+    let mut state = browser_card_state(
+        "browser-refresh",
+        "browser",
+        ActivityStatus::Running,
+        serde_json::json!({"command":"open https://pending.test"}),
+        serde_json::json!({}),
+        "",
+    );
+    assert_eq!(project_cards(&state)[0].title, "⟳ Browser · Open");
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id: ActivityId::new("browser-refresh"),
+        detail: crate::output::ToolActivityDetail {
+            tool_name: "browser".into(),
+            label: "browser".into(),
+            params: serde_json::json!({"command":"screenshot --full"}),
+            metadata: serde_json::json!({"screenshot_path":"/tmp/ready.png"}),
+            status: ActivityStatus::Success,
+            output: "ready".into(),
+            applied_diff: None,
+        },
+    });
+    let card = &project_cards(&state)[0];
+    assert_eq!(card.title, "✓ Browser · Screenshot");
+    assert_eq!(
+        card.body, "full-page\nmode headless\nsaved /tmp/ready.png",
+        "{}",
+        card.body
+    );
+}
 #[test]
 fn ast_grep_card_projects_params_counts_preview_and_truncation() {
     let state = ast_grep_card_state(
@@ -492,7 +928,6 @@ fn view_image_card_projects_running_and_success_contract() {
     assert_eq!(card.title, "⟳ View Image");
     assert_eq!(card.metadata, vec!["images/pending.png"]);
     assert!(card.body.is_empty());
-    assert!(card.media.is_none());
     assert!(!visual_text(&running).contains("never display this prompt"));
 
     let success = view_image_card_state(
@@ -505,7 +940,6 @@ fn view_image_card_projects_running_and_success_contract() {
             "model":"vision-model",
             "media_type":"image/png",
             "image_bytes":1234,
-            "image_sha256":"0000000000000000000000000000000000000000000000000000000000000000",
             "prompt_chars":14,
             "truncated":true
         }),
@@ -517,22 +951,12 @@ fn view_image_card_projects_running_and_success_contract() {
         card.metadata,
         vec![
             "/tmp/resolved.png",
-            "media image/png",
             "provider openai",
             "model vision-model",
             "1234 bytes",
             "prompt 14 chars",
             "response truncated",
         ]
-    );
-    assert_eq!(
-        card.body,
-        "line one\nline two\nline three\nline four\n… response preview limited to 4 lines"
-    );
-    let media = card.media.as_ref().expect("successful image attachment");
-    assert_eq!(
-        media.source_path,
-        std::path::PathBuf::from("/tmp/resolved.png")
     );
     assert!(!visual_text(&success).contains("private prompt"));
 }
@@ -558,133 +982,7 @@ fn view_image_card_bounds_failures_and_sanitizes_untrusted_text() {
         let visible = visual_text(&state);
         assert!(!visible.contains(secret));
         assert!(!visible.contains('\u{1b}'));
-        assert!(card.media.is_none());
     }
-}
-
-#[test]
-fn view_image_card_requires_source_digest_for_media() {
-    let missing_digest = view_image_card_state(
-        "view-image-missing-digest",
-        ActivityStatus::Success,
-        serde_json::json!({"path":"image.png"}),
-        serde_json::json!({"path":"/tmp/image.png","image_bytes":123}),
-        "safe response",
-    );
-
-    assert!(project_cards(&missing_digest)[0].media.is_none());
-
-    let malformed_digest = format!("aé{}", "0".repeat(61));
-    assert_eq!(malformed_digest.len(), 64);
-    let malformed = view_image_card_state(
-        "view-image-malformed-digest",
-        ActivityStatus::Success,
-        serde_json::json!({"path":"image.png"}),
-        serde_json::json!({
-            "path":"/tmp/image.png",
-            "image_bytes":123,
-            "image_sha256":malformed_digest
-        }),
-        "safe response",
-    );
-    assert!(project_cards(&malformed)[0].media.is_none());
-}
-
-#[test]
-fn view_image_preview_rows_are_fixed_noncopyable_and_tiny_width_safe() {
-    let state = view_image_card_state(
-        "view-image-rows",
-        ActivityStatus::Success,
-        serde_json::json!({"path":"image.png"}),
-        serde_json::json!({
-            "path":"/tmp/image.png",
-            "media_type":"image/png",
-            "image_bytes":123,
-            "image_sha256":"0000000000000000000000000000000000000000000000000000000000000000"
-        }),
-        "safe response",
-    );
-    for width in [1, 2, 3, 12, CARD_LAYOUT_MIN_WIDTH, 80] {
-        let lines = visual_lines(&state, width);
-        let media_rows = lines
-            .iter()
-            .filter(|line| line.media.is_some())
-            .collect::<Vec<_>>();
-        assert_eq!(media_rows.len(), crate::tui::image_preview::RESERVED_ROWS);
-        assert!(media_rows.iter().all(|line| !line.copyable));
-        assert!(lines.iter().all(|line| {
-            UnicodeWidthStr::width(line_text(&line.line).as_str()) == usize::from(width)
-        }));
-        let copied = visual_text_for_width(&state, width);
-        assert!(copied.contains("/tmp/image.png"));
-        assert!(copied.contains("safe response"));
-    }
-    assert!(
-        visual_lines(&state, 80)
-            .iter()
-            .any(|line| line_text(&line.line).contains("Loading preview")),
-        "pending preview should have a visible placeholder"
-    );
-
-    let request = state
-        .prepare_preview_request_with_digest(
-            ActivityId::new("view-image-rows"),
-            std::path::PathBuf::from("/tmp/image.png"),
-            123,
-            crate::tui::image_preview::ImageDigest([0; 32]),
-            80,
-        )
-        .unwrap();
-    assert!(
-        state.store_preview_result(crate::tui::image_preview::PreparedPreview {
-            activity_id: request.activity_id,
-            generation: request.generation,
-            path: request.path,
-            expected_bytes: request.expected_bytes,
-            source_identity: None,
-            width: request.width,
-            result: Err(crate::tui::image_preview::PreviewError),
-        })
-    );
-    assert!(
-        visual_lines(&state, 80)
-            .iter()
-            .any(|line| line_text(&line.line).contains("Preview unavailable")),
-        "failed preview should have a visible placeholder"
-    );
-}
-
-#[test]
-fn view_image_card_cache_refreshes_when_result_arrives() {
-    let mut state = view_image_card_state(
-        "view-image-refresh",
-        ActivityStatus::Running,
-        serde_json::json!({"path":"pending.png"}),
-        serde_json::json!({}),
-        "",
-    );
-    assert_eq!(project_cards(&state)[0].title, "⟳ View Image");
-    state.apply_activity_event(ActivityEvent::ToolResultDetail {
-        id: ActivityId::new("view-image-refresh"),
-        detail: crate::output::ToolActivityDetail {
-            tool_name: "view_image".into(),
-            label: "view_image".into(),
-            params: serde_json::json!({"path":"pending.png"}),
-            metadata: serde_json::json!({
-                "path":"/tmp/ready.png",
-                "image_bytes":123,
-                "image_sha256":"0000000000000000000000000000000000000000000000000000000000000000"
-            }),
-            status: ActivityStatus::Success,
-            output: "ready response".into(),
-            applied_diff: None,
-        },
-    });
-    let card = &project_cards(&state)[0];
-    assert_eq!(card.title, "✓ View Image");
-    assert_eq!(card.body, "ready response");
-    assert_eq!(card.metadata[0], "/tmp/ready.png");
-    assert!(card.media.is_some());
 }
 
 fn hash_edit_card_state(
@@ -2357,24 +2655,97 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
         .map(|line| line_text(&line.line))
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(rendered.contains("🛰 Squad"), "{rendered}");
-    assert!(rendered.contains("1/3"), "{rendered}");
-    assert!(rendered.contains("⟳1"), "{rendered}");
-    assert!(rendered.contains("✗1"), "{rendered}");
+    assert!(rendered.contains("Subagents"), "{rendered}");
+    assert!(rendered.contains("2/3 settled"), "{rendered}");
+    assert!(rendered.contains("RUN1"), "{rendered}");
+    assert!(rendered.contains("FAIL1"), "{rendered}");
     assert!(rendered.contains("implement the squad card"), "{rendered}");
-    assert!(rendered.contains("investigate theme colors"), "{rendered}");
-    assert!(rendered.contains("audit cache invalidation"), "{rendered}");
-    // failed child surfaces its reason inline
-    assert!(
-        rendered.contains("provider timeout after 30s"),
-        "{rendered}"
-    );
+    assert!(!rendered.contains("DONE"), "{rendered}");
+    assert!(!rendered.contains("audit cache invalidation"), "{rendered}");
+    assert!(rendered.contains("[g1 ✓]"), "{rendered}");
+    assert!(rendered.contains("[g2 ●]"), "{rendered}");
+    assert!(rendered.contains("[g3 ✗]"), "{rendered}");
     assert!(!rendered.contains("depth"), "{rendered}");
     assert!(!rendered.contains("TASK_COUNT"), "{rendered}");
 }
 
 #[test]
-fn wrapped_squad_child_keeps_body_background_and_selection_mapping() {
+fn squad_headers_match_completed_and_active_failed_states() {
+    let mut completed = MissionControlState::default();
+    append_squad_batch(
+        &mut completed,
+        "completed-header",
+        &[ActivityStatus::Success, ActivityStatus::Success],
+    );
+    let completed_header = visual_lines(&completed, 80)
+        .into_iter()
+        .find(|line| line.copy_text.starts_with("Subagents"))
+        .expect("completed header")
+        .copy_text;
+    assert_eq!(completed_header, "Subagents 2/2 settled");
+    for status in ["DONE", "RUN", "FAIL", "WAIT"] {
+        assert!(!completed_header.contains(status), "{completed_header}");
+    }
+
+    let mut active_failed = MissionControlState::default();
+    append_squad_batch(
+        &mut active_failed,
+        "active-failed-header",
+        &[
+            ActivityStatus::Running,
+            ActivityStatus::Failed,
+            ActivityStatus::Queued,
+        ],
+    );
+    let active_failed_header = visual_lines(&active_failed, 80)
+        .into_iter()
+        .find(|line| line.copy_text.starts_with("Subagents"))
+        .expect("active/failed header")
+        .copy_text;
+    assert_eq!(
+        active_failed_header, "Subagents 1/3 settled RUN1 FAIL1 WAIT1",
+        "{active_failed_header}"
+    );
+    for status in ["RUN1", "FAIL1", "WAIT1"] {
+        assert!(
+            active_failed_header.contains(status),
+            "{active_failed_header}"
+        );
+    }
+}
+
+#[test]
+fn squad_has_one_blank_row_after_final_roster_row() {
+    let mut state = MissionControlState::default();
+    append_squad_batch(
+        &mut state,
+        "roster-spacing",
+        &[ActivityStatus::Running, ActivityStatus::Running],
+    );
+    let lines = visual_lines(&state, 80);
+    let final_roster = lines
+        .iter()
+        .rposition(|line| {
+            line.hit_regions.iter().any(|region| {
+                matches!(
+                    region.target,
+                    super::visual_lines::TranscriptHitTarget::SelectTask { .. }
+                )
+            })
+        })
+        .expect("final roster row");
+    assert!(
+        lines[final_roster + 1].copy_text.trim().is_empty(),
+        "lines={lines:?} final_roster={final_roster}"
+    );
+    assert!(
+        !lines[final_roster + 2].copy_text.trim().is_empty(),
+        "lines={lines:?} final_roster={final_roster}"
+    );
+}
+
+#[test]
+fn long_squad_intent_is_single_row_with_body_background() {
     let mut state = MissionControlState::default();
     let parent = ActivityId::new("squad_wrap");
     state
@@ -2404,48 +2775,31 @@ fn wrapped_squad_child_keeps_body_background_and_selection_mapping() {
 
     let width = 24;
     let lines = visual_lines(&state, width);
-    let wrapped = lines
+    let intent_lines = lines
         .iter()
-        .enumerate()
-        .filter(|(_, line)| {
-            line.copyable
-                && (line.copy_text.contains("select") || line.copy_text.contains("fragment"))
-        })
+        .filter(|line| line.copyable && line.copy_text.contains("wrapped"))
         .collect::<Vec<_>>();
+    assert_eq!(intent_lines.len(), 1, "expected one intent row: {lines:?}");
+    assert_eq!(visual_line_rows(intent_lines[0], width), 1);
     assert!(
-        wrapped.len() >= 2,
-        "expected wrapped child lines: {lines:?}"
+        intent_lines[0]
+            .line
+            .spans
+            .iter()
+            .all(|span| span.style.bg == Some(MATRIX_GREEN.panel))
     );
-    assert_eq!(
-        visual_text_for_width(&state, width)
-            .matches("wrapped")
-            .count(),
-        1
-    );
-    for (_, line) in &wrapped {
-        assert!(
-            line.line
-                .spans
-                .iter()
-                .all(|span| span.style.bg == Some(MATRIX_GREEN.panel))
-        );
-    }
-    let (fragment_row, fragment_line) = wrapped
+    assert!(intent_lines[0].hit_regions.is_empty());
+    let chip = lines
         .iter()
-        .find(|(_, line)| line.copy_text.contains("fragment"))
-        .copied()
-        .expect("fragment on wrapped line");
-    let column = fragment_line.visual_copy_column_offset as usize
-        + UnicodeWidthStr::width(
-            &fragment_line.copy_text[..fragment_line.copy_text.find("fragment").expect("fragment")],
-        );
-    let position = text_position_for_visual_cell(&state, fragment_row, column, width)
-        .expect("wrapped Squad child selection position");
-    let copied = visual_text_for_width(&state, width);
-    assert_eq!(
-        &copied[position.byte..position.byte + "fragment".len()],
-        "fragment"
-    );
+        .find(|line| line.copy_text.contains("[g1 ●]"))
+        .expect("compact task chip");
+    assert!(matches!(
+        chip.hit_regions.as_slice(),
+        [super::visual_lines::TranscriptHitRegion {
+            target: super::visual_lines::TranscriptHitTarget::SelectTask { .. },
+            ..
+        }]
+    ));
 }
 
 #[test]
@@ -2566,8 +2920,8 @@ fn subagents_card_header_uses_dispatch_name_without_task_metadata() {
 
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
     let wide_header = line_text(&wide_lines[0].line);
-    assert!(wide_header.starts_with(" 🛰 Squad ──"), "{wide_header}");
-    assert!(wide_header.contains("0/2"), "{wide_header}");
+    assert!(wide_header.contains("Subagents"), "{wide_header}");
+    assert!(wide_header.contains("0/2 settled"), "{wide_header}");
     // Raw tool-output noise stays out of the card.
     assert!(!wide_header.contains("TASK_COUNT"), "{wide_header}");
     assert!(!wide_header.contains('🔧'), "{wide_header}");
@@ -3851,4 +4205,527 @@ fn repo_map_card_visual_copy_is_bounded_and_dedicated() {
         assert!(copied.contains("src/λ"));
         assert!(copied.contains("ok"));
     }
+}
+
+fn append_squad_batch(
+    state: &mut MissionControlState,
+    batch: &str,
+    statuses: &[ActivityStatus],
+) -> ActivityId {
+    let batch_id = ActivityId::new(batch);
+    let index = state.transcript.len();
+    state
+        .transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        index,
+        TranscriptActivityLink {
+            activity_id: batch_id.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: batch_id.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata {
+            label: format!("subagents • {} tasks", statuses.len()),
+            detail: None,
+            fields: vec![("tasks".to_string(), statuses.len().to_string())],
+        },
+    });
+    for (index, status) in statuses.iter().copied().enumerate() {
+        let task = index + 1;
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new(format!("{batch}/g{task}")),
+            parent_id: Some(batch_id.clone()),
+            kind: ActivityKind::SubagentTask,
+            status,
+            metadata: ActivityMetadata {
+                label: format!("g{task} • depth 1 • task intent {task}"),
+                detail: Some(format!("FORBIDDEN CHILD PROMPT {task}")),
+                fields: vec![("identity".to_string(), format!("agent-{task}"))],
+            },
+        });
+    }
+    batch_id
+}
+
+#[test]
+fn squad_follow_uses_newest_updated_active_task_and_pin_stays_stable() {
+    let mut state = MissionControlState::default();
+    let batch = append_squad_batch(
+        &mut state,
+        "follow-batch",
+        &[ActivityStatus::Running, ActivityStatus::Running],
+    );
+    assert_eq!(
+        project_cards(&state)[0]
+            .squad
+            .as_ref()
+            .and_then(|squad| squad.selected_task_id.as_deref()),
+        Some("g1")
+    );
+    assert!(
+        !project_cards(&state)[0]
+            .squad
+            .as_ref()
+            .expect("squad summary")
+            .follow_live
+    );
+
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("follow-batch/g1"),
+        preview: "g1 newest output".to_string(),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("follow-batch/g2"),
+        preview: "g2 later output".to_string(),
+    });
+    assert_eq!(
+        project_cards(&state)[0]
+            .squad
+            .as_ref()
+            .and_then(|squad| squad.selected_task_id.as_deref()),
+        Some("g1")
+    );
+
+    state.pin_squad_task(batch.clone(), ActivityId::new("follow-batch/g2"));
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("follow-batch/g1"),
+        preview: "\nstill newest".to_string(),
+    });
+    assert_eq!(
+        project_cards(&state)[0]
+            .squad
+            .as_ref()
+            .and_then(|squad| squad.selected_task_id.as_deref()),
+        Some("g2")
+    );
+
+    state.follow_squad_live(batch);
+    assert_eq!(
+        project_cards(&state)[0]
+            .squad
+            .as_ref()
+            .and_then(|squad| squad.selected_task_id.as_deref()),
+        Some("g1")
+    );
+}
+
+#[test]
+fn squad_tail_uses_latest_own_and_descendant_lines_without_prompt_context() {
+    let mut state = MissionControlState::default();
+    let batch = append_squad_batch(&mut state, "tail-batch", &[ActivityStatus::Running]);
+    let task = ActivityId::new("tail-batch/g1");
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: task.clone(),
+        preview: "initial one\ninitial two\nown final one\nown final two".to_string(),
+    });
+    let tool = ActivityId::new("tail-batch/g1/tool-1");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: tool.clone(),
+        parent_id: Some(task.clone()),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::new("Read · safe.rs"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: tool,
+        preview: "tool initial\ntool final".to_string(),
+    });
+
+    let card = &project_cards(&state)[0];
+    let tail = &card.children[0].live_tail;
+    assert!(
+        tail.iter().any(|line| line.contains("tool final")),
+        "{tail:?}"
+    );
+    assert!(
+        tail.iter().any(|line| line.contains("own final two")),
+        "{tail:?}"
+    );
+    assert!(
+        !tail.iter().any(|line| line.contains("initial one")),
+        "{tail:?}"
+    );
+    let tool_final = tail
+        .iter()
+        .position(|line| line.contains("tool final"))
+        .expect("tool final row");
+    let own_final = tail
+        .iter()
+        .position(|line| line.contains("own final two"))
+        .expect("own final row");
+    assert!(tool_final < own_final, "{tail:?}");
+    assert!(tail.len() <= 5);
+
+    state.pin_squad_task(batch, task.clone());
+    assert!(state.open_squad_transcript(task));
+    let detail = state.selected_activity_cached_text();
+    assert!(detail.contains("task intent 1"), "{detail}");
+    assert!(detail.contains("tool final"), "{detail}");
+    assert!(!detail.contains("FORBIDDEN CHILD PROMPT"), "{detail}");
+}
+
+#[test]
+fn squad_roster_is_two_rows_bounded_typed_and_responsive() {
+    let mut state = MissionControlState::default();
+    let statuses = [
+        ActivityStatus::Success,
+        ActivityStatus::Running,
+        ActivityStatus::Failed,
+        ActivityStatus::Queued,
+        ActivityStatus::Success,
+        ActivityStatus::Success,
+        ActivityStatus::Running,
+        ActivityStatus::Failed,
+        ActivityStatus::Queued,
+        ActivityStatus::Success,
+    ];
+    append_squad_batch(&mut state, "many-batch", &statuses);
+    for width in [1, 2, 12, 24, 48, 80] {
+        let lines = visual_lines(&state, width);
+        assert!(lines.iter().all(|line| {
+            UnicodeWidthStr::width(line_text(&line.line).as_str()) == usize::from(width)
+        }));
+    }
+
+    let lines = visual_lines(&state, 24);
+    let roster = lines
+        .iter()
+        .filter(|line| {
+            line.hit_regions.iter().any(|region| {
+                matches!(
+                    region.target,
+                    super::visual_lines::TranscriptHitTarget::SelectTask { .. }
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    assert!(roster.len() <= 2, "{lines:?}");
+    assert!(
+        lines.iter().any(|line| line.copy_text.contains("more")),
+        "{lines:?}"
+    );
+    for line in roster {
+        for region in &line.hit_regions {
+            assert!(region.columns.start < region.columns.end);
+            assert!(region.columns.end <= 24);
+        }
+    }
+}
+
+#[test]
+fn squad_hit_targets_keep_multiple_batches_exact() {
+    let mut state = MissionControlState::default();
+    append_squad_batch(&mut state, "batch-a", &[ActivityStatus::Running]);
+    append_squad_batch(&mut state, "batch-b", &[ActivityStatus::Running]);
+    let targets = visual_lines(&state, 80)
+        .into_iter()
+        .flat_map(|line| line.hit_regions)
+        .filter_map(|region| match region.target {
+            super::visual_lines::TranscriptHitTarget::SelectTask { batch_id, task_id } => {
+                Some((batch_id, task_id))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(targets.contains(&(ActivityId::new("batch-a"), ActivityId::new("batch-a/g1"))));
+    assert!(targets.contains(&(ActivityId::new("batch-b"), ActivityId::new("batch-b/g1"))));
+}
+
+#[test]
+fn squad_selection_keeps_roster_order_and_follow_live_has_active_style() {
+    let mut state = MissionControlState::default();
+    let batch = append_squad_batch(
+        &mut state,
+        "stable-roster",
+        &[
+            ActivityStatus::Running,
+            ActivityStatus::Running,
+            ActivityStatus::Running,
+        ],
+    );
+    let roster_text = |state: &MissionControlState| {
+        visual_lines(state, 80)
+            .into_iter()
+            .filter(|line| {
+                line.hit_regions.iter().any(|region| {
+                    matches!(
+                        region.target,
+                        super::visual_lines::TranscriptHitTarget::SelectTask { .. }
+                    )
+                })
+            })
+            .map(|line| line.copy_text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let initial = roster_text(&state);
+    assert!(initial.find("g1").unwrap() < initial.find("g2").unwrap());
+    assert!(initial.find("g2").unwrap() < initial.find("g3").unwrap());
+
+    state.pin_squad_task(batch.clone(), ActivityId::new("stable-roster/g1"));
+    let pinned = visual_lines(&state, 80);
+    assert_eq!(roster_text(&state), initial);
+    let g1 = pinned
+        .iter()
+        .flat_map(|line| &line.line.spans)
+        .find(|span| span.content == "[g1 ●]")
+        .expect("g1 chip");
+    let g3 = pinned
+        .iter()
+        .flat_map(|line| &line.line.spans)
+        .find(|span| span.content == "[g3 ●]")
+        .expect("g3 chip");
+    assert!(g1.style.add_modifier.contains(Modifier::REVERSED));
+    assert!(!g3.style.add_modifier.contains(Modifier::REVERSED));
+    let pinned_follow = pinned
+        .iter()
+        .flat_map(|line| &line.line.spans)
+        .find(|span| span.content == "[Follow live]")
+        .expect("follow control");
+    assert!(
+        !pinned_follow
+            .style
+            .add_modifier
+            .contains(Modifier::REVERSED)
+    );
+
+    state.follow_squad_live(batch);
+    let following = visual_lines(&state, 80);
+    assert_eq!(roster_text(&state), initial);
+    let active_follow = following
+        .iter()
+        .flat_map(|line| &line.line.spans)
+        .find(|span| span.content == "[Follow live]")
+        .expect("follow control");
+    assert!(
+        active_follow
+            .style
+            .add_modifier
+            .contains(Modifier::REVERSED)
+    );
+}
+
+#[test]
+fn squad_tail_is_five_newest_activities_first_with_single_row_each() {
+    let mut state = MissionControlState::default();
+    let batch = append_squad_batch(&mut state, "ordered-tail", &[ActivityStatus::Running]);
+    let task = ActivityId::new("ordered-tail/g1");
+    for index in 1..=5 {
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new(format!("ordered-tail/g1/tool-{index}")),
+            parent_id: Some(task.clone()),
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new(format!(
+                "activity {index} {}",
+                "writes without wrapping ".repeat(8)
+            )),
+        });
+    }
+    state.pin_squad_task(batch, task);
+
+    let card = &project_cards(&state)[0];
+    let tail = &card.children[0].live_tail;
+    assert_eq!(tail.len(), 5, "{tail:?}");
+    for (row, expected) in tail.iter().zip([5, 4, 3, 2, 1]) {
+        assert!(row.contains(&format!("activity {expected}")), "{tail:?}");
+    }
+
+    for width in [12, 24, 48] {
+        let lines = visual_lines(&state, width);
+        let activity_rows = lines
+            .iter()
+            .filter(|line| line.copy_text.trim_start().starts_with('⚙'))
+            .collect::<Vec<_>>();
+        assert_eq!(activity_rows.len(), 5, "width {width}: {lines:?}");
+        assert!(
+            activity_rows
+                .iter()
+                .all(|line| visual_line_rows(line, width) == 1),
+            "width {width}: {activity_rows:?}"
+        );
+    }
+
+    let lines = visual_lines(&state, 80);
+    let chip = lines
+        .iter()
+        .find(|line| line.copy_text.contains("[g1 ●]"))
+        .expect("chip row");
+    assert!(chip.copy_text.starts_with("  [g1 ●]"));
+    assert_eq!(chip.hit_regions[0].columns.start, 3);
+    assert!(lines.iter().any(|line| line.copy_text.starts_with("  ⚙")));
+}
+
+fn add_squad_assistant_activity(
+    state: &mut MissionControlState,
+    task: &ActivityId,
+    id: &str,
+    text: &str,
+) {
+    let id = ActivityId::new(id);
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: Some(task.clone()),
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: text.to_string(),
+    });
+}
+
+fn add_squad_tool_activity(
+    state: &mut MissionControlState,
+    task: &ActivityId,
+    id: &str,
+    tool_name: &str,
+    label: &str,
+) {
+    let id = ActivityId::new(id);
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: Some(task.clone()),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new(label),
+    });
+    state.apply_activity_event(ActivityEvent::ToolResultDetail {
+        id,
+        detail: crate::output::ToolActivityDetail {
+            tool_name: tool_name.into(),
+            label: label.into(),
+            params: serde_json::json!({"authorization":"FORBIDDEN PARAM"}),
+            metadata: serde_json::json!({}),
+            status: ActivityStatus::Success,
+            output: "FORBIDDEN OUTPUT SECRET".into(),
+            applied_diff: None,
+        },
+    });
+}
+
+#[test]
+fn squad_tail_includes_assistant_reasoning_and_arbitrary_id_tool_activities() {
+    let mut state = MissionControlState::default();
+    append_squad_batch(&mut state, "coverage-batch", &[ActivityStatus::Running]);
+    let task = ActivityId::new("coverage-batch/g1");
+    add_squad_assistant_activity(
+        &mut state,
+        &task,
+        "assistant-arbitrary-id",
+        "assistant visible answer",
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("reasoning-arbitrary-id"),
+        parent_id: Some(task.clone()),
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata {
+            label: "reasoning summaries ×1".to_string(),
+            detail: Some("1. reasoning visible summary".to_string()),
+            fields: Vec::new(),
+        },
+    });
+    add_squad_tool_activity(&mut state, &task, "call-bash", "bash", "cargo check");
+    add_squad_tool_activity(&mut state, &task, "call-find", "find", "Cargo.toml");
+    add_squad_tool_activity(&mut state, &task, "call-read", "read", "src/lib.rs");
+
+    let tail = &project_cards(&state)[0].children[0].live_tail;
+    assert_eq!(tail.len(), 5, "{tail:?}");
+    assert!(tail[0].contains("read · src/lib.rs"), "{tail:?}");
+    assert!(tail[1].contains("find · Cargo.toml"), "{tail:?}");
+    assert!(tail[2].contains("bash · cargo check"), "{tail:?}");
+    assert!(tail[3].contains("reasoning visible summary"), "{tail:?}");
+    assert!(tail[4].contains("assistant visible answer"), "{tail:?}");
+    let joined = tail.join("\n");
+    assert!(!joined.contains("FORBIDDEN"), "{joined}");
+}
+
+#[test]
+fn squad_stage_reserves_five_activity_rows_and_spacer_before_controls() {
+    fn control_distance(state: &MissionControlState) -> usize {
+        let lines = visual_lines(state, 80);
+        let intent = lines
+            .iter()
+            .position(|line| line.copy_text.contains("task intent 1"))
+            .expect("intent row");
+        let controls = lines
+            .iter()
+            .position(|line| line.copy_text.contains("[Follow live]"))
+            .expect("controls row");
+        controls.saturating_sub(intent)
+    }
+
+    let mut zero = MissionControlState::default();
+    let zero_batch = ActivityId::new("fixed-zero");
+    zero.transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
+    zero.transcript_activity_links.insert(
+        0,
+        TranscriptActivityLink {
+            activity_id: zero_batch.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    zero.apply_activity_event(ActivityEvent::Started {
+        id: zero_batch,
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata {
+            label: "subagents • 0 tasks".to_string(),
+            detail: None,
+            fields: vec![("tasks".to_string(), "0".to_string())],
+        },
+    });
+
+    let mut empty = MissionControlState::default();
+    append_squad_batch(&mut empty, "fixed-empty", &[ActivityStatus::Running]);
+    assert_eq!(control_distance(&empty), 7);
+    assert_eq!(
+        visual_lines(&zero, 80).len(),
+        visual_lines(&empty, 80).len()
+    );
+    assert!(
+        visual_lines(&zero, 80)
+            .iter()
+            .any(|line| line.copy_text.contains("[Follow live]"))
+    );
+
+    let mut one = MissionControlState::default();
+    append_squad_batch(&mut one, "fixed-one", &[ActivityStatus::Running]);
+    add_squad_assistant_activity(
+        &mut one,
+        &ActivityId::new("fixed-one/g1"),
+        "single-assistant",
+        "one activity",
+    );
+    assert_eq!(control_distance(&one), 7);
+
+    let mut five = MissionControlState::default();
+    append_squad_batch(&mut five, "fixed-five", &[ActivityStatus::Running]);
+    let task = ActivityId::new("fixed-five/g1");
+    for index in 1..=5 {
+        add_squad_tool_activity(
+            &mut five,
+            &task,
+            &format!("fixed-tool-{index}"),
+            "read",
+            &format!("file-{index}.rs"),
+        );
+    }
+    assert_eq!(control_distance(&five), 7);
+
+    let lines = visual_lines(&five, 80);
+    let controls = lines
+        .iter()
+        .position(|line| line.copy_text.contains("[Follow live]"))
+        .expect("controls row");
+    assert!(lines[controls - 1].copy_text.trim().is_empty());
 }

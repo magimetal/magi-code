@@ -1,8 +1,8 @@
 use super::{
     TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
     projection::{
-        SquadSummary, TranscriptCard, TranscriptCardRole, TranscriptCardStatus, project_card_spans,
-        project_card_spans_reverse, project_cards,
+        SQUAD_LIVE_TAIL_ROWS, TranscriptCard, TranscriptCardRole, TranscriptCardStatus,
+        project_card_spans, project_card_spans_reverse, project_cards,
     },
 };
 use crate::{
@@ -18,17 +18,28 @@ use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
 };
-use std::cell::Ref;
+use std::{cell::Ref, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TranscriptMediaRow {
-    pub(crate) activity_id: crate::output::ActivityId,
-    pub(crate) source_path: std::path::PathBuf,
-    pub(crate) expected_bytes: u64,
-    pub(crate) expected_digest: crate::tui::image_preview::ImageDigest,
-    pub(crate) row_index: usize,
+pub(crate) enum TranscriptHitTarget {
+    SelectTask {
+        batch_id: crate::output::ActivityId,
+        task_id: crate::output::ActivityId,
+    },
+    FollowLive {
+        batch_id: crate::output::ActivityId,
+    },
+    OpenTranscript {
+        task_id: crate::output::ActivityId,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptHitRegion {
+    pub(crate) columns: Range<u16>,
+    pub(crate) target: TranscriptHitTarget,
 }
 
 #[derive(Debug, Clone)]
@@ -38,8 +49,8 @@ pub(crate) struct TranscriptVisualLine {
     pub(crate) copy_byte_range: Option<(usize, usize)>,
     pub(crate) copyable: bool,
     pub(crate) copy_continuation: bool,
+    pub(crate) hit_regions: Vec<TranscriptHitRegion>,
     pub(crate) visual_copy_column_offset: u16,
-    pub(crate) media: Option<TranscriptMediaRow>,
 }
 
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
@@ -489,52 +500,30 @@ fn card_header_title(card: &TranscriptCard) -> String {
 
 fn squad_header_text(card: &TranscriptCard) -> String {
     let Some(squad) = &card.squad else {
-        return "🛰 Squad".to_string();
+        return "Subagents".to_string();
     };
-    let progress = squad_progress_bar(squad, 8);
-    let tally = squad_tally(squad);
-    if tally.is_empty() {
-        format!("🛰 Squad ── {progress} {}/{}", squad.done, squad.total)
-    } else {
-        format!(
-            "🛰 Squad ── {progress} {}/{} ── {}",
-            squad.done, squad.total, tally
-        )
+    let mut parts = vec![format!(
+        "Subagents {}/{} settled",
+        squad.done + squad.failed,
+        squad.total
+    )];
+    if squad.running > 0 {
+        parts.push(format!("RUN{}", squad.running));
     }
+    if squad.failed > 0 {
+        parts.push(format!("FAIL{}", squad.failed));
+    }
+    let waiting = squad
+        .total
+        .saturating_sub(squad.done + squad.failed + squad.running);
+    if waiting > 0 {
+        parts.push(format!("WAIT{}", waiting));
+    }
+    parts.join(" ")
 }
 
 fn visual_rows_for_lines(lines: &[TranscriptVisualLine], width: u16) -> usize {
     lines.iter().map(|line| visual_line_rows(line, width)).sum()
-}
-
-fn squad_progress_bar(squad: &SquadSummary, cells: usize) -> String {
-    let total = squad.total.max(1);
-    let completed = squad.done.saturating_add(squad.failed);
-    let mut filled = completed.saturating_mul(cells) / total;
-    let running_cell = if squad.running > 0 && filled < cells {
-        1
-    } else {
-        0
-    };
-    filled = filled.saturating_sub(running_cell);
-    let empty = cells.saturating_sub(filled).saturating_sub(running_cell);
-    format!(
-        "{}{}{}",
-        "█".repeat(filled),
-        "▒".repeat(running_cell),
-        "░".repeat(empty)
-    )
-}
-
-fn squad_tally(squad: &SquadSummary) -> String {
-    let mut parts = Vec::new();
-    if squad.running > 0 {
-        parts.push(format!("⟳{}", squad.running));
-    }
-    if squad.failed > 0 {
-        parts.push(format!("✗{}", squad.failed));
-    }
-    parts.join(" ")
 }
 
 fn append_wide_card_lines(
@@ -575,7 +564,7 @@ fn append_wide_card_lines(
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: if width >= 3 { 1 } else { 0 },
-        media: None,
+        hit_regions: Vec::new(),
     });
     push_body_blank(lines, card, width);
     append_card_body_lines(lines, state, card, active, body_style, width);
@@ -593,7 +582,7 @@ fn push_body_blank(lines: &mut Vec<TranscriptVisualLine>, card: &TranscriptCard,
         copyable: false,
         copy_continuation: false,
         visual_copy_column_offset: 0,
-        media: None,
+        hit_regions: Vec::new(),
     });
 }
 
@@ -615,7 +604,7 @@ fn body_line_copy_offset(width: u16, extra: u16) -> u16 {
 
 fn append_card_body_lines(
     lines: &mut Vec<TranscriptVisualLine>,
-    state: &MissionControlState,
+    _state: &MissionControlState,
     card: &TranscriptCard,
     active: bool,
     body_style: Style,
@@ -635,41 +624,6 @@ fn append_card_body_lines(
             width,
             body_style,
         );
-    }
-    if let Some(media) = &card.media {
-        let preview_state = state
-            .preview_cache_entry(&media.activity_id)
-            .map(|entry| entry.state);
-        let placeholder = match preview_state {
-            Some(crate::tui::image_preview::PreviewState::Ready(_)) => None,
-            Some(crate::tui::image_preview::PreviewState::Error) => Some("Preview unavailable"),
-            _ => Some("Loading preview…"),
-        };
-        for row_index in 0..crate::tui::image_preview::RESERVED_ROWS {
-            let text = if row_index == 0 {
-                placeholder.unwrap_or("")
-            } else {
-                ""
-            };
-            lines.push(TranscriptVisualLine {
-                line: Line::from(Span::styled(
-                    pad_full_width(text.to_string(), width),
-                    body_style,
-                )),
-                copy_text: String::new(),
-                copy_byte_range: None,
-                copyable: false,
-                copy_continuation: false,
-                visual_copy_column_offset: 0,
-                media: Some(TranscriptMediaRow {
-                    activity_id: media.activity_id.clone(),
-                    source_path: media.source_path.clone(),
-                    expected_bytes: media.expected_bytes,
-                    expected_digest: media.expected_digest,
-                    row_index,
-                }),
-            });
-        }
     }
     if card.role == TranscriptCardRole::Assistant {
         for line in &card.assistant_lines {
@@ -762,66 +716,333 @@ fn append_squad_body_lines(
     width: u16,
     body_style: Style,
 ) {
-    for child in &card.children {
-        let status_glyph = status_mark(child.status);
-        let status_style = child_status_style(child.status);
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        spans.push(Span::styled("  ", body_style));
-        spans.push(Span::styled(format!("{status_glyph:>2} "), status_style));
-        if !child.task_id.is_empty() {
-            spans.push(Span::styled(
-                format!("{} ", child.task_id),
-                MATRIX_GREEN
-                    .accent(active)
-                    .bg(card_body_background(card.role)),
-            ));
-        }
-        if let Some(identity) = &child.identity {
-            spans.push(Span::styled(
-                format!("{identity}  "),
-                MATRIX_GREEN.dim(active).bg(card_body_background(card.role)),
-            ));
-        }
-        let intent = if child.intent.is_empty() {
-            child.label.clone()
+    let Some(squad) = &card.squad else {
+        return;
+    };
+    let Some(batch_id) = squad.batch_id.as_ref() else {
+        return;
+    };
+    let selected_id = squad.selected_task_id.as_deref();
+    let ordered = card.children.iter().collect::<Vec<_>>();
+    append_squad_roster(
+        lines,
+        &ordered,
+        batch_id,
+        selected_id,
+        active,
+        width,
+        body_style,
+    );
+    push_squad_row(lines, Vec::new(), width, body_style);
+
+    let selected = selected_id
+        .and_then(|selected| card.children.iter().find(|child| child.task_id == selected));
+    if let Some(selected) = selected {
+        push_squad_row(
+            lines,
+            vec![SquadSegment::plain(
+                format!(
+                    "{} {}{}",
+                    squad_status_glyph(selected.status),
+                    selected.task_id,
+                    selected
+                        .identity
+                        .as_ref()
+                        .map(|identity| format!(" · {identity}"))
+                        .unwrap_or_default()
+                ),
+                child_status_style(selected.status),
+            )],
+            width,
+            body_style,
+        );
+        let intent = if selected.intent.is_empty() {
+            selected.label.as_str()
         } else {
-            child.intent.clone()
+            selected.intent.as_str()
         };
-        spans.push(Span::styled(
-            intent.clone(),
+        push_squad_row(
+            lines,
+            vec![SquadSegment::plain(
+                intent,
+                MATRIX_GREEN
+                    .transcript_tool_body()
+                    .bg(card_body_background(card.role)),
+            )],
+            width,
+            body_style,
+        );
+    } else {
+        push_squad_row(lines, Vec::new(), width, body_style);
+        push_squad_row(lines, Vec::new(), width, body_style);
+    }
+
+    let mut activity_rows = selected
+        .into_iter()
+        .flat_map(|selected| &selected.live_tail)
+        .map(|tail| {
+            SquadSegment::plain(
+                tail,
+                MATRIX_GREEN.dim(active).bg(card_body_background(card.role)),
+            )
+        })
+        .collect::<Vec<_>>();
+    if activity_rows.is_empty()
+        && let Some(body) = selected
+            .map(|selected| selected.body.as_str())
+            .filter(|body| !body.is_empty())
+    {
+        activity_rows.push(SquadSegment::plain(
+            format!("✗ {body}"),
             MATRIX_GREEN
-                .transcript_tool_body()
+                .transcript_error_body()
                 .bg(card_body_background(card.role)),
         ));
-        for (index, row_spans) in wrap_spans_to_width(spans, body_wrap_width(width))
-            .into_iter()
-            .enumerate()
-        {
-            let copy_text = spans_text(&row_spans);
-            lines.push(TranscriptVisualLine {
-                line: wide_body_line(row_spans, width, body_style),
-                copy_text,
-                copy_byte_range: None,
-                copyable: true,
-                copy_continuation: index > 0,
-                visual_copy_column_offset: body_line_copy_offset(width, 0),
-                media: None,
-            });
+    }
+    let activity_row_count = activity_rows.len().min(SQUAD_LIVE_TAIL_ROWS);
+    for row in activity_rows.into_iter().take(SQUAD_LIVE_TAIL_ROWS) {
+        push_squad_row(lines, vec![row], width, body_style);
+    }
+    for _ in activity_row_count..SQUAD_LIVE_TAIL_ROWS {
+        push_squad_row(lines, Vec::new(), width, body_style);
+    }
+    push_squad_row(lines, Vec::new(), width, body_style);
+
+    let follow = "[Follow live]";
+    let open = "[Open transcript ↗]";
+    let available = squad_content_width(width);
+    let controls_width = UnicodeWidthStr::width(follow)
+        .saturating_add(1)
+        .saturating_add(UnicodeWidthStr::width(open));
+    let follow_style = if squad.follow_live {
+        MATRIX_GREEN
+            .accent(active)
+            .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+    } else {
+        MATRIX_GREEN.accent(active)
+    };
+    let open_target = selected
+        .and_then(|selected| selected.activity_id.clone())
+        .map(|task_id| {
+            SquadSegment::control(
+                open,
+                MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD),
+                TranscriptHitTarget::OpenTranscript { task_id },
+            )
+        });
+    if controls_width > available {
+        push_squad_row(
+            lines,
+            vec![SquadSegment::control(
+                follow,
+                follow_style,
+                TranscriptHitTarget::FollowLive {
+                    batch_id: batch_id.clone(),
+                },
+            )],
+            width,
+            body_style,
+        );
+        if let Some(open_target) = open_target {
+            push_squad_row(lines, vec![open_target], width, body_style);
         }
-        if child.status == TranscriptCardStatus::Failed && !child.body.is_empty() {
-            for body_line in child.body.lines() {
-                push_text_line(
-                    lines,
-                    card,
-                    format!("      └ {body_line}"),
-                    MATRIX_GREEN.dim(false).bg(card_body_background(card.role)),
-                    true,
-                    width,
-                    body_style,
+    } else {
+        let spacer = " ".repeat(available.saturating_sub(controls_width));
+        let mut controls = vec![
+            SquadSegment::control(
+                follow,
+                follow_style,
+                TranscriptHitTarget::FollowLive {
+                    batch_id: batch_id.clone(),
+                },
+            ),
+            SquadSegment::plain(spacer, body_style),
+        ];
+        if let Some(open_target) = open_target {
+            controls.push(open_target);
+        }
+        push_squad_row(lines, controls, width, body_style);
+    }
+}
+
+fn squad_status_glyph(status: TranscriptCardStatus) -> &'static str {
+    match status {
+        TranscriptCardStatus::Success => "✓",
+        TranscriptCardStatus::Failed => "✗",
+        TranscriptCardStatus::Running => "●",
+        TranscriptCardStatus::Canceled => "⊘",
+        TranscriptCardStatus::None => "○",
+    }
+}
+
+fn append_squad_roster(
+    lines: &mut Vec<TranscriptVisualLine>,
+    ordered: &[&super::projection::TranscriptCardChild],
+    batch_id: &crate::output::ActivityId,
+    selected_id: Option<&str>,
+    active: bool,
+    width: u16,
+    body_style: Style,
+) {
+    let available = squad_content_width(width);
+    let mut rows: Vec<Vec<&super::projection::TranscriptCardChild>> = vec![Vec::new()];
+    let mut row_width = 0usize;
+    let mut omitted = 0usize;
+    for child in ordered {
+        let chip = format!("[{} {}]", child.task_id, squad_status_glyph(child.status));
+        let chip_width = UnicodeWidthStr::width(chip.as_str());
+        let separator = usize::from(!rows.last().is_none_or(Vec::is_empty));
+        if row_width
+            .saturating_add(separator)
+            .saturating_add(chip_width)
+            <= available
+            || rows.last().is_some_and(Vec::is_empty)
+        {
+            rows.last_mut().expect("roster row").push(child);
+            row_width = row_width
+                .saturating_add(separator)
+                .saturating_add(chip_width);
+        } else if rows.len() < 2 {
+            rows.push(vec![child]);
+            row_width = chip_width;
+        } else {
+            omitted = omitted.saturating_add(1);
+        }
+    }
+    if omitted > 0 {
+        let marker_width = UnicodeWidthStr::width(format!("+{omitted} more").as_str());
+        while rows.last().is_some_and(|row| {
+            !row.is_empty() && row_width.saturating_add(1 + marker_width) > available
+        }) {
+            if let Some(removed) = rows.last_mut().and_then(Vec::pop) {
+                let removed_width = UnicodeWidthStr::width(
+                    format!(
+                        "[{} {}]",
+                        removed.task_id,
+                        squad_status_glyph(removed.status)
+                    )
+                    .as_str(),
                 );
+                row_width = row_width.saturating_sub(removed_width);
+                if !rows.last().is_none_or(Vec::is_empty) {
+                    row_width = row_width.saturating_sub(1);
+                }
+                omitted = omitted.saturating_add(1);
             }
         }
     }
+    for (row_index, row) in rows.iter().enumerate().take(2) {
+        let mut segments = Vec::new();
+        for (index, child) in row.iter().enumerate() {
+            if index > 0 {
+                segments.push(SquadSegment::plain(" ", body_style));
+            }
+            let selected = selected_id == Some(child.task_id.as_str());
+            let style = child_status_style(child.status)
+                .bg(card_body_background(TranscriptCardRole::SubagentBatch))
+                .add_modifier(if selected {
+                    Modifier::BOLD | Modifier::REVERSED
+                } else {
+                    Modifier::empty()
+                });
+            if let Some(task_id) = child.activity_id.clone() {
+                segments.push(SquadSegment::control(
+                    format!("[{} {}]", child.task_id, squad_status_glyph(child.status)),
+                    style,
+                    TranscriptHitTarget::SelectTask {
+                        batch_id: batch_id.clone(),
+                        task_id,
+                    },
+                ));
+            }
+        }
+        if row_index + 1 == rows.len() && omitted > 0 {
+            if !segments.is_empty() {
+                segments.push(SquadSegment::plain(" ", body_style));
+            }
+            segments.push(SquadSegment::plain(
+                format!("+{omitted} more"),
+                MATRIX_GREEN.dim(active),
+            ));
+        }
+        push_squad_row(lines, segments, width, body_style);
+    }
+}
+
+struct SquadSegment {
+    text: String,
+    style: Style,
+    target: Option<TranscriptHitTarget>,
+}
+
+impl SquadSegment {
+    fn plain(text: impl Into<String>, style: Style) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            target: None,
+        }
+    }
+
+    fn control(text: impl Into<String>, style: Style, target: TranscriptHitTarget) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            target: Some(target),
+        }
+    }
+}
+
+const SQUAD_CONTENT_INDENT: usize = 2;
+
+fn squad_content_width(width: u16) -> usize {
+    body_wrap_width(width).saturating_sub(SQUAD_CONTENT_INDENT)
+}
+
+fn push_squad_row(
+    lines: &mut Vec<TranscriptVisualLine>,
+    segments: Vec<SquadSegment>,
+    width: u16,
+    body_style: Style,
+) {
+    let available = body_wrap_width(width);
+    let left = horizontal_padding(width).0;
+    let mut spans = Vec::new();
+    let mut hit_regions = Vec::new();
+    let indent = " ".repeat(SQUAD_CONTENT_INDENT.min(available));
+    let mut used = UnicodeWidthStr::width(indent.as_str());
+    if !indent.is_empty() {
+        spans.push(Span::styled(indent, body_style));
+    }
+    for segment in segments {
+        if used >= available {
+            break;
+        }
+        let visible = truncate_to_display_width(&segment.text, available.saturating_sub(used));
+        let visible_width = UnicodeWidthStr::width(visible.as_str());
+        if visible_width == 0 {
+            continue;
+        }
+        if let Some(target) = segment.target {
+            hit_regions.push(TranscriptHitRegion {
+                columns: display_width_to_u16(left.saturating_add(used))
+                    ..display_width_to_u16(left.saturating_add(used).saturating_add(visible_width)),
+                target,
+            });
+        }
+        used = used.saturating_add(visible_width);
+        spans.push(Span::styled(visible, segment.style));
+    }
+    let copy_text = spans_text(&spans);
+    lines.push(TranscriptVisualLine {
+        line: wide_body_line(spans, width, body_style),
+        copy_text,
+        copy_byte_range: None,
+        copyable: true,
+        copy_continuation: false,
+        visual_copy_column_offset: display_width_to_u16(left),
+        hit_regions,
+    });
 }
 
 fn child_status_style(status: TranscriptCardStatus) -> Style {
@@ -870,10 +1091,10 @@ fn push_wide_spans(
             line: wide_body_line(row_spans, width, edge_style),
             copy_text,
             copy_byte_range: None,
+            hit_regions: Vec::new(),
             copyable: true,
             copy_continuation: index > 0,
             visual_copy_column_offset: body_line_copy_offset(width, 0),
-            media: None,
         });
     }
 }
@@ -925,9 +1146,9 @@ fn push_wide_assistant_spans(
             copy_text,
             copy_byte_range: None,
             copyable: true,
+            hit_regions: Vec::new(),
             copy_continuation: index > 0,
             visual_copy_column_offset: body_line_copy_offset(width, gutter),
-            media: None,
         });
     }
 }
@@ -1124,7 +1345,7 @@ fn blank_visual_line(_card: &TranscriptCard, width: u16) -> TranscriptVisualLine
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: 0,
-        media: None,
+        hit_regions: Vec::new(),
     }
 }
 
@@ -1161,6 +1382,7 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
         | TranscriptCardRole::Empty => MATRIX_GREEN.muted(active),
         TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Tool
+        | TranscriptCardRole::Browser
         | TranscriptCardRole::HashEdit
         | TranscriptCardRole::Write
         | TranscriptCardRole::ViewImage
@@ -1184,6 +1406,7 @@ fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
             MATRIX_GREEN.transcript_user_body()
         }
         TranscriptCardRole::Tool
+        | TranscriptCardRole::Browser
         | TranscriptCardRole::HashEdit
         | TranscriptCardRole::Write
         | TranscriptCardRole::ViewImage
