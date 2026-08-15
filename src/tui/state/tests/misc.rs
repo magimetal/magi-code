@@ -217,7 +217,7 @@ fn assistant_stream_state_boundary_invalidates_cached_card() {
     reset_project_entry_count_for_test();
     let streaming = cached_render_line_text(&state.cached_transcript_lines(40));
     let warmed_count = project_entry_count_for_test();
-    assert!(streaming.contains("agent …"), "{streaming}");
+    assert!(streaming.contains("Agent …"), "{streaming}");
 
     state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
         text: String::new(),
@@ -225,8 +225,8 @@ fn assistant_stream_state_boundary_invalidates_cached_card() {
 
     let finished = cached_render_line_text(&state.cached_transcript_lines(40));
     assert!(project_entry_count_for_test() > warmed_count);
-    assert!(finished.contains("agent"), "{finished}");
-    assert!(!finished.contains("agent …"), "{finished}");
+    assert!(finished.contains("Agent"), "{finished}");
+    assert!(!finished.contains("Agent …"), "{finished}");
 }
 
 #[test]

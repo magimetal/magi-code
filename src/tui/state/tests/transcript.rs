@@ -559,13 +559,13 @@ fn transcript_cache_invalidates_after_assistant_delta_and_label_change() {
         text: "**hello**".to_string(),
     });
     let visual = state.transcript_visual_text();
-    assert!(visual.contains("agent …"));
+    assert!(visual.contains("Agent …"));
     assert!(state.transcript_cache.borrow().visual_text.is_some());
 
     state.finish_assistant_streaming();
     assert!(state.transcript_cache.borrow().visual_text.is_none());
-    assert!(state.transcript_visual_text().contains("agent\n"));
-    assert!(!state.transcript_visual_text().contains("agent …"));
+    assert!(state.transcript_visual_text().contains("Agent\n"));
+    assert!(!state.transcript_visual_text().contains("Agent …"));
 }
 
 #[test]
@@ -1354,7 +1354,7 @@ fn thinking_summary_event_appends_distinct_transcript_entry() {
         state.transcript,
         vec!["thinking: provider summary".to_string()]
     );
-    assert!(state.transcript_visual_text().contains("reasoning"));
+    assert!(state.transcript_visual_text().contains("Reasoning"));
 }
 
 #[test]
@@ -1558,7 +1558,7 @@ fn transcript_visual_text_adds_scannable_role_blocks() {
 
     assert_eq!(
         state.transcript_visual_text(),
-        "  User: inspect\n  then summarize\n\nagent …\n  I'll read."
+        "  User: inspect\n  then summarize\n\nAgent …\n  I'll read."
     );
 }
 
@@ -1569,14 +1569,14 @@ fn assistant_complete_restores_normal_transcript_label() {
         text: "Streaming".to_string(),
     });
 
-    assert_eq!(state.transcript_visual_text(), "agent …\n  Streaming");
+    assert_eq!(state.transcript_visual_text(), "Agent …\n  Streaming");
 
     state.apply_output_event(&OutputEvent::AssistantComplete {
         text: "Streaming done".to_string(),
     });
 
     assert!(!state.assistant_streaming);
-    assert_eq!(state.transcript_visual_text(), "agent\n  Streaming done");
+    assert_eq!(state.transcript_visual_text(), "Agent\n  Streaming done");
 }
 
 #[test]
@@ -1589,7 +1589,7 @@ fn transcript_run_finish_reset_clears_streaming_assistant_label() {
     state.finish_assistant_streaming();
 
     assert!(!state.assistant_streaming);
-    assert_eq!(state.transcript_visual_text(), "agent\n  Still running");
+    assert_eq!(state.transcript_visual_text(), "Agent\n  Still running");
 }
 
 #[test]
@@ -1607,7 +1607,7 @@ fn transcript_visual_text_has_no_separator_before_later_user_turns() {
 
     assert_eq!(
         state.transcript_visual_text(),
-        "  User: first\n\nagent\n  answer\n\n  User: second"
+        "  User: first\n\nAgent\n  answer\n\n  User: second"
     );
 }
 

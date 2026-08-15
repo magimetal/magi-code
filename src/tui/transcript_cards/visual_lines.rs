@@ -476,20 +476,7 @@ fn card_header_title(card: &TranscriptCard) -> String {
     } else {
         card.title.clone()
     };
-    let title = normalize_inline_separators(&title);
-    let status = display_status_mark(card);
-    if status.is_empty() {
-        title
-    } else {
-        format!("{status} {}", strip_header_status_mark(&title))
-    }
-}
-
-fn strip_header_status_mark(title: &str) -> &str {
-    title
-        .strip_prefix(['✓', '✗', '⟳', '●', '○', '⊘'])
-        .map(str::trim_start)
-        .unwrap_or(title)
+    normalize_inline_separators(&title)
 }
 
 fn squad_header_text(card: &TranscriptCard) -> String {
@@ -532,24 +519,49 @@ fn append_wide_card_lines(
         append_user_prompt_lines(lines, card, body_style, width);
         return;
     }
-    let label_style = if card.role == TranscriptCardRole::Error {
-        role_label_style(card.role, active)
-    } else {
-        role_label_style(card.role, active).bg(MATRIX_GREEN.panel_alt)
-    };
+    let label_style = role_label_style(card.role, active).bg(card_header_background(card.role));
     let title = card_header_title(card);
-    let rendered_title = truncate_to_display_width(&title, usize::from(width));
-    let header = vec![Span::styled(
-        pad_full_width(rendered_title, width),
-        label_style,
-    )];
+    let status = display_status_mark(card);
+    let status_width = UnicodeWidthStr::width(status);
+    let display_width = usize::from(width);
+    let content_width = display_width.saturating_sub(1);
+    let title_width = if status.is_empty() {
+        content_width
+    } else if content_width <= status_width {
+        0
+    } else {
+        content_width.saturating_sub(status_width + 1)
+    };
+    let title_text = truncate_to_display_width(&title, title_width);
+    let header_background = card_header_background(card.role);
+    let mut header_spans = Vec::new();
+    if display_width > 0 {
+        header_spans.push(Span::styled(" ", Style::default().bg(header_background)));
+    }
+    if !status.is_empty() && content_width > 0 {
+        header_spans.push(Span::styled(
+            status.to_string(),
+            status_header_style(card.status).bg(header_background),
+        ));
+        if content_width > status_width {
+            header_spans.push(Span::styled(" ", label_style));
+        }
+    }
+    if !title_text.is_empty() {
+        header_spans.push(Span::styled(title_text, label_style));
+    }
+    let header = Line::from(pad_full_width_spans(header_spans, width));
     lines.push(TranscriptVisualLine {
-        line: Line::from(header),
-        copy_text: title,
+        line: header,
+        copy_text: if status.is_empty() {
+            title.clone()
+        } else {
+            format!("{status} {title}")
+        },
         copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
-        visual_copy_column_offset: 0,
+        visual_copy_column_offset: 1,
         hit_regions: Vec::new(),
     });
     push_body_blank(lines, card, width);
@@ -1335,14 +1347,6 @@ fn blank_visual_line(_card: &TranscriptCard, width: u16) -> TranscriptVisualLine
     }
 }
 
-fn pad_full_width(text: String, width: u16) -> String {
-    let width = usize::from(width);
-    let mut text = truncate_to_display_width(&text, width);
-    let padding = width.saturating_sub(UnicodeWidthStr::width(text.as_str()));
-    text.push_str(&" ".repeat(padding));
-    text
-}
-
 fn truncate_to_display_width(text: &str, max_width: usize) -> String {
     let mut out = String::new();
     let mut width = 0usize;
@@ -1358,14 +1362,51 @@ fn truncate_to_display_width(text: &str, max_width: usize) -> String {
     out
 }
 
+fn pad_full_width_spans(mut spans: Vec<Span<'static>>, width: u16) -> Vec<Span<'static>> {
+    let used = spans
+        .iter()
+        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
+        .sum::<usize>();
+    let style = spans.last().map(|span| span.style).unwrap_or_default();
+    let padding = usize::from(width).saturating_sub(used);
+    if padding > 0 {
+        spans.push(Span::styled(" ".repeat(padding), style));
+    }
+    spans
+}
+
+fn card_header_background(role: TranscriptCardRole) -> ratatui::style::Color {
+    if role == TranscriptCardRole::Error {
+        MATRIX_GREEN.error_bg
+    } else {
+        MATRIX_GREEN.panel_alt
+    }
+}
+
+fn status_header_style(status: TranscriptCardStatus) -> Style {
+    match status {
+        TranscriptCardStatus::Running => Style::new()
+            .fg(MATRIX_GREEN.green_bright)
+            .add_modifier(Modifier::BOLD),
+        TranscriptCardStatus::Success => Style::new().fg(MATRIX_GREEN.green_neon),
+        TranscriptCardStatus::Failed => Style::new()
+            .fg(MATRIX_GREEN.lavender_cool)
+            .add_modifier(Modifier::BOLD),
+        TranscriptCardStatus::Canceled => Style::new()
+            .fg(MATRIX_GREEN.green_dim)
+            .add_modifier(Modifier::DIM),
+        TranscriptCardStatus::None => MATRIX_GREEN.muted(false),
+    }
+}
+
 fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
     match role {
         TranscriptCardRole::Error => MATRIX_GREEN.transcript_error_label(),
         TranscriptCardRole::Session
-        | TranscriptCardRole::Bash
         | TranscriptCardRole::Diagnostic
         | TranscriptCardRole::Compaction
         | TranscriptCardRole::Empty => MATRIX_GREEN.muted(active),
+        TranscriptCardRole::Bash => MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Tool
         | TranscriptCardRole::Browser

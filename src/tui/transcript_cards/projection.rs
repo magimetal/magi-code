@@ -143,7 +143,8 @@ fn project_card_span(
     first: usize,
     end: usize,
 ) -> ProjectedTranscriptCard {
-    let mut card = cached_project_entry(state, first, &state.transcript[first]);
+    let mut card =
+        normalize_projected_card(cached_project_entry(state, first, &state.transcript[first]));
     if card.role == TranscriptCardRole::Reasoning && end > first + 1 {
         card.body = (first..end)
             .filter_map(|index| state.transcript.get(index))
@@ -238,10 +239,10 @@ pub(super) fn cached_project_entry(
     {
         let mut card = cached.card.clone();
         card.id.entry_index = entry_index;
-        return card;
+        return normalize_projected_card(card);
     }
 
-    let card = project_entry(state, entry_index, entry);
+    let card = normalize_projected_card(project_entry(state, entry_index, entry));
     state.transcript_cache.borrow_mut().cards.insert(
         cache_index,
         transcript::CachedTranscriptCard {
@@ -304,10 +305,10 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
     let active_assistant = state.active_assistant_transcript_index() == Some(entry_index);
 
     if let Some((_, kind, body)) = transcript::transcript_entry_parts(entry) {
-        return match kind {
+        let card = match kind {
             "you" => basic_card(id, TranscriptCardRole::UserPrompt, "", body),
             "bash" => basic_card(id, TranscriptCardRole::Bash, "Bash", body),
-            "thinking" => basic_card(id, TranscriptCardRole::Reasoning, "reasoning", body),
+            "thinking" => basic_card(id, TranscriptCardRole::Reasoning, "Reasoning", body),
             "assistant" => assistant_card(
                 id,
                 body,
@@ -394,12 +395,16 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
             "compact" => basic_card(id, TranscriptCardRole::Compaction, "Compaction", body),
             _ => legacy_diagnostic_card(id, entry),
         };
+        return normalize_projected_card(card);
     }
 
     if let Some(body) = entry.strip_prefix("hook: ") {
         return basic_card(id, TranscriptCardRole::Diagnostic, "Hook diagnostic", body);
     }
-    if let Some(body) = entry.strip_prefix("canceled: ") {
+    if let Some(body) = entry
+        .strip_prefix("canceled: ")
+        .or_else(|| entry.strip_prefix("cancelled: "))
+    {
         return TranscriptCard {
             status: TranscriptCardStatus::Canceled,
             squad: None,
@@ -436,7 +441,11 @@ fn basic_card(
     TranscriptCard {
         id,
         role,
-        status: TranscriptCardStatus::None,
+        status: if role == TranscriptCardRole::Error {
+            TranscriptCardStatus::Failed
+        } else {
+            TranscriptCardStatus::None
+        },
         title: title.into(),
         metadata: Vec::new(),
         body,
@@ -444,6 +453,39 @@ fn basic_card(
         children: Vec::new(),
         squad: None,
     }
+}
+
+fn normalize_projected_card(mut card: TranscriptCard) -> TranscriptCard {
+    debug_assert!(
+        !card
+            .title
+            .trim_start()
+            .starts_with(['✓', '✗', '●', '⟳', '○', '⊘'])
+    );
+    card.title = normalize_inline_separators(card.title.trim_start());
+    if card.status == TranscriptCardStatus::Canceled
+        && matches!(
+            card.role,
+            TranscriptCardRole::Browser
+                | TranscriptCardRole::Bash
+                | TranscriptCardRole::Read
+                | TranscriptCardRole::Tool
+                | TranscriptCardRole::Write
+                | TranscriptCardRole::ViewImage
+                | TranscriptCardRole::HashEdit
+                | TranscriptCardRole::Grep
+                | TranscriptCardRole::AstGrep
+                | TranscriptCardRole::CodeSearch
+                | TranscriptCardRole::WebSearch
+                | TranscriptCardRole::Find
+                | TranscriptCardRole::ListFiles
+                | TranscriptCardRole::RepoMap
+        )
+        && !card.title.ends_with(" • canceled")
+    {
+        card.title.push_str(" • canceled");
+    }
+    card
 }
 
 fn assistant_card(
@@ -470,9 +512,9 @@ fn assistant_card(
             TranscriptCardStatus::Success
         },
         title: if streaming {
-            "agent …".to_string()
+            "Agent …".to_string()
         } else {
-            "agent".to_string()
+            "Agent".to_string()
         },
         metadata: Vec::new(),
         body,
@@ -527,14 +569,12 @@ fn write_card(
         })
         .flatten();
     let title = match status {
-        TranscriptCardStatus::Running => "● Write".to_string(),
         TranscriptCardStatus::Success => bytes.map_or_else(
-            || "✓ Write".to_string(),
-            |bytes| format!("✓ Write · {bytes} bytes"),
+            || "Write".to_string(),
+            |bytes| format!("Write • {bytes} bytes"),
         ),
-        TranscriptCardStatus::Failed => "✗ Write".to_string(),
-        TranscriptCardStatus::Canceled => "⊘ Write · canceled".to_string(),
-        TranscriptCardStatus::None => "Write".to_string(),
+        TranscriptCardStatus::Canceled => "Write • canceled".to_string(),
+        _ => "Write".to_string(),
     };
     let body = match status {
         TranscriptCardStatus::Canceled => [path.as_str(), "Canceled before completion"]
@@ -641,12 +681,10 @@ fn view_image_card(
     } else {
         String::new()
     };
-    let title = match status {
-        TranscriptCardStatus::Running => "● View Image",
-        TranscriptCardStatus::Success => "✓ View Image",
-        TranscriptCardStatus::Failed => "✗ View Image",
-        TranscriptCardStatus::Canceled => "⊘ View Image · canceled",
-        TranscriptCardStatus::None => "View Image",
+    let title = if status == TranscriptCardStatus::Canceled {
+        "View Image • canceled"
+    } else {
+        "View Image"
     };
     if let Some(path) = path {
         card_metadata.insert(0, path);
@@ -745,13 +783,10 @@ fn hash_edit_card(
             .and_then(serde_json::Value::as_str)
             .map(hash_edit_running_ops)
             .unwrap_or_default();
-        (
-            "● Hash Edit".to_string(),
-            hash_edit_bounded_rows(operations),
-        )
+        ("Hash Edit".to_string(), hash_edit_bounded_rows(operations))
     } else if status == TranscriptCardStatus::Canceled {
         (
-            "✗ Hash Edit · canceled".to_string(),
+            "Hash Edit • canceled".to_string(),
             vec!["Canceled before completion".to_string()],
         )
     } else if stale {
@@ -765,7 +800,7 @@ fn hash_edit_card(
             .map(sanitized_single_line)
             .unwrap_or_default();
         (
-            "✗ Hash Edit · stale tag".to_string(),
+            "Hash Edit • stale tag".to_string(),
             vec![
                 path,
                 format!("Expected #{expected} · current #{current}"),
@@ -790,10 +825,7 @@ fn hash_edit_card(
             "Changes to {changed} {} remain on disk.",
             plural(changed, "file", "files")
         ));
-        (
-            format!("✗ Hash Edit · partial {committed}/{sections}"),
-            rows,
-        )
+        (format!("Hash Edit • partial {committed}/{sections}"), rows)
     } else if status == TranscriptCardStatus::Failed {
         let mut rows = Vec::new();
         if let Some(path) = hash_edit_failure_path(detail, files) {
@@ -804,7 +836,7 @@ fn hash_edit_card(
                 .and_then(|detail| first_non_empty_line(detail.output.as_ref()))
                 .unwrap_or_else(|| "hash_edit failed".to_string()),
         );
-        ("✗ Hash Edit".to_string(), rows)
+        ("Hash Edit".to_string(), rows)
     } else {
         let total = files.map_or(0, Vec::len);
         let operations = files
@@ -887,9 +919,9 @@ fn hash_edit_success_title(
             })
         });
         return if all_noop {
-            format!("✓ Hash Edit · {total} files · no changes")
+            format!("Hash Edit • {total} files • no changes")
         } else {
-            format!("✓ Hash Edit · {total} files · +{added} −{removed}")
+            format!("Hash Edit • {total} files • +{added} −{removed}")
         };
     }
     match files
@@ -898,13 +930,13 @@ fn hash_edit_success_title(
         .and_then(serde_json::Value::as_str)
     {
         Some("move") if added + removed > 0 => {
-            format!("✓ Hash Edit · moved · +{added} −{removed}")
+            format!("Hash Edit • moved • +{added} −{removed}")
         }
-        Some("move") => "✓ Hash Edit · moved".to_string(),
-        Some("delete") => format!("✓ Hash Edit · deleted · −{removed}"),
-        Some("noop") => "✓ Hash Edit · no changes".to_string(),
-        Some("update") => format!("✓ Hash Edit · +{added} −{removed}"),
-        _ => "✓ Hash Edit".to_string(),
+        Some("move") => "Hash Edit • moved".to_string(),
+        Some("delete") => format!("Hash Edit • deleted • −{removed}"),
+        Some("noop") => "Hash Edit • no changes".to_string(),
+        Some("update") => format!("Hash Edit • +{added} −{removed}"),
+        _ => "Hash Edit".to_string(),
     }
 }
 
@@ -1049,24 +1081,22 @@ fn read_card(
     let multi = total > 1;
     let title = if multi {
         match status {
-            TranscriptCardStatus::Running => format!("● Read · {total} resources"),
             TranscriptCardStatus::Success if failed > 0 => {
-                format!("✓ Read · {succeeded}/{total} resources")
+                format!("Read • {succeeded}/{total} resources")
             }
-            TranscriptCardStatus::Success => format!("✓ Read · {total} resources"),
-            TranscriptCardStatus::Failed => format!("✗ Read · {total} resources"),
-            _ => format!("Read · {total} resources"),
+            _ => format!("Read • {total} resources"),
         }
     } else {
-        match status {
-            TranscriptCardStatus::Running => "● Read",
-            TranscriptCardStatus::Success => "✓ Read",
-            TranscriptCardStatus::Failed => "✗ Read",
-            _ => "Read",
-        }
-        .to_string()
+        "Read".to_string()
     };
-    let card_body = if status == TranscriptCardStatus::Running {
+    let card_body = if status == TranscriptCardStatus::Canceled {
+        targets
+            .iter()
+            .cloned()
+            .chain(std::iter::once("Canceled before completion".to_string()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else if status == TranscriptCardStatus::Running {
         targets.join("\n")
     } else if multi {
         read_multi_body(&targets, results)
@@ -1399,32 +1429,21 @@ fn browser_title(
     timed_out: bool,
     truncated: bool,
 ) -> String {
-    let prefix = match status {
-        TranscriptCardStatus::Running => "●",
-        TranscriptCardStatus::Success => "✓",
-        TranscriptCardStatus::Failed => "✗",
-        TranscriptCardStatus::Canceled => "⊘",
-        TranscriptCardStatus::None => "",
-    };
     let action = action.map(|action| {
         let mut chars = action.chars();
         chars.next().map_or_else(String::new, |first| {
             first.to_uppercase().collect::<String>() + chars.as_str()
         })
     });
-    let mut title = if prefix.is_empty() {
-        "Browser".to_string()
-    } else {
-        format!("{prefix} Browser")
-    };
+    let mut title = "Browser".to_string();
     if let Some(action) = action {
-        title.push_str(" · ");
+        title.push_str(" • ");
         title.push_str(&action);
     }
     if timed_out && status == TranscriptCardStatus::Failed {
-        title.push_str(" · timed out");
+        title.push_str(" • timed out");
     } else if truncated && status == TranscriptCardStatus::Failed {
-        title.push_str(" · output truncated");
+        title.push_str(" • output truncated");
     }
     title
 }
@@ -1509,23 +1528,18 @@ fn bash_card(
 
 fn bash_title(status: TranscriptCardStatus, timed_out: bool, exit_code: Option<i64>) -> String {
     if timed_out {
-        return "✗ Bash · timed out".to_string();
+        return "Bash • timed out".to_string();
     }
-    let title = match status {
-        TranscriptCardStatus::Running => "● Bash",
-        TranscriptCardStatus::Success => "✓ Bash",
-        TranscriptCardStatus::Failed => "✗ Bash",
-        TranscriptCardStatus::Canceled => "⊘ Bash · canceled",
-        TranscriptCardStatus::None => "Bash",
-    };
     if matches!(
         status,
         TranscriptCardStatus::Success | TranscriptCardStatus::Failed
     ) && let Some(exit_code) = exit_code
     {
-        format!("{title} · exit {exit_code}")
+        format!("Bash • exit {exit_code}")
+    } else if status == TranscriptCardStatus::Canceled {
+        "Bash • canceled".to_string()
     } else {
-        title.to_string()
+        "Bash".to_string()
     }
 }
 
@@ -1659,22 +1673,20 @@ fn search_card(
         },
     );
     let title = match status {
-        TranscriptCardStatus::Running => format!("● {label}"),
-        TranscriptCardStatus::Success => {
-            let suffix = count.map(|count| {
+        TranscriptCardStatus::Success => count.map_or_else(
+            || label.to_string(),
+            |count| {
                 format!(
-                    " · {count} {}{}",
+                    "{label} • {count} {}{}",
                     plural(count, "result", "results"),
                     if truncated { " returned" } else { "" }
                 )
-            });
-            format!("✓ {label}{}", suffix.unwrap_or_default())
-        }
-        TranscriptCardStatus::Failed if timed_out => format!("✗ {label} · timed out"),
-        TranscriptCardStatus::Failed if rate_limited => format!("✗ {label} · rate limited"),
-        TranscriptCardStatus::Failed => format!("✗ {label}"),
-        TranscriptCardStatus::Canceled => format!("⊘ {label} · canceled"),
-        TranscriptCardStatus::None => label.to_string(),
+            },
+        ),
+        TranscriptCardStatus::Failed if timed_out => format!("{label} • timed out"),
+        TranscriptCardStatus::Failed if rate_limited => format!("{label} • rate limited"),
+        TranscriptCardStatus::Canceled => format!("{label} • canceled"),
+        _ => label.to_string(),
     };
     let mut lines = if role == TranscriptCardRole::WebSearch {
         detail
@@ -1796,24 +1808,22 @@ fn grep_card(
     let truncated = grep_bool(detail, "truncated");
     let matches = grep_usize(detail, "matches_returned");
     let title = match status {
-        TranscriptCardStatus::Running => "● Grep".to_string(),
         TranscriptCardStatus::Success if truncated => matches.map_or_else(
-            || "✓ Grep · results returned".to_string(),
+            || "Grep • results returned".to_string(),
             |count| {
                 format!(
-                    "✓ Grep · {count} {} returned",
+                    "Grep • {count} {} returned",
                     plural(count, "match", "matches")
                 )
             },
         ),
         TranscriptCardStatus::Success => matches.map_or_else(
-            || "✓ Grep".to_string(),
-            |count| format!("✓ Grep · {count} {}", plural(count, "match", "matches")),
+            || "Grep".to_string(),
+            |count| format!("Grep • {count} {}", plural(count, "match", "matches")),
         ),
-        TranscriptCardStatus::Failed if timed_out => "✗ Grep · timed out".to_string(),
-        TranscriptCardStatus::Failed => "✗ Grep".to_string(),
-        TranscriptCardStatus::Canceled => "⊘ Grep · canceled".to_string(),
-        TranscriptCardStatus::None => "Grep".to_string(),
+        TranscriptCardStatus::Failed if timed_out => "Grep • timed out".to_string(),
+        TranscriptCardStatus::Canceled => "Grep • canceled".to_string(),
+        _ => "Grep".to_string(),
     };
     let mut lines = Vec::new();
     if let Some(pattern) = grep_param(detail, "pattern") {
@@ -1997,24 +2007,17 @@ fn ast_grep_card(
     let output_truncated = grep_bool(detail, metadata_key::STDOUT_TRUNCATED)
         || grep_bool(detail, metadata_key::STDERR_TRUNCATED);
     let title = match status {
-        TranscriptCardStatus::Running => "● AST Grep".into(),
         TranscriptCardStatus::Success if truncated => matches.map_or_else(
-            || "✓ AST Grep".into(),
-            |n| {
-                format!(
-                    "✓ AST Grep · {n} {} returned",
-                    plural(n, "match", "matches")
-                )
-            },
+            || "AST Grep".into(),
+            |n| format!("AST Grep • {n} {} returned", plural(n, "match", "matches")),
         ),
         TranscriptCardStatus::Success => matches.map_or_else(
-            || "✓ AST Grep".into(),
-            |n| format!("✓ AST Grep · {n} {}", plural(n, "match", "matches")),
+            || "AST Grep".into(),
+            |n| format!("AST Grep • {n} {}", plural(n, "match", "matches")),
         ),
-        TranscriptCardStatus::Failed if timed_out => "✗ AST Grep · timed out".into(),
-        TranscriptCardStatus::Failed => "✗ AST Grep".into(),
-        TranscriptCardStatus::Canceled => "⊘ AST Grep · canceled".into(),
-        TranscriptCardStatus::None => "AST Grep".into(),
+        TranscriptCardStatus::Failed if timed_out => "AST Grep • timed out".into(),
+        TranscriptCardStatus::Canceled => "AST Grep • canceled".into(),
+        _ => "AST Grep".into(),
     };
     let mut lines = Vec::new();
     if let Some(pattern) = pattern {
@@ -2155,22 +2158,20 @@ fn list_files_card(
         .zip(directories)
         .map(|(files, directories)| files.saturating_add(directories));
     let title = match status {
-        TranscriptCardStatus::Running => "● List Files".to_string(),
         TranscriptCardStatus::Success if truncated => returned.map_or_else(
-            || "✓ List Files · entries returned".to_string(),
-            |returned| format!("✓ List Files · {returned} entries returned"),
+            || "List Files • entries returned".to_string(),
+            |returned| format!("List Files • {returned} entries returned"),
         ),
         TranscriptCardStatus::Success if includes_directories => returned.map_or_else(
-            || "✓ List Files".to_string(),
-            |returned| format!("✓ List Files · {returned} entries"),
+            || "List Files".to_string(),
+            |returned| format!("List Files • {returned} entries"),
         ),
         TranscriptCardStatus::Success => files.map_or_else(
-            || "✓ List Files".to_string(),
-            |files| format!("✓ List Files · {files} {}", plural(files, "file", "files")),
+            || "List Files".to_string(),
+            |files| format!("List Files • {files} {}", plural(files, "file", "files")),
         ),
-        TranscriptCardStatus::Failed => "✗ List Files".to_string(),
-        TranscriptCardStatus::Canceled => "⊘ List Files · canceled".to_string(),
-        TranscriptCardStatus::None => "List Files".to_string(),
+        TranscriptCardStatus::Canceled => "List Files • canceled".to_string(),
+        _ => "List Files".to_string(),
     };
     let mut lines = vec![path];
     match status {
@@ -2374,12 +2375,10 @@ fn repo_map_card(
         TranscriptCardStatus::Canceled => lines.push("Canceled before completion".to_string()),
         _ => {}
     }
-    let title = match status {
-        TranscriptCardStatus::Running => "● Repo Map",
-        TranscriptCardStatus::Success => "✓ Repo Map",
-        TranscriptCardStatus::Failed => "✗ Repo Map",
-        TranscriptCardStatus::Canceled => "⊘ Repo Map · canceled",
-        TranscriptCardStatus::None => "Repo Map",
+    let title = if status == TranscriptCardStatus::Canceled {
+        "Repo Map • canceled"
+    } else {
+        "Repo Map"
     };
     TranscriptCard {
         id,
@@ -2431,15 +2430,13 @@ fn find_card(
         || offset != 0
         || total.is_some_and(|total| returned != total);
     let title = match status {
-        TranscriptCardStatus::Running => "● Find".to_string(),
         TranscriptCardStatus::Success => format!(
-            "✓ Find · {returned} {}{}",
+            "Find • {returned} {}{}",
             plural(returned, "path", "paths"),
             if incomplete { " returned" } else { "" }
         ),
-        TranscriptCardStatus::Failed => "✗ Find".to_string(),
-        TranscriptCardStatus::Canceled => "⊘ Find · canceled".to_string(),
-        TranscriptCardStatus::None => "Find".to_string(),
+        TranscriptCardStatus::Canceled => "Find • canceled".to_string(),
+        _ => "Find".to_string(),
     };
     let mut lines = vec![
         find_quoted(query),
@@ -2704,12 +2701,9 @@ fn nonempty_trimmed(text: &str) -> Option<&str> {
 
 fn tool_name_from_status_body(body: &str) -> Option<&str> {
     let mut text = body.trim_start();
-    if let Some(rest) = text
-        .strip_prefix('✓')
-        .or_else(|| text.strip_prefix('✗'))
-        .or_else(|| text.strip_prefix('●'))
-    {
-        text = rest.trim_start();
+    let marks = ['✓', '✗', '●', '⟳', '○', '⊘'];
+    if let Some(mark) = text.chars().next().filter(|mark| marks.contains(mark)) {
+        text = text[mark.len_utf8()..].trim_start();
     }
     tool_name_from_activity_label(text)
 }
@@ -3130,15 +3124,12 @@ pub(super) fn transcript_status_from_activity(status: ActivityStatus) -> Transcr
 }
 
 fn status_from_tool_body(body: &str) -> TranscriptCardStatus {
-    let trimmed = body.trim_start();
-    if trimmed.starts_with('✓') {
-        TranscriptCardStatus::Success
-    } else if trimmed.starts_with('✗') {
-        TranscriptCardStatus::Failed
-    } else if trimmed.starts_with('●') {
-        TranscriptCardStatus::Running
-    } else {
-        TranscriptCardStatus::None
+    match body.trim_start().chars().next() {
+        Some('✓') => TranscriptCardStatus::Success,
+        Some('✗') => TranscriptCardStatus::Failed,
+        Some('●' | '⟳' | '○') => TranscriptCardStatus::Running,
+        Some('⊘') => TranscriptCardStatus::Canceled,
+        _ => TranscriptCardStatus::None,
     }
 }
 
@@ -3147,7 +3138,7 @@ fn status_from_text(text: &str) -> TranscriptCardStatus {
         "queued" | "running" | "writing" => TranscriptCardStatus::Running,
         "completed" | "success" => TranscriptCardStatus::Success,
         "failed" | "failure" => TranscriptCardStatus::Failed,
-        "canceled" => TranscriptCardStatus::Canceled,
+        "canceled" | "cancelled" => TranscriptCardStatus::Canceled,
         _ => TranscriptCardStatus::None,
     }
 }

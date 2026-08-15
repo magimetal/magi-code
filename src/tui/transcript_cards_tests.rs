@@ -254,29 +254,29 @@ fn browser_cards_route_only_canonical_name_and_cover_action_contexts() {
     let cases = [
         (
             "open https://user:pass@example.test/path?q=secret#frag",
-            "✓ Browser · Open",
+            "Browser • Open",
             "https://example.test",
         ),
-        ("snapshot", "✓ Browser · Snapshot", "page"),
-        ("snapshot -i", "✓ Browser · Snapshot", "interactive"),
-        ("click @e12", "✓ Browser · Click", "@e12"),
-        ("fill @e12 secret", "✓ Browser · Fill", "@e12 · text hidden"),
-        ("type @e12 secret", "✓ Browser · Type", "@e12 · text hidden"),
+        ("snapshot", "Browser • Snapshot", "page"),
+        ("snapshot -i", "Browser • Snapshot", "interactive"),
+        ("click @e12", "Browser • Click", "@e12"),
+        ("fill @e12 secret", "Browser • Fill", "@e12 · text hidden"),
+        ("type @e12 secret", "Browser • Type", "@e12 · text hidden"),
         (
             "select @e12 secret",
-            "✓ Browser · Select",
+            "Browser • Select",
             "@e12 · value hidden",
         ),
-        ("press Enter", "✓ Browser · Press", "mode headless"),
-        ("scroll down", "✓ Browser · Scroll", "down 500px"),
-        ("scroll left 12", "✓ Browser · Scroll", "left 12px"),
-        ("get title", "✓ Browser · Get", "title"),
-        ("get text @e12", "✓ Browser · Get", "text @e12"),
-        ("wait 25", "✓ Browser · Wait", "25ms"),
-        ("wait @e12", "✓ Browser · Wait", "@e12"),
-        ("screenshot", "✓ Browser · Screenshot", "viewport"),
-        ("screenshot --full", "✓ Browser · Screenshot", "full-page"),
-        ("close", "✓ Browser · Close", "page"),
+        ("press Enter", "Browser • Press", "mode headless"),
+        ("scroll down", "Browser • Scroll", "down 500px"),
+        ("scroll left 12", "Browser • Scroll", "left 12px"),
+        ("get title", "Browser • Get", "title"),
+        ("get text @e12", "Browser • Get", "text @e12"),
+        ("wait 25", "Browser • Wait", "25ms"),
+        ("wait @e12", "Browser • Wait", "@e12"),
+        ("screenshot", "Browser • Screenshot", "viewport"),
+        ("screenshot --full", "Browser • Screenshot", "full-page"),
+        ("close", "Browser • Close", "page"),
     ];
     for (index, (command, title, context)) in cases.into_iter().enumerate() {
         let state = browser_card_state(
@@ -307,7 +307,7 @@ fn browser_cards_project_lifecycle_and_failure_reasons() {
         serde_json::json!({}),
         "",
     );
-    assert_eq!(project_cards(&running)[0].title, "● Browser · Open");
+    assert_eq!(project_cards(&running)[0].title, "Browser • Open");
     let success = browser_card_state(
         "browser-success",
         "browser",
@@ -316,41 +316,41 @@ fn browser_cards_project_lifecycle_and_failure_reasons() {
         serde_json::json!({}),
         "ignored output",
     );
-    assert_eq!(project_cards(&success)[0].title, "✓ Browser · Open");
+    assert_eq!(project_cards(&success)[0].title, "Browser • Open");
     for (id, metadata, output, title, reason) in [
         (
             "exit",
             serde_json::json!({"exit_code":7}),
             "failure",
-            "✗ Browser · Click",
+            "Browser • Click",
             "exit code 7",
         ),
         (
             "timeout",
             serde_json::json!({"timed_out":true}),
             "partial",
-            "✗ Browser · Click · timed out",
+            "Browser • Click • timed out",
             "browser command timed out",
         ),
         (
             "truncated",
             serde_json::json!({"truncated":true}),
             "partial",
-            "✗ Browser · Click · output truncated",
+            "Browser • Click • output truncated",
             "browser output exceeded limits",
         ),
         (
             "missing",
             serde_json::json!({}),
             "dev-browser is not installed",
-            "✗ Browser · Click",
+            "Browser • Click",
             "Install dev-browser to continue",
         ),
         (
             "cleanup",
             serde_json::json!({"cleanup_warning":"leftover"}),
             "failure",
-            "✗ Browser · Click",
+            "Browser • Click",
             "browser cleanup incomplete",
         ),
     ] {
@@ -380,7 +380,7 @@ fn browser_cleanup_warning_overrides_legacy_success_but_not_cancel() {
     );
     let card = &project_cards(&failed)[0];
     assert_eq!(card.status, TranscriptCardStatus::Failed);
-    assert_eq!(card.title, "✗ Browser · Click");
+    assert_eq!(card.title, "Browser • Click");
     assert!(card.body.contains("browser cleanup incomplete"));
 
     let canceled = browser_card_state(
@@ -440,7 +440,7 @@ fn browser_success_prompt_canceled_output_stays_success_even_multiline() {
         );
         let card = &project_cards(&state)[0];
         assert_eq!(card.status, TranscriptCardStatus::Success);
-        assert_eq!(card.title, "✓ Browser · Snapshot");
+        assert_eq!(card.title, "Browser • Snapshot");
     }
 }
 
@@ -456,7 +456,7 @@ fn browser_cards_distinguish_explicit_and_prompt_cancellation() {
     );
     assert_eq!(
         project_cards(&explicit)[0].title,
-        "⊘ Browser · Close · canceled"
+        "Browser • Close • canceled"
     );
     let fallback = browser_card_state(
         "browser-fallback-cancel",
@@ -512,7 +512,7 @@ fn browser_metadata_action_fallback_is_title_cased_and_unsupported_is_generic() 
         serde_json::json!({"action":"snapshot"}),
         "",
     );
-    assert_eq!(project_cards(&supported)[0].title, "✓ Browser · Snapshot");
+    assert_eq!(project_cards(&supported)[0].title, "Browser • Snapshot");
     let unsupported = browser_card_state(
         "browser-action-unsupported",
         "browser",
@@ -521,7 +521,7 @@ fn browser_metadata_action_fallback_is_title_cased_and_unsupported_is_generic() 
         serde_json::json!({"action":"launch"}),
         "",
     );
-    assert_eq!(project_cards(&unsupported)[0].title, "✓ Browser");
+    assert_eq!(project_cards(&unsupported)[0].title, "Browser");
 }
 
 #[test]
@@ -616,7 +616,7 @@ fn browser_card_cache_refreshes_running_to_success() {
         serde_json::json!({}),
         "",
     );
-    assert_eq!(project_cards(&state)[0].title, "● Browser · Open");
+    assert_eq!(project_cards(&state)[0].title, "Browser • Open");
     state.apply_activity_event(ActivityEvent::ToolResultDetail {
         id: ActivityId::new("browser-refresh"),
         detail: crate::output::ToolActivityDetail {
@@ -630,7 +630,7 @@ fn browser_card_cache_refreshes_running_to_success() {
         },
     });
     let card = &project_cards(&state)[0];
-    assert_eq!(card.title, "✓ Browser · Screenshot");
+    assert_eq!(card.title, "Browser • Screenshot");
     assert_eq!(
         card.body, "full-page\nmode headless\nsaved /tmp/ready.png",
         "{}",
@@ -651,16 +651,16 @@ fn ast_grep_card_projects_params_counts_preview_and_truncation() {
     );
     let card = &project_cards(&state)[0];
     assert_eq!(card.role, TranscriptCardRole::AstGrep);
-    assert_eq!(card.title, "✓ AST Grep · 1 match returned");
+    assert_eq!(card.title, "AST Grep • 1 match returned");
     assert_eq!(
         card.body,
         "\"$F($$$)\"\nin src\nlanguage rust\nrewrite \"$F($$$)\"\nlimit 7\none\ntwo\nthree\nfour\n… preview limited to 4 lines\n… output truncated"
     );
 
     for (count, title) in [
-        (0, "✓ AST Grep · 0 matches"),
-        (1, "✓ AST Grep · 1 match"),
-        (2, "✓ AST Grep · 2 matches"),
+        (0, "AST Grep • 0 matches"),
+        (1, "AST Grep • 1 match"),
+        (2, "AST Grep • 2 matches"),
     ] {
         let state = ast_grep_card_state(
             &format!("ast-grep-count-{count}"),
@@ -678,7 +678,7 @@ fn ast_grep_card_projects_params_counts_preview_and_truncation() {
         serde_json::json!({}),
         "",
     );
-    assert_eq!(project_cards(&missing)[0].title, "✓ AST Grep");
+    assert_eq!(project_cards(&missing)[0].title, "AST Grep");
 
     let generic_truncation = ast_grep_card_state(
         "ast-grep-generic-truncation",
@@ -688,7 +688,7 @@ fn ast_grep_card_projects_params_counts_preview_and_truncation() {
         "one\ntwo",
     );
     let card = &project_cards(&generic_truncation)[0];
-    assert_eq!(card.title, "✓ AST Grep · 2 matches returned");
+    assert_eq!(card.title, "AST Grep • 2 matches returned");
     assert!(card.body.ends_with("… search incomplete"));
 
     let output_only_truncation = ast_grep_card_state(
@@ -750,7 +750,7 @@ fn ast_grep_card_timeout_cancellation_and_failure_status_are_exact() {
         serde_json::json!({"timed_out":true}),
         "partial",
     );
-    assert_eq!(project_cards(&timeout)[0].title, "✗ AST Grep · timed out");
+    assert_eq!(project_cards(&timeout)[0].title, "AST Grep • timed out");
     assert!(
         project_cards(&timeout)[0]
             .body
@@ -925,7 +925,7 @@ fn view_image_card_projects_running_and_success_contract() {
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.role, TranscriptCardRole::ViewImage);
-    assert_eq!(card.title, "● View Image");
+    assert_eq!(card.title, "View Image");
     assert_eq!(card.metadata, vec!["images/pending.png"]);
     assert!(card.body.is_empty());
     assert!(!visual_text(&running).contains("never display this prompt"));
@@ -946,7 +946,7 @@ fn view_image_card_projects_running_and_success_contract() {
         "line one\nline two\nline three\nline four\nline five\nline six",
     );
     let card = &project_cards(&success)[0];
-    assert_eq!(card.title, "✓ View Image");
+    assert_eq!(card.title, "View Image");
     assert_eq!(
         card.metadata,
         vec![
@@ -965,8 +965,8 @@ fn view_image_card_projects_running_and_success_contract() {
 fn view_image_card_bounds_failures_and_sanitizes_untrusted_text() {
     let secret = "view-image-secret-value";
     for (status, title) in [
-        (ActivityStatus::Failed, "✗ View Image"),
-        (ActivityStatus::Canceled, "⊘ View Image · canceled"),
+        (ActivityStatus::Failed, "View Image"),
+        (ActivityStatus::Canceled, "View Image • canceled"),
     ] {
         let state = view_image_card_state(
             title,
@@ -1035,7 +1035,7 @@ fn hash_edit_card_projects_running_operations_without_patch_payload() {
 
     let card = &project_cards(&state)[0];
     assert_eq!(card.role, TranscriptCardRole::HashEdit);
-    assert_eq!(card.title, "● Hash Edit");
+    assert_eq!(card.title, "Hash Edit");
     assert_eq!(
         card.body,
         "Update a.rs\nMove b.rs → moved.rs\nDelete c.rs\nUpdate d.rs\n… 1 more files"
@@ -1061,7 +1061,7 @@ fn hash_edit_card_projects_success_titles_rows_and_diff_preview() {
         ),
     );
     let card = &project_cards(&update)[0];
-    assert_eq!(card.title, "✓ Hash Edit · +3 −3");
+    assert_eq!(card.title, "Hash Edit • +3 −3");
     assert_eq!(
         card.body,
         "Updated src/a.rs\n-old1\n+new1\n-old2\n+new2\n… diff preview limited to 4 changed lines"
@@ -1098,25 +1098,25 @@ fn hash_edit_card_projects_success_titles_rows_and_diff_preview() {
         (
             "move",
             serde_json::json!({"outcome":"success","added":0,"removed":0,"files":[{"path":"a.rs","destination":"b.rs","operation":"move","status":"committed"}]}),
-            "✓ Hash Edit · moved",
+            "Hash Edit • moved",
             "Moved a.rs → b.rs",
         ),
         (
             "move-edit",
             serde_json::json!({"outcome":"success","added":2,"removed":1,"files":[{"path":"a.rs","destination":"b.rs","operation":"move","status":"committed"}]}),
-            "✓ Hash Edit · moved · +2 −1",
+            "Hash Edit • moved • +2 −1",
             "Moved a.rs → b.rs",
         ),
         (
             "delete",
             serde_json::json!({"outcome":"success","added":0,"removed":3,"files":[{"path":"old.rs","destination":null,"operation":"delete","status":"committed"}]}),
-            "✓ Hash Edit · deleted · −3",
+            "Hash Edit • deleted • −3",
             "Deleted old.rs",
         ),
         (
             "noop",
             serde_json::json!({"outcome":"success","added":0,"removed":0,"files":[{"path":"same.rs","destination":null,"operation":"noop","status":"committed"}]}),
-            "✓ Hash Edit · no changes",
+            "Hash Edit • no changes",
             "Unchanged same.rs",
         ),
     ] {
@@ -1152,7 +1152,7 @@ fn hash_edit_card_projects_success_titles_rows_and_diff_preview() {
     );
     assert_eq!(
         project_cards(&multi_noop)[0].title,
-        "✓ Hash Edit · 2 files · no changes"
+        "Hash Edit • 2 files • no changes"
     );
 
     let mixed_delete = hash_edit_card_state(
@@ -1190,7 +1190,7 @@ fn hash_edit_card_projects_stale_partial_canceled_and_generic_failures() {
         None,
     );
     let card = &project_cards(&stale)[0];
-    assert_eq!(card.title, "✗ Hash Edit · stale tag");
+    assert_eq!(card.title, "Hash Edit • stale tag");
     assert_eq!(
         card.body,
         "src/a.rs\nExpected #A1B2 · current #C3D4\nRe-read file, then retry."
@@ -1212,7 +1212,7 @@ fn hash_edit_card_projects_stale_partial_canceled_and_generic_failures() {
         None,
     );
     let card = &project_cards(&partial)[0];
-    assert_eq!(card.title, "✗ Hash Edit · partial 1/3");
+    assert_eq!(card.title, "Hash Edit • partial 1/3");
     assert_eq!(
         card.body,
         "✓ Updated a.rs\n✗ b.rs · permission denied\n○ c.rs · not written\nChanges to 1 file remain on disk."
@@ -1233,7 +1233,7 @@ fn hash_edit_card_projects_stale_partial_canceled_and_generic_failures() {
         None,
     );
     let card = &project_cards(&partial_canceled)[0];
-    assert_eq!(card.title, "✗ Hash Edit · partial 1/2");
+    assert_eq!(card.title, "Hash Edit • partial 1/2");
     assert_eq!(
         card.body,
         "✓ Updated a.rs\n○ b.rs · not written\nChanges to 1 file remain on disk."
@@ -1249,7 +1249,7 @@ fn hash_edit_card_projects_stale_partial_canceled_and_generic_failures() {
     );
     let card = &project_cards(&canceled)[0];
     assert_eq!(card.status, TranscriptCardStatus::Canceled);
-    assert_eq!(card.title, "✗ Hash Edit · canceled");
+    assert_eq!(card.title, "Hash Edit • canceled");
     assert_eq!(card.body, "Canceled before completion");
 
     let secret = "generic-failure-secret";
@@ -1262,7 +1262,7 @@ fn hash_edit_card_projects_stale_partial_canceled_and_generic_failures() {
         None,
     );
     let card = &project_cards(&failed)[0];
-    assert_eq!(card.title, "✗ Hash Edit");
+    assert_eq!(card.title, "Hash Edit");
     assert_eq!(card.body, "known.rs\nauthorization: <redacted> <redacted>");
     assert!(!card.body.contains(secret));
 }
@@ -1323,7 +1323,7 @@ fn find_card_projects_lifecycle_counts_kinds_and_alias() {
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.role, TranscriptCardRole::Find);
-    assert_eq!(card.title, "● Find");
+    assert_eq!(card.title, "Find");
     assert_eq!(card.body, "\"card\"\nfiles in .");
 
     let one = find_card_state(
@@ -1335,7 +1335,7 @@ fn find_card_projects_lifecycle_counts_kinds_and_alias() {
         "src/tui/transcript_cards/",
     );
     let card = &project_cards(&one)[0];
-    assert_eq!(card.title, "✓ Find · 1 path");
+    assert_eq!(card.title, "Find • 1 path");
     assert_eq!(
         card.body,
         "\"card\"\nfiles and directories in src\nsrc/tui/transcript_cards/"
@@ -1349,7 +1349,7 @@ fn find_card_projects_lifecycle_counts_kinds_and_alias() {
         serde_json::json!({"matches_returned":0,"total_matched":0,"truncated":false,"index_ready":true}),
         "",
     );
-    assert_eq!(project_cards(&zero)[0].title, "✓ Find · 0 paths");
+    assert_eq!(project_cards(&zero)[0].title, "Find • 0 paths");
 
     let secret = ["find", "failure", "secret"].join("-");
     let failed = find_card_state(
@@ -1361,7 +1361,7 @@ fn find_card_projects_lifecycle_counts_kinds_and_alias() {
         &format!("authorization: Bearer {secret}\u{1b}[2J\ntrace omitted"),
     );
     let card = &project_cards(&failed)[0];
-    assert_eq!(card.title, "✗ Find");
+    assert_eq!(card.title, "Find");
     assert!(card.body.contains("<redacted>"), "{}", card.body);
     assert!(!card.body.contains(&secret));
     assert!(!card.body.contains("trace omitted"));
@@ -1376,7 +1376,7 @@ fn find_card_projects_lifecycle_counts_kinds_and_alias() {
         "partial output",
     );
     let card = &project_cards(&canceled)[0];
-    assert_eq!(card.title, "⊘ Find · canceled");
+    assert_eq!(card.title, "Find • canceled");
     assert_eq!(card.body, "\"card\"\ndirectories in .\ncanceled");
 }
 
@@ -1391,7 +1391,7 @@ fn find_card_projects_bounded_preview_and_pagination() {
         "src/a/\nsrc/b/\nsrc/c/\nsrc/d/\nsrc/e/",
     );
     let card = &project_cards(&state)[0];
-    assert_eq!(card.title, "✓ Find · 5 paths returned");
+    assert_eq!(card.title, "Find • 5 paths returned");
     assert_eq!(
         card.body,
         "\"card\"\ndirectories in src\noffset 2 · limit 5\nsrc/a/\nsrc/b/\nsrc/c/\nsrc/d/\n… preview limited to 4 paths\n… showing 3–7 of 8 paths\n… index not ready; results may be incomplete"
@@ -1446,7 +1446,7 @@ fn find_card_sanitizes_and_preserves_copy_at_tiny_widths() {
         &output,
     );
     let card = &project_cards(&state)[0];
-    assert_eq!(card.title, "✓ Find · 1 path");
+    assert_eq!(card.title, "Find • 1 path");
     let expected_query =
         serde_json::to_string(&crate::tui::transcript::sanitize_preview(&query)).unwrap();
     assert!(card.body.starts_with(&expected_query), "{}", card.body);
@@ -1513,7 +1513,7 @@ fn canonical_search_cards_route_and_render_runtime_metadata() {
     );
     let card = &project_cards(&code)[0];
     assert_eq!(card.role, TranscriptCardRole::CodeSearch);
-    assert_eq!(card.title, "✓ Code Search · 1 result");
+    assert_eq!(card.title, "Code Search • 1 result");
     assert_eq!(card.body, "\"reqwest timeout\"\none result\ntwo result");
     assert!(card.metadata.is_empty());
 
@@ -1527,7 +1527,7 @@ fn canonical_search_cards_route_and_render_runtime_metadata() {
     );
     let card = &project_cards(&web)[0];
     assert_eq!(card.role, TranscriptCardRole::WebSearch);
-    assert_eq!(card.title, "✓ Web Search · 2 results returned");
+    assert_eq!(card.title, "Web Search • 2 results returned");
     assert!(card.body.starts_with("\"rust\"\n\"cargo\"\n"));
     assert!(card.body.contains("… preview limited to 4 lines"));
     assert!(card.body.ends_with("… search incomplete"));
@@ -1544,7 +1544,7 @@ fn search_cards_preserve_partial_success_and_failure_variants() {
         serde_json::json!({"total_results":1,"rate_limited":true}),
         "# ok\nEXA search failed: rate limited",
     );
-    assert_eq!(project_cards(&partial)[0].title, "✓ Web Search · 1 result");
+    assert_eq!(project_cards(&partial)[0].title, "Web Search • 1 result");
     assert!(
         project_cards(&partial)[0]
             .body
@@ -1554,15 +1554,15 @@ fn search_cards_preserve_partial_success_and_failure_variants() {
     for (metadata, title) in [
         (
             serde_json::json!({"timed_out":true}),
-            "✗ Code Search · timed out",
+            "Code Search • timed out",
         ),
         (
             serde_json::json!({"rate_limited":true}),
-            "✗ Code Search · rate limited",
+            "Code Search • rate limited",
         ),
         (
             serde_json::json!({"timed_out":true,"rate_limited":true}),
-            "✗ Code Search · timed out",
+            "Code Search • timed out",
         ),
     ] {
         let state = search_card_state(
@@ -1582,14 +1582,14 @@ fn search_cards_preserve_partial_success_and_failure_variants() {
             "code_search",
             serde_json::json!({"query":"cancellation query"}),
             TranscriptCardRole::CodeSearch,
-            "⊘ Code Search · canceled",
+            "Code Search • canceled",
             "\"cancellation query\"\ncanceled",
         ),
         (
             "web_search",
             serde_json::json!({"queries":["rust cancellation", "second query"]}),
             TranscriptCardRole::WebSearch,
-            "⊘ Web Search · canceled",
+            "Web Search • canceled",
             "\"rust cancellation\"\n\"second query\"\ncanceled",
         ),
     ] {
@@ -1616,10 +1616,7 @@ fn search_cards_preserve_partial_success_and_failure_variants() {
         serde_json::json!({}),
         "prompt canceled",
     );
-    assert_eq!(
-        project_cards(&canceled)[0].title,
-        "⊘ Code Search · canceled"
-    );
+    assert_eq!(project_cards(&canceled)[0].title, "Code Search • canceled");
     let not_canceled = search_card_state(
         "code-not-canceled",
         "code_search",
@@ -1731,7 +1728,7 @@ fn search_card_cache_refreshes_running_to_result() {
         serde_json::json!({}),
         "",
     );
-    assert_eq!(project_cards(&state)[0].title, "● Web Search");
+    assert_eq!(project_cards(&state)[0].title, "Web Search");
     state.apply_activity_event(ActivityEvent::ToolResultDetail {
         id: ActivityId::new("search-refresh"),
         detail: crate::output::ToolActivityDetail {
@@ -1744,7 +1741,7 @@ fn search_card_cache_refreshes_running_to_result() {
             applied_diff: None,
         },
     });
-    assert_eq!(project_cards(&state)[0].title, "✓ Web Search · 1 result");
+    assert_eq!(project_cards(&state)[0].title, "Web Search • 1 result");
     assert_eq!(project_cards(&state)[0].body, "\"rust\"\nresult");
 }
 #[test]
@@ -1758,7 +1755,7 @@ fn search_cards_keep_running_and_missing_count_compact() {
         "",
     );
     let card = &project_cards(&running)[0];
-    assert_eq!(card.title, "● Web Search");
+    assert_eq!(card.title, "Web Search");
     assert_eq!(card.body, "\"界\"");
     let missing = search_card_state(
         "code-missing-count",
@@ -1768,7 +1765,7 @@ fn search_cards_keep_running_and_missing_count_compact() {
         serde_json::json!({}),
         "safe",
     );
-    assert_eq!(project_cards(&missing)[0].title, "✓ Code Search");
+    assert_eq!(project_cards(&missing)[0].title, "Code Search");
     assert!(project_cards(&missing)[0].metadata.is_empty());
 }
 
@@ -1799,7 +1796,7 @@ fn grep_card_projects_running_success_zero_and_alias() {
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.role, TranscriptCardRole::Grep);
-    assert_eq!(card.title, "● Grep");
+    assert_eq!(card.title, "Grep");
     assert_eq!(card.body, "\"ToolActivityDetail\"\nin src/");
 
     let success = grep_card_state(
@@ -1811,7 +1808,7 @@ fn grep_card_projects_running_success_zero_and_alias() {
         "src/a.rs:1:ToolActivityDetail\nsrc/b.rs:2:ToolActivityDetail",
     );
     let card = &project_cards(&success)[0];
-    assert_eq!(card.title, "✓ Grep · 2 matches");
+    assert_eq!(card.title, "Grep • 2 matches");
     assert_eq!(
         card.body,
         "\"ToolActivityDetail\"\nin src/\nsrc/a.rs:1:ToolActivityDetail\nsrc/b.rs:2:ToolActivityDetail"
@@ -1831,7 +1828,7 @@ fn grep_card_projects_running_success_zero_and_alias() {
         "",
     );
     let card = &project_cards(&zero)[0];
-    assert_eq!(card.title, "✓ Grep · 0 matches");
+    assert_eq!(card.title, "Grep • 0 matches");
     assert_eq!(card.body, "\"missing\"\nin .");
 }
 
@@ -1846,7 +1843,7 @@ fn grep_card_projects_failures_timeout_and_truncation_precisely() {
         "regex parse error: unclosed character class\nbacktrace omitted",
     );
     let card = &project_cards(&failed)[0];
-    assert_eq!(card.title, "✗ Grep");
+    assert_eq!(card.title, "Grep");
     assert_eq!(
         card.body,
         "\"[\"\nin src\nregex parse error: unclosed character class"
@@ -1861,7 +1858,7 @@ fn grep_card_projects_failures_timeout_and_truncation_precisely() {
         "partial output",
     );
     let card = &project_cards(&timeout)[0];
-    assert_eq!(card.title, "✗ Grep · timed out");
+    assert_eq!(card.title, "Grep • timed out");
     assert_eq!(card.body, "\"needle\"\nin .\nsearch timed out");
 
     let canceled = grep_card_state(
@@ -1873,7 +1870,7 @@ fn grep_card_projects_failures_timeout_and_truncation_precisely() {
         "partial output",
     );
     let card = &project_cards(&canceled)[0];
-    assert_eq!(card.title, "⊘ Grep · canceled");
+    assert_eq!(card.title, "Grep • canceled");
     assert_eq!(card.body, "\"needle\"\nin src\ncanceled");
 
     for (reason, message) in [
@@ -1889,7 +1886,7 @@ fn grep_card_projects_failures_timeout_and_truncation_precisely() {
             "a:1:needle\nb:1:needle\nc:1:needle\nd:1:needle\ne:1:needle",
         );
         let card = &project_cards(&truncated)[0];
-        assert_eq!(card.title, "✓ Grep · 4 matches returned");
+        assert_eq!(card.title, "Grep • 4 matches returned");
         assert!(
             card.body.contains("… preview limited to 4 lines"),
             "{}",
@@ -1928,7 +1925,7 @@ fn grep_card_quotes_pattern_and_reports_independent_truncation_limits() {
         "a:1:needle",
     );
     let card = &project_cards(&truncated)[0];
-    assert_eq!(card.title, "✓ Grep · 4 matches returned");
+    assert_eq!(card.title, "Grep • 4 matches returned");
     assert!(
         card.body
             .ends_with("… more matches may exist\n… search incomplete: file size limit")
@@ -1953,7 +1950,7 @@ fn grep_card_sanitizes_pattern_scope_preview_and_handles_tiny_widths() {
         &output,
     );
     let card = &project_cards(&state)[0];
-    assert_eq!(card.title, "✓ Grep · 1 match");
+    assert_eq!(card.title, "Grep • 1 match");
     assert!(card.body.contains("<redacted>"), "{}", card.body);
     assert!(card.body.contains("in src\\tsecret"), "{}", card.body);
     assert!(!card.body.contains(&secret), "{}", card.body);
@@ -1983,7 +1980,7 @@ fn read_card_projects_single_running_success_failure_and_selectors() {
     );
     let running = &project_cards(&running)[0];
     assert_eq!(running.role, TranscriptCardRole::Read);
-    assert_eq!(running.title, "● Read");
+    assert_eq!(running.title, "Read");
     assert_eq!(running.body, "src/lib.rs:raw:2-3");
 
     let success = read_card_state(
@@ -1994,7 +1991,7 @@ fn read_card_projects_single_running_success_failure_and_selectors() {
         "secret file content",
     );
     let success = &project_cards(&success)[0];
-    assert_eq!(success.title, "✓ Read");
+    assert_eq!(success.title, "Read");
     assert_eq!(success.body, "skill://rust-dev:3+\n2 lines");
     assert!(!success.body.contains("secret file content"));
 
@@ -2006,7 +2003,7 @@ fn read_card_projects_single_running_success_failure_and_selectors() {
         "No such file or directory\nbacktrace omitted",
     );
     let failed = &project_cards(&failed)[0];
-    assert_eq!(failed.title, "✗ Read");
+    assert_eq!(failed.title, "Read");
     assert_eq!(failed.body, "docs/missing.md\nNo such file or directory");
 }
 
@@ -2029,7 +2026,7 @@ fn read_card_projects_multi_all_partial_and_all_failed_in_request_order() {
         "unshown content",
     );
     let all = &project_cards(&all)[0];
-    assert_eq!(all.title, "✓ Read · 3 resources");
+    assert_eq!(all.title, "Read • 3 resources");
     assert_eq!(
         all.body,
         "✓ src/lib.rs\n✓ https://example.com:raw\n✓ issue://42"
@@ -2053,7 +2050,7 @@ fn read_card_projects_multi_all_partial_and_all_failed_in_request_order() {
         "unshown content",
     );
     let partial = &project_cards(&partial)[0];
-    assert_eq!(partial.title, "✓ Read · 2/3 resources");
+    assert_eq!(partial.title, "Read • 2/3 resources");
     assert_eq!(
         partial.body,
         "✓ src/lib.rs\n✗ docs/missing.md\n  No such file or directory\n✓ pr://7"
@@ -2075,7 +2072,7 @@ fn read_card_projects_multi_all_partial_and_all_failed_in_request_order() {
         "",
     );
     let failed = &project_cards(&failed)[0];
-    assert_eq!(failed.title, "✗ Read · 2 resources");
+    assert_eq!(failed.title, "Read • 2 resources");
     assert!(failed.body.contains("✗ missing-a\n  first failure"));
     assert!(failed.body.contains("✗ missing-b\n  second failure"));
 }
@@ -2100,7 +2097,7 @@ fn read_card_treats_one_element_paths_as_single_resource() {
     );
 
     let card = &project_cards(&state)[0];
-    assert_eq!(card.title, "✓ Read");
+    assert_eq!(card.title, "Read");
     assert_eq!(card.body, "session://abc:2\n1 lines");
 }
 
@@ -2164,7 +2161,7 @@ fn read_card_preserves_multi_resource_errors_except_display_controls() {
     );
 
     let card = &project_cards(&state)[0];
-    assert_eq!(card.title, "✓ Read · 1/2 resources");
+    assert_eq!(card.title, "Read • 1/2 resources");
     assert_eq!(
         card.body,
         "✓ ok?api_key=literal\n✗ missing?token=literalforgedrow\n  authorization: Bearer useful-error"
@@ -2198,8 +2195,8 @@ fn projects_core_transcript_roles_and_stable_ids() {
     assert_eq!(cards[0].id.entry_index, 0);
     assert_eq!(cards[2].id.entry_index, 2);
     assert_eq!(cards[0].title, "");
-    assert_eq!(cards[1].title, "reasoning");
-    assert_eq!(cards[2].title, "agent");
+    assert_eq!(cards[1].title, "Reasoning");
+    assert_eq!(cards[2].title, "Agent");
 }
 
 #[test]
@@ -2232,7 +2229,7 @@ fn groups_adjacent_reasoning_rows_with_boundaries_and_identity_preserved() {
             .map(|line| line_text(&line.line))
             .collect::<Vec<_>>()
             .join("\n");
-        assert_eq!(rendered.matches("reasoning").count(), 2, "width {width}");
+        assert_eq!(rendered.matches("Reasoning").count(), 2, "width {width}");
         assert!(rendered.contains("A"), "{rendered}");
         assert!(rendered.contains("B"), "{rendered}");
     }
@@ -2349,7 +2346,7 @@ fn normal_bash_tool_card_uses_structured_command_and_result_summary() {
 
     let cards = project_cards(&state);
     assert_eq!(cards[0].role, TranscriptCardRole::Bash);
-    assert_eq!(cards[0].title, "✓ Bash · exit 0");
+    assert_eq!(cards[0].title, "Bash • exit 0");
     assert_eq!(cards[0].body, "printf hi\n5 lines");
 
     let visual = state.transcript_visual_text();
@@ -2374,7 +2371,7 @@ fn bash_card_projects_running_failure_timeout_cancel_and_alias() {
         "",
     );
     let card = &project_cards(&running)[0];
-    assert_eq!(card.title, "● Bash");
+    assert_eq!(card.title, "Bash");
     assert_eq!(card.body, "cargo check");
 
     let failed = bash_card_state(
@@ -2386,7 +2383,7 @@ fn bash_card_projects_running_failure_timeout_cancel_and_alias() {
         "stdout:\n\nstderr:\ntest parser failed\nmore",
     );
     let card = &project_cards(&failed)[0];
-    assert_eq!(card.title, "✗ Bash · exit 101");
+    assert_eq!(card.title, "Bash • exit 101");
     assert_eq!(card.body, "cargo test\ntest parser failed");
 
     let timed_out = bash_card_state(
@@ -2398,7 +2395,7 @@ fn bash_card_projects_running_failure_timeout_cancel_and_alias() {
         "stdout:\n\nstderr:\n",
     );
     let card = &project_cards(&timed_out)[0];
-    assert_eq!(card.title, "✗ Bash · timed out");
+    assert_eq!(card.title, "Bash • timed out");
     assert_eq!(card.body, "sleep 60\ntimed out after 9s");
 
     let canceled = bash_card_state(
@@ -2410,7 +2407,7 @@ fn bash_card_projects_running_failure_timeout_cancel_and_alias() {
         "prompt canceled",
     );
     let card = &project_cards(&canceled)[0];
-    assert_eq!(card.title, "⊘ Bash · canceled");
+    assert_eq!(card.title, "Bash • canceled");
     assert_eq!(card.body, "sleep 60\ncanceled");
 
     let runtime_canceled = bash_card_state(
@@ -2423,7 +2420,7 @@ fn bash_card_projects_running_failure_timeout_cancel_and_alias() {
     );
     let card = &project_cards(&runtime_canceled)[0];
     assert_eq!(card.status, TranscriptCardStatus::Canceled);
-    assert_eq!(card.title, "⊘ Bash · canceled");
+    assert_eq!(card.title, "Bash • canceled");
     assert_eq!(card.body, "sleep 60\ncanceled");
 }
 
@@ -2882,7 +2879,7 @@ fn bash_tool_card_header_and_body_use_dedicated_projection() {
 
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
     let wide_header = line_text(&wide_lines[0].line);
-    assert!(wide_header.starts_with("✓ Bash • exit 0"), "{wide_header}");
+    assert!(wide_header.starts_with(" ✓ Bash • exit 0"), "{wide_header}");
     assert!(!wide_header.contains("cargo check"), "{wide_header}");
 
     let visual = state.transcript_visual_text();
@@ -2984,7 +2981,7 @@ fn visual_text_excludes_card_decoration_and_keeps_labels() {
 
     let text = visual_text(&state);
     assert!(text.contains("User: hello"));
-    assert!(text.contains("agent\n  world"));
+    assert!(text.contains("Agent\n  world"));
     assert!(text.contains("  User: hello"));
     assert!(!text.contains('┌'));
     assert!(!text.contains('│'));
@@ -3634,7 +3631,7 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.role, TranscriptCardRole::Write);
-    assert_eq!(card.title, "● Write");
+    assert_eq!(card.title, "Write");
     assert_eq!(card.body, "pending.txt");
     assert!(!running.transcript_visual_text().contains("must not render"));
 
@@ -3646,7 +3643,7 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
         "secret content",
     );
     let card = &project_cards(&success)[0];
-    assert_eq!(card.title, "✓ Write · 42 bytes");
+    assert_eq!(card.title, "Write • 42 bytes");
     assert_eq!(card.body, "/tmp/resolved.txt");
     assert!(!card.body.contains("42 bytes"));
     assert!(!success.transcript_visual_text().contains("secret content"));
@@ -3659,7 +3656,7 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
         "\npermission denied\ntrace must not render",
     );
     let card = &project_cards(&failed)[0];
-    assert_eq!(card.title, "✗ Write");
+    assert_eq!(card.title, "Write");
     assert_eq!(card.body, "fallback.txt\npermission denied");
     assert!(!card.body.contains("should-not-win"));
     assert!(!card.body.contains("trace must not render"));
@@ -3673,7 +3670,7 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
     );
     let card = &project_cards(&canceled)[0];
     assert_eq!(card.status, TranscriptCardStatus::Canceled);
-    assert_eq!(card.title, "⊘ Write · canceled");
+    assert_eq!(card.title, "Write • canceled");
     assert_eq!(card.body, "cancelled.txt\nCanceled before completion");
 
     let runtime_canceled = write_card_state(
@@ -3685,7 +3682,7 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
     );
     let card = &project_cards(&runtime_canceled)[0];
     assert_eq!(card.status, TranscriptCardStatus::Canceled);
-    assert_eq!(card.title, "⊘ Write · canceled");
+    assert_eq!(card.title, "Write • canceled");
     assert_eq!(
         card.body,
         "runtime-cancelled.txt\nCanceled before completion"
@@ -3780,7 +3777,7 @@ fn list_files_card_projects_running_modes_and_empty_success() {
         "",
     );
     let card = &project_cards(&files)[0];
-    assert_eq!(card.title, "● List Files");
+    assert_eq!(card.title, "List Files");
     assert_eq!(card.body, "src");
     assert!(card.metadata.is_empty());
 
@@ -3801,7 +3798,7 @@ fn list_files_card_projects_running_modes_and_empty_success() {
         "",
     );
     let card = &project_cards(&empty)[0];
-    assert_eq!(card.title, "✓ List Files · 0 files");
+    assert_eq!(card.title, "List Files • 0 files");
     assert_eq!(card.body, ".\n0 entries");
 
     let unknown_empty = list_files_card_state(
@@ -3812,7 +3809,7 @@ fn list_files_card_projects_running_modes_and_empty_success() {
         "",
     );
     let card = &project_cards(&unknown_empty)[0];
-    assert_eq!(card.title, "✓ List Files");
+    assert_eq!(card.title, "List Files");
     assert_eq!(card.body, "unknown");
 
     let unknown_nonempty = list_files_card_state(
@@ -3823,7 +3820,7 @@ fn list_files_card_projects_running_modes_and_empty_success() {
         "visible.txt",
     );
     let card = &project_cards(&unknown_nonempty)[0];
-    assert_eq!(card.title, "✓ List Files");
+    assert_eq!(card.title, "List Files");
     assert_eq!(card.body, "unknown\nvisible.txt");
 }
 
@@ -3837,7 +3834,7 @@ fn list_files_card_uses_paths_and_metadata_contract() {
         "a.txt\nb.txt\ndir",
     );
     let card = &project_cards(&success)[0];
-    assert_eq!(card.title, "✓ List Files · 3 entries");
+    assert_eq!(card.title, "List Files • 3 entries");
     assert_eq!(card.body, "resolved\na.txt\nb.txt\ndir");
     assert!(card.metadata.is_empty());
 
@@ -3850,7 +3847,7 @@ fn list_files_card_uses_paths_and_metadata_contract() {
     );
     assert_eq!(
         project_cards(&metadata_mixed)[0].title,
-        "✓ List Files · 5 entries"
+        "List Files • 5 entries"
     );
 
     let fallback = list_files_card_state(
@@ -3861,7 +3858,7 @@ fn list_files_card_uses_paths_and_metadata_contract() {
         "file",
     );
     let card = &project_cards(&fallback)[0];
-    assert_eq!(card.title, "✓ List Files · 1 file");
+    assert_eq!(card.title, "List Files • 1 file");
     assert_eq!(card.body, "request\nfile");
 
     let default_path = list_files_card_state(
@@ -3890,7 +3887,7 @@ fn list_files_card_bounds_preview_truncation_and_untrusted_text() {
         &format!("one\nauthorization: Bearer {output_secret}\u{1b}[31m\nthree\nfour\nfive"),
     );
     let card = &project_cards(&state)[0];
-    assert_eq!(card.title, "✓ List Files · 1000 entries returned");
+    assert_eq!(card.title, "List Files • 1000 entries returned");
     assert!(card.body.contains("… preview limited to 4 lines"));
     assert!(card.body.contains("… output capped at 1000 entries"));
     assert!(card.body.contains("<redacted>"));
@@ -3912,7 +3909,7 @@ fn list_files_card_bounds_preview_truncation_and_untrusted_text() {
         "visible.txt",
     );
     let card = &project_cards(&unknown_count)[0];
-    assert_eq!(card.title, "✓ List Files · entries returned");
+    assert_eq!(card.title, "List Files • entries returned");
     assert!(card.body.ends_with("… output capped at 1000 entries"));
 }
 
@@ -3926,7 +3923,7 @@ fn list_files_card_failed_and_canceled_paths_are_safe_and_recover() {
         "authorization: Bearer list-files-secret\u{1b}[2J\nsecond line",
     );
     let card = &project_cards(&failed)[0];
-    assert_eq!(card.title, "✗ List Files");
+    assert_eq!(card.title, "List Files");
     assert_eq!(
         card.body, "params-path\nauthorization: <redacted> <redacted>",
         "body={:?}",
@@ -3946,7 +3943,7 @@ fn list_files_card_failed_and_canceled_paths_are_safe_and_recover() {
         );
         let card = &project_cards(&state)[0];
         assert_eq!(card.status, TranscriptCardStatus::Canceled);
-        assert_eq!(card.title, "⊘ List Files · canceled");
+        assert_eq!(card.title, "List Files • canceled");
         assert_eq!(card.body, "cancel-path\nCanceled before completion");
     }
 }
@@ -4031,7 +4028,7 @@ fn repo_map_card_projects_state_stats_and_preview_limit() {
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.role, TranscriptCardRole::RepoMap);
-    assert_eq!(card.title, "● Repo Map");
+    assert_eq!(card.title, "Repo Map");
     assert_eq!(card.body, "in src\nquery \"needle\"\n99 token budget");
     assert!(card.metadata.is_empty());
 
@@ -4054,7 +4051,7 @@ fn repo_map_card_projects_state_stats_and_preview_limit() {
         "one\ntwo\nthree\nfour\nfive",
     );
     let card = &project_cards(&success)[0];
-    assert_eq!(card.title, "✓ Repo Map");
+    assert_eq!(card.title, "Repo Map");
     assert!(card.metadata.is_empty());
     assert!(card.body.contains("in metadata"));
     assert!(card.body.contains("query \"params win\""));
@@ -4129,7 +4126,7 @@ fn repo_map_card_failures_cancellation_and_redaction() {
         );
         let card = &project_cards(&state)[0];
         assert_eq!(card.status, TranscriptCardStatus::Canceled);
-        assert_eq!(card.title, "⊘ Repo Map · canceled");
+        assert_eq!(card.title, "Repo Map • canceled");
         assert_eq!(card.body, "in cancel-path\nCanceled before completion");
     }
 
@@ -4142,7 +4139,7 @@ fn repo_map_card_failures_cancellation_and_redaction() {
     );
     let card = &project_cards(&failed_with_cancel_line)[0];
     assert_eq!(card.status, TranscriptCardStatus::Failed);
-    assert_eq!(card.title, "✗ Repo Map");
+    assert_eq!(card.title, "Repo Map");
     assert_eq!(card.body, "in failed-path\nrepository scan failed");
     let state = repo_map_card_state(
         "repo-map-safe",
@@ -4741,7 +4738,7 @@ fn squad_stage_reserves_five_activity_rows_and_spacer_before_controls() {
 }
 
 #[test]
-fn card_headers_have_zero_padding_consistent_status_marks_and_bullet_separators() {
+fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators() {
     let states = [
         (
             bash_card_state(
@@ -4753,6 +4750,8 @@ fn card_headers_have_zero_padding_consistent_status_marks_and_bullet_separators(
                 "",
             ),
             "● Bash",
+            MATRIX_GREEN.green_bright,
+            Modifier::BOLD,
         ),
         (
             bash_card_state(
@@ -4764,6 +4763,8 @@ fn card_headers_have_zero_padding_consistent_status_marks_and_bullet_separators(
                 "ok",
             ),
             "✓ Bash • exit 0",
+            MATRIX_GREEN.green_neon,
+            Modifier::empty(),
         ),
         (
             bash_card_state(
@@ -4775,6 +4776,8 @@ fn card_headers_have_zero_padding_consistent_status_marks_and_bullet_separators(
                 "failed",
             ),
             "✗ Bash • exit 1",
+            MATRIX_GREEN.lavender_cool,
+            Modifier::BOLD,
         ),
         (
             bash_card_state(
@@ -4786,17 +4789,31 @@ fn card_headers_have_zero_padding_consistent_status_marks_and_bullet_separators(
                 "canceled",
             ),
             "⊘ Bash • canceled",
+            MATRIX_GREEN.green_dim,
+            Modifier::DIM,
         ),
     ];
 
-    for (state, expected) in states {
+    for (state, expected, status_color, status_modifier) in states {
         let header = &visual_lines(&state, 80)[0];
         let rendered = line_text(&header.line);
-        assert!(rendered.starts_with(expected), "{rendered:?}");
-        assert!(!rendered.starts_with(' '), "{rendered:?}");
+        assert!(
+            rendered.starts_with(format!(" {expected}").as_str()),
+            "{rendered:?}"
+        );
         assert!(!header.copy_text.contains(" · "), "{}", header.copy_text);
-        assert_eq!(header.visual_copy_column_offset, 0);
+        assert_eq!(header.visual_copy_column_offset, 1);
         assert_eq!(UnicodeWidthStr::width(rendered.as_str()), 80);
+        assert_eq!(header.line.spans[1].style.fg, Some(status_color));
+        assert_eq!(header.line.spans[1].style.add_modifier, status_modifier);
+        let title = header
+            .line
+            .spans
+            .iter()
+            .find(|span| span.content.contains("Bash"))
+            .expect("Bash title span");
+        assert_eq!(title.style.fg, Some(MATRIX_GREEN.green_bright));
+        assert!(title.style.add_modifier.contains(Modifier::BOLD));
         assert!(
             header
                 .line
@@ -4814,11 +4831,134 @@ fn card_headers_have_zero_padding_consistent_status_marks_and_bullet_separators(
         Vec::new(),
         "ok",
     );
-    assert!(line_text(&visual_lines(&generic, 80)[0].line).starts_with("✓ Tool • dynamic_tool"));
+    let generic_header = &visual_lines(&generic, 80)[0];
+    assert!(line_text(&generic_header.line).starts_with(" ✓ Tool • dynamic_tool"));
+    let generic_title = generic_header
+        .line
+        .spans
+        .iter()
+        .find(|span| span.content.contains("Tool"))
+        .expect("generic tool title span");
+    assert_eq!(generic_title.style.fg, Some(MATRIX_GREEN.green_bright));
+    assert!(generic_title.style.add_modifier.contains(Modifier::BOLD));
 
     let mut squad = MissionControlState::default();
     append_squad_batch(&mut squad, "header-squad", &[ActivityStatus::Success]);
-    assert!(line_text(&visual_lines(&squad, 80)[0].line).starts_with("Subagents • 1/1 settled"));
+    assert!(line_text(&visual_lines(&squad, 80)[0].line).starts_with(" Subagents • 1/1 settled"));
+}
+
+#[test]
+fn card_headers_preserve_status_contract_at_tiny_widths() {
+    let state = bash_card_state(
+        "tiny-running-header",
+        "bash",
+        ActivityStatus::Running,
+        serde_json::json!({"command":"cargo check"}),
+        serde_json::json!({}),
+        "",
+    );
+    for (width, expected) in [(1, " "), (2, " ●")] {
+        let header = &visual_lines(&state, width)[0];
+        assert_eq!(line_text(&header.line), expected);
+        assert_eq!(
+            UnicodeWidthStr::width(line_text(&header.line).as_str()),
+            width as usize
+        );
+        assert_eq!(header.copy_text, "● Bash");
+        assert_eq!(header.visual_copy_column_offset, 1);
+    }
+}
+
+#[test]
+fn legacy_generic_tool_marks_normalize_to_canonical_headers() {
+    for (legacy, expected_status, expected_title, expected_header) in [
+        (
+            "⟳ alpha • running",
+            TranscriptCardStatus::Running,
+            "alpha",
+            "● Tool • alpha",
+        ),
+        (
+            "○ beta • queued",
+            TranscriptCardStatus::Running,
+            "beta",
+            "● Tool • beta",
+        ),
+        (
+            "⊘ gamma • canceled",
+            TranscriptCardStatus::Canceled,
+            "gamma • canceled",
+            "⊘ Tool • gamma • canceled",
+        ),
+    ] {
+        let mut state = MissionControlState::default();
+        state.transcript.push_back(format!("tool: {legacy}"));
+        let card = &project_cards(&state)[0];
+        assert_eq!(card.status, expected_status);
+        assert_eq!(card.title, expected_title);
+        assert!(
+            line_text(&visual_lines(&state, 80)[0].line)
+                .starts_with(format!(" {expected_header}").as_str()),
+            "{legacy}"
+        );
+    }
+}
+
+#[test]
+fn error_and_markless_semantic_headers_keep_their_exceptions() {
+    let mut error = MissionControlState::default();
+    error
+        .transcript
+        .push_back("error: failed safely".to_string());
+    let error_header = &visual_lines(&error, 80)[0];
+    assert!(line_text(&error_header.line).starts_with(" ✗ Error"));
+    assert!(
+        error_header
+            .line
+            .spans
+            .iter()
+            .all(|span| span.style.bg == Some(MATRIX_GREEN.error_bg))
+    );
+
+    for entry in ["assistant: answer", "thinking: summary"] {
+        let mut state = MissionControlState::default();
+        state.transcript.push_back(entry.to_string());
+        let header = &visual_lines(&state, 80)[0];
+        assert!(!header.copy_text.starts_with(['✓', '✗', '●', '⊘']));
+        assert!(matches!(header.copy_text.as_str(), "Agent" | "Reasoning"));
+    }
+}
+
+#[test]
+fn canceled_read_and_generic_tool_use_one_canonical_suffix() {
+    let read = read_card_state(
+        "canceled-read-header",
+        ActivityStatus::Canceled,
+        serde_json::json!({"paths":["src/lib.rs", "src/main.rs"]}),
+        serde_json::json!({"files":2}),
+        "prompt canceled",
+    );
+    let read_card = &project_cards(&read)[0];
+    assert_eq!(read_card.title, "Read • 2 resources • canceled");
+    assert_eq!(
+        read_card.body,
+        "src/lib.rs\nsrc/main.rs\nCanceled before completion"
+    );
+    assert!(
+        line_text(&visual_lines(&read, 80)[0].line).starts_with(" ⊘ Read • 2 resources • canceled")
+    );
+
+    let tool = linked_tool_state(
+        "canceled-generic-header",
+        "dynamic_tool",
+        "dynamic_tool",
+        ActivityStatus::Canceled,
+        Vec::new(),
+        "canceled",
+    );
+    let tool_header = line_text(&visual_lines(&tool, 80)[0].line);
+    assert!(tool_header.starts_with(" ⊘ Tool • dynamic_tool • canceled"));
+    assert_eq!(tool_header.matches("canceled").count(), 1);
 }
 
 #[test]
@@ -4860,14 +5000,10 @@ fn squad_rows_deduplicate_tool_names_and_format_reasoning_counts() {
         !tail.iter().any(|line| line.contains("bash • bash")),
         "{tail:?}"
     );
-    assert!(
-        tail.iter().any(|line| line == "reasoning • checked inputs"),
-        "{tail:?}"
-    );
+    assert!(tail.iter().any(|line| line == "reasoning • checked inputs"));
     assert!(
         tail.iter()
-            .any(|line| line == "reasoning summaries ×2 • planned fix"),
-        "{tail:?}"
+            .any(|line| line == "reasoning summaries ×2 • planned fix")
     );
     assert!(
         !tail
@@ -4897,7 +5033,6 @@ fn squad_live_tail_uses_five_latest_lines_from_one_streaming_agent() {
         project_cards(&state)[0].children[0].live_tail,
         ["one", "two", "three", "four", "five"].map(|line| format!("agent • {line}"))
     );
-
     state.apply_activity_event(ActivityEvent::Delta {
         id: assistant.clone(),
         preview: "six\n".to_string(),
@@ -4910,7 +5045,7 @@ fn squad_live_tail_uses_five_latest_lines_from_one_streaming_agent() {
             "agent • three",
             "agent • four",
             "agent • five",
-            "agent • six"
+            "agent • six",
         ]
     );
 
