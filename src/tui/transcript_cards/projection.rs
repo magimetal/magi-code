@@ -1078,10 +1078,12 @@ fn read_card(
         })
     });
     let failed = read_usize(detail, "failed").unwrap_or_else(|| total.saturating_sub(succeeded));
+    let omitted = read_usize(detail, "omitted").unwrap_or(0);
+    let incomplete = failed > 0 || omitted > 0 || succeeded < total;
     let multi = total > 1;
     let title = if multi {
         match status {
-            TranscriptCardStatus::Success if failed > 0 => {
+            TranscriptCardStatus::Success if incomplete => {
                 format!("Read • {succeeded}/{total} resources")
             }
             _ => format!("Read • {total} resources"),

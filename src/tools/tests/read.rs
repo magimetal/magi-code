@@ -248,6 +248,15 @@ fn read_multi_file_aggregate_truncation_preserves_prior_success() {
     assert_eq!(result.metadata["results"][1]["success"], false);
     assert_eq!(result.metadata["results"][1]["omitted"], true);
     assert!(!result.content.contains("later\n"), "{}", result.content);
+    assert!(
+        result
+            .content
+            .contains("--- READ OMITTED ---\nERROR: aggregate read output limit"),
+        "{}",
+        result.content
+    );
+    assert!(result.content.ends_with("remaining resources were omitted"));
+    assert!(result.content.len() <= FILE_READ_MAX_BYTES as usize);
 }
 
 #[test]

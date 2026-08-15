@@ -2056,6 +2056,30 @@ fn read_card_projects_multi_all_partial_and_all_failed_in_request_order() {
         "✓ src/lib.rs\n✗ docs/missing.md\n  No such file or directory\n✓ pr://7"
     );
 
+    let omitted = read_card_state(
+        "read-omitted",
+        ActivityStatus::Success,
+        serde_json::json!({"paths":["src/lib.rs", "docs/later.md"]}),
+        serde_json::json!({
+            "files":2,
+            "succeeded":1,
+            "failed":0,
+            "omitted":1,
+            "results":[
+                read_result("src/lib.rs", true, None),
+                read_result(
+                    "docs/later.md",
+                    false,
+                    Some("aggregate read output limit exceeded")
+                )
+            ]
+        }),
+        "--- READ OMITTED ---\nERROR: aggregate read output limit",
+    );
+    let omitted = &project_cards(&omitted)[0];
+    assert_eq!(omitted.title, "Read • 1/2 resources");
+    assert!(omitted.body.contains("✗ docs/later.md"));
+
     let failed = read_card_state(
         "read-none",
         ActivityStatus::Failed,

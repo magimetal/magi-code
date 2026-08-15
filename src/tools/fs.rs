@@ -818,28 +818,32 @@ fn append_multi_read_section(output: &mut String, requested_path: &str, body: &s
         return true;
     }
 
-    let notice = format!(
-        "{separator}--- FILE: {requested_path} ---\nERROR: aggregate read output limit is {FILE_READ_MAX_BYTES} bytes; this file and remaining files were omitted"
-    );
+    let notice = aggregate_omission_notice(!output.is_empty());
     append_notice_with_cap(output, &notice);
     false
 }
 
+fn aggregate_omission_notice(has_output: bool) -> String {
+    let separator = if has_output { "\n\n" } else { "" };
+    format!(
+        "{separator}--- READ OMITTED ---\nERROR: aggregate read output limit is {FILE_READ_MAX_BYTES} bytes; this resource and remaining resources were omitted"
+    )
+}
+
 fn append_notice_with_cap(output: &mut String, notice: &str) {
     let capacity = FILE_READ_MAX_BYTES as usize;
-    let remaining = capacity.saturating_sub(output.len());
-    if remaining == 0 {
+    if notice.len() > capacity {
+        output.clear();
+        output.push_str("ERROR: requested resources were omitted");
         return;
     }
-    if notice.len() <= remaining {
-        output.push_str(notice);
-        return;
+    let mut retained = capacity - notice.len();
+    retained = retained.min(output.len());
+    while retained > 0 && !output.is_char_boundary(retained) {
+        retained -= 1;
     }
-    let mut end = remaining;
-    while end > 0 && !notice.is_char_boundary(end) {
-        end -= 1;
-    }
-    output.push_str(&notice[..end]);
+    output.truncate(retained);
+    output.push_str(notice);
 }
 
 fn nearest_existing_ancestor(path: &Path) -> anyhow::Result<PathBuf> {
