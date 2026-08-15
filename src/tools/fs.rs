@@ -259,31 +259,57 @@ impl ToolRuntime {
                     let body = resource.content;
                     let mut summary = resource.metadata;
                     summary.insert("requested_path".to_string(), json!(requested_path));
-                    if append_multi_read_section(&mut output, requested_path, &body) {
-                        succeeded += 1;
-                        truncated |= resource.truncated;
-                        summary.insert("success".to_string(), json!(true));
-                        summaries.push(Value::Object(summary));
-                    } else {
-                        aggregate_truncated = true;
-                        truncated = true;
-                        omitted = requested_paths.len() - index;
-                        summary.insert("success".to_string(), json!(false));
-                        summary.insert("omitted".to_string(), json!(true));
-                        summary.insert(
-                            "error".to_string(),
-                            json!("aggregate read output limit exceeded"),
-                        );
-                        summaries.push(Value::Object(summary));
-                        summaries.extend(requested_paths[index + 1..].iter().map(|path| {
-                            json!({
-                                "requested_path": path,
-                                "success": false,
-                                "omitted": true,
-                                "error": "aggregate read output limit exceeded",
-                            })
-                        }));
-                        break;
+                    match append_multi_read_section(
+                        &mut output,
+                        requested_path,
+                        &body,
+                        index + 1 < requested_paths.len(),
+                    ) {
+                        MultiReadAppend::Complete => {
+                            succeeded += 1;
+                            truncated |= resource.truncated;
+                            summary.insert("success".to_string(), json!(true));
+                            summaries.push(Value::Object(summary));
+                        }
+                        MultiReadAppend::Truncated => {
+                            succeeded += 1;
+                            omitted = requested_paths.len() - index - 1;
+                            aggregate_truncated = true;
+                            truncated = true;
+                            summary.insert("success".to_string(), json!(true));
+                            summary.insert("truncated".to_string(), json!(true));
+                            summaries.push(Value::Object(summary));
+                            summaries.extend(requested_paths[index + 1..].iter().map(|path| {
+                                json!({
+                                    "requested_path": path,
+                                    "success": false,
+                                    "omitted": true,
+                                    "error": "aggregate read output limit exceeded",
+                                })
+                            }));
+                            break;
+                        }
+                        MultiReadAppend::Omitted => {
+                            aggregate_truncated = true;
+                            truncated = true;
+                            omitted = requested_paths.len() - index;
+                            summary.insert("success".to_string(), json!(false));
+                            summary.insert("omitted".to_string(), json!(true));
+                            summary.insert(
+                                "error".to_string(),
+                                json!("aggregate read output limit exceeded"),
+                            );
+                            summaries.push(Value::Object(summary));
+                            summaries.extend(requested_paths[index + 1..].iter().map(|path| {
+                                json!({
+                                    "requested_path": path,
+                                    "success": false,
+                                    "omitted": true,
+                                    "error": "aggregate read output limit exceeded",
+                                })
+                            }));
+                            break;
+                        }
                     }
                 }
                 Err(error) => {
@@ -294,7 +320,13 @@ impl ToolRuntime {
                         "error": error.to_string(),
                     }));
                     let error_text = format!("ERROR: {error}");
-                    if !append_multi_read_section(&mut output, requested_path, &error_text) {
+                    if append_multi_read_section(
+                        &mut output,
+                        requested_path,
+                        &error_text,
+                        index + 1 < requested_paths.len(),
+                    ) != MultiReadAppend::Complete
+                    {
                         aggregate_truncated = true;
                         truncated = true;
                         omitted = requested_paths.len().saturating_sub(index + 1);
@@ -810,17 +842,50 @@ fn apply_legacy_slice(text: &str, offset: usize, limit: usize) -> (String, Optio
     (selected.join("\n"), total_lines, truncated)
 }
 
-fn append_multi_read_section(output: &mut String, requested_path: &str, body: &str) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MultiReadAppend {
+    Complete,
+    Truncated,
+    Omitted,
+}
+
+fn append_multi_read_section(
+    output: &mut String,
+    requested_path: &str,
+    body: &str,
+    has_remaining_resources: bool,
+) -> MultiReadAppend {
     let separator = if output.is_empty() { "" } else { "\n\n" };
     let section = format!("{separator}--- FILE: {requested_path} ---\n{body}");
-    if output.len() + section.len() <= FILE_READ_MAX_BYTES as usize {
+    let capacity = FILE_READ_MAX_BYTES as usize;
+    let reserved_notice_bytes = if has_remaining_resources {
+        aggregate_truncation_notice(true)
+            .len()
+            .max(aggregate_omission_notice(true).len())
+    } else {
+        0
+    };
+    if output.len() + section.len() + reserved_notice_bytes <= capacity {
         output.push_str(&section);
-        return true;
+        return MultiReadAppend::Complete;
+    }
+
+    if has_remaining_resources {
+        let notice = aggregate_truncation_notice(true);
+        let available = capacity
+            .saturating_sub(output.len())
+            .saturating_sub(notice.len());
+        let header_len = separator.len() + "--- FILE:  ---\n".len() + requested_path.len();
+        if available > header_len {
+            append_prefix_at_char_boundary(output, &section, available);
+            append_aggregate_notice(output, &notice);
+            return MultiReadAppend::Truncated;
+        }
     }
 
     let notice = aggregate_omission_notice(!output.is_empty());
-    append_notice_with_cap(output, &notice);
-    false
+    append_aggregate_notice(output, &notice);
+    MultiReadAppend::Omitted
 }
 
 fn aggregate_omission_notice(has_output: bool) -> String {
@@ -830,19 +895,28 @@ fn aggregate_omission_notice(has_output: bool) -> String {
     )
 }
 
-fn append_notice_with_cap(output: &mut String, notice: &str) {
+fn aggregate_truncation_notice(has_output: bool) -> String {
+    let separator = if has_output { "\n\n" } else { "" };
+    format!(
+        "{separator}--- READ TRUNCATED ---\nERROR: aggregate read output limit is {FILE_READ_MAX_BYTES} bytes; this resource was truncated and remaining resources were omitted"
+    )
+}
+
+fn append_prefix_at_char_boundary(output: &mut String, text: &str, max_bytes: usize) {
+    let mut end = max_bytes.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    output.push_str(&text[..end]);
+}
+
+fn append_aggregate_notice(output: &mut String, notice: &str) {
     let capacity = FILE_READ_MAX_BYTES as usize;
-    if notice.len() > capacity {
+    if output.len() + notice.len() > capacity {
         output.clear();
         output.push_str("ERROR: requested resources were omitted");
         return;
     }
-    let mut retained = capacity - notice.len();
-    retained = retained.min(output.len());
-    while retained > 0 && !output.is_char_boundary(retained) {
-        retained -= 1;
-    }
-    output.truncate(retained);
     output.push_str(notice);
 }
 

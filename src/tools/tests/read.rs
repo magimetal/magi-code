@@ -245,13 +245,14 @@ fn read_multi_file_aggregate_truncation_preserves_prior_success() {
     assert_eq!(result.metadata["truncated"], true);
     assert_eq!(result.metadata["results"].as_array().map(Vec::len), Some(2));
     assert_eq!(result.metadata["results"][0]["success"], true);
+    assert_eq!(result.metadata["results"][0]["truncated"], true);
     assert_eq!(result.metadata["results"][1]["success"], false);
     assert_eq!(result.metadata["results"][1]["omitted"], true);
     assert!(!result.content.contains("later\n"), "{}", result.content);
     assert!(
         result
             .content
-            .contains("--- READ OMITTED ---\nERROR: aggregate read output limit"),
+            .contains("--- READ TRUNCATED ---\nERROR: aggregate read output limit"),
         "{}",
         result.content
     );

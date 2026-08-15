@@ -87,12 +87,20 @@ fn sanitize_tool_params(call: &ToolCall) -> Value {
 
 fn sanitize_read_params(value: &Value) -> Value {
     match value {
-        Value::Object(object) => Value::Object(
-            object
-                .iter()
-                .map(|(key, value)| (sanitize_read_target(key), sanitize_read_params(value)))
-                .collect(),
-        ),
+        Value::Object(object) => {
+            let mut sanitized = serde_json::Map::new();
+            for (key, value) in object {
+                let key = sanitize_read_target(key);
+                let value = if is_credential_like_key(&key) {
+                    Value::String("<redacted>".to_string())
+                } else {
+                    sanitize_read_params(value)
+                };
+                let key = unique_sanitized_key(&sanitized, key);
+                sanitized.insert(key, value);
+            }
+            Value::Object(sanitized)
+        }
         Value::Array(values) => Value::Array(values.iter().map(sanitize_read_params).collect()),
         Value::String(text) => Value::String(sanitize_read_target(text)),
         other => other.clone(),
@@ -109,7 +117,11 @@ fn sanitize_read_metadata_value(value: &Value, parent_key: Option<&str>) -> Valu
             let mut sanitized = serde_json::Map::new();
             for (key, value) in object {
                 let key = sanitize_display_text(key);
-                let value = sanitize_read_metadata_value(value, Some(&key));
+                let value = if is_credential_like_key(&key) {
+                    Value::String("<redacted>".to_string())
+                } else {
+                    sanitize_read_metadata_value(value, Some(&key))
+                };
                 let key = unique_sanitized_key(&sanitized, key);
                 sanitized.insert(key, value);
             }
@@ -1805,7 +1817,10 @@ mod tests {
     fn read_activity_detail_redacts_credentials_and_strips_controls() {
         let target =
             "https://user:secret@example.com/file?token=literal\x1b[31m:raw:2-4\nforged\trow";
-        let read_call = call("read", json!({"path":target}));
+        let read_call = call(
+            "read",
+            json!({"path":target, "api_key":"plain-param-secret"}),
+        );
         let label = format!("read {target}\x1b]0;hidden\x07");
         let pending =
             tool_activity_detail_pending(&read_call, label.clone(), ActivityStatus::Running);
@@ -1814,6 +1829,7 @@ mod tests {
             pending.params["path"],
             "https://user:secret@example.com/file?token=<redacted>forgedrow"
         );
+        assert_eq!(pending.params["api_key"], "<redacted>");
         assert_eq!(
             pending.label.as_ref(),
             "read https://user:secret@example.com/file?token=<redacted>forgedrow"
@@ -1829,6 +1845,7 @@ mod tests {
             "authorization: Bearer useful-error\x1b[2J",
             json!({
                 "error":"could not read token=literal\x1b]8;;https://bad.example\x1b\\",
+                "api_key":"plain-metadata-secret",
                 "title":"authorization: Bearer metadata-secret",
                 "results":[{
                     "requested_path":target,
@@ -1840,6 +1857,7 @@ mod tests {
         let detail = tool_activity_detail(&read_call, &read_result, label, ActivityStatus::Failed);
 
         assert_eq!(detail.metadata["error"], "could not read token=<redacted>");
+        assert_eq!(detail.metadata["api_key"], "<redacted>");
         assert_eq!(
             detail.metadata["results"][0]["requested_path"],
             "https://user:secret@example.com/file?token=<redacted>forgedrow"
