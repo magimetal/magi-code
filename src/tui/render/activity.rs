@@ -100,15 +100,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
                     MATRIX_GREEN.status(node.status, selected, activity_focused),
                 ),
                 Span::styled(" ", base_style),
-                Span::styled(
-                    kind_mark(&node.kind),
-                    MATRIX_GREEN.kind(&node.kind, selected, activity_focused),
-                ),
-                Span::styled(" ", base_style),
-                Span::styled(
-                    normalize_inline_separators(&redact_sensitive_text(&node.metadata.label)),
-                    base_style,
-                ),
+                Span::styled(activity_tree_label(node), base_style),
             ];
             if !metadata.is_empty() {
                 spans.push(Span::styled(
@@ -218,16 +210,28 @@ pub(in crate::tui::render) fn display_line_to_tui_line(line: DisplayLine) -> Lin
     )
 }
 
-fn kind_mark(kind: &ActivityKind) -> &'static str {
-    match kind {
-        ActivityKind::Tool => "⚙",
-        ActivityKind::Hook => "↪",
-        ActivityKind::ProviderContextInjection => "⇢",
-        ActivityKind::SubagentBatch => "▣",
-        ActivityKind::SubagentTask => "◇",
-        ActivityKind::Assistant => "✦",
-        ActivityKind::Diagnostic => "!",
-        ActivityKind::Compaction => "⤓",
+fn activity_tree_label(node: &crate::tui::activity::ActivityNode) -> String {
+    let metadata = normalize_inline_separators(&redact_sensitive_text(&node.metadata.label));
+    if node.kind == ActivityKind::Assistant && metadata.starts_with("reasoning") {
+        return metadata;
+    }
+
+    let kind = match node.kind {
+        ActivityKind::Tool => "tool",
+        ActivityKind::Assistant | ActivityKind::SubagentTask => "agent",
+        ActivityKind::Hook => "hook",
+        ActivityKind::ProviderContextInjection => "provider context injection",
+        ActivityKind::SubagentBatch => "subagents",
+        ActivityKind::Diagnostic => "diagnostic",
+        ActivityKind::Compaction => "compaction",
+    };
+    if metadata.is_empty()
+        || metadata.eq_ignore_ascii_case(kind)
+        || (kind == "agent" && metadata.eq_ignore_ascii_case("assistant"))
+    {
+        kind.to_string()
+    } else {
+        format!("{kind}{PADDED_INLINE_SEPARATOR}{metadata}")
     }
 }
 

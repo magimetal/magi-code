@@ -510,6 +510,16 @@ impl AtomicWriteCommittedButUndurable {
     fn path(&self) -> &Path {
         &self.path
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_error(path: PathBuf) -> anyhow::Error {
+        let parent = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        anyhow::Error::new(Self {
+            path,
+            parent,
+            source: anyhow::anyhow!("parent sync failed"),
+        })
+    }
 }
 
 impl fmt::Display for AtomicWriteCommittedButUndurable {

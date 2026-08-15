@@ -656,7 +656,7 @@ fn activity_started_then_terminal_order_is_preserved() {
 #[test]
 fn assistant_delta_drain_applies_full_text_without_visual_pacing() {
     let (sender, receiver) = bounded::<TuiEvent>(1);
-    let text = "😀".repeat(34);
+    let text = "界".repeat(34);
     sender
         .send(TuiEvent::Output(OutputEvent::AssistantDelta { text }))
         .unwrap();

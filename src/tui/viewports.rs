@@ -16,7 +16,7 @@ pub(crate) fn key_viewports(
         let text_area = render::content_text_area_for_pane(render::TuiPane::Transcript, area);
         input::TranscriptViewport {
             visible_rows: text_area.height.max(1),
-            wrap_width: render::scroll_view_content_width(text_area).max(1),
+            wrap_width: render::transcript_scroll_view_content_width(text_area).max(1),
         }
     });
     let activity_tree_viewport = layout.pane_area(render::TuiPane::ActivityTree).map(|area| {

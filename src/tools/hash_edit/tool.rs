@@ -24,7 +24,11 @@ use super::{
     input::{SplitOptions, parse_input},
     model::{FileOp, ParseWarning, ParsedSection},
     normalize::normalize_for_snapshot_storage,
-    recovery::{apply_with_staleness_recovery, recover_path_by_tag},
+    recovery::{
+        RECOVERY_EXTERNAL_WARNING, RECOVERY_LINE_REMAP_WARNING, RECOVERY_SESSION_CHAIN_WARNING,
+        RECOVERY_SESSION_REPLAY_WARNING, RecoveryError, apply_with_staleness_recovery,
+        recover_path_by_tag,
+    },
 };
 
 const HASH_EDIT_OUTPUT_MAX_BYTES: usize = 64 * 1024;
@@ -48,6 +52,211 @@ struct PreparedSection {
     warnings: Vec<ParseWarning>,
     block_resolutions: Vec<super::model::BlockResolution>,
     first_changed_line: Option<usize>,
+    added: usize,
+    removed: usize,
+}
+
+#[derive(Debug)]
+struct PartialCommitError {
+    message: String,
+    metadata: serde_json::Value,
+}
+
+impl std::fmt::Display for PartialCommitError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PartialCommitError {}
+
+#[derive(Debug)]
+struct FilesystemMutationError {
+    source: anyhow::Error,
+    changed_paths: Vec<PathBuf>,
+    operation_completed: bool,
+}
+
+impl std::fmt::Display for FilesystemMutationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.source, formatter)
+    }
+}
+
+impl std::error::Error for FilesystemMutationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+fn is_stale_recovery(item: &PreparedSection) -> bool {
+    item.warnings.iter().any(|warning| matches!(warning,
+        ParseWarning::ApplyRepair { message } if matches!(message.as_str(),
+            RECOVERY_EXTERNAL_WARNING | RECOVERY_LINE_REMAP_WARNING | RECOVERY_SESSION_CHAIN_WARNING |
+            RECOVERY_SESSION_REPLAY_WARNING | super::recovery::HEAD_TAIL_STALE_WARNING)))
+}
+
+fn file_metadata(item: &PreparedSection, status: &str, error: Option<&str>) -> serde_json::Value {
+    let applied = matches!(
+        status,
+        "committed"
+            | "committed_but_undurable"
+            | "committed_with_error"
+            | "destination_written_source_retained"
+    );
+    json!({
+        "path": item.section.path,
+        "destination": match &item.section.file_op { Some(FileOp::Move { dest }) => Some(dest), _ => None },
+        "operation": match item.section.file_op { Some(FileOp::Move { .. }) => "move", Some(FileOp::Remove) => "delete", None if item.after == item.normalized => "noop", None => "update" },
+        "status": status,
+        "added": if applied { item.added } else { 0 },
+        "removed": if applied { item.removed } else { 0 },
+        "stale_recovery": is_stale_recovery(item),
+        "error": error,
+    })
+}
+
+fn stale_metadata(stale: &super::recovery::StaleTagError, sections: usize) -> serde_json::Value {
+    json!({
+        "outcome": "stale_tag", "error_kind": "stale_tag", "path": stale.path,
+        "expected_tag": stale.expected, "current_tag": stale.current,
+        "sections": sections, "committed": 0, "added": 0, "removed": 0,
+        "stale_recovery": false, "files": [],
+    })
+}
+
+fn error_kind_for(error: &anyhow::Error) -> &'static str {
+    if crate::agent::cancellation::is_run_canceled(error) {
+        "canceled"
+    } else if error
+        .downcast_ref::<crate::persistence::AtomicWriteCommittedButUndurable>()
+        .is_some()
+    {
+        "undurable"
+    } else {
+        "write"
+    }
+}
+
+fn current_mutation_paths(error: &anyhow::Error, item: &PreparedSection) -> Vec<String> {
+    if let Some(mutation) = error.downcast_ref::<FilesystemMutationError>() {
+        return mutation
+            .changed_paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+    }
+    if error
+        .downcast_ref::<crate::persistence::AtomicWriteCommittedButUndurable>()
+        .is_some()
+    {
+        return vec![
+            item.dest
+                .as_ref()
+                .unwrap_or(&item.source)
+                .to_string_lossy()
+                .into_owned(),
+        ];
+    }
+    Vec::new()
+}
+
+fn operation_changes_disk(item: &PreparedSection) -> bool {
+    match item.section.file_op {
+        Some(FileOp::Move { .. } | FileOp::Remove) => true,
+        None => item.after != item.normalized,
+    }
+}
+
+fn commit_error(
+    prepared: &[PreparedSection],
+    results: &[SectionCommitResult],
+    index: usize,
+    error: anyhow::Error,
+) -> PartialCommitError {
+    let current_operation_completed = error
+        .downcast_ref::<FilesystemMutationError>()
+        .is_some_and(|mutation| mutation.operation_completed);
+    let error_kind = error_kind_for(&error);
+    let current_paths = current_mutation_paths(&error, &prepared[index]);
+    let current_mutated = !current_paths.is_empty();
+    let current_operation_committed = current_operation_completed
+        || (current_mutated
+            && error_kind == "undurable"
+            && !matches!(prepared[index].section.file_op, Some(FileOp::Move { .. })));
+    let committed = results.len() + usize::from(current_operation_committed);
+    let current_changed = current_mutated && operation_changes_disk(&prepared[index]);
+    let changed =
+        results.iter().filter(|result| result.changed).count() + usize::from(current_changed);
+    let canceled = error_kind == "canceled";
+    let error_message = error.to_string();
+    let files = prepared
+        .iter()
+        .enumerate()
+        .map(|(file_index, item)| {
+            let status = if file_index < index {
+                "committed"
+            } else if file_index == index && current_mutated {
+                if error_kind == "undurable"
+                    && matches!(item.section.file_op, Some(FileOp::Move { .. }))
+                {
+                    "destination_written_source_retained"
+                } else if error_kind == "undurable" {
+                    "committed_but_undurable"
+                } else if current_operation_completed {
+                    "committed_with_error"
+                } else {
+                    "partially_applied"
+                }
+            } else if file_index == index && canceled {
+                "canceled"
+            } else if file_index == index {
+                "failed"
+            } else {
+                "not_written"
+            };
+            file_metadata(
+                item,
+                status,
+                (file_index == index && !canceled).then_some(error_message.as_str()),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut touched_paths = results
+        .iter()
+        .flat_map(|result| result.touched_paths.iter().cloned())
+        .collect::<Vec<_>>();
+    touched_paths.extend(current_paths);
+    let outcome = if canceled && changed == 0 {
+        "canceled"
+    } else if committed > 0 || current_mutated {
+        "partial"
+    } else {
+        "failure"
+    };
+    PartialCommitError {
+        message: format!("hash_edit stopped after {committed} committed section(s): {error}"),
+        metadata: json!({
+            "outcome": outcome, "error_kind": error_kind,
+            "sections": prepared.len(), "committed": committed, "changed": changed,
+            "added": prepared[..index].iter().map(|item| item.added).sum::<usize>() + usize::from(current_mutated) * prepared[index].added,
+            "removed": prepared[..index].iter().map(|item| item.removed).sum::<usize>() + usize::from(current_mutated) * prepared[index].removed,
+            "stale_recovery": prepared.iter().take(index).any(is_stale_recovery) || (current_mutated && is_stale_recovery(&prepared[index])),
+            "files": files, "touched_paths": touched_paths,
+        }),
+    }
+}
+
+fn filesystem_mutation_error(
+    error: anyhow::Error,
+    paths: Vec<PathBuf>,
+    operation_completed: bool,
+) -> anyhow::Error {
+    anyhow::Error::new(FilesystemMutationError {
+        source: error,
+        changed_paths: paths,
+        operation_completed,
+    })
 }
 
 impl ToolRuntime {
@@ -58,13 +267,31 @@ impl ToolRuntime {
     ) -> ToolResult {
         match self.hash_edit_inner(args, cancellation) {
             Ok(result) => result,
-            Err(error) => ToolResult {
-                tool_name: tool_name::HASH_EDIT.to_string(),
-                success: false,
-                content: bounded_hash_edit_output(&error.to_string()),
-                metadata: json!({}),
-                display: ToolResultDisplay::default(),
-            },
+            Err(error) => {
+                let metadata = if let Some(failure) = error.downcast_ref::<PartialCommitError>() {
+                    failure.metadata.clone()
+                } else if let Some(stale) = error
+                    .downcast_ref::<RecoveryError>()
+                    .and_then(|failure| failure.stale.as_ref())
+                {
+                    stale_metadata(stale, 0)
+                } else if crate::agent::cancellation::is_run_canceled(&error) {
+                    json!({
+                        "outcome": "canceled", "error_kind": "canceled", "sections": 0,
+                        "committed": 0, "changed": 0, "added": 0, "removed": 0,
+                        "stale_recovery": false, "files": [], "touched_paths": [],
+                    })
+                } else {
+                    serde_json::Value::Object(serde_json::Map::new())
+                };
+                ToolResult {
+                    tool_name: tool_name::HASH_EDIT.to_string(),
+                    success: false,
+                    content: bounded_hash_edit_output(&error.to_string()),
+                    metadata,
+                    display: ToolResultDisplay::default(),
+                }
+            }
         }
     }
 
@@ -91,6 +318,7 @@ impl ToolRuntime {
         if sections.is_empty() {
             anyhow::bail!("hash_edit input contains no sections");
         }
+        let section_count = sections.len();
         let resolved = self.resolve_hash_edit_sections(sections)?;
         let lock_paths = collect_lock_paths(&resolved)?;
         let in_process_locks = lock_paths
@@ -102,7 +330,21 @@ impl ToolRuntime {
             .iter()
             .map(|path| CrossProcessFileLock::acquire(path))
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let prepared = self.prepare_hash_edit_sections(resolved)?;
+        let prepared = match self.prepare_hash_edit_sections(resolved) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                if let Some(stale) = error
+                    .downcast_ref::<RecoveryError>()
+                    .and_then(|failure| failure.stale.as_ref())
+                {
+                    return Err(anyhow::Error::new(PartialCommitError {
+                        message: error.to_string(),
+                        metadata: stale_metadata(stale, section_count),
+                    }));
+                }
+                return Err(error);
+            }
+        };
         self.commit_hash_edit_sections(&prepared, args.input.len(), cancellation)
     }
 
@@ -270,7 +512,9 @@ impl ToolRuntime {
                 expected,
                 edits,
             )
-            .map_err(|message| anyhow::anyhow!(message))?;
+            .map_err(|error| {
+                anyhow::Error::new(error.with_display_path(Path::new(&item.section.path)))
+            })?;
             drop(store);
             if applied.text.len() > FILE_WRITE_MAX_BYTES {
                 anyhow::bail!(
@@ -300,6 +544,11 @@ impl ToolRuntime {
             let pre_snapshot = self.pre_snapshot_bytes(&item.source)?;
             let mut warnings = item.section.warnings.clone();
             warnings.extend(applied.warnings);
+            let (added, removed) = line_stats(
+                &normalized,
+                &applied.text,
+                matches!(item.section.file_op, Some(FileOp::Remove)),
+            );
             prepared.push(PreparedSection {
                 section: item.section,
                 source: item.source,
@@ -311,6 +560,8 @@ impl ToolRuntime {
                 warnings,
                 block_resolutions: applied.block_resolutions,
                 first_changed_line: applied.first_changed_line,
+                added,
+                removed,
             });
         }
         Ok(prepared)
@@ -321,43 +572,32 @@ impl ToolRuntime {
         input_bytes: usize,
         cancellation: &crate::agent::cancellation::AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
-        let mut written = Vec::new();
         let mut results = Vec::new();
         let mut diff = String::new();
+        let mut diff_truncated = false;
         for (index, item) in prepared.iter().enumerate() {
-            cancellation.check()?;
+            if let Err(error) = cancellation.check() {
+                return Err(anyhow::Error::new(commit_error(
+                    prepared, &results, index, error,
+                )));
+            }
             match self.commit_one_hash_edit(item, cancellation) {
                 Ok(result) => {
-                    append_diff(
-                        &mut diff,
-                        &item.source,
-                        item.dest.as_deref(),
-                        &item.normalized,
-                        &item.after,
-                    );
-                    written.push(result.path.clone());
+                    if !diff_truncated {
+                        diff_truncated = append_diff(
+                            &mut diff,
+                            &item.source,
+                            item.dest.as_deref(),
+                            &item.normalized,
+                            &item.after,
+                        );
+                    }
                     results.push(result);
                 }
                 Err(error) => {
-                    let not_written = prepared[index + 1..]
-                        .iter()
-                        .map(|entry| entry.section.path.clone())
-                        .collect::<Vec<_>>();
-                    anyhow::bail!(
-                        "Failed to write {}: {}{}{}",
-                        item.section.path,
-                        error,
-                        if written.is_empty() {
-                            String::new()
-                        } else {
-                            format!(". Sections already written: {}", written.join(", "))
-                        },
-                        if not_written.is_empty() {
-                            String::new()
-                        } else {
-                            format!(". Sections not written: {}", not_written.join(", "))
-                        },
-                    );
+                    return Err(anyhow::Error::new(commit_error(
+                        prepared, &results, index, error,
+                    )));
                 }
             }
         }
@@ -373,8 +613,11 @@ impl ToolRuntime {
             metadata: json!({
                 (meta::PATH): primary_path,
                 "paths": results.iter().map(|result| result.path.clone()).collect::<Vec<_>>(),
-                "sections": results.len(),
-                "input_bytes": input_bytes,
+                "sections": prepared.len(), "input_bytes": input_bytes, "outcome": "success",
+                "committed": results.len(), "stale_recovery": prepared.iter().any(is_stale_recovery),
+                "added": prepared.iter().map(|item| item.added).sum::<usize>(),
+                "removed": prepared.iter().map(|item| item.removed).sum::<usize>(), "diff_truncated": diff_truncated,
+                "files": prepared.iter().map(|item| file_metadata(item, "committed", None)).collect::<Vec<_>>(),
             }),
             display: ToolResultDisplay {
                 edit_diff: Some(bounded_hash_edit_output(&diff)),
@@ -407,7 +650,13 @@ impl ToolRuntime {
                 );
                 self.hashline_snapshots
                     .lock()
-                    .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?
+                    .map_err(|_| {
+                        filesystem_mutation_error(
+                            anyhow::anyhow!("hashline snapshot store mutex poisoned"),
+                            vec![item.source.clone()],
+                            true,
+                        )
+                    })?
                     .invalidate(&item.source);
                 Ok(SectionCommitResult {
                     path: item.source.to_string_lossy().into_owned(),
@@ -416,6 +665,8 @@ impl ToolRuntime {
                         &compute_file_hash(&item.normalized),
                     ),
                     op: "delete".to_string(),
+                    changed: true,
+                    touched_paths: vec![item.source.to_string_lossy().into_owned()],
                 })
             }
             Some(FileOp::Move { .. }) => {
@@ -429,10 +680,14 @@ impl ToolRuntime {
                     let rollback = fs::remove_file(dest);
                     return match rollback {
                         Ok(()) => Err(error.into()),
-                        Err(rollback_error) => Err(anyhow::anyhow!(
-                            "failed to remove move source '{}': {error}; failed to roll back destination '{}': {rollback_error}",
-                            item.source.display(),
-                            dest.display(),
+                        Err(rollback_error) => Err(filesystem_mutation_error(
+                            anyhow::anyhow!(
+                                "failed to remove move source '{}': {error}; failed to roll back destination '{}': {rollback_error}",
+                                item.source.display(),
+                                dest.display(),
+                            ),
+                            vec![dest.clone()],
+                            false,
                         )),
                     };
                 }
@@ -448,10 +703,13 @@ impl ToolRuntime {
                     None,
                     Some(item.persisted.as_bytes()),
                 );
-                let mut store = self
-                    .hashline_snapshots
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?;
+                let mut store = self.hashline_snapshots.lock().map_err(|_| {
+                    filesystem_mutation_error(
+                        anyhow::anyhow!("hashline snapshot store mutex poisoned"),
+                        vec![item.source.clone(), dest.clone()],
+                        true,
+                    )
+                })?;
                 store.relocate(&item.source, dest);
                 let tag = store.record(dest, &item.after, all_line_numbers(&item.after));
                 store.invalidate(&item.source);
@@ -459,6 +717,11 @@ impl ToolRuntime {
                     path: dest.to_string_lossy().into_owned(),
                     header: format_hashline_header(&dest.to_string_lossy(), &tag),
                     op: "move".to_string(),
+                    changed: true,
+                    touched_paths: vec![
+                        item.source.to_string_lossy().into_owned(),
+                        dest.to_string_lossy().into_owned(),
+                    ],
                 })
             }
             None => {
@@ -473,7 +736,13 @@ impl ToolRuntime {
                 let tag = self
                     .hashline_snapshots
                     .lock()
-                    .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?
+                    .map_err(|_| {
+                        filesystem_mutation_error(
+                            anyhow::anyhow!("hashline snapshot store mutex poisoned"),
+                            vec![item.source.clone()],
+                            true,
+                        )
+                    })?
                     .record(&item.source, &item.after, all_line_numbers(&item.after));
                 Ok(SectionCommitResult {
                     path: item.source.to_string_lossy().into_owned(),
@@ -484,6 +753,8 @@ impl ToolRuntime {
                         "update"
                     }
                     .to_string(),
+                    changed: item.after != item.normalized,
+                    touched_paths: vec![item.source.to_string_lossy().into_owned()],
                 })
             }
         }
@@ -495,6 +766,8 @@ struct SectionCommitResult {
     path: String,
     header: String,
     op: String,
+    changed: bool,
+    touched_paths: Vec<String>,
 }
 
 fn collect_lock_paths(resolved: &[ResolvedSection]) -> anyhow::Result<Vec<PathBuf>> {
@@ -640,6 +913,18 @@ fn hash_edit_success_content(
     }
     lines.join("\n")
 }
+fn line_stats(before: &str, after: &str, deleted: bool) -> (usize, usize) {
+    if deleted {
+        return (0, before.lines().count());
+    }
+    let diff = similar::TextDiff::from_lines(before, after);
+    diff.ops()
+        .iter()
+        .filter(|op| op.tag() != similar::DiffTag::Equal)
+        .fold((0, 0), |(added, removed), op| {
+            (added + op.new_range().len(), removed + op.old_range().len())
+        })
+}
 
 fn format_warning(warning: &ParseWarning) -> String {
     match warning {
@@ -653,9 +938,15 @@ fn format_warning(warning: &ParseWarning) -> String {
     }
 }
 
-fn append_diff(out: &mut String, source: &Path, dest: Option<&Path>, before: &str, after: &str) {
+fn append_diff(
+    out: &mut String,
+    source: &Path,
+    dest: Option<&Path>,
+    before: &str,
+    after: &str,
+) -> bool {
     if before == after && dest.is_none() {
-        return;
+        return false;
     }
     if !out.is_empty() {
         out.push('\n');
@@ -668,45 +959,46 @@ fn append_diff(out: &mut String, source: &Path, dest: Option<&Path>, before: &st
         source.display(),
         display.display()
     ));
-    let old_lines = before.lines().collect::<Vec<_>>();
-    let new_lines = after.lines().collect::<Vec<_>>();
-    out.push_str(&format!(
-        "\n@@ -1,{} +1,{} @@",
-        old_lines.len(),
-        new_lines.len()
-    ));
-    let max = old_lines.len().max(new_lines.len()).min(200);
-    for index in 0..max {
-        match (old_lines.get(index), new_lines.get(index)) {
-            (Some(old), Some(new)) if old == new => {
-                out.push('\n');
-                out.push(' ');
-                out.push_str(old);
+    if out.len() > HASH_EDIT_OUTPUT_MAX_BYTES {
+        return true;
+    }
+    let diff = similar::TextDiff::from_lines(before, after);
+    for op in diff.ops() {
+        if op.tag() == similar::DiffTag::Equal {
+            continue;
+        }
+        let old_start = if op.old_range().is_empty() {
+            op.old_range().start
+        } else {
+            op.old_range().start + 1
+        };
+        let new_start = if op.new_range().is_empty() {
+            op.new_range().start
+        } else {
+            op.new_range().start + 1
+        };
+        out.push_str(&format!(
+            "\n@@ -{},{old_len} +{},{new_len} @@",
+            old_start,
+            new_start,
+            old_len = op.old_range().len(),
+            new_len = op.new_range().len(),
+        ));
+        for change in diff.iter_changes(op) {
+            let (prefix, value) = match change.tag() {
+                similar::ChangeTag::Delete => ('-', change.value()),
+                similar::ChangeTag::Insert => ('+', change.value()),
+                similar::ChangeTag::Equal => (' ', change.value()),
+            };
+            out.push('\n');
+            out.push(prefix);
+            out.push_str(value.trim_end_matches(['\r', '\n']));
+            if out.len() > HASH_EDIT_OUTPUT_MAX_BYTES {
+                return true;
             }
-            (Some(old), Some(new)) => {
-                out.push('\n');
-                out.push('-');
-                out.push_str(old);
-                out.push('\n');
-                out.push('+');
-                out.push_str(new);
-            }
-            (Some(old), None) => {
-                out.push('\n');
-                out.push('-');
-                out.push_str(old);
-            }
-            (None, Some(new)) => {
-                out.push('\n');
-                out.push('+');
-                out.push_str(new);
-            }
-            (None, None) => {}
         }
     }
-    if old_lines.len().max(new_lines.len()) > max {
-        out.push_str("\n[truncated: diff preview limited]");
-    }
+    false
 }
 
 fn bounded_hash_edit_output(text: &str) -> String {
@@ -722,14 +1014,17 @@ fn bounded_hash_edit_output(text: &str) -> String {
         &text[..end]
     )
 }
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
-        agent::cancellation::AgentCancellation, tools::hash_edit::format::compute_file_hash,
+    use super::super::{
+        format::compute_file_hash,
+        input::{SplitOptions, parse_input},
     };
+    use super::*;
+    use crate::agent::cancellation::AgentCancellation;
+    use crate::tools::ToolRuntime;
     use serde_json::json;
+    use std::fs;
     use std::sync::{Arc, atomic::AtomicBool};
 
     fn read_tag(runtime: &ToolRuntime, path: &str, text: &str) -> String {
@@ -917,6 +1212,368 @@ mod tests {
         );
         assert!(!existing_dest.success);
         assert!(existing_dest.content.contains("already exists"));
+    }
+    #[test]
+    fn hash_edit_success_metadata_covers_update_move_delete_and_noop() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+
+        fs::write(dir.path().join("update.txt"), "one\ntwo\n").unwrap();
+        let update_tag = read_tag(&runtime, "update.txt", "one\ntwo\n");
+        let update = runtime.dispatch(
+            "hash_edit",
+            json!({"input": format!("[update.txt#{update_tag}]\nSWAP 2.=2:\n+TWO")}),
+        );
+        assert!(update.success, "{}", update.content);
+        assert_eq!(update.metadata["outcome"], "success");
+        assert_eq!(update.metadata["sections"], 1);
+        assert_eq!(update.metadata["committed"], 1);
+        assert_eq!(update.metadata["added"], 1);
+        assert_eq!(update.metadata["removed"], 1);
+        assert_eq!(update.metadata["stale_recovery"], false);
+        assert_eq!(update.metadata["files"][0]["path"], "update.txt");
+        assert_eq!(update.metadata["files"][0]["operation"], "update");
+        assert_eq!(update.metadata["files"][0]["status"], "committed");
+
+        fs::write(dir.path().join("move.txt"), "one\n").unwrap();
+        let move_tag = read_tag(&runtime, "move.txt", "one\n");
+        let moved = runtime.dispatch(
+            "hash_edit",
+            json!({"input": format!("[move.txt#{move_tag}]\nMV moved.txt")}),
+        );
+        assert!(moved.success, "{}", moved.content);
+        assert_eq!(moved.metadata["files"][0]["path"], "move.txt");
+        assert_eq!(moved.metadata["files"][0]["destination"], "moved.txt");
+        assert_eq!(moved.metadata["files"][0]["operation"], "move");
+        assert_eq!(moved.metadata["added"], 0);
+        assert_eq!(moved.metadata["removed"], 0);
+
+        fs::write(dir.path().join("delete.txt"), "one\ntwo\n").unwrap();
+        let delete_tag = read_tag(&runtime, "delete.txt", "one\ntwo\n");
+        let deleted = runtime.dispatch(
+            "hash_edit",
+            json!({"input": format!("[delete.txt#{delete_tag}]\nREM")}),
+        );
+        assert!(deleted.success, "{}", deleted.content);
+        assert_eq!(deleted.metadata["files"][0]["operation"], "delete");
+        assert_eq!(deleted.metadata["added"], 0);
+        assert_eq!(deleted.metadata["removed"], 2);
+
+        fs::write(dir.path().join("noop.txt"), "same\n").unwrap();
+        let noop_tag = read_tag(&runtime, "noop.txt", "same\n");
+        let noop = runtime.dispatch(
+            "hash_edit",
+            json!({"input": format!("[noop.txt#{noop_tag}]\nSWAP 1.=1:\n+same")}),
+        );
+        assert!(noop.success, "{}", noop.content);
+        assert_eq!(noop.metadata["files"][0]["operation"], "noop");
+        assert_eq!(noop.metadata["added"], 0);
+        assert_eq!(noop.metadata["removed"], 0);
+    }
+
+    #[test]
+    fn hash_edit_stale_metadata_has_typed_tags_and_section_count() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+
+        let result = runtime.dispatch("hash_edit", json!({"input":"[a.txt#ABCD]\nDEL 1"}));
+
+        assert!(!result.success);
+        assert_eq!(result.metadata["outcome"], "stale_tag");
+        assert_eq!(result.metadata["error_kind"], "stale_tag");
+        assert_eq!(result.metadata["path"], "a.txt");
+        assert_eq!(result.metadata["expected_tag"], "ABCD");
+        assert_eq!(result.metadata["current_tag"], compute_file_hash("one\n"));
+        assert_eq!(result.metadata["sections"], 1);
+        assert_eq!(result.metadata["committed"], 0);
+    }
+
+    #[test]
+    fn hash_edit_success_metadata_marks_stale_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+        fs::write(dir.path().join("a.txt"), old).unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let tag = read_tag(&runtime, "a.txt", old);
+        fs::write(
+            dir.path().join("a.txt"),
+            "one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n",
+        )
+        .unwrap();
+
+        let result = runtime.dispatch(
+            "hash_edit",
+            json!({"input": format!("[a.txt#{tag}]\nSWAP 1.=1:\n+ONE")}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.metadata["stale_recovery"], true);
+        assert_eq!(result.metadata["files"][0]["stale_recovery"], true);
+    }
+
+    #[test]
+    fn hash_edit_partial_metadata_is_deterministic_after_prior_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        fs::write(dir.path().join("b.txt"), "two\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let tag_a = read_tag(&runtime, "a.txt", "one\n");
+        let tag_b = read_tag(&runtime, "b.txt", "two\n");
+        let input = format!("[a.txt#{tag_a}]\nSWAP 1.=1:\n+ONE\n[b.txt#{tag_b}]\nMV c.txt");
+        let sections = parse_input(
+            &input,
+            SplitOptions {
+                cwd: Some(runtime.cwd_canonical.clone()),
+                path: None,
+            },
+        )
+        .unwrap();
+        let resolved = runtime.resolve_hash_edit_sections(sections).unwrap();
+        let prepared = runtime.prepare_hash_edit_sections(resolved).unwrap();
+        fs::write(dir.path().join("c.txt"), "race\n").unwrap();
+
+        let error = runtime
+            .commit_hash_edit_sections(&prepared, input.len(), &AgentCancellation::default())
+            .unwrap_err();
+        let partial = error.downcast_ref::<PartialCommitError>().unwrap();
+        let metadata = &partial.metadata;
+        assert_eq!(metadata["outcome"], "partial");
+        assert_eq!(metadata["error_kind"], "write");
+        assert_eq!(metadata["sections"], 2);
+        assert_eq!(metadata["committed"], 1);
+        assert_eq!(metadata["changed"], 1);
+        assert_eq!(metadata["added"], 1);
+        assert_eq!(metadata["removed"], 1);
+        assert_eq!(metadata["files"][0]["status"], "committed");
+        assert_eq!(metadata["files"][1]["status"], "failed");
+        assert_eq!(metadata["files"][1]["destination"], "c.txt");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+            "ONE\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("b.txt")).unwrap(),
+            "two\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("c.txt")).unwrap(),
+            "race\n"
+        );
+    }
+
+    #[test]
+    fn hash_edit_partial_cancellation_metadata_preserves_committed_state() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        fs::write(dir.path().join("b.txt"), "two\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let tag_a = read_tag(&runtime, "a.txt", "one\n");
+        let tag_b = read_tag(&runtime, "b.txt", "two\n");
+        let input = format!("[a.txt#{tag_a}]\nSWAP 1.=1:\n+ONE\n[b.txt#{tag_b}]\nSWAP 1.=1:\n+TWO");
+        let sections = parse_input(&input, SplitOptions::default()).unwrap();
+        let resolved = runtime.resolve_hash_edit_sections(sections).unwrap();
+        let prepared = runtime.prepare_hash_edit_sections(resolved).unwrap();
+        let results = vec![SectionCommitResult {
+            path: "a.txt".to_string(),
+            header: "[a.txt#ABCD]".to_string(),
+            op: "update".to_string(),
+            changed: true,
+            touched_paths: vec!["a.txt".to_string()],
+        }];
+        let cancellation = anyhow::Error::new(crate::agent::cancellation::AgentRunCanceled);
+
+        let partial = commit_error(&prepared, &results, 1, cancellation);
+
+        assert_eq!(partial.metadata["error_kind"], "canceled");
+        assert_eq!(partial.metadata["committed"], 1);
+        assert_eq!(partial.metadata["changed"], 1);
+        assert_eq!(partial.metadata["files"][0]["status"], "committed");
+        assert_eq!(partial.metadata["files"][1]["status"], "canceled");
+    }
+
+    #[test]
+    fn hash_edit_first_pre_mutation_failure_is_not_partial() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let tag = read_tag(&runtime, "a.txt", "one\n");
+        let input = format!("[a.txt#{tag}]\nSWAP 1.=1:\n+ONE\nMV b.txt");
+        let sections = parse_input(&input, SplitOptions::default()).unwrap();
+        let resolved = runtime.resolve_hash_edit_sections(sections).unwrap();
+        let prepared = runtime.prepare_hash_edit_sections(resolved).unwrap();
+        fs::write(dir.path().join("b.txt"), "race\n").unwrap();
+
+        let error = runtime
+            .commit_hash_edit_sections(&prepared, input.len(), &AgentCancellation::default())
+            .unwrap_err();
+        let failure = error.downcast_ref::<PartialCommitError>().unwrap();
+
+        assert_eq!(failure.metadata["outcome"], "failure");
+        assert_eq!(failure.metadata["committed"], 0);
+        assert_eq!(failure.metadata["changed"], 0);
+        assert_eq!(failure.metadata["files"][0]["added"], 0);
+        assert_eq!(failure.metadata["files"][0]["removed"], 0);
+        assert_eq!(failure.metadata["files"][0]["status"], "failed");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+            "one\n"
+        );
+    }
+
+    #[test]
+    fn hash_edit_first_post_mutation_failure_reports_disk_change() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let tag = read_tag(&runtime, "a.txt", "one\n");
+        let input = format!("[a.txt#{tag}]\nSWAP 1.=1:\n+ONE");
+        let sections = parse_input(&input, SplitOptions::default()).unwrap();
+        let resolved = runtime.resolve_hash_edit_sections(sections).unwrap();
+        let prepared = runtime.prepare_hash_edit_sections(resolved).unwrap();
+        let snapshots = Arc::clone(&runtime.hashline_snapshots);
+        let _ = std::thread::spawn(move || {
+            let _guard = snapshots.lock().unwrap();
+            panic!("poison snapshot store");
+        })
+        .join();
+
+        let error = runtime
+            .commit_hash_edit_sections(&prepared, input.len(), &AgentCancellation::default())
+            .unwrap_err();
+        let partial = error.downcast_ref::<PartialCommitError>().unwrap();
+
+        assert_eq!(partial.metadata["outcome"], "partial");
+        assert_eq!(partial.metadata["committed"], 1);
+        assert_eq!(partial.metadata["changed"], 1);
+        assert_eq!(
+            partial.metadata["files"][0]["status"],
+            "committed_with_error"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+            "ONE\n"
+        );
+    }
+
+    #[test]
+    fn hash_edit_noop_post_write_failure_does_not_claim_content_change() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "same\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let tag = read_tag(&runtime, "a.txt", "same\n");
+        let input = format!("[a.txt#{tag}]\nSWAP 1.=1:\n+same");
+        let sections = parse_input(&input, SplitOptions::default()).unwrap();
+        let resolved = runtime.resolve_hash_edit_sections(sections).unwrap();
+        let prepared = runtime.prepare_hash_edit_sections(resolved).unwrap();
+        let error = filesystem_mutation_error(
+            anyhow::anyhow!("snapshot failure"),
+            vec![prepared[0].source.clone()],
+            true,
+        );
+
+        let partial = commit_error(&prepared, &[], 0, error);
+
+        assert_eq!(partial.metadata["outcome"], "partial");
+        assert_eq!(partial.metadata["committed"], 1);
+        assert_eq!(partial.metadata["changed"], 0);
+        assert_eq!(
+            partial.metadata["files"][0]["status"],
+            "committed_with_error"
+        );
+    }
+
+    #[test]
+    fn hash_edit_undurable_update_counts_as_committed() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let tag = read_tag(&runtime, "a.txt", "one\n");
+        let input = format!("[a.txt#{tag}]\nSWAP 1.=1:\n+ONE");
+        let sections = parse_input(&input, SplitOptions::default()).unwrap();
+        let resolved = runtime.resolve_hash_edit_sections(sections).unwrap();
+        let prepared = runtime.prepare_hash_edit_sections(resolved).unwrap();
+        let error = crate::persistence::AtomicWriteCommittedButUndurable::test_error(
+            prepared[0].source.clone(),
+        );
+
+        let partial = commit_error(&prepared, &[], 0, error);
+
+        assert_eq!(partial.metadata["outcome"], "partial");
+        assert_eq!(partial.metadata["error_kind"], "undurable");
+        assert_eq!(partial.metadata["committed"], 1);
+        assert_eq!(partial.metadata["changed"], 1);
+        assert_eq!(
+            partial.metadata["files"][0]["status"],
+            "committed_but_undurable"
+        );
+    }
+
+    #[test]
+    fn hash_edit_zero_write_cancellation_has_typed_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = ToolRuntime::new(dir.path()).unwrap();
+        let cancellation = AgentCancellation::new(Arc::new(AtomicBool::new(true)));
+
+        let result = runtime.hash_edit(
+            HashEditArgs {
+                input: "invalid but canceled first".to_string(),
+            },
+            &cancellation,
+        );
+
+        assert!(!result.success);
+        assert_eq!(result.metadata["outcome"], "canceled");
+        assert_eq!(result.metadata["error_kind"], "canceled");
+        assert_eq!(result.metadata["committed"], 0);
+        assert_eq!(result.metadata["changed"], 0);
+    }
+
+    #[test]
+    fn hash_edit_diff_includes_changes_after_line_two_hundred() {
+        let before = (1..=250)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let after = before.replace("line 225", "changed 225");
+        let mut diff = String::new();
+
+        assert!(!append_diff(
+            &mut diff,
+            Path::new("a.txt"),
+            None,
+            &before,
+            &after
+        ));
+
+        assert!(diff.contains("-line 225"), "{diff}");
+        assert!(diff.contains("+changed 225"), "{diff}");
+        assert!(!diff.contains("-line 226"), "{diff}");
+    }
+
+    #[test]
+    fn hash_edit_diff_stops_after_activity_limit_and_formats_insert_range() {
+        let mut insertion = String::new();
+        assert!(!append_diff(
+            &mut insertion,
+            Path::new("a.txt"),
+            None,
+            "one\n",
+            "zero\none\n",
+        ));
+        assert!(insertion.contains("@@ -0,0 +1,1 @@"), "{insertion}");
+
+        let before = "a".repeat(HASH_EDIT_OUTPUT_MAX_BYTES);
+        let after = "b".repeat(HASH_EDIT_OUTPUT_MAX_BYTES);
+        let mut bounded = String::new();
+        assert!(append_diff(
+            &mut bounded,
+            Path::new("a.txt"),
+            None,
+            &before,
+            &after,
+        ));
+        assert!(bounded.len() <= HASH_EDIT_OUTPUT_MAX_BYTES * 2 + 256);
     }
 
     #[test]

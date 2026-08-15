@@ -184,6 +184,26 @@ fn detail_keyboard_scroll_clamps_to_body_viewport_rows_after_sticky_summary() {
 }
 
 #[test]
+fn keyboard_transcript_viewport_uses_transcript_content_width() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let state = MissionControlState::default();
+    let viewports = crate::tui::viewports::key_viewports(area, &state);
+    let transcript_viewport = viewports.transcript.expect("transcript viewport");
+    let transcript_area = crate::tui::render::layout_for(area, &state)
+        .pane_area(crate::tui::render::TuiPane::Transcript)
+        .expect("transcript pane");
+    let text_area = crate::tui::render::content_text_area_for_pane(
+        crate::tui::render::TuiPane::Transcript,
+        transcript_area,
+    );
+    let transcript_width = crate::tui::render::transcript_scroll_view_content_width(text_area);
+    let generic_width = crate::tui::render::scroll_view_content_width(text_area);
+
+    assert_eq!(transcript_viewport.wrap_width, transcript_width.max(1));
+    assert_eq!(generic_width, transcript_width + 1);
+}
+
+#[test]
 fn shifted_printable_prompt_characters_insert_shifted_text() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
@@ -200,7 +220,7 @@ fn shifted_printable_prompt_characters_insert_shifted_text() {
         ('A', 'A'),
         ('!', '!'),
         ('é', 'é'),
-        ('🙂', '🙂'),
+        ('界', '界'),
     ] {
         assert_eq!(
             handle_key(
@@ -1572,7 +1592,7 @@ fn shift_tab_still_cycles_primary_agent_not_right_tab() {
 #[test]
 fn prompt_typing_backspace_delete_edit_at_cursor() {
     let mut state = MissionControlState {
-        input: "ac🙂".to_string(),
+        input: "ac界".to_string(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         prompt_cursor: 1,
         ..Default::default()
@@ -1586,18 +1606,18 @@ fn prompt_typing_backspace_delete_edit_at_cursor() {
         handle_key_with_viewport(key(KeyCode::Char('é')), &mut state, viewport, &[]),
         InputAction::None
     ));
-    assert_eq!(state.input, "aéc🙂");
+    assert_eq!(state.input, "aéc界");
     assert_eq!(state.prompt_cursor, "aé".len());
     assert!(matches!(
         handle_key_with_viewport(key(KeyCode::Delete), &mut state, viewport, &[]),
         InputAction::None
     ));
-    assert_eq!(state.input, "aé🙂");
+    assert_eq!(state.input, "aé界");
     assert!(matches!(
         handle_key_with_viewport(key(KeyCode::Backspace), &mut state, viewport, &[]),
         InputAction::None
     ));
-    assert_eq!(state.input, "a🙂");
+    assert_eq!(state.input, "a界");
 }
 
 #[test]

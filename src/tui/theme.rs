@@ -1,7 +1,4 @@
-use crate::{
-    output::{ActivityKind, ActivityStatus},
-    rendering::DisplayRole,
-};
+use crate::{output::ActivityStatus, rendering::DisplayRole};
 use ratatui::style::{Color, Modifier, Style};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +25,7 @@ pub(crate) struct MissionControlTheme {
 }
 
 pub(crate) const MATRIX_GREEN: MissionControlTheme = MissionControlTheme {
-    background: Color::Reset,
+    background: Color::Rgb(0x24, 0x24, 0x24),
     panel: Color::Rgb(0x00, 0x1a, 0x0a),
     panel_alt: Color::Rgb(0x00, 0x24, 0x0d),
     selection: Color::Rgb(0x00, 0x3d, 0x18),
@@ -210,25 +207,6 @@ impl MissionControlTheme {
         }
     }
 
-    pub(crate) fn kind(self, kind: &ActivityKind, selected: bool, active: bool) -> Style {
-        let bg = if selected && active {
-            self.selection
-        } else {
-            self.background
-        };
-        let fg = match kind {
-            ActivityKind::Tool => self.green_bright,
-            ActivityKind::Hook => self.green_muted,
-            ActivityKind::ProviderContextInjection => self.green_dim,
-            ActivityKind::SubagentBatch => self.cyan_mint,
-            ActivityKind::SubagentTask => self.mint,
-            ActivityKind::Assistant => self.green_neon,
-            ActivityKind::Diagnostic => self.lavender_cool,
-            ActivityKind::Compaction => self.cyan_mint,
-        };
-        Style::new().fg(fg).bg(bg)
-    }
-
     pub(crate) fn label(self, selected: bool, active: bool) -> Style {
         if selected && active {
             self.selection()
@@ -298,7 +276,7 @@ mod tests {
     #[test]
     fn matrix_green_contains_all_prd_palette_tokens() {
         let theme = MATRIX_GREEN;
-        assert_eq!(theme.background, Color::Reset);
+        assert_eq!(theme.background, Color::Rgb(0x24, 0x24, 0x24));
         assert_eq!(theme.panel, Color::Rgb(0x00, 0x1a, 0x0a));
         assert_eq!(theme.panel_alt, Color::Rgb(0x00, 0x24, 0x0d));
         assert_eq!(theme.selection, Color::Rgb(0x00, 0x3d, 0x18));

@@ -1,10 +1,7 @@
 #[cfg(test)]
 use super::CARD_LAYOUT_MIN_WIDTH;
 use super::visual_lines::{TranscriptVisualLine, visual_line_rows, visual_lines};
-use crate::{
-    output::ActivityId,
-    tui::{state::MissionControlState, transcript},
-};
+use crate::tui::{state::MissionControlState, transcript};
 
 fn copy_position_for_visual_cell(
     line: &TranscriptVisualLine,
@@ -52,7 +49,9 @@ pub(crate) fn text_position_for_visual_cell(
         let next_row = current_row.saturating_add(rows);
         if visual_row < next_row {
             if !line.copyable {
-                return None;
+                return Some(crate::tui::input::selection::TextPosition::new(
+                    byte_base, visual_row, column,
+                ));
             }
             let row_in_line = visual_row.saturating_sub(current_row);
             let position = copy_position_for_visual_cell(line, row_in_line, column, wrap_width)?;
@@ -66,30 +65,6 @@ pub(crate) fn text_position_for_visual_cell(
         if line.copyable {
             byte_base = byte_base.saturating_add(line.copy_text.len());
         }
-    }
-    None
-}
-
-pub(crate) fn activity_button_for_visual_cell(
-    state: &MissionControlState,
-    visual_row: usize,
-    column: usize,
-    wrap_width: u16,
-) -> Option<ActivityId> {
-    let lines = visual_lines(state, wrap_width);
-    let mut current_row = 0usize;
-    for line in &lines {
-        let rows = visual_line_rows(line, wrap_width);
-        let next_row = current_row.saturating_add(rows);
-        if visual_row < next_row {
-            let button = line.activity_button.as_ref()?;
-            let row_in_line = visual_row.saturating_sub(current_row);
-            return (row_in_line == 0
-                && column >= usize::from(button.start_column)
-                && column < usize::from(button.end_column))
-            .then(|| button.activity_id.clone());
-        }
-        current_row = next_row;
     }
     None
 }

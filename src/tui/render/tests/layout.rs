@@ -50,7 +50,7 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
         .iter()
         .map(|cell| cell.symbol())
         .collect::<String>();
-    assert!(rendered.contains(&format!("🤘 MAGI-CODE v{}🤘", env!("CARGO_PKG_VERSION"))));
+    assert!(rendered.contains(&format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))));
     assert!(!rendered.contains("bash preview"));
     assert!(!rendered.contains("Header"));
     assert!(!rendered.contains("Mission Control"));
@@ -86,7 +86,7 @@ fn render_body_starts_with_transcript_title_strip() {
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
     assert_eq!(layout.transcript.y, 0);
-    assert_eq!(session.1, layout.transcript.y);
+    assert_eq!(session.1, layout.transcript.y + 1);
     assert!(find_text(buffer, "Transcript [Alt-1]").is_none());
     assert!(find_text(buffer, "MAGI-CODE").is_some());
     assert_ne!(
@@ -96,6 +96,16 @@ fn render_body_starts_with_transcript_title_strip() {
     assert_ne!(
         buffer[(layout.transcript.x, layout.transcript.y)].symbol(),
         "└"
+    );
+    let title_area = transcript_title_area_for_pane(layout.transcript);
+    let text_area = transcript_text_area_for_pane(layout.transcript);
+    assert_eq!(title_area, Rect::new(1, 1, layout.transcript.width - 2, 1));
+    assert_eq!(text_area.x, layout.transcript.x + 1);
+    assert_eq!(text_area.width, layout.transcript.width - 2);
+    assert_eq!(text_area.y, layout.transcript.y + 2);
+    assert_eq!(
+        text_area.y + text_area.height,
+        layout.transcript.y + layout.transcript.height - 1
     );
 }
 
@@ -137,16 +147,16 @@ fn render_transcript_tints_non_assistant_body_text_by_role() {
 
     let user_body = find_text(buffer, "user body").unwrap();
     assert_eq!(buffer[user_body].fg, MATRIX_GREEN.mint);
-    assert_eq!(buffer[user_body].bg, MATRIX_GREEN.background);
+    assert_eq!(buffer[user_body].bg, MATRIX_GREEN.panel);
     assert!(!buffer[user_body].modifier.contains(Modifier::DIM));
 
     let assistant_body = find_text(buffer, "assistant body").unwrap();
     assert_eq!(buffer[assistant_body].fg, MATRIX_GREEN.text);
-    assert_eq!(buffer[assistant_body].bg, MATRIX_GREEN.background);
+    assert_eq!(buffer[assistant_body].bg, MATRIX_GREEN.panel);
 
     let tool_body = find_text(buffer, "tool body").unwrap();
     assert_eq!(buffer[tool_body].fg, MATRIX_GREEN.cyan_mint);
-    assert_eq!(buffer[tool_body].bg, MATRIX_GREEN.background);
+    assert_eq!(buffer[tool_body].bg, MATRIX_GREEN.panel);
     assert!(buffer[tool_body].modifier.contains(Modifier::DIM));
 
     let error_label = find_text(buffer, "Error").unwrap();
@@ -161,7 +171,7 @@ fn render_transcript_tints_non_assistant_body_text_by_role() {
 
     let session_body = find_text(buffer, "session body").unwrap();
     assert_eq!(buffer[session_body].fg, MATRIX_GREEN.green_muted);
-    assert_eq!(buffer[session_body].bg, MATRIX_GREEN.background);
+    assert_eq!(buffer[session_body].bg, MATRIX_GREEN.panel);
     assert!(buffer[session_body].modifier.contains(Modifier::DIM));
 }
 

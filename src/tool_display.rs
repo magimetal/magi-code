@@ -22,8 +22,8 @@ pub(crate) fn tool_activity_detail_pending(
 ) -> ToolActivityDetail {
     ToolActivityDetail {
         tool_name: Arc::from(sanitize_display_text(&call.name)),
-        label: Arc::from(sanitize_display_text(&label.into())),
-        params: sanitize_detail_json(&call.arguments),
+        label: Arc::from(sanitize_tool_label(call, &label.into())),
+        params: sanitize_tool_params(call),
         metadata: serde_json::json!({}),
         status,
         output: Arc::from(""),
@@ -37,19 +37,110 @@ pub(crate) fn tool_activity_detail(
     label: impl Into<String>,
     status: ActivityStatus,
 ) -> ToolActivityDetail {
+    let read = is_tool(&call.name, ToolCapability::Read);
     ToolActivityDetail {
         tool_name: Arc::from(sanitize_display_text(&call.name)),
-        label: Arc::from(sanitize_display_text(&label.into())),
-        params: sanitize_detail_json(&call.arguments),
-        metadata: sanitize_detail_json(&result.metadata),
+        label: Arc::from(sanitize_tool_label(call, &label.into())),
+        params: sanitize_tool_params(call),
+        metadata: if read {
+            sanitize_read_metadata(&result.metadata)
+        } else {
+            sanitize_detail_json(&result.metadata)
+        },
         status,
-        output: Arc::from(sanitize_detail_output(&result.content)),
+        output: Arc::from(if read && !result.success {
+            sanitize_read_target(&result.content)
+        } else {
+            sanitize_detail_output(&result.content)
+        }),
         applied_diff: result
             .display
             .edit_diff
             .as_deref()
             .map(sanitize_detail_output)
             .map(Arc::from),
+    }
+}
+
+fn sanitize_tool_label(call: &ToolCall, label: &str) -> String {
+    if is_tool(&call.name, ToolCapability::Read) {
+        sanitize_read_target(label)
+    } else {
+        sanitize_display_text(label)
+    }
+}
+
+fn sanitize_read_target(text: &str) -> String {
+    sanitize_display_text(text)
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect()
+}
+
+fn sanitize_tool_params(call: &ToolCall) -> Value {
+    if ToolCapability::from_dispatch_name(&call.name) == Some(ToolCapability::Read) {
+        sanitize_read_params(&call.arguments)
+    } else {
+        sanitize_detail_json(&call.arguments)
+    }
+}
+
+fn sanitize_read_params(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let mut sanitized = serde_json::Map::new();
+            for (key, value) in object {
+                let key = sanitize_read_target(key);
+                let value = if is_credential_like_key(&key) {
+                    Value::String("<redacted>".to_string())
+                } else {
+                    sanitize_read_params(value)
+                };
+                let key = unique_sanitized_key(&sanitized, key);
+                sanitized.insert(key, value);
+            }
+            Value::Object(sanitized)
+        }
+        Value::Array(values) => Value::Array(values.iter().map(sanitize_read_params).collect()),
+        Value::String(text) => Value::String(sanitize_read_target(text)),
+        other => other.clone(),
+    }
+}
+
+fn sanitize_read_metadata(value: &Value) -> Value {
+    sanitize_read_metadata_value(value, None)
+}
+
+fn sanitize_read_metadata_value(value: &Value, parent_key: Option<&str>) -> Value {
+    match value {
+        Value::Object(object) => {
+            let mut sanitized = serde_json::Map::new();
+            for (key, value) in object {
+                let key = sanitize_display_text(key);
+                let value = if is_credential_like_key(&key) {
+                    Value::String("<redacted>".to_string())
+                } else {
+                    sanitize_read_metadata_value(value, Some(&key))
+                };
+                let key = unique_sanitized_key(&sanitized, key);
+                sanitized.insert(key, value);
+            }
+            Value::Object(sanitized)
+        }
+        Value::Array(values) => Value::Array(
+            values
+                .iter()
+                .map(|value| sanitize_read_metadata_value(value, parent_key))
+                .collect(),
+        ),
+        Value::String(text) => match parent_key {
+            Some("path" | "paths" | "source" | "requested_path" | "url") => {
+                Value::String(sanitize_read_target(text))
+            }
+            Some("error") => Value::String(sanitize_read_target(text)),
+            _ => Value::String(sanitize_detail_output(text)),
+        },
+        other => other.clone(),
     }
 }
 
@@ -312,7 +403,6 @@ fn balanced_json_container_end(text: &str, start: usize) -> Option<usize> {
     }
     None
 }
-
 pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
     format_tool_block_with_options(call, result)
 }
@@ -339,6 +429,8 @@ fn format_tool_block_with_options(call: &ToolCall, result: &ToolResult) -> Strin
     if should_display_output(&call.name, result) {
         let display_content = if use_subagents_safe_output {
             subagents_safe_output(result)
+        } else if is_tool(tool_name, ToolCapability::Read) {
+            sanitize_read_block_output(result)
         } else {
             redact_sensitive_text(&result.content)
         };
@@ -348,6 +440,40 @@ fn format_tool_block_with_options(call: &ToolCall, result: &ToolResult) -> Strin
         }
     }
     block
+}
+
+fn sanitize_read_block_output(result: &ToolResult) -> String {
+    if !result.success {
+        return sanitize_read_target(&result.content);
+    }
+    let results = result
+        .metadata
+        .get("results")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut next_result = 0usize;
+    let mut failed_section = false;
+    result
+        .content
+        .lines()
+        .map(|line| {
+            if let Some(item) = results.get(next_result)
+                && let Some(requested_path) = item.get("requested_path").and_then(Value::as_str)
+                && line == format!("--- FILE: {requested_path} ---")
+            {
+                failed_section = item.get("success").and_then(Value::as_bool) == Some(false);
+                next_result += 1;
+                return sanitize_read_target(line);
+            }
+            if failed_section {
+                sanitize_read_target(line)
+            } else {
+                sanitize_display_text(line)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn should_display_output(_call_name: &str, result: &ToolResult) -> bool {
@@ -431,8 +557,8 @@ fn subagents_summary_line(
 fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &ToolResult) {
     match ToolCapability::from_dispatch_name(&call.name) {
         Some(ToolCapability::Read) => {
-            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
-            push_arg_or_meta_string_array(
+            push_read_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
+            push_read_arg_or_meta_string_array(
                 lines,
                 label::PATHS,
                 &call.arguments,
@@ -779,6 +905,36 @@ fn push_arg_string(lines: &mut Vec<String>, label: &str, args: &Value, key: &str
     }
 }
 
+fn push_read_arg_string(lines: &mut Vec<String>, label: &str, args: &Value, key: &str) {
+    if let Some(value) = args.get(key).and_then(Value::as_str) {
+        lines.push(format!("{label}: {}", sanitize_read_target(value)));
+    }
+}
+
+fn push_read_arg_or_meta_string_array(
+    lines: &mut Vec<String>,
+    label: &str,
+    args: &Value,
+    meta: &Value,
+    key: &str,
+) {
+    let values = args
+        .get(key)
+        .or_else(|| meta.get(key))
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(sanitize_read_target)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if !values.is_empty() {
+        lines.push(format!("{label}: {}", values.join(", ")));
+    }
+}
+
 fn push_arg_or_meta_string_array(
     lines: &mut Vec<String>,
     label: &str,
@@ -892,7 +1048,12 @@ fn is_redacted_metadata_key(key: &str) -> bool {
 }
 
 pub(crate) fn tool_display_label(call: &ToolCall) -> String {
-    redact_sensitive_text(&tool_label(call))
+    let label = tool_label(call);
+    if ToolCapability::from_dispatch_name(&call.name) == Some(ToolCapability::Read) {
+        sanitize_read_target(&label)
+    } else {
+        redact_sensitive_text(&label)
+    }
 }
 
 fn tool_label(call: &ToolCall) -> String {
@@ -1650,6 +1811,129 @@ mod tests {
         assert!(!block.contains("TOTAL_TOKENS:"), "{block}");
         assert!(!block.contains("total_tokens="), "{block}");
         assert!(!block.contains("child output"), "{block}");
+    }
+
+    #[test]
+    fn read_activity_detail_redacts_credentials_and_strips_controls() {
+        let target =
+            "https://user:secret@example.com/file?token=literal\x1b[31m:raw:2-4\nforged\trow";
+        let read_call = call(
+            "read",
+            json!({"path":target, "api_key":"plain-param-secret"}),
+        );
+        let label = format!("read {target}\x1b]0;hidden\x07");
+        let pending =
+            tool_activity_detail_pending(&read_call, label.clone(), ActivityStatus::Running);
+
+        assert_eq!(
+            pending.params["path"],
+            "https://user:secret@example.com/file?token=<redacted>forgedrow"
+        );
+        assert_eq!(pending.params["api_key"], "<redacted>");
+        assert_eq!(
+            pending.label.as_ref(),
+            "read https://user:secret@example.com/file?token=<redacted>forgedrow"
+        );
+        assert_eq!(
+            tool_display_label(&read_call),
+            "read https://user:secret@example.com/file?token=<redacted>forgedrow"
+        );
+
+        let read_result = result(
+            "read",
+            false,
+            "authorization: Bearer useful-error\x1b[2J",
+            json!({
+                "error":"could not read token=literal\x1b]8;;https://bad.example\x1b\\",
+                "api_key":"plain-metadata-secret",
+                "title":"authorization: Bearer metadata-secret",
+                "results":[{
+                    "requested_path":target,
+                    "success":false,
+                    "error":"authorization: Bearer useful-error\x07"
+                }]
+            }),
+        );
+        let detail = tool_activity_detail(&read_call, &read_result, label, ActivityStatus::Failed);
+
+        assert_eq!(detail.metadata["error"], "could not read token=<redacted>");
+        assert_eq!(detail.metadata["api_key"], "<redacted>");
+        assert_eq!(
+            detail.metadata["results"][0]["requested_path"],
+            "https://user:secret@example.com/file?token=<redacted>forgedrow"
+        );
+        assert_eq!(
+            detail.metadata["results"][0]["error"],
+            "authorization: <redacted> <redacted>"
+        );
+        assert_eq!(
+            detail.metadata["title"],
+            "authorization: <redacted> <redacted>"
+        );
+        assert_eq!(
+            detail.output.as_ref(),
+            "authorization: <redacted> <redacted>"
+        );
+    }
+
+    #[test]
+    fn generic_activity_detail_keeps_credential_redaction() {
+        let generic_call = call(
+            "bash",
+            json!({"command":"printf hi", "api_key":"plain-secret"}),
+        );
+        let detail = tool_activity_detail(
+            &generic_call,
+            &result(
+                "bash",
+                false,
+                "authorization: Bearer useful-error",
+                json!({"access_token":"plain-token"}),
+            ),
+            "bash token=label-secret",
+            ActivityStatus::Failed,
+        );
+
+        assert_eq!(detail.params["api_key"], "<redacted>");
+        assert_eq!(detail.metadata["access_token"], "<redacted>");
+        assert_eq!(detail.label.as_ref(), "bash token=<redacted>");
+        assert!(!detail.output.contains("useful-error"));
+        assert!(detail.output.contains("<redacted>"));
+    }
+
+    #[test]
+    fn read_tool_block_preserves_resource_headers_and_errors_but_redacts_content() {
+        let target = "https://user:secret@example.com/file?token=literal\x1b[31m:2-4";
+        let content = format!(
+            "--- FILE: {target} ---\nERROR: authorization: Bearer file-secret\n\n--- FILE: missing ---\nERROR: authorization: Bearer useful-error\x1b]0;hidden\x07"
+        );
+        let block = format_tool_block(
+            &call("read", json!({"paths":[target, "missing"]})),
+            &result(
+                "read",
+                true,
+                &content,
+                json!({
+                    "results":[
+                        {"requested_path":target,"success":true},
+                        {"requested_path":"missing","success":false,"error":"authorization: Bearer useful-error"}
+                    ]
+                }),
+            ),
+        );
+
+        assert!(
+            block.contains("--- FILE: https://user:secret@example.com/file?token=<redacted>"),
+            "{block}"
+        );
+        assert!(
+            block.contains("ERROR: authorization: <redacted> <redacted>"),
+            "{block}"
+        );
+        assert!(!block.contains("file-secret"), "{block}");
+        assert!(!block.contains("useful-error"), "{block}");
+        assert!(!block.contains("hidden"), "{block}");
+        assert!(!block.contains('\x1b'), "{block}");
     }
 
     #[test]

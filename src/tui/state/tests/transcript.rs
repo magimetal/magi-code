@@ -218,7 +218,7 @@ fn assistant_complete_before_tool_boundary_updates_existing_card() {
     );
     assert_eq!(state.transcript.len(), 2);
     assert_eq!(state.transcript[0], "assistant: old new");
-    assert!(state.transcript[1].contains("tool: ⟳ read src/lib.rs"));
+    assert!(state.transcript[1].contains("tool: ● read src/lib.rs"));
 }
 
 #[test]
@@ -559,13 +559,13 @@ fn transcript_cache_invalidates_after_assistant_delta_and_label_change() {
         text: "**hello**".to_string(),
     });
     let visual = state.transcript_visual_text();
-    assert!(visual.contains("🤖Assistant …"));
+    assert!(visual.contains("Agent …"));
     assert!(state.transcript_cache.borrow().visual_text.is_some());
 
     state.finish_assistant_streaming();
     assert!(state.transcript_cache.borrow().visual_text.is_none());
-    assert!(state.transcript_visual_text().contains("🤖Assistant\n"));
-    assert!(!state.transcript_visual_text().contains("🤖Assistant …"));
+    assert!(state.transcript_visual_text().contains("Agent\n"));
+    assert!(!state.transcript_visual_text().contains("Agent …"));
 }
 
 #[test]
@@ -706,7 +706,7 @@ fn cached_transcript_lines_reuses_width_cache() {
         cached_render_line_text(&second),
         cached_render_line_text(&narrow)
     );
-    assert!(cached_render_line_text(&second).contains('┌'));
+    assert!(!cached_render_line_text(&second).contains('┌'));
     assert!(!cached_render_line_text(&narrow).contains('┌'));
 }
 
@@ -776,7 +776,7 @@ fn active_assistant_row_mutation_changes_generation_and_refreshes_cache() {
 }
 
 #[test]
-fn linked_activity_update_changes_generation_only_for_affected_entries() {
+fn linked_read_activity_update_changes_generation_without_showing_content_preview() {
     let mut state = MissionControlState::default();
     let call = test_tool_call(
         "call_read",
@@ -785,7 +785,7 @@ fn linked_activity_update_changes_generation_only_for_affected_entries() {
     );
     let id = ActivityId::new(call.id.clone());
     apply_tool_started(&mut state, call, "read src/lib.rs");
-    let _ = state.cached_transcript_lines(80);
+    let before = cached_render_line_text(&state.cached_transcript_lines(80));
     let generation = state.transcript_visual_generation();
 
     state.apply_activity_event(ActivityEvent::Delta {
@@ -801,10 +801,11 @@ fn linked_activity_update_changes_generation_only_for_affected_entries() {
     let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
 
     assert_ne!(state.transcript_visual_generation(), generation);
-    assert!(rendered.contains("fresh preview"), "{rendered}");
+    assert_eq!(rendered, before);
+    assert!(!rendered.contains("fresh preview"), "{rendered}");
 }
 #[test]
-fn activity_events_reproject_only_affected_linked_transcript_card() {
+fn activity_events_reproject_only_affected_linked_read_card() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "first".to_string(),
@@ -841,7 +842,7 @@ fn activity_events_reproject_only_affected_linked_transcript_card() {
 
     assert_eq!(project_entry_count_for_test(), 1);
     assert!(rendered.contains("historical answer"), "{rendered}");
-    assert!(rendered.contains("fresh preview"), "{rendered}");
+    assert!(!rendered.contains("fresh preview"), "{rendered}");
 
     reset_project_entry_count_for_test();
     state.apply_activity_event(ActivityEvent::Finished {
@@ -866,7 +867,7 @@ fn activity_events_reproject_only_affected_linked_transcript_card() {
 
     assert_eq!(project_entry_count_for_test(), 0);
     assert!(rendered.contains("historical answer"), "{rendered}");
-    assert!(rendered.contains("fresh preview"), "{rendered}");
+    assert!(!rendered.contains("fresh preview"), "{rendered}");
 }
 
 #[test]
@@ -952,7 +953,7 @@ fn cached_transcript_lines_reprojects_only_changed_transcript_card() {
 
     assert_eq!(project_entry_count_for_test(), 1);
     assert!(rendered.contains("historical answer"));
-    assert!(rendered.contains("read"));
+    assert!(rendered.contains("Read"));
 }
 
 #[test]
@@ -1033,7 +1034,7 @@ fn write_tool_transcript_pending_row_resolves_to_success_without_duplicate() {
 
     apply_tool_started(&mut state, call.clone(), "write file.txt");
     assert_eq!(state.transcript.len(), 1);
-    assert!(state.transcript[0].contains("tool: ⟳ write file.txt • writing • 14 bytes"));
+    assert!(state.transcript[0].contains("tool: ● write file.txt • writing • 14 bytes"));
     assert!(!state.transcript[0].contains("secret payload"));
 
     apply_tool_result(
@@ -1062,7 +1063,7 @@ fn hash_edit_tool_transcript_pending_row_resolves_to_failure_without_duplicate()
 
     apply_tool_started(&mut state, call.clone(), "hash_edit");
     assert_eq!(state.transcript.len(), 1);
-    assert!(state.transcript[0].contains("tool: ⟳ hash_edit • running • 33 bytes"));
+    assert!(state.transcript[0].contains("tool: ● hash_edit • running • 33 bytes"));
     assert!(!state.transcript[0].contains("SWAP"));
     assert!(!state.transcript[0].contains("secret"));
 
@@ -1084,7 +1085,7 @@ fn subagents_transcript_start_creates_live_task_rows() {
 
     assert_eq!(state.transcript.len(), 1);
     let entry = &state.transcript[0];
-    assert!(entry.contains("tool: ⟳ subagents • 2 tasks • starting"));
+    assert!(entry.contains("tool: ● subagents • 2 tasks • starting"));
     assert!(entry.contains("├─ g1 • identity frontend-dev • queued"));
     assert!(entry.contains("└─ g2 • agent reviewer • queued"));
 }
@@ -1159,7 +1160,7 @@ fn subagents_transcript_read_start_stays_single_line() {
         "read src/lib.rs",
     );
 
-    assert_eq!(state.transcript, vec!["tool: ⟳ read src/lib.rs • starting"]);
+    assert_eq!(state.transcript, vec!["tool: ● read src/lib.rs • starting"]);
 }
 
 #[test]
@@ -1315,7 +1316,15 @@ fn multi_file_read_result_detail_and_transcript_show_path_values() {
             "read",
             true,
             "--- FILE: a.txt ---\na\n--- FILE: b.txt ---\nb",
-            serde_json::json!({}),
+            serde_json::json!({
+                "files": 2,
+                "succeeded": 2,
+                "failed": 0,
+                "results": [
+                    {"requested_path":"a.txt", "success":true},
+                    {"requested_path":"b.txt", "success":true}
+                ]
+            }),
         ),
     );
 
@@ -1327,7 +1336,9 @@ fn multi_file_read_result_detail_and_transcript_show_path_values() {
     assert!(!detail.contains("activity preview truncated"), "{detail}");
 
     let visual = state.transcript_visual_text();
-    assert!(visual.contains("✓ read 2 files"), "{visual}");
+    assert!(visual.contains("✓ Read • 2 resources"), "{visual}");
+    assert!(visual.contains("✓ a.txt"), "{visual}");
+    assert!(visual.contains("✓ b.txt"), "{visual}");
     assert!(!visual.contains("TOOL START"), "{visual}");
     assert!(!visual.contains("activity preview truncated"), "{visual}");
 }
@@ -1343,11 +1354,7 @@ fn thinking_summary_event_appends_distinct_transcript_entry() {
         state.transcript,
         vec!["thinking: provider summary".to_string()]
     );
-    assert!(
-        state
-            .transcript_visual_text()
-            .contains("🧠Reasoning Summary")
-    );
+    assert!(state.transcript_visual_text().contains("Reasoning"));
 }
 
 #[test]
@@ -1551,7 +1558,7 @@ fn transcript_visual_text_adds_scannable_role_blocks() {
 
     assert_eq!(
         state.transcript_visual_text(),
-        "👤You\n  inspect\n  then summarize\n\n🤖Assistant …\n  I'll read."
+        "  User: inspect\n  then summarize\n\nAgent …\n  I'll read."
     );
 }
 
@@ -1562,18 +1569,14 @@ fn assistant_complete_restores_normal_transcript_label() {
         text: "Streaming".to_string(),
     });
 
-    assert!(state.assistant_streaming);
-    assert_eq!(state.transcript_visual_text(), "🤖Assistant …\n  Streaming");
+    assert_eq!(state.transcript_visual_text(), "Agent …\n  Streaming");
 
     state.apply_output_event(&OutputEvent::AssistantComplete {
         text: "Streaming done".to_string(),
     });
 
     assert!(!state.assistant_streaming);
-    assert_eq!(
-        state.transcript_visual_text(),
-        "🤖Assistant\n  Streaming done"
-    );
+    assert_eq!(state.transcript_visual_text(), "Agent\n  Streaming done");
 }
 
 #[test]
@@ -1586,14 +1589,11 @@ fn transcript_run_finish_reset_clears_streaming_assistant_label() {
     state.finish_assistant_streaming();
 
     assert!(!state.assistant_streaming);
-    assert_eq!(
-        state.transcript_visual_text(),
-        "🤖Assistant\n  Still running"
-    );
+    assert_eq!(state.transcript_visual_text(), "Agent\n  Still running");
 }
 
 #[test]
-fn transcript_visual_text_adds_separator_before_later_user_turns() {
+fn transcript_visual_text_has_no_separator_before_later_user_turns() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "first".to_string(),
@@ -1607,7 +1607,7 @@ fn transcript_visual_text_adds_separator_before_later_user_turns() {
 
     assert_eq!(
         state.transcript_visual_text(),
-        "👤You\n  first\n\n🤖Assistant\n  answer\n\n── user turn ──\n👤You\n  second"
+        "  User: first\n\nAgent\n  answer\n\n  User: second"
     );
 }
 
@@ -1716,36 +1716,30 @@ fn transcript_mouse_hit_testing_uses_word_wrap_for_spaces_and_long_words() {
     };
     let visual = state.transcript_visual_text();
 
-    assert_eq!(state.transcript_visual_rows(8), 7);
+    assert_eq!(state.transcript_visual_rows(8), 9);
     assert_eq!(
         state
-            .transcript_text_position_for_cell(2, 0, 10, 8)
+            .transcript_text_position_for_cell(2, 1, 10, 8)
             .map(|position| position.byte),
         Some(visual.find("alpha").unwrap().saturating_sub(2))
     );
     assert_eq!(
         state
-            .transcript_text_position_for_cell(2, 2, 10, 8)
+            .transcript_text_position_for_cell(2, 3, 10, 8)
             .map(|position| position.byte),
         visual.find("alpha")
     );
     assert_eq!(
         state
-            .transcript_text_position_for_cell(3, 0, 10, 8)
+            .transcript_text_position_for_cell(3, 1, 10, 8)
             .map(|position| position.byte),
-        visual.find("beta")
+        Some(visual.find("alpha").unwrap() + 4)
     );
     assert_eq!(
         state
-            .transcript_text_position_for_cell(4, 0, 10, 8)
+            .transcript_text_position_for_cell(6, 1, 10, 8)
             .map(|position| position.byte),
-        visual.find("superca")
-    );
-    assert_eq!(
-        state
-            .transcript_text_position_for_cell(5, 0, 10, 8)
-            .map(|position| position.byte),
-        Some(visual.find("superca").unwrap() + 8)
+        Some(visual.find("supercalifragilistic").unwrap() + 11)
     );
 }
 

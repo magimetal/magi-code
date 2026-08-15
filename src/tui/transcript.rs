@@ -12,8 +12,6 @@ use unicode_width::UnicodeWidthStr;
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
 
-pub(crate) const TRANSCRIPT_TURN_SEPARATOR: &str = "── user turn ──";
-
 #[derive(Debug, Clone)]
 pub(crate) struct CachedTranscriptCard {
     pub(crate) content_marker: u64,
@@ -296,15 +294,15 @@ fn consume_string_control(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) 
 
 pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'static str, &str)> {
     if let Some(body) = entry.strip_prefix("you: ") {
-        Some(("◇ You", "you", body))
+        Some(("You", "you", body))
     } else if let Some(body) = entry.strip_prefix("bash: ") {
-        Some(("⌘ Bash", "bash", body))
+        Some(("Bash", "bash", body))
     } else if let Some(body) = entry.strip_prefix("assistant: ") {
-        Some(("✦ Assistant", "assistant", body))
+        Some(("Assistant", "assistant", body))
     } else if let Some(body) = entry.strip_prefix("thinking: ") {
-        Some(("✧ Thinking", "thinking", body))
+        Some(("Thinking", "thinking", body))
     } else if let Some(body) = entry.strip_prefix("tool: ") {
-        Some(("⚙ Tool", "tool", body))
+        Some(("Tool", "tool", body))
     } else if let Some(body) = entry.strip_prefix("error: ") {
         Some(("! Error", "error", body))
     } else if let Some(body) = entry.strip_prefix("session: ") {
@@ -315,7 +313,7 @@ pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'sta
     {
         Some(("• Session", "session", body))
     } else if let Some(body) = entry.strip_prefix("compact: ") {
-        Some(("🗜 Compaction", "compact", body))
+        Some(("Compaction", "compact", body))
     } else {
         None
     }
@@ -508,10 +506,6 @@ fn push_visual_line_rows(
             end: start + grapheme.len(),
             columns: UnicodeWidthStr::width(grapheme),
         };
-        if unit.columns > wrap_width {
-            continue;
-        }
-
         let is_whitespace = grapheme.chars().all(char::is_whitespace);
         let word_found = non_whitespace_previous && is_whitespace;
         let untrimmed_overflow = pending_line.is_empty()
@@ -677,10 +671,6 @@ fn push_visual_unit(
     non_whitespace_previous: &mut bool,
     rows: &mut Vec<VisualRow>,
 ) {
-    if unit.columns > wrap_width {
-        return;
-    }
-
     let word_found = *non_whitespace_previous && is_whitespace;
     let untrimmed_overflow = pending_line.is_empty()
         && word_width
@@ -822,8 +812,8 @@ mod visual_row_tests {
     #[test]
     fn ratatui_wrapped_visual_rows_matches_paragraph_for_grapheme_fixtures() {
         for text in [
-            "a👨‍👩‍👧‍👦b",
-            "⌨️ input",
+            "a界b",
+            "界 input",
             "e\u{0301}cho",
             "a\tb",
             "",
@@ -883,8 +873,7 @@ mod visual_row_tests {
 
     #[test]
     fn text_position_with_leading_columns_matches_padded_text() {
-        for text in ["alpha beta", "alpha\nbeta", "a👨‍👩‍👧‍👦⌨️e\u{0301}z", "a\tb", ""]
-        {
+        for text in ["alpha beta", "alpha\nbeta", "a界界e\u{0301}z", "a\tb", ""] {
             for leading_columns in 1..=5 {
                 let padded = format!("{}{}", " ".repeat(leading_columns), text);
                 for width in 1..=8 {
@@ -914,7 +903,7 @@ mod visual_row_tests {
 
     #[test]
     fn text_position_for_visual_cell_keeps_grapheme_boundaries() {
-        let text = "a👨‍👩‍👧‍👦⌨️e\u{0301}z";
+        let text = "a界界e\u{0301}z";
         for column in 0..=10 {
             let position = text_position_for_visual_cell(text, 0, column, 40).unwrap();
             assert!(
@@ -936,6 +925,21 @@ mod visual_row_tests {
             visual_row_ranges(text, 4).len(),
             ratatui_wrapped_visual_rows(text, 4)
         );
+    }
+
+    #[test]
+    fn oversized_graphemes_remain_addressable_at_width_one() {
+        for text in ["界", "e\u{0301}"] {
+            let rows = visual_row_ranges(text, 1);
+            assert_eq!(rows.len(), 1, "text={text:?}");
+            assert_eq!(rows[0].start, 0);
+            assert_eq!(rows[0].end, text.len());
+            assert_eq!(rows[0].columns, UnicodeWidthStr::width(text));
+            let position = text_position_for_visual_cell(text, 0, 0, 1).unwrap();
+            assert_eq!(position.byte, 0);
+            let end = text_position_for_visual_cell(text, 0, rows[0].columns, 1).unwrap();
+            assert_eq!(end.byte, text.len());
+        }
     }
 }
 

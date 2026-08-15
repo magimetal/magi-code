@@ -17,17 +17,14 @@ fn render_uses_matrix_green_palette() {
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
 
-    let footer_version = find_text(
-        buffer,
-        &format!("🤘 MAGI-CODE v{}🤘", env!("CARGO_PKG_VERSION")),
-    )
-    .unwrap();
+    let footer_version =
+        find_text(buffer, &format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))).unwrap();
     assert_eq!(buffer[footer_version].fg, MATRIX_GREEN.green_bright);
     assert_eq!(buffer[footer_version].bg, MATRIX_GREEN.background);
 
     let transcript_text = find_text(buffer, "hello").unwrap();
     assert_eq!(buffer[transcript_text].fg, MATRIX_GREEN.text);
-    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.background);
+    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
 
     let cursor = find_text(buffer, "█").unwrap();
     assert_eq!(buffer[cursor].fg, MATRIX_GREEN.green_neon);
@@ -36,6 +33,18 @@ fn render_uses_matrix_green_palette() {
     let status = find_text(buffer, "ready").unwrap();
     assert_eq!(buffer[status].fg, MATRIX_GREEN.green_bright);
     assert_eq!(buffer[status].bg, MATRIX_GREEN.background);
+}
+
+#[test]
+fn render_fills_full_frame_with_opaque_background() {
+    let state = MissionControlState::default();
+    let backend = TestBackend::new(100, 24);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+
+    assert_eq!(buffer[(0, 0)].bg, MATRIX_GREEN.background);
+    assert_eq!(buffer[(0, 23)].bg, MATRIX_GREEN.background);
 }
 
 #[test]
@@ -64,17 +73,15 @@ fn render_focus_group_controls_pane_borders() {
 
     let transcript_text = find_text(buffer, "transcript-active").unwrap();
     let prompt_text = find_text(buffer, "ready").unwrap();
-    let activity_text = find_text(buffer, "activity-inactive").unwrap();
+    let activity_text = find_text(buffer, "tool •").unwrap();
     let detail_text = find_text(buffer, "id: a1").unwrap();
-    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.background);
+    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
     assert_eq!(buffer[prompt_text].bg, MATRIX_GREEN.background);
     assert_eq!(buffer[activity_text].bg, MATRIX_GREEN.background);
     assert_eq!(buffer[detail_text].bg, MATRIX_GREEN.background);
     let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
-    assert_eq!(
-        buffer[(layout.transcript.x, layout.transcript.y)].fg,
-        MATRIX_GREEN.green_muted
-    );
+    let transcript_title = find_text(buffer, "Session:").unwrap();
+    assert_eq!(buffer[transcript_title].fg, MATRIX_GREEN.green_muted);
     assert_eq!(
         buffer[(layout.prompt.x, layout.prompt.y)].fg,
         MATRIX_GREEN.green_bright
@@ -93,17 +100,15 @@ fn render_focus_group_controls_pane_borders() {
     let buffer = terminal.backend().buffer();
     let transcript_text = find_text(buffer, "transcript-active").unwrap();
     let prompt_text = find_text(buffer, "ready").unwrap();
-    let activity_text = find_text(buffer, "activity-inactive").unwrap();
+    let activity_text = find_text(buffer, "tool •").unwrap();
     let detail_text = find_text(buffer, "id: a1").unwrap();
-    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.background);
+    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
     assert_eq!(buffer[prompt_text].bg, MATRIX_GREEN.background);
     assert_eq!(buffer[activity_text].bg, MATRIX_GREEN.selection);
     assert_eq!(buffer[detail_text].bg, MATRIX_GREEN.background);
     let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
-    assert_eq!(
-        buffer[(layout.transcript.x, layout.transcript.y)].fg,
-        MATRIX_GREEN.green_muted
-    );
+    let transcript_title = find_text(buffer, "Session:").unwrap();
+    assert_eq!(buffer[transcript_title].fg, MATRIX_GREEN.green_muted);
     assert_eq!(
         buffer[(layout.prompt.x, layout.prompt.y)].fg,
         MATRIX_GREEN.border_dark
@@ -160,11 +165,12 @@ fn active_style_tracks_exact_focused_pane() {
             } else {
                 MATRIX_GREEN.border_dark
             };
-            assert_eq!(
-                buffer[(area.x, area.y)].fg,
-                expected_fg,
-                "{focus:?} {pane:?}"
-            );
+            let style_position = if pane == TuiPane::Transcript {
+                find_text(buffer, "Session:").unwrap()
+            } else {
+                (area.x, area.y)
+            };
+            assert_eq!(buffer[style_position].fg, expected_fg, "{focus:?} {pane:?}");
         }
     }
 }
@@ -250,14 +256,35 @@ fn render_pane_background_uses_base_across_inner_area() {
     let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
     let transcript_inner =
         crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, layout.transcript);
-
+    let card_row = transcript_inner.y;
     assert_eq!(
-        buffer[(transcript_inner.x, transcript_inner.y)].bg,
+        buffer[(layout.transcript.x, card_row)].bg,
         MATRIX_GREEN.background
     );
     assert_eq!(
-        buffer[(transcript_inner.x + 1, transcript_inner.y)].bg,
+        buffer[(layout.transcript.x + layout.transcript.width - 1, card_row)].bg,
         MATRIX_GREEN.background
+    );
+    assert_eq!(
+        buffer[(transcript_inner.x, layout.transcript.y)].bg,
+        MATRIX_GREEN.background
+    );
+    assert_eq!(
+        buffer[(
+            transcript_inner.x,
+            layout.transcript.y + layout.transcript.height - 1
+        )]
+            .bg,
+        MATRIX_GREEN.background
+    );
+
+    assert_eq!(
+        buffer[(transcript_inner.x, transcript_inner.y)].bg,
+        MATRIX_GREEN.panel_alt
+    );
+    assert_eq!(
+        buffer[(transcript_inner.x + 1, transcript_inner.y)].bg,
+        MATRIX_GREEN.panel_alt
     );
     assert_eq!(
         buffer[(
@@ -293,7 +320,7 @@ fn render_pane_text_uses_horizontal_padding_and_border_only_vertical() {
     let text_area = content_text_area_for_pane(TuiPane::Transcript, layout.transcript);
     let transcript_text = find_text(buffer, "padded transcript").unwrap();
 
-    assert_eq!(transcript_text.0, text_area.x + 4);
-    assert_eq!(transcript_text.1, text_area.y + 1);
-    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.background);
+    assert_eq!(transcript_text.0, text_area.x + 3);
+    assert_eq!(transcript_text.1, text_area.y + 2);
+    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
 }

@@ -467,6 +467,7 @@ impl MissionControlApp {
         let _terminal_guard = terminal::TerminalGuard::enter()?;
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
+
         let provider = self.state.auth_state.provider().to_string();
         let model = self.state.model.clone();
         let thinking_levels = cached_thinking_levels_for_model(
@@ -512,7 +513,9 @@ impl MissionControlApp {
         state.pending_startup_request_id = Some(startup_request_id);
         let mut redraw_intent = RedrawIntent::Immediate;
         let mut pending_input_events: VecDeque<TerminalInputEvent> = VecDeque::new();
-        let mut last_area = ratatui::layout::Rect::default();
+        let terminal_size = terminal.size()?;
+        let mut last_area =
+            ratatui::layout::Rect::new(0, 0, terminal_size.width, terminal_size.height);
         let mut last_prompt_cursor_blink = Instant::now();
         let mut last_footer_git_branch_refresh = Instant::now();
         let mut clipboard = input::clipboard::Osc52Clipboard;
@@ -589,6 +592,11 @@ impl MissionControlApp {
                 state.toggle_prompt_cursor();
                 last_prompt_cursor_blink = Instant::now();
                 redraw_intent.request_immediate();
+            }
+            if should_draw_frame(redraw_intent) {
+                let terminal_size = terminal.size()?;
+                last_area =
+                    ratatui::layout::Rect::new(0, 0, terminal_size.width, terminal_size.height);
             }
             if should_draw_frame(redraw_intent) {
                 state.begin_final_assistant_plain_first_paint();
@@ -803,7 +811,10 @@ impl MissionControlApp {
                     }
                     let _ = focus_before;
                 }
-                crossterm::event::Event::Resize(_, _) => redraw_intent.request_immediate(),
+                crossterm::event::Event::Resize(width, height) => {
+                    last_area = ratatui::layout::Rect::new(0, 0, width, height);
+                    redraw_intent.request_immediate();
+                }
                 _ => {}
             }
         }

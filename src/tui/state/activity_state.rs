@@ -32,7 +32,7 @@ pub(super) struct ActiveSubagentTask {
 impl ActiveToolTranscript {
     pub(super) fn render_line(&self) -> String {
         let mut line = format!(
-            "tool: ⟳ {}{PADDED_INLINE_SEPARATOR}{}",
+            "tool: ● {}{PADDED_INLINE_SEPARATOR}{}",
             self.label, self.activity
         );
         if let Some(subagents) = &self.subagents {
@@ -357,6 +357,8 @@ impl MissionControlState {
                         status,
                         metadata,
                         started_at,
+                        update_sequence: 0,
+                        own_update_sequence: 0,
                         preview,
                         preview_truncated,
                         tool_detail: self.nodes.get(&id).and_then(|n| n.tool_detail.clone()),
@@ -385,6 +387,8 @@ impl MissionControlState {
                             status: ActivityStatus::Running,
                             metadata: ActivityMetadata::new(id.as_str()),
                             started_at: chrono::Local::now(),
+                            update_sequence: 0,
+                            own_update_sequence: 0,
                             preview: String::new(),
                             preview_truncated: false,
                             tool_detail: None,
@@ -429,6 +433,8 @@ impl MissionControlState {
                             status: detail.status,
                             metadata: ActivityMetadata::new(detail.label.as_ref()),
                             started_at: chrono::Local::now(),
+                            update_sequence: 0,
+                            own_update_sequence: 0,
                             preview: String::new(),
                             preview_truncated: false,
                             tool_detail: Some(detail),
@@ -488,6 +494,8 @@ impl MissionControlState {
                             metadata: metadata
                                 .unwrap_or_else(|| ActivityMetadata::new(id.as_str())),
                             started_at: chrono::Local::now(),
+                            update_sequence: 0,
+                            own_update_sequence: 0,
                             preview: String::new(),
                             preview_truncated: false,
                             tool_detail: None,
@@ -520,6 +528,10 @@ impl MissionControlState {
             }
         }
 
+        self.mark_activity_updated(&activity_event_id);
+        invalidate_selected_detail |=
+            self.activity_update_affects_selected_detail(&previous_selected, &activity_event_id);
+
         if invalidate_visible_nodes {
             self.invalidate_activity_visible_nodes_cache();
         }
@@ -528,6 +540,37 @@ impl MissionControlState {
         }
         self.invalidate_transcript_activity_caches_for_event(&activity_event_id);
         self.follow_activity_tail_after_append(previous_visible_len, was_following_activity_tail);
+    }
+
+    fn mark_activity_updated(&mut self, id: &ActivityId) {
+        self.activity_update_sequence = self.activity_update_sequence.saturating_add(1);
+        let sequence = self.activity_update_sequence;
+        if let Some(node) = self.nodes.get_mut(id) {
+            node.own_update_sequence = sequence;
+        }
+        let mut affected = HashSet::from([id.clone()]);
+        let mut ancestor = self.nodes.get(id).and_then(|node| node.parent_id.clone());
+        while let Some(parent_id) = ancestor {
+            if !affected.insert(parent_id.clone()) {
+                break;
+            }
+            ancestor = self
+                .nodes
+                .get(&parent_id)
+                .and_then(|node| node.parent_id.clone());
+        }
+        for node in self.nodes.values() {
+            if matches!(node.kind, ActivityKind::SubagentTask)
+                && (node.id == *id || activity_id_has_path_ancestor(id, &node.id))
+            {
+                affected.insert(node.id.clone());
+            }
+        }
+        for affected_id in affected {
+            if let Some(node) = self.nodes.get_mut(&affected_id) {
+                node.update_sequence = sequence;
+            }
+        }
     }
 
     fn activity_update_affects_selected_detail(
@@ -541,7 +584,7 @@ impl MissionControlState {
         selected == id || self.activity_is_descendant_of(id, selected)
     }
 
-    fn activity_is_descendant_of(&self, id: &ActivityId, ancestor: &ActivityId) -> bool {
+    pub(super) fn activity_is_descendant_of(&self, id: &ActivityId, ancestor: &ActivityId) -> bool {
         let mut parent = self.nodes.get(id).and_then(|node| node.parent_id.clone());
         while let Some(parent_id) = parent {
             if &parent_id == ancestor {
@@ -874,7 +917,7 @@ mod tests {
 
     #[test]
     fn bounded_transcript_label_truncates_by_display_width() {
-        let label = bounded_transcript_label("👨‍👩‍👧‍👦⌨️e\u{0301}abcdef", 10);
+        let label = bounded_transcript_label("界界e\u{0301}abcdef", 10);
 
         assert!(UnicodeWidthStr::width(label.as_str()) <= 10, "{label}");
         assert!(label.ends_with('…'), "{label}");

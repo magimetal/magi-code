@@ -14,7 +14,7 @@ use super::{
 use crate::output::ActivityEvent;
 use crate::output::{
     ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ContextUsageSource, OutputEvent,
-    StreamingRedactor,
+    StreamingRedactor, redact_sensitive_text,
 };
 use crate::rendering::DisplayLine;
 #[cfg(test)]
@@ -158,6 +158,12 @@ pub(crate) struct ScrollViewStates {
     pub(crate) usage_modal: RefCell<tui_scrollview::ScrollViewState>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SquadSelection {
+    pub(crate) task_id: Option<ActivityId>,
+    pub(crate) follow_live: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     // layout/activity tree
@@ -169,6 +175,8 @@ pub(crate) struct MissionControlState {
     pub(crate) transcript: VecDeque<String>,
     pub(crate) transcript_index_base: usize,
     pub(crate) transcript_activity_links: HashMap<usize, TranscriptActivityLink>,
+    pub(crate) squad_selection: HashMap<ActivityId, SquadSelection>,
+    pub(crate) activity_update_sequence: u64,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
     pub(super) final_assistant_plain_first_entries: RefCell<HashSet<usize>>,
     pub(super) final_assistant_rich_refresh_entries: RefCell<HashSet<usize>>,
@@ -241,6 +249,69 @@ pub(crate) struct MissionControlState {
 }
 
 impl MissionControlState {
+    pub(crate) fn pin_squad_task(&mut self, batch_id: ActivityId, task_id: ActivityId) {
+        self.squad_selection.insert(
+            batch_id,
+            SquadSelection {
+                task_id: Some(task_id),
+                follow_live: false,
+            },
+        );
+        self.invalidate_transcript_cache();
+    }
+    pub(crate) fn follow_squad_live(&mut self, batch_id: ActivityId) {
+        let task_id = self
+            .squad_selection
+            .get(&batch_id)
+            .and_then(|selection| selection.task_id.clone());
+        self.squad_selection.insert(
+            batch_id,
+            SquadSelection {
+                task_id,
+                follow_live: true,
+            },
+        );
+        self.invalidate_transcript_cache();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn squad_selection_for(&self, batch_id: &ActivityId) -> SquadSelection {
+        self.squad_selection
+            .get(batch_id)
+            .cloned()
+            .unwrap_or(SquadSelection {
+                task_id: None,
+                follow_live: false,
+            })
+    }
+
+    pub(crate) fn open_squad_transcript(&mut self, task_id: ActivityId) -> bool {
+        let mut ancestor = self
+            .nodes
+            .get(&task_id)
+            .and_then(|node| node.parent_id.clone());
+        while let Some(parent) = ancestor {
+            self.expanded.insert(parent.clone());
+            ancestor = self
+                .nodes
+                .get(&parent)
+                .and_then(|node| node.parent_id.clone());
+        }
+        self.invalidate_activity_visible_nodes_cache();
+        let Some(index) = self
+            .cached_visible_nodes()
+            .iter()
+            .position(|(_, id)| *id == task_id)
+        else {
+            return false;
+        };
+        self.selected = index;
+        self.activity_follow_tail = false;
+        self.set_scroll_offset(&self.scroll_views.activity_tree, index);
+        self.focus_activity_detail();
+        self.reset_detail();
+        true
+    }
     pub(crate) fn scroll_offset(
         &self,
         view: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
@@ -624,7 +695,21 @@ impl MissionControlState {
         let lines = selected_id
             .as_ref()
             .and_then(|id| self.nodes.get(id))
-            .map(|node| activity::activity_detail_lines(node, self.detail_metadata_expanded))
+            .map(|node| {
+                let mut detail =
+                    activity::activity_detail_lines(node, self.detail_metadata_expanded);
+                if node.kind == ActivityKind::SubagentTask {
+                    let descendants = self.safe_subagent_descendant_lines(&node.id);
+                    if !descendants.is_empty() {
+                        if !detail.body.is_empty() {
+                            detail.body.push(DisplayLine::plain(""));
+                        }
+                        detail.body.push(DisplayLine::plain("Recent activity"));
+                        detail.body.extend(descendants);
+                    }
+                }
+                detail
+            })
             .unwrap_or_else(|| activity::ActivityDetailLines {
                 summary: vec![DisplayLine::plain(no_activity_selected_text())],
                 body: Vec::new(),
@@ -638,6 +723,44 @@ impl MissionControlState {
             body_wrap_cache: HashMap::new(),
             body_wrap_widths: VecDeque::new(),
         });
+    }
+    fn safe_subagent_descendant_lines(&self, task_id: &ActivityId) -> Vec<DisplayLine> {
+        let mut nodes = self
+            .nodes
+            .values()
+            .filter(|node| self.activity_is_descendant_of(&node.id, task_id))
+            .collect::<Vec<_>>();
+        nodes.sort_by(|left, right| {
+            right
+                .own_update_sequence
+                .cmp(&left.own_update_sequence)
+                .then_with(|| right.id.as_str().cmp(left.id.as_str()))
+        });
+        let mut lines = Vec::new();
+        for node in nodes {
+            let source = if node.preview.trim().is_empty() {
+                node.metadata.label.as_str()
+            } else {
+                node.preview.as_str()
+            };
+            let Some(line) = source.lines().rev().find(|line| !line.trim().is_empty()) else {
+                continue;
+            };
+            let line = normalize_inline_separators(&transcript::sanitize_preview(
+                &redact_sensitive_text(line),
+            ));
+            if !line.is_empty()
+                && lines
+                    .last()
+                    .is_none_or(|last: &DisplayLine| last.plain_text() != line)
+            {
+                lines.push(DisplayLine::plain(line));
+            }
+            if lines.len() == 6 {
+                break;
+            }
+        }
+        lines
     }
 
     #[cfg(test)]
@@ -743,54 +866,6 @@ impl MissionControlState {
             wrap_width,
         )
         .map(|position| TextPosition::new(position.byte, usize::from(row), position.col))
-    }
-
-    pub(crate) fn transcript_activity_button_for_cell(
-        &self,
-        row: u16,
-        column: u16,
-        visible_rows: u16,
-        wrap_width: u16,
-    ) -> Option<ActivityId> {
-        let render_scroll = self.transcript_render_scroll(visible_rows, wrap_width);
-        super::transcript_cards::activity_button_for_visual_cell(
-            self,
-            render_scroll.saturating_add(usize::from(row)),
-            usize::from(column),
-            wrap_width,
-        )
-    }
-
-    pub(crate) fn select_activity_id(&mut self, id: &ActivityId) -> bool {
-        if !self.nodes.contains_key(id) {
-            return false;
-        }
-
-        let previous_selection = self.selected_activity_id();
-        let mut parent = self.nodes.get(id).and_then(|node| node.parent_id.clone());
-        let mut expanded_changed = false;
-        while let Some(parent_id) = parent {
-            expanded_changed |= self.expanded.insert(parent_id.clone());
-            parent = self
-                .nodes
-                .get(&parent_id)
-                .and_then(|node| node.parent_id.clone());
-        }
-        if expanded_changed {
-            self.invalidate_activity_render_cache();
-        }
-
-        let Some(index) = self.visible_node_index(id) else {
-            return expanded_changed;
-        };
-        let visible_len = self.visible_node_count();
-        let selected_changed = self.selected != index;
-        self.selected = index;
-        self.activity_follow_tail = index >= visible_len.saturating_sub(1);
-        if selected_changed || previous_selection.as_ref() != Some(id) {
-            self.reset_detail();
-        }
-        expanded_changed || selected_changed
     }
 
     pub(crate) fn show_copy_success_toast(&mut self, now: Instant) {

@@ -39,12 +39,15 @@ impl ToolRuntime {
             content: scan.matches.join("\n"),
             metadata: json!({
                 (meta::ENGINE): "native",
-                (meta::MATCHES_RETURNED): scan.matches.len(),
+                (meta::MATCHES_RETURNED): scan.matched_lines,
+                (meta::OUTPUT_LINES_RETURNED): scan.matches.len(),
                 (meta::TRUNCATED): scan.truncated,
                 (meta::TIMED_OUT): scan.timed_out,
                 (meta::FILES_SCANNED): scan.files_scanned,
                 (meta::BYTES_SCANNED): scan.bytes_scanned,
                 (meta::LIMIT_REASON): scan.limit_reason,
+                (meta::MATCH_LIMIT_REACHED): scan.match_limit_reached,
+                (meta::BYTE_LIMIT_REACHED): scan.byte_limit_reached,
             }),
             display: ToolResultDisplay::default(),
         })
@@ -144,6 +147,8 @@ mod tests {
             result.content,
             "a.txt:1:before\na.txt:2:needle\na.txt:3:after"
         );
+        assert_eq!(result.metadata["matches_returned"], 1);
+        assert_eq!(result.metadata["output_lines_returned"], 3);
     }
 
     #[test]

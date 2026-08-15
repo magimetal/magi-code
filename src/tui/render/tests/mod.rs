@@ -81,10 +81,10 @@ fn production_scroll_view_keeps_invariant_gutter_with_always_vertical_bar() {
 
     assert_eq!(without_overflow[(5, 1)].symbol(), "┃");
     assert_eq!(without_overflow[(5, 1)].fg, MATRIX_GREEN.green_bright);
-    assert_eq!(without_overflow[(5, 1)].bg, ratatui::style::Color::Reset);
+    assert_eq!(without_overflow[(5, 1)].bg, MATRIX_GREEN.background);
     assert_eq!(with_overflow[(5, 1)].symbol(), "┃");
     assert_eq!(with_overflow[(5, 1)].fg, MATRIX_GREEN.green_bright);
-    assert_eq!(with_overflow[(5, 1)].bg, ratatui::style::Color::Reset);
+    assert_eq!(with_overflow[(5, 1)].bg, MATRIX_GREEN.background);
     assert_eq!(with_overflow[(2, 2)].symbol(), "r");
 }
 #[test]

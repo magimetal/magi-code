@@ -194,16 +194,16 @@ fn update_context_window_preserves_current_token_estimate() {
 
 #[test]
 fn unicode_width_drives_wrapping_and_prompt_vertical_movement() {
-    assert_eq!(prompt::visual_rows("🙂🙂a", 4), 2);
+    assert_eq!(prompt::visual_rows("界界a", 4), 2);
     assert_eq!(prompt::visual_rows("e\u{301}e", 2), 1);
 
     let mut state = MissionControlState {
-        input: "a🙂b".to_string(),
+        input: "a界b".to_string(),
         prompt_cursor: "a".len(),
         ..Default::default()
     };
     state.move_prompt_cursor_down(2, 3);
-    assert_eq!(state.prompt_cursor, "a🙂b".len());
+    assert_eq!(state.prompt_cursor, "a界b".len());
     assert!(state.input.is_char_boundary(state.prompt_cursor));
 }
 
@@ -217,7 +217,7 @@ fn assistant_stream_state_boundary_invalidates_cached_card() {
     reset_project_entry_count_for_test();
     let streaming = cached_render_line_text(&state.cached_transcript_lines(40));
     let warmed_count = project_entry_count_for_test();
-    assert!(streaming.contains("Assistant …"), "{streaming}");
+    assert!(streaming.contains("Agent …"), "{streaming}");
 
     state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
         text: String::new(),
@@ -225,8 +225,8 @@ fn assistant_stream_state_boundary_invalidates_cached_card() {
 
     let finished = cached_render_line_text(&state.cached_transcript_lines(40));
     assert!(project_entry_count_for_test() > warmed_count);
-    assert!(finished.contains("Assistant"), "{finished}");
-    assert!(!finished.contains("Assistant …"), "{finished}");
+    assert!(finished.contains("Agent"), "{finished}");
+    assert!(!finished.contains("Agent …"), "{finished}");
 }
 
 #[test]
@@ -447,8 +447,8 @@ fn prompt_visible_rows_grow_to_five_and_then_tail_scroll() {
 #[test]
 fn prompt_left_right_move_by_char_boundaries() {
     let mut state = MissionControlState {
-        input: "aé🙂".to_string(),
-        prompt_cursor: "aé🙂".len(),
+        input: "aé界".to_string(),
+        prompt_cursor: "aé界".len(),
         ..Default::default()
     };
 
@@ -464,18 +464,18 @@ fn prompt_left_right_move_by_char_boundaries() {
 #[test]
 fn prompt_insert_backspace_delete_at_cursor() {
     let mut state = MissionControlState {
-        input: "ac🙂".to_string(),
+        input: "ac界".to_string(),
         prompt_cursor: "a".len(),
         ..Default::default()
     };
 
     state.insert_prompt_char('é', 3, 10);
-    assert_eq!(state.input, "aéc🙂");
+    assert_eq!(state.input, "aéc界");
     assert_eq!(state.prompt_cursor, "aé".len());
     state.delete_prompt_char(3, 10);
-    assert_eq!(state.input, "aé🙂");
+    assert_eq!(state.input, "aé界");
     state.backspace_prompt_char(3, 10);
-    assert_eq!(state.input, "a🙂");
+    assert_eq!(state.input, "a界");
     assert_eq!(state.prompt_cursor, "a".len());
 }
 

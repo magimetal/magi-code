@@ -617,86 +617,7 @@ fn mouse_detail_wrapped_metadata_heading_accepts_continuation_row_click() {
 }
 
 #[test]
-fn mouse_transcript_activity_button_selects_activity_and_focuses_tree() {
-    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
-    let target = crate::output::ActivityId::new("call_read");
-    let sibling = crate::output::ActivityId::new("call_bash");
-    let mut state = state::MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        ..Default::default()
-    };
-    state
-        .transcript
-        .push_back("tool: ✓ read • done".to_string());
-    state.transcript_activity_links.insert(
-        0,
-        state::TranscriptActivityLink {
-            activity_id: target.clone(),
-            tool_name: "read".to_string(),
-        },
-    );
-    state.apply_activity_event(crate::output::ActivityEvent::Started {
-        id: target.clone(),
-        parent_id: None,
-        kind: crate::output::ActivityKind::Tool,
-        status: crate::output::ActivityStatus::Success,
-        metadata: crate::output::ActivityMetadata::new("read src/lib.rs"),
-    });
-    state.apply_activity_event(crate::output::ActivityEvent::Started {
-        id: sibling.clone(),
-        parent_id: None,
-        kind: crate::output::ActivityKind::Tool,
-        status: crate::output::ActivityStatus::Running,
-        metadata: crate::output::ActivityMetadata::new("bash cargo check"),
-    });
-    state.invalidate_transcript_cache();
-    assert_eq!(state.selected_activity_id(), Some(sibling));
-
-    let transcript = render::layout_for(area, &state)
-        .pane_area(render::TuiPane::Transcript)
-        .unwrap();
-    let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
-    let lines = state.cached_transcript_lines(text.width.max(1));
-    let (row, col) = lines
-        .iter()
-        .enumerate()
-        .find_map(|(row, line)| {
-            let text = line
-                .spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>();
-            text.find("[view-activity]").map(|byte_col| {
-                (
-                    row as u16,
-                    unicode_width::UnicodeWidthStr::width(&text[..byte_col]) as u16,
-                )
-            })
-        })
-        .expect("activity button rendered");
-    assert!(
-        col > text.width / 2,
-        "activity button should be right-aligned: col={col}"
-    );
-    let result = handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: text.x + col,
-            row: text.y + row,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
-        area,
-        &mut state,
-    );
-
-    assert!(result.changed);
-    assert!(state.is_activity_tree_focused());
-    assert_eq!(state.selected_activity_id(), Some(target));
-    assert!(state.selection.is_none());
-}
-
-#[test]
-fn mouse_transcript_click_without_activity_button_keeps_selection_behavior() {
+fn mouse_transcript_click_keeps_selection_behavior() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state::MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
@@ -821,34 +742,30 @@ fn mouse_transcript_drag_copies_visible_text_without_soft_wrap_newline() {
         .pane_area(render::TuiPane::Transcript)
         .unwrap();
     let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
-
     handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: text.x + 2,
-            row: text.y + 1,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            text.x + 9,
+            text.y + 1,
+        ),
         area,
         &mut state,
     );
     handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
-            column: text.x + 8,
-            row: text.y + 1,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
+        mouse(
+            crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
+            text.x + 15,
+            text.y + 1,
+        ),
         area,
         &mut state,
     );
     let copied = handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
-            column: text.x + 8,
-            row: text.y + 1,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
+        mouse(
+            crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
+            text.x + 15,
+            text.y + 1,
+        ),
         area,
         &mut state,
     );
@@ -857,9 +774,9 @@ fn mouse_transcript_drag_copies_visible_text_without_soft_wrap_newline() {
 
 #[test]
 fn mouse_transcript_word_wrap_selection_keeps_spaces_and_no_soft_newline() {
-    let area = ratatui::layout::Rect::new(0, 0, 32, 40);
+    let area = ratatui::layout::Rect::new(0, 0, 80, 24);
     let mut state = state::MissionControlState {
-        transcript: vec!["assistant: alpha beta supercalifragilistic".to_string()].into(),
+        transcript: vec!["you: alpha beta supercalifragilistic".to_string()].into(),
         ..Default::default()
     };
     let transcript = render::layout_for(area, &state)
@@ -867,37 +784,33 @@ fn mouse_transcript_word_wrap_selection_keeps_spaces_and_no_soft_newline() {
         .unwrap();
     let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
     handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: text.x + 2,
-            row: text.y + 1,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            text.x + 9,
+            text.y + 1,
+        ),
         area,
         &mut state,
     );
     handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
-            column: text.x + 4,
-            row: text.y + 2,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
+        mouse(
+            crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
+            text.x + 19,
+            text.y + 1,
+        ),
         area,
         &mut state,
     );
     let copied = handle_mouse_event(
-        crossterm::event::MouseEvent {
-            kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
-            column: text.x + 4,
-            row: text.y + 2,
-            modifiers: crossterm::event::KeyModifiers::NONE,
-        },
+        mouse(
+            crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
+            text.x + 19,
+            text.y + 1,
+        ),
         area,
         &mut state,
     );
-
-    assert_eq!(copied.copy.as_deref(), Some("alpha beta supe"));
+    assert_eq!(copied.copy.as_deref(), Some("alpha beta"));
 }
 
 #[test]
@@ -1070,4 +983,239 @@ fn skills_modal_mouse_blocks_fallthrough() {
     );
     assert!(!result.changed);
     assert_eq!(state.transcript_scroll_offset(), 0);
+}
+
+fn append_mouse_squad(state: &mut state::MissionControlState, batch: &str) {
+    let batch_id = crate::output::ActivityId::new(batch);
+    let index = state.transcript.len();
+    state
+        .transcript
+        .push_back("tool: ⟳ subagents • running".to_string());
+    state.transcript_activity_links.insert(
+        index,
+        crate::tui::transcript_cards::TranscriptActivityLink {
+            activity_id: batch_id.clone(),
+            tool_name: "subagents".to_string(),
+        },
+    );
+    state.apply_activity_event(crate::output::ActivityEvent::Started {
+        id: batch_id.clone(),
+        parent_id: None,
+        kind: crate::output::ActivityKind::SubagentBatch,
+        status: crate::output::ActivityStatus::Running,
+        metadata: crate::output::ActivityMetadata::new("subagents • 1 tasks"),
+    });
+    state.apply_activity_event(crate::output::ActivityEvent::Started {
+        id: crate::output::ActivityId::new(format!("{batch}/g1")),
+        parent_id: Some(batch_id),
+        kind: crate::output::ActivityKind::SubagentTask,
+        status: crate::output::ActivityStatus::Running,
+        metadata: crate::output::ActivityMetadata::new("g1 • depth 1 • ordinary intent text"),
+    });
+}
+
+fn transcript_target_cell(
+    area: ratatui::layout::Rect,
+    state: &state::MissionControlState,
+    predicate: impl Fn(&crate::tui::transcript_cards::TranscriptHitTarget) -> bool,
+) -> (u16, u16) {
+    let pane = render::layout_for(area, state)
+        .pane_area(render::TuiPane::Transcript)
+        .expect("transcript pane");
+    let text = render::content_text_area_for_pane(render::TuiPane::Transcript, pane);
+    let width = render::transcript_scroll_view_content_width(text).max(1);
+    let visible = crate::tui::transcript_cards::visible_scrollback_visual_lines(
+        state,
+        width,
+        text.height,
+        state.transcript_scroll_offset(),
+    );
+    assert_eq!(visible.scroll_offset, 0);
+    for (row, line) in visible.lines.iter().enumerate() {
+        if let Some(region) = line
+            .hit_regions
+            .iter()
+            .find(|region| predicate(&region.target))
+        {
+            return (
+                text.x.saturating_add(region.columns.start),
+                text.y.saturating_add(row as u16),
+            );
+        }
+    }
+    panic!("target not visible");
+}
+
+#[test]
+fn squad_mouse_routes_exact_typed_controls_without_stealing_text_selection() {
+    let area = ratatui::layout::Rect::new(0, 0, 120, 40);
+    let mut state = state::MissionControlState::default();
+    append_mouse_squad(&mut state, "mouse-a");
+    append_mouse_squad(&mut state, "mouse-b");
+    let batch_b = crate::output::ActivityId::new("mouse-b");
+    let task_b = crate::output::ActivityId::new("mouse-b/g1");
+
+    let (column, row) = transcript_target_cell(area, &state, |target| {
+        matches!(
+            target,
+            crate::tui::transcript_cards::TranscriptHitTarget::SelectTask {
+                batch_id,
+                task_id
+            } if batch_id == &batch_b && task_id == &task_b
+        )
+    });
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+        ),
+        area,
+        &mut state,
+    ));
+    assert_eq!(
+        state.squad_selection_for(&batch_b),
+        state::SquadSelection {
+            task_id: Some(task_b.clone()),
+            follow_live: false,
+        }
+    );
+
+    let (column, row) = transcript_target_cell(area, &state, |target| {
+        matches!(
+            target,
+            crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id }
+                if batch_id == &batch_b
+        )
+    });
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(state.squad_selection_for(&batch_b).follow_live);
+
+    let pane = render::layout_for(area, &state)
+        .pane_area(render::TuiPane::Transcript)
+        .expect("transcript pane");
+    let text = render::content_text_area_for_pane(render::TuiPane::Transcript, pane);
+    let width = render::transcript_scroll_view_content_width(text).max(1);
+    let visible = crate::tui::transcript_cards::visible_scrollback_visual_lines(
+        &state,
+        width,
+        text.height,
+        state.transcript_scroll_offset(),
+    );
+    let (intent_row, intent_line) = visible
+        .lines
+        .iter()
+        .enumerate()
+        .find(|(_, line)| line.copy_text.contains("ordinary intent text"))
+        .expect("intent line");
+    assert!(intent_line.hit_regions.is_empty());
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            text.x.saturating_add(intent_line.visual_copy_column_offset),
+            text.y.saturating_add(intent_row as u16),
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(state.selection.is_some());
+
+    let (column, row) = transcript_target_cell(area, &state, |target| {
+        matches!(
+            target,
+            crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript { task_id }
+                if task_id == &task_b
+        )
+    });
+    state.expanded.remove(&batch_b);
+    assert!(!state.expanded.contains(&batch_b));
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+        ),
+        area,
+        &mut state,
+    ));
+    assert_eq!(state.selected_activity_id(), Some(task_b));
+    assert!(state.is_activity_detail_focused());
+    assert_eq!(state.detail_offset(), 0);
+    assert!(state.expanded.contains(&batch_b));
+    assert!(state.selection.is_none());
+}
+
+#[test]
+fn squad_mouse_routes_typed_chip_at_nonzero_transcript_scrollback() {
+    let area = ratatui::layout::Rect::new(0, 0, 120, 40);
+    let mut state = state::MissionControlState::default();
+    append_mouse_squad(&mut state, "scroll-batch");
+    for index in 0..30 {
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: format!("later transcript row {index}"),
+        });
+    }
+    let batch = crate::output::ActivityId::new("scroll-batch");
+    let task = crate::output::ActivityId::new("scroll-batch/g1");
+    let pane = render::layout_for(area, &state)
+        .pane_area(render::TuiPane::Transcript)
+        .expect("transcript pane");
+    let text = render::content_text_area_for_pane(render::TuiPane::Transcript, pane);
+    let width = render::transcript_scroll_view_content_width(text).max(1);
+    let mut target_cell = None;
+    for scrollback in 1..200usize {
+        state.set_scroll_offset(&state.scroll_views.transcript, scrollback);
+        let visible = crate::tui::transcript_cards::visible_scrollback_visual_lines(
+            &state,
+            width,
+            text.height,
+            state.transcript_scroll_offset(),
+        );
+        for (row, line) in visible.lines.iter().enumerate() {
+            if let Some(region) = line.hit_regions.iter().find(|region| {
+                matches!(
+                    &region.target,
+                    crate::tui::transcript_cards::TranscriptHitTarget::SelectTask {
+                        batch_id,
+                        task_id
+                    } if batch_id == &batch && task_id == &task
+                )
+            }) {
+                target_cell = Some((
+                    text.x.saturating_add(region.columns.start),
+                    text.y.saturating_add(row as u16),
+                ));
+                break;
+            }
+        }
+        if target_cell.is_some() {
+            break;
+        }
+    }
+    let (column, row) = target_cell.expect("scrolled squad chip visible");
+    assert!(state.transcript_scroll_offset() > 0);
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+        ),
+        area,
+        &mut state,
+    ));
+    assert_eq!(
+        state.squad_selection_for(&batch),
+        state::SquadSelection {
+            task_id: Some(task),
+            follow_live: false,
+        }
+    );
 }

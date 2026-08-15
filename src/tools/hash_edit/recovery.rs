@@ -21,6 +21,63 @@ pub(crate) const RECOVERY_SESSION_REPLAY_WARNING: &str = "file changed after the
 pub(crate) const HEAD_TAIL_STALE_WARNING: &str = "file changed since read; applied INS.HEAD/INS.TAIL on current file because no line anchor is required";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StaleTagError {
+    pub(crate) path: PathBuf,
+    pub(crate) expected: String,
+    pub(crate) current: String,
+    pub(crate) message: String,
+}
+
+impl std::fmt::Display for StaleTagError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for StaleTagError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecoveryError {
+    pub(crate) stale: Option<StaleTagError>,
+    pub(crate) message: String,
+}
+
+impl std::fmt::Display for RecoveryError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for RecoveryError {}
+
+impl RecoveryError {
+    pub(crate) fn with_display_path(mut self, path: &Path) -> Self {
+        if let Some(stale) = self.stale.as_mut() {
+            let old = stale.path.display().to_string();
+            let display = path.display().to_string();
+            stale.message = stale.message.replacen(&old, &display, 1);
+            stale.path = path.to_path_buf();
+            self.message = self.message.replacen(&old, &display, 1);
+        }
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains(&self, needle: &str) -> bool {
+        self.message.contains(needle)
+    }
+}
+
+impl From<String> for RecoveryError {
+    fn from(message: String) -> Self {
+        Self {
+            stale: None,
+            message,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecoveryResult {
     pub(crate) text: String,
     pub(crate) first_changed_line: Option<usize>,
@@ -40,7 +97,7 @@ pub(crate) fn apply_with_staleness_recovery(
     current_text: &str,
     expected_hash: &str,
     edits: &[Edit],
-) -> Result<RecoveryResult, String> {
+) -> Result<RecoveryResult, RecoveryError> {
     let live_hash = compute_file_hash(current_text);
     if live_hash == expected_hash {
         enforce_seen_line_guard(store, path, expected_hash, current_text, edits)?;
@@ -545,7 +602,7 @@ fn mismatch_message(
     current_text: &str,
     hash_recognized: bool,
     edits: &[Edit],
-) -> String {
+) -> RecoveryError {
     let mut out = if hash_recognized {
         format!(
             "Edit rejected for {}: file changed between read and edit. Section is bound to #{expected_hash}, but current file hashes to #{actual_hash}.",
@@ -577,7 +634,15 @@ fn mismatch_message(
             out.push_str(&format_numbered_lines(&rows).join("\n"));
         }
     }
-    out
+    RecoveryError {
+        stale: (expected_hash != actual_hash).then(|| StaleTagError {
+            path: path.to_path_buf(),
+            expected: expected_hash.to_string(),
+            current: actual_hash.to_string(),
+            message: out.clone(),
+        }),
+        message: out,
+    }
 }
 
 fn join_hashline_lines(lines: &[String], trailing_newline: bool) -> String {
@@ -616,6 +681,33 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn display_path_rewrite_preserves_matching_context_text() {
+        let canonical = PathBuf::from("/tmp/work/a.txt");
+        let message = format!(
+            "Edit rejected for {}: stale tag.\n\nCurrent context:\n1:{}",
+            canonical.display(),
+            canonical.display()
+        );
+        let error = RecoveryError {
+            stale: Some(StaleTagError {
+                path: canonical,
+                expected: "AAAA".to_string(),
+                current: "BBBB".to_string(),
+                message: message.clone(),
+            }),
+            message,
+        }
+        .with_display_path(Path::new("a.txt"));
+
+        assert!(error.message.starts_with("Edit rejected for a.txt"));
+        assert!(
+            error
+                .message
+                .contains("Current context:\n1:/tmp/work/a.txt")
+        );
     }
 
     #[test]
