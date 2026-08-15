@@ -6,6 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.66.0] - 2026-08-15
+
+### Added
+
+- Added dedicated Mission Control transcript cards for built-in tools, including browser, search, `ast_grep`, `repo_map`, `find`, `list_files`, `read`, `write`, `hash_edit`, and `view_image`, with role-specific headers, bounded summaries, status reconciliation, and Squad task controls.
+
+### Changed
+
+- Changed Mission Control tool-card rendering to keep bounded previews and larger display-only activity details separate from provider output, sessions, and classic terminal output.
+- Changed `read` display and activity details to expose requested paths and per-file omissions while sanitizing credential-like values and control characters.
+
 ## [0.65.0] - 2026-08-13
 
 ### Added

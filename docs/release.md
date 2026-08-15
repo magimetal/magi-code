@@ -13,6 +13,19 @@
 
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as normal install target.
 
+## Release `v0.66.0`
+
+`v0.66.0` adds dedicated Mission Control transcript cards for built-in tools and Squad activity, with bounded display projections and strengthened `read` output sanitization.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.66.0`, changelog section is dated `2026-08-15`, and README exact install guidance matches.
+2. Confirm Mission Control renders role-specific cards for browser, search, `ast_grep`, `repo_map`, `find`, `list_files`, `read`, `write`, `hash_edit`, and `view_image`; Squad controls remain display-only; previews and activity details stay separate from provider output and sessions; and `read` paths, omissions, credential-like values, and control characters are handled safely.
+3. Run locked verification, inspect package/archive contents for required files and no credentials/private fixtures, and run `cargo publish --dry-run --locked`.
+4. After explicit approval, publish exact `magi-code 0.66.0`; verify crates.io and isolated exact-version installation before creating immutable `v0.66.0` and reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 
 ## User install and source fallback
 
