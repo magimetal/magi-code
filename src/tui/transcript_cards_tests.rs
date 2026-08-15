@@ -1653,7 +1653,7 @@ fn search_cards_bound_rows_sanitize_both_roles_and_preserve_partial_markers() {
             ActivityStatus::Success,
             params,
             serde_json::json!({"results":1,"total_results":1,"timed_out":true,"rate_limited":true}),
-            &format!("authorization: Bearer {secret}\u{1b}[31m\n{}", long),
+            &format!("authorization: Bearer {secret}\u{1b}[31m\n{long}"),
         );
         let card = &project_cards(&state)[0];
         assert_eq!(card.role, role);
@@ -1707,7 +1707,7 @@ fn search_cards_bound_rows_sanitize_both_roles_and_preserve_partial_markers() {
         ActivityStatus::Failed,
         serde_json::json!({"query":"x"}),
         serde_json::json!({}),
-        &format!("authorization: Bearer {secret}\u{1b}[2J {}", long),
+        &format!("authorization: Bearer {secret}\u{1b}[2J {long}"),
     );
     let body = &project_cards(&failed)[0].body;
     assert!(!body.contains(secret));

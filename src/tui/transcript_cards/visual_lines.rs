@@ -498,7 +498,7 @@ fn squad_header_text(card: &TranscriptCard) -> String {
         .total
         .saturating_sub(squad.done + squad.failed + squad.running);
     if waiting > 0 {
-        parts.push(format!("WAIT{}", waiting));
+        parts.push(format!("WAIT{waiting}"));
     }
     parts.join(" • ")
 }
