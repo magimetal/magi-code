@@ -1081,6 +1081,7 @@ fn read_card(
     let omitted = read_usize(detail, "omitted").unwrap_or(0);
     let incomplete = failed > 0 || omitted > 0 || succeeded < total;
     let multi = total > 1;
+    let successful_truncation = read_has_successful_truncation(detail, results, multi);
     let title = if multi {
         match status {
             TranscriptCardStatus::Success if incomplete => {
@@ -1088,6 +1089,8 @@ fn read_card(
             }
             _ => format!("Read • {total} resources"),
         }
+    } else if status == TranscriptCardStatus::Success && successful_truncation {
+        "Read • truncated".to_string()
     } else {
         "Read".to_string()
     };
@@ -1163,7 +1166,15 @@ fn read_multi_body(targets: &[String], results: Option<&Vec<serde_json::Value>>)
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false)
             {
-                format!("✓ {target}")
+                if result
+                    .and_then(|item| item.get("truncated"))
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    format!("△ {target}\n  result truncated")
+                } else {
+                    format!("✓ {target}")
+                }
             } else {
                 format!(
                     "✗ {target}\n  {}",
@@ -1177,6 +1188,27 @@ fn read_multi_body(targets: &[String], results: Option<&Vec<serde_json::Value>>)
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn read_has_successful_truncation(
+    detail: Option<&crate::output::ToolActivityDetail>,
+    results: Option<&Vec<serde_json::Value>>,
+    multi: bool,
+) -> bool {
+    if !multi
+        && detail
+            .and_then(|detail| detail.metadata.get("truncated"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    {
+        return true;
+    }
+    results.is_some_and(|items| {
+        items.iter().any(|item| {
+            item.get("success").and_then(serde_json::Value::as_bool) == Some(true)
+                && item.get("truncated").and_then(serde_json::Value::as_bool) == Some(true)
+        })
+    })
 }
 
 fn read_usize(detail: Option<&crate::output::ToolActivityDetail>, key: &str) -> Option<usize> {

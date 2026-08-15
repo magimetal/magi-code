@@ -1987,11 +1987,11 @@ fn read_card_projects_single_running_success_failure_and_selectors() {
         "read-success",
         ActivityStatus::Success,
         serde_json::json!({"path":"skill://rust-dev:3+"}),
-        serde_json::json!({"hashline_seen_lines":[3,4]}),
+        serde_json::json!({"hashline_seen_lines":[3,4],"truncated":true}),
         "secret file content",
     );
     let success = &project_cards(&success)[0];
-    assert_eq!(success.title, "Read");
+    assert_eq!(success.title, "Read • truncated");
     assert_eq!(success.body, "skill://rust-dev:3+\n2 lines");
     assert!(!success.body.contains("secret file content"));
 
@@ -2019,7 +2019,11 @@ fn read_card_projects_multi_all_partial_and_all_failed_in_request_order() {
             "failed":0,
             "results":[
                 read_result("src/lib.rs", true, None),
-                read_result("https://example.com:raw", true, None),
+                {
+                    "requested_path":"https://example.com:raw",
+                    "success":true,
+                    "truncated":true
+                },
                 read_result("issue://42", true, None)
             ]
         }),
@@ -2029,7 +2033,7 @@ fn read_card_projects_multi_all_partial_and_all_failed_in_request_order() {
     assert_eq!(all.title, "Read • 3 resources");
     assert_eq!(
         all.body,
-        "✓ src/lib.rs\n✓ https://example.com:raw\n✓ issue://42"
+        "✓ src/lib.rs\n△ https://example.com:raw\n  result truncated\n✓ issue://42"
     );
 
     let partial = read_card_state(
