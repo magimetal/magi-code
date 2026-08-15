@@ -220,7 +220,7 @@ fn shifted_printable_prompt_characters_insert_shifted_text() {
         ('A', 'A'),
         ('!', '!'),
         ('é', 'é'),
-        ('🙂', '🙂'),
+        ('界', '界'),
     ] {
         assert_eq!(
             handle_key(
@@ -1592,7 +1592,7 @@ fn shift_tab_still_cycles_primary_agent_not_right_tab() {
 #[test]
 fn prompt_typing_backspace_delete_edit_at_cursor() {
     let mut state = MissionControlState {
-        input: "ac🙂".to_string(),
+        input: "ac界".to_string(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         prompt_cursor: 1,
         ..Default::default()
@@ -1606,18 +1606,18 @@ fn prompt_typing_backspace_delete_edit_at_cursor() {
         handle_key_with_viewport(key(KeyCode::Char('é')), &mut state, viewport, &[]),
         InputAction::None
     ));
-    assert_eq!(state.input, "aéc🙂");
+    assert_eq!(state.input, "aéc界");
     assert_eq!(state.prompt_cursor, "aé".len());
     assert!(matches!(
         handle_key_with_viewport(key(KeyCode::Delete), &mut state, viewport, &[]),
         InputAction::None
     ));
-    assert_eq!(state.input, "aé🙂");
+    assert_eq!(state.input, "aé界");
     assert!(matches!(
         handle_key_with_viewport(key(KeyCode::Backspace), &mut state, viewport, &[]),
         InputAction::None
     ));
-    assert_eq!(state.input, "a🙂");
+    assert_eq!(state.input, "a界");
 }
 
 #[test]

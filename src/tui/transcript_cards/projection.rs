@@ -306,13 +306,8 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
     if let Some((_, kind, body)) = transcript::transcript_entry_parts(entry) {
         return match kind {
             "you" => basic_card(id, TranscriptCardRole::UserPrompt, "", body),
-            "bash" => basic_card(id, TranscriptCardRole::Bash, "⌘ Bash", body),
-            "thinking" => basic_card(
-                id,
-                TranscriptCardRole::Reasoning,
-                "🧠Reasoning Summary",
-                body,
-            ),
+            "bash" => basic_card(id, TranscriptCardRole::Bash, "Bash", body),
+            "thinking" => basic_card(id, TranscriptCardRole::Reasoning, "reasoning", body),
             "assistant" => assistant_card(
                 id,
                 body,
@@ -396,7 +391,7 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
             }
             "error" => basic_card(id, TranscriptCardRole::Error, "Error", body),
             "session" => basic_card(id, TranscriptCardRole::Session, "Session", body),
-            "compact" => basic_card(id, TranscriptCardRole::Compaction, "🗜Compaction", body),
+            "compact" => basic_card(id, TranscriptCardRole::Compaction, "Compaction", body),
             _ => legacy_diagnostic_card(id, entry),
         };
     }
@@ -475,9 +470,9 @@ fn assistant_card(
             TranscriptCardStatus::Success
         },
         title: if streaming {
-            "🤖Assistant …".to_string()
+            "agent …".to_string()
         } else {
-            "🤖Assistant".to_string()
+            "agent".to_string()
         },
         metadata: Vec::new(),
         body,
@@ -532,13 +527,13 @@ fn write_card(
         })
         .flatten();
     let title = match status {
-        TranscriptCardStatus::Running => "⟳ Write".to_string(),
+        TranscriptCardStatus::Running => "● Write".to_string(),
         TranscriptCardStatus::Success => bytes.map_or_else(
             || "✓ Write".to_string(),
             |bytes| format!("✓ Write · {bytes} bytes"),
         ),
         TranscriptCardStatus::Failed => "✗ Write".to_string(),
-        TranscriptCardStatus::Canceled => "✗ Write · canceled".to_string(),
+        TranscriptCardStatus::Canceled => "⊘ Write · canceled".to_string(),
         TranscriptCardStatus::None => "Write".to_string(),
     };
     let body = match status {
@@ -647,10 +642,10 @@ fn view_image_card(
         String::new()
     };
     let title = match status {
-        TranscriptCardStatus::Running => "⟳ View Image",
+        TranscriptCardStatus::Running => "● View Image",
         TranscriptCardStatus::Success => "✓ View Image",
         TranscriptCardStatus::Failed => "✗ View Image",
-        TranscriptCardStatus::Canceled => "✗ View Image · canceled",
+        TranscriptCardStatus::Canceled => "⊘ View Image · canceled",
         TranscriptCardStatus::None => "View Image",
     };
     if let Some(path) = path {
@@ -751,7 +746,7 @@ fn hash_edit_card(
             .map(hash_edit_running_ops)
             .unwrap_or_default();
         (
-            "⟳ Hash Edit".to_string(),
+            "● Hash Edit".to_string(),
             hash_edit_bounded_rows(operations),
         )
     } else if status == TranscriptCardStatus::Canceled {
@@ -1054,7 +1049,7 @@ fn read_card(
     let multi = total > 1;
     let title = if multi {
         match status {
-            TranscriptCardStatus::Running => format!("⟳ Read · {total} resources"),
+            TranscriptCardStatus::Running => format!("● Read · {total} resources"),
             TranscriptCardStatus::Success if failed > 0 => {
                 format!("✓ Read · {succeeded}/{total} resources")
             }
@@ -1064,7 +1059,7 @@ fn read_card(
         }
     } else {
         match status {
-            TranscriptCardStatus::Running => "⟳ Read",
+            TranscriptCardStatus::Running => "● Read",
             TranscriptCardStatus::Success => "✓ Read",
             TranscriptCardStatus::Failed => "✗ Read",
             _ => "Read",
@@ -1405,9 +1400,10 @@ fn browser_title(
     truncated: bool,
 ) -> String {
     let prefix = match status {
-        TranscriptCardStatus::Running => "⟳",
+        TranscriptCardStatus::Running => "●",
         TranscriptCardStatus::Success => "✓",
-        TranscriptCardStatus::Failed | TranscriptCardStatus::Canceled => "✗",
+        TranscriptCardStatus::Failed => "✗",
+        TranscriptCardStatus::Canceled => "⊘",
         TranscriptCardStatus::None => "",
     };
     let action = action.map(|action| {
@@ -1516,10 +1512,10 @@ fn bash_title(status: TranscriptCardStatus, timed_out: bool, exit_code: Option<i
         return "✗ Bash · timed out".to_string();
     }
     let title = match status {
-        TranscriptCardStatus::Running => "⟳ Bash",
+        TranscriptCardStatus::Running => "● Bash",
         TranscriptCardStatus::Success => "✓ Bash",
         TranscriptCardStatus::Failed => "✗ Bash",
-        TranscriptCardStatus::Canceled => "✗ Bash · canceled",
+        TranscriptCardStatus::Canceled => "⊘ Bash · canceled",
         TranscriptCardStatus::None => "Bash",
     };
     if matches!(
@@ -1663,7 +1659,7 @@ fn search_card(
         },
     );
     let title = match status {
-        TranscriptCardStatus::Running => format!("⟳ {label}"),
+        TranscriptCardStatus::Running => format!("● {label}"),
         TranscriptCardStatus::Success => {
             let suffix = count.map(|count| {
                 format!(
@@ -1677,7 +1673,7 @@ fn search_card(
         TranscriptCardStatus::Failed if timed_out => format!("✗ {label} · timed out"),
         TranscriptCardStatus::Failed if rate_limited => format!("✗ {label} · rate limited"),
         TranscriptCardStatus::Failed => format!("✗ {label}"),
-        TranscriptCardStatus::Canceled => format!("✗ {label} · canceled"),
+        TranscriptCardStatus::Canceled => format!("⊘ {label} · canceled"),
         TranscriptCardStatus::None => label.to_string(),
     };
     let mut lines = if role == TranscriptCardRole::WebSearch {
@@ -1800,7 +1796,7 @@ fn grep_card(
     let truncated = grep_bool(detail, "truncated");
     let matches = grep_usize(detail, "matches_returned");
     let title = match status {
-        TranscriptCardStatus::Running => "⟳ Grep".to_string(),
+        TranscriptCardStatus::Running => "● Grep".to_string(),
         TranscriptCardStatus::Success if truncated => matches.map_or_else(
             || "✓ Grep · results returned".to_string(),
             |count| {
@@ -1816,7 +1812,7 @@ fn grep_card(
         ),
         TranscriptCardStatus::Failed if timed_out => "✗ Grep · timed out".to_string(),
         TranscriptCardStatus::Failed => "✗ Grep".to_string(),
-        TranscriptCardStatus::Canceled => "✗ Grep · canceled".to_string(),
+        TranscriptCardStatus::Canceled => "⊘ Grep · canceled".to_string(),
         TranscriptCardStatus::None => "Grep".to_string(),
     };
     let mut lines = Vec::new();
@@ -2001,7 +1997,7 @@ fn ast_grep_card(
     let output_truncated = grep_bool(detail, metadata_key::STDOUT_TRUNCATED)
         || grep_bool(detail, metadata_key::STDERR_TRUNCATED);
     let title = match status {
-        TranscriptCardStatus::Running => "⟳ AST Grep".into(),
+        TranscriptCardStatus::Running => "● AST Grep".into(),
         TranscriptCardStatus::Success if truncated => matches.map_or_else(
             || "✓ AST Grep".into(),
             |n| {
@@ -2017,7 +2013,7 @@ fn ast_grep_card(
         ),
         TranscriptCardStatus::Failed if timed_out => "✗ AST Grep · timed out".into(),
         TranscriptCardStatus::Failed => "✗ AST Grep".into(),
-        TranscriptCardStatus::Canceled => "✗ AST Grep · canceled".into(),
+        TranscriptCardStatus::Canceled => "⊘ AST Grep · canceled".into(),
         TranscriptCardStatus::None => "AST Grep".into(),
     };
     let mut lines = Vec::new();
@@ -2159,7 +2155,7 @@ fn list_files_card(
         .zip(directories)
         .map(|(files, directories)| files.saturating_add(directories));
     let title = match status {
-        TranscriptCardStatus::Running => "⟳ List Files".to_string(),
+        TranscriptCardStatus::Running => "● List Files".to_string(),
         TranscriptCardStatus::Success if truncated => returned.map_or_else(
             || "✓ List Files · entries returned".to_string(),
             |returned| format!("✓ List Files · {returned} entries returned"),
@@ -2173,7 +2169,7 @@ fn list_files_card(
             |files| format!("✓ List Files · {files} {}", plural(files, "file", "files")),
         ),
         TranscriptCardStatus::Failed => "✗ List Files".to_string(),
-        TranscriptCardStatus::Canceled => "✗ List Files · canceled".to_string(),
+        TranscriptCardStatus::Canceled => "⊘ List Files · canceled".to_string(),
         TranscriptCardStatus::None => "List Files".to_string(),
     };
     let mut lines = vec![path];
@@ -2379,10 +2375,10 @@ fn repo_map_card(
         _ => {}
     }
     let title = match status {
-        TranscriptCardStatus::Running => "⟳ Repo Map",
+        TranscriptCardStatus::Running => "● Repo Map",
         TranscriptCardStatus::Success => "✓ Repo Map",
         TranscriptCardStatus::Failed => "✗ Repo Map",
-        TranscriptCardStatus::Canceled => "✗ Repo Map · canceled",
+        TranscriptCardStatus::Canceled => "⊘ Repo Map · canceled",
         TranscriptCardStatus::None => "Repo Map",
     };
     TranscriptCard {
@@ -2435,14 +2431,14 @@ fn find_card(
         || offset != 0
         || total.is_some_and(|total| returned != total);
     let title = match status {
-        TranscriptCardStatus::Running => "⟳ Find".to_string(),
+        TranscriptCardStatus::Running => "● Find".to_string(),
         TranscriptCardStatus::Success => format!(
             "✓ Find · {returned} {}{}",
             plural(returned, "path", "paths"),
             if incomplete { " returned" } else { "" }
         ),
         TranscriptCardStatus::Failed => "✗ Find".to_string(),
-        TranscriptCardStatus::Canceled => "✗ Find · canceled".to_string(),
+        TranscriptCardStatus::Canceled => "⊘ Find · canceled".to_string(),
         TranscriptCardStatus::None => "Find".to_string(),
     };
     let mut lines = vec![
@@ -2711,7 +2707,7 @@ fn tool_name_from_status_body(body: &str) -> Option<&str> {
     if let Some(rest) = text
         .strip_prefix('✓')
         .or_else(|| text.strip_prefix('✗'))
-        .or_else(|| text.strip_prefix('⟳'))
+        .or_else(|| text.strip_prefix('●'))
     {
         text = rest.trim_start();
     }
@@ -2863,11 +2859,18 @@ fn task_live_tail(state: &MissionControlState, task_id: &ActivityId) -> Vec<Stri
             .then_with(|| right.id.as_str().cmp(left.id.as_str()))
     });
 
-    events
-        .into_iter()
-        .filter_map(squad_activity_line)
-        .take(SQUAD_LIVE_TAIL_ROWS)
-        .collect()
+    let mut lines = Vec::new();
+    for node in events {
+        for line in squad_activity_lines(node) {
+            lines.push(line);
+            if lines.len() == SQUAD_LIVE_TAIL_ROWS {
+                lines.reverse();
+                return lines;
+            }
+        }
+    }
+    lines.reverse();
+    lines
 }
 
 fn activity_is_descendant_of(
@@ -2893,51 +2896,83 @@ fn activity_is_descendant_of(
     false
 }
 
-fn squad_activity_line(node: &crate::tui::activity::ActivityNode) -> Option<String> {
+fn squad_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
     match node.kind {
-        crate::output::ActivityKind::SubagentTask if node.preview.trim().is_empty() => None,
-        crate::output::ActivityKind::Tool => squad_tool_activity_line(node),
+        crate::output::ActivityKind::SubagentTask if node.preview.trim().is_empty() => Vec::new(),
+        crate::output::ActivityKind::Tool => squad_tool_activity_lines(node),
+        crate::output::ActivityKind::Assistant if node.metadata.label.starts_with("reasoning") => {
+            squad_reasoning_activity_lines(node)
+        }
         crate::output::ActivityKind::Assistant => {
-            let reasoning = node.metadata.label.starts_with("reasoning summaries");
-            let source = if reasoning {
-                node.metadata
-                    .detail
-                    .as_deref()
-                    .unwrap_or(&node.metadata.label)
-            } else if node.preview.trim().is_empty() {
+            let source = if node.preview.trim().is_empty() {
                 &node.metadata.label
             } else {
                 &node.preview
             };
-            squad_activity_source_line(source, if reasoning { "🧠" } else { "🤖" })
+            squad_activity_source_lines(source, "agent")
         }
         crate::output::ActivityKind::SubagentTask => {
-            squad_activity_source_line(&node.preview, "🤖")
+            squad_activity_source_lines(&node.preview, "agent")
         }
-        crate::output::ActivityKind::Diagnostic => squad_activity_source_line(
+        crate::output::ActivityKind::Diagnostic => squad_activity_source_lines(
             if node.preview.trim().is_empty() {
                 &node.metadata.label
             } else {
                 &node.preview
             },
-            "•",
+            "diagnostic",
         ),
-        crate::output::ActivityKind::Hook
-        | crate::output::ActivityKind::ProviderContextInjection => {
-            squad_activity_source_line(&node.metadata.label, "↪")
+        crate::output::ActivityKind::Hook => {
+            squad_activity_source_lines(&node.metadata.label, "hook")
+        }
+        crate::output::ActivityKind::ProviderContextInjection => {
+            squad_activity_source_lines(&node.metadata.label, "provider context injection")
         }
         crate::output::ActivityKind::SubagentBatch => {
-            squad_activity_source_line(&node.metadata.label, "◈")
+            squad_activity_source_lines(&node.metadata.label, "subagent batch")
         }
         crate::output::ActivityKind::Compaction => {
-            squad_activity_source_line(&node.metadata.label, "◇")
+            squad_activity_source_lines(&node.metadata.label, "compaction")
         }
     }
 }
 
-fn squad_tool_activity_line(node: &crate::tui::activity::ActivityNode) -> Option<String> {
+fn squad_reasoning_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
+    let label =
+        squad_sanitized_line(&node.metadata.label).unwrap_or_else(|| "reasoning".to_string());
+    let latest = node
+        .metadata
+        .detail
+        .as_deref()
+        .and_then(|detail| detail.lines().rev().find(|line| !line.trim().is_empty()))
+        .and_then(squad_sanitized_line)
+        .map(|line| strip_reasoning_number(&line));
+    let count = label
+        .strip_prefix("reasoning summaries ×")
+        .and_then(|count| count.parse::<usize>().ok());
+
+    match (count, latest) {
+        (Some(0 | 1), Some(latest)) => vec![format!("reasoning • {latest}")],
+        (Some(count), Some(latest)) => {
+            vec![format!("reasoning summaries ×{count} • {latest}")]
+        }
+        (_, Some(latest)) if !label.contains('•') => vec![format!("reasoning • {latest}")],
+        _ => vec![label],
+    }
+}
+
+fn strip_reasoning_number(line: &str) -> String {
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    line.get(digits..)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .map(str::trim_start)
+        .unwrap_or(line)
+        .to_string()
+}
+
+fn squad_tool_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
     if node.tool_detail.is_none() && !node.preview.trim().is_empty() {
-        return squad_activity_source_line(&node.preview, "⚙");
+        return squad_activity_source_lines(&node.preview, "tool");
     }
     let status = match node.status {
         ActivityStatus::Queued => "○",
@@ -2950,25 +2985,46 @@ fn squad_tool_activity_line(node: &crate::tui::activity::ActivityNode) -> Option
         || ("tool".to_string(), node.metadata.label.clone()),
         |detail| (detail.tool_name.to_string(), detail.label.to_string()),
     );
-    let name = squad_sanitized_line(&name)?;
-    let label = squad_sanitized_line(&label);
-    let summary = label
+    let Some(name) = squad_sanitized_line(&name) else {
+        return Vec::new();
+    };
+    let label = squad_sanitized_line(&label)
         .filter(|label| !label.eq_ignore_ascii_case(&name))
-        .map_or_else(|| name.clone(), |label| format!("{name} · {label}"));
-    Some(format!("⚙ {summary} {status}"))
+        .map(|label| strip_tool_prefix(&label, &name).to_string());
+    let summary = label.map_or_else(|| name.clone(), |label| format!("{name} • {label}"));
+    vec![format!("{summary} • {status}")]
 }
 
-fn squad_activity_source_line(source: &str, prefix: &str) -> Option<String> {
-    let latest = source.lines().rev().find(|line| !line.trim().is_empty())?;
-    squad_sanitized_line(latest).map(|line| format!("{prefix} {line}"))
+fn squad_activity_source_lines(source: &str, prefix: &str) -> Vec<String> {
+    source
+        .lines()
+        .rev()
+        .filter_map(squad_sanitized_line)
+        .map(|line| {
+            if line.eq_ignore_ascii_case(prefix) {
+                prefix.to_string()
+            } else {
+                let line = strip_tool_prefix(&line, prefix);
+                format!("{prefix} • {line}")
+            }
+        })
+        .collect()
 }
 
-fn squad_sanitized_line(source: &str) -> Option<String> {
-    let sanitized = normalize_inline_separators(&transcript::sanitize_preview(
-        &redact_sensitive_text(source.trim()),
-    ));
-    (!sanitized.is_empty())
-        .then(|| truncate_preview_line(&sanitized, PREVIEW_LINE_MAX_DISPLAY_WIDTH))
+fn strip_tool_prefix<'a>(label: &'a str, tool: &str) -> &'a str {
+    let Some(rest) = label.get(tool.len()..) else {
+        return label;
+    };
+    if label[..tool.len()].eq_ignore_ascii_case(tool)
+        && rest
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_whitespace() || ch == '•' || ch == '·')
+    {
+        rest.trim_start_matches([' ', '\t', '•', '·'])
+    } else {
+        label
+    }
 }
 
 fn squad_summary_from_children(
@@ -3079,7 +3135,7 @@ fn status_from_tool_body(body: &str) -> TranscriptCardStatus {
         TranscriptCardStatus::Success
     } else if trimmed.starts_with('✗') {
         TranscriptCardStatus::Failed
-    } else if trimmed.starts_with('⟳') {
+    } else if trimmed.starts_with('●') {
         TranscriptCardStatus::Running
     } else {
         TranscriptCardStatus::None
@@ -3127,4 +3183,12 @@ fn truncate_preview_line(line: &str, max_width: usize) -> String {
     }
     out.push_str(MARKER);
     out
+}
+
+fn squad_sanitized_line(source: &str) -> Option<String> {
+    let sanitized = normalize_inline_separators(&transcript::sanitize_preview(
+        &redact_sensitive_text(source.trim()),
+    ));
+    (!sanitized.is_empty())
+        .then(|| truncate_preview_line(&sanitized, PREVIEW_LINE_MAX_DISPLAY_WIDTH))
 }

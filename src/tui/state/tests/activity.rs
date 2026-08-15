@@ -50,8 +50,8 @@ fn repeated_primary_reasoning_started_keeps_one_root_and_stable_order() {
         kind: ActivityKind::Assistant,
         status: ActivityStatus::Success,
         metadata: ActivityMetadata {
-            label: "reasoning summaries ×1".to_string(),
-            detail: Some("1. checked inputs".to_string()),
+            label: "reasoning • checked inputs".to_string(),
+            detail: Some("checked inputs".to_string()),
             fields: Vec::new(),
         },
     });
@@ -69,7 +69,7 @@ fn repeated_primary_reasoning_started_keeps_one_root_and_stable_order() {
         status: ActivityStatus::Success,
         metadata: ActivityMetadata {
             label: "reasoning summaries ×3".to_string(),
-            detail: Some("1. checked inputs\n2. planned fix\n3. verified output".to_string()),
+            detail: Some("checked inputs\nplanned fix\nverified output".to_string()),
             fields: Vec::new(),
         },
     });
@@ -82,7 +82,7 @@ fn repeated_primary_reasoning_started_keeps_one_root_and_stable_order() {
     assert_eq!(node.metadata.label, "reasoning summaries ×3");
     assert_eq!(
         node.metadata.detail.as_deref(),
-        Some("1. checked inputs\n2. planned fix\n3. verified output")
+        Some("checked inputs\nplanned fix\nverified output")
     );
 }
 
@@ -412,7 +412,7 @@ fn round_ten_detail_projection_filters_overwide_graphemes_like_ratatui() {
             params: serde_json::json!({}),
             metadata: serde_json::json!({}),
             status: ActivityStatus::Success,
-            output: std::sync::Arc::from("🙂x"),
+            output: std::sync::Arc::from("界x"),
             applied_diff: None,
         },
     });
@@ -420,7 +420,7 @@ fn round_ten_detail_projection_filters_overwide_graphemes_like_ratatui() {
     let rows = state.visible_activity_body_lines(0, usize::MAX, 1);
     let rendered = rows.iter().map(DisplayLine::plain_text).collect::<Vec<_>>();
 
-    assert!(!rendered.iter().any(|line| line.contains('🙂')));
+    assert!(!rendered.iter().any(|line| line.contains('界')));
     assert!(rendered.iter().any(|line| line == "x"));
     assert_eq!(
         state.detail_body_visual_rows(1),
@@ -440,7 +440,7 @@ fn round_thirteen_detail_projection_keeps_wide_graphemes_observable() {
             params: serde_json::json!({}),
             metadata: serde_json::json!({}),
             status: ActivityStatus::Success,
-            output: std::sync::Arc::from("🙂"),
+            output: std::sync::Arc::from("界"),
             applied_diff: None,
         },
     });

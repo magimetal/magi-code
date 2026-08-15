@@ -88,11 +88,7 @@ impl SubagentActivitySink {
         }
         self.reasoning_summary_group_lines.extend(lines);
 
-        let line_count = self.reasoning_summary_group_lines.len();
-        let mut metadata = ActivityMetadata::new(format!("reasoning summaries ×{line_count}"));
-        metadata.detail = Some(numbered_reasoning_lines(
-            &self.reasoning_summary_group_lines,
-        ));
+        let metadata = ActivityMetadata::reasoning(&self.reasoning_summary_group_lines);
         self.emit_activity_event_raw(ActivityEvent::Started {
             id: ActivityId::new(format!(
                 "{}/reasoning/{}",
@@ -253,13 +249,4 @@ impl AgentOutputSink for SubagentActivitySink {
     fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
         Ok(())
     }
-}
-
-pub(super) fn numbered_reasoning_lines(lines: &[String]) -> String {
-    lines
-        .iter()
-        .enumerate()
-        .map(|(index, line)| format!("{}. {line}", index + 1))
-        .collect::<Vec<_>>()
-        .join("\n")
 }

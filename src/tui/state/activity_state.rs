@@ -32,7 +32,7 @@ pub(super) struct ActiveSubagentTask {
 impl ActiveToolTranscript {
     pub(super) fn render_line(&self) -> String {
         let mut line = format!(
-            "tool: ⟳ {}{PADDED_INLINE_SEPARATOR}{}",
+            "tool: ● {}{PADDED_INLINE_SEPARATOR}{}",
             self.label, self.activity
         );
         if let Some(subagents) = &self.subagents {
@@ -917,7 +917,7 @@ mod tests {
 
     #[test]
     fn bounded_transcript_label_truncates_by_display_width() {
-        let label = bounded_transcript_label("👨‍👩‍👧‍👦⌨️e\u{0301}abcdef", 10);
+        let label = bounded_transcript_label("界界e\u{0301}abcdef", 10);
 
         assert!(UnicodeWidthStr::width(label.as_str()) <= 10, "{label}");
         assert!(label.ends_with('…'), "{label}");

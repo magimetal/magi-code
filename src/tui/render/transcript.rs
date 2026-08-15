@@ -79,7 +79,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
 }
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
     hotkey_line(
-        format!(" 📝Session: {} ", state.footer_session),
+        format!(" Session: {} ", state.footer_session),
         MATRIX_GREEN.title(state.is_transcript_focused()),
     )
 }
@@ -109,7 +109,7 @@ fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
         .checked_div(max_tokens)
         .map_or("--".to_string(), |percent| percent.to_string());
     let percent = format!("{percent:>3}%");
-    format!("🗄️Context {percent}/{}", compact_context_limit(max_tokens))
+    format!("Context {percent}/{}", compact_context_limit(max_tokens))
 }
 
 fn compact_context_limit(tokens: usize) -> String {
@@ -866,7 +866,7 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
 
-        assert_eq!(text, " 📝Session:  ");
+        assert_eq!(text, " Session:  ");
         assert!(!text.contains("inspect repo"));
         assert!(!text.contains("[Alt-C] to cancel"));
     }
@@ -875,16 +875,16 @@ mod tests {
     fn context_usage_title_uses_icon_labels_and_compact_limit() {
         let title = context_usage_title(16274, 272000);
 
-        assert_eq!(title, "🗄️Context   5%/272k");
+        assert_eq!(title, "Context   5%/272k");
         assert!(!title.contains("16274"));
     }
 
     #[test]
     fn context_usage_title_uses_fixed_width_volatile_fields() {
-        assert_eq!(context_usage_title(3000, 100000), "🗄️Context   3%/100k");
-        assert_eq!(context_usage_title(30000, 100000), "🗄️Context  30%/100k");
-        assert_eq!(context_usage_title(100000, 100000), "🗄️Context 100%/100k");
-        assert_eq!(context_usage_title(0, 0), "🗄️Context  --%/0");
+        assert_eq!(context_usage_title(3000, 100000), "Context   3%/100k");
+        assert_eq!(context_usage_title(30000, 100000), "Context  30%/100k");
+        assert_eq!(context_usage_title(100000, 100000), "Context 100%/100k");
+        assert_eq!(context_usage_title(0, 0), "Context  --%/0");
         assert!(!context_usage_title(16274, 272000).contains("Thinking"));
     }
 
@@ -938,12 +938,12 @@ mod tests {
         let title = [context_usage_title(16274, 272000), "latest".to_string()]
             .join(PADDED_INLINE_SEPARATOR);
 
-        assert_eq!(title, "🗄️Context   5%/272k • latest");
+        assert_eq!(title, "Context   5%/272k • latest");
     }
 
     #[test]
     fn context_usage_title_rounds_non_even_thousand_limits() {
-        assert_eq!(context_usage_title(5000, 272600), "🗄️Context   1%/273k");
+        assert_eq!(context_usage_title(5000, 272600), "Context   1%/273k");
     }
 
     #[test]
@@ -1218,13 +1218,12 @@ mod tests {
 
     #[test]
     fn rendered_selection_slices_zwj_vs16_and_combining_mark_at_grapheme_boundaries() {
-        let copy_text = "x👨‍👩‍👧‍👦⌨️e\u{0301}z";
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+        let keyboard = "\u{2328}\u{FE0F}";
+        let copy_text = format!("x{family}{keyboard}e\u{0301}z");
         let visual_line = crate::tui::transcript_cards::TranscriptVisualLine {
-            line: Line::from(vec![Span::styled(
-                copy_text.to_string(),
-                MATRIX_GREEN.pane(),
-            )]),
-            copy_text: copy_text.to_string(),
+            line: Line::from(vec![Span::styled(copy_text.clone(), MATRIX_GREEN.pane())]),
+            copy_text: copy_text.clone(),
             copy_byte_range: None,
             copyable: true,
             copy_continuation: false,
@@ -1242,7 +1241,7 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<Vec<_>>();
 
-        assert_eq!(selected_spans, vec!["👨‍👩‍👧‍👦⌨️e\u{0301}"]);
+        assert_eq!(selected_spans, vec![format!("{family}{keyboard}e\u{0301}")]);
         for span in &selected.spans {
             let content = span.content.as_ref();
             assert!(
@@ -1251,9 +1250,14 @@ mod tests {
             );
             assert!(
                 content.is_empty()
-                    || content.graphemes(true).all(|grapheme| {
-                        ["x", "👨‍👩‍👧‍👦", "⌨️", "e\u{0301}", "z"].contains(&grapheme)
-                    })
+                    || content.graphemes(true).all(|grapheme| [
+                        "x",
+                        family,
+                        keyboard,
+                        "e\u{0301}",
+                        "z"
+                    ]
+                    .contains(&grapheme))
             );
         }
     }

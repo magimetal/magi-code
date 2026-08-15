@@ -10,8 +10,8 @@ fn render_transcript_shows_streaming_assistant_label_until_complete() {
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    assert!(find_text(buffer, "🤖").is_some());
-    assert!(find_text(buffer, "Assistant …").is_some());
+    assert!(find_text(buffer, "agent").is_some());
+    assert!(find_text(buffer, "agent …").is_some());
 
     state.apply_output_event(&OutputEvent::AssistantComplete {
         text: "working".to_string(),
@@ -19,9 +19,9 @@ fn render_transcript_shows_streaming_assistant_label_until_complete() {
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let completed = terminal.backend().buffer();
 
-    assert!(find_text(completed, "🤖").is_some());
-    assert!(find_text(completed, "Assistant").is_some());
-    assert!(find_text(completed, "Assistant …").is_none());
+    assert!(find_text(completed, "agent").is_some());
+    assert!(find_text(completed, "agent").is_some());
+    assert!(find_text(completed, "agent …").is_none());
 }
 
 #[test]
@@ -247,8 +247,8 @@ fn render_transcript_markdown_code_and_boundaries() {
 
     assert!(find_text(buffer, "User: ").is_some());
     assert!(find_text(buffer, "You").is_none());
-    assert!(find_text(buffer, "🤖").is_some());
-    assert!(find_text(buffer, "Assistant").is_some());
+    assert!(find_text(buffer, "agent").is_some());
+    assert!(find_text(buffer, "agent").is_some());
     assert!(rendered.contains("bash echo ok"));
     assert!(rendered.contains("# Plan"));
     assert!(rendered.contains("• use "));

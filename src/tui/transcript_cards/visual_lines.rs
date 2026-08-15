@@ -9,6 +9,7 @@ use crate::{
     output::ActivityStatus,
     rendering::DisplayRole,
     tui::{
+        normalize_inline_separators,
         state::{MissionControlState, activity_status_mark},
         theme::MATRIX_GREEN,
         transcript,
@@ -469,33 +470,26 @@ fn card_header_title(card: &TranscriptCard) -> String {
     if card.role == TranscriptCardRole::SubagentBatch {
         return squad_header_text(card);
     }
-    if matches!(card.role, TranscriptCardRole::Tool) {
-        return format!("🔧Tool: {}", card.title);
-    }
-    if matches!(
-        card.role,
-        TranscriptCardRole::HashEdit
-            | TranscriptCardRole::Write
-            | TranscriptCardRole::ViewImage
-            | TranscriptCardRole::Read
-            | TranscriptCardRole::Bash
-            | TranscriptCardRole::Grep
-            | TranscriptCardRole::AstGrep
-            | TranscriptCardRole::CodeSearch
-            | TranscriptCardRole::WebSearch
-            | TranscriptCardRole::Find
-            | TranscriptCardRole::ListFiles
-            | TranscriptCardRole::RepoMap
-    ) {
-        return card.title.clone();
-    }
 
+    let title = if card.role == TranscriptCardRole::Tool {
+        format!("Tool • {}", card.title)
+    } else {
+        card.title.clone()
+    };
+    let title = normalize_inline_separators(&title);
     let status = display_status_mark(card);
     if status.is_empty() {
-        card.title.clone()
+        title
     } else {
-        format!("{status} {}", card.title)
+        format!("{status} {}", strip_header_status_mark(&title))
     }
+}
+
+fn strip_header_status_mark(title: &str) -> &str {
+    title
+        .strip_prefix(['✓', '✗', '⟳', '●', '○', '⊘'])
+        .map(str::trim_start)
+        .unwrap_or(title)
 }
 
 fn squad_header_text(card: &TranscriptCard) -> String {
@@ -503,7 +497,7 @@ fn squad_header_text(card: &TranscriptCard) -> String {
         return "Subagents".to_string();
     };
     let mut parts = vec![format!(
-        "Subagents {}/{} settled",
+        "Subagents • {}/{} settled",
         squad.done + squad.failed,
         squad.total
     )];
@@ -519,7 +513,7 @@ fn squad_header_text(card: &TranscriptCard) -> String {
     if waiting > 0 {
         parts.push(format!("WAIT{}", waiting));
     }
-    parts.join(" ")
+    parts.join(" • ")
 }
 
 fn visual_rows_for_lines(lines: &[TranscriptVisualLine], width: u16) -> usize {
@@ -544,26 +538,18 @@ fn append_wide_card_lines(
         role_label_style(card.role, active).bg(MATRIX_GREEN.panel_alt)
     };
     let title = card_header_title(card);
-    let inner_width = usize::from(width).saturating_sub(if width >= 3 { 2 } else { 0 });
-    let rendered_title = truncate_to_display_width(&title, inner_width);
-    let mut header = Vec::new();
-    if width >= 3 {
-        header.push(Span::styled(" ", label_style));
-    }
-    header.push(Span::styled(
-        pad_full_width(rendered_title, display_width_to_u16(inner_width)),
+    let rendered_title = truncate_to_display_width(&title, usize::from(width));
+    let header = vec![Span::styled(
+        pad_full_width(rendered_title, width),
         label_style,
-    ));
-    if width >= 3 {
-        header.push(Span::styled(" ", label_style));
-    }
+    )];
     lines.push(TranscriptVisualLine {
         line: Line::from(header),
         copy_text: title,
         copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
-        visual_copy_column_offset: if width >= 3 { 1 } else { 0 },
+        visual_copy_column_offset: 0,
         hit_regions: Vec::new(),
     });
     push_body_blank(lines, card, width);
@@ -1440,8 +1426,8 @@ fn display_status_mark(card: &TranscriptCard) -> &'static str {
     match card.role {
         TranscriptCardRole::Assistant
         | TranscriptCardRole::UserPrompt
-        | TranscriptCardRole::Bash
-        | TranscriptCardRole::Reasoning => "",
+        | TranscriptCardRole::Reasoning
+        | TranscriptCardRole::SubagentBatch => "",
         _ => status_mark(card.status),
     }
 }

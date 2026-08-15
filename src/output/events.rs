@@ -222,6 +222,29 @@ impl ActivityMetadata {
             fields: Vec::new(),
         }
     }
+
+    pub(crate) fn reasoning(lines: &[String]) -> Self {
+        match lines {
+            [] => Self::new("reasoning"),
+            [line] => {
+                let mut metadata = Self::new(format!("reasoning • {line}"));
+                metadata.detail = Some(line.clone());
+                metadata
+            }
+            _ => {
+                let mut metadata = Self::new(format!("reasoning summaries ×{}", lines.len()));
+                metadata.detail = Some(
+                    lines
+                        .iter()
+                        .enumerate()
+                        .map(|(index, line)| format!("{}. {line}", index + 1))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+                metadata
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

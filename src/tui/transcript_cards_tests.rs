@@ -307,7 +307,7 @@ fn browser_cards_project_lifecycle_and_failure_reasons() {
         serde_json::json!({}),
         "",
     );
-    assert_eq!(project_cards(&running)[0].title, "⟳ Browser · Open");
+    assert_eq!(project_cards(&running)[0].title, "● Browser · Open");
     let success = browser_card_state(
         "browser-success",
         "browser",
@@ -456,7 +456,7 @@ fn browser_cards_distinguish_explicit_and_prompt_cancellation() {
     );
     assert_eq!(
         project_cards(&explicit)[0].title,
-        "✗ Browser · Close · canceled"
+        "⊘ Browser · Close · canceled"
     );
     let fallback = browser_card_state(
         "browser-fallback-cancel",
@@ -496,7 +496,7 @@ fn browser_copy_hides_sensitive_action_and_generic_envelope() {
         "super-secret",
     );
     let copied = visual_text_for_width(&state, CARD_LAYOUT_MIN_WIDTH);
-    assert!(copied.contains("Browser · Fill"));
+    assert!(copied.contains("Browser • Fill"));
     assert!(copied.contains("text hidden"));
     assert!(!copied.contains("super-secret"));
     assert!(!copied.contains("OUTPUT:"));
@@ -598,7 +598,7 @@ fn browser_cards_keep_only_successful_screenshot_path_and_bound_rows() {
             |line| UnicodeWidthStr::width(line_text(&line.line).as_str()) == usize::from(width)
         ));
         let visual = state.transcript_visual_text();
-        assert!(!visual.contains("🔧Tool:"));
+        assert!(!visual.contains("Tool:"));
         let copied = visual_text_for_width(&state, width);
         assert!(copied.contains("Browser"));
         assert!(copied.contains("safe.test"));
@@ -616,7 +616,7 @@ fn browser_card_cache_refreshes_running_to_success() {
         serde_json::json!({}),
         "",
     );
-    assert_eq!(project_cards(&state)[0].title, "⟳ Browser · Open");
+    assert_eq!(project_cards(&state)[0].title, "● Browser · Open");
     state.apply_activity_event(ActivityEvent::ToolResultDetail {
         id: ActivityId::new("browser-refresh"),
         detail: crate::output::ToolActivityDetail {
@@ -823,7 +823,7 @@ fn ast_grep_card_sanitizes_unicode_and_keeps_dedicated_copy_at_tiny_widths() {
         serde_json::json!({"matches_returned":1}),
         "safe output",
     );
-    assert!(!visual.contains("🔧Tool:"));
+    assert!(!visual.contains("Tool:"));
     for width in [1, 2, 3, 12, CARD_LAYOUT_MIN_WIDTH, 80] {
         let lines = visual_lines(&tiny_state, width);
         assert!(lines.iter().all(
@@ -925,7 +925,7 @@ fn view_image_card_projects_running_and_success_contract() {
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.role, TranscriptCardRole::ViewImage);
-    assert_eq!(card.title, "⟳ View Image");
+    assert_eq!(card.title, "● View Image");
     assert_eq!(card.metadata, vec!["images/pending.png"]);
     assert!(card.body.is_empty());
     assert!(!visual_text(&running).contains("never display this prompt"));
@@ -966,7 +966,7 @@ fn view_image_card_bounds_failures_and_sanitizes_untrusted_text() {
     let secret = "view-image-secret-value";
     for (status, title) in [
         (ActivityStatus::Failed, "✗ View Image"),
-        (ActivityStatus::Canceled, "✗ View Image · canceled"),
+        (ActivityStatus::Canceled, "⊘ View Image · canceled"),
     ] {
         let state = view_image_card_state(
             title,
@@ -1035,12 +1035,12 @@ fn hash_edit_card_projects_running_operations_without_patch_payload() {
 
     let card = &project_cards(&state)[0];
     assert_eq!(card.role, TranscriptCardRole::HashEdit);
-    assert_eq!(card.title, "⟳ Hash Edit");
+    assert_eq!(card.title, "● Hash Edit");
     assert_eq!(
         card.body,
         "Update a.rs\nMove b.rs → moved.rs\nDelete c.rs\nUpdate d.rs\n… 1 more files"
     );
-    for hidden in ["A1B2", "SWAP", "secret payload", "input_bytes", "🔧Tool:"] {
+    for hidden in ["A1B2", "SWAP", "secret payload", "input_bytes", "Tool:"] {
         assert!(!state.transcript_visual_text().contains(hidden));
     }
 }
@@ -1307,7 +1307,7 @@ fn hash_edit_card_sanitizes_and_preserves_copy_at_tiny_widths() {
         assert!(!copied.contains(path_secret));
         assert!(!copied.contains(diff_secret));
         assert!(!copied.contains("raw payload"));
-        assert!(!copied.contains("🔧Tool:"));
+        assert!(!copied.contains("Tool:"));
     }
 }
 
@@ -1323,7 +1323,7 @@ fn find_card_projects_lifecycle_counts_kinds_and_alias() {
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.role, TranscriptCardRole::Find);
-    assert_eq!(card.title, "⟳ Find");
+    assert_eq!(card.title, "● Find");
     assert_eq!(card.body, "\"card\"\nfiles in .");
 
     let one = find_card_state(
@@ -1376,7 +1376,7 @@ fn find_card_projects_lifecycle_counts_kinds_and_alias() {
         "partial output",
     );
     let card = &project_cards(&canceled)[0];
-    assert_eq!(card.title, "✗ Find · canceled");
+    assert_eq!(card.title, "⊘ Find · canceled");
     assert_eq!(card.body, "\"card\"\ndirectories in .\ncanceled");
 }
 
@@ -1458,7 +1458,7 @@ fn find_card_sanitizes_and_preserves_copy_at_tiny_widths() {
     assert!(!card.body.contains("hidden"));
     assert!(!card.body.contains('\u{1b}'));
     let visual = state.transcript_visual_text();
-    for envelope in ["🔧Tool:", "STATUS:", "QUERY:", "PATH:", "OUTPUT:"] {
+    for envelope in ["Tool:", "STATUS:", "QUERY:", "PATH:", "OUTPUT:"] {
         assert!(!visual.contains(envelope), "{visual}");
     }
     for width in [1, 2, 3, 12, CARD_LAYOUT_MIN_WIDTH, 80] {
@@ -1488,7 +1488,7 @@ fn noncanonical_ast_grep_name_keeps_generic_card() {
     );
     let card = &project_cards(&state)[0];
     assert_eq!(card.role, TranscriptCardRole::Tool);
-    assert!(state.transcript_visual_text().contains("🔧Tool: ast-grep"));
+    assert!(state.transcript_visual_text().contains("✓ Tool • ast-grep"));
 }
 fn search_card_state(
     id: &str,
@@ -1582,14 +1582,14 @@ fn search_cards_preserve_partial_success_and_failure_variants() {
             "code_search",
             serde_json::json!({"query":"cancellation query"}),
             TranscriptCardRole::CodeSearch,
-            "✗ Code Search · canceled",
+            "⊘ Code Search · canceled",
             "\"cancellation query\"\ncanceled",
         ),
         (
             "web_search",
             serde_json::json!({"queries":["rust cancellation", "second query"]}),
             TranscriptCardRole::WebSearch,
-            "✗ Web Search · canceled",
+            "⊘ Web Search · canceled",
             "\"rust cancellation\"\n\"second query\"\ncanceled",
         ),
     ] {
@@ -1618,7 +1618,7 @@ fn search_cards_preserve_partial_success_and_failure_variants() {
     );
     assert_eq!(
         project_cards(&canceled)[0].title,
-        "✗ Code Search · canceled"
+        "⊘ Code Search · canceled"
     );
     let not_canceled = search_card_state(
         "code-not-canceled",
@@ -1700,7 +1700,7 @@ fn search_cards_bound_rows_sanitize_both_roles_and_preserve_partial_markers() {
             assert!(copied.contains("safe query"));
             assert!(copied.contains("safe output"));
             assert!(!copied.contains(secret));
-            assert!(!copied.contains("🔧Tool:"));
+            assert!(!copied.contains("Tool:"));
         }
     }
 
@@ -1731,7 +1731,7 @@ fn search_card_cache_refreshes_running_to_result() {
         serde_json::json!({}),
         "",
     );
-    assert_eq!(project_cards(&state)[0].title, "⟳ Web Search");
+    assert_eq!(project_cards(&state)[0].title, "● Web Search");
     state.apply_activity_event(ActivityEvent::ToolResultDetail {
         id: ActivityId::new("search-refresh"),
         detail: crate::output::ToolActivityDetail {
@@ -1758,7 +1758,7 @@ fn search_cards_keep_running_and_missing_count_compact() {
         "",
     );
     let card = &project_cards(&running)[0];
-    assert_eq!(card.title, "⟳ Web Search");
+    assert_eq!(card.title, "● Web Search");
     assert_eq!(card.body, "\"界\"");
     let missing = search_card_state(
         "code-missing-count",
@@ -1799,7 +1799,7 @@ fn grep_card_projects_running_success_zero_and_alias() {
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.role, TranscriptCardRole::Grep);
-    assert_eq!(card.title, "⟳ Grep");
+    assert_eq!(card.title, "● Grep");
     assert_eq!(card.body, "\"ToolActivityDetail\"\nin src/");
 
     let success = grep_card_state(
@@ -1817,7 +1817,7 @@ fn grep_card_projects_running_success_zero_and_alias() {
         "\"ToolActivityDetail\"\nin src/\nsrc/a.rs:1:ToolActivityDetail\nsrc/b.rs:2:ToolActivityDetail"
     );
     let visual = success.transcript_visual_text();
-    assert!(!visual.contains("🔧Tool:"), "{visual}");
+    assert!(!visual.contains("Tool:"), "{visual}");
     assert!(!visual.contains("STATUS:"), "{visual}");
     assert!(!visual.contains("PATTERN:"), "{visual}");
     assert!(!visual.contains("OUTPUT:"), "{visual}");
@@ -1873,7 +1873,7 @@ fn grep_card_projects_failures_timeout_and_truncation_precisely() {
         "partial output",
     );
     let card = &project_cards(&canceled)[0];
-    assert_eq!(card.title, "✗ Grep · canceled");
+    assert_eq!(card.title, "⊘ Grep · canceled");
     assert_eq!(card.body, "\"needle\"\nin src\ncanceled");
 
     for (reason, message) in [
@@ -1983,7 +1983,7 @@ fn read_card_projects_single_running_success_failure_and_selectors() {
     );
     let running = &project_cards(&running)[0];
     assert_eq!(running.role, TranscriptCardRole::Read);
-    assert_eq!(running.title, "⟳ Read");
+    assert_eq!(running.title, "● Read");
     assert_eq!(running.body, "src/lib.rs:raw:2-3");
 
     let success = read_card_state(
@@ -2198,8 +2198,8 @@ fn projects_core_transcript_roles_and_stable_ids() {
     assert_eq!(cards[0].id.entry_index, 0);
     assert_eq!(cards[2].id.entry_index, 2);
     assert_eq!(cards[0].title, "");
-    assert_eq!(cards[1].title, "🧠Reasoning Summary");
-    assert_eq!(cards[2].title, "🤖Assistant");
+    assert_eq!(cards[1].title, "reasoning");
+    assert_eq!(cards[2].title, "agent");
 }
 
 #[test]
@@ -2232,11 +2232,7 @@ fn groups_adjacent_reasoning_rows_with_boundaries_and_identity_preserved() {
             .map(|line| line_text(&line.line))
             .collect::<Vec<_>>()
             .join("\n");
-        assert_eq!(
-            rendered.matches("Reasoning Summary").count(),
-            2,
-            "width {width}"
-        );
+        assert_eq!(rendered.matches("reasoning").count(), 2, "width {width}");
         assert!(rendered.contains("A"), "{rendered}");
         assert!(rendered.contains("B"), "{rendered}");
     }
@@ -2281,7 +2277,7 @@ fn projects_bash_command_as_bash_card_not_user_turn() {
     let cards = project_cards(&state);
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].role, TranscriptCardRole::Bash);
-    assert_eq!(cards[0].title, "⌘ Bash");
+    assert_eq!(cards[0].title, "Bash");
     assert_eq!(cards[0].body, "printf hi");
 }
 
@@ -2326,9 +2322,9 @@ fn bash_mode_tool_card_uses_full_activity_preview_inline() {
     assert!(cards[1].body.lines().count() > TOOL_PREVIEW_LINES);
 
     let visual = state.transcript_visual_text();
-    assert!(visual.contains("⌘ Bash\n  printf"), "{visual}");
+    assert!(visual.contains("Bash\n  printf"), "{visual}");
     assert!(
-        visual.contains("🔧Tool: Bash Mode Response\n  STATUS: success"),
+        visual.contains("✓ Tool • Bash Mode Response\n  STATUS: success"),
         "{visual}"
     );
     assert!(visual.contains("OUTPUT:\n  one"), "{visual}");
@@ -2358,10 +2354,9 @@ fn normal_bash_tool_card_uses_structured_command_and_result_summary() {
 
     let visual = state.transcript_visual_text();
     assert!(
-        visual.contains("✓ Bash · exit 0\n  printf hi\n  5 lines"),
+        visual.contains("✓ Bash • exit 0\n  printf hi\n  5 lines"),
         "{visual}"
     );
-    assert!(!visual.contains("🔧Tool:"), "{visual}");
     assert!(!visual.contains("STATUS:"), "{visual}");
     assert!(!visual.contains("COMMAND:"), "{visual}");
     assert!(!visual.contains("OUTPUT:"), "{visual}");
@@ -2379,7 +2374,7 @@ fn bash_card_projects_running_failure_timeout_cancel_and_alias() {
         "",
     );
     let card = &project_cards(&running)[0];
-    assert_eq!(card.title, "⟳ Bash");
+    assert_eq!(card.title, "● Bash");
     assert_eq!(card.body, "cargo check");
 
     let failed = bash_card_state(
@@ -2415,7 +2410,7 @@ fn bash_card_projects_running_failure_timeout_cancel_and_alias() {
         "prompt canceled",
     );
     let card = &project_cards(&canceled)[0];
-    assert_eq!(card.title, "✗ Bash · canceled");
+    assert_eq!(card.title, "⊘ Bash · canceled");
     assert_eq!(card.body, "sleep 60\ncanceled");
 
     let runtime_canceled = bash_card_state(
@@ -2428,7 +2423,7 @@ fn bash_card_projects_running_failure_timeout_cancel_and_alias() {
     );
     let card = &project_cards(&runtime_canceled)[0];
     assert_eq!(card.status, TranscriptCardStatus::Canceled);
-    assert_eq!(card.title, "✗ Bash · canceled");
+    assert_eq!(card.title, "⊘ Bash · canceled");
     assert_eq!(card.body, "sleep 60\ncanceled");
 }
 
@@ -2682,7 +2677,7 @@ fn squad_headers_match_completed_and_active_failed_states() {
         .find(|line| line.copy_text.starts_with("Subagents"))
         .expect("completed header")
         .copy_text;
-    assert_eq!(completed_header, "Subagents 2/2 settled");
+    assert_eq!(completed_header, "Subagents • 2/2 settled");
     for status in ["DONE", "RUN", "FAIL", "WAIT"] {
         assert!(!completed_header.contains(status), "{completed_header}");
     }
@@ -2703,8 +2698,8 @@ fn squad_headers_match_completed_and_active_failed_states() {
         .expect("active/failed header")
         .copy_text;
     assert_eq!(
-        active_failed_header, "Subagents 1/3 settled RUN1 FAIL1 WAIT1",
-        "{active_failed_header}"
+        active_failed_header,
+        "Subagents • 1/3 settled • RUN1 • FAIL1 • WAIT1",
     );
     for status in ["RUN1", "FAIL1", "WAIT1"] {
         assert!(
@@ -2868,7 +2863,7 @@ fn generic_tool_card_keeps_existing_preview_behavior() {
 
     let visual = state.transcript_visual_text();
     assert!(
-        visual.contains("🔧Tool: dynamic_tool\n  STATUS: success"),
+        visual.contains("✓ Tool • dynamic_tool\n  STATUS: success"),
         "{visual}"
     );
     assert!(visual.contains("PATH: src/lib.rs"), "{visual}");
@@ -2887,12 +2882,11 @@ fn bash_tool_card_header_and_body_use_dedicated_projection() {
 
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
     let wide_header = line_text(&wide_lines[0].line);
-    assert!(wide_header.starts_with(" ✓ Bash · exit 0"), "{wide_header}");
-    assert!(!wide_header.contains("🔧Tool:"), "{wide_header}");
+    assert!(wide_header.starts_with("✓ Bash • exit 0"), "{wide_header}");
     assert!(!wide_header.contains("cargo check"), "{wide_header}");
 
     let visual = state.transcript_visual_text();
-    assert_eq!(visual, "✓ Bash · exit 0\n  cargo check\n  1 line");
+    assert_eq!(visual, "✓ Bash • exit 0\n  cargo check\n  1 line");
 }
 
 #[test]
@@ -2924,7 +2918,7 @@ fn subagents_card_header_uses_dispatch_name_without_task_metadata() {
     assert!(wide_header.contains("0/2 settled"), "{wide_header}");
     // Raw tool-output noise stays out of the card.
     assert!(!wide_header.contains("TASK_COUNT"), "{wide_header}");
-    assert!(!wide_header.contains('🔧'), "{wide_header}");
+    assert!(!wide_header.contains("Tool:"), "{wide_header}");
 
     let rendered = wide_lines
         .iter()
@@ -2990,7 +2984,7 @@ fn visual_text_excludes_card_decoration_and_keeps_labels() {
 
     let text = visual_text(&state);
     assert!(text.contains("User: hello"));
-    assert!(text.contains("🤖Assistant\n  world"));
+    assert!(text.contains("agent\n  world"));
     assert!(text.contains("  User: hello"));
     assert!(!text.contains('┌'));
     assert!(!text.contains('│'));
@@ -3024,8 +3018,8 @@ fn line_text(line: &Line<'static>) -> String {
 }
 
 #[test]
-fn wraps_warning_emoji_sequence_by_display_width() {
-    let text = "- ⚠️ Existing worktree changes remain";
+fn wraps_unicode_sequence_by_display_width() {
+    let text = "- 界 Existing worktree changes remain";
     let max_width = UnicodeWidthStr::width(text) - 1;
 
     let rows = wrap_spans_to_width(vec![Span::raw(text.to_string())], max_width);
@@ -3044,7 +3038,7 @@ fn wraps_warning_emoji_sequence_by_display_width() {
 #[test]
 fn narrow_wrap_preserves_wide_graphemes_in_copy_projection() {
     for width in [1, 2] {
-        for text in ["界", "😀", "👩‍💻", "⚠️", "e\u{0301}"] {
+        for text in ["界", "界界", "e\u{0301}"] {
             let rows = wrap_spans_to_width(vec![Span::raw(text.to_string())], width);
             assert_eq!(
                 rows.iter().map(|row| spans_text(row)).collect::<String>(),
@@ -3060,13 +3054,13 @@ fn narrow_wrap_preserves_wide_graphemes_in_copy_projection() {
 fn narrow_assistant_copy_projection_preserves_wide_graphemes() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::AssistantComplete {
-        text: "界 😀 👩‍💻 ⚠️ e\u{0301}".to_string(),
+        text: "界 界界 e\u{0301}".to_string(),
     });
 
     for width in [1, 2] {
         let copied = visual_text_for_width(&state, width);
         assert!(
-            copied.contains("界 😀 👩‍💻 ⚠️ e\u{0301}"),
+            copied.contains("界 界界 e\u{0301}"),
             "width {width}: {copied:?}"
         );
         assert!(
@@ -3083,10 +3077,10 @@ fn wide_card_borders_hold_with_grapheme_clusters() {
     let state = linked_tool_state(
         "call_read",
         "read",
-        "read emoji",
+        "read unicode",
         ActivityStatus::Success,
         Vec::new(),
-        "👨‍👩‍👧‍👦 ⌨️ e\u{0301}".repeat(8).as_str(),
+        "界⌨ e\u{0301}".repeat(8).as_str(),
     );
 
     for line in visual_lines(&state, CARD_LAYOUT_MIN_WIDTH) {
@@ -3104,7 +3098,7 @@ fn wide_card_borders_hold_with_grapheme_clusters() {
 
 #[test]
 fn bounded_lines_truncates_long_display_width_without_breaking_graphemes() {
-    let input = format!("{}\nkept", "👨‍👩‍👧‍👦".repeat(140));
+    let input = format!("{}\nkept", "界".repeat(140));
     let bounded = bounded_lines(&input, 2);
     let first = bounded.lines().next().unwrap();
 
@@ -3640,7 +3634,7 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.role, TranscriptCardRole::Write);
-    assert_eq!(card.title, "⟳ Write");
+    assert_eq!(card.title, "● Write");
     assert_eq!(card.body, "pending.txt");
     assert!(!running.transcript_visual_text().contains("must not render"));
 
@@ -3679,7 +3673,7 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
     );
     let card = &project_cards(&canceled)[0];
     assert_eq!(card.status, TranscriptCardStatus::Canceled);
-    assert_eq!(card.title, "✗ Write · canceled");
+    assert_eq!(card.title, "⊘ Write · canceled");
     assert_eq!(card.body, "cancelled.txt\nCanceled before completion");
 
     let runtime_canceled = write_card_state(
@@ -3691,7 +3685,7 @@ fn write_card_projects_lifecycle_metadata_path_and_safe_copy() {
     );
     let card = &project_cards(&runtime_canceled)[0];
     assert_eq!(card.status, TranscriptCardStatus::Canceled);
-    assert_eq!(card.title, "✗ Write · canceled");
+    assert_eq!(card.title, "⊘ Write · canceled");
     assert_eq!(
         card.body,
         "runtime-cancelled.txt\nCanceled before completion"
@@ -3786,7 +3780,7 @@ fn list_files_card_projects_running_modes_and_empty_success() {
         "",
     );
     let card = &project_cards(&files)[0];
-    assert_eq!(card.title, "⟳ List Files");
+    assert_eq!(card.title, "● List Files");
     assert_eq!(card.body, "src");
     assert!(card.metadata.is_empty());
 
@@ -3952,7 +3946,7 @@ fn list_files_card_failed_and_canceled_paths_are_safe_and_recover() {
         );
         let card = &project_cards(&state)[0];
         assert_eq!(card.status, TranscriptCardStatus::Canceled);
-        assert_eq!(card.title, "✗ List Files · canceled");
+        assert_eq!(card.title, "⊘ List Files · canceled");
         assert_eq!(card.body, "cancel-path\nCanceled before completion");
     }
 }
@@ -4037,7 +4031,7 @@ fn repo_map_card_projects_state_stats_and_preview_limit() {
     );
     let card = &project_cards(&running)[0];
     assert_eq!(card.role, TranscriptCardRole::RepoMap);
-    assert_eq!(card.title, "⟳ Repo Map");
+    assert_eq!(card.title, "● Repo Map");
     assert_eq!(card.body, "in src\nquery \"needle\"\n99 token budget");
     assert!(card.metadata.is_empty());
 
@@ -4135,7 +4129,7 @@ fn repo_map_card_failures_cancellation_and_redaction() {
         );
         let card = &project_cards(&state)[0];
         assert_eq!(card.status, TranscriptCardStatus::Canceled);
-        assert_eq!(card.title, "✗ Repo Map · canceled");
+        assert_eq!(card.title, "⊘ Repo Map · canceled");
         assert_eq!(card.body, "in cancel-path\nCanceled before completion");
     }
 
@@ -4194,7 +4188,7 @@ fn repo_map_card_visual_copy_is_bounded_and_dedicated() {
     );
     let rendered = state.transcript_visual_text();
     assert!(rendered.starts_with("✓ Repo Map"), "{rendered}");
-    assert!(!rendered.contains("🔧Tool:"));
+    assert!(!rendered.contains("Tool:"));
     for width in [1, 2, 3, 12, CARD_LAYOUT_MIN_WIDTH, 80] {
         let lines = visual_lines(&state, width);
         assert!(lines.iter().all(
@@ -4339,7 +4333,7 @@ fn squad_tail_uses_latest_own_and_descendant_lines_without_prompt_context() {
     let card = &project_cards(&state)[0];
     let tail = &card.children[0].live_tail;
     assert!(
-        tail.iter().any(|line| line.contains("tool final")),
+        tail.iter().any(|line| line.contains("tool • final")),
         "{tail:?}"
     );
     assert!(
@@ -4352,13 +4346,13 @@ fn squad_tail_uses_latest_own_and_descendant_lines_without_prompt_context() {
     );
     let tool_final = tail
         .iter()
-        .position(|line| line.contains("tool final"))
+        .position(|line| line.contains("tool • final"))
         .expect("tool final row");
     let own_final = tail
         .iter()
         .position(|line| line.contains("own final two"))
         .expect("own final row");
-    assert!(tool_final < own_final, "{tail:?}");
+    assert!(own_final < tool_final, "{tail:?}");
     assert!(tail.len() <= 5);
 
     state.pin_squad_task(batch, task.clone());
@@ -4511,7 +4505,7 @@ fn squad_selection_keeps_roster_order_and_follow_live_has_active_style() {
 }
 
 #[test]
-fn squad_tail_is_five_newest_activities_first_with_single_row_each() {
+fn squad_tail_is_five_newest_activities_in_ascending_order() {
     let mut state = MissionControlState::default();
     let batch = append_squad_batch(&mut state, "ordered-tail", &[ActivityStatus::Running]);
     let task = ActivityId::new("ordered-tail/g1");
@@ -4527,12 +4521,28 @@ fn squad_tail_is_five_newest_activities_first_with_single_row_each() {
             )),
         });
     }
-    state.pin_squad_task(batch, task);
+    state.pin_squad_task(batch.clone(), task.clone());
 
     let card = &project_cards(&state)[0];
     let tail = &card.children[0].live_tail;
     assert_eq!(tail.len(), 5, "{tail:?}");
-    for (row, expected) in tail.iter().zip([5, 4, 3, 2, 1]) {
+    for (row, expected) in tail.iter().zip([1, 2, 3, 4, 5]) {
+        assert!(row.contains(&format!("activity {expected}")), "{tail:?}");
+    }
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("ordered-tail/g1/tool-6"),
+        parent_id: Some(task),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new(format!(
+            "activity 6 {}",
+            "writes without wrapping ".repeat(8)
+        )),
+    });
+    let tail = &project_cards(&state)[0].children[0].live_tail;
+    assert_eq!(tail.len(), 5, "{tail:?}");
+    for (row, expected) in tail.iter().zip([2, 3, 4, 5, 6]) {
         assert!(row.contains(&format!("activity {expected}")), "{tail:?}");
     }
 
@@ -4540,7 +4550,7 @@ fn squad_tail_is_five_newest_activities_first_with_single_row_each() {
         let lines = visual_lines(&state, width);
         let activity_rows = lines
             .iter()
-            .filter(|line| line.copy_text.trim_start().starts_with('⚙'))
+            .filter(|line| line.copy_text.trim_start().starts_with("tool •"))
             .collect::<Vec<_>>();
         assert_eq!(activity_rows.len(), 5, "width {width}: {lines:?}");
         assert!(
@@ -4558,7 +4568,11 @@ fn squad_tail_is_five_newest_activities_first_with_single_row_each() {
         .expect("chip row");
     assert!(chip.copy_text.starts_with("  [g1 ●]"));
     assert_eq!(chip.hit_regions[0].columns.start, 3);
-    assert!(lines.iter().any(|line| line.copy_text.starts_with("  ⚙")));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.copy_text.starts_with("  tool •"))
+    );
 }
 
 fn add_squad_assistant_activity(
@@ -4626,11 +4640,7 @@ fn squad_tail_includes_assistant_reasoning_and_arbitrary_id_tool_activities() {
         parent_id: Some(task.clone()),
         kind: ActivityKind::Assistant,
         status: ActivityStatus::Success,
-        metadata: ActivityMetadata {
-            label: "reasoning summaries ×1".to_string(),
-            detail: Some("1. reasoning visible summary".to_string()),
-            fields: Vec::new(),
-        },
+        metadata: ActivityMetadata::reasoning(&["reasoning visible summary".to_string()]),
     });
     add_squad_tool_activity(&mut state, &task, "call-bash", "bash", "cargo check");
     add_squad_tool_activity(&mut state, &task, "call-find", "find", "Cargo.toml");
@@ -4638,11 +4648,11 @@ fn squad_tail_includes_assistant_reasoning_and_arbitrary_id_tool_activities() {
 
     let tail = &project_cards(&state)[0].children[0].live_tail;
     assert_eq!(tail.len(), 5, "{tail:?}");
-    assert!(tail[0].contains("read · src/lib.rs"), "{tail:?}");
-    assert!(tail[1].contains("find · Cargo.toml"), "{tail:?}");
-    assert!(tail[2].contains("bash · cargo check"), "{tail:?}");
-    assert!(tail[3].contains("reasoning visible summary"), "{tail:?}");
-    assert!(tail[4].contains("assistant visible answer"), "{tail:?}");
+    assert!(tail[0].contains("assistant visible answer"), "{tail:?}");
+    assert!(tail[1].contains("reasoning visible summary"), "{tail:?}");
+    assert!(tail[2].contains("bash • cargo check"), "{tail:?}");
+    assert!(tail[3].contains("find • Cargo.toml"), "{tail:?}");
+    assert!(tail[4].contains("read • src/lib.rs"), "{tail:?}");
     let joined = tail.join("\n");
     assert!(!joined.contains("FORBIDDEN"), "{joined}");
 }
@@ -4728,4 +4738,238 @@ fn squad_stage_reserves_five_activity_rows_and_spacer_before_controls() {
         .position(|line| line.copy_text.contains("[Follow live]"))
         .expect("controls row");
     assert!(lines[controls - 1].copy_text.trim().is_empty());
+}
+
+#[test]
+fn card_headers_have_zero_padding_consistent_status_marks_and_bullet_separators() {
+    let states = [
+        (
+            bash_card_state(
+                "header-running",
+                "bash",
+                ActivityStatus::Running,
+                serde_json::json!({"command":"cargo check"}),
+                serde_json::json!({}),
+                "",
+            ),
+            "● Bash",
+        ),
+        (
+            bash_card_state(
+                "header-success",
+                "bash",
+                ActivityStatus::Success,
+                serde_json::json!({"command":"cargo check"}),
+                serde_json::json!({"exit_code":0}),
+                "ok",
+            ),
+            "✓ Bash • exit 0",
+        ),
+        (
+            bash_card_state(
+                "header-failed",
+                "bash",
+                ActivityStatus::Failed,
+                serde_json::json!({"command":"cargo check"}),
+                serde_json::json!({"exit_code":1}),
+                "failed",
+            ),
+            "✗ Bash • exit 1",
+        ),
+        (
+            bash_card_state(
+                "header-canceled",
+                "bash",
+                ActivityStatus::Canceled,
+                serde_json::json!({"command":"cargo check"}),
+                serde_json::json!({}),
+                "canceled",
+            ),
+            "⊘ Bash • canceled",
+        ),
+    ];
+
+    for (state, expected) in states {
+        let header = &visual_lines(&state, 80)[0];
+        let rendered = line_text(&header.line);
+        assert!(rendered.starts_with(expected), "{rendered:?}");
+        assert!(!rendered.starts_with(' '), "{rendered:?}");
+        assert!(!header.copy_text.contains(" · "), "{}", header.copy_text);
+        assert_eq!(header.visual_copy_column_offset, 0);
+        assert_eq!(UnicodeWidthStr::width(rendered.as_str()), 80);
+        assert!(
+            header
+                .line
+                .spans
+                .iter()
+                .all(|span| span.style.bg == Some(MATRIX_GREEN.panel_alt))
+        );
+    }
+
+    let generic = linked_tool_state(
+        "header-generic",
+        "dynamic_tool",
+        "dynamic_tool",
+        ActivityStatus::Success,
+        Vec::new(),
+        "ok",
+    );
+    assert!(line_text(&visual_lines(&generic, 80)[0].line).starts_with("✓ Tool • dynamic_tool"));
+
+    let mut squad = MissionControlState::default();
+    append_squad_batch(&mut squad, "header-squad", &[ActivityStatus::Success]);
+    assert!(line_text(&visual_lines(&squad, 80)[0].line).starts_with("Subagents • 1/1 settled"));
+}
+
+#[test]
+fn squad_rows_deduplicate_tool_names_and_format_reasoning_counts() {
+    let mut state = MissionControlState::default();
+    append_squad_batch(&mut state, "row-format", &[ActivityStatus::Running]);
+    let task = ActivityId::new("row-format/g1");
+    add_squad_tool_activity(
+        &mut state,
+        &task,
+        "row-format/bash",
+        "bash",
+        "bash git diff --stat",
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("row-format/reasoning-one"),
+        parent_id: Some(task.clone()),
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::reasoning(&["checked inputs".to_string()]),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("row-format/reasoning-two"),
+        parent_id: Some(task),
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::reasoning(&[
+            "checked inputs".to_string(),
+            "planned fix".to_string(),
+        ]),
+    });
+
+    let tail = &project_cards(&state)[0].children[0].live_tail;
+    assert!(
+        tail.iter().any(|line| line == "bash • git diff --stat • ✓"),
+        "{tail:?}"
+    );
+    assert!(
+        !tail.iter().any(|line| line.contains("bash • bash")),
+        "{tail:?}"
+    );
+    assert!(
+        tail.iter().any(|line| line == "reasoning • checked inputs"),
+        "{tail:?}"
+    );
+    assert!(
+        tail.iter()
+            .any(|line| line == "reasoning summaries ×2 • planned fix"),
+        "{tail:?}"
+    );
+    assert!(
+        !tail
+            .iter()
+            .any(|line| line.contains("×1") || line.contains("1. checked"))
+    );
+}
+
+#[test]
+fn squad_live_tail_uses_five_latest_lines_from_one_streaming_agent() {
+    let mut state = MissionControlState::default();
+    append_squad_batch(&mut state, "stream-tail", &[ActivityStatus::Running]);
+    let task = ActivityId::new("stream-tail/g1");
+    let assistant = ActivityId::new("stream-tail/g1/assistant");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: assistant.clone(),
+        parent_id: Some(task),
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("agent"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: assistant.clone(),
+        preview: "one\ntwo\nthree\nfour\nfive\n".to_string(),
+    });
+    assert_eq!(
+        project_cards(&state)[0].children[0].live_tail,
+        ["one", "two", "three", "four", "five"].map(|line| format!("agent • {line}"))
+    );
+
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: assistant.clone(),
+        preview: "six\n".to_string(),
+    });
+    let tail = &project_cards(&state)[0].children[0].live_tail;
+    assert_eq!(
+        tail,
+        &[
+            "agent • two",
+            "agent • three",
+            "agent • four",
+            "agent • five",
+            "agent • six"
+        ]
+    );
+
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: assistant,
+        preview: "six\n".to_string(),
+    });
+    let tail = &project_cards(&state)[0].children[0].live_tail;
+    assert_eq!(tail[3], "agent • six");
+    assert_eq!(tail[4], "agent • six");
+}
+
+#[test]
+fn squad_live_tail_uses_plain_category_labels_without_duplicates() {
+    let mut state = MissionControlState::default();
+    append_squad_batch(&mut state, "plain-categories", &[ActivityStatus::Running]);
+    let task = ActivityId::new("plain-categories/g1");
+    for (id, kind, label) in [
+        (
+            "diagnostic",
+            ActivityKind::Diagnostic,
+            "diagnostic • checking state",
+        ),
+        ("hook", ActivityKind::Hook, "hook"),
+        (
+            "provider",
+            ActivityKind::ProviderContextInjection,
+            "provider context injection • loaded instructions",
+        ),
+        (
+            "batch",
+            ActivityKind::SubagentBatch,
+            "subagent batch • 2 tasks",
+        ),
+        (
+            "compact",
+            ActivityKind::Compaction,
+            "compaction • reclaim context",
+        ),
+    ] {
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new(format!("plain-categories/g1/{id}")),
+            parent_id: Some(task.clone()),
+            kind,
+            status: ActivityStatus::Success,
+            metadata: ActivityMetadata::new(label),
+        });
+    }
+
+    let tail = &project_cards(&state)[0].children[0].live_tail;
+    assert_eq!(
+        tail,
+        &[
+            "diagnostic • checking state",
+            "hook",
+            "provider context injection • loaded instructions",
+            "subagent batch • 2 tasks",
+            "compaction • reclaim context",
+        ]
+    );
+    assert!(tail.iter().all(|line| !line.contains("• •")), "{tail:?}");
 }

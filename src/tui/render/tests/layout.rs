@@ -50,7 +50,7 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
         .iter()
         .map(|cell| cell.symbol())
         .collect::<String>();
-    assert!(rendered.contains(&format!("🤘 MAGI-CODE v{}🤘", env!("CARGO_PKG_VERSION"))));
+    assert!(rendered.contains(&format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))));
     assert!(!rendered.contains("bash preview"));
     assert!(!rendered.contains("Header"));
     assert!(!rendered.contains("Mission Control"));

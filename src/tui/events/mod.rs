@@ -432,7 +432,7 @@ mod tests {
                 status: ActivityStatus::Success,
                 ref metadata,
             }) if id.as_str() == "run-1/reasoning/0/legacy-1"
-                && metadata.label == "reasoning summary"
+                && metadata.label == "reasoning summaries ×2"
                 && metadata.detail.as_deref() == Some("1. checked inputs\n2. planned fix")
                 && metadata.fields.is_empty()
         ));
@@ -475,13 +475,13 @@ mod tests {
             vec![
                 (
                     "run-1/reasoning/0/legacy-1",
-                    "reasoning summary",
-                    Some("1. checked inputs")
+                    "reasoning • checked inputs",
+                    Some("checked inputs"),
                 ),
                 (
                     "run-1/reasoning/0/legacy-2",
-                    "reasoning summary",
-                    Some("1. planned fix\n2. verified output")
+                    "reasoning summaries ×2",
+                    Some("1. planned fix\n2. verified output"),
                 ),
             ]
         );

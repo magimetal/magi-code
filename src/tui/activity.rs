@@ -46,8 +46,7 @@ impl ReasoningSummaryGroup {
                 .map(|(_, lines)| lines.clone())
                 .unwrap_or_default()
         };
-        let mut metadata = ActivityMetadata::new("reasoning summary");
-        metadata.detail = Some(numbered_reasoning_lines(&lines));
+        let metadata = ActivityMetadata::reasoning(&lines);
         Some(ActivityEvent::Started {
             id,
             parent_id,
@@ -56,15 +55,6 @@ impl ReasoningSummaryGroup {
             metadata,
         })
     }
-}
-
-pub(crate) fn numbered_reasoning_lines(lines: &[String]) -> String {
-    lines
-        .iter()
-        .enumerate()
-        .map(|(index, line)| format!("{}. {line}", index + 1))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[derive(Debug, Clone)]

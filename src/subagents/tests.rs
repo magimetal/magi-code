@@ -387,7 +387,11 @@ fn subagent_activity_sink_splits_reasoning_groups_on_activity_boundaries() {
         .iter()
         .filter_map(|event| match event {
             ActivityEvent::Started { id, metadata, .. } if id.as_str().contains("/reasoning/") => {
-                Some((id.as_str().to_string(), metadata.label.clone()))
+                Some((
+                    id.as_str().to_string(),
+                    metadata.label.clone(),
+                    metadata.detail.clone(),
+                ))
             }
             _ => None,
         })
@@ -397,15 +401,18 @@ fn subagent_activity_sink_splits_reasoning_groups_on_activity_boundaries() {
         vec![
             (
                 "task-g1/reasoning/1".to_string(),
-                "reasoning summaries ×1".to_string()
+                "reasoning • first".to_string(),
+                Some("first".to_string()),
             ),
             (
                 "task-g1/reasoning/2".to_string(),
-                "reasoning summaries ×2".to_string()
+                "reasoning summaries ×2".to_string(),
+                Some("1. second\n2. third".to_string()),
             ),
             (
                 "task-g1/reasoning/3".to_string(),
-                "reasoning summaries ×1".to_string()
+                "reasoning • fourth".to_string(),
+                Some("fourth".to_string()),
             ),
         ]
     );

@@ -454,7 +454,7 @@ mod tests {
             key_event('é'),
             tab_event(),
             enter_event(),
-            key_event('🙂'),
+            key_event('界'),
         ] {
             steps.push_back(Ok(Some(event)));
         }
@@ -467,7 +467,7 @@ mod tests {
         };
         assert_eq!(
             crate::tui::input::text_for_key_burst(keys).as_deref(),
-            Some("aé\t\n🙂")
+            Some("aé\t\n界")
         );
         assert_eq!(events.len(), 1);
     }

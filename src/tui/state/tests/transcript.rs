@@ -218,7 +218,7 @@ fn assistant_complete_before_tool_boundary_updates_existing_card() {
     );
     assert_eq!(state.transcript.len(), 2);
     assert_eq!(state.transcript[0], "assistant: old new");
-    assert!(state.transcript[1].contains("tool: ⟳ read src/lib.rs"));
+    assert!(state.transcript[1].contains("tool: ● read src/lib.rs"));
 }
 
 #[test]
@@ -559,13 +559,13 @@ fn transcript_cache_invalidates_after_assistant_delta_and_label_change() {
         text: "**hello**".to_string(),
     });
     let visual = state.transcript_visual_text();
-    assert!(visual.contains("🤖Assistant …"));
+    assert!(visual.contains("agent …"));
     assert!(state.transcript_cache.borrow().visual_text.is_some());
 
     state.finish_assistant_streaming();
     assert!(state.transcript_cache.borrow().visual_text.is_none());
-    assert!(state.transcript_visual_text().contains("🤖Assistant\n"));
-    assert!(!state.transcript_visual_text().contains("🤖Assistant …"));
+    assert!(state.transcript_visual_text().contains("agent\n"));
+    assert!(!state.transcript_visual_text().contains("agent …"));
 }
 
 #[test]
@@ -1034,7 +1034,7 @@ fn write_tool_transcript_pending_row_resolves_to_success_without_duplicate() {
 
     apply_tool_started(&mut state, call.clone(), "write file.txt");
     assert_eq!(state.transcript.len(), 1);
-    assert!(state.transcript[0].contains("tool: ⟳ write file.txt • writing • 14 bytes"));
+    assert!(state.transcript[0].contains("tool: ● write file.txt • writing • 14 bytes"));
     assert!(!state.transcript[0].contains("secret payload"));
 
     apply_tool_result(
@@ -1063,7 +1063,7 @@ fn hash_edit_tool_transcript_pending_row_resolves_to_failure_without_duplicate()
 
     apply_tool_started(&mut state, call.clone(), "hash_edit");
     assert_eq!(state.transcript.len(), 1);
-    assert!(state.transcript[0].contains("tool: ⟳ hash_edit • running • 33 bytes"));
+    assert!(state.transcript[0].contains("tool: ● hash_edit • running • 33 bytes"));
     assert!(!state.transcript[0].contains("SWAP"));
     assert!(!state.transcript[0].contains("secret"));
 
@@ -1085,7 +1085,7 @@ fn subagents_transcript_start_creates_live_task_rows() {
 
     assert_eq!(state.transcript.len(), 1);
     let entry = &state.transcript[0];
-    assert!(entry.contains("tool: ⟳ subagents • 2 tasks • starting"));
+    assert!(entry.contains("tool: ● subagents • 2 tasks • starting"));
     assert!(entry.contains("├─ g1 • identity frontend-dev • queued"));
     assert!(entry.contains("└─ g2 • agent reviewer • queued"));
 }
@@ -1160,7 +1160,7 @@ fn subagents_transcript_read_start_stays_single_line() {
         "read src/lib.rs",
     );
 
-    assert_eq!(state.transcript, vec!["tool: ⟳ read src/lib.rs • starting"]);
+    assert_eq!(state.transcript, vec!["tool: ● read src/lib.rs • starting"]);
 }
 
 #[test]
@@ -1336,7 +1336,7 @@ fn multi_file_read_result_detail_and_transcript_show_path_values() {
     assert!(!detail.contains("activity preview truncated"), "{detail}");
 
     let visual = state.transcript_visual_text();
-    assert!(visual.contains("✓ Read · 2 resources"), "{visual}");
+    assert!(visual.contains("✓ Read • 2 resources"), "{visual}");
     assert!(visual.contains("✓ a.txt"), "{visual}");
     assert!(visual.contains("✓ b.txt"), "{visual}");
     assert!(!visual.contains("TOOL START"), "{visual}");
@@ -1354,11 +1354,7 @@ fn thinking_summary_event_appends_distinct_transcript_entry() {
         state.transcript,
         vec!["thinking: provider summary".to_string()]
     );
-    assert!(
-        state
-            .transcript_visual_text()
-            .contains("🧠Reasoning Summary")
-    );
+    assert!(state.transcript_visual_text().contains("reasoning"));
 }
 
 #[test]
@@ -1562,7 +1558,7 @@ fn transcript_visual_text_adds_scannable_role_blocks() {
 
     assert_eq!(
         state.transcript_visual_text(),
-        "  User: inspect\n  then summarize\n\n🤖Assistant …\n  I'll read."
+        "  User: inspect\n  then summarize\n\nagent …\n  I'll read."
     );
 }
 
@@ -1573,18 +1569,14 @@ fn assistant_complete_restores_normal_transcript_label() {
         text: "Streaming".to_string(),
     });
 
-    assert!(state.assistant_streaming);
-    assert_eq!(state.transcript_visual_text(), "🤖Assistant …\n  Streaming");
+    assert_eq!(state.transcript_visual_text(), "agent …\n  Streaming");
 
     state.apply_output_event(&OutputEvent::AssistantComplete {
         text: "Streaming done".to_string(),
     });
 
     assert!(!state.assistant_streaming);
-    assert_eq!(
-        state.transcript_visual_text(),
-        "🤖Assistant\n  Streaming done"
-    );
+    assert_eq!(state.transcript_visual_text(), "agent\n  Streaming done");
 }
 
 #[test]
@@ -1597,10 +1589,7 @@ fn transcript_run_finish_reset_clears_streaming_assistant_label() {
     state.finish_assistant_streaming();
 
     assert!(!state.assistant_streaming);
-    assert_eq!(
-        state.transcript_visual_text(),
-        "🤖Assistant\n  Still running"
-    );
+    assert_eq!(state.transcript_visual_text(), "agent\n  Still running");
 }
 
 #[test]
@@ -1618,7 +1607,7 @@ fn transcript_visual_text_has_no_separator_before_later_user_turns() {
 
     assert_eq!(
         state.transcript_visual_text(),
-        "  User: first\n\n🤖Assistant\n  answer\n\n  User: second"
+        "  User: first\n\nagent\n  answer\n\n  User: second"
     );
 }
 

@@ -25,21 +25,21 @@ pub(super) fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
 }
 
 fn footer_left_text(state: &MissionControlState) -> String {
-    let mut text = format!("📂Cwd: {}", state.footer_cwd);
+    let mut text = format!("Cwd: {}", state.footer_cwd);
     if let Some(branch) = state
         .footer_git_branch
         .as_deref()
         .filter(|branch| !branch.is_empty())
     {
         text.push_str(PADDED_INLINE_SEPARATOR);
-        text.push_str("🪾Branch: ");
+        text.push_str("Branch: ");
         text.push_str(branch);
     }
     text
 }
 
 fn footer_right_text(state: &MissionControlState) -> String {
-    let base = format!("🤘MAGI-CODE v{}🤘", env!("CARGO_PKG_VERSION"));
+    let base = format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"));
     #[cfg(any(test, debug_assertions))]
     {
         if let Some(perf) = state.perf.footer_text() {
@@ -113,9 +113,9 @@ mod tests {
             crate::thinking::ThinkingLevel::Medium,
             crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
         );
-        assert_eq!(footer_left_text(&state), "📂Cwd: /repo • 🪾Branch: main");
+        assert_eq!(footer_left_text(&state), "Cwd: /repo • Branch: main");
         let text = render_status_text(state);
-        assert!(text.contains("📂 Cwd: /repo • 🪾 Branch: main"), "{text}");
+        assert!(text.contains("Cwd: /repo • Branch: main"), "{text}");
         assert!(!text.contains("Sess:"), "{text}");
         assert!(!text.contains("Model:"), "{text}");
         assert!(!text.contains("openai-codex/gpt-5"), "{text}");
@@ -128,21 +128,21 @@ mod tests {
             footer_cwd: "/repo".to_string(),
             ..Default::default()
         };
-        assert_eq!(footer_left_text(&state), "📂Cwd: /repo");
+        assert_eq!(footer_left_text(&state), "Cwd: /repo");
         let text = render_status_text(state);
-        assert!(text.contains("📂 Cwd: /repo"), "{text}");
-        assert!(!text.contains("🪾 Branch:"), "{text}");
+        assert!(text.contains("Cwd: /repo"), "{text}");
+        assert!(!text.contains("Branch:"), "{text}");
     }
 
     #[test]
     fn footer_right_shows_version_without_update() {
         assert_eq!(
             footer_right_text(&MissionControlState::default()),
-            format!("🤘MAGI-CODE v{}🤘", env!("CARGO_PKG_VERSION"))
+            format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))
         );
         let text = render_status_text(MissionControlState::default());
         assert!(
-            text.contains(&format!("🤘 MAGI-CODE v{}🤘", env!("CARGO_PKG_VERSION"))),
+            text.contains(&format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))),
             "{text}"
         );
         assert!(!text.contains("[F1] help"), "{text}");

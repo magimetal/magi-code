@@ -1141,14 +1141,14 @@ mod tests {
                 .metadata
                 .detail
                 .as_deref(),
-            Some("1. first summary")
+            Some("first summary")
         );
         assert_eq!(
             ui_state.nodes[&ActivityId::new("history/reasoning/2/legacy-2-3")]
                 .metadata
                 .detail
                 .as_deref(),
-            Some("1. second summary")
+            Some("second summary")
         );
     }
 

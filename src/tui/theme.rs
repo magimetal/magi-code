@@ -1,7 +1,4 @@
-use crate::{
-    output::{ActivityKind, ActivityStatus},
-    rendering::DisplayRole,
-};
+use crate::{output::ActivityStatus, rendering::DisplayRole};
 use ratatui::style::{Color, Modifier, Style};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,25 +205,6 @@ impl MissionControlTheme {
                 .bg(bg)
                 .add_modifier(Modifier::DIM),
         }
-    }
-
-    pub(crate) fn kind(self, kind: &ActivityKind, selected: bool, active: bool) -> Style {
-        let bg = if selected && active {
-            self.selection
-        } else {
-            self.background
-        };
-        let fg = match kind {
-            ActivityKind::Tool => self.green_bright,
-            ActivityKind::Hook => self.green_muted,
-            ActivityKind::ProviderContextInjection => self.green_dim,
-            ActivityKind::SubagentBatch => self.cyan_mint,
-            ActivityKind::SubagentTask => self.mint,
-            ActivityKind::Assistant => self.green_neon,
-            ActivityKind::Diagnostic => self.lavender_cool,
-            ActivityKind::Compaction => self.cyan_mint,
-        };
-        Style::new().fg(fg).bg(bg)
     }
 
     pub(crate) fn label(self, selected: bool, active: bool) -> Style {
