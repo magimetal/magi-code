@@ -395,9 +395,9 @@ impl SessionManager {
             {
                 continue;
             }
-            let Ok(Some(_active_lease)) = CrossProcessFileLock::try_acquire(
-                &active_lease_target(&root.join(format!("{id}.jsonl"))),
-            ) else {
+            let Ok(Some(_active_lease)) = CrossProcessFileLock::try_acquire(&active_lease_target(
+                &root.join(format!("{id}.jsonl")),
+            )) else {
                 continue;
             };
             if remove_metadata_sidecar(root, &id).is_err() {
@@ -463,58 +463,63 @@ impl SessionManager {
         };
         let checkpoint_root = parent.join("checkpoints");
         let ledgers = checkpoint_root.join("ledgers");
-        let Ok(metadata) = fs::symlink_metadata(&ledgers) else {
-            return;
-        };
-        if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
-            log_auto_prune_failure();
-            return;
-        }
-        let Ok(entries) = fs::read_dir(&ledgers) else {
-            log_auto_prune_failure();
-            return;
-        };
         let store = crate::checkpoints::CheckpointStore::new(checkpoint_root);
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
+        match fs::symlink_metadata(&ledgers) {
+            Ok(metadata) if !metadata.file_type().is_symlink() && metadata.file_type().is_dir() => {
+                let Ok(entries) = fs::read_dir(&ledgers) else {
+                    log_auto_prune_failure();
+                    return;
+                };
+                for entry in entries.flatten() {
+                    let Ok(file_type) = entry.file_type() else {
+                        log_auto_prune_failure();
+                        continue;
+                    };
+                    if !file_type.is_file() || file_type.is_symlink() {
+                        continue;
+                    }
+                    let path = entry.path();
+                    let Some(id) = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(|name| name.strip_suffix(".jsonl"))
+                        .map(str::to_string)
+                    else {
+                        continue;
+                    };
+                    if validate_session_id(id.clone()).is_err()
+                        || fs::symlink_metadata(self.root.join(format!("{id}.jsonl"))).is_ok()
+                    {
+                        continue;
+                    }
+                    let Ok(metadata) = fs::symlink_metadata(&path) else {
+                        continue;
+                    };
+                    if metadata
+                        .modified()
+                        .ok()
+                        .is_none_or(|modified| modified >= cutoff)
+                    {
+                        continue;
+                    }
+                    let Ok(Some(_active_lease)) = CrossProcessFileLock::try_acquire(
+                        &active_lease_target(&self.root.join(format!("{id}.jsonl"))),
+                    ) else {
+                        continue;
+                    };
+                    if store.prune_session(&id).is_err() {
+                        log_auto_prune_failure();
+                    }
+                }
+            }
+            Ok(_) => {
                 log_auto_prune_failure();
-                continue;
-            };
-            if !file_type.is_file() || file_type.is_symlink() {
-                continue;
             }
-            let path = entry.path();
-            let Some(id) = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_suffix(".jsonl"))
-                .map(str::to_string)
-            else {
-                continue;
-            };
-            if validate_session_id(id.clone()).is_err()
-                || fs::symlink_metadata(self.root.join(format!("{id}.jsonl"))).is_ok()
-            {
-                continue;
-            }
-            let Ok(metadata) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if metadata
-                .modified()
-                .ok()
-                .is_none_or(|modified| modified >= cutoff)
-            {
-                continue;
-            }
-            let Ok(Some(_active_lease)) = CrossProcessFileLock::try_acquire(&active_lease_target(
-                &self.root.join(format!("{id}.jsonl")),
-            )) else {
-                continue;
-            };
-            if store.prune_session(&id).is_err() {
-                log_auto_prune_failure();
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => log_auto_prune_failure(),
+        }
+        if store.prune_unreferenced_blobs().is_err() {
+            log_auto_prune_failure();
         }
     }
     #[cfg(test)]
@@ -1098,6 +1103,12 @@ mod tests {
 
         assert!(!history.exists());
         assert!(!ledger.exists());
+
+        let orphan_blob = temp.path().join("checkpoints/blobs/unreferenced");
+        fs::create_dir_all(orphan_blob.parent().unwrap()).unwrap();
+        fs::write(&orphan_blob, "orphan").unwrap();
+        manager.auto_prune_sessions_for_test(now, 1, None);
+        assert!(!orphan_blob.exists());
     }
 
     fn set_modified(path: &Path, modified: SystemTime) {

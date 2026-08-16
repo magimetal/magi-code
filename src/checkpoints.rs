@@ -47,7 +47,15 @@ impl CheckpointStore {
         self.blobs_dir().join(sha256)
     }
 
-    pub(crate) fn write_blob(&self, bytes: &[u8]) -> anyhow::Result<SnapshotBlobRef> {
+    fn mutation_lock_target(&self) -> PathBuf {
+        self.root.join("checkpoint-store")
+    }
+
+    fn lock_mutations(&self) -> anyhow::Result<CrossProcessFileLock> {
+        CrossProcessFileLock::acquire(&self.mutation_lock_target())
+    }
+
+    fn write_blob(&self, bytes: &[u8]) -> anyhow::Result<SnapshotBlobRef> {
         let sha256 = sha256_hex(bytes);
         let path = self.blob_path(&sha256);
         if path.exists() {
@@ -71,7 +79,7 @@ impl CheckpointStore {
         Ok(bytes)
     }
 
-    pub(crate) fn append_record(&self, record: &SnapshotLedgerRecord) -> anyhow::Result<()> {
+    fn append_record(&self, record: &SnapshotLedgerRecord) -> anyhow::Result<()> {
         let ledger = self.ledger_path(&record.event.session_id);
         if let Some(parent) = ledger.parent() {
             fs::create_dir_all(parent)?;
@@ -142,15 +150,20 @@ impl CheckpointStore {
     }
 
     pub(crate) fn prune_session(&self, session_id: &str) -> anyhow::Result<()> {
+        let _mutation_lock = self.lock_mutations()?;
         let ledger = self.ledger_path(session_id);
-        if !ledger.exists() {
-            return Ok(());
+        if ledger.exists() {
+            fs::remove_file(&ledger)?;
         }
-        fs::remove_file(&ledger)?;
-        self.prune_unreferenced_blobs()
+        self.prune_unreferenced_blobs_locked()
     }
 
-    fn prune_unreferenced_blobs(&self) -> anyhow::Result<()> {
+    pub(crate) fn prune_unreferenced_blobs(&self) -> anyhow::Result<()> {
+        let _mutation_lock = self.lock_mutations()?;
+        self.prune_unreferenced_blobs_locked()
+    }
+
+    fn prune_unreferenced_blobs_locked(&self) -> anyhow::Result<()> {
         let mut referenced = std::collections::BTreeSet::new();
         let ledgers = self.ledgers_dir();
         if ledgers.exists() {
@@ -434,9 +447,30 @@ pub(crate) fn capture_file_snapshot(
     pre_bytes: Option<&[u8]>,
     post_bytes: Option<&[u8]>,
 ) -> anyhow::Result<()> {
+    capture_file_snapshot_with_hook(
+        context,
+        cwd_canonical,
+        tool,
+        path,
+        pre_bytes,
+        post_bytes,
+        || {},
+    )
+}
+
+fn capture_file_snapshot_with_hook(
+    context: &SnapshotContext,
+    cwd_canonical: &Path,
+    tool: SnapshotTool,
+    path: &Path,
+    pre_bytes: Option<&[u8]>,
+    post_bytes: Option<&[u8]>,
+    after_blob_writes: impl FnOnce(),
+) -> anyhow::Result<()> {
     let Ok(relative_path) = sanitize_relative_path(path, cwd_canonical) else {
         return Ok(());
     };
+    let _mutation_lock = context.store.lock_mutations()?;
     let event = match classify_snapshot_eligibility(path, cwd_canonical, &context.paths) {
         SnapshotEligibility::Eligible => FileSnapshotEvent {
             session_id: context.session_id.clone(),
@@ -473,6 +507,7 @@ pub(crate) fn capture_file_snapshot(
             status: SnapshotCaptureStatus::Oversized { bytes, max_bytes },
         },
     };
+    after_blob_writes();
     context
         .store
         .append_record(&SnapshotLedgerRecord::new(event))
@@ -1066,6 +1101,7 @@ pub(crate) enum ParsedRewindTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{sync::mpsc, thread, time::Duration};
     use tempfile::TempDir;
 
     fn paths(root: &Path) -> McPaths {
@@ -1124,6 +1160,75 @@ mod tests {
         let first = store.write_blob(b"same").unwrap();
         let second = store.write_blob(b"same").unwrap();
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn checkpoint_gc_waits_for_blob_publication() {
+        let temp = TempDir::new().unwrap();
+        let context = ctx(&temp);
+        let old_record = SnapshotLedgerRecord::new(FileSnapshotEvent {
+            session_id: "old-session".to_string(),
+            user_turn: 1,
+            tool: SnapshotTool::Edit,
+            cwd: temp.path().to_path_buf(),
+            relative_path: PathBuf::from("old.txt"),
+            pre: None,
+            post: None,
+            status: SnapshotCaptureStatus::Excluded {
+                reason: SnapshotExclusionReason::NotFile,
+            },
+        });
+        context.store.append_record(&old_record).unwrap();
+        let target = temp.path().join("new.txt");
+        fs::write(&target, "new").unwrap();
+        let (published_tx, published_rx) = mpsc::sync_channel(0);
+        let (release_tx, release_rx) = mpsc::sync_channel(0);
+        let capture_context = context.clone();
+        let capture_root = temp.path().to_path_buf();
+        let capture_target = target.clone();
+        let capture = thread::spawn(move || {
+            capture_file_snapshot_with_hook(
+                &capture_context,
+                &capture_root,
+                SnapshotTool::WriteFile,
+                &capture_target,
+                None,
+                Some(b"new"),
+                || {
+                    published_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                },
+            )
+        });
+        published_rx.recv().unwrap();
+        let prune_store = context.store.clone();
+        let (started_tx, started_rx) = mpsc::sync_channel(0);
+        let (pruned_tx, pruned_rx) = mpsc::sync_channel(0);
+        let prune = thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            pruned_tx
+                .send(prune_store.prune_session("old-session"))
+                .unwrap();
+        });
+        started_rx.recv().unwrap();
+        assert!(matches!(
+            pruned_rx.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+
+        release_tx.send(()).unwrap();
+        capture.join().unwrap().unwrap();
+        pruned_rx.recv().unwrap().unwrap();
+        prune.join().unwrap();
+
+        let record = context.store.read_records("session").records.pop().unwrap();
+        let post = record.event.post.unwrap();
+        assert_eq!(context.store.read_blob(&post).unwrap(), b"new");
+
+        let orphan = context.store.blobs_dir().join("orphan-after-failed-gc");
+        fs::write(&orphan, "orphan").unwrap();
+        context.store.prune_unreferenced_blobs().unwrap();
+        assert!(!orphan.exists());
     }
 
     #[test]
