@@ -415,7 +415,7 @@ fn load_session_switch(
         anyhow::bail!("session no longer exists: {}", short_session_id(session_id));
     };
     let latest_title = target_summary.latest_title.clone();
-    let session = manager.open(session_id)?;
+    let session = manager.open(session_id)?.activate()?;
     let tolerant = session
         .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
     let injected_content_settings = config
@@ -459,7 +459,7 @@ pub(crate) fn execute_switch_session_command(
             short_session_id(session_id)
         ));
     }
-    let session = shell_state.session_manager.open(session_id)?;
+    let session = shell_state.session_manager.open(session_id)?.activate()?;
     let tolerant = session
         .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
     let events = tolerant.events;

@@ -1,6 +1,7 @@
 use super::metadata::{SessionMetadataRecord, SessionMetadataSummary};
 use super::read::validate_session_id;
 use super::store::{prepare_session_root, primary_path};
+use crate::persistence::CrossProcessFileLock;
 use std::{
     fmt,
     path::{Path, PathBuf},
@@ -80,6 +81,7 @@ pub struct Session {
     pub(in crate::sessions) id: String,
     pub(in crate::sessions) path: PathBuf,
     pub(in crate::sessions) metadata_cache: Arc<Mutex<Option<SessionMetadataRecord>>>,
+    active_lease: Option<Arc<CrossProcessFileLock>>,
 }
 impl fmt::Debug for Session {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -97,6 +99,7 @@ impl Clone for Session {
             id: self.id.clone(),
             path: self.path.clone(),
             metadata_cache: Arc::clone(&self.metadata_cache),
+            active_lease: self.active_lease.clone(),
         }
     }
 }
@@ -115,12 +118,29 @@ impl Session {
             id,
             path,
             metadata_cache: Arc::new(Mutex::new(None)),
+            active_lease: None,
         }
+    }
+
+    pub(crate) fn activate(mut self) -> anyhow::Result<Self> {
+        if self.active_lease.is_none() {
+            let target = active_lease_target(&self.path);
+            self.active_lease = Some(Arc::new(
+                CrossProcessFileLock::try_acquire(&target)?.ok_or_else(|| {
+                    anyhow::anyhow!("session is active in another process: {}", self.id)
+                })?,
+            ));
+        }
+        Ok(self)
     }
 
     pub(in crate::sessions) fn metadata_cache(&self) -> &Mutex<Option<SessionMetadataRecord>> {
         &self.metadata_cache
     }
+}
+
+pub(in crate::sessions) fn active_lease_target(path: &Path) -> PathBuf {
+    path.with_extension("active")
 }
 
 impl Session {

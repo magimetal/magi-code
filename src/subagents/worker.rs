@@ -87,7 +87,10 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         }
     };
     let session = match config.sessions_root.as_ref() {
-        Some(root) => match SessionManager::new(root.join("subagents")).create() {
+        Some(root) => match SessionManager::new(root.join("subagents"))
+            .create()
+            .and_then(crate::sessions::Session::activate)
+        {
             Ok(session) => Some(session),
             Err(error) => {
                 return finish_failed_subagent(FailedSubagentInput {

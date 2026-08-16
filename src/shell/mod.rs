@@ -302,7 +302,7 @@ pub fn handle_builtin(
         BuiltInCommand::Changes => handle_changes_builtin(state),
         BuiltInCommand::Rewind => handle_rewind_builtin_noninteractive(arg, state),
         BuiltInCommand::New => {
-            let session = state.session_manager.create()?;
+            let session = state.session_manager.create()?.activate()?;
             state.current_session = Some(session);
             Ok(format!(
                 "new session: {}",
