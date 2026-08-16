@@ -840,6 +840,33 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    fn retention_safety_shares_writer_lease_across_independent_handles() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let first = manager.open("shared-writer").unwrap();
+        let second = manager.open("shared-writer").unwrap();
+
+        first
+            .append(&SessionEvent::new(
+                "user_input",
+                first.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"first"}),
+            ))
+            .unwrap();
+        second
+            .append(&SessionEvent::new(
+                "assistant_output",
+                second.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"second"}),
+            ))
+            .unwrap();
+
+        assert_eq!(first.read_events().unwrap().len(), 2);
+    }
+
+    #[test]
     fn session_title_redacts_credentials_before_persistence() {
         let title = sanitize_session_title("Deploy api_key=sentinelTitleSecret123").unwrap();
         assert_eq!(title, "Deploy api_key=<redacted>");

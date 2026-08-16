@@ -199,18 +199,26 @@ impl CheckpointStore {
         if ledgers.exists() {
             for entry in fs::read_dir(&ledgers)? {
                 let entry = entry?;
-                if !entry.file_type()?.is_file() {
+                let file_type = entry.file_type()?;
+                if file_type.is_symlink() {
+                    anyhow::bail!("unsafe checkpoint ledger entry");
+                }
+                if !file_type.is_file() {
                     continue;
                 }
-                let Some(session_id) = entry
-                    .path()
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .map(str::to_string)
-                else {
+                let file_name = entry
+                    .file_name()
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("checkpoint ledger name is not UTF-8"))?;
+                let Some(session_id) = file_name.strip_suffix(".jsonl") else {
                     continue;
                 };
-                for record in self.read_records(&session_id).records {
+                crate::sessions::validate_session_id(session_id.to_string())?;
+                let read = self.read_records(session_id);
+                if !read.diagnostics.is_empty() {
+                    anyhow::bail!("checkpoint ledger could not be read completely");
+                }
+                for record in read.records {
                     if let Some(blob) = record.event.pre {
                         referenced.insert(blob.sha256);
                     }
@@ -1296,6 +1304,20 @@ mod tests {
 
         assert!(store.prune_unreferenced_blobs().is_err());
         assert_eq!(fs::read_to_string(retained).unwrap(), "keep");
+    }
+
+    #[test]
+    fn retention_safety_preserves_blobs_for_malformed_retained_ledger() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        fs::create_dir_all(store.blobs_dir()).unwrap();
+        fs::create_dir_all(store.ledgers_dir()).unwrap();
+        let retained = store.blobs_dir().join("retained");
+        fs::write(&retained, "checkpoint").unwrap();
+        fs::write(store.ledger_path("live-session"), "{malformed\n").unwrap();
+
+        assert!(store.prune_unreferenced_blobs().is_err());
+        assert_eq!(fs::read_to_string(retained).unwrap(), "checkpoint");
     }
 
     #[test]
