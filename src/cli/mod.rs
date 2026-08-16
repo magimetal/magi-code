@@ -22,8 +22,8 @@ mod validation;
 
 use output::CliOutputSink;
 use validation::{
-    validate_dump_prompt_launch, validate_session_launch, validate_subcommand_launch,
-    validate_tui_launch,
+    validate_dump_prompt_launch, validate_initial_prompt_launch, validate_session_launch,
+    validate_subcommand_launch, validate_tui_launch,
 };
 pub(crate) type AppResult<T> = std::result::Result<T, AppError>;
 
@@ -122,6 +122,13 @@ pub struct CliArgs {
     pub tui: bool,
 
     #[arg(
+        long = "prompt",
+        value_name = "PROMPT",
+        help = "Initial prompt for Mission Control TUI (TUI-only)"
+    )]
+    pub initial_prompt: Option<String>,
+
+    #[arg(
         long,
         help = "Print provider-ready runtime system prompt and tool schemas as JSON, then exit"
     )]
@@ -205,6 +212,7 @@ pub enum McpCommand {
 }
 
 pub fn run(args: CliArgs) -> AppResult<()> {
+    validate_initial_prompt_launch(&args)?;
     if let Some(command) = &args.command {
         validate_subcommand_launch(&args)?;
         return runtime(run_subcommand(command));
@@ -294,11 +302,14 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         return Ok(());
     }
 
+    let initial_prompt = args.initial_prompt.clone();
+
     if args.tui {
         let discovered_skills_for_tui = discovered_skills.metadata_only();
         let tui_config = TuiSessionConfig {
             config,
             instructions,
+            initial_prompt,
             discovered_skills: discovered_skills_for_tui,
             skills,
             commands,

@@ -23,7 +23,10 @@ magi-code --color <auto|always|never> # ANSI color: flag > settings.no_color > N
 magi-code --print "Prompt"        # one-shot prompt with plain streamed output
 magi-code "Prompt"                # same one-shot behavior using a trailing prompt
 magi-code --tui                   # opt-in Mission Control TUI; requires TTY stdin/stdout
+magi-code --tui --prompt "Prompt" # launch Mission Control with an initial prompt
 ```
+
+`--prompt` is named and TUI-only; it rejects whitespace-only text. Positional `PROMPT` keeps existing classic/print behavior and is rejected with `--tui`. Mission Control also rejects `--print` and requires TTY stdin/stdout. See [Mission Control TUI](mission-control-tui.md) for initial-prompt startup and submission behavior.
 
 Use `magi-code --print "Prompt"` or `magi-code "Prompt"` for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output by default, but `--color=always` forces ANSI color even when stdout is not a TTY and `--color=never` suppresses it.
 

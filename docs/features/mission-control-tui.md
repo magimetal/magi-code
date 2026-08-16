@@ -8,7 +8,7 @@ Use the opt-in ratatui Mission Control interface, activity tree, transcript, mod
 
 ## Details
 
-`magi-code --tui` launches the opt-in Mission Control interface. It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs. For non-interactive use, pipes, or automation, use `--print`.
+`magi-code --tui` launches the opt-in Mission Control interface. When launched with an [initial prompt](commands-and-interfaces.md), Mission Control prefills it and submits it unchanged after startup policy/config loading succeeds. Initial input is submitted only if untouched; editing, clearing, or submitting it during startup cancels auto-submit. Startup failure leaves the input available without submission. For non-interactive use, pipes, or automation, use `--print`.
 
 The prompt border displays running status/cancel actions on lower left and compact `<provider>/<model> (<reasoning-level>)` metadata on lower right. Footer left shows `Cwd: <cwd> • Branch: <branch>` when a branch is available; footer right shows `MAGI-CODE vX.Y.Z`.
 

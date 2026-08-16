@@ -102,7 +102,10 @@ Launch Mission Control TUI:
 
 ```sh
 magi-code --tui
+magi-code --tui --prompt "Summarize this repository."
 ```
+
+`--prompt` starts Mission Control with an initial prompt. See [Commands and interfaces](docs/features/commands-and-interfaces.md) for launch constraints and [Mission Control TUI](docs/features/mission-control-tui.md) for startup behavior.
 
 Run one prompt for scripts/logs:
 

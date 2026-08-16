@@ -626,6 +626,21 @@ fn shift_printable_char(ch: char) -> char {
     }
 }
 
+pub(crate) fn take_prompt_action(state: &mut MissionControlState) -> InputAction {
+    let prompt = state.take_prompt_for_submit();
+    if prompt
+        .trim()
+        .split_once(char::is_whitespace)
+        .map(|(command, _)| command)
+        .unwrap_or_else(|| prompt.trim())
+        == "/quit"
+    {
+        InputAction::Exit
+    } else {
+        InputAction::Submit(prompt)
+    }
+}
+
 fn apply_action(
     action: TuiAction,
     state: &mut MissionControlState,
@@ -636,19 +651,7 @@ fn apply_action(
 ) -> InputAction {
     let has_activity = state.visible_node_count() != 0;
     match action {
-        TuiAction::SubmitPrompt => {
-            let prompt = state.take_prompt_for_submit();
-            if prompt
-                .trim()
-                .split_once(char::is_whitespace)
-                .map(|(command, _)| command)
-                .unwrap_or_else(|| prompt.trim())
-                == "/quit"
-            {
-                return InputAction::Exit;
-            }
-            return InputAction::Submit(prompt);
-        }
+        TuiAction::SubmitPrompt => return take_prompt_action(state),
         TuiAction::InsertPromptNewline => {
             state.insert_prompt_char(
                 '\n',

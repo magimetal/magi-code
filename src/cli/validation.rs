@@ -125,6 +125,20 @@ pub(super) fn validate_dump_prompt_launch(args: &CliArgs) -> AppResult<()> {
     Ok(())
 }
 
+pub(super) fn validate_initial_prompt_launch(args: &CliArgs) -> AppResult<()> {
+    if args.initial_prompt.is_some() && !args.tui {
+        return Err(usage_error("--prompt requires --tui"));
+    }
+    if args
+        .initial_prompt
+        .as_deref()
+        .is_some_and(|prompt| prompt.trim().is_empty())
+    {
+        return Err(usage_error("--prompt requires non-whitespace text"));
+    }
+    Ok(())
+}
+
 pub(super) fn validate_tui_launch(args: &CliArgs) -> AppResult<()> {
     if !args.tui {
         return Ok(());
@@ -147,4 +161,56 @@ pub(super) fn validate_tui_launch(args: &CliArgs) -> AppResult<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn initial_prompt_requires_tui() {
+        let args = CliArgs::parse_from(["magi-code", "--prompt", "hello"]);
+
+        let error = validate_initial_prompt_launch(&args)
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "--prompt requires --tui");
+    }
+
+    #[test]
+    fn initial_prompt_rejects_whitespace_only_text() {
+        let args = CliArgs::parse_from(["magi-code", "--tui", "--prompt", " \t\n"]);
+
+        let error = validate_initial_prompt_launch(&args)
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "--prompt requires non-whitespace text");
+    }
+
+    #[test]
+    fn initial_prompt_accepts_non_whitespace_tui_text() {
+        let args = CliArgs::parse_from(["magi-code", "--tui", "--prompt", "hello"]);
+
+        assert!(validate_initial_prompt_launch(&args).is_ok());
+    }
+    #[test]
+    fn positional_prompt_remains_valid_without_tui() {
+        let args = CliArgs::parse_from(["magi-code", "hello"]);
+
+        assert_eq!(args.prompt, vec!["hello"]);
+        assert!(validate_initial_prompt_launch(&args).is_ok());
+        assert!(validate_tui_launch(&args).is_ok());
+    }
+
+    #[test]
+    fn tui_rejects_positional_prompt() {
+        let args = CliArgs::parse_from(["magi-code", "--tui", "hello"]);
+
+        let error = validate_tui_launch(&args).unwrap_err().to_string();
+
+        assert!(error.contains("does not support trailing PROMPT"));
+    }
 }

@@ -109,6 +109,7 @@ pub(crate) struct TuiSessionConfig {
     pub(crate) manager: SessionManager,
     pub(crate) active_session: Option<Session>,
     pub(crate) cwd: PathBuf,
+    pub(crate) initial_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -167,7 +168,7 @@ pub(crate) enum TuiEvent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TuiStartupLoaded {
-    pub(crate) settings: Option<crate::config::Settings>,
+    pub(crate) settings: crate::config::Settings,
     pub(crate) subagent_profile_discovery: crate::subagents::profiles::SubagentProfileDiscovery,
     pub(crate) primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery,
     pub(crate) persisted_primary_agent: Option<String>,
