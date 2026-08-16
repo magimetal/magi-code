@@ -211,9 +211,11 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
                 let Some(backoff) = provider_retry_backoff_for(&attempt_error.error, local_attempt)
                 else {
                     let error = attempt_error.error;
+                    let detail = error.to_string();
                     return Err(StreamAttemptError {
-                        error: error
-                            .context(format!("provider request failed after {attempt} attempts")),
+                        error: error.context(format!(
+                            "provider request failed after {attempt} attempts: {detail}"
+                        )),
                         made_semantic_progress: false,
                         unsafe_recovery_progress: false,
                         attempts_used: local_attempt,
@@ -237,9 +239,10 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
     }
     let error =
         last_retryable_error.unwrap_or_else(|| anyhow::anyhow!("unknown provider retry failure"));
+    let detail = error.to_string();
     Err(StreamAttemptError {
         error: error.context(format!(
-            "provider request failed after {attempt_offset} + {RATE_LIMIT_MAX_ATTEMPTS} attempts"
+            "provider request failed after {attempt_offset} + {RATE_LIMIT_MAX_ATTEMPTS} attempts: {detail}"
         )),
         made_semantic_progress: false,
         unsafe_recovery_progress: false,

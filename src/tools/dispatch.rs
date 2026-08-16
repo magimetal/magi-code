@@ -380,7 +380,19 @@ pub(crate) fn filesystem_changed_paths(result: &ToolResult) -> Vec<String> {
                 .into_iter()
                 .collect()
         }
-        "hash_edit" => hash_edit_changed_paths(result),
+        "hash_edit" => {
+            let changed_paths = hash_edit_changed_paths(result);
+            if !changed_paths.is_empty() {
+                return changed_paths;
+            }
+            result
+                .success
+                .then(|| result.metadata.get("path").and_then(Value::as_str))
+                .flatten()
+                .map(str::to_string)
+                .into_iter()
+                .collect()
+        }
         _ => Vec::new(),
     }
 }
