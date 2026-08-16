@@ -733,6 +733,17 @@ impl AgentSession {
     pub(crate) fn system_prompt(&self) -> &str {
         &self.system_prompt
     }
+    pub(crate) fn provider_id(&self) -> &str {
+        &self.provider_id
+    }
+
+    pub(crate) fn model(&self) -> &str {
+        &self.model
+    }
+
+    pub(crate) fn thinking_level(&self) -> crate::thinking::ThinkingLevel {
+        self.thinking_level
+    }
 
     pub(crate) fn with_appended_system_prompt(&self, section: &str) -> Self {
         let mut cloned = self.clone();

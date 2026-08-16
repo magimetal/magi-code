@@ -2618,7 +2618,13 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
         metadata: ActivityMetadata {
             label: "g1 • depth 2 • implement the squad card".to_string(),
             detail: None,
-            fields: vec![("identity".to_string(), "rust-dev".to_string())],
+            fields: vec![
+                ("identity".to_string(), "rust-dev".to_string()),
+                ("agent".to_string(), "card-builder".to_string()),
+                ("provider".to_string(), "anthropic".to_string()),
+                ("model".to_string(), "claude-sonnet".to_string()),
+                ("reasoning".to_string(), "high".to_string()),
+            ],
         },
     });
     state.apply_activity_event(ActivityEvent::Started {
@@ -2629,7 +2635,7 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
         metadata: ActivityMetadata {
             label: "g2 • depth 2 • investigate theme colors".to_string(),
             detail: None,
-            fields: vec![],
+            fields: vec![("identity".to_string(), "identity-only".to_string())],
         },
     });
     state.apply_activity_event(ActivityEvent::Started {
@@ -2640,7 +2646,10 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
         metadata: ActivityMetadata {
             label: "g3 • depth 2 • audit cache invalidation".to_string(),
             detail: None,
-            fields: vec![],
+            fields: vec![
+                ("provider".to_string(), "openai-codex".to_string()),
+                ("model".to_string(), "gpt-5".to_string()),
+            ],
         },
     });
     state.apply_activity_event(ActivityEvent::Delta {
@@ -2652,14 +2661,25 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
     let card = &cards[0];
     assert_eq!(card.children.len(), 3);
 
-    // intent parsed, depth stripped, identity surfaced
+    // intent parsed, depth stripped, identity and display metadata surfaced
     assert_eq!(card.children[0].task_id, "g1");
     assert_eq!(card.children[0].intent, "implement the squad card");
     assert_eq!(card.children[0].identity.as_deref(), Some("rust-dev"));
+    assert_eq!(card.children[0].agent.as_deref(), Some("card-builder"));
+    assert_eq!(
+        card.children[0].model_line.as_deref(),
+        Some("anthropic/claude-sonnet(high)")
+    );
 
     assert_eq!(card.children[1].task_id, "g2");
     assert_eq!(card.children[1].intent, "investigate theme colors");
-    assert!(card.children[1].identity.is_none());
+    assert_eq!(card.children[1].identity.as_deref(), Some("identity-only"));
+    assert!(card.children[1].agent.is_none());
+    assert!(card.children[1].model_line.is_none());
+    assert_eq!(
+        card.children[2].model_line.as_deref(),
+        Some("openai-codex/gpt-5(default)")
+    );
 
     // aggregate progress derived from children + tasks field
     let squad = card.squad.as_ref().expect("squad summary");
@@ -2682,11 +2702,88 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
     assert!(rendered.contains("implement the squad card"), "{rendered}");
     assert!(!rendered.contains("DONE"), "{rendered}");
     assert!(!rendered.contains("audit cache invalidation"), "{rendered}");
-    assert!(rendered.contains("[g1 ✓]"), "{rendered}");
-    assert!(rendered.contains("[g2 ●]"), "{rendered}");
+    assert!(rendered.contains("[g1 card-builder ✓]"), "{rendered}");
+    assert!(rendered.contains("[g2 identity-only ●]"), "{rendered}");
     assert!(rendered.contains("[g3 ✗]"), "{rendered}");
     assert!(!rendered.contains("depth"), "{rendered}");
     assert!(!rendered.contains("TASK_COUNT"), "{rendered}");
+
+    let wide_model_rendered = visual_lines(&state, 80)
+        .iter()
+        .map(|line| line_text(&line.line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        wide_model_rendered.contains("✓ g1 · rust-dev · anthropic/claude-sonnet(high)"),
+        "{wide_model_rendered}"
+    );
+    state.pin_squad_task(parent, ActivityId::new("call_parallel/g2"));
+    let pinned_g2 = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH)
+        .iter()
+        .map(|line| line_text(&line.line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(pinned_g2.contains("● g2 · identity-only"), "{pinned_g2}");
+    assert!(
+        !pinned_g2.contains("anthropic/claude-sonnet"),
+        "{pinned_g2}"
+    );
+}
+
+#[test]
+fn squad_card_sanitizes_provider_controlled_metadata_fields() {
+    let mut state = linked_tool_state(
+        "metadata-parent",
+        "subagents",
+        "subagents • 1 tasks",
+        ActivityStatus::Running,
+        vec![("tasks".to_string(), "1".to_string())],
+        "",
+    );
+    let parent = ActivityId::new("metadata-parent");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("metadata-parent/g1"),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata {
+            label: "g1 • depth 2 • inspect metadata".to_string(),
+            detail: None,
+            fields: vec![
+                ("identity".to_string(), "identity\nline".to_string()),
+                ("agent".to_string(), "builder\nsk-ant-secret123".to_string()),
+                ("provider".to_string(), "provider\nline".to_string()),
+                ("model".to_string(), "model\nline".to_string()),
+                ("reasoning".to_string(), "high\nline".to_string()),
+            ],
+        },
+    });
+
+    let child = &project_cards(&state)[0].children[0];
+    assert_eq!(child.identity.as_deref(), Some("identity\\nline"));
+    assert_eq!(child.agent.as_deref(), Some("builder\\n<redacted>"));
+    assert_eq!(
+        child.model_line.as_deref(),
+        Some("provider\\nline/model\\nline(high\\nline)")
+    );
+    assert!(
+        child
+            .identity
+            .as_ref()
+            .is_some_and(|value| !value.contains('\n'))
+    );
+    assert!(
+        child
+            .agent
+            .as_ref()
+            .is_some_and(|value| !value.contains('\n'))
+    );
+    assert!(
+        child
+            .model_line
+            .as_ref()
+            .is_some_and(|value| !value.contains('\n'))
+    );
 }
 
 #[test]
@@ -4409,8 +4506,6 @@ fn squad_roster_is_two_rows_bounded_typed_and_responsive() {
         ActivityStatus::Failed,
         ActivityStatus::Queued,
         ActivityStatus::Success,
-        ActivityStatus::Success,
-        ActivityStatus::Running,
         ActivityStatus::Failed,
         ActivityStatus::Queued,
         ActivityStatus::Success,
@@ -4438,6 +4533,18 @@ fn squad_roster_is_two_rows_bounded_typed_and_responsive() {
     assert!(roster.len() <= 2, "{lines:?}");
     assert!(
         lines.iter().any(|line| line.copy_text.contains("more")),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.copy_text.contains("[g1 agent-1 ✓]")),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.copy_text.contains('+') && line.copy_text.contains("more")),
         "{lines:?}"
     );
     for line in roster {
@@ -4504,12 +4611,12 @@ fn squad_selection_keeps_roster_order_and_follow_live_has_active_style() {
     let g1 = pinned
         .iter()
         .flat_map(|line| &line.line.spans)
-        .find(|span| span.content == "[g1 ●]")
+        .find(|span| span.content == "[g1 agent-1 ●]")
         .expect("g1 chip");
     let g3 = pinned
         .iter()
         .flat_map(|line| &line.line.spans)
-        .find(|span| span.content == "[g3 ●]")
+        .find(|span| span.content == "[g3 agent-3 ●]")
         .expect("g3 chip");
     assert!(g1.style.add_modifier.contains(Modifier::REVERSED));
     assert!(!g3.style.add_modifier.contains(Modifier::REVERSED));
@@ -4601,9 +4708,9 @@ fn squad_tail_is_five_newest_activities_in_ascending_order() {
     let lines = visual_lines(&state, 80);
     let chip = lines
         .iter()
-        .find(|line| line.copy_text.contains("[g1 ●]"))
+        .find(|line| line.copy_text.contains("[g1 agent-1 ●]"))
         .expect("chip row");
-    assert!(chip.copy_text.starts_with("  [g1 ●]"));
+    assert!(chip.copy_text.starts_with("  [g1 agent-1 ●]"));
     assert_eq!(chip.hit_regions[0].columns.start, 3);
     assert!(
         lines

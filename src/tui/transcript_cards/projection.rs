@@ -99,6 +99,8 @@ pub(crate) struct TranscriptCardChild {
     pub(crate) task_id: String,
     pub(crate) intent: String,
     pub(crate) identity: Option<String>,
+    pub(crate) agent: Option<String>,
+    pub(crate) model_line: Option<String>,
     pub(crate) live_tail: Vec<String>,
     pub(crate) activity_id: Option<ActivityId>,
     pub(crate) update_sequence: u64,
@@ -2765,6 +2767,8 @@ fn subagent_children(
                     let label = normalize_inline_separators(&node.metadata.label);
                     let (task_id, intent) = parse_subagent_intent(&label);
                     let identity = identity_from_fields(&node.metadata.fields);
+                    let agent = agent_from_fields(&node.metadata.fields);
+                    let model_line = model_line_from_fields(&node.metadata.fields);
                     let status = squad_status_from_activity(node.status);
                     let body = if status == TranscriptCardStatus::Failed {
                         first_non_empty_line(&node.preview).unwrap_or_default()
@@ -2780,6 +2784,8 @@ fn subagent_children(
                         task_id,
                         intent,
                         identity,
+                        agent,
+                        model_line,
                         live_tail,
                         activity_id: Some(child_id.clone()),
                         update_sequence: node.update_sequence,
@@ -2811,6 +2817,8 @@ fn subagent_children(
                 task_id,
                 intent,
                 identity: None,
+                agent: None,
+                model_line: None,
                 live_tail: Vec::new(),
                 activity_id: None,
                 update_sequence: 0,
@@ -2858,10 +2866,30 @@ fn extract_task_id(label: &str) -> (String, &str) {
     (task_id, remainder)
 }
 
+fn metadata_field_from_fields(fields: &[(String, String)], key: &str) -> Option<String> {
+    fields.iter().find_map(|(field, value)| {
+        if field != key {
+            return None;
+        }
+        let value = value.trim();
+        (!value.is_empty()).then(|| sanitized_single_line(value))
+    })
+}
+
 fn identity_from_fields(fields: &[(String, String)]) -> Option<String> {
-    fields
-        .iter()
-        .find_map(|(key, value)| (key == "identity").then(|| normalize_inline_separators(value)))
+    metadata_field_from_fields(fields, "identity")
+}
+
+fn agent_from_fields(fields: &[(String, String)]) -> Option<String> {
+    metadata_field_from_fields(fields, "agent")
+}
+
+fn model_line_from_fields(fields: &[(String, String)]) -> Option<String> {
+    let provider = metadata_field_from_fields(fields, "provider")?;
+    let model = metadata_field_from_fields(fields, "model")?;
+    let reasoning =
+        metadata_field_from_fields(fields, "reasoning").unwrap_or_else(|| "default".to_string());
+    Some(format!("{provider}/{model}({reasoning})"))
 }
 
 /// Returns the first non-empty, trimmed line of a preview block, redacted.

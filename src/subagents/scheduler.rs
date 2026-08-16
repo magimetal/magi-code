@@ -13,7 +13,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering as AtomicOrdering},
+        atomic::{AtomicU8, Ordering as AtomicOrdering},
         mpsc,
     },
     thread,
@@ -56,13 +56,42 @@ impl Default for SchedulerWaitConfig {
 
 #[derive(Clone)]
 pub(super) struct TaskActivityFinisher {
-    finished: Arc<AtomicBool>,
+    finished: Arc<AtomicU8>,
+    lifecycle_gate: Arc<Mutex<()>>,
 }
 
 impl TaskActivityFinisher {
+    const PENDING: u8 = 0;
+    const STARTED: u8 = 1;
+    const FINISHED: u8 = 2;
+
     pub(super) fn new() -> Self {
         Self {
-            finished: Arc::new(AtomicBool::new(false)),
+            finished: Arc::new(AtomicU8::new(Self::PENDING)),
+            lifecycle_gate: Arc::new(Mutex::new(())),
+        }
+    }
+
+    pub(super) fn try_start(
+        &self,
+        config: &SubagentRunConfig,
+        event_builder: impl FnOnce() -> ActivityEvent,
+    ) {
+        let _gate = self
+            .lifecycle_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self
+            .finished
+            .compare_exchange(
+                Self::PENDING,
+                Self::STARTED,
+                AtomicOrdering::SeqCst,
+                AtomicOrdering::SeqCst,
+            )
+            .is_ok()
+        {
+            emit_activity(config, event_builder());
         }
     }
 
@@ -72,7 +101,29 @@ impl TaskActivityFinisher {
         id: ActivityId,
         status: ActivityStatus,
     ) {
-        if !self.finished.swap(true, AtomicOrdering::SeqCst) {
+        let _gate = self
+            .lifecycle_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let claimed = self
+            .finished
+            .compare_exchange(
+                Self::PENDING,
+                Self::FINISHED,
+                AtomicOrdering::SeqCst,
+                AtomicOrdering::SeqCst,
+            )
+            .is_ok()
+            || self
+                .finished
+                .compare_exchange(
+                    Self::STARTED,
+                    Self::FINISHED,
+                    AtomicOrdering::SeqCst,
+                    AtomicOrdering::SeqCst,
+                )
+                .is_ok();
+        if claimed {
             emit_activity(
                 config,
                 ActivityEvent::Finished {

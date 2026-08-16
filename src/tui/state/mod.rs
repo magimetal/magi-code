@@ -267,15 +267,14 @@ impl MissionControlState {
         self.invalidate_transcript_cache();
     }
     pub(crate) fn follow_squad_live(&mut self, batch_id: ActivityId) {
-        let task_id = self
-            .squad_selection
-            .get(&batch_id)
-            .and_then(|selection| selection.task_id.clone());
+        let selection = self.squad_selection.get(&batch_id);
+        let task_id = selection.and_then(|selection| selection.task_id.clone());
+        let follow_live = !selection.is_some_and(|selection| selection.follow_live);
         self.squad_selection.insert(
             batch_id,
             SquadSelection {
                 task_id,
-                follow_live: true,
+                follow_live,
             },
         );
         self.invalidate_transcript_cache();

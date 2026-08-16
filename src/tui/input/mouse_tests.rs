@@ -1099,6 +1099,62 @@ fn squad_mouse_routes_exact_typed_controls_without_stealing_text_selection() {
     ));
     assert!(state.squad_selection_for(&batch_b).follow_live);
 
+    assert_eq!(
+        state.squad_selection_for(&batch_b),
+        state::SquadSelection {
+            task_id: Some(task_b.clone()),
+            follow_live: true,
+        }
+    );
+
+    let (column, row) = transcript_target_cell(area, &state, |target| {
+        matches!(
+            target,
+            crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id }
+                if batch_id == &batch_b
+        )
+    });
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+        ),
+        area,
+        &mut state,
+    ));
+    assert_eq!(
+        state.squad_selection_for(&batch_b),
+        state::SquadSelection {
+            task_id: Some(task_b.clone()),
+            follow_live: false,
+        }
+    );
+
+    let (column, row) = transcript_target_cell(area, &state, |target| {
+        matches!(
+            target,
+            crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id }
+                if batch_id == &batch_b
+        )
+    });
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+        ),
+        area,
+        &mut state,
+    ));
+    assert_eq!(
+        state.squad_selection_for(&batch_b),
+        state::SquadSelection {
+            task_id: Some(task_b.clone()),
+            follow_live: true,
+        }
+    );
+
     let pane = render::layout_for(area, &state)
         .pane_area(render::TuiPane::Transcript)
         .expect("transcript pane");
