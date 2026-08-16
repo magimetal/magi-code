@@ -1,8 +1,8 @@
 use super::{
     TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
     projection::{
-        SQUAD_LIVE_TAIL_ROWS, TranscriptCard, TranscriptCardRole, TranscriptCardStatus,
-        project_card_spans, project_card_spans_reverse, project_cards,
+        SQUAD_LIVE_TAIL_ROWS, TranscriptCard, TranscriptCardChild, TranscriptCardRole,
+        TranscriptCardStatus, project_card_spans, project_card_spans_reverse, project_cards,
     },
 };
 use crate::{
@@ -746,14 +746,19 @@ fn append_squad_body_lines(
             lines,
             vec![SquadSegment::plain(
                 format!(
-                    "{} {}{}",
+                    "{} {}{}{}",
                     squad_status_glyph(selected.status),
                     selected.task_id,
                     selected
                         .identity
                         .as_ref()
                         .map(|identity| format!(" · {identity}"))
-                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                    selected
+                        .model_line
+                        .as_ref()
+                        .map(|model| format!(" · {model}"))
+                        .unwrap_or_default(),
                 ),
                 child_status_style(selected.status),
             )],
@@ -879,6 +884,25 @@ fn squad_status_glyph(status: TranscriptCardStatus) -> &'static str {
     }
 }
 
+fn squad_chip_text(child: &TranscriptCardChild) -> String {
+    let name = child
+        .agent
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .or_else(|| child.identity.as_deref().filter(|name| !name.is_empty()));
+    name.map_or_else(
+        || format!("[{} {}]", child.task_id, squad_status_glyph(child.status)),
+        |name| {
+            format!(
+                "[{} {} {}]",
+                child.task_id,
+                name,
+                squad_status_glyph(child.status)
+            )
+        },
+    )
+}
+
 fn append_squad_roster(
     lines: &mut Vec<TranscriptVisualLine>,
     ordered: &[&super::projection::TranscriptCardChild],
@@ -893,7 +917,7 @@ fn append_squad_roster(
     let mut row_width = 0usize;
     let mut omitted = 0usize;
     for child in ordered {
-        let chip = format!("[{} {}]", child.task_id, squad_status_glyph(child.status));
+        let chip = squad_chip_text(child);
         let chip_width = UnicodeWidthStr::width(chip.as_str());
         let separator = usize::from(!rows.last().is_none_or(Vec::is_empty));
         if row_width
@@ -919,14 +943,7 @@ fn append_squad_roster(
             !row.is_empty() && row_width.saturating_add(1 + marker_width) > available
         }) {
             if let Some(removed) = rows.last_mut().and_then(Vec::pop) {
-                let removed_width = UnicodeWidthStr::width(
-                    format!(
-                        "[{} {}]",
-                        removed.task_id,
-                        squad_status_glyph(removed.status)
-                    )
-                    .as_str(),
-                );
+                let removed_width = UnicodeWidthStr::width(squad_chip_text(removed).as_str());
                 row_width = row_width.saturating_sub(removed_width);
                 if !rows.last().is_none_or(Vec::is_empty) {
                     row_width = row_width.saturating_sub(1);
@@ -951,7 +968,7 @@ fn append_squad_roster(
                 });
             if let Some(task_id) = child.activity_id.clone() {
                 segments.push(SquadSegment::control(
-                    format!("[{} {}]", child.task_id, squad_status_glyph(child.status)),
+                    squad_chip_text(child),
                     style,
                     TranscriptHitTarget::SelectTask {
                         batch_id: batch_id.clone(),

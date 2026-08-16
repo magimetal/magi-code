@@ -369,7 +369,9 @@ impl MissionControlState {
                 } else if let Some(root_activity) = root_activity {
                     self.update_tool_transcript(&id, &root_activity);
                 }
-                self.update_subagent_transcript_started(&id, &kind, status, &metadata_label);
+                if new_node {
+                    self.update_subagent_transcript_started(&id, &kind, status, &metadata_label);
+                }
             }
             ActivityEvent::Delta { id, preview } => {
                 let new_node = !self.nodes.contains_key(&id);

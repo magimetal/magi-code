@@ -1,5 +1,5 @@
 use super::{
-    activity::{SubagentActivitySink, emit_activity, subagent_task_activity_metadata},
+    activity::{SubagentActivitySink, subagent_task_activity_metadata},
     config::SubagentRunConfig,
     dispatch_subagents,
     dto::{SubagentStatus, SubagentTask, SubagentTaskResult, SubagentsOutput},
@@ -55,18 +55,24 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         finisher,
     } = input;
     let task_activity_id = ActivityId::new(format!("{}/{}", batch_id.as_str(), id));
-    emit_activity(
-        config,
-        ActivityEvent::Started {
-            id: task_activity_id.clone(),
-            parent_id: Some(batch_id.clone()),
-            kind: ActivityKind::SubagentTask,
-            status: ActivityStatus::Running,
-            metadata: subagent_task_activity_metadata(&id, &task, config.depth + 1),
-        },
-    );
+    finisher.try_start(config, || ActivityEvent::Started {
+        id: task_activity_id.clone(),
+        parent_id: Some(batch_id.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: subagent_task_activity_metadata(&id, &task, config.depth + 1, None),
+    });
     let child_run = match child_agent_for_task(&task, &cwd, config) {
-        Ok(run) => run,
+        Ok(run) => {
+            finisher.try_enrich(config, || ActivityEvent::Started {
+                id: task_activity_id.clone(),
+                parent_id: Some(batch_id.clone()),
+                kind: ActivityKind::SubagentTask,
+                status: ActivityStatus::Running,
+                metadata: subagent_task_activity_metadata(&id, &task, config.depth + 1, Some(&run)),
+            });
+            run
+        }
         Err(error) => {
             return finish_failed_subagent(FailedSubagentInput {
                 config,

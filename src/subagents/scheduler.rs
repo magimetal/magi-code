@@ -1,5 +1,5 @@
 use super::{
-    activity::emit_activity,
+    activity::{emit_activity, subagent_task_activity_metadata},
     config::SubagentRunConfig,
     cwd::resolve_child_cwd,
     dto::{SubagentStatus, SubagentTask, SubagentTaskResult, SubagentsOutput, SubagentsSummary},
@@ -7,13 +7,13 @@ use super::{
 };
 use crate::{
     agent::cancellation::{AgentCancellation, AgentCancellationHandle},
-    output::{ActivityEvent, ActivityId, ActivityStatus},
+    output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus},
 };
 use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering as AtomicOrdering},
+        atomic::{AtomicU8, Ordering as AtomicOrdering},
         mpsc,
     },
     thread,
@@ -56,13 +56,56 @@ impl Default for SchedulerWaitConfig {
 
 #[derive(Clone)]
 pub(super) struct TaskActivityFinisher {
-    finished: Arc<AtomicBool>,
+    finished: Arc<AtomicU8>,
+    lifecycle_gate: Arc<Mutex<()>>,
 }
 
 impl TaskActivityFinisher {
+    const PENDING: u8 = 0;
+    const STARTED: u8 = 1;
+    const FINISHED: u8 = 2;
+
     pub(super) fn new() -> Self {
         Self {
-            finished: Arc::new(AtomicBool::new(false)),
+            finished: Arc::new(AtomicU8::new(Self::PENDING)),
+            lifecycle_gate: Arc::new(Mutex::new(())),
+        }
+    }
+
+    pub(super) fn try_start(
+        &self,
+        config: &SubagentRunConfig,
+        event_builder: impl FnOnce() -> ActivityEvent,
+    ) {
+        let _gate = self
+            .lifecycle_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self
+            .finished
+            .compare_exchange(
+                Self::PENDING,
+                Self::STARTED,
+                AtomicOrdering::SeqCst,
+                AtomicOrdering::SeqCst,
+            )
+            .is_ok()
+        {
+            emit_activity(config, event_builder());
+        }
+    }
+
+    pub(super) fn try_enrich(
+        &self,
+        config: &SubagentRunConfig,
+        event_builder: impl FnOnce() -> ActivityEvent,
+    ) {
+        let _gate = self
+            .lifecycle_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.finished.load(AtomicOrdering::SeqCst) == Self::STARTED {
+            emit_activity(config, event_builder());
         }
     }
 
@@ -72,7 +115,29 @@ impl TaskActivityFinisher {
         id: ActivityId,
         status: ActivityStatus,
     ) {
-        if !self.finished.swap(true, AtomicOrdering::SeqCst) {
+        let _gate = self
+            .lifecycle_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let claimed = self
+            .finished
+            .compare_exchange(
+                Self::PENDING,
+                Self::FINISHED,
+                AtomicOrdering::SeqCst,
+                AtomicOrdering::SeqCst,
+            )
+            .is_ok()
+            || self
+                .finished
+                .compare_exchange(
+                    Self::STARTED,
+                    Self::FINISHED,
+                    AtomicOrdering::SeqCst,
+                    AtomicOrdering::SeqCst,
+                )
+                .is_ok();
+        if claimed {
             emit_activity(
                 config,
                 ActivityEvent::Finished {
@@ -413,6 +478,7 @@ impl SubagentScheduler {
                 continue;
             }
             let index = prepared.index;
+            start_task_activity(&config, &batch_id, &prepared, &finishers[index]);
             send_worker_event(&sender, WorkerEvent::TaskStarted { index });
             let reporter = SchedulerTaskReporter {
                 index,
@@ -551,6 +617,7 @@ impl SubagentScheduler {
         if state.completed {
             return Ok(());
         }
+        start_task_activity(&config, &batch_id, &state.prepared, &state.finisher);
         state.completed = true;
         state.cancel_handle.cancel();
         let task_activity_id = ActivityId::new(format!(
@@ -640,6 +707,26 @@ impl SubagentScheduler {
             })
             .collect()
     }
+}
+
+fn start_task_activity(
+    config: &SubagentRunConfig,
+    batch_id: &ActivityId,
+    prepared: &PreparedSubagentTask,
+    finisher: &TaskActivityFinisher,
+) {
+    finisher.try_start(config, || ActivityEvent::Started {
+        id: ActivityId::new(format!("{}/{}", batch_id.as_str(), prepared.id)),
+        parent_id: Some(batch_id.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: subagent_task_activity_metadata(
+            &prepared.id,
+            &prepared.task,
+            config.depth + 1,
+            None,
+        ),
+    });
 }
 
 /// Best-effort delivery for non-terminal events; dropped silently under backpressure.

@@ -1,4 +1,8 @@
-use super::{config::SubagentRunConfig, dto::SubagentTask, worker::subagent_prompt};
+use super::{
+    config::SubagentRunConfig,
+    dto::SubagentTask,
+    worker::{ChildAgentRun, subagent_prompt},
+};
 use crate::{
     agent::AgentOutputSink,
     agent::cancellation::AgentCancellation,
@@ -13,6 +17,7 @@ pub(super) fn subagent_task_activity_metadata(
     id: &str,
     task: &SubagentTask,
     depth: usize,
+    run: Option<&ChildAgentRun>,
 ) -> ActivityMetadata {
     let mut metadata = ActivityMetadata::new(format!("{} · depth {} · {}", id, depth, task.intent));
     metadata.detail = Some(subagent_prompt(id, task, None));
@@ -26,6 +31,18 @@ pub(super) fn subagent_task_activity_metadata(
     }
     if let Some(agent) = &task.agent {
         metadata.fields.push(("agent".to_string(), agent.clone()));
+    }
+    if let Some(run) = run {
+        metadata
+            .fields
+            .push(("provider".to_string(), run.agent.provider_id().to_string()));
+        metadata
+            .fields
+            .push(("model".to_string(), run.agent.model().to_string()));
+        metadata.fields.push((
+            "reasoning".to_string(),
+            run.agent.thinking_level().as_str().to_string(),
+        ));
     }
     metadata
 }

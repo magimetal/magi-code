@@ -5,15 +5,15 @@ use super::{
     dto::{MAX_SUBAGENT_TASK_CONTEXT_BYTES, MAX_SUBAGENT_TASK_INTENT_BYTES},
     scheduler::{
         PreparedSubagentTask, SCHEDULER_EVENT_CHANNEL_BOUND, SchedulerTaskReporter,
-        SchedulerWaitConfig, SharedTaskQueue, SharedTaskResults, SubagentScheduler, WorkerEvent,
-        output_from_results, send_terminal_worker_event,
+        SchedulerWaitConfig, SharedTaskQueue, SharedTaskResults, SubagentScheduler,
+        TaskActivityFinisher, WorkerEvent, output_from_results, send_terminal_worker_event,
     },
     worker::{
         SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, SUBAGENT_RESULT_ERROR_CHAR_LIMIT,
-        SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT, SUBAGENT_TRUNCATION_MARKER,
+        SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT, SUBAGENT_TRUNCATION_MARKER, SubagentRunInput,
         changed_files_from_tool_results, child_agent_for_task, failed_result,
-        failed_result_with_session_and_output, failed_subagent_session_snapshot, subagent_prompt,
-        truncate_string_field, truncate_subagents_output,
+        failed_result_with_session_and_output, failed_subagent_session_snapshot, run_one_subagent,
+        subagent_prompt, truncate_string_field, truncate_subagents_output,
     },
 };
 use crate::{
@@ -1456,6 +1456,28 @@ fn subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result
     );
 
     let events = events.lock().unwrap();
+    for task_id in ["subagents/g1", "subagents/g2"] {
+        let lifecycle = events
+            .iter()
+            .filter(|event| match event {
+                ActivityEvent::Started { id, .. } | ActivityEvent::Finished { id, .. } => {
+                    id.as_str() == task_id
+                }
+                _ => false,
+            })
+            .collect::<Vec<_>>();
+        assert!(lifecycle.len() >= 2, "{task_id}: {lifecycle:?}");
+        assert!(
+            matches!(lifecycle[0], ActivityEvent::Started { parent_id: Some(parent), kind: ActivityKind::SubagentTask, .. } if parent.as_str() == "subagents")
+        );
+        assert!(matches!(
+            lifecycle.last(),
+            Some(ActivityEvent::Finished {
+                status: ActivityStatus::Failed,
+                ..
+            })
+        ));
+    }
     assert_eq!(
             events
                 .iter()
@@ -3319,7 +3341,7 @@ fn subagent_task_activity_metadata_includes_prompt_detail() {
         cwd: None,
     };
 
-    let metadata = subagent_task_activity_metadata("g1", &task, 2);
+    let metadata = subagent_task_activity_metadata("g1", &task, 2, None);
     let expected_prompt = subagent_prompt("g1", &task, None);
 
     assert_eq!(
@@ -3371,6 +3393,7 @@ fn subagent_task_activity_metadata_includes_identity_and_agent_when_present() {
     let events = events.lock().unwrap();
     let task_metadata = events
         .iter()
+        .rev()
         .find_map(|event| match event {
             ActivityEvent::Started {
                 kind: ActivityKind::SubagentTask,
@@ -3387,8 +3410,199 @@ fn subagent_task_activity_metadata_includes_identity_and_agent_when_present() {
             ("depth".to_string(), "1".to_string()),
             ("identity".to_string(), "frontend-dev".to_string()),
             ("agent".to_string(), "reviewer".to_string()),
+            ("provider".to_string(), "openai-codex".to_string()),
+            ("model".to_string(), "model".to_string()),
+            ("reasoning".to_string(), "default".to_string()),
         ]
     );
+}
+
+#[test]
+fn task_activity_finisher_suppresses_started_after_terminal_finish() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let mut cfg = config(Arc::new(CountingProvider::new("never")), temp.path());
+    cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
+
+    let finisher = TaskActivityFinisher::new();
+    let id = ActivityId::new("subagents/g1");
+    finisher.finish(&cfg, id.clone(), ActivityStatus::Failed);
+    finisher.try_start(&cfg, || ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: Some(ActivityId::new("subagents")),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("late start"),
+    });
+    finisher.finish(&cfg, id, ActivityStatus::Success);
+
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(matches!(
+        &events[0],
+        ActivityEvent::Finished {
+            id,
+            status: ActivityStatus::Failed,
+            ..
+        } if id.as_str() == "subagents/g1"
+    ));
+}
+
+#[test]
+fn task_activity_finisher_enriches_only_before_finished() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let mut cfg = config(Arc::new(CountingProvider::new("never")), temp.path());
+    cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
+
+    let finisher = TaskActivityFinisher::new();
+    let id = ActivityId::new("subagents/g1");
+    finisher.try_start(&cfg, || ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: Some(ActivityId::new("subagents")),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("start"),
+    });
+    finisher.try_enrich(&cfg, || ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: Some(ActivityId::new("subagents")),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("enriched start"),
+    });
+    finisher.finish(&cfg, id.clone(), ActivityStatus::Success);
+    finisher.try_enrich(&cfg, || ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: Some(ActivityId::new("subagents")),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("late enrichment"),
+    });
+    finisher.finish(&cfg, id, ActivityStatus::Failed);
+
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert!(matches!(
+        &events[0],
+        ActivityEvent::Started {
+            id,
+            status: ActivityStatus::Running,
+            ..
+        } if id.as_str() == "subagents/g1"
+    ));
+    assert!(matches!(
+        &events[1],
+        ActivityEvent::Started { metadata, .. } if metadata.label == "enriched start"
+    ));
+    assert!(matches!(
+        &events[2],
+        ActivityEvent::Finished {
+            id,
+            status: ActivityStatus::Success,
+            ..
+        } if id.as_str() == "subagents/g1"
+    ));
+}
+
+#[test]
+fn prefinished_subagent_does_not_emit_late_started_event() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let mut cfg = config(Arc::new(CountingProvider::new("never")), temp.path());
+    cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
+
+    let batch_id = ActivityId::new("subagents");
+    let task_activity_id = ActivityId::new("subagents/g1");
+    let finisher = TaskActivityFinisher::new();
+    finisher.finish(&cfg, task_activity_id, ActivityStatus::Failed);
+    let result = run_one_subagent(SubagentRunInput {
+        id: "g1".to_string(),
+        task: SubagentTask {
+            intent: "resolve missing identity after stall".to_string(),
+            agent: None,
+            identity: Some("missing-profile".to_string()),
+            context: None,
+            cwd: None,
+        },
+        cwd: temp.path().to_path_buf(),
+        config: &cfg,
+        cancellation: AgentCancellation::default(),
+        batch_id: &batch_id,
+        reporter: None,
+        finisher,
+    });
+
+    assert_eq!(result.status, SubagentStatus::Failed);
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(matches!(
+        &events[0],
+        ActivityEvent::Finished {
+            id,
+            status: ActivityStatus::Failed,
+            ..
+        } if id.as_str() == "subagents/g1"
+    ));
+}
+
+#[test]
+fn child_agent_resolution_failure_emits_started_before_finished_without_model_fields() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let mut cfg = config(Arc::new(CountingProvider::new("never")), temp.path());
+    cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "resolve missing identity".into(),
+                agent: None,
+                identity: Some("missing-profile".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+    assert_eq!(output.summary.failed, 1);
+
+    let events = events.lock().unwrap();
+    let task_events = events
+        .iter()
+        .filter(|event| match event {
+            ActivityEvent::Started { id, .. } | ActivityEvent::Finished { id, .. } => {
+                id.as_str() == "subagents/g1"
+            }
+            _ => false,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(task_events.len(), 2, "{task_events:?}");
+    match task_events[0] {
+        ActivityEvent::Started { metadata, .. } => {
+            assert_eq!(
+                metadata.fields,
+                vec![
+                    ("depth".to_string(), "1".to_string()),
+                    ("identity".to_string(), "missing-profile".to_string()),
+                ]
+            );
+        }
+        event => panic!("expected task Started event, got {event:?}"),
+    }
+    assert!(matches!(
+        task_events[1],
+        ActivityEvent::Finished {
+            status: ActivityStatus::Failed,
+            ..
+        }
+    ));
 }
 
 #[test]
