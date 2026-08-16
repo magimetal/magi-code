@@ -270,7 +270,6 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             }
             Err(error) => {
                 let retryable = crate::providers::error::retryable_provider_error(&error);
-                // ponytail: retry gate tracks successful write/hash_edit activity only; upgrade path = compare worktree snapshot before/after to catch indirect or partial filesystem writes.
                 let can_retry = provider_retry_attempt < SUBAGENT_PROVIDER_RETRY_MAX_ATTEMPTS
                     && !cancellation.is_canceled()
                     && retryable

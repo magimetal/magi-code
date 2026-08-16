@@ -212,9 +212,8 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
                 else {
                     let error = attempt_error.error;
                     return Err(StreamAttemptError {
-                        error: anyhow::anyhow!(
-                            "provider request failed after {attempt} attempts: {error}"
-                        ),
+                        error: error
+                            .context(format!("provider request failed after {attempt} attempts")),
                         made_semantic_progress: false,
                         unsafe_recovery_progress: false,
                         attempts_used: local_attempt,
@@ -236,13 +235,12 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
             }
         }
     }
-    let error = last_retryable_error
-        .map(|error| error.to_string())
-        .unwrap_or_else(|| "unknown provider retry failure".to_string());
+    let error =
+        last_retryable_error.unwrap_or_else(|| anyhow::anyhow!("unknown provider retry failure"));
     Err(StreamAttemptError {
-        error: anyhow::anyhow!(
-            "provider request failed after {attempt_offset} + {RATE_LIMIT_MAX_ATTEMPTS} attempts: {error}"
-        ),
+        error: error.context(format!(
+            "provider request failed after {attempt_offset} + {RATE_LIMIT_MAX_ATTEMPTS} attempts"
+        )),
         made_semantic_progress: false,
         unsafe_recovery_progress: false,
         attempts_used: RATE_LIMIT_MAX_ATTEMPTS,
@@ -1063,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn rate_limit_failure_stops_after_three_retries() {
+    fn review_fix_rate_limit_failure_stops_after_three_retries() {
         let transport = ScriptedTransport::new(vec![
             ScriptStep::RateLimit,
             ScriptStep::RateLimit,
@@ -1091,8 +1089,7 @@ mod tests {
             },
         )
         .unwrap_err()
-        .error
-        .to_string();
+        .error;
 
         assert_eq!(*attempts.lock().unwrap(), 4);
         assert_eq!(
@@ -1103,7 +1100,8 @@ mod tests {
                 Duration::from_secs(20)
             ]
         );
-        assert!(error.contains("after 4 attempts"), "{error}");
+        assert!(error.to_string().contains("after 4 attempts"), "{error}");
+        assert!(retryable_provider_error(&error));
     }
 
     #[test]

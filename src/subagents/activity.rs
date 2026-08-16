@@ -197,14 +197,20 @@ impl AgentOutputSink for SubagentActivitySink {
                 result,
                 summary,
             } => {
-                if result.success
-                    && matches!(result.tool_name.as_str(), "write" | "hash_edit")
+                if result.tool_name == "write"
+                    && result.success
                     && let Some(path) = result
                         .metadata
                         .get("path")
                         .and_then(serde_json::Value::as_str)
                 {
                     self.changed_files.insert(PathBuf::from(path));
+                } else if result.tool_name == "hash_edit" {
+                    self.changed_files.extend(
+                        crate::tools::dispatch::hash_edit_changed_paths(&result)
+                            .into_iter()
+                            .map(PathBuf::from),
+                    );
                 }
                 let status = match summary.status {
                     ToolStatus::Running => ActivityStatus::Running,

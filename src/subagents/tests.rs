@@ -1207,6 +1207,57 @@ fn subagent_provider_retry_skips_task_after_file_write() {
 }
 
 #[test]
+fn review_fix_subagent_activity_sink_tracks_partial_hash_edit_changes() {
+    let mut sink = SubagentActivitySink {
+        parent_id: ActivityId::new("task-partial-edit"),
+        activity_sender: None,
+        assistant_id: ActivityId::new("task-partial-edit/assistant"),
+        assistant_started: false,
+        reasoning_summary_group_count: 0,
+        reasoning_summary_group_lines: Vec::new(),
+        progress_reporter: None,
+        cancellation: AgentCancellation::default(),
+        changed_files: BTreeSet::new(),
+    };
+
+    sink.output_event(OutputEvent::ToolResult {
+        call: Box::new(ToolCall {
+            id: "partial-edit".to_string(),
+            name: "hash_edit".to_string(),
+            arguments: json!({}),
+        }),
+        result: Box::new(ToolResult {
+            tool_name: "hash_edit".to_string(),
+            success: false,
+            content: "partial commit".to_string(),
+            metadata: json!({
+                "outcome": "partial",
+                "files": [
+                    {"path":"changed.txt","operation":"update","status":"committed"},
+                    {"path":"untouched.txt","operation":"update","status":"failed"}
+                ]
+            }),
+            display: crate::tools::ToolResultDisplay::default(),
+        }),
+        summary: Box::new(crate::output::ToolDisplaySummary {
+            tool_name: "hash_edit".to_string(),
+            label: "partial hash edit".to_string(),
+            status: crate::output::ToolStatus::Failure,
+            unicode_mark: "x",
+            ascii_mark: "ERR",
+            metadata: Vec::new(),
+        }),
+    })
+    .unwrap();
+
+    assert!(sink.has_filesystem_changes());
+    assert_eq!(
+        sink.changed_files,
+        BTreeSet::from([PathBuf::from("changed.txt")])
+    );
+}
+
+#[test]
 fn run_subagents_caps_large_child_output_in_result() {
     let temp = tempfile::TempDir::new().unwrap();
     let output = run_subagents(
