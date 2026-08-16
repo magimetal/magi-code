@@ -779,16 +779,7 @@ mod tests {
 
         assert_eq!(ui_state.transcript_index_base, expected_base);
         assert_eq!(ui_state.thinking_transcript_identities, expected_identities);
-        assert_eq!(
-            ui_state.context_usage,
-            Some(state::ContextUsageState {
-                current_tokens: 0,
-                max_tokens: 196_000,
-                reasoning_tokens: None,
-                source: crate::output::ContextUsageSource::FallbackEstimate,
-                request_sequence: 0,
-            })
-        );
+        assert_eq!(ui_state.context_usage, None);
         assert!(ui_state.transcript_absolute_index(0).is_some());
     }
 
