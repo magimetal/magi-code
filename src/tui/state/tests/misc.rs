@@ -193,7 +193,7 @@ fn update_context_window_preserves_current_token_estimate() {
 }
 
 #[test]
-fn reset_context_for_model_switch_starts_new_context_estimate() {
+fn reset_context_for_model_switch_hides_unknown_usage() {
     let mut state = MissionControlState {
         context_usage: Some(ContextUsageState {
             current_tokens: 12_345,
@@ -205,18 +205,9 @@ fn reset_context_for_model_switch_starts_new_context_estimate() {
         ..Default::default()
     };
 
-    state.reset_context_for_model_switch(196_000);
+    state.reset_context_for_model_switch();
 
-    assert_eq!(
-        state.context_usage,
-        Some(ContextUsageState {
-            current_tokens: 0,
-            max_tokens: 196_000,
-            reasoning_tokens: None,
-            source: ContextUsageSource::FallbackEstimate,
-            request_sequence: 0,
-        })
-    );
+    assert_eq!(state.context_usage, None);
 }
 
 #[test]
