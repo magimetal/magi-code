@@ -105,7 +105,7 @@ magi-code --tui
 magi-code --tui --prompt "Summarize this repository."
 ```
 
-`--prompt` is named, TUI-only, and rejects whitespace-only text. Positional prompts keep classic/print behavior and are rejected under `--tui`; use `--prompt` for TUI prefill.
+`--prompt` starts Mission Control with an initial prompt. See [Commands and interfaces](docs/features/commands-and-interfaces.md) for launch constraints and [Mission Control TUI](docs/features/mission-control-tui.md) for startup behavior.
 
 Run one prompt for scripts/logs:
 
