@@ -193,6 +193,24 @@ fn update_context_window_preserves_current_token_estimate() {
 }
 
 #[test]
+fn reset_context_for_model_switch_hides_unknown_usage() {
+    let mut state = MissionControlState {
+        context_usage: Some(ContextUsageState {
+            current_tokens: 12_345,
+            max_tokens: 128_000,
+            reasoning_tokens: Some(9),
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: 7,
+        }),
+        ..Default::default()
+    };
+
+    state.reset_context_for_model_switch();
+
+    assert_eq!(state.context_usage, None);
+}
+
+#[test]
 fn unicode_width_drives_wrapping_and_prompt_vertical_movement() {
     assert_eq!(prompt::visual_rows("界界a", 4), 2);
     assert_eq!(prompt::visual_rows("e\u{301}e", 2), 1);

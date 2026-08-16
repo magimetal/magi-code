@@ -307,6 +307,93 @@ fn streaming_context_usage_projection_updates_during_assistant_delta() {
 }
 
 #[test]
+fn streaming_context_usage_projection_emits_after_256_byte_delta() {
+    let first_delta = "x".repeat(256);
+    let second_delta = "second delta".to_string();
+    let provider = ScriptedProvider::new(vec![vec![
+        text(first_delta.clone()),
+        text(second_delta.clone()),
+        done(),
+    ]]);
+    let agent = AgentSession::new("gpt-5.5", &[], &SkillDiscovery::default()).with_context_budget(
+        crate::context::ContextBudget {
+            max_tokens: 16_000,
+            reserve_tokens: 0,
+            ..crate::context::ContextBudget::default()
+        },
+    );
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            None,
+            Path::new("."),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let first_position = sink
+        .outputs
+        .iter()
+        .position(
+            |event| matches!(event, OutputEvent::AssistantDelta { text } if text == &first_delta),
+        )
+        .expect("first assistant delta");
+    let second_position = sink
+        .outputs
+        .iter()
+        .position(
+            |event| matches!(event, OutputEvent::AssistantDelta { text } if text == &second_delta),
+        )
+        .expect("second assistant delta");
+    let projection_position = sink
+        .outputs
+        .iter()
+        .enumerate()
+        .find_map(|(index, event)| {
+            (index > first_position
+                && index < second_position
+                && matches!(
+                    event,
+                    OutputEvent::ContextUsage {
+                        source: crate::output::ContextUsageSource::TokenizerProjection,
+                        request_sequence: 0,
+                        ..
+                    }
+                ))
+            .then_some(index)
+        })
+        .expect("projection between assistant deltas");
+    assert!(first_position < projection_position);
+    assert!(projection_position < second_position);
+
+    let initial_tokens = sink
+        .outputs
+        .iter()
+        .find_map(|event| match event {
+            OutputEvent::ContextUsage {
+                current_tokens,
+                source: crate::output::ContextUsageSource::TokenizerEstimate,
+                request_sequence: 0,
+                ..
+            } => Some(*current_tokens),
+            _ => None,
+        })
+        .expect("initial tokenizer estimate");
+    let projected_tokens = match &sink.outputs[projection_position] {
+        OutputEvent::ContextUsage { current_tokens, .. } => *current_tokens,
+        _ => unreachable!("projection position is context usage"),
+    };
+    assert!(
+        projected_tokens.saturating_sub(initial_tokens) >= 16,
+        "initial={initial_tokens}, projected={projected_tokens}"
+    );
+}
+
+#[test]
 fn streaming_context_usage_projection_counts_pending_delta_batch() {
     let provider = ScriptedProvider::new(vec![
         (0..6)

@@ -344,7 +344,6 @@ pub(crate) struct SessionHydrationSnapshot {
     pub(crate) expanded: std::collections::HashSet<crate::output::ActivityId>,
     pub(crate) active_tool_transcripts:
         std::collections::HashMap<crate::output::ActivityId, state::ActiveToolTranscript>,
-    pub(crate) context_usage: Option<state::ContextUsageState>,
     pub(crate) selected: usize,
 }
 
@@ -373,7 +372,6 @@ pub(crate) fn hydrate_session_history_snapshot(
         children: ui_state.children,
         expanded: ui_state.expanded,
         active_tool_transcripts: ui_state.active_tool_transcripts,
-        context_usage: ui_state.context_usage,
         selected: ui_state.selected,
     }
 }
@@ -391,7 +389,6 @@ pub(crate) fn apply_session_hydration_snapshot(
     ui_state.children = snapshot.children;
     ui_state.expanded = snapshot.expanded;
     ui_state.active_tool_transcripts = snapshot.active_tool_transcripts;
-    ui_state.context_usage = snapshot.context_usage;
     ui_state.selected = snapshot.selected;
     ui_state.invalidate_transcript_cache();
     ui_state.invalidate_activity_render_cache();
@@ -767,13 +764,22 @@ mod tests {
         let expected_base = snapshot.transcript_index_base;
         let expected_identities = snapshot.thinking_transcript_identities.clone();
         let mut ui_state = state::MissionControlState {
+            context_usage: Some(state::ContextUsageState {
+                current_tokens: 12_345,
+                max_tokens: 196_000,
+                reasoning_tokens: Some(7),
+                source: crate::output::ContextUsageSource::ProviderExact,
+                request_sequence: 4,
+            }),
             transcript_index_base: 99,
             ..Default::default()
         };
+        ui_state.reset_for_new_session();
         apply_session_hydration_snapshot(&mut ui_state, snapshot);
 
         assert_eq!(ui_state.transcript_index_base, expected_base);
         assert_eq!(ui_state.thinking_transcript_identities, expected_identities);
+        assert_eq!(ui_state.context_usage, None);
         assert!(ui_state.transcript_absolute_index(0).is_some());
     }
 

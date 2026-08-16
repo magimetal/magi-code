@@ -620,6 +620,10 @@ impl MissionControlState {
         });
     }
 
+    pub(crate) fn reset_context_for_model_switch(&mut self) {
+        self.context_usage = None;
+    }
+
     pub(crate) fn invalidate_activity_render_cache(&self) {
         self.activity_render_cache.borrow_mut().clear();
     }

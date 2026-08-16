@@ -228,34 +228,67 @@ fn prompt_status_title(state: &MissionControlState, is_bash_mode: bool) -> Line<
 
 fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
     let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
-    if !state.provider_ready {
-        return Line::styled(" Use /login to add a provider ", muted);
-    }
-
+    let context = state
+        .context_usage
+        .map(|usage| context_usage_label(usage.current_tokens, usage.max_tokens));
     let provider = state.provider.trim();
     let model = state.model.trim();
-    if provider.is_empty() && model.is_empty() {
+    let model_metadata = (!provider.is_empty() || !model.is_empty()).then(|| {
+        if !provider.is_empty() && !model.is_empty() {
+            format!("{provider}/{model}")
+        } else {
+            format!("{provider}{model}")
+        }
+    });
+    let show_login = !state.provider_ready;
+
+    if context.is_none() && !show_login && model_metadata.is_none() {
         return Line::default();
     }
-    let mut parts = Vec::new();
-    if !provider.is_empty() {
-        parts.push(provider);
+
+    let mut spans = vec![Span::styled(" ", muted)];
+    let mut has_content = false;
+    if let Some(context) = context {
+        spans.push(Span::styled(context, muted));
+        has_content = true;
     }
-    if !model.is_empty() {
-        parts.push(model);
-    }
-    let show_setmodel_hint = state.running_prompt.is_none();
-    let metadata = format!("{} ({}) ", parts.join("/"), state.thinking_label());
-    let mut spans = Vec::new();
-    spans.push(Span::styled(" ", muted));
-    if show_setmodel_hint {
-        spans.push(hotkey_span("[Alt-M]"));
+    if show_login {
+        if has_content {
+            spans.push(Span::styled(PADDED_INLINE_SEPARATOR, muted));
+        }
+        spans.push(Span::styled("Use /login to add a provider", muted));
+    } else if let Some(model_metadata) = model_metadata {
+        if has_content {
+            spans.push(Span::styled(PADDED_INLINE_SEPARATOR, muted));
+        }
+        if state.running_prompt.is_none() {
+            spans.push(hotkey_span("[Alt-M]"));
+            spans.push(Span::styled(" ", muted));
+        }
+        spans.push(Span::styled(
+            format!("{model_metadata} ({})", state.thinking_label()),
+            muted,
+        ));
         spans.push(Span::styled(" ", muted));
+        spans.push(hotkey_span("[Alt-T]"));
     }
-    spans.push(Span::styled(metadata, muted));
-    spans.push(hotkey_span("[Alt-T]"));
     spans.push(Span::styled(" ", muted));
     Line::from(spans)
+}
+
+fn context_usage_label(current_tokens: usize, max_tokens: usize) -> String {
+    let percent = current_tokens
+        .saturating_mul(100)
+        .checked_div(max_tokens)
+        .map_or("--".to_string(), |percent| percent.to_string());
+    format!("Ctx {:>3}%/{}", percent, compact_context_limit(max_tokens))
+}
+
+fn compact_context_limit(tokens: usize) -> String {
+    if tokens < 1_000 {
+        return tokens.to_string();
+    }
+    format!("{}k", tokens.saturating_add(500) / 1_000)
 }
 
 pub(super) fn draw_autocomplete(
@@ -401,6 +434,27 @@ mod tests {
         })
     }
 
+    fn metadata_text(state: &MissionControlState) -> String {
+        prompt_metadata_title(state)
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<String>()
+    }
+
+    fn context_usage(
+        current_tokens: usize,
+        max_tokens: usize,
+    ) -> crate::tui::state::ContextUsageState {
+        crate::tui::state::ContextUsageState {
+            current_tokens,
+            max_tokens,
+            reasoning_tokens: None,
+            source: crate::output::ContextUsageSource::ProviderExact,
+            request_sequence: 1,
+        }
+    }
+
     #[test]
     fn prompt_bash_mode_border_turns_yellow_for_bang_input() {
         let state = MissionControlState {
@@ -428,5 +482,97 @@ mod tests {
         assert_eq!(buffer[(0, 0)].fg, MATRIX_GREEN.green_bright);
         assert!(contains_text(&buffer, "Prompt"));
         assert!(!contains_text(&buffer, "Bash Mode"));
+    }
+    #[test]
+    fn prompt_metadata_provider_only_output_remains_unchanged() {
+        let state = MissionControlState {
+            provider: "openai-codex".to_string(),
+            model: "gpt-5.5".to_string(),
+            provider_ready: true,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            metadata_text(&state),
+            " [Alt-M] openai-codex/gpt-5.5 (default) [Alt-T] "
+        );
+    }
+
+    #[test]
+    fn prompt_metadata_keeps_context_and_login_assembly_without_dangling_separator() {
+        let mut state = MissionControlState {
+            context_usage: Some(context_usage(16_274, 272_000)),
+            provider_ready: true,
+            ..Default::default()
+        };
+
+        assert_eq!(metadata_text(&state), " Ctx   5%/272k ");
+
+        state.provider_ready = false;
+        assert_eq!(
+            metadata_text(&state),
+            " Ctx   5%/272k • Use /login to add a provider "
+        );
+
+        state.context_usage = None;
+        assert_eq!(metadata_text(&state), " Use /login to add a provider ");
+    }
+
+    #[test]
+    fn prompt_metadata_suppresses_alt_m_while_running() {
+        let mut state = MissionControlState {
+            provider: "zai".to_string(),
+            model: "glm-5.2".to_string(),
+            provider_ready: true,
+            ..Default::default()
+        };
+        state.start_running_prompt("inspect".to_string());
+
+        let text = metadata_text(&state);
+        assert!(!text.contains("[Alt-M]"));
+        assert!(text.contains("zai/glm-5.2 (default) [Alt-T]"));
+    }
+
+    #[test]
+    fn prompt_metadata_uses_hotkey_styles_for_hotkeys_and_muted_for_context() {
+        let state = MissionControlState {
+            provider: "zai".to_string(),
+            model: "glm-5.2".to_string(),
+            provider_ready: true,
+            context_usage: Some(context_usage(3_000, 100_000)),
+            ..Default::default()
+        };
+        let title = prompt_metadata_title(&state);
+        let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
+
+        for hotkey in ["[Alt-M]", "[Alt-T]"] {
+            let span = title
+                .spans
+                .iter()
+                .find(|span| span.content.as_ref() == hotkey)
+                .expect("hotkey span");
+            assert_eq!(span.style, crate::tui::render::hotkey_style());
+        }
+        let context = title
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == "Ctx   3%/100k")
+            .expect("context span");
+        assert_eq!(context.style, muted);
+        let separator = title
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == PADDED_INLINE_SEPARATOR)
+            .expect("metadata separator");
+        assert_eq!(separator.style, muted);
+    }
+
+    #[test]
+    fn context_usage_label_keeps_percent_width_and_rounds_limits() {
+        assert_eq!(context_usage_label(3_000, 100_000), "Ctx   3%/100k");
+        assert_eq!(context_usage_label(30_000, 100_000), "Ctx  30%/100k");
+        assert_eq!(context_usage_label(100_000, 100_000), "Ctx 100%/100k");
+        assert_eq!(context_usage_label(0, 0), "Ctx  --%/0");
+        assert_eq!(context_usage_label(5_000, 272_600), "Ctx   1%/273k");
     }
 }

@@ -108,7 +108,7 @@ fn render_body_starts_with_transcript_title_strip() {
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
     assert_eq!(layout.transcript.y, 0);
-    assert_eq!(session.1, layout.transcript.y + 1);
+    assert_eq!(session.1, layout.transcript.y);
     assert!(find_text(buffer, "Transcript [Alt-1]").is_none());
     assert!(find_text(buffer, "MAGI-CODE").is_some());
     assert_ne!(
@@ -121,7 +121,7 @@ fn render_body_starts_with_transcript_title_strip() {
     );
     let title_area = transcript_title_area_for_pane(layout.transcript);
     let text_area = transcript_text_area_for_pane(layout.transcript);
-    assert_eq!(title_area, Rect::new(1, 1, layout.transcript.width - 2, 1));
+    assert_eq!(title_area, Rect::new(1, 0, layout.transcript.width - 2, 1));
     assert_eq!(text_area.x, layout.transcript.x + 1);
     assert_eq!(text_area.width, layout.transcript.width - 2);
     assert_eq!(text_area.y, layout.transcript.y + 2);
@@ -129,6 +129,26 @@ fn render_body_starts_with_transcript_title_strip() {
         text_area.y + text_area.height,
         layout.transcript.y + layout.transcript.height - 1
     );
+}
+
+#[test]
+fn transcript_geometry_handles_heights_zero_through_four() {
+    let area = Rect::new(10, 20, 8, 0);
+    for height in 0..=4 {
+        let area = Rect { height, ..area };
+        let title = transcript_title_area_for_pane(area);
+        let text = transcript_text_area_for_pane(area);
+
+        assert_eq!(title, Rect::new(11, 20, 6, u16::from(height > 0)));
+        assert_eq!(
+            text,
+            match height {
+                0 | 1 => Rect::new(11, 20, 6, 0),
+                2 => Rect::new(11, 21, 6, 1),
+                _ => Rect::new(11, 22, 6, height - 3),
+            }
+        );
+    }
 }
 
 #[test]

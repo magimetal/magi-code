@@ -1,13 +1,10 @@
 use super::{
-    hotkey_line, padded_title_text, render_scroll_view_persistent_with_metrics,
-    transcript_scroll_view_content_width,
+    hotkey_line, render_scroll_view_persistent_with_metrics, transcript_scroll_view_content_width,
 };
-use crate::tui::{
-    PADDED_INLINE_SEPARATOR, layout::TuiPane, state::MissionControlState, theme::MATRIX_GREEN,
-};
+use crate::tui::{layout::TuiPane, state::MissionControlState, theme::MATRIX_GREEN};
 use ratatui::{
     Frame,
-    layout::{Alignment, Rect},
+    layout::Rect,
     text::{Line, Span},
     widgets::{Block, Paragraph, Wrap},
 };
@@ -25,27 +22,6 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             Paragraph::new(transcript_title(state)).style(MATRIX_GREEN.pane()),
             title_area,
         );
-        let mut right_labels = Vec::new();
-        if let Some(context_usage) = state.context_usage {
-            right_labels.push(context_usage_title(
-                context_usage.current_tokens,
-                context_usage.max_tokens,
-            ));
-        }
-        if let Some(scroll_label) = transcript_scroll_label(state, wrap_width, &visible) {
-            right_labels.push(scroll_label);
-        }
-        if !right_labels.is_empty() {
-            frame.render_widget(
-                Paragraph::new(padded_title_text(
-                    right_labels.join(PADDED_INLINE_SEPARATOR),
-                    MATRIX_GREEN.title(state.is_transcript_focused()),
-                ))
-                .style(MATRIX_GREEN.pane())
-                .alignment(Alignment::Right),
-                title_area,
-            );
-        }
     }
     // Projection uses reverse tail distance; widget state uses top-origin offset
     // within bounded projection. Keep these authorities separate.
@@ -82,41 +58,6 @@ fn transcript_title(state: &MissionControlState) -> Line<'static> {
         format!(" Session: {} ", state.footer_session),
         MATRIX_GREEN.title(state.is_transcript_focused()),
     )
-}
-
-fn transcript_scroll_label(
-    state: &MissionControlState,
-    wrap_width: u16,
-    visible: &crate::tui::transcript_cards::VisibleTranscriptLines,
-) -> Option<String> {
-    let scrollback = state.transcript_scroll_offset();
-    if scrollback == 0 {
-        return visible.has_overflow_above.then(|| "latest".to_string());
-    }
-
-    if !visible.has_overflow_above {
-        Some("top of scrollback".to_string())
-    } else if wrap_width < 24 {
-        Some(format!("↑ {scrollback}"))
-    } else {
-        Some(format!("{scrollback} lines above latest"))
-    }
-}
-
-fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
-    let percent = current_tokens
-        .saturating_mul(100)
-        .checked_div(max_tokens)
-        .map_or("--".to_string(), |percent| percent.to_string());
-    let percent = format!("{percent:>3}%");
-    format!("Context {percent}/{}", compact_context_limit(max_tokens))
-}
-
-fn compact_context_limit(tokens: usize) -> String {
-    if tokens < 1_000 {
-        return tokens.to_string();
-    }
-    format!("{}k", tokens.saturating_add(500) / 1_000)
 }
 
 #[cfg(test)]
@@ -234,7 +175,6 @@ pub(in crate::tui) fn selected_visible_transcript_lines(
     crate::tui::transcript_cards::VisibleTranscriptLines {
         lines,
         scroll_offset: visible.scroll_offset,
-        has_overflow_above: visible.has_overflow_above,
         scrollbar: visible.scrollbar,
     }
 }
@@ -872,81 +812,6 @@ mod tests {
     }
 
     #[test]
-    fn context_usage_title_uses_icon_labels_and_compact_limit() {
-        let title = context_usage_title(16274, 272000);
-
-        assert_eq!(title, "Context   5%/272k");
-        assert!(!title.contains("16274"));
-    }
-
-    #[test]
-    fn context_usage_title_uses_fixed_width_volatile_fields() {
-        assert_eq!(context_usage_title(3000, 100000), "Context   3%/100k");
-        assert_eq!(context_usage_title(30000, 100000), "Context  30%/100k");
-        assert_eq!(context_usage_title(100000, 100000), "Context 100%/100k");
-        assert_eq!(context_usage_title(0, 0), "Context  --%/0");
-        assert!(!context_usage_title(16274, 272000).contains("Thinking"));
-    }
-
-    #[test]
-    fn draw_transcript_keeps_context_header_columns_stable_between_percent_widths() {
-        let mut state = MissionControlState::default();
-        state.context_usage = Some(crate::tui::state::ContextUsageState {
-            current_tokens: 30000,
-            max_tokens: 100000,
-            reasoning_tokens: None,
-            source: crate::output::ContextUsageSource::ProviderExact,
-            request_sequence: 1,
-        });
-        let area = Rect::new(0, 0, 80, 8);
-        let backend = TestBackend::new(area.width, area.height);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-        terminal
-            .draw(|frame| draw_transcript(frame, area, &state))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let context_30 = find_ascii_text(buffer, "Context").expect("30% context label");
-        let percent_30 = find_ascii_text(buffer, " 30%").expect("30% field");
-        assert_eq!(buffer[(percent_30.0 + 1, percent_30.1)].symbol(), "3");
-        assert_eq!(buffer[(percent_30.0 + 2, percent_30.1)].symbol(), "0");
-        assert_eq!(buffer[(percent_30.0 + 3, percent_30.1)].symbol(), "%");
-
-        state.context_usage = Some(crate::tui::state::ContextUsageState {
-            current_tokens: 3000,
-            max_tokens: 100000,
-            reasoning_tokens: None,
-            source: crate::output::ContextUsageSource::ProviderExact,
-            request_sequence: 2,
-        });
-        terminal
-            .draw(|frame| draw_transcript(frame, area, &state))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let context_3 = find_ascii_text(buffer, "Context").expect("3% context label");
-        let percent_3 = find_ascii_text(buffer, "  3%").expect("3% field");
-
-        assert_eq!(context_3, context_30);
-        assert_eq!(percent_3, percent_30);
-        assert_eq!(buffer[(percent_30.0 + 1, percent_30.1)].symbol(), " ");
-        assert_eq!(buffer[(percent_30.0 + 2, percent_30.1)].symbol(), "3");
-        assert_eq!(buffer[(percent_30.0 + 3, percent_30.1)].symbol(), "%");
-    }
-
-    #[test]
-    fn context_usage_title_joins_with_scroll_label_using_approved_separator() {
-        let title = [context_usage_title(16274, 272000), "latest".to_string()]
-            .join(PADDED_INLINE_SEPARATOR);
-
-        assert_eq!(title, "Context   5%/272k • latest");
-    }
-
-    #[test]
-    fn context_usage_title_rounds_non_even_thousand_limits() {
-        assert_eq!(context_usage_title(5000, 272600), "Context   1%/273k");
-    }
-
-    #[test]
     fn draw_transcript_omits_running_status_and_cancel_hint() {
         let mut state = MissionControlState {
             status: "running prompt…".to_string(),
@@ -963,8 +828,7 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         let title = find_text(buffer, "Session:").expect("top title");
-        assert_eq!(title.1, area.y + 1);
-        assert!(find_text(buffer, "Transcript [Alt-1]").is_none());
+        assert_eq!(title.1, area.y);
         assert!(find_text(buffer, "running prompt…").is_none());
         assert!(find_text(buffer, "[Alt-C]").is_none());
     }
@@ -1363,26 +1227,6 @@ mod tests {
             .any(|span| span.style == MATRIX_GREEN.selection())
     }
 
-    fn find_ascii_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
-        let needle = needle.chars().map(|ch| ch.to_string()).collect::<Vec<_>>();
-        let needle_width = u16::try_from(needle.len()).ok()?;
-        if needle_width == 0 || needle_width > buffer.area.width {
-            return None;
-        }
-
-        for y in 0..buffer.area.height {
-            for x in 0..=buffer.area.width - needle_width {
-                if needle
-                    .iter()
-                    .enumerate()
-                    .all(|(offset, symbol)| buffer[(x + offset as u16, y)].symbol() == symbol)
-                {
-                    return Some((x, y));
-                }
-            }
-        }
-        None
-    }
     #[test]
     fn transcript_scrollbar_thumb_tracks_windowed_scroll_position() {
         let area = Rect::new(0, 0, 80, 20);

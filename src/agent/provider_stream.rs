@@ -668,7 +668,7 @@ struct ContextProjectionTracker<'a> {
 }
 
 impl<'a> ContextProjectionTracker<'a> {
-    const FLUSH_BYTES: usize = 512;
+    const FLUSH_BYTES: usize = 256;
     const EMIT_TOKEN_DELTA: usize = 16;
 
     fn new(

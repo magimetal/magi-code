@@ -28,13 +28,13 @@ impl MissionControlState {
             }
             OutputEvent::UserPrompt { text } => {
                 self.finish_hard_stream_boundary();
-                self.context_usage = None;
+                self.reset_context_for_new_prompt();
                 let text = transcript::sanitize_preview(text);
                 self.push_transcript(format!("you: {text}"));
             }
             OutputEvent::AutomaticUserPrompt { text } => {
                 self.finish_hard_stream_boundary();
-                self.context_usage = None;
+                self.reset_context_for_new_prompt();
                 let text = transcript::sanitize_preview(text);
                 self.push_transcript(format!("you [automatic]: {text}"));
             }
@@ -60,7 +60,6 @@ impl MissionControlState {
             }
             OutputEvent::BashCommand { command } => {
                 self.finish_hard_stream_boundary();
-                self.context_usage = None;
                 let command = transcript::sanitize_preview(command);
                 self.push_transcript(format!("bash: {command}"));
             }
@@ -731,6 +730,16 @@ impl MissionControlState {
             node.preview.clear();
             node.preview_truncated = false;
             activity::append_preview(node, preview);
+        }
+    }
+}
+
+impl MissionControlState {
+    fn reset_context_for_new_prompt(&mut self) {
+        if let Some(usage) = &mut self.context_usage {
+            usage.reasoning_tokens = None;
+            usage.source = ContextUsageSource::FallbackEstimate;
+            usage.request_sequence = 0;
         }
     }
 }
