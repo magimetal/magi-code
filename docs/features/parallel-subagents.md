@@ -57,8 +57,8 @@ Schema-validated output:
 
 Transient provider failures:
 
-- A child whose provider stream dies with a retryable error (transport, stream, 408/425/429/5xx) is retried once in the same child run after a 2s backoff. Persisted runs retain the child session; `--no-session` repeats the original child prompt.
-- Retry is skipped when the task already made filesystem changes (`write`/`hash_edit` tool results) or the batch is canceled.
+- A child whose provider attempt ends with a retryable transport or stream error, or HTTP `408`, `425`, `429`, `500`, `502`, `503`, or `504`, is retried once in the same child run after a 2s backoff. Persisted runs retain the child session; `--no-session` repeats the original child prompt.
+- Retry is skipped when the task already committed a filesystem change through `write` or `hash_edit`, or when the batch is canceled.
 - Final failure text is prefixed `[provider retry exhausted after N attempts]` so the parent model sees retry history.
 
 ---

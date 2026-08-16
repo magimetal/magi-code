@@ -370,6 +370,7 @@ fn print_mode_retries_transient_subagent_stream_failure_without_session() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).expect("stdout utf8");
+    println!("{stdout}");
     assert!(
         stdout.contains("summary: total=1 completed=1 failed=0"),
         "stdout: {stdout}"

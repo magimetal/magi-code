@@ -309,6 +309,33 @@ pub(super) fn whole_response_failure_detail(value: &Value) -> Option<String> {
     })
 }
 
+pub(super) fn response_status(value: &Value) -> Option<&str> {
+    value
+        .pointer("/response/status")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            let is_response_object = matches!(
+                value.get("type").and_then(Value::as_str),
+                Some("response" | "response.completed" | "response.failed" | "response.incomplete")
+            ) || value.get("object").and_then(Value::as_str)
+                == Some("response");
+            is_response_object
+                .then(|| value.get("status").and_then(Value::as_str))
+                .flatten()
+        })
+}
+
+pub(super) fn response_item_key(item: &Value) -> Option<String> {
+    item.get("id")
+        .and_then(Value::as_str)
+        .map(|id| format!("id:{id}"))
+        .or_else(|| {
+            item.get("call_id")
+                .and_then(Value::as_str)
+                .map(|call_id| format!("call:{call_id}"))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,31 +409,4 @@ mod tests {
         assert!(!detail.contains("abcdefghijk"), "{detail}");
         assert!(detail.chars().count() <= MAX_WHOLE_RESPONSE_FAILURE_DETAIL_CHARS);
     }
-}
-
-pub(super) fn response_status(value: &Value) -> Option<&str> {
-    value
-        .pointer("/response/status")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            let is_response_object = matches!(
-                value.get("type").and_then(Value::as_str),
-                Some("response" | "response.completed" | "response.failed" | "response.incomplete")
-            ) || value.get("object").and_then(Value::as_str)
-                == Some("response");
-            is_response_object
-                .then(|| value.get("status").and_then(Value::as_str))
-                .flatten()
-        })
-}
-
-pub(super) fn response_item_key(item: &Value) -> Option<String> {
-    item.get("id")
-        .and_then(Value::as_str)
-        .map(|id| format!("id:{id}"))
-        .or_else(|| {
-            item.get("call_id")
-                .and_then(Value::as_str)
-                .map(|call_id| format!("call:{call_id}"))
-        })
 }
