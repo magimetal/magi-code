@@ -11,7 +11,7 @@ use crate::{
         OutputEvent, ToolStatus,
     },
 };
-use std::sync::Arc;
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 pub(super) fn subagent_task_activity_metadata(
     id: &str,
@@ -62,9 +62,14 @@ pub(super) struct SubagentActivitySink {
     pub(super) reasoning_summary_group_lines: Vec<String>,
     pub(super) progress_reporter: Option<Arc<dyn Fn() + Send + Sync>>,
     pub(super) cancellation: AgentCancellation,
+    pub(super) changed_files: BTreeSet<PathBuf>,
 }
 
 impl SubagentActivitySink {
+    pub(super) fn has_filesystem_changes(&self) -> bool {
+        !self.changed_files.is_empty()
+    }
+
     pub(super) fn finish_assistant(&mut self, status: ActivityStatus) {
         if !self.assistant_started {
             return;
@@ -192,6 +197,11 @@ impl AgentOutputSink for SubagentActivitySink {
                 result,
                 summary,
             } => {
+                self.changed_files.extend(
+                    crate::tools::dispatch::filesystem_changed_paths(&result)
+                        .into_iter()
+                        .map(PathBuf::from),
+                );
                 let status = match summary.status {
                     ToolStatus::Running => ActivityStatus::Running,
                     ToolStatus::Writing => ActivityStatus::Writing,

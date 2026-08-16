@@ -343,6 +343,54 @@ fn print_mode_streams_and_persists_session_with_local_provider() {
     );
 }
 
+#[test]
+fn print_mode_retries_transient_subagent_stream_failure_without_session() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let workdir = temp.path().join("workdir");
+    let mc_home = temp.path().join("mc-home");
+    fs::create_dir_all(&workdir).expect("create workdir");
+    fs::create_dir_all(&mc_home).expect("create mc home");
+
+    let server = start_subagent_retry_server();
+    write_local_fixture_settings(&mc_home, &server.base_url);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .current_dir(&workdir)
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["--print", "--no-session", "delegate the fixture task"])
+        .output()
+        .expect("run sessionless subagent retry fixture");
+    server.join();
+
+    assert!(output.status.success(), "status: {}", output.status);
+    assert!(
+        output.stderr.is_empty(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("stdout utf8");
+    println!("{stdout}");
+    assert!(
+        stdout.contains("summary: total=1 completed=1 failed=0"),
+        "stdout: {stdout}"
+    );
+    assert!(stdout.contains("PARENT_DONE"), "stdout: {stdout}");
+    let session_records = fs::read_dir(mc_home.join("sessions"))
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.expect("session directory entry").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "jsonl")
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        session_records.is_empty(),
+        "--no-session persisted session records: {session_records:?}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn print_mode_successful_hook_cleans_up_background_descendants() {
@@ -492,6 +540,54 @@ fn start_attachment_server(expected_history: &'static str) -> LocalSseServer {
             "history missing from provider request: {request}"
         );
         write_sse_response(&mut stream, &final_answer_sse_text("ATTACHED_DONE"));
+    });
+
+    LocalSseServer { base_url, handle }
+}
+
+fn start_subagent_retry_server() -> LocalSseServer {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind subagent retry fixture");
+    listener
+        .set_nonblocking(true)
+        .expect("set nonblocking listener");
+    let base_url = format!("http://{}/v1", listener.local_addr().expect("local addr"));
+    let handle = thread::spawn(move || {
+        let responses = [
+            subagent_tool_call_sse(),
+            retryable_failure_sse(),
+            final_answer_sse_text("SUBAGENT_RETRY_DONE"),
+            final_answer_sse_text("PARENT_DONE"),
+        ];
+
+        let mut stream = accept_with_deadline(&listener);
+        let request = read_http_request(&mut stream);
+        assert!(
+            request.starts_with("GET /v1/models "),
+            "unexpected provider request: {request}"
+        );
+        write_models_response(&mut stream);
+
+        for (index, response) in responses.into_iter().enumerate() {
+            let mut stream = accept_with_deadline(&listener);
+            let request = read_http_request(&mut stream);
+            assert!(
+                request.starts_with("POST /v1/chat/completions "),
+                "unexpected provider request: {request}"
+            );
+            if matches!(index, 1 | 2) {
+                assert!(
+                    request.contains("CLI_CHILD_INTENT"),
+                    "child retry request omitted task intent: {request}"
+                );
+            }
+            if index == 3 {
+                assert!(
+                    request.contains("SUBAGENT_RETRY_DONE"),
+                    "parent continuation omitted successful child result: {request}"
+                );
+            }
+            write_sse_response(&mut stream, &response);
+        }
     });
 
     LocalSseServer { base_url, handle }
@@ -681,6 +777,46 @@ fn tool_call_sse() -> String {
             }]
         }),
         serde_json::json!({"choices": [{"finish_reason": "stop"}]})
+    )
+}
+
+fn subagent_tool_call_sse() -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        serde_json::json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "call_subagent_retry",
+                        "type": "function",
+                        "function": {
+                            "name": "subagents",
+                            "arguments": serde_json::json!({
+                                "tasks": [{"intent": "CLI_CHILD_INTENT"}],
+                                "concurrency": 1
+                            }).to_string()
+                        }
+                    }]
+                }
+            }]
+        }),
+        serde_json::json!({"choices": [{"finish_reason": "stop"}]})
+    )
+}
+
+fn retryable_failure_sse() -> String {
+    format!(
+        "data: {}\n\n",
+        serde_json::json!({
+            "type": "response.failed",
+            "response": {
+                "error": {
+                    "code": "server_error",
+                    "message": "transient fixture failure"
+                }
+            }
+        })
     )
 }
 

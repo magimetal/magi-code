@@ -13,7 +13,9 @@ mod reasoning;
 
 use chat_completions::chat_finish_reason;
 use inline_tools::normalize_extra_quoted_tool_arguments;
-use openai_responses::{is_whole_response_completion, is_whole_response_failure};
+use openai_responses::{
+    is_whole_response_completion, is_whole_response_failure, whole_response_failure_detail,
+};
 use reasoning::reasoning_summary_text;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -229,11 +231,17 @@ impl StreamParser {
                 })
         });
         if is_whole_response_failure(&value, item_type) {
-            return Err(ProviderError::stream_failed_incomplete(format!(
-                "provider stream ended with failed or incomplete response: {}",
-                diagnostic_snippet(data)
-            ))
-            .into());
+            let message = match whole_response_failure_detail(&value) {
+                Some(detail) => format!(
+                    "provider stream ended with failed or incomplete response: {detail} | raw: {}",
+                    diagnostic_snippet(data)
+                ),
+                None => format!(
+                    "provider stream ended with failed or incomplete response: {}",
+                    diagnostic_snippet(data)
+                ),
+            };
+            return Err(ProviderError::stream_failed_incomplete(message).into());
         }
         let chat_finish_reason = chat_finish_reason(&value);
         if matches!(
@@ -1181,6 +1189,25 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("failed or incomplete response"));
+    }
+
+    #[test]
+    fn stream_parser_failure_detail_survives_raw_diagnostic_truncation() {
+        let payload = format!(
+            r#"{{"type":"response.failed","response":{{"metadata":"{}","error":{{"code":"server_error","message":"upstream unavailable"}}}}}}"#,
+            "x".repeat(300)
+        );
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
+        let error = parser
+            .push_chunk(&format!("data: {payload}\n\n"))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("code=server_error"), "{error}");
+        assert!(
+            error.contains(r#"message="upstream unavailable""#),
+            "{error}"
+        );
     }
 
     #[test]

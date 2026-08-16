@@ -29,6 +29,9 @@ pub(super) const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration
     Duration::from_millis(40);
 
 pub(super) const SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT: usize = 24_000;
+pub(super) const SUBAGENT_PROVIDER_RETRY_MAX_ATTEMPTS: u64 = 1;
+pub(super) const SUBAGENT_PROVIDER_RETRY_BACKOFF: Duration = Duration::from_secs(2);
+const SUBAGENT_PROVIDER_RETRY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) const SUBAGENT_RESULT_ERROR_CHAR_LIMIT: usize = 8_000;
 pub(super) const SUBAGENT_TRUNCATION_MARKER: &str = "\n[subagent result truncated: original_chars=";
 
@@ -192,9 +195,11 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         progress_reporter: reporter
             .map(|reporter| Arc::new(move || reporter.progress()) as Arc<dyn Fn() + Send + Sync>),
         cancellation: cancellation.clone(),
+        changed_files: BTreeSet::new(),
     };
     let max_schema_retries = config.schema_validation_max_retries.min(5);
     let mut attempt = 0_u64;
+    let mut provider_retry_attempt = 0_u64;
     let mut prompt = prompt;
     loop {
         let run_result = request_agent.run_print_with_tools_streaming_output_cancellable(
@@ -264,6 +269,16 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 return completed_subagent_result(id, task, cwd, session.as_ref(), output, None);
             }
             Err(error) => {
+                let retryable = crate::providers::error::retryable_provider_error(&error);
+                let can_retry = provider_retry_attempt < SUBAGENT_PROVIDER_RETRY_MAX_ATTEMPTS
+                    && !cancellation.is_canceled()
+                    && retryable
+                    && !child_sink.has_filesystem_changes();
+                if can_retry && wait_for_provider_retry(&cancellation) {
+                    provider_retry_attempt = provider_retry_attempt.saturating_add(1);
+                    continue;
+                }
+
                 let finish_status = if cancellation.is_canceled() {
                     ActivityStatus::Canceled
                 } else {
@@ -274,18 +289,42 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                     || error.to_string(),
                     |hook_error| hook_error.parent_safe_summary().to_string(),
                 );
+                let error = if retryable
+                    && provider_retry_attempt >= SUBAGENT_PROVIDER_RETRY_MAX_ATTEMPTS
+                {
+                    format!(
+                        "[provider retry exhausted after {} attempts] {error}",
+                        provider_retry_attempt.saturating_add(1)
+                    )
+                } else {
+                    error
+                };
                 return finish_failed_subagent(FailedSubagentInput {
                     config,
                     task_activity_id,
                     id,
                     task,
                     cwd,
-                    error: error.to_string(),
+                    error,
                     finisher: &finisher,
                     session: session.as_ref(),
                 });
             }
         }
+    }
+}
+
+fn wait_for_provider_retry(cancellation: &AgentCancellation) -> bool {
+    let deadline = std::time::Instant::now() + SUBAGENT_PROVIDER_RETRY_BACKOFF;
+    loop {
+        if cancellation.is_canceled() {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return true;
+        }
+        std::thread::sleep(remaining.min(SUBAGENT_PROVIDER_RETRY_POLL_INTERVAL));
     }
 }
 

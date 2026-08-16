@@ -263,6 +263,52 @@ pub(super) fn is_whole_response_failure(value: &Value, item_type: &str) -> bool 
         || matches!(response_status(value), Some("failed" | "incomplete"))
 }
 
+const MAX_WHOLE_RESPONSE_FAILURE_DETAIL_CHARS: usize = 400;
+
+pub(super) fn whole_response_failure_detail(value: &Value) -> Option<String> {
+    let response_error = value.pointer("/response/error");
+    let code = response_error
+        .and_then(|error| error.get("code"))
+        .and_then(Value::as_str)
+        .or_else(|| value.pointer("/error/code").and_then(Value::as_str))
+        .map(crate::output::redact_sensitive_text);
+    let message = response_error
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)
+        .or_else(|| value.pointer("/error/message").and_then(Value::as_str))
+        .map(crate::output::redact_sensitive_text);
+    let param = response_error
+        .and_then(|error| error.get("param"))
+        .and_then(Value::as_str)
+        .map(crate::output::redact_sensitive_text);
+    let incomplete_reason = value
+        .pointer("/response/incomplete_details/reason")
+        .and_then(Value::as_str)
+        .map(crate::output::redact_sensitive_text);
+
+    let mut parts = Vec::new();
+    if let Some(code) = code {
+        parts.push(format!("code={code}"));
+    }
+    if let Some(message) = message {
+        parts.push(format!("message={message:?}"));
+    }
+    if let Some(param) = param {
+        parts.push(format!("param={param}"));
+    }
+    if let Some(reason) = incomplete_reason {
+        parts.push(format!("incomplete_reason={reason}"));
+    }
+
+    let detail = parts.join(" ");
+    (!detail.is_empty()).then(|| {
+        detail
+            .chars()
+            .take(MAX_WHOLE_RESPONSE_FAILURE_DETAIL_CHARS)
+            .collect()
+    })
+}
+
 pub(super) fn response_status(value: &Value) -> Option<&str> {
     value
         .pointer("/response/status")
@@ -288,4 +334,79 @@ pub(super) fn response_item_key(item: &Value) -> Option<String> {
                 .and_then(Value::as_str)
                 .map(|call_id| format!("call:{call_id}"))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn whole_response_failure_detail_extracts_error_fields() {
+        let detail = whole_response_failure_detail(&json!({
+            "response": {
+                "error": {
+                    "code": "server_error",
+                    "message": "upstream unavailable",
+                    "param": "input"
+                }
+            }
+        }))
+        .expect("response failure detail");
+
+        assert_eq!(
+            detail,
+            r#"code=server_error message="upstream unavailable" param=input"#
+        );
+    }
+
+    #[test]
+    fn whole_response_failure_detail_extracts_incomplete_reason() {
+        assert_eq!(
+            whole_response_failure_detail(&json!({
+                "response": {
+                    "incomplete_details": {"reason": "max_output_tokens"}
+                }
+            })),
+            Some("incomplete_reason=max_output_tokens".to_string())
+        );
+    }
+
+    #[test]
+    fn whole_response_failure_detail_falls_back_to_top_level_error() {
+        assert_eq!(
+            whole_response_failure_detail(&json!({
+                "error": {"code": "rate_limit", "message": "try again later"}
+            })),
+            Some(r#"code=rate_limit message="try again later""#.to_string())
+        );
+    }
+
+    #[test]
+    fn whole_response_failure_detail_returns_none_without_failure_fields() {
+        assert_eq!(
+            whole_response_failure_detail(&json!({
+                "type": "response.completed",
+                "response": {"status": "completed"}
+            })),
+            None
+        );
+    }
+
+    #[test]
+    fn whole_response_failure_detail_redacts_sensitive_text_and_is_bounded() {
+        let detail = whole_response_failure_detail(&json!({
+            "response": {
+                "error": {
+                    "code": "server_error",
+                    "message": format!("Bearer abcdefghijk {}", "é".repeat(500))
+                }
+            }
+        }))
+        .expect("response failure detail");
+
+        assert!(detail.contains("Bearer <redacted>"), "{detail}");
+        assert!(!detail.contains("abcdefghijk"), "{detail}");
+        assert!(detail.chars().count() <= MAX_WHOLE_RESPONSE_FAILURE_DETAIL_CHARS);
+    }
 }

@@ -204,10 +204,9 @@ impl ToolRuntime {
                 .into_iter()
                 .collect(),
             ToolCapability::HashEdit => self.touched_hash_edit_paths(result),
-            ToolCapability::Write if result.success => result
-                .metadata
-                .get("path")
-                .and_then(Value::as_str)
+            ToolCapability::Write => filesystem_changed_paths(result)
+                .first()
+                .map(String::as_str)
                 .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Write, true))
                 .into_iter()
                 .collect(),
@@ -238,28 +237,10 @@ impl ToolRuntime {
     }
 
     fn touched_hash_edit_paths(&self, result: &ToolResult) -> Vec<TouchedPath> {
-        if let Some(files) = result.metadata.get("files").and_then(Value::as_array) {
-            return files
+        let changed_paths = hash_edit_changed_paths(result);
+        if !changed_paths.is_empty() {
+            return changed_paths
                 .iter()
-                .filter(|file| {
-                    matches!(
-                        file.get("status").and_then(Value::as_str),
-                        Some(
-                            "committed"
-                                | "committed_but_undurable"
-                                | "committed_with_error"
-                                | "destination_written_source_retained"
-                                | "partially_applied"
-                        )
-                    )
-                })
-                .filter_map(|file| {
-                    if file.get("operation").and_then(Value::as_str) == Some("move") {
-                        file.get("destination").and_then(Value::as_str)
-                    } else {
-                        file.get("path").and_then(Value::as_str)
-                    }
-                })
                 .filter_map(|path| {
                     self.touched_existing_path(path, TouchedPathKind::HashEdit, true)
                 })
@@ -351,6 +332,68 @@ impl ToolRuntime {
                 display: ToolResultDisplay::default(),
             },
         })
+    }
+}
+
+pub(crate) fn hash_edit_changed_paths(result: &ToolResult) -> Vec<String> {
+    result
+        .metadata
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|file| {
+            matches!(
+                file.get("status").and_then(Value::as_str),
+                Some(
+                    "committed"
+                        | "committed_but_undurable"
+                        | "committed_with_error"
+                        | "destination_written_source_retained"
+                        | "partially_applied"
+                )
+            )
+        })
+        .filter_map(|file| {
+            if file.get("operation").and_then(Value::as_str) == Some("move") {
+                file.get("destination").and_then(Value::as_str)
+            } else {
+                file.get("path").and_then(Value::as_str)
+            }
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+pub(crate) fn filesystem_changed_paths(result: &ToolResult) -> Vec<String> {
+    match result.tool_name.as_str() {
+        "write"
+            if result.success
+                || result.metadata.get("outcome").and_then(Value::as_str)
+                    == Some("committed_but_undurable") =>
+        {
+            result
+                .metadata
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .into_iter()
+                .collect()
+        }
+        "hash_edit" => {
+            let changed_paths = hash_edit_changed_paths(result);
+            if !changed_paths.is_empty() {
+                return changed_paths;
+            }
+            result
+                .success
+                .then(|| result.metadata.get("path").and_then(Value::as_str))
+                .flatten()
+                .map(str::to_string)
+                .into_iter()
+                .collect()
+        }
+        _ => Vec::new(),
     }
 }
 

@@ -172,9 +172,11 @@ impl fmt::Display for ProviderError {
 impl Error for ProviderError {}
 
 pub(crate) fn retryable_provider_error(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<ProviderError>()
-        .is_some_and(ProviderError::is_retryable)
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<ProviderError>()
+            .is_some_and(ProviderError::is_retryable)
+    })
 }
 
 pub(crate) fn codex_session_expired_provider_error(error: &anyhow::Error) -> bool {
@@ -218,6 +220,13 @@ mod tests {
         assert!(!super::incomplete_stream_error(&anyhow::anyhow!(
             ProviderError::stream_terminal("terminal")
         )));
+    }
+
+    #[test]
+    fn review_fix_retryable_provider_error_is_typed_across_context() {
+        let error = anyhow::anyhow!(ProviderError::http_status(503, "unavailable"))
+            .context("provider retries exhausted");
+        assert!(super::retryable_provider_error(&error));
     }
 
     #[test]

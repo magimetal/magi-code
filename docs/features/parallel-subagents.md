@@ -55,6 +55,12 @@ Schema-validated output:
 - Retry count is controlled by `subagents.schema_validation_max_retries`; default `2`, valid range `0` to `5`.
 - Custodian delegation phases have built-in schemas for Plan, Research, Implement, Review, and Document outputs.
 
+Transient provider failures:
+
+- A child whose provider attempt ends with a retryable transport or stream error, or HTTP `408`, `425`, `429`, `500`, `502`, `503`, or `504`, is retried once in the same child run after a 2s backoff. Persisted runs retain the child session; `--no-session` repeats the original child prompt.
+- Retry is skipped when the task already committed a filesystem change through `write` or `hash_edit`, or when the batch is canceled.
+- Final failure text is prefixed `[provider retry exhausted after N attempts]` so the parent model sees retry history.
+
 ---
 
 [Back to feature docs](README.md) · [Back to repository README](../../README.md)
