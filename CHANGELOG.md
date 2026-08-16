@@ -6,6 +6,22 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.66.1] - 2026-08-16
+
+Version `0.66.1` was requested as a patch release; it ships the merged user-visible additions below since `0.66.0`.
+
+### Added
+
+- Added background automatic session retention cleanup with a new `sessions.retention_days` setting (default `30`, `0` disables) that prunes expired persisted sessions at startup while protecting the active session.
+- Added Mission Control Squad card subagent task metadata: pinned task chips preserve selection, toggling `[Follow live]` off restores the preserved pinned task, and stalled tasks suppress late task-start events after terminal failure.
+- Added live context usage display in Mission Control prompt metadata, with unknown usage hidden after session and model switches.
+- Added the named TUI-only `--prompt` launch option, which prefills and automatically submits the unchanged Mission Control prompt after startup policy and configuration loading succeeds; editing, clearing, or submitting during startup cancels automatic submission. Positional prompts keep classic/print behavior and remain rejected under `--tui`.
+
+### Fixed
+
+- Fixed transient subagent provider failures by retrying typed transport or stream errors and HTTP `408`, `425`, `429`, `500`, `502`, `503`, or `504` once after a cancellation-aware 2s backoff. Persisted runs retain the child session; sessionless runs repeat the original prompt. Retry is skipped after detected `write` or `hash_edit` filesystem changes or batch cancellation, and failures after both attempts are prefixed with `[provider retry exhausted after N attempts]`.
+- Fixed duplicate session headers in the Mission Control transcript.
+
 ## [0.66.0] - 2026-08-15
 
 ### Added

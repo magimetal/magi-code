@@ -13,6 +13,20 @@
 
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as normal install target.
 
+
+## Release `v0.66.1`
+
+`v0.66.1` was requested as a patch release; it ships automatic session retention cleanup (`sessions.retention_days`, default `30`), Mission Control Squad card subagent task metadata, live context usage in prompt metadata, the TUI-only `--prompt` launch option, subagent transient provider stream retry, and duplicate session header suppression.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.66.1`, changelog section is dated `2026-08-16`, and README exact install guidance matches.
+2. Confirm retention cleanup protects the active session and honors `retention_days=0` as disabled, Squad cards keep display-only controls with pinned/follow-live selection semantics, live context usage hides unknown usage after session/model switches, `--tui --prompt` prefills and automatically submits the unchanged Mission Control prompt after startup policy and configuration loading succeeds while editing, clearing, or submitting during startup cancels automatic submission and positional prompts remain rejected, and transient subagent provider failures retry typed transport or stream errors and HTTP `408`, `425`, `429`, `500`, `502`, `503`, or `504` once while skipping retry after detected `write` or `hash_edit` changes or batch cancellation.
+3. Run locked verification, inspect package/archive contents for required files and no credentials/private fixtures, and run `cargo publish --dry-run --locked`.
+4. After explicit approval, publish exact `magi-code 0.66.1`; verify crates.io and isolated exact-version installation before creating immutable `v0.66.1` and reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 ## Release `v0.66.0`
 
 `v0.66.0` adds dedicated Mission Control transcript cards for built-in tools and Squad activity, with bounded display projections and strengthened `read` output sanitization.
