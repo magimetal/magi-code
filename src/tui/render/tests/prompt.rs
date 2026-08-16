@@ -110,6 +110,35 @@ fn render_prompt_hides_alt_m_hint_while_running() {
 }
 
 #[test]
+fn render_prompt_context_metadata_precedes_provider_and_stays_out_of_transcript() {
+    let state = MissionControlState {
+        provider: "openai-codex".to_string(),
+        model: "gpt-5.5".to_string(),
+        provider_ready: true,
+        context_usage: Some(crate::tui::state::ContextUsageState {
+            current_tokens: 16_274,
+            max_tokens: 272_000,
+            reasoning_tokens: None,
+            source: crate::output::ContextUsageSource::ProviderExact,
+            request_sequence: 1,
+        }),
+        ..Default::default()
+    };
+    let area = Rect::new(0, 0, 120, 20);
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+    let buffer = terminal.backend().buffer();
+    let layout = layout_for(area, &state);
+    let context = find_text_in_area(buffer, layout.prompt, "Ctx   5%/272k").expect("context");
+    let provider = find_text_in_area(buffer, layout.prompt, "[Alt-M]").expect("provider hint");
+    assert_eq!(context.1, layout.prompt.y + layout.prompt.height - 1);
+    assert_eq!(provider.1, context.1);
+    assert!(context.0 < provider.0);
+    assert!(!rendered_text_in_area(buffer, layout.transcript).contains("Ctx   5%/272k"));
+}
+
+#[test]
 fn render_running_status_and_cancel_hint_on_prompt_top_left_only() {
     let mut state = MissionControlState {
         status: "running prompt…".to_string(),

@@ -203,7 +203,12 @@ impl MissionControlState {
         self.active_thinking_redactor = StreamingRedactor::default();
         self.active_thinking_control_sanitizer.reset();
         self.active_thinking_transcript_index = None;
-        self.context_usage = None;
+        if let Some(usage) = &mut self.context_usage {
+            usage.current_tokens = 0;
+            usage.reasoning_tokens = None;
+            usage.source = crate::output::ContextUsageSource::FallbackEstimate;
+            usage.request_sequence = 0;
+        }
         self.pending_steering_count = 0;
         self.selected = 0;
         self.detail_metadata_expanded = false;

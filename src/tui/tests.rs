@@ -2473,7 +2473,7 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     assert_eq!(
         ui_state.context_usage,
         Some(state::ContextUsageState {
-            current_tokens: 12_345,
+            current_tokens: 0,
             max_tokens: 196_000,
             reasoning_tokens: None,
             ..state::ContextUsageState::default()
@@ -2685,7 +2685,7 @@ fn tui_direct_model_switch_uses_configured_context_fallback_when_catalog_lacks_m
     assert_eq!(
         ui_state.context_usage,
         Some(state::ContextUsageState {
-            current_tokens: 12_345,
+            current_tokens: 0,
             max_tokens: 64_000,
             reasoning_tokens: None,
             ..state::ContextUsageState::default()

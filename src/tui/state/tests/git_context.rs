@@ -234,6 +234,17 @@ fn context_usage_resets_freshness_for_new_prompt_run() {
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "next prompt".to_string(),
     });
+    assert_eq!(
+        state.context_usage,
+        Some(ContextUsageState {
+            current_tokens: 500,
+            max_tokens: 1000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 0,
+        })
+    );
+
     state.apply_output_event(&OutputEvent::ContextUsage {
         current_tokens: 700,
         max_tokens: 1000,
@@ -252,6 +263,62 @@ fn context_usage_resets_freshness_for_new_prompt_run() {
             request_sequence: 0,
         })
     );
+}
+
+#[test]
+fn automatic_user_prompt_resets_context_freshness_for_new_prompt_run() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ContextUsage {
+        current_tokens: 500,
+        max_tokens: 1000,
+        reasoning_tokens: Some(9),
+        source: ContextUsageSource::ProviderExact,
+        request_sequence: 1,
+    });
+    state.apply_output_event(&OutputEvent::AutomaticUserPrompt {
+        text: "automatic prompt".to_string(),
+    });
+
+    assert_eq!(
+        state.context_usage,
+        Some(ContextUsageState {
+            current_tokens: 500,
+            max_tokens: 1000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 0,
+        })
+    );
+
+    state.apply_output_event(&OutputEvent::ContextUsage {
+        current_tokens: 700,
+        max_tokens: 1000,
+        reasoning_tokens: None,
+        source: ContextUsageSource::TokenizerEstimate,
+        request_sequence: 0,
+    });
+
+    assert_eq!(
+        state.context_usage,
+        Some(ContextUsageState {
+            current_tokens: 700,
+            max_tokens: 1000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::TokenizerEstimate,
+            request_sequence: 0,
+        })
+    );
+}
+
+#[test]
+fn user_prompt_does_not_create_context_usage_without_startup_window() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "first prompt".to_string(),
+    });
+
+    assert!(state.context_usage.is_none());
 }
 
 #[test]

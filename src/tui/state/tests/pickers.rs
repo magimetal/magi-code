@@ -246,7 +246,10 @@ fn reset_for_new_session_clears_previous_session_display_state() {
     assert!(state.children.is_empty());
     assert!(state.expanded.is_empty());
     assert!(state.transcript.is_empty());
-    assert!(state.context_usage.is_none());
+    assert_eq!(
+        state.context_usage.map(|usage| usage.current_tokens),
+        Some(0)
+    );
     assert_eq!(state.transcript_index_base, 0);
     assert!(state.thinking_transcript_identities.is_empty());
     assert_eq!(state.pending_assistant_completion_index, None);

@@ -390,8 +390,19 @@ pub(super) fn render_overlay_fill_horizontal(frame: &mut Frame<'_>, block_inner:
     pane_text_area(block_inner)
 }
 
+fn transcript_surface(area: Rect) -> Rect {
+    let horizontal_inset = u16::from(area.width > 2);
+    Rect::new(
+        area.x.saturating_add(horizontal_inset),
+        area.y,
+        area.width
+            .saturating_sub(horizontal_inset.saturating_mul(2)),
+        area.height,
+    )
+}
+
 pub(crate) fn transcript_title_area_for_pane(area: Rect) -> Rect {
-    let surface = inset_when_space_allows(area, 1, 1);
+    let surface = transcript_surface(area);
     Rect::new(
         surface.x,
         surface.y,
@@ -401,13 +412,17 @@ pub(crate) fn transcript_title_area_for_pane(area: Rect) -> Rect {
 }
 
 pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
-    let surface = inset_when_space_allows(area, 1, 1);
-    let title_height = u16::from(surface.height > 0);
+    let surface = transcript_surface(area);
+    let (y_offset, height) = match surface.height {
+        0 | 1 => (0, 0),
+        2 => (1, 1),
+        height => (2, height.saturating_sub(3)),
+    };
     Rect::new(
         surface.x,
-        surface.y.saturating_add(title_height),
+        surface.y.saturating_add(y_offset),
         surface.width,
-        surface.height.saturating_sub(title_height),
+        height,
     )
 }
 

@@ -620,6 +620,16 @@ impl MissionControlState {
         });
     }
 
+    pub(crate) fn reset_context_for_model_switch(&mut self, max_tokens: usize) {
+        self.context_usage = Some(ContextUsageState {
+            current_tokens: 0,
+            max_tokens,
+            reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 0,
+        });
+    }
+
     pub(crate) fn invalidate_activity_render_cache(&self) {
         self.activity_render_cache.borrow_mut().clear();
     }

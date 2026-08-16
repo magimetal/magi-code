@@ -10,9 +10,9 @@ Use the opt-in ratatui Mission Control interface, activity tree, transcript, mod
 
 `magi-code --tui` launches the opt-in Mission Control interface. It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs. For non-interactive use, pipes, or automation, use `--print`.
 
-The prompt border displays running status/cancel actions on lower left and compact `<provider>/<model> (<reasoning-level>)` metadata on lower right. Footer left shows `Cwd: <cwd> • Branch: <branch>` when a branch is available; footer right shows `MAGI-CODE vX.Y.Z`.
+The prompt border displays running status/cancel actions on upper left and prompt/agent controls on lower left. Lower-right metadata keeps right alignment and shows context usage as `Ctx   5%/272k`, followed by provider/model/thinking metadata when available; `[Alt-M]` changes model and `[Alt-T]` changes thinking level. Login fallback remains visible when no provider is ready. Footer left shows `Cwd: <cwd> • Branch: <branch>` when a branch is available; footer right shows `MAGI-CODE vX.Y.Z`.
 
-Transcript entries render as full-width cards with role-specific headers and status marks. Tool cards use bounded, sanitized summaries tailored to browser, bash, read, grep/AST grep, web/code search, find, list-files, repo-map, write, `hash_edit`, and `view_image` calls; the Activity tree and Selected Activity Detail remain the route to complete captured tool detail. `write` and `hash_edit` cards appear while running, then reconcile in place to success, cancellation, or failure. A successful `hash_edit` card includes at most four changed diff lines and marks a limited preview; Selected Activity Detail retains the larger display-only applied diff.
+Transcript title starts at pane top with horizontal inset, followed by one blank row before transcript content when space permits. Transcript keeps visual scrollbar and scroll behavior without textual scroll-position labels.
 
 Live `parallel_subagents` calls render as a Squad card with aggregate settled/running/failed/waiting counts, clickable task chips, the selected task's intent and five most recent activity lines, `[Follow live]`, and `[Open transcript ↗]`. Selecting a chip pins that task, Follow live resumes automatic selection of the most recently updated task, and Open transcript selects that task in Activity Detail. These controls are display-only and do not alter provider or session data.
 
@@ -41,7 +41,7 @@ When tool-call hooks are enabled and `hooks.show_in_tui` is `true`, matching bef
 | `Alt-F` / `Alt-R` | Select the first failed or running activity. |
 | Left click | Select transcript text, expand/collapse Activity Detail metadata, or activate Squad task, Follow live, and Open transcript controls. |
 
-During a running prompt, the prompt lower-left border shows `[Alt-C] to cancel` next to the activity/status label while cancellation is still actionable. Cancellation stops at the next safe runtime boundary; an already-started blocking provider request or tool may finish its current blocking call before Mission Control reports the run as settled and accepts the next prompt.
+During a running prompt, the prompt upper-left border shows `[Alt-C] to cancel` next to the activity/status label while cancellation is still actionable. Cancellation stops at the next safe runtime boundary; an already-started blocking provider request or tool may finish its current blocking call before Mission Control reports the run as settled and accepts the next prompt.
 
 
 During OpenAI Codex login, Mission Control shows wrapped OAuth instructions in a modal. `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, and pasted fallback input is treated as transient/redacted.

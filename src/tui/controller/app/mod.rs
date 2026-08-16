@@ -507,6 +507,10 @@ impl MissionControlApp {
             state.perf = crate::tui::perf::TuiPerfCounters::with_enabled(self.tui_perf_enabled);
         }
         state.refresh_thinking_levels(self.config.thinking_level, thinking_levels);
+        let context_max = crate::config::load_context_budget(&self.config)
+            .map(|budget| budget.max_tokens)
+            .unwrap_or_else(|_| crate::context::ContextBudget::default().max_tokens);
+        state.update_context_window(context_max);
         let mut autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
         draw_initial_frame(&mut terminal, &mut state)?;
         let startup_request_id = self.start_startup_loader();
