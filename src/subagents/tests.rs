@@ -1456,6 +1456,28 @@ fn subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result
     );
 
     let events = events.lock().unwrap();
+    for task_id in ["subagents/g1", "subagents/g2"] {
+        let lifecycle = events
+            .iter()
+            .filter(|event| match event {
+                ActivityEvent::Started { id, .. } | ActivityEvent::Finished { id, .. } => {
+                    id.as_str() == task_id
+                }
+                _ => false,
+            })
+            .collect::<Vec<_>>();
+        assert!(lifecycle.len() >= 2, "{task_id}: {lifecycle:?}");
+        assert!(
+            matches!(lifecycle[0], ActivityEvent::Started { parent_id: Some(parent), kind: ActivityKind::SubagentTask, .. } if parent.as_str() == "subagents")
+        );
+        assert!(matches!(
+            lifecycle.last(),
+            Some(ActivityEvent::Finished {
+                status: ActivityStatus::Failed,
+                ..
+            })
+        ));
+    }
     assert_eq!(
             events
                 .iter()
@@ -3371,6 +3393,7 @@ fn subagent_task_activity_metadata_includes_identity_and_agent_when_present() {
     let events = events.lock().unwrap();
     let task_metadata = events
         .iter()
+        .rev()
         .find_map(|event| match event {
             ActivityEvent::Started {
                 kind: ActivityKind::SubagentTask,
@@ -3427,7 +3450,7 @@ fn task_activity_finisher_suppresses_started_after_terminal_finish() {
 }
 
 #[test]
-fn task_activity_finisher_emits_started_and_finished_once() {
+fn task_activity_finisher_enriches_only_before_finished() {
     let temp = tempfile::TempDir::new().unwrap();
     let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&events);
@@ -3443,18 +3466,25 @@ fn task_activity_finisher_emits_started_and_finished_once() {
         status: ActivityStatus::Running,
         metadata: ActivityMetadata::new("start"),
     });
-    finisher.try_start(&cfg, || ActivityEvent::Started {
+    finisher.try_enrich(&cfg, || ActivityEvent::Started {
         id: id.clone(),
         parent_id: Some(ActivityId::new("subagents")),
         kind: ActivityKind::SubagentTask,
         status: ActivityStatus::Running,
-        metadata: ActivityMetadata::new("duplicate start"),
+        metadata: ActivityMetadata::new("enriched start"),
     });
     finisher.finish(&cfg, id.clone(), ActivityStatus::Success);
+    finisher.try_enrich(&cfg, || ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: Some(ActivityId::new("subagents")),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("late enrichment"),
+    });
     finisher.finish(&cfg, id, ActivityStatus::Failed);
 
     let events = events.lock().unwrap();
-    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events.len(), 3, "{events:?}");
     assert!(matches!(
         &events[0],
         ActivityEvent::Started {
@@ -3465,6 +3495,10 @@ fn task_activity_finisher_emits_started_and_finished_once() {
     ));
     assert!(matches!(
         &events[1],
+        ActivityEvent::Started { metadata, .. } if metadata.label == "enriched start"
+    ));
+    assert!(matches!(
+        &events[2],
         ActivityEvent::Finished {
             id,
             status: ActivityStatus::Success,

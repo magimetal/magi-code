@@ -1,5 +1,5 @@
 use super::{
-    activity::emit_activity,
+    activity::{emit_activity, subagent_task_activity_metadata},
     config::SubagentRunConfig,
     cwd::resolve_child_cwd,
     dto::{SubagentStatus, SubagentTask, SubagentTaskResult, SubagentsOutput, SubagentsSummary},
@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     agent::cancellation::{AgentCancellation, AgentCancellationHandle},
-    output::{ActivityEvent, ActivityId, ActivityStatus},
+    output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus},
 };
 use std::{
     path::PathBuf,
@@ -91,6 +91,20 @@ impl TaskActivityFinisher {
             )
             .is_ok()
         {
+            emit_activity(config, event_builder());
+        }
+    }
+
+    pub(super) fn try_enrich(
+        &self,
+        config: &SubagentRunConfig,
+        event_builder: impl FnOnce() -> ActivityEvent,
+    ) {
+        let _gate = self
+            .lifecycle_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.finished.load(AtomicOrdering::SeqCst) == Self::STARTED {
             emit_activity(config, event_builder());
         }
     }
@@ -464,6 +478,7 @@ impl SubagentScheduler {
                 continue;
             }
             let index = prepared.index;
+            start_task_activity(&config, &batch_id, &prepared, &finishers[index]);
             send_worker_event(&sender, WorkerEvent::TaskStarted { index });
             let reporter = SchedulerTaskReporter {
                 index,
@@ -602,6 +617,7 @@ impl SubagentScheduler {
         if state.completed {
             return Ok(());
         }
+        start_task_activity(&config, &batch_id, &state.prepared, &state.finisher);
         state.completed = true;
         state.cancel_handle.cancel();
         let task_activity_id = ActivityId::new(format!(
@@ -691,6 +707,26 @@ impl SubagentScheduler {
             })
             .collect()
     }
+}
+
+fn start_task_activity(
+    config: &SubagentRunConfig,
+    batch_id: &ActivityId,
+    prepared: &PreparedSubagentTask,
+    finisher: &TaskActivityFinisher,
+) {
+    finisher.try_start(config, || ActivityEvent::Started {
+        id: ActivityId::new(format!("{}/{}", batch_id.as_str(), prepared.id)),
+        parent_id: Some(batch_id.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: subagent_task_activity_metadata(
+            &prepared.id,
+            &prepared.task,
+            config.depth + 1,
+            None,
+        ),
+    });
 }
 
 /// Best-effort delivery for non-terminal events; dropped silently under backpressure.

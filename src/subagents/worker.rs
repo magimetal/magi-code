@@ -55,9 +55,16 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         finisher,
     } = input;
     let task_activity_id = ActivityId::new(format!("{}/{}", batch_id.as_str(), id));
+    finisher.try_start(config, || ActivityEvent::Started {
+        id: task_activity_id.clone(),
+        parent_id: Some(batch_id.clone()),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: subagent_task_activity_metadata(&id, &task, config.depth + 1, None),
+    });
     let child_run = match child_agent_for_task(&task, &cwd, config) {
         Ok(run) => {
-            finisher.try_start(config, || ActivityEvent::Started {
+            finisher.try_enrich(config, || ActivityEvent::Started {
                 id: task_activity_id.clone(),
                 parent_id: Some(batch_id.clone()),
                 kind: ActivityKind::SubagentTask,
@@ -67,13 +74,6 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             run
         }
         Err(error) => {
-            finisher.try_start(config, || ActivityEvent::Started {
-                id: task_activity_id.clone(),
-                parent_id: Some(batch_id.clone()),
-                kind: ActivityKind::SubagentTask,
-                status: ActivityStatus::Running,
-                metadata: subagent_task_activity_metadata(&id, &task, config.depth + 1, None),
-            });
             return finish_failed_subagent(FailedSubagentInput {
                 config,
                 task_activity_id,
