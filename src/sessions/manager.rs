@@ -1,7 +1,11 @@
-use super::metadata::SessionMetadataSummary;
+use super::metadata::{SessionMetadataRecord, SessionMetadataSummary};
 use super::read::validate_session_id;
 use super::store::{prepare_session_root, primary_path};
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,15 +36,12 @@ impl SessionManager {
         let id = Uuid::new_v4().to_string();
         let path = self.path_for_valid_id(&id)?;
         // Do not create JSONL until first event append; avoids orphan session files.
-        Ok(Session { id, path })
+        Ok(Session::new(id, path))
     }
 
     pub fn open(&self, id: impl Into<String>) -> anyhow::Result<Session> {
         let id = validate_session_id(id.into())?;
-        Ok(Session {
-            path: self.path_for_valid_id(&id)?,
-            id,
-        })
+        Ok(Session::new(id.clone(), self.path_for_valid_id(&id)?))
     }
 
     pub(crate) fn open_existing(&self, id: impl Into<String>) -> anyhow::Result<Session> {
@@ -75,10 +76,51 @@ impl SessionManager {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub(in crate::sessions) id: String,
     pub(in crate::sessions) path: PathBuf,
+    pub(in crate::sessions) metadata_cache: Arc<Mutex<Option<SessionMetadataRecord>>>,
+}
+impl fmt::Debug for Session {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Session")
+            .field("id", &self.id)
+            .field("path", &self.path)
+            .finish()
+    }
+}
+
+impl Clone for Session {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            path: self.path.clone(),
+            metadata_cache: Arc::clone(&self.metadata_cache),
+        }
+    }
+}
+
+impl PartialEq for Session {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.path == other.path
+    }
+}
+
+impl Eq for Session {}
+
+impl Session {
+    pub(in crate::sessions) fn new(id: String, path: PathBuf) -> Self {
+        Self {
+            id,
+            path,
+            metadata_cache: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub(in crate::sessions) fn metadata_cache(&self) -> &Mutex<Option<SessionMetadataRecord>> {
+        &self.metadata_cache
+    }
 }
 
 impl Session {
@@ -92,10 +134,9 @@ impl Session {
 
     #[cfg(test)]
     pub(crate) fn unchecked_for_test(id: String, path: PathBuf) -> Self {
-        Self { id, path }
+        Self::new(id, path)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

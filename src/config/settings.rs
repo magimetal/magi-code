@@ -103,6 +103,32 @@ pub enum AnthropicCacheTtl {
     OneHour,
 }
 
+pub const DEFAULT_SESSION_RETENTION_DAYS: u64 = 30;
+
+fn default_session_retention_days() -> u64 {
+    DEFAULT_SESSION_RETENTION_DAYS
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct SessionSettings {
+    #[serde(default = "default_session_retention_days")]
+    pub retention_days: u64,
+}
+
+impl Default for SessionSettings {
+    fn default() -> Self {
+        Self {
+            retention_days: DEFAULT_SESSION_RETENTION_DAYS,
+        }
+    }
+}
+
+impl SessionSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
@@ -122,6 +148,8 @@ pub struct Settings {
     pub context: Option<crate::context::ContextBudget>,
     #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
     pub session_titles: SessionTitleSettings,
+    #[serde(default, skip_serializing_if = "SessionSettings::is_default")]
+    pub sessions: SessionSettings,
     #[serde(default, skip_serializing_if = "CompactionSettings::is_default")]
     pub compaction: CompactionSettings,
     #[serde(default, skip_serializing_if = "ToolSettings::is_default")]
@@ -161,8 +189,9 @@ impl Default for Settings {
             selected_model: SelectedModelSettings::default(),
             openai_codex: OpenAiCodexSettings::default(),
             no_color: None,
-            anthropic_cache_ttl: None,
             file_autocomplete_respects_gitignore: true,
+            anthropic_cache_ttl: None,
+            sessions: SessionSettings::default(),
             context: None,
             session_titles: SessionTitleSettings::default(),
             compaction: CompactionSettings::default(),
@@ -1199,6 +1228,8 @@ struct SettingsWire {
     #[serde(default)]
     session_titles: SessionTitleSettings,
     #[serde(default)]
+    sessions: SessionSettings,
+    #[serde(default)]
     compaction: CompactionSettings,
     #[serde(default)]
     tools: ToolSettings,
@@ -1270,6 +1301,7 @@ impl<'de> Deserialize<'de> for Settings {
             file_autocomplete_respects_gitignore: wire.file_autocomplete_respects_gitignore,
             context: wire.context,
             session_titles: wire.session_titles,
+            sessions: wire.sessions,
             compaction: wire.compaction,
             tools: wire.tools,
             subagents: wire.subagents,
@@ -1983,6 +2015,7 @@ fn update_raw_from_settings(
     let mcp_servers = serde_json::to_value(&settings.mcp_servers)?;
     let lsp = serde_json::to_value(&settings.lsp)?;
     let session_titles = serde_json::to_value(&settings.session_titles)?;
+    let sessions = serde_json::to_value(&settings.sessions)?;
     let compaction = serde_json::to_value(&settings.compaction)?;
     let context = serde_json::to_value(&settings.context)?;
     let tools = tools_value_preserving_unknowns(raw, &settings.tools)?;
@@ -2053,6 +2086,11 @@ fn update_raw_from_settings(
         object.remove("session_titles");
     } else {
         object.insert("session_titles".to_string(), session_titles);
+    }
+    if settings.sessions.is_default() {
+        object.remove("sessions");
+    } else {
+        object.insert("sessions".to_string(), sessions);
     }
     if settings.compaction.is_default() {
         object.remove("compaction");
@@ -2341,6 +2379,22 @@ mod tests {
         let settings = serde_json::from_str(raw)?;
         validate_settings(&settings)?;
         Ok(settings)
+    }
+
+    #[test]
+    fn session_retention_settings_default_thirty_zero_disables_and_custom_values() {
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            absent.sessions.retention_days,
+            DEFAULT_SESSION_RETENTION_DAYS
+        );
+
+        let disabled: Settings =
+            serde_json::from_str(r#"{"sessions":{"retention_days":0}}"#).unwrap();
+        assert_eq!(disabled.sessions.retention_days, 0);
+
+        let custom = parse_validated_settings(r#"{"sessions":{"retention_days":7}}"#).unwrap();
+        assert_eq!(custom.sessions.retention_days, 7);
     }
 
     #[test]

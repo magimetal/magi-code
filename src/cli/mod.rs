@@ -288,6 +288,10 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     } else {
         Some(runtime(manager.create())?)
     };
+    manager.spawn_auto_prune(
+        settings.sessions.retention_days,
+        active_session.as_ref().map(|session| session.id()),
+    );
 
     if args.print || !args.prompt.is_empty() {
         runtime(print::run_print_mode(

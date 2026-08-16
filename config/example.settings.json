@@ -30,6 +30,9 @@
     "provider": "local-provider",
     "model": "small-title-model"
   },
+  "sessions": {
+    "retention_days": 30
+  },
   "compaction": {
     "provider": "openai-codex",
     "model": "gpt-5.5"

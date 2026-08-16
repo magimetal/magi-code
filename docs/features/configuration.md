@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Configure local runtime state, settings precedence, non-secret options, selected-model defaults, manual and opt-in automatic compaction, context limits, autocomplete, session titles, skill discovery roots, token-triggered streaming reminder rules, and auth-record boundaries.
+Configure local runtime state, settings precedence, non-secret options, selected-model defaults, session retention, manual and opt-in automatic compaction, context limits, autocomplete, session titles, skill discovery roots, token-triggered streaming reminder rules, and auth-record boundaries.
 
 ## Details
 
@@ -18,7 +18,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.magi-code/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, model availability, MCP stdio/HTTP server, session-title, TTSR, custom-provider, instruction discovery, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
+| `~/.magi-code/settings.json` | Non-secret selected-model, output, retention, compaction, context, TUI autocomplete, Herdr opt-in, tool, model availability, MCP stdio/HTTP server, session-title, TTSR, custom-provider, instruction discovery, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
 | `.magi-code/settings.json` | Cwd-local project settings. Same schema as global `settings.json`; overrides global settings for current cwd only. Hand-edit or commit per project. |
 | `~/.magi-code/state/settings.schema.json` | Generated JSON Schema for `settings.json`, produced from Rust settings structs during startup. Non-secret and safe to regenerate. |
 | `~/.magi-code/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
@@ -111,6 +111,9 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
     "enabled": false,
     "provider": "local-provider",
     "model": "small-title-model"
+  },
+  "sessions": {
+    "retention_days": 30
   },
   "compaction": {
     "provider": "local-provider",
@@ -262,6 +265,7 @@ Notes:
 - `custom_providers.<id>.models_dev_provider` is optional, non-secret `models.dev` provider namespace metadata. Explicit values override provider-id fallback. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace; a custom provider id `openai` therefore uses namespace `openai`. Enrichment still requires an exact namespace and exact model id match in `models.dev`; magi-code does not infer namespaces from labels, hosts, model prefixes, or base URLs. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata. `limit.context`/`limit.input` can update context budget metadata; `limit.output` is stored as output-token metadata and never used as context budget.
 - `custom_providers.<id>.extra_models` is optional, non-secret provider-local model ids appended to discovered `/models` results for catalog validation. Use it when a compatible provider accepts a model before listing it, for example `"extra_models": ["glm-5.2"]` under provider id `zai`. Entries are model ids only, not `provider/model` strings. Overrides augment discovered models, dedupe against live `/models`, participate in catalog cache invalidation, and do not replace the OpenAI-compatible `/models` parser.
 - `custom_providers.<id>.use_responses_endpoint` is optional, non-secret, provider-local endpoint metadata. Omitted or `false` sends runtime requests to `{base_url}/chat/completions`; `true` sends runtime requests to `{base_url}/responses`. Model discovery still uses `{base_url}/models`. `base_url` remains an API root URL such as `/v1`, `/v4`, `/api`, or a bare HTTPS host, not an endpoint URL. `/login custom-provider` does not prompt for this field; edit `settings.json` to opt in. `openai-codex` is separate and unaffected.
+- `sessions.retention_days` is a non-secret unsigned day count. It defaults to `30`; `0` disables background cleanup. After startup, cleanup removes old primary and subagent JSONL, metadata sidecars, validated `.history` archives, and top-level checkpoint storage. Mtime protects fresh subagent files and orphan sidecars; per-file lock contention skips that subagent. Cleanup is best-effort and never blocks startup. `/prune-sessions [days]` remains manual top-level cleanup.
 - `custom_providers.<id>.supports_text_verbosity` is optional, non-secret, and defaults to `false`. Set it only when provider accepts OpenAI Responses `text.verbosity`; endpoint selection alone does not prove field support.
 - `custom_providers.<id>.reasoning_protocol` is optional, non-secret, and defaults to `gpt-like` when omitted. This selects request-field dialect, not model capability. For `gpt-like`, exact non-empty catalog `reasoning_efforts` metadata wins; otherwise `supports_reasoning: true` exposes `default|low|medium|high`, while missing or false metadata exposes only `default`. `anthropic-like` keeps selectable levels intersected with `default|high|max` and emits enabled `thinking` fields for `high`/`max` with budgets clamped below output limits. Unsupported persisted levels clamp non-destructively to `default`; no endpoint, label, alias, base URL, or `extra_models` inference is used.
 - `session_titles` is disabled by default. AI-generated friendly titles run only when `enabled: true` and both `provider` and `model` are explicit, non-blank strings; there is no fallback to the active assistant provider/model, CLI flags, or environment defaults. Disabled settings may retain provider/model for later reuse.
@@ -307,6 +311,7 @@ Notes:
 | Custom provider key env var | `custom_providers.<id>.api_key_env_var` stores the variable name only. | None | Secret value is read only from the named environment variable at runtime. |
 | MCP stdio server env | `mcp_servers.<id>.env` | None | Optional non-secret child-process environment values. Child receives these plus minimal `PATH` only; never store API keys, OAuth tokens, bearer headers, or provider credentials here. |
 | MCP HTTP header env reference | `mcp_servers.<id>.headers.<name>` stores `{env:VAR_NAME}` only. | None | Secret header value is read only from the named environment variable at runtime. Required for sensitive header names; all header values are redacted in diagnostics. |
+| Session retention | `sessions.retention_days` | None | Non-secret day count. Defaults to `30`; `0` disables background cleanup. Cleanup deletes old primary/subagent JSONL, metadata sidecars, `.history` archives, and checkpoint storage; manual `/prune-sessions [days]` remains available. |
 | MCP HTTP OAuth config | `mcp_servers.<id>.oauth.client_id`, `scopes`, `authorization_server` | `$MC_HOME/mcp-tokens/<id>.json` after `magi-code mcp login <id>` | Settings fields are non-secret placeholders/public ids only. Access tokens, refresh tokens, client secrets, auth codes, PKCE verifier/state values, and bearer headers never belong in settings. |
 | `EXA_API_KEY` | None | None | Secret process credential for `web_search` and `code_search`. Never store in `settings.json`, `auth.json`, sessions, hooks, fixtures, or prompts. |
 | Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
