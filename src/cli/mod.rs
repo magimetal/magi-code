@@ -243,7 +243,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     let paths = runtime(McPaths::resolve())?;
     runtime(paths.ensure_runtime_dirs())?;
     runtime(crate::config::ensure_settings_schema_files(&paths))?;
-    let (config, settings) = runtime(crate::config::load_config_with_settings(
+    let (config, settings, session_settings) = runtime(crate::config::load_config_with_settings(
         paths.clone(),
         CliConfigOverrides {
             provider: args.provider.clone(),
@@ -292,7 +292,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         Some(runtime(runtime(manager.create())?.activate())?)
     };
     manager.spawn_auto_prune(
-        settings.sessions.retention_days,
+        session_settings.retention_days,
         active_session.as_ref().map(|session| session.id()),
     );
 

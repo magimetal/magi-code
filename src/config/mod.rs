@@ -114,7 +114,7 @@ impl fmt::Debug for EffectiveConfig {
 
 impl EffectiveConfig {
     pub fn load(paths: McPaths, cli: CliConfigOverrides) -> anyhow::Result<Self> {
-        let (config, _) = load_config_with_settings(paths, cli)?;
+        let (config, _, _) = load_config_with_settings(paths, cli)?;
         Ok(config)
     }
 

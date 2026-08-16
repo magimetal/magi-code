@@ -1281,6 +1281,7 @@ mod tests {
         old_event.timestamp =
             chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2020, 1, 1, 0, 0, 0).unwrap();
         old.append(&old_event).unwrap();
+        old.release_active_lease_for_test();
         let mut active_event = SessionEvent::new(
             "diagnostic",
             active.id().to_string(),
