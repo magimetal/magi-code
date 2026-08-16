@@ -24,7 +24,7 @@ use crate::{
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus, OutputEvent,
     },
-    providers::{Provider, ProviderEvent, ProviderRequest, ToolCall, Usage},
+    providers::{Provider, ProviderError, ProviderEvent, ProviderRequest, ToolCall, Usage},
     sessions::{SessionEvent, SessionManager},
     skills::{Skill, SkillDiscovery, filter_enabled_skills},
     tools::{ToolResult, ToolRuntime},
@@ -55,6 +55,7 @@ fn subagent_activity_sink_emits_context_usage_for_task() {
         reasoning_summary_group_lines: Vec::new(),
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
+        changed_files: BTreeSet::new(),
     };
 
     sink.output_event(OutputEvent::ContextUsage {
@@ -96,6 +97,7 @@ fn subagent_activity_sink_delivers_only_terminal_canceled_after_cancel() {
         reasoning_summary_group_lines: Vec::new(),
         progress_reporter: None,
         cancellation,
+        changed_files: BTreeSet::new(),
     };
     sink.assistant_delta("partial").unwrap();
     handle.cancel();
@@ -160,6 +162,7 @@ fn display_safety_preserves_tool_start_pair_during_cancellation() {
         reasoning_summary_group_lines: Vec::new(),
         progress_reporter: None,
         cancellation,
+        changed_files: BTreeSet::new(),
     };
     let call = ToolCall {
         id: "child-tool".to_string(),
@@ -216,6 +219,7 @@ fn round_four_reconciles_nested_tool_result_after_cancellation() {
         reasoning_summary_group_lines: Vec::new(),
         progress_reporter: None,
         cancellation,
+        changed_files: BTreeSet::new(),
     };
     let call = ToolCall {
         id: "child-result".to_string(),
@@ -288,6 +292,7 @@ fn subagent_activity_sink_groups_consecutive_reasoning_summary_lines() {
         reasoning_summary_group_lines: Vec::new(),
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
+        changed_files: BTreeSet::new(),
     };
 
     sink.output_event(OutputEvent::ThinkingSummaryComplete {
@@ -354,6 +359,7 @@ fn subagent_activity_sink_splits_reasoning_groups_on_activity_boundaries() {
         reasoning_summary_group_lines: Vec::new(),
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
+        changed_files: BTreeSet::new(),
     };
 
     sink.output_event(OutputEvent::ThinkingSummaryComplete {
@@ -434,6 +440,7 @@ fn subagent_activity_sink_tool_result_final_preview() {
         reasoning_summary_group_lines: Vec::new(),
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
+        changed_files: BTreeSet::new(),
     };
     let call = ToolCall {
         id: "child_tool".to_string(),
@@ -484,6 +491,7 @@ fn subagent_activity_sink_edit_tool_result_final_preview_includes_diff() {
         reasoning_summary_group_lines: Vec::new(),
         progress_reporter: None,
         cancellation: AgentCancellation::default(),
+        changed_files: BTreeSet::new(),
     };
     let call = ToolCall {
         id: "child_edit".to_string(),
@@ -511,6 +519,7 @@ fn subagent_activity_sink_edit_tool_result_final_preview_includes_diff() {
     })
     .unwrap();
 
+    assert!(sink.has_filesystem_changes());
     let events = events.lock().unwrap();
     assert_eq!(events.len(), 1);
     assert!(matches!(
@@ -588,7 +597,80 @@ impl Provider for LargeOutputProvider {
     }
 }
 
-struct PartialThenFailProvider;
+struct PartialThenFailProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl PartialThenFailProvider {
+    fn new() -> Self {
+        Self {
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+fn retryable_provider_failure() -> anyhow::Error {
+    anyhow::Error::new(ProviderError::stream_failed_incomplete(
+        "provider stream ended with failed or incomplete response: code=server_error",
+    ))
+}
+
+struct RetryThenSucceedProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl RetryThenSucceedProvider {
+    fn new() -> Self {
+        Self {
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Provider for RetryThenSucceedProvider {
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        _cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let attempt = {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request);
+            requests.len()
+        };
+        if attempt == 1 {
+            return Err(retryable_provider_failure());
+        }
+        on_event(ProviderEvent::TextDelta("retry succeeded".to_string()))?;
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
+struct AlwaysRetryableFailProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl AlwaysRetryableFailProvider {
+    fn new() -> Self {
+        Self {
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Provider for AlwaysRetryableFailProvider {
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        _cancellation: &AgentCancellation,
+        _on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.requests.lock().unwrap().push(request);
+        Err(retryable_provider_failure())
+    }
+}
 
 struct SchemaRetryProvider {
     requests: Mutex<Vec<ProviderRequest>>,
@@ -645,10 +727,11 @@ impl Provider for SchemaRetryProvider {
 impl Provider for PartialThenFailProvider {
     fn stream_cancellable(
         &self,
-        _request: ProviderRequest,
+        request: ProviderRequest,
         _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        self.requests.lock().unwrap().push(request);
         on_event(ProviderEvent::TextDelta(
             "checkpoint before failure".to_string(),
         ))?;
@@ -718,12 +801,22 @@ fn completed_result(id: &str, total_tokens: Option<u64>) -> SubagentTaskResult {
 
 struct WritingProvider {
     requests: Mutex<Vec<ProviderRequest>>,
+    fail_on_continuation: bool,
 }
 
 impl WritingProvider {
     fn new() -> Self {
+        Self::new_with_failure(false)
+    }
+
+    fn new_failing_on_continuation() -> Self {
+        Self::new_with_failure(true)
+    }
+
+    fn new_with_failure(fail_on_continuation: bool) -> Self {
         Self {
             requests: Mutex::new(Vec::new()),
+            fail_on_continuation,
         }
     }
 }
@@ -738,6 +831,9 @@ impl Provider for WritingProvider {
         let has_tool_result = !request.tool_results().is_empty();
         self.requests.lock().unwrap().push(request);
         if has_tool_result {
+            if self.fail_on_continuation {
+                return Err(retryable_provider_failure());
+            }
             on_event(ProviderEvent::TextDelta("done".to_string()))?;
         } else {
             on_event(ProviderEvent::ToolCall(ToolCall {
@@ -997,6 +1093,120 @@ fn subagents_schema_retry_reuses_child_session() {
 }
 
 #[test]
+fn subagent_retryable_provider_error_retries_with_same_session_and_succeeds() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(RetryThenSucceedProvider::new());
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "retry provider failure".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert_eq!(result.output, "retry succeeded");
+    assert!(result.session_id.is_some());
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subagent_retryable_provider_error_reports_exhaustion_after_two_attempts() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(AlwaysRetryableFailProvider::new());
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "always fail provider".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Failed);
+    let error = result.error.as_deref().unwrap();
+    assert!(
+        error.starts_with("[provider retry exhausted after 2 attempts] "),
+        "{error}"
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subagent_non_retryable_provider_error_is_not_retried() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(PartialThenFailProvider::new());
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "non-retryable provider failure".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    assert_eq!(output.results[0].status, SubagentStatus::Failed);
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn subagent_provider_retry_skips_task_after_file_write() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(WritingProvider::new_failing_on_continuation());
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "write before provider failure".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    assert_eq!(output.results[0].status, SubagentStatus::Failed);
+    assert!(temp.path().join("child.txt").exists());
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
 fn run_subagents_caps_large_child_output_in_result() {
     let temp = tempfile::TempDir::new().unwrap();
     let output = run_subagents(
@@ -1028,7 +1238,8 @@ fn run_subagents_caps_large_child_output_in_result() {
 #[test]
 fn failed_subagent_result_includes_partial_session_snapshot() {
     let temp = tempfile::TempDir::new().unwrap();
-    let mut cfg = config(Arc::new(PartialThenFailProvider), temp.path());
+    let provider = Arc::new(PartialThenFailProvider::new());
+    let mut cfg = config(provider.clone(), temp.path());
     cfg.sessions_root = Some(temp.path().join("sessions"));
 
     let output = run_subagents(
