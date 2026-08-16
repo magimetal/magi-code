@@ -5,14 +5,26 @@ use crate::output::{StreamingRedactor, pending_tool_display_summary};
 impl MissionControlState {
     pub(crate) fn apply_output_event(&mut self, event: &OutputEvent) {
         match event {
-            OutputEvent::SessionHeader { model, cwd, .. } => {
+            OutputEvent::SessionHeader {
+                session_id,
+                model,
+                cwd,
+            } => {
+                let header = LastSessionHeader {
+                    session_id: session_id.clone(),
+                    model: model.clone(),
+                };
+                if self.last_session_header.as_ref() == Some(&header) {
+                    return;
+                }
+                self.last_session_header = Some(header);
                 self.finish_hard_stream_boundary();
                 let model = transcript::sanitize_preview(model);
                 let cwd = transcript::sanitize_preview(&cwd.display().to_string());
                 self.push_transcript(format!(
                     "session: {model}{PADDED_INLINE_SEPARATOR}{}",
                     crate::tui::normalize_inline_separators(&cwd)
-                ))
+                ));
             }
             OutputEvent::UserPrompt { text } => {
                 self.finish_hard_stream_boundary();

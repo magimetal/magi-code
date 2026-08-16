@@ -1445,6 +1445,69 @@ fn error_transcript_rows_are_sanitized_compact_and_deduplicated() {
     assert!(!state.transcript[0].contains("ignored detail"));
 }
 
+fn session_header(session_id: Option<&str>, model: &str, cwd: &str) -> OutputEvent {
+    OutputEvent::SessionHeader {
+        session_id: session_id.map(str::to_string),
+        model: model.to_string(),
+        cwd: std::path::PathBuf::from(cwd),
+    }
+}
+
+#[test]
+fn repeated_session_headers_with_same_session_and_model_are_suppressed() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&session_header(Some("session"), "model", "/one"));
+    state.apply_output_event(&session_header(Some("session"), "model", "/two"));
+
+    assert_eq!(state.transcript.len(), 1);
+    assert!(state.transcript[0].contains("/one"));
+}
+
+#[test]
+fn session_header_reappears_when_model_changes_and_changes_back() {
+    let mut state = MissionControlState::default();
+    for model in ["model-a", "model-b", "model-a"] {
+        state.apply_output_event(&session_header(Some("session"), model, "/repo"));
+    }
+
+    assert_eq!(state.transcript.len(), 3);
+    assert!(state.transcript[0].contains("model-a"));
+    assert!(state.transcript[1].contains("model-b"));
+    assert!(state.transcript[2].contains("model-a"));
+}
+
+#[test]
+fn semantic_model_change_is_not_suppressed_by_display_sanitization() {
+    let mut state = MissionControlState::default();
+    let model_a = "custom api_key='model-secret-a'";
+    let model_b = "custom api_key='model-secret-b'";
+    assert_eq!(sanitize_preview(model_a), sanitize_preview(model_b));
+
+    state.apply_output_event(&session_header(Some("session"), model_a, "/repo"));
+    state.apply_output_event(&session_header(Some("session"), model_b, "/repo"));
+
+    assert_eq!(state.transcript.len(), 2);
+}
+
+#[test]
+fn session_header_reappears_for_new_session_identity() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&session_header(Some("session-a"), "model", "/repo"));
+    state.apply_output_event(&session_header(Some("session-b"), "model", "/repo"));
+
+    assert_eq!(state.transcript.len(), 2);
+}
+
+#[test]
+fn reset_for_new_session_allows_same_session_header_again() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&session_header(Some("session"), "model", "/repo"));
+    state.reset_for_new_session();
+    state.apply_output_event(&session_header(Some("session"), "model", "/repo"));
+
+    assert_eq!(state.transcript.len(), 1);
+}
+
 #[test]
 fn prompt_bash_and_session_header_transcript_rows_are_sanitized_and_redacted() {
     let mut state = MissionControlState::default();
