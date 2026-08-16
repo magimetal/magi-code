@@ -273,7 +273,6 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                 let can_retry = provider_retry_attempt < SUBAGENT_PROVIDER_RETRY_MAX_ATTEMPTS
                     && !cancellation.is_canceled()
                     && retryable
-                    && session.is_some()
                     && !child_sink.has_filesystem_changes();
                 if can_retry && wait_for_provider_retry(&cancellation) {
                     provider_retry_attempt = provider_retry_attempt.saturating_add(1);

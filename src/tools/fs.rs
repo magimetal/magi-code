@@ -610,6 +610,15 @@ impl ToolRuntime {
         args: WriteArgs,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
+        self.write_file_with(args, cancellation, atomic_write)
+    }
+
+    fn write_file_with(
+        &self,
+        args: WriteArgs,
+        cancellation: &AgentCancellation,
+        write: impl FnOnce(&Path, &[u8]) -> anyhow::Result<()>,
+    ) -> anyhow::Result<ToolResult> {
         cancellation.check()?;
         if args.content.len() > FILE_WRITE_MAX_BYTES {
             anyhow::bail!(
@@ -633,7 +642,33 @@ impl ToolRuntime {
             )?;
         }
         cancellation.check()?;
-        atomic_write(&path, args.content.as_bytes())?;
+        match write(&path, args.content.as_bytes()) {
+            Ok(()) => {}
+            Err(error)
+                if error
+                    .downcast_ref::<crate::persistence::AtomicWriteCommittedButUndurable>()
+                    .is_some() =>
+            {
+                self.record_file_snapshot(
+                    SnapshotTool::WriteFile,
+                    &path,
+                    pre_snapshot.as_deref(),
+                    Some(args.content.as_bytes()),
+                );
+                return Ok(ToolResult {
+                    tool_name: tool_name::WRITE.to_string(),
+                    success: false,
+                    content: error.to_string(),
+                    metadata: json!({
+                        (meta::PATH): path,
+                        (meta::BYTES): args.content.len(),
+                        "outcome": "committed_but_undurable",
+                    }),
+                    display: ToolResultDisplay::default(),
+                });
+            }
+            Err(error) => return Err(error),
+        }
         self.record_file_snapshot(
             SnapshotTool::WriteFile,
             &path,
@@ -1058,6 +1093,40 @@ mod tests {
 
         assert_eq!(result.content, "one\ntwo\n");
         assert_eq!(runtime.hashline_snapshots.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn review_fix_round_three_write_undurable_result_preserves_mutation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("file.txt");
+        fs::write(&path, "old").unwrap();
+        let runtime = ToolRuntime::new(dir.path()).expect("runtime");
+
+        let result = runtime
+            .write_file_with(
+                WriteArgs {
+                    path: "file.txt".to_string(),
+                    content: "new".to_string(),
+                },
+                &AgentCancellation::default(),
+                |path, content| {
+                    fs::write(path, content)?;
+                    Err(
+                        crate::persistence::AtomicWriteCommittedButUndurable::test_error(
+                            path.to_path_buf(),
+                        ),
+                    )
+                },
+            )
+            .unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert!(!result.success);
+        assert_eq!(result.metadata["outcome"], "committed_but_undurable");
+        assert_eq!(
+            crate::tools::dispatch::filesystem_changed_paths(&result),
+            vec![path.canonicalize().unwrap().to_string_lossy().into_owned()]
+        );
     }
 
     #[test]

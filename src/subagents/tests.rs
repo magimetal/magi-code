@@ -1122,6 +1122,34 @@ fn subagent_retryable_provider_error_retries_with_same_session_and_succeeds() {
 }
 
 #[test]
+fn review_fix_round_three_subagent_retryable_error_retries_without_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(RetryThenSucceedProvider::new());
+    let cfg = config(provider.clone(), temp.path());
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "retry provider failure without persistence".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert_eq!(result.output, "retry succeeded");
+    assert!(result.session_id.is_none());
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
 fn subagent_retryable_provider_error_reports_exhaustion_after_two_attempts() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(AlwaysRetryableFailProvider::new());

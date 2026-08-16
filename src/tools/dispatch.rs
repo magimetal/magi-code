@@ -204,10 +204,9 @@ impl ToolRuntime {
                 .into_iter()
                 .collect(),
             ToolCapability::HashEdit => self.touched_hash_edit_paths(result),
-            ToolCapability::Write if result.success => result
-                .metadata
-                .get("path")
-                .and_then(Value::as_str)
+            ToolCapability::Write => filesystem_changed_paths(result)
+                .first()
+                .map(String::as_str)
                 .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Write, true))
                 .into_iter()
                 .collect(),
@@ -364,6 +363,26 @@ pub(crate) fn hash_edit_changed_paths(result: &ToolResult) -> Vec<String> {
         })
         .map(str::to_string)
         .collect()
+}
+
+pub(crate) fn filesystem_changed_paths(result: &ToolResult) -> Vec<String> {
+    match result.tool_name.as_str() {
+        "write"
+            if result.success
+                || result.metadata.get("outcome").and_then(Value::as_str)
+                    == Some("committed_but_undurable") =>
+        {
+            result
+                .metadata
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .into_iter()
+                .collect()
+        }
+        "hash_edit" => hash_edit_changed_paths(result),
+        _ => Vec::new(),
+    }
 }
 
 fn explicit_path_for_dispatch(name: &str, arguments: &Value) -> Option<String> {

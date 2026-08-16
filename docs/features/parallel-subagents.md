@@ -53,14 +53,13 @@ Schema-validated output:
 - Valid output returns a structured object to the parent instead of untyped text.
 - Invalid output returns a structured validation error with details to the same child, then retries.
 - Retry count is controlled by `subagents.schema_validation_max_retries`; default `2`, valid range `0` to `5`.
-- Custodian delegation phases have built-in schemas for Plan, Research, Implement, and Document outputs.
+- Custodian delegation phases have built-in schemas for Plan, Research, Implement, Review, and Document outputs.
 
 Transient provider failures:
 
-- A child whose provider stream dies with a retryable error (transport, stream, 408/425/429/5xx) is retried once in the same child session after a 2s backoff.
+- A child whose provider stream dies with a retryable error (transport, stream, 408/425/429/5xx) is retried once in the same child run after a 2s backoff. Persisted runs retain the child session; `--no-session` repeats the original child prompt.
 - Retry is skipped when the task already made filesystem changes (`write`/`hash_edit` tool results) or the batch is canceled.
 - Final failure text is prefixed `[provider retry exhausted after N attempts]` so the parent model sees retry history.
-- Custodian delegation phases have built-in schemas for Plan, Research, Implement, Review, and Document outputs.
 
 ---
 
