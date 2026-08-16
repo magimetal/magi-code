@@ -164,6 +164,12 @@ pub(crate) struct SquadSelection {
     pub(crate) follow_live: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LastSessionHeader {
+    pub(crate) session_id: Option<String>,
+    pub(crate) model: String,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     // layout/activity tree
@@ -225,6 +231,7 @@ pub(crate) struct MissionControlState {
     pub(crate) footer_git_branch: Option<String>,
     pub(crate) provider: String,
     pub(crate) model: String,
+    pub(crate) last_session_header: Option<LastSessionHeader>,
     pub(crate) provider_ready: bool,
     pub(crate) thinking_level: crate::thinking::ThinkingLevel,
     pub(crate) effective_thinking_level: crate::thinking::ThinkingLevel,

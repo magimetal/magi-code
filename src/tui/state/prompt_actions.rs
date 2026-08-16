@@ -187,6 +187,7 @@ impl MissionControlState {
         self.expanded.clear();
         self.transcript.clear();
         self.transcript_index_base = 0;
+        self.last_session_header = None;
         self.thinking_transcript_identities.clear();
         self.transcript_activity_links.clear();
         self.active_tool_transcripts.clear();
