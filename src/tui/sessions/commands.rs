@@ -1336,6 +1336,7 @@ mod tests {
                 serde_json::json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file body","metadata":{"bytes":9}}}),
             ))
             .unwrap();
+        target.release_active_lease_for_test();
         let (sender, receiver) = bounded::<TuiEvent>(8);
         let mut shell_state = ShellState::new(
             manager,
@@ -1516,6 +1517,7 @@ mod tests {
         event.timestamp =
             chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, year, month, day, 0, 0, 0).unwrap();
         session.append(&event).unwrap();
+        session.release_active_lease_for_test();
     }
 
     #[test]

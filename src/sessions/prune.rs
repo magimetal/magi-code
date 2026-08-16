@@ -858,10 +858,11 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let active = manager.open("active-auto").unwrap();
-        append_event_at(&active, temp.path(), 2025, 1, 1);
+        active
+            .append(&event_at(&active, temp.path(), 2025, 1, 1))
+            .unwrap();
         let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
 
-        let active = active.activate().unwrap();
         manager.auto_prune_sessions_for_test(now, 30, None);
 
         assert!(active.path().exists());
@@ -963,52 +964,31 @@ mod tests {
     }
 
     #[test]
-    fn prune_sessions_rechecks_activity_under_lock_during_append() {
+    fn prune_sessions_skips_clone_shared_writer_lease() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
-        for iteration in 0..16 {
-            let session = manager.open(format!("append-race-{iteration}")).unwrap();
-            append_event_at(&session, temp.path(), 2025, 12, 1);
-
-            let append_session = session.clone();
-            let cwd = temp.path().to_path_buf();
-            let handle = std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_micros(50 * iteration));
-                append_session
-                    .append(&event_at(&append_session, &cwd, 2026, 1, 30))
-                    .unwrap();
-            });
-
-            let report = manager
-                .prune_sessions_for_test(now, 30, None, |path| fs::remove_file(path))
+        let session = manager.open("clone-writer").unwrap();
+        session
+            .append(&event_at(&session, temp.path(), 2025, 12, 1))
+            .unwrap();
+        let append_session = session.clone();
+        let cwd = temp.path().to_path_buf();
+        std::thread::spawn(move || {
+            append_session
+                .append(&event_at(&append_session, &cwd, 2025, 12, 2))
                 .unwrap();
-            handle.join().unwrap();
+        })
+        .join()
+        .unwrap();
 
-            // Valid outcomes under the lock:
-            //  1. re-check saw the session become active -> skipped deletion, file has BOTH events
-            //  2. append landed after prune finished -> file recreated with only the recent event
-            // Either way there is no mid-write data loss.
-            assert!(
-                session.path().exists(),
-                "iteration {iteration}: JSONL missing"
-            );
-            let events = session.read_events_tolerant().unwrap().events;
-            let has_recent = events.iter().any(|event| {
-                event.timestamp == Utc.with_ymd_and_hms(2026, 1, 30, 0, 0, 0).unwrap()
-            });
-            assert!(has_recent, "iteration {iteration}: recent event lost");
-            if !report.deleted_ids.contains(&session.id().to_string()) {
-                // Prune skipped this session: the old event must still be present.
-                let has_old = events.iter().any(|event| {
-                    event.timestamp == Utc.with_ymd_and_hms(2025, 12, 1, 0, 0, 0).unwrap()
-                });
-                assert!(
-                    has_old,
-                    "iteration {iteration}: session skipped by prune but old event missing"
-                );
-            }
-        }
+        let report = manager
+            .prune_sessions_for_test(now, 30, None, |path| fs::remove_file(path))
+            .unwrap();
+
+        assert!(report.deleted_ids.is_empty());
+        assert_eq!(report.skipped_active_id.as_deref(), Some("clone-writer"));
+        assert_eq!(session.read_events().unwrap().len(), 2);
     }
 
     #[test]
@@ -1042,6 +1022,7 @@ mod tests {
                     json!({"name":"read"}),
                 ))
                 .unwrap();
+            session.release_active_lease_for_test();
         }
         crate::sessions::store::secure_test_session_root(&root);
         let now = SystemTime::now();
@@ -1179,6 +1160,7 @@ mod tests {
         session
             .append(&event_at(session, cwd, year, month, day))
             .unwrap();
+        session.release_active_lease_for_test();
     }
 
     fn event_at(session: &Session, cwd: &Path, year: i32, month: u32, day: u32) -> SessionEvent {

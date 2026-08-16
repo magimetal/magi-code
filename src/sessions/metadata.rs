@@ -373,6 +373,7 @@ pub(crate) fn metadata_for_append(
         .lock()
         .map_err(|_| anyhow::anyhow!("session metadata cache was poisoned"))?
         .clone()
+        && record.complete
         && record.jsonl_len == marker.len
         && record.jsonl_modified_ns == marker.modified_ns
     {
@@ -1240,6 +1241,44 @@ mod tests {
         let titled: SessionMetadataRecord =
             serde_json::from_slice(&fs::read(&sidecar_path).unwrap()).unwrap();
         assert_eq!(titled.latest_title.as_deref(), Some("Boundary title"));
+    }
+
+    #[test]
+    fn append_rebuilds_matching_incomplete_cached_metadata() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"retained prompt"}),
+            ))
+            .unwrap();
+        let marker = JsonlMarker::from_metadata(&fs::metadata(session.path()).unwrap());
+        cache_session_metadata(
+            &session,
+            Some(SessionMetadataRecord::empty(&session, marker, false)),
+        )
+        .unwrap();
+
+        session
+            .append(&SessionEvent::new(
+                "assistant_output",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"answer"}),
+            ))
+            .unwrap();
+
+        let record = read_complete_session_metadata(&session).unwrap().unwrap();
+        assert!(record.complete);
+        assert_eq!(record.user_input_count, 1);
+        assert_eq!(
+            record.first_user_input_text.as_deref(),
+            Some("retained prompt")
+        );
     }
 
     #[test]

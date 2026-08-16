@@ -81,7 +81,7 @@ pub struct Session {
     pub(in crate::sessions) id: String,
     pub(in crate::sessions) path: PathBuf,
     pub(in crate::sessions) metadata_cache: Arc<Mutex<Option<SessionMetadataRecord>>>,
-    active_lease: Option<Arc<CrossProcessFileLock>>,
+    active_lease: Arc<Mutex<Option<Arc<CrossProcessFileLock>>>>,
 }
 impl fmt::Debug for Session {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -99,7 +99,7 @@ impl Clone for Session {
             id: self.id.clone(),
             path: self.path.clone(),
             metadata_cache: Arc::clone(&self.metadata_cache),
-            active_lease: self.active_lease.clone(),
+            active_lease: Arc::clone(&self.active_lease),
         }
     }
 }
@@ -118,20 +118,29 @@ impl Session {
             id,
             path,
             metadata_cache: Arc::new(Mutex::new(None)),
-            active_lease: None,
+            active_lease: Arc::new(Mutex::new(None)),
         }
     }
 
-    pub(crate) fn activate(mut self) -> anyhow::Result<Self> {
-        if self.active_lease.is_none() {
+    pub(crate) fn activate(self) -> anyhow::Result<Self> {
+        self.ensure_active_lease()?;
+        Ok(self)
+    }
+
+    pub(in crate::sessions) fn ensure_active_lease(&self) -> anyhow::Result<()> {
+        let mut lease = self
+            .active_lease
+            .lock()
+            .map_err(|_| anyhow::anyhow!("active session lease was poisoned"))?;
+        if lease.is_none() {
             let target = active_lease_target(&self.path);
-            self.active_lease = Some(Arc::new(
+            *lease = Some(Arc::new(
                 CrossProcessFileLock::try_acquire(&target)?.ok_or_else(|| {
                     anyhow::anyhow!("session is active in another process: {}", self.id)
                 })?,
             ));
         }
-        Ok(self)
+        Ok(())
     }
 
     pub(in crate::sessions) fn metadata_cache(&self) -> &Mutex<Option<SessionMetadataRecord>> {
@@ -155,6 +164,11 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn unchecked_for_test(id: String, path: PathBuf) -> Self {
         Self::new(id, path)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_active_lease_for_test(&self) {
+        *self.active_lease.lock().unwrap() = None;
     }
 }
 #[cfg(test)]

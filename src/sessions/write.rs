@@ -739,6 +739,8 @@ impl Session {
             SessionAppendError::NotWritten("session file has no parent".to_string())
         })?;
         super::store::prepare_session_root(parent).map_err(|error| not_written(&error))?;
+        self.ensure_active_lease()
+            .map_err(|error| not_written(&error))?;
         let mut line = Vec::new();
         for event in &mut events {
             validate_session_id(event.session_id.clone()).map_err(|error| not_written(&error))?;
