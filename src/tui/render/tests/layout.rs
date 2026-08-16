@@ -72,6 +72,28 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
 }
 
 #[test]
+fn duplicate_session_headers_render_as_one_transcript_card() {
+    let mut state = MissionControlState::default();
+    for cwd in ["/repo/first", "/repo/duplicate"] {
+        state.apply_output_event(&OutputEvent::SessionHeader {
+            session_id: Some("session-a".to_string()),
+            model: "gpt-5".to_string(),
+            cwd: std::path::PathBuf::from(cwd),
+        });
+    }
+
+    let backend = TestBackend::new(100, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), Rect::new(0, 0, 100, 20));
+    println!("{rendered}");
+
+    assert_eq!(rendered.matches("gpt-5").count(), 1, "{rendered}");
+    assert!(rendered.contains("/repo/first"), "{rendered}");
+    assert!(!rendered.contains("/repo/duplicate"), "{rendered}");
+}
+
+#[test]
 fn render_body_starts_with_transcript_title_strip() {
     let state = MissionControlState {
         footer_session: "session-a".to_string(),
