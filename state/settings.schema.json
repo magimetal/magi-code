@@ -58,6 +58,9 @@
     "session_titles": {
       "$ref": "#/$defs/SessionTitleSettings"
     },
+    "sessions": {
+      "$ref": "#/$defs/SessionSettings"
+    },
     "skills": {
       "$ref": "#/$defs/SkillsSettings"
     },
@@ -660,6 +663,17 @@
         }
       },
       "additionalProperties": true
+    },
+    "SessionSettings": {
+      "type": "object",
+      "properties": {
+        "retention_days": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 30,
+          "minimum": 0
+        }
+      }
     },
     "SessionTitleSettings": {
       "type": "object",

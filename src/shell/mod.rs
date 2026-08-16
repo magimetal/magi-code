@@ -302,7 +302,7 @@ pub fn handle_builtin(
         BuiltInCommand::Changes => handle_changes_builtin(state),
         BuiltInCommand::Rewind => handle_rewind_builtin_noninteractive(arg, state),
         BuiltInCommand::New => {
-            let session = state.session_manager.create()?;
+            let session = state.session_manager.create()?.activate()?;
             state.current_session = Some(session);
             Ok(format!(
                 "new session: {}",
@@ -1281,6 +1281,7 @@ mod tests {
         old_event.timestamp =
             chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2020, 1, 1, 0, 0, 0).unwrap();
         old.append(&old_event).unwrap();
+        old.release_active_lease_for_test();
         let mut active_event = SessionEvent::new(
             "diagnostic",
             active.id().to_string(),

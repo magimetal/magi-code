@@ -1,7 +1,13 @@
-use super::metadata::SessionMetadataSummary;
+use super::metadata::{SessionMetadataRecord, SessionMetadataSummary};
 use super::read::validate_session_id;
 use super::store::{prepare_session_root, primary_path};
-use std::path::{Path, PathBuf};
+use crate::persistence::CrossProcessFileLock;
+use std::{
+    collections::HashMap,
+    fmt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, Weak},
+};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,15 +38,12 @@ impl SessionManager {
         let id = Uuid::new_v4().to_string();
         let path = self.path_for_valid_id(&id)?;
         // Do not create JSONL until first event append; avoids orphan session files.
-        Ok(Session { id, path })
+        Ok(Session::new(id, path))
     }
 
     pub fn open(&self, id: impl Into<String>) -> anyhow::Result<Session> {
         let id = validate_session_id(id.into())?;
-        Ok(Session {
-            path: self.path_for_valid_id(&id)?,
-            id,
-        })
+        Ok(Session::new(id.clone(), self.path_for_valid_id(&id)?))
     }
 
     pub(crate) fn open_existing(&self, id: impl Into<String>) -> anyhow::Result<Session> {
@@ -75,10 +78,123 @@ impl SessionManager {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub(in crate::sessions) id: String,
     pub(in crate::sessions) path: PathBuf,
+    pub(in crate::sessions) metadata_cache: Arc<Mutex<Option<SessionMetadataRecord>>>,
+    active_lease: Arc<Mutex<Option<Arc<ActiveLeaseSlot>>>>,
+}
+
+type ActiveLeaseSlot = Mutex<Option<Arc<CrossProcessFileLock>>>;
+
+static ACTIVE_SESSION_LEASES: OnceLock<Mutex<HashMap<PathBuf, Weak<ActiveLeaseSlot>>>> =
+    OnceLock::new();
+impl fmt::Debug for Session {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Session")
+            .field("id", &self.id)
+            .field("path", &self.path)
+            .finish()
+    }
+}
+
+impl Clone for Session {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            path: self.path.clone(),
+            metadata_cache: Arc::clone(&self.metadata_cache),
+            active_lease: Arc::clone(&self.active_lease),
+        }
+    }
+}
+
+impl PartialEq for Session {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.path == other.path
+    }
+}
+
+impl Eq for Session {}
+
+impl Session {
+    pub(in crate::sessions) fn new(id: String, path: PathBuf) -> Self {
+        Self {
+            id,
+            path,
+            metadata_cache: Arc::new(Mutex::new(None)),
+            active_lease: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub(crate) fn activate(self) -> anyhow::Result<Self> {
+        self.ensure_active_lease()?;
+        Ok(self)
+    }
+
+    pub(in crate::sessions) fn ensure_active_lease(&self) -> anyhow::Result<()> {
+        let slot = {
+            let mut local_slot = self
+                .active_lease
+                .lock()
+                .map_err(|_| anyhow::anyhow!("active session lease slot was poisoned"))?;
+            if let Some(slot) = local_slot.as_ref() {
+                Arc::clone(slot)
+            } else {
+                let slot = active_lease_slot(&self.path)?;
+                *local_slot = Some(Arc::clone(&slot));
+                slot
+            }
+        };
+        let mut lease = slot
+            .lock()
+            .map_err(|_| anyhow::anyhow!("active session lease was poisoned"))?;
+        if lease.is_none() {
+            let target = active_lease_target(&self.path);
+            *lease = Some(Arc::new(
+                CrossProcessFileLock::try_acquire(&target)?.ok_or_else(|| {
+                    anyhow::anyhow!("session is active in another process: {}", self.id)
+                })?,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(in crate::sessions) fn metadata_cache(&self) -> &Mutex<Option<SessionMetadataRecord>> {
+        &self.metadata_cache
+    }
+}
+
+fn active_lease_slot(path: &Path) -> anyhow::Result<Arc<ActiveLeaseSlot>> {
+    let key = normalize_active_lease_path(path);
+    let registry = ACTIVE_SESSION_LEASES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut slots = registry
+        .lock()
+        .map_err(|_| anyhow::anyhow!("active session lease registry was poisoned"))?;
+    if let Some(slot) = slots.get(&key).and_then(Weak::upgrade) {
+        return Ok(slot);
+    }
+    slots.retain(|_, slot| slot.strong_count() > 0);
+    let slot = Arc::new(Mutex::new(None));
+    slots.insert(key, Arc::downgrade(&slot));
+    Ok(slot)
+}
+
+fn normalize_active_lease_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
+        && let Ok(parent) = parent.canonicalize()
+    {
+        return parent.join(file_name);
+    }
+    path.to_path_buf()
+}
+
+pub(in crate::sessions) fn active_lease_target(path: &Path) -> PathBuf {
+    path.with_extension("active")
 }
 
 impl Session {
@@ -92,10 +208,16 @@ impl Session {
 
     #[cfg(test)]
     pub(crate) fn unchecked_for_test(id: String, path: PathBuf) -> Self {
-        Self { id, path }
+        Self::new(id, path)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_active_lease_for_test(&self) {
+        if let Some(slot) = self.active_lease.lock().unwrap().as_ref() {
+            *slot.lock().unwrap() = None;
+        }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

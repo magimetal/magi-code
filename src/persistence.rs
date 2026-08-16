@@ -35,50 +35,58 @@ pub(crate) struct CrossProcessFileLock {
 
 impl CrossProcessFileLock {
     pub(crate) fn acquire(target: &Path) -> anyhow::Result<Self> {
+        let start = Instant::now();
+        loop {
+            if let Some(lock) = Self::try_acquire(target)? {
+                return Ok(lock);
+            }
+            if start.elapsed() >= LOCK_WAIT_TIMEOUT {
+                anyhow::bail!(
+                    "timed out waiting for file lock {} for {}",
+                    lock_path(target).display(),
+                    target.display()
+                );
+            }
+            thread::sleep(LOCK_POLL_INTERVAL);
+        }
+    }
+
+    pub(crate) fn try_acquire(target: &Path) -> anyhow::Result<Option<Self>> {
         let parent = target.parent().ok_or_else(|| {
             anyhow::anyhow!("lock target path has no parent: {}", target.display())
         })?;
         fs::create_dir_all(parent)?;
         let path = lock_path(target);
-        let start = Instant::now();
-        loop {
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(mut file) => {
-                    writeln!(file, "pid={}", std::process::id())?;
-                    writeln!(file, "token={}", lock_owner_token())?;
-                    file.flush()?;
-                    let owner = LockSnapshot::read(&path)?.ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "created file lock disappeared before ownership snapshot: {}",
-                            path.display()
-                        )
-                    })?;
-                    let renewer = LeaseRenewer::spawn(path.clone(), owner.clone());
-                    return Ok(Self {
-                        path,
-                        owner,
-                        renewer: Some(renewer),
-                    });
-                }
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                    if recover_stale_lock(&path)? {
-                        continue;
-                    }
-                    if start.elapsed() >= LOCK_WAIT_TIMEOUT {
-                        anyhow::bail!(
-                            "timed out waiting for file lock {} for {}",
-                            path.display(),
-                            target.display()
-                        );
-                    }
-                    thread::sleep(LOCK_POLL_INTERVAL);
-                }
-                Err(error) => return Err(error.into()),
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                writeln!(file, "pid={}", std::process::id())?;
+                writeln!(file, "token={}", lock_owner_token())?;
+                file.flush()?;
+                let owner = LockSnapshot::read(&path)?.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "created file lock disappeared before ownership snapshot: {}",
+                        path.display()
+                    )
+                })?;
+                let renewer = LeaseRenewer::spawn(path.clone(), owner.clone());
+                Ok(Some(Self {
+                    path,
+                    owner,
+                    renewer: Some(renewer),
+                }))
             }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                if recover_stale_lock(&path)? {
+                    Self::try_acquire(target)
+                } else {
+                    Ok(None)
+                }
+            }
+            Err(error) => Err(error.into()),
         }
     }
 }

@@ -103,7 +103,33 @@ pub enum AnthropicCacheTtl {
     OneHour,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
+pub const DEFAULT_SESSION_RETENTION_DAYS: u64 = 30;
+
+fn default_session_retention_days() -> u64 {
+    DEFAULT_SESSION_RETENTION_DAYS
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct SessionSettings {
+    #[serde(default = "default_session_retention_days")]
+    pub retention_days: u64,
+}
+
+impl Default for SessionSettings {
+    fn default() -> Self {
+        Self {
+            retention_days: DEFAULT_SESSION_RETENTION_DAYS,
+        }
+    }
+}
+
+impl SessionSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
     pub selected_model: SelectedModelSettings,
@@ -161,8 +187,8 @@ impl Default for Settings {
             selected_model: SelectedModelSettings::default(),
             openai_codex: OpenAiCodexSettings::default(),
             no_color: None,
-            anthropic_cache_ttl: None,
             file_autocomplete_respects_gitignore: true,
+            anthropic_cache_ttl: None,
             context: None,
             session_titles: SessionTitleSettings::default(),
             compaction: CompactionSettings::default(),
@@ -181,6 +207,73 @@ impl Default for Settings {
             ttsr: TtsrSettings::default(),
             selected_primary_agent: None,
         }
+    }
+}
+
+// Keep settings-file schema additions independent from the public, struct-literal-constructible
+// `Settings` API. Adding a field to `Settings` is a SemVer-breaking Rust API change even when
+// serde supplies a default for settings files.
+#[allow(dead_code)]
+#[derive(JsonSchema)]
+struct SettingsSchema {
+    #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
+    selected_model: SelectedModelSettings,
+    #[serde(default, skip_serializing_if = "OpenAiCodexSettings::is_default")]
+    openai_codex: OpenAiCodexSettings,
+    #[serde(default, skip_serializing_if = "OpenAiResponsesSettings::is_default")]
+    openai_responses: OpenAiResponsesSettings,
+    no_color: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anthropic_cache_ttl: Option<AnthropicCacheTtl>,
+    #[serde(
+        default = "default_file_autocomplete_respects_gitignore",
+        skip_serializing_if = "is_true"
+    )]
+    file_autocomplete_respects_gitignore: bool,
+    context: Option<crate::context::ContextBudget>,
+    #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
+    session_titles: SessionTitleSettings,
+    #[serde(default, skip_serializing_if = "SessionSettings::is_default")]
+    sessions: SessionSettings,
+    #[serde(default, skip_serializing_if = "CompactionSettings::is_default")]
+    compaction: CompactionSettings,
+    #[serde(default, skip_serializing_if = "ToolSettings::is_default")]
+    tools: ToolSettings,
+    #[serde(default, skip_serializing_if = "SubagentsSettings::is_default")]
+    subagents: SubagentsSettings,
+    #[serde(default, skip_serializing_if = "ModelsSettings::is_default")]
+    models: ModelsSettings,
+    #[serde(default, skip_serializing_if = "HookSettings::is_default")]
+    hooks: HookSettings,
+    #[serde(default, skip_serializing_if = "InstructionsSettings::is_default")]
+    instructions: InstructionsSettings,
+    #[serde(default, skip_serializing_if = "SkillsSettings::is_default")]
+    skills: SkillsSettings,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    custom_providers: BTreeMap<String, CustomProviderConfig>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    mcp_servers: McpServersSettings,
+    #[serde(default, skip_serializing_if = "LspSettings::is_default")]
+    lsp: LspSettings,
+    #[serde(default, skip_serializing_if = "IntegrationsSettings::is_default")]
+    integrations: IntegrationsSettings,
+    #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
+    tui: TuiSettings,
+    #[serde(default, skip_serializing_if = "ProviderStreamSettings::is_default")]
+    provider_stream: ProviderStreamSettings,
+    #[serde(default, skip_serializing_if = "TtsrSettings::is_default")]
+    ttsr: TtsrSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selected_primary_agent: Option<String>,
+}
+
+impl JsonSchema for Settings {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Settings".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        SettingsSchema::json_schema(generator)
     }
 }
 
@@ -1689,10 +1782,10 @@ pub(crate) fn selected_primary_agent(paths: &McPaths) -> anyhow::Result<Option<S
 pub(crate) fn load_config_with_settings(
     paths: McPaths,
     cli: super::CliConfigOverrides,
-) -> anyhow::Result<(super::EffectiveConfig, Settings)> {
-    let settings = read_settings(&paths)?;
+) -> anyhow::Result<(super::EffectiveConfig, Settings, SessionSettings)> {
+    let (settings, session_settings) = read_settings_with_session_settings(&paths)?;
     let config = super::EffectiveConfig::from_loaded_settings(paths, cli, settings.clone())?;
-    Ok((config, settings))
+    Ok((config, settings, session_settings))
 }
 
 pub(crate) fn set_thinking_level(
@@ -2127,6 +2220,12 @@ fn update_raw_from_settings(
 }
 
 pub(crate) fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
+    read_settings_with_session_settings(paths).map(|(settings, _)| settings)
+}
+
+fn read_settings_with_session_settings(
+    paths: &McPaths,
+) -> anyhow::Result<(Settings, SessionSettings)> {
     let mut raw = read_settings_json_or_empty(&paths.settings_file)?;
     let local_path = paths
         .local_settings_file
@@ -2137,9 +2236,15 @@ pub(crate) fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
         let local = read_settings_json_or_empty(local_path)?;
         deep_merge_json(&mut raw, &local);
     }
+    let session_settings = raw
+        .get("sessions")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()?
+        .unwrap_or_default();
     let settings: Settings = serde_json::from_value(raw)?;
     validate_settings(&settings)?;
-    Ok(settings)
+    Ok((settings, session_settings))
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -2341,6 +2446,35 @@ mod tests {
         let settings = serde_json::from_str(raw)?;
         validate_settings(&settings)?;
         Ok(settings)
+    }
+
+    #[test]
+    fn session_retention_settings_default_thirty_zero_disables_and_custom_values() {
+        let absent: SessionSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.retention_days, DEFAULT_SESSION_RETENTION_DAYS);
+
+        let disabled: SessionSettings = serde_json::from_str(r#"{"retention_days":0}"#).unwrap();
+        assert_eq!(disabled.retention_days, 0);
+
+        let custom: SessionSettings = serde_json::from_str(r#"{"retention_days":7}"#).unwrap();
+        assert_eq!(custom.retention_days, 7);
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.settings_file, r#"{"sessions":{"retention_days":7}}"#).unwrap();
+        let (_, loaded) = read_settings_with_session_settings(&paths).unwrap();
+        assert_eq!(loaded, custom);
+
+        let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+        assert_eq!(
+            schema.pointer("/properties/sessions/$ref"),
+            Some(&serde_json::json!("#/$defs/SessionSettings"))
+        );
+        assert_eq!(
+            schema.pointer("/$defs/SessionSettings/properties/retention_days/default"),
+            Some(&serde_json::json!(DEFAULT_SESSION_RETENTION_DAYS))
+        );
     }
 
     #[test]

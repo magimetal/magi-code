@@ -243,7 +243,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     let paths = runtime(McPaths::resolve())?;
     runtime(paths.ensure_runtime_dirs())?;
     runtime(crate::config::ensure_settings_schema_files(&paths))?;
-    let (config, settings) = runtime(crate::config::load_config_with_settings(
+    let (config, settings, session_settings) = runtime(crate::config::load_config_with_settings(
         paths.clone(),
         CliConfigOverrides {
             provider: args.provider.clone(),
@@ -269,16 +269,19 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         None
     } else if let Some(id) = args.resume {
         let id = crate::sessions::validate_session_id(id).map_err(AppError::usage)?;
-        let session = manager.open_existing(id).map_err(|_| {
-            AppError::runtime(anyhow::anyhow!(
-                "cannot resume session: session is missing, unreadable, or unsafe; use --continue or start a new session"
-            ))
-        })?;
+        let session = manager
+            .open_existing(id)
+            .and_then(crate::sessions::Session::activate)
+            .map_err(|_| {
+                AppError::runtime(anyhow::anyhow!(
+                    "cannot resume session: session is missing, unreadable, unsafe, or active elsewhere; use --continue or start a new session"
+                ))
+            })?;
         Some(prepare_session_for_launch(session)?)
     } else if args.continue_session {
         match manager.most_recent() {
-            Ok(Some(session)) => Some(prepare_session_for_launch(session)?),
-            Ok(None) => Some(runtime(manager.create())?),
+            Ok(Some(session)) => Some(prepare_session_for_launch(runtime(session.activate())?)?),
+            Ok(None) => Some(runtime(runtime(manager.create())?.activate())?),
             Err(_) => {
                 return Err(AppError::runtime(anyhow::anyhow!(
                     "cannot continue session: history discovery failed; use --resume with a valid session or start a new session"
@@ -286,8 +289,12 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             }
         }
     } else {
-        Some(runtime(manager.create())?)
+        Some(runtime(runtime(manager.create())?.activate())?)
     };
+    manager.spawn_auto_prune(
+        session_settings.retention_days,
+        active_session.as_ref().map(|session| session.id()),
+    );
 
     if args.print || !args.prompt.is_empty() {
         runtime(print::run_print_mode(

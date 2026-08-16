@@ -1,18 +1,20 @@
+use super::manager::active_lease_target;
 use super::manager::{Session, SessionInternalDiagnostic, SessionManager};
 use super::metadata::{
     metadata_path_for_session, push_session_diagnostic, report_session_diagnostic,
     session_from_entry, session_metadata_for_listing,
 };
 use super::read::validate_session_id;
-use super::store::{remove_primary, validate_path_file};
+use super::store::{remove_primary, validate_existing_file, validate_path_file};
 use crate::persistence::CrossProcessFileLock;
 use std::{
-    fs,
-    path::Path,
+    fs, io,
+    path::{Path, PathBuf},
+    thread,
     time::{Duration, SystemTime},
 };
 
-pub(crate) const PRUNE_SESSIONS_DEFAULT_DAYS: u64 = 30;
+pub(crate) const PRUNE_SESSIONS_DEFAULT_DAYS: u64 = crate::config::DEFAULT_SESSION_RETENTION_DAYS;
 pub(crate) const PRUNE_SESSIONS_USAGE: &str =
     "usage: /prune-sessions [days]; days must be a positive integer";
 
@@ -142,7 +144,7 @@ struct PruneCandidatesReport {
     failures: Vec<PruneDeletionFailure>,
 }
 
-fn validated_history_path(root: &Path, id: &str) -> Option<std::path::PathBuf> {
+fn validated_history_path(root: &Path, id: &str) -> Option<PathBuf> {
     validate_session_id(id.to_string()).ok()?;
     let root_metadata = fs::symlink_metadata(root).ok()?;
     if root_metadata.file_type().is_symlink() || !root_metadata.file_type().is_dir() {
@@ -164,25 +166,385 @@ fn validated_history_path(root: &Path, id: &str) -> Option<std::path::PathBuf> {
     Some(history)
 }
 
+fn remove_metadata_sidecar(root: &Path, id: &str) -> io::Result<()> {
+    validate_session_id(id.to_string())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let path = root.join(format!("{id}.metadata.json"));
+    match validate_existing_file(&path) {
+        Ok(Some(_)) => fs::remove_file(path),
+        Ok(None) => Ok(()),
+        Err(error) => Err(io::Error::other(error.to_string())),
+    }
+}
+
+fn retention_cutoff(now: SystemTime, retention_days: u64) -> Option<SystemTime> {
+    let seconds = retention_days.checked_mul(86_400)?;
+    Some(
+        now.checked_sub(Duration::from_secs(seconds))
+            .unwrap_or(SystemTime::UNIX_EPOCH),
+    )
+}
+
+fn log_auto_prune_failure() {
+    eprintln!("warning: session operation=auto_prune category=session_jsonl failed");
+}
+
 impl SessionManager {
     pub(crate) fn prune_sessions(
         &self,
         retention_days: u64,
         active_session_id: Option<&str>,
     ) -> anyhow::Result<PruneSessionsReport> {
-        self.prune_sessions_with(
-            SystemTime::now(),
-            retention_days,
-            active_session_id,
-            |path| {
-                let id = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .and_then(|name| name.strip_suffix(".jsonl"))
-                    .unwrap_or_default();
-                remove_primary(&self.root, id)
-            },
-        )
+        self.prune_sessions_at(SystemTime::now(), retention_days, active_session_id)
+    }
+
+    fn prune_sessions_at(
+        &self,
+        now: SystemTime,
+        retention_days: u64,
+        active_session_id: Option<&str>,
+    ) -> anyhow::Result<PruneSessionsReport> {
+        self.prune_sessions_with(now, retention_days, active_session_id, |path| {
+            let id = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(".jsonl"))
+                .unwrap_or_default();
+            remove_primary(&self.root, id)
+        })
+    }
+
+    pub(crate) fn spawn_auto_prune(&self, retention_days: u64, active_session_id: Option<&str>) {
+        if retention_days == 0 {
+            return;
+        }
+        let manager = self.clone();
+        let active_session_id = active_session_id.map(str::to_string);
+        if thread::Builder::new()
+            .name("magi-session-auto-prune".to_string())
+            .spawn(move || {
+                manager.run_auto_prune(
+                    SystemTime::now(),
+                    retention_days,
+                    active_session_id.as_deref(),
+                );
+            })
+            .is_err()
+        {
+            log_auto_prune_failure();
+        }
+    }
+
+    fn run_auto_prune(
+        &self,
+        now: SystemTime,
+        retention_days: u64,
+        active_session_id: Option<&str>,
+    ) {
+        if retention_days == 0 {
+            return;
+        }
+        let Some(cutoff) = retention_cutoff(now, retention_days) else {
+            log_auto_prune_failure();
+            return;
+        };
+        match self.prune_sessions_at(now, retention_days, active_session_id) {
+            Ok(report) if report.failed_ids.is_empty() && report.diagnostics.is_empty() => {}
+            Ok(_) | Err(_) => log_auto_prune_failure(),
+        }
+        self.prune_subagent_sessions(cutoff, active_session_id);
+        Self::prune_orphan_sidecars(&self.root, cutoff, active_session_id);
+        Self::prune_orphan_sidecars(&self.root.join("subagents"), cutoff, None);
+        Self::prune_orphan_history(&self.root, cutoff);
+        Self::prune_orphan_history(&self.root.join("subagents"), cutoff);
+        self.prune_orphan_checkpoints(cutoff);
+    }
+
+    fn prune_subagent_sessions(&self, cutoff: SystemTime, active_session_id: Option<&str>) {
+        let root = self.root.join("subagents");
+        let Ok(root_metadata) = fs::symlink_metadata(&root) else {
+            return;
+        };
+        if root_metadata.file_type().is_symlink() || !root_metadata.file_type().is_dir() {
+            log_auto_prune_failure();
+            return;
+        }
+        let Ok(entries) = fs::read_dir(&root) else {
+            log_auto_prune_failure();
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                log_auto_prune_failure();
+                continue;
+            };
+            if !file_type.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let Some(id) = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(".jsonl"))
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            if validate_session_id(id.clone()).is_err() || active_session_id == Some(id.as_str()) {
+                continue;
+            }
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata
+                .modified()
+                .ok()
+                .is_none_or(|modified| modified >= cutoff)
+            {
+                continue;
+            }
+            let Some(_active_lease) =
+                (match CrossProcessFileLock::try_acquire(&active_lease_target(&path)) {
+                    Ok(lock) => lock,
+                    Err(_) => {
+                        log_auto_prune_failure();
+                        continue;
+                    }
+                })
+            else {
+                continue;
+            };
+            let Some(_lock_guard) = (match CrossProcessFileLock::try_acquire(&path) {
+                Ok(lock) => lock,
+                Err(_) => {
+                    log_auto_prune_failure();
+                    continue;
+                }
+            }) else {
+                continue;
+            };
+            let Ok(current_metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if current_metadata.file_type().is_symlink()
+                || !current_metadata.file_type().is_file()
+                || current_metadata
+                    .modified()
+                    .ok()
+                    .is_none_or(|modified| modified >= cutoff)
+            {
+                continue;
+            }
+            if remove_primary(&root, &id).is_err() {
+                log_auto_prune_failure();
+                continue;
+            }
+            if remove_metadata_sidecar(&root, &id).is_err() {
+                log_auto_prune_failure();
+            }
+            if let Some(history) = validated_history_path(&root, &id)
+                && fs::remove_dir_all(history).is_err()
+            {
+                log_auto_prune_failure();
+            }
+        }
+    }
+
+    fn prune_orphan_sidecars(root: &Path, cutoff: SystemTime, active_session_id: Option<&str>) {
+        let Ok(root_metadata) = fs::symlink_metadata(root) else {
+            return;
+        };
+        if root_metadata.file_type().is_symlink() || !root_metadata.file_type().is_dir() {
+            log_auto_prune_failure();
+            return;
+        }
+        let Ok(entries) = fs::read_dir(root) else {
+            log_auto_prune_failure();
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                log_auto_prune_failure();
+                continue;
+            };
+            if !file_type.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let Some(id) = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(".metadata.json"))
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            if validate_session_id(id.clone()).is_err() || active_session_id == Some(id.as_str()) {
+                continue;
+            }
+            let primary = root.join(format!("{id}.jsonl"));
+            if fs::symlink_metadata(primary).is_ok() {
+                continue;
+            }
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata
+                .modified()
+                .ok()
+                .is_none_or(|modified| modified >= cutoff)
+            {
+                continue;
+            }
+            let Ok(Some(_active_lease)) = CrossProcessFileLock::try_acquire(&active_lease_target(
+                &root.join(format!("{id}.jsonl")),
+            )) else {
+                continue;
+            };
+            if remove_metadata_sidecar(root, &id).is_err() {
+                log_auto_prune_failure();
+            }
+        }
+    }
+
+    fn prune_orphan_history(root: &Path, cutoff: SystemTime) {
+        let Ok(root_metadata) = fs::symlink_metadata(root) else {
+            return;
+        };
+        if root_metadata.file_type().is_symlink() || !root_metadata.file_type().is_dir() {
+            log_auto_prune_failure();
+            return;
+        }
+        let history_root = root.join(".history");
+        let Ok(metadata) = fs::symlink_metadata(&history_root) else {
+            return;
+        };
+        if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+            log_auto_prune_failure();
+            return;
+        }
+        let Ok(entries) = fs::read_dir(&history_root) else {
+            log_auto_prune_failure();
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                log_auto_prune_failure();
+                continue;
+            };
+            if !file_type.is_dir() || file_type.is_symlink() {
+                continue;
+            }
+            let Some(id) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if validate_session_id(id.clone()).is_err()
+                || fs::symlink_metadata(root.join(format!("{id}.jsonl"))).is_ok()
+            {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata
+                .modified()
+                .ok()
+                .is_none_or(|modified| modified >= cutoff)
+            {
+                continue;
+            }
+            let Ok(Some(_active_lease)) = CrossProcessFileLock::try_acquire(&active_lease_target(
+                &root.join(format!("{id}.jsonl")),
+            )) else {
+                continue;
+            };
+            if fs::remove_dir_all(path).is_err() {
+                log_auto_prune_failure();
+            }
+        }
+    }
+
+    fn prune_orphan_checkpoints(&self, cutoff: SystemTime) {
+        let Some(parent) = self.root.parent() else {
+            return;
+        };
+        let checkpoint_root = parent.join("checkpoints");
+        let ledgers = checkpoint_root.join("ledgers");
+        let subagent_root = self.root.join("subagents");
+        let store = crate::checkpoints::CheckpointStore::new(checkpoint_root);
+        match fs::symlink_metadata(&ledgers) {
+            Ok(metadata) if !metadata.file_type().is_symlink() && metadata.file_type().is_dir() => {
+                let Ok(entries) = fs::read_dir(&ledgers) else {
+                    log_auto_prune_failure();
+                    return;
+                };
+                for entry in entries.flatten() {
+                    let Ok(file_type) = entry.file_type() else {
+                        log_auto_prune_failure();
+                        continue;
+                    };
+                    if !file_type.is_file() || file_type.is_symlink() {
+                        continue;
+                    }
+                    let path = entry.path();
+                    let Some(id) = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(|name| name.strip_suffix(".jsonl"))
+                        .map(str::to_string)
+                    else {
+                        continue;
+                    };
+                    if validate_session_id(id.clone()).is_err()
+                        || fs::symlink_metadata(self.root.join(format!("{id}.jsonl"))).is_ok()
+                        || fs::symlink_metadata(subagent_root.join(format!("{id}.jsonl"))).is_ok()
+                    {
+                        continue;
+                    }
+                    let Ok(metadata) = fs::symlink_metadata(&path) else {
+                        continue;
+                    };
+                    if metadata
+                        .modified()
+                        .ok()
+                        .is_none_or(|modified| modified >= cutoff)
+                    {
+                        continue;
+                    }
+                    let Ok(Some(_primary_lease)) = CrossProcessFileLock::try_acquire(
+                        &active_lease_target(&self.root.join(format!("{id}.jsonl"))),
+                    ) else {
+                        continue;
+                    };
+                    let Ok(Some(_subagent_lease)) = CrossProcessFileLock::try_acquire(
+                        &active_lease_target(&subagent_root.join(format!("{id}.jsonl"))),
+                    ) else {
+                        continue;
+                    };
+                    if store.prune_session(&id).is_err() {
+                        log_auto_prune_failure();
+                    }
+                }
+            }
+            Ok(_) => {
+                log_auto_prune_failure();
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => log_auto_prune_failure(),
+        }
+        if store.prune_unreferenced_blobs().is_err() {
+            log_auto_prune_failure();
+        }
+    }
+    #[cfg(test)]
+    fn auto_prune_sessions_for_test(
+        &self,
+        now: SystemTime,
+        retention_days: u64,
+        active_session_id: Option<&str>,
+    ) {
+        self.run_auto_prune(now, retention_days, active_session_id);
     }
 
     fn prune_sessions_with(
@@ -224,9 +586,27 @@ impl SessionManager {
                 report.skipped_active_id = Some(id);
                 continue;
             }
-            let _lock_guard = match CrossProcessFileLock::acquire(candidate.session.path()) {
-                Ok(guard) => guard,
+            let _active_lease = match CrossProcessFileLock::try_acquire(&active_lease_target(
+                candidate.session.path(),
+            )) {
+                Ok(Some(guard)) => guard,
+                Ok(None) => {
+                    report.skipped_active_id = Some(id);
+                    continue;
+                }
                 Err(_) => {
+                    record_prune_failure(
+                        &mut report,
+                        id,
+                        "lock",
+                        "could not lock session for deletion",
+                    );
+                    continue;
+                }
+            };
+            let _lock_guard = match CrossProcessFileLock::try_acquire(candidate.session.path()) {
+                Ok(Some(guard)) => guard,
+                Ok(None) | Err(_) => {
                     record_prune_failure(
                         &mut report,
                         id,
@@ -269,6 +649,13 @@ impl SessionManager {
                             &mut report.diagnostics,
                             Some(id.clone()),
                             format!("failed to prune archived session history: {error}"),
+                        );
+                    }
+                    if let Err(error) = remove_metadata_sidecar(&self.root, &id) {
+                        push_session_diagnostic(
+                            &mut report.diagnostics,
+                            Some(id.clone()),
+                            format!("failed to prune session metadata sidecar: {error}"),
                         );
                     }
                     if let Some(parent) = self.root.parent() {
@@ -349,7 +736,7 @@ impl SessionManager {
                 );
                 continue;
             }
-            let session = Session { id, path };
+            let session = Session::new(id, path);
             let metadata = match session_metadata_for_listing(&session) {
                 Ok(metadata) => metadata,
                 Err(error) => {
@@ -454,6 +841,7 @@ mod tests {
         assert_eq!(report.diagnostics.len(), 1);
         assert!(report.diagnostics[0].message.contains("invalid session"));
         assert!(!old.path().exists());
+        assert!(!metadata_path_for_session(&old).exists());
         assert!(active.path().exists());
         assert!(new.path().exists());
         assert!(invalid.exists());
@@ -463,6 +851,27 @@ mod tests {
             report.summary(),
             "pruned 1 sessions older than 30 days; skipped active session"
         );
+    }
+
+    #[test]
+    fn auto_prune_preserves_active_top_level_session() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-auto").unwrap();
+        active
+            .append(&event_at(&active, temp.path(), 2025, 1, 1))
+            .unwrap();
+        let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
+
+        manager.auto_prune_sessions_for_test(now, 30, None);
+
+        assert!(active.path().exists());
+        assert!(metadata_path_for_session(&active).exists());
+
+        let path = active.path().to_path_buf();
+        drop(active);
+        manager.auto_prune_sessions_for_test(now, 30, None);
+        assert!(!path.exists());
     }
 
     #[test]
@@ -555,52 +964,191 @@ mod tests {
     }
 
     #[test]
-    fn prune_sessions_rechecks_activity_under_lock_during_append() {
+    fn prune_sessions_skips_clone_shared_writer_lease() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let now = SystemTime::from(Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap());
-        for iteration in 0..16 {
-            let session = manager.open(format!("append-race-{iteration}")).unwrap();
-            append_event_at(&session, temp.path(), 2025, 12, 1);
-
-            let append_session = session.clone();
-            let cwd = temp.path().to_path_buf();
-            let handle = std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_micros(50 * iteration));
-                append_session
-                    .append(&event_at(&append_session, &cwd, 2026, 1, 30))
-                    .unwrap();
-            });
-
-            let report = manager
-                .prune_sessions_for_test(now, 30, None, |path| fs::remove_file(path))
+        let session = manager.open("clone-writer").unwrap();
+        session
+            .append(&event_at(&session, temp.path(), 2025, 12, 1))
+            .unwrap();
+        let append_session = session.clone();
+        let cwd = temp.path().to_path_buf();
+        std::thread::spawn(move || {
+            append_session
+                .append(&event_at(&append_session, &cwd, 2025, 12, 2))
                 .unwrap();
-            handle.join().unwrap();
+        })
+        .join()
+        .unwrap();
 
-            // Valid outcomes under the lock:
-            //  1. re-check saw the session become active -> skipped deletion, file has BOTH events
-            //  2. append landed after prune finished -> file recreated with only the recent event
-            // Either way there is no mid-write data loss.
-            assert!(
-                session.path().exists(),
-                "iteration {iteration}: JSONL missing"
-            );
-            let events = session.read_events_tolerant().unwrap().events;
-            let has_recent = events.iter().any(|event| {
-                event.timestamp == Utc.with_ymd_and_hms(2026, 1, 30, 0, 0, 0).unwrap()
-            });
-            assert!(has_recent, "iteration {iteration}: recent event lost");
-            if !report.deleted_ids.contains(&session.id().to_string()) {
-                // Prune skipped this session: the old event must still be present.
-                let has_old = events.iter().any(|event| {
-                    event.timestamp == Utc.with_ymd_and_hms(2025, 12, 1, 0, 0, 0).unwrap()
-                });
-                assert!(
-                    has_old,
-                    "iteration {iteration}: session skipped by prune but old event missing"
-                );
-            }
+        let report = manager
+            .prune_sessions_for_test(now, 30, None, |path| fs::remove_file(path))
+            .unwrap();
+
+        assert!(report.deleted_ids.is_empty());
+        assert_eq!(report.skipped_active_id.as_deref(), Some("clone-writer"));
+        assert_eq!(session.read_events().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn auto_prune_zero_retention_does_not_delete_sessions() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("retained").unwrap();
+        append_event_at(&session, temp.path(), 2025, 1, 1);
+
+        manager.auto_prune_sessions_for_test(SystemTime::now(), 0, None);
+
+        assert!(session.path().exists());
+        assert!(metadata_path_for_session(&session).exists());
+    }
+
+    #[test]
+    fn auto_prune_subagents_removes_old_artifacts_keeps_fresh_and_skips_locked() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let manager = SessionManager::new(root.clone());
+        let subagents = SessionManager::new(root.join("subagents"));
+        let old = subagents.open("old-child").unwrap();
+        let fresh = subagents.open("fresh-child").unwrap();
+        let locked = subagents.open("locked-child").unwrap();
+        for session in [&old, &fresh, &locked] {
+            session
+                .append(&SessionEvent::new(
+                    "tool_call",
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    json!({"name":"read"}),
+                ))
+                .unwrap();
+            session.release_active_lease_for_test();
         }
+        crate::sessions::store::secure_test_session_root(&root);
+        let now = SystemTime::now();
+        let old_time = now - Duration::from_secs(2 * 86_400);
+        for session in [&old, &locked] {
+            set_modified(session.path(), old_time);
+            set_modified(&metadata_path_for_session(session), old_time);
+        }
+        let history = root.join("subagents/.history").join(old.id());
+        fs::create_dir_all(&history).unwrap();
+        fs::write(history.join("1.jsonl"), "archived").unwrap();
+        let _lock_guard = CrossProcessFileLock::acquire(locked.path()).unwrap();
+
+        manager.auto_prune_sessions_for_test(now, 1, None);
+
+        assert!(!old.path().exists());
+        assert!(!metadata_path_for_session(&old).exists());
+        assert!(!history.exists());
+        assert!(fresh.path().exists());
+        assert!(metadata_path_for_session(&fresh).exists());
+        assert!(locked.path().exists());
+        assert!(metadata_path_for_session(&locked).exists());
+    }
+
+    #[test]
+    fn auto_prune_orphan_sidecars_uses_age_and_keeps_live_or_fresh_entries() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let manager = SessionManager::new(root.clone());
+        let live = manager.open("live").unwrap();
+        live.append(&SessionEvent::new(
+            "user_input",
+            live.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"live"}),
+        ))
+        .unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let old_orphan = root.join("old-orphan.metadata.json");
+        let fresh_orphan = root.join("fresh-orphan.metadata.json");
+        fs::write(&old_orphan, "{} ").unwrap();
+        fs::write(&fresh_orphan, "{} ").unwrap();
+        crate::sessions::store::secure_test_session_root(&root);
+        let now = SystemTime::now();
+        set_modified(&old_orphan, now - Duration::from_secs(2 * 86_400));
+
+        manager.auto_prune_sessions_for_test(now, 1, None);
+
+        assert!(!old_orphan.exists());
+        assert!(fresh_orphan.exists());
+        assert!(live.path().exists());
+        assert!(metadata_path_for_session(&live).exists());
+    }
+
+    #[test]
+    fn auto_prune_retries_orphan_history_and_checkpoint_cleanup() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let manager = SessionManager::new(root.clone());
+        fs::create_dir_all(&root).unwrap();
+        crate::sessions::store::secure_test_session_root(&root);
+        let history = root.join(".history/orphaned");
+        let subagent_history = root.join("subagents/.history/orphaned-child");
+        fs::create_dir_all(&history).unwrap();
+        fs::create_dir_all(&subagent_history).unwrap();
+        fs::write(history.join("1.jsonl"), "archived").unwrap();
+        fs::write(subagent_history.join("1.jsonl"), "archived").unwrap();
+        let ledger = temp.path().join("checkpoints/ledgers/orphaned.jsonl");
+        fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+        fs::write(&ledger, "{}").unwrap();
+        let now = SystemTime::now();
+        let old = now - Duration::from_secs(2 * 86_400);
+        fs::File::open(&history).unwrap().set_modified(old).unwrap();
+        fs::File::open(&subagent_history)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        set_modified(&ledger, old);
+
+        manager.auto_prune_sessions_for_test(now, 1, None);
+
+        assert!(!history.exists());
+        assert!(!subagent_history.exists());
+        assert!(!ledger.exists());
+
+        let orphan_blob = temp.path().join("checkpoints/blobs/unreferenced");
+        fs::create_dir_all(orphan_blob.parent().unwrap()).unwrap();
+        fs::write(&orphan_blob, "orphan").unwrap();
+        manager.auto_prune_sessions_for_test(now, 1, None);
+        assert!(!orphan_blob.exists());
+    }
+
+    #[test]
+    fn auto_prune_preserves_checkpoint_ledger_for_active_subagent_without_primary() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let manager = SessionManager::new(root.clone());
+        let active = SessionManager::new(root.join("subagents"))
+            .create()
+            .unwrap()
+            .activate()
+            .unwrap();
+        let ledger = temp
+            .path()
+            .join("checkpoints/ledgers")
+            .join(format!("{}.jsonl", active.id()));
+        fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+        fs::write(&ledger, "{}").unwrap();
+        let now = SystemTime::now();
+        set_modified(&ledger, now - Duration::from_secs(2 * 86_400));
+
+        manager.auto_prune_sessions_for_test(now, 1, None);
+        assert!(ledger.exists());
+
+        drop(active);
+        manager.auto_prune_sessions_for_test(now, 1, None);
+        assert!(!ledger.exists());
+    }
+
+    fn set_modified(path: &Path, modified: SystemTime) {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
     }
 
     fn lock_path_for_session(session: &Session) -> std::path::PathBuf {
@@ -612,6 +1160,7 @@ mod tests {
         session
             .append(&event_at(session, cwd, year, month, day))
             .unwrap();
+        session.release_active_lease_for_test();
     }
 
     fn event_at(session: &Session, cwd: &Path, year: i32, month: u32, day: u32) -> SessionEvent {

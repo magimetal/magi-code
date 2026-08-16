@@ -191,6 +191,14 @@ struct JsonlMarker {
     modified_ns: Option<u128>,
 }
 
+impl JsonlMarker {
+    fn from_metadata(metadata: &fs::Metadata) -> Self {
+        Self {
+            len: metadata.len(),
+            modified_ns: metadata.modified().ok().map(system_time_ns),
+        }
+    }
+}
 impl SessionManager {
     pub(crate) fn list_metadata_summaries(&self) -> anyhow::Result<Vec<SessionMetadataSummary>> {
         Ok(self.list_metadata_report()?.summaries)
@@ -241,7 +249,7 @@ impl SessionManager {
                 );
                 continue;
             }
-            let session = Session { id, path };
+            let session = Session::new(id, path);
             match session_metadata_summary(session) {
                 Ok(summary) => summaries.push(summary),
                 Err(error) => push_session_diagnostic(
@@ -286,11 +294,7 @@ fn jsonl_marker(session: &Session) -> anyhow::Result<JsonlMarker> {
     let Some(file) = super::store::open_existing_primary(root, &session.id)? else {
         anyhow::bail!("session JSONL is missing");
     };
-    let metadata = file.metadata()?;
-    Ok(JsonlMarker {
-        len: metadata.len(),
-        modified_ns: metadata.modified().ok().map(system_time_ns),
-    })
+    Ok(JsonlMarker::from_metadata(&file.metadata()?))
 }
 
 fn jsonl_modified_time(session: &Session) -> Option<SystemTime> {
@@ -359,10 +363,25 @@ fn read_session_metadata(session: &Session) -> anyhow::Result<Option<SessionMeta
     read_session_metadata_with_policy(session, true)
 }
 
-pub(crate) fn read_session_metadata_for_append(
+pub(crate) fn metadata_for_append(
     session: &Session,
-) -> anyhow::Result<Option<SessionMetadataRecord>> {
-    read_session_metadata_with_policy(session, false)
+    current_metadata: &fs::Metadata,
+) -> anyhow::Result<SessionMetadataRecord> {
+    let marker = JsonlMarker::from_metadata(current_metadata);
+    if let Some(record) = session
+        .metadata_cache()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("session metadata cache was poisoned"))?
+        .clone()
+        && record.complete
+        && record.jsonl_len == marker.len
+        && record.jsonl_modified_ns == marker.modified_ns
+    {
+        return Ok(record);
+    }
+    let record = rebuild_session_metadata_record_from_jsonl(session)?;
+    cache_session_metadata(session, Some(record.clone()))?;
+    Ok(record)
 }
 fn write_session_metadata(session: &Session, record: &SessionMetadataRecord) -> anyhow::Result<()> {
     let path = metadata_path_for_session(session);
@@ -371,7 +390,7 @@ fn write_session_metadata(session: &Session, record: &SessionMetadataRecord) -> 
     atomic_write_with_permissions(&path, &bytes, Some(super::store::SESSION_FILE_MODE))
 }
 
-pub(crate) fn rebuild_session_metadata_from_jsonl(
+fn rebuild_session_metadata_record_from_jsonl(
     session: &Session,
 ) -> anyhow::Result<SessionMetadataRecord> {
     validate_session_id(session.id.clone())?;
@@ -390,6 +409,29 @@ pub(crate) fn rebuild_session_metadata_from_jsonl(
     record.jsonl_len = final_marker.len;
     record.jsonl_modified_ns = final_marker.modified_ns;
     record.complete = initial_marker == final_marker;
+    Ok(record)
+}
+
+fn cache_session_metadata(
+    session: &Session,
+    record: Option<SessionMetadataRecord>,
+) -> anyhow::Result<()> {
+    *session
+        .metadata_cache()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("session metadata cache was poisoned"))? = record;
+    Ok(())
+}
+
+pub(crate) fn invalidate_session_metadata_cache(session: &Session) -> anyhow::Result<()> {
+    cache_session_metadata(session, None)
+}
+
+pub(crate) fn rebuild_session_metadata_from_jsonl(
+    session: &Session,
+) -> anyhow::Result<SessionMetadataRecord> {
+    let record = rebuild_session_metadata_record_from_jsonl(session)?;
+    cache_session_metadata(session, Some(record.clone()))?;
     if let Err(error) = write_session_metadata(session, &record) {
         report_session_diagnostic(
             SessionDiagnosticOperation::Metadata,
@@ -410,6 +452,7 @@ pub(crate) fn write_rotated_session_metadata(
     record.jsonl_len = final_marker.len;
     record.jsonl_modified_ns = final_marker.modified_ns;
     record.complete = true;
+    cache_session_metadata(session, Some(record.clone()))?;
     write_session_metadata(session, &record)
 }
 
@@ -417,6 +460,7 @@ pub(crate) fn session_metadata_for_listing(
     session: &Session,
 ) -> anyhow::Result<SessionMetadataRecord> {
     if let Some(record) = read_session_metadata(session)? {
+        cache_session_metadata(session, Some(record.clone()))?;
         return Ok(record);
     }
     rebuild_session_metadata_from_jsonl(session)
@@ -444,18 +488,45 @@ pub(crate) fn update_session_metadata_after_append_batch(
     session: &Session,
     previous: Option<SessionMetadataRecord>,
     events: &[SessionEvent],
+    sidecar_exists: bool,
 ) -> anyhow::Result<()> {
-    let mut record = match previous {
-        Some(record) => record,
-        None => SessionMetadataRecord::empty(session, jsonl_marker(session)?, false),
-    };
+    let mut record = previous.unwrap_or_else(|| {
+        SessionMetadataRecord::empty(
+            session,
+            JsonlMarker {
+                len: 0,
+                modified_ns: None,
+            },
+            false,
+        )
+    });
+    let was_complete = record.complete;
     for event in events {
         record.apply_event(event);
     }
     let marker = jsonl_marker(session)?;
     record.jsonl_len = marker.len;
     record.jsonl_modified_ns = marker.modified_ns;
-    write_session_metadata(session, &record)
+    record.complete = true;
+    let requires_write = !sidecar_exists
+        || events.iter().any(|event| {
+            matches!(
+                event.kind(),
+                Some(
+                    SessionEventKind::SessionTitle
+                        | SessionEventKind::UserInput
+                        | SessionEventKind::AssistantOutput
+                        | SessionEventKind::TurnStatus
+                )
+            )
+        })
+        || (!was_complete && record.complete);
+    // Crash semantics: JSONL is durable before this cache/sidecar update; marker mismatch forces a bounded rebuild after restart.
+    cache_session_metadata(session, Some(record.clone()))?;
+    if requires_write {
+        write_session_metadata(session, &record)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn latest_valid_compaction_checkpoint(
@@ -611,8 +682,9 @@ mod tests {
         SESSION_TITLE_EVENT, record_session_compaction, record_session_event, record_session_title,
     };
     use super::*;
-    use chrono::{TimeZone, Timelike};
+    use chrono::TimeZone;
     use serde_json::json;
+    use std::io::Write;
     use tempfile::TempDir;
 
     #[test]
@@ -1103,6 +1175,113 @@ mod tests {
     }
 
     #[test]
+    fn metadata_sidecar_debounces_mid_turn_events_and_rebuilds_stale_cache() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"first prompt"}),
+            ))
+            .unwrap();
+        let sidecar_path = metadata_path_for_session(&session);
+        let before_tool_call = fs::read(&sidecar_path).unwrap();
+        session
+            .append(&SessionEvent::new(
+                "tool_call",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"name":"read"}),
+            ))
+            .unwrap();
+        assert_eq!(fs::read(&sidecar_path).unwrap(), before_tool_call);
+
+        let external_input = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"second prompt"}),
+        );
+        let mut external_line = serde_json::to_vec(&external_input).unwrap();
+        external_line.push(b'\n');
+        fs::OpenOptions::new()
+            .append(true)
+            .open(session.path())
+            .unwrap()
+            .write_all(&external_line)
+            .unwrap();
+
+        session
+            .append(&SessionEvent::new(
+                "assistant_output",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"answer"}),
+            ))
+            .unwrap();
+        let rebuilt: SessionMetadataRecord =
+            serde_json::from_slice(&fs::read(&sidecar_path).unwrap()).unwrap();
+        assert_eq!(
+            rebuilt.first_user_input_text.as_deref(),
+            Some("first prompt")
+        );
+        assert_eq!(rebuilt.user_input_count, 2);
+
+        session
+            .append(&SessionEvent::new(
+                "session_title",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"title":"Boundary title"}),
+            ))
+            .unwrap();
+        let titled: SessionMetadataRecord =
+            serde_json::from_slice(&fs::read(&sidecar_path).unwrap()).unwrap();
+        assert_eq!(titled.latest_title.as_deref(), Some("Boundary title"));
+    }
+
+    #[test]
+    fn append_rebuilds_matching_incomplete_cached_metadata() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"retained prompt"}),
+            ))
+            .unwrap();
+        let marker = JsonlMarker::from_metadata(&fs::metadata(session.path()).unwrap());
+        cache_session_metadata(
+            &session,
+            Some(SessionMetadataRecord::empty(&session, marker, false)),
+        )
+        .unwrap();
+
+        session
+            .append(&SessionEvent::new(
+                "assistant_output",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"answer"}),
+            ))
+            .unwrap();
+
+        let record = read_complete_session_metadata(&session).unwrap().unwrap();
+        assert!(record.complete);
+        assert_eq!(record.user_input_count, 1);
+        assert_eq!(
+            record.first_user_input_text.as_deref(),
+            Some("retained prompt")
+        );
+    }
+
+    #[test]
     fn metadata_indexes_first_session_path_and_keeps_legacy_missing_path_none() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
@@ -1225,7 +1404,7 @@ mod tests {
     }
 
     #[test]
-    fn append_without_metadata_writes_incomplete_sidecar_without_jsonl_rebuild() {
+    fn append_without_metadata_rebuilds_sidecar_before_mid_turn_append() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.open("missing-sidecar").unwrap();
@@ -1255,8 +1434,8 @@ mod tests {
         let append_record: SessionMetadataRecord =
             serde_json::from_slice(&fs::read(metadata_path_for_session(&session)).unwrap())
                 .unwrap();
-        assert!(!append_record.complete);
-        assert_eq!(append_record.latest_title, None);
+        assert!(append_record.complete);
+        assert_eq!(append_record.latest_title.as_deref(), Some("Old Title"));
 
         let summaries = manager.list_metadata_summaries().unwrap();
         let rebuilt: SessionMetadataRecord =
@@ -1369,7 +1548,8 @@ mod tests {
 
         assert!(tolerant.diagnostics.is_empty());
         assert_eq!(tolerant.events.len(), 16);
-        assert_eq!(record.latest_activity_timestamp.unwrap().second(), 15);
+        assert!(record.complete);
+        assert!(record.jsonl_len < fs::metadata(session.path()).unwrap().len());
     }
 
     fn append_event_at(session: &Session, cwd: &Path, year: i32, month: u32, day: u32) {

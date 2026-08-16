@@ -1,7 +1,7 @@
 use super::event::{SessionEvent, SessionEventKind};
 use super::manager::Session;
 use super::metadata::{
-    metadata_path_for_session, read_session_metadata_for_append, report_session_diagnostic,
+    metadata_for_append, metadata_path_for_session, report_session_diagnostic,
     update_session_metadata_after_append_batch,
 };
 use super::read::validate_session_id;
@@ -411,6 +411,8 @@ fn rotate_session_history_with_injected_failure(
         remove_validated_rotation_temp(&temporary);
         return Err(error.into());
     }
+    super::metadata::invalidate_session_metadata_cache(session)
+        .map_err(CompactionRotationError::post_commit)?;
     if injected_failure == Some(CompactionRotationStage::PostCommit) {
         return Err(CompactionRotationError::post_commit(
             "injected failure after active checkpoint commit",
@@ -737,6 +739,8 @@ impl Session {
             SessionAppendError::NotWritten("session file has no parent".to_string())
         })?;
         super::store::prepare_session_root(parent).map_err(|error| not_written(&error))?;
+        self.ensure_active_lease()
+            .map_err(|error| not_written(&error))?;
         let mut line = Vec::new();
         for event in &mut events {
             validate_session_id(event.session_id.clone()).map_err(|error| not_written(&error))?;
@@ -754,18 +758,44 @@ impl Session {
         })?;
         let _file_guard =
             CrossProcessFileLock::acquire(&self.path).map_err(|error| not_written(&error))?;
-        let previous_metadata = read_session_metadata_for_append(self).ok().flatten();
         let (mut file, is_new_session_file) =
             super::store::open_primary(parent, &self.id).map_err(|error| not_written(&error))?;
-        let pre_append_len = file.metadata().map_err(|error| not_written(&error))?.len();
+        let pre_append_metadata = file.metadata().map_err(|error| not_written(&error))?;
+        let mut metadata_rebuild_error = None;
+        let previous_metadata = if is_new_session_file {
+            None
+        } else {
+            match metadata_for_append(self, &pre_append_metadata) {
+                Ok(record) => Some(record),
+                Err(error) => {
+                    metadata_rebuild_error = Some(error);
+                    None
+                }
+            }
+        };
+        let pre_append_len = pre_append_metadata.len();
         append_event_line_durably(&mut file, &line, pre_append_len)?;
         if is_new_session_file {
             sync_session_parent_dir(parent)
                 .map_err(|error| SessionAppendError::Uncertain(error.to_string()))?;
         }
-        if let Err(error) =
-            update_session_metadata_after_append_batch(self, previous_metadata, &events)
-        {
+        if let Some(error) = metadata_rebuild_error {
+            report_session_diagnostic(
+                super::metadata::SessionDiagnosticOperation::Metadata,
+                &metadata_path_for_session(self),
+                &error,
+            );
+            // ponytail: JSONL is durable even when bounded metadata rebuild fails; next append or
+            // reader retries from source of truth instead of risking an incomplete sidecar.
+            return Ok(SessionAppendOutcome::DurableJsonlMetadataUpdateFailed);
+        }
+        let sidecar_exists = fs::symlink_metadata(metadata_path_for_session(self)).is_ok();
+        if let Err(error) = update_session_metadata_after_append_batch(
+            self,
+            previous_metadata,
+            &events,
+            sidecar_exists,
+        ) {
             report_session_diagnostic(
                 super::metadata::SessionDiagnosticOperation::Metadata,
                 &metadata_path_for_session(self),
@@ -808,6 +838,33 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::TempDir;
+
+    #[test]
+    fn retention_safety_shares_writer_lease_across_independent_handles() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let first = manager.open("shared-writer").unwrap();
+        let second = manager.open("shared-writer").unwrap();
+
+        first
+            .append(&SessionEvent::new(
+                "user_input",
+                first.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"first"}),
+            ))
+            .unwrap();
+        second
+            .append(&SessionEvent::new(
+                "assistant_output",
+                second.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"second"}),
+            ))
+            .unwrap();
+
+        assert_eq!(first.read_events().unwrap().len(), 2);
+    }
 
     #[test]
     fn session_title_redacts_credentials_before_persistence() {
