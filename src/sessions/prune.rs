@@ -255,7 +255,8 @@ impl SessionManager {
         self.prune_subagent_sessions(cutoff, active_session_id);
         Self::prune_orphan_sidecars(&self.root, cutoff, active_session_id);
         Self::prune_orphan_sidecars(&self.root.join("subagents"), cutoff, None);
-        self.prune_orphan_history(cutoff);
+        Self::prune_orphan_history(&self.root, cutoff);
+        Self::prune_orphan_history(&self.root.join("subagents"), cutoff);
         self.prune_orphan_checkpoints(cutoff);
     }
 
@@ -406,8 +407,15 @@ impl SessionManager {
         }
     }
 
-    fn prune_orphan_history(&self, cutoff: SystemTime) {
-        let history_root = self.root.join(".history");
+    fn prune_orphan_history(root: &Path, cutoff: SystemTime) {
+        let Ok(root_metadata) = fs::symlink_metadata(root) else {
+            return;
+        };
+        if root_metadata.file_type().is_symlink() || !root_metadata.file_type().is_dir() {
+            log_auto_prune_failure();
+            return;
+        }
+        let history_root = root.join(".history");
         let Ok(metadata) = fs::symlink_metadata(&history_root) else {
             return;
         };
@@ -431,7 +439,7 @@ impl SessionManager {
                 continue;
             };
             if validate_session_id(id.clone()).is_err()
-                || fs::symlink_metadata(self.root.join(format!("{id}.jsonl"))).is_ok()
+                || fs::symlink_metadata(root.join(format!("{id}.jsonl"))).is_ok()
             {
                 continue;
             }
@@ -447,7 +455,7 @@ impl SessionManager {
                 continue;
             }
             let Ok(Some(_active_lease)) = CrossProcessFileLock::try_acquire(&active_lease_target(
-                &self.root.join(format!("{id}.jsonl")),
+                &root.join(format!("{id}.jsonl")),
             )) else {
                 continue;
             };
@@ -463,6 +471,7 @@ impl SessionManager {
         };
         let checkpoint_root = parent.join("checkpoints");
         let ledgers = checkpoint_root.join("ledgers");
+        let subagent_root = self.root.join("subagents");
         let store = crate::checkpoints::CheckpointStore::new(checkpoint_root);
         match fs::symlink_metadata(&ledgers) {
             Ok(metadata) if !metadata.file_type().is_symlink() && metadata.file_type().is_dir() => {
@@ -489,6 +498,7 @@ impl SessionManager {
                     };
                     if validate_session_id(id.clone()).is_err()
                         || fs::symlink_metadata(self.root.join(format!("{id}.jsonl"))).is_ok()
+                        || fs::symlink_metadata(subagent_root.join(format!("{id}.jsonl"))).is_ok()
                     {
                         continue;
                     }
@@ -502,8 +512,13 @@ impl SessionManager {
                     {
                         continue;
                     }
-                    let Ok(Some(_active_lease)) = CrossProcessFileLock::try_acquire(
+                    let Ok(Some(_primary_lease)) = CrossProcessFileLock::try_acquire(
                         &active_lease_target(&self.root.join(format!("{id}.jsonl"))),
+                    ) else {
+                        continue;
+                    };
+                    let Ok(Some(_subagent_lease)) = CrossProcessFileLock::try_acquire(
+                        &active_lease_target(&subagent_root.join(format!("{id}.jsonl"))),
                     ) else {
                         continue;
                     };
@@ -1089,19 +1104,27 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         crate::sessions::store::secure_test_session_root(&root);
         let history = root.join(".history/orphaned");
+        let subagent_history = root.join("subagents/.history/orphaned-child");
         fs::create_dir_all(&history).unwrap();
+        fs::create_dir_all(&subagent_history).unwrap();
         fs::write(history.join("1.jsonl"), "archived").unwrap();
+        fs::write(subagent_history.join("1.jsonl"), "archived").unwrap();
         let ledger = temp.path().join("checkpoints/ledgers/orphaned.jsonl");
         fs::create_dir_all(ledger.parent().unwrap()).unwrap();
         fs::write(&ledger, "{}").unwrap();
         let now = SystemTime::now();
         let old = now - Duration::from_secs(2 * 86_400);
         fs::File::open(&history).unwrap().set_modified(old).unwrap();
+        fs::File::open(&subagent_history)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
         set_modified(&ledger, old);
 
         manager.auto_prune_sessions_for_test(now, 1, None);
 
         assert!(!history.exists());
+        assert!(!subagent_history.exists());
         assert!(!ledger.exists());
 
         let orphan_blob = temp.path().join("checkpoints/blobs/unreferenced");
@@ -1109,6 +1132,33 @@ mod tests {
         fs::write(&orphan_blob, "orphan").unwrap();
         manager.auto_prune_sessions_for_test(now, 1, None);
         assert!(!orphan_blob.exists());
+    }
+
+    #[test]
+    fn auto_prune_preserves_checkpoint_ledger_for_active_subagent_without_primary() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        let manager = SessionManager::new(root.clone());
+        let active = SessionManager::new(root.join("subagents"))
+            .create()
+            .unwrap()
+            .activate()
+            .unwrap();
+        let ledger = temp
+            .path()
+            .join("checkpoints/ledgers")
+            .join(format!("{}.jsonl", active.id()));
+        fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+        fs::write(&ledger, "{}").unwrap();
+        let now = SystemTime::now();
+        set_modified(&ledger, now - Duration::from_secs(2 * 86_400));
+
+        manager.auto_prune_sessions_for_test(now, 1, None);
+        assert!(ledger.exists());
+
+        drop(active);
+        manager.auto_prune_sessions_for_test(now, 1, None);
+        assert!(!ledger.exists());
     }
 
     fn set_modified(path: &Path, modified: SystemTime) {

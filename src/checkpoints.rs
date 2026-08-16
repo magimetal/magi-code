@@ -48,7 +48,7 @@ impl CheckpointStore {
     }
 
     fn mutation_lock_target(&self) -> PathBuf {
-        self.root.join("checkpoint-store")
+        self.root.with_file_name("checkpoint-store")
     }
 
     fn lock_mutations(&self) -> anyhow::Result<CrossProcessFileLock> {
@@ -150,7 +150,13 @@ impl CheckpointStore {
     }
 
     pub(crate) fn prune_session(&self, session_id: &str) -> anyhow::Result<()> {
+        if !self.validate_deletion_directories()? {
+            return Ok(());
+        }
         let _mutation_lock = self.lock_mutations()?;
+        if !self.validate_deletion_directories()? {
+            return Ok(());
+        }
         let ledger = self.ledger_path(session_id);
         if ledger.exists() {
             fs::remove_file(&ledger)?;
@@ -159,8 +165,32 @@ impl CheckpointStore {
     }
 
     pub(crate) fn prune_unreferenced_blobs(&self) -> anyhow::Result<()> {
+        if !self.validate_deletion_directories()? {
+            return Ok(());
+        }
         let _mutation_lock = self.lock_mutations()?;
+        if !self.validate_deletion_directories()? {
+            return Ok(());
+        }
         self.prune_unreferenced_blobs_locked()
+    }
+
+    fn validate_deletion_directories(&self) -> anyhow::Result<bool> {
+        if !validate_owned_directory(&self.root)? {
+            return Ok(false);
+        }
+        for path in [self.ledgers_dir(), self.blobs_dir()] {
+            match fs::symlink_metadata(&path) {
+                Ok(_) => {
+                    if !validate_owned_directory(&path)? {
+                        anyhow::bail!("unsafe checkpoint directory: {}", path.display());
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(true)
     }
 
     fn prune_unreferenced_blobs_locked(&self) -> anyhow::Result<()> {
@@ -206,6 +236,25 @@ impl CheckpointStore {
         }
         Ok(())
     }
+}
+
+fn validate_owned_directory(path: &Path) -> anyhow::Result<bool> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+        anyhow::bail!("unsafe checkpoint directory: {}", path.display());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            anyhow::bail!("checkpoint directory is not owned by the current user");
+        }
+    }
+    Ok(true)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1229,6 +1278,24 @@ mod tests {
         fs::write(&orphan, "orphan").unwrap();
         context.store.prune_unreferenced_blobs().unwrap();
         assert!(!orphan.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checkpoint_gc_rejects_symlinked_blob_directory() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        fs::create_dir_all(&store.root).unwrap();
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let retained = outside.join("retained");
+        fs::write(&retained, "keep").unwrap();
+        symlink(&outside, store.blobs_dir()).unwrap();
+
+        assert!(store.prune_unreferenced_blobs().is_err());
+        assert_eq!(fs::read_to_string(retained).unwrap(), "keep");
     }
 
     #[test]
