@@ -19,8 +19,13 @@ pub(crate) enum TerminalInputEvent {
     KeyBurst(Vec<crossterm::event::KeyEvent>),
 }
 
+enum TerminalInputCommand {
+    Flush(Sender<()>),
+}
+
 pub(crate) struct TerminalInputBridge {
     pub(crate) receiver: Receiver<TerminalInputEvent>,
+    commands: Sender<TerminalInputCommand>,
     shutdown: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -62,16 +67,36 @@ impl TerminalInputBridge {
         R: TerminalEventReader,
     {
         let (sender, receiver) = bounded::<TerminalInputEvent>(1024);
+        let (command_sender, command_receiver) = bounded::<TerminalInputCommand>(1);
         let shutdown = Arc::new(AtomicBool::new(false));
         let thread_shutdown = Arc::clone(&shutdown);
         let handle = thread::spawn(move || {
-            run_input_reader(reader, sender, thread_shutdown, burst_gap_timeout);
+            run_input_reader(
+                reader,
+                sender,
+                command_receiver,
+                thread_shutdown,
+                burst_gap_timeout,
+            );
         });
         Self {
             receiver,
+            commands: command_sender,
             shutdown,
             handle: Some(handle),
         }
+    }
+
+    pub(crate) fn flush(&self) -> Receiver<()> {
+        let (sender, receiver) = bounded(1);
+        if self
+            .commands
+            .send(TerminalInputCommand::Flush(sender))
+            .is_err()
+        {
+            return receiver;
+        }
+        receiver
     }
 }
 
@@ -110,14 +135,22 @@ fn key_run_event(
 fn run_input_reader<R>(
     mut reader: R,
     sender: crossbeam_channel::Sender<TerminalInputEvent>,
+    commands: Receiver<TerminalInputCommand>,
     shutdown: Arc<AtomicBool>,
     burst_gap_timeout: Option<Duration>,
 ) where
     R: TerminalEventReader,
 {
     let mut poll_timeout = INPUT_POLL_IDLE_TIMEOUT;
+    let mut flush_ack = None;
     let mut pending = None;
     'input: while !shutdown.load(Ordering::SeqCst) {
+        if flush_ack.is_none()
+            && let Ok(TerminalInputCommand::Flush(ack)) = commands.try_recv()
+        {
+            flush_ack = Some(ack);
+            poll_timeout = INPUT_POLL_DRAIN_TIMEOUT;
+        }
         let event = match pending.take() {
             Some(event) => event,
             None => match reader.poll(poll_timeout) {
@@ -126,6 +159,9 @@ fn run_input_reader<R>(
                     Err(_) => break,
                 },
                 Ok(false) => {
+                    if let Some(ack) = flush_ack.take() {
+                        let _ = ack.send(());
+                    }
                     poll_timeout = INPUT_POLL_IDLE_TIMEOUT;
                     continue;
                 }
@@ -323,6 +359,42 @@ mod tests {
         }
     }
 
+    struct DelayedSingleEventReader {
+        event: Option<Event>,
+    }
+
+    impl TerminalEventReader for DelayedSingleEventReader {
+        fn poll(&mut self, _timeout: Duration) -> io::Result<bool> {
+            if self.event.is_some() {
+                thread::sleep(Duration::from_millis(20));
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+
+        fn read(&mut self) -> io::Result<Event> {
+            self.event
+                .take()
+                .ok_or_else(|| io::Error::other("event already read"))
+        }
+    }
+
+    #[test]
+    fn flush_ack_follows_delayed_terminal_input() {
+        let bridge = TerminalInputBridge::spawn_with_reader(DelayedSingleEventReader {
+            event: Some(key_event('x')),
+        });
+
+        let flush_ack = bridge.flush();
+
+        flush_ack.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(
+            bridge.receiver.try_recv().unwrap(),
+            TerminalInputEvent::Event(key_event('x'))
+        );
+    }
+
     struct ShutdownOnReadReader {
         shutdown: Arc<AtomicBool>,
     }
@@ -375,11 +447,13 @@ mod tests {
     fn shutdown_after_read_drops_event_before_forwarding() {
         let shutdown = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = bounded(1);
+        let (_command_sender, command_receiver) = bounded(1);
         run_input_reader(
             ShutdownOnReadReader {
                 shutdown: Arc::clone(&shutdown),
             },
             sender,
+            command_receiver,
             shutdown,
             None,
         );

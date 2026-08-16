@@ -23,8 +23,11 @@ magi-code --color <auto|always|never> # ANSI color: flag > settings.no_color > N
 magi-code --print "Prompt"        # one-shot prompt with plain streamed output
 magi-code "Prompt"                # same one-shot behavior using a trailing prompt
 magi-code --tui                   # opt-in Mission Control TUI; requires TTY stdin/stdout
+magi-code --tui --prompt "Prompt"  # prefill and submit one unchanged prompt after startup policy loading
+
 ```
 
+`--prompt` is named and TUI-only; it rejects whitespace-only text. Positional `PROMPT` keeps existing classic/print behavior and is rejected with `--tui`. Initial TUI submission waits for successful startup policy/config loading, then uses normal Enter submission; editing or clearing input first cancels auto-submit.
 Use `magi-code --print "Prompt"` or `magi-code "Prompt"` for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output by default, but `--color=always` forces ANSI color even when stdout is not a TTY and `--color=never` suppresses it.
 
 `--resume` validates session IDs as usage input (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution with a runtime diagnostic (exit 1) that omits paths and persisted content. `--continue` resumes latest eligible session or creates one when none exists. `--no-session` cannot be combined with either attachment flag.

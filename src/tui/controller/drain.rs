@@ -259,10 +259,7 @@ pub(crate) fn apply_control_event_to_state(
             state.pending_startup_request_id = None;
             match *loaded {
                 Ok(loaded) => result.startup_loaded.push((request_id, Ok(loaded))),
-                Err(error) => {
-                    state.record_error_transcript(&error);
-                    state.status = error;
-                }
+                Err(error) => result.startup_loaded.push((request_id, Err(error))),
             }
         }
         TuiEvent::SessionPreviewLoaded {
