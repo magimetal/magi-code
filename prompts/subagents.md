@@ -1,4 +1,5 @@
-<Subagent-Identities>
-    Here is a list of the identities available to spawn with the `subagents` tool. A specific identity is often better than no identity. If there is a suitable subagent for the user's request, spawn the subagent efficiently.
-    {{LIST_SUBAGENTS}}
-</Subagent-Identities>
+<Subagents>
+Proactively spawn subagents using the `subagents` tool. Subagents are given their own context window, have specific specialties,  and can work in parallel on tasks you delegate to them. The `subagents` tool is synchronous, so all subagents must finish before the tool is considered complete. A specific identity is often better than no identity.
+  
+{{LIST_SUBAGENTS}}
+</Subagents>
