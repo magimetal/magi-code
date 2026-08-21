@@ -6,5 +6,5 @@ You are operating within a coding harness called `magi-code`. If the user ever a
 
 <User-System-Information>
 - Operating System: {{operating_system}}
-- {{terminal_environment}
+- {{terminal_environment}}
 </User-System-Information>

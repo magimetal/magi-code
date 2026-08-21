@@ -860,57 +860,6 @@ impl ToolSettings {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
-
-    /// Returns configuration for the diagnostics tool.
-    pub fn diagnostics(&self) -> DiagnosticsToolSettings {
-        DiagnosticsToolSettings {
-            absolute_paths: !self
-                .disabled
-                .iter()
-                .any(|value| value == DIAGNOSTICS_ABSOLUTE_PATHS_DISABLED),
-        }
-    }
-
-    /// Returns configuration for the references tool.
-    pub fn references(&self) -> ReferencesToolSettings {
-        ReferencesToolSettings {
-            absolute_paths: !self
-                .disabled
-                .iter()
-                .any(|value| value == REFERENCES_ABSOLUTE_PATHS_DISABLED),
-        }
-    }
-
-    /// Updates configuration for the diagnostics tool.
-    pub fn set_diagnostics(&mut self, settings: DiagnosticsToolSettings) {
-        set_tool_path_policy_marker(
-            &mut self.disabled,
-            DIAGNOSTICS_ABSOLUTE_PATHS_DISABLED,
-            settings.absolute_paths,
-        );
-    }
-
-    /// Updates configuration for the references tool.
-    pub fn set_references(&mut self, settings: ReferencesToolSettings) {
-        set_tool_path_policy_marker(
-            &mut self.disabled,
-            REFERENCES_ABSOLUTE_PATHS_DISABLED,
-            settings.absolute_paths,
-        );
-    }
-}
-
-// `ToolSettings` is publicly constructible, so its field set must remain stable. Encode the two
-// additive wire settings in the existing representation and keep the markers out of serialized
-// `tools.disabled` values.
-const DIAGNOSTICS_ABSOLUTE_PATHS_DISABLED: &str = "@diagnostics.absolute_paths=false";
-const REFERENCES_ABSOLUTE_PATHS_DISABLED: &str = "@references.absolute_paths=false";
-
-fn set_tool_path_policy_marker(disabled: &mut Vec<String>, marker: &str, absolute_paths: bool) {
-    disabled.retain(|value| value != marker);
-    if !absolute_paths {
-        disabled.push(marker.to_owned());
-    }
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -941,10 +890,6 @@ struct ToolSettingsWire {
     repo_map: RepoMapToolSettings,
     #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
     ast_grep: AstGrepToolSettings,
-    #[serde(default, skip_serializing_if = "DiagnosticsToolSettings::is_default")]
-    diagnostics: DiagnosticsToolSettings,
-    #[serde(default, skip_serializing_if = "ReferencesToolSettings::is_default")]
-    references: ReferencesToolSettings,
     #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
     bash: BashToolSettings,
     #[serde(
@@ -964,7 +909,7 @@ struct ToolSettingsWire {
 
 impl From<ToolSettingsWire> for ToolSettings {
     fn from(wire: ToolSettingsWire) -> Self {
-        let mut settings = Self {
+        Self {
             read: wire.read,
             view_image: wire.view_image,
             hash_edit: wire.hash_edit,
@@ -978,10 +923,7 @@ impl From<ToolSettingsWire> for ToolSettings {
             subagents: wire.subagents,
             output_compression: wire.output_compression,
             disabled: wire.disabled,
-        };
-        settings.set_diagnostics(wire.diagnostics);
-        settings.set_references(wire.references);
-        settings
+        }
     }
 }
 
@@ -997,20 +939,10 @@ impl From<&ToolSettings> for ToolSettingsWire {
             list_files: settings.list_files.clone(),
             repo_map: settings.repo_map.clone(),
             ast_grep: settings.ast_grep.clone(),
-            diagnostics: settings.diagnostics(),
-            references: settings.references(),
             bash: settings.bash.clone(),
             subagents: settings.subagents.clone(),
             output_compression: settings.output_compression.clone(),
-            disabled: settings
-                .disabled
-                .iter()
-                .filter(|value| {
-                    value.as_str() != DIAGNOSTICS_ABSOLUTE_PATHS_DISABLED
-                        && value.as_str() != REFERENCES_ABSOLUTE_PATHS_DISABLED
-                })
-                .cloned()
-                .collect(),
+            disabled: settings.disabled.to_vec(),
         }
     }
 }
@@ -1122,8 +1054,6 @@ absolute_path_tool_settings!(
     HashEditToolSettings,
     WriteToolSettings,
     GrepToolSettings,
-    DiagnosticsToolSettings,
-    ReferencesToolSettings,
     FindToolSettings,
     ListFilesToolSettings,
     RepoMapToolSettings,
@@ -2307,8 +2237,6 @@ const KNOWN_TOOL_KEYS: &[&str] = &[
     "hash_edit",
     "write",
     "grep",
-    "diagnostics",
-    "references",
     "ffgrep",
     "find",
     "fffind",
@@ -3134,7 +3062,7 @@ mod tests {
     #[test]
     fn tool_settings_accept_canonical_and_legacy_tool_keys() {
         let canonical: Settings = serde_json::from_str(
-            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"list_files":{"absolute_paths":false},"repo_map":{"absolute_paths":false},"ast_grep":{"absolute_paths":false},"diagnostics":{"absolute_paths":false},"references":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
+            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false},"list_files":{"absolute_paths":false},"repo_map":{"absolute_paths":false},"ast_grep":{"absolute_paths":false},"subagents":{"absolute_paths":false,"max_depth":2}}}"#,
         )
         .unwrap();
         assert!(!canonical.tools.grep.absolute_paths);
@@ -3142,8 +3070,6 @@ mod tests {
         assert!(!canonical.tools.list_files.absolute_paths);
         assert!(!canonical.tools.repo_map.absolute_paths);
         assert!(!canonical.tools.ast_grep.absolute_paths);
-        assert!(!canonical.tools.diagnostics().absolute_paths);
-        assert!(!canonical.tools.references().absolute_paths);
         assert!(!canonical.tools.subagents.absolute_paths);
         assert_eq!(canonical.tools.subagents.max_depth, 2);
 

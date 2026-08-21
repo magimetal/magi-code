@@ -22,9 +22,9 @@ const EXA_TEST_CONNECT_TIMEOUT: Duration = Duration::from_millis(100);
 const EXA_TEST_REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
 const EXA_ERROR_BODY_MAX_BYTES: u64 = 2_000;
 const EXA_RESPONSE_MAX_BYTES: usize = 2 * 1024 * 1024;
-const TOOL_OUTPUT_MAX_BYTES: usize = 48 * 1024;
-const WEB_INLINE_SOURCE_MAX_CHARS: usize = 2_000;
-const WEB_INLINE_QUERY_MAX_CHARS: usize = 8_000;
+pub(crate) const TOOL_OUTPUT_MAX_BYTES: usize = 48 * 1024;
+pub(crate) const WEB_INLINE_SOURCE_MAX_BYTES: usize = 2_000;
+pub(crate) const WEB_INLINE_QUERY_MAX_BYTES: usize = 8_000;
 const CODE_SEARCH_RESULTS: u64 = 5;
 const TRUNCATION_MARKER: &str = "\n[truncated]";
 
@@ -478,12 +478,12 @@ fn format_web_query_section(
             else {
                 continue;
             };
-            if used >= WEB_INLINE_QUERY_MAX_CHARS {
+            if used >= WEB_INLINE_QUERY_MAX_BYTES {
                 truncated = true;
                 break;
             }
-            let remaining = WEB_INLINE_QUERY_MAX_CHARS - used;
-            let cap = WEB_INLINE_SOURCE_MAX_CHARS.min(remaining);
+            let remaining = WEB_INLINE_QUERY_MAX_BYTES - used;
+            let cap = WEB_INLINE_SOURCE_MAX_BYTES.min(remaining);
             let clipped = truncate_text(text.trim(), cap, &mut truncated);
             used += clipped.len();
             section.push_str(&format!(
@@ -799,7 +799,7 @@ mod tests {
 
     #[test]
     fn web_search_maps_recency_domains_and_truncates_inline_content() {
-        let long = "x".repeat(WEB_INLINE_SOURCE_MAX_CHARS + 50);
+        let long = "x".repeat(WEB_INLINE_SOURCE_MAX_BYTES + 50);
         let body = format!(
             r#"{{"results":[{{"title":"One","url":"https://example.com","text":"{long}"}}]}}"#
         );
@@ -998,13 +998,13 @@ mod tests {
     fn truncation_markers_fit_within_documented_caps() {
         let mut truncated = false;
         let clipped = truncate_text(
-            &"x".repeat(WEB_INLINE_SOURCE_MAX_CHARS + 50),
-            WEB_INLINE_SOURCE_MAX_CHARS,
+            &"x".repeat(WEB_INLINE_SOURCE_MAX_BYTES + 50),
+            WEB_INLINE_SOURCE_MAX_BYTES,
             &mut truncated,
         );
         assert!(truncated);
         assert!(clipped.ends_with(TRUNCATION_MARKER));
-        assert!(clipped.len() <= WEB_INLINE_SOURCE_MAX_CHARS);
+        assert!(clipped.len() <= WEB_INLINE_SOURCE_MAX_BYTES);
 
         let mut output = "x".repeat(TOOL_OUTPUT_MAX_BYTES + 50);
         assert!(enforce_output_cap(&mut output));

@@ -16,7 +16,7 @@ use std::{
 };
 use tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator};
 
-const OUTPUT_BYTES_PER_TOKEN: usize = 4;
+pub(crate) const OUTPUT_BYTES_PER_TOKEN: usize = 4;
 const WALK_CANCEL_INTERVAL: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

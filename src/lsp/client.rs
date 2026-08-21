@@ -3,7 +3,6 @@ use crate::{
     config::LspServerConfig,
     lsp::{
         DiagnosticsStore, DocumentUri, DocumentVersion, DocumentVersions, LspDiagnostic,
-        LspPosition, MAX_REFERENCES, ReferenceLocation, queries::parse_reference_locations,
         stdio::LspStdioTransport,
     },
 };
@@ -58,7 +57,6 @@ impl LspClient {
                 "textDocument": {
                     "synchronization": {"didSave": false, "willSave": false, "willSaveWaitUntil": false},
                     "publishDiagnostics": {"versionSupport": true},
-                    "references": {"dynamicRegistration": false}
                 },
                 "workspace": {"configuration": true}
             },
@@ -143,64 +141,12 @@ impl LspClient {
         }
     }
 
-    pub(crate) fn diagnostics_for_path(&mut self, path: &Path) -> Vec<LspDiagnostic> {
-        self.drain_notifications();
-        let Ok(uri) = DocumentUri::from_path(path) else {
-            return Vec::new();
-        };
-        self.diagnostics
-            .latest_for(&uri)
-            .map(|snapshot| snapshot.diagnostics.clone())
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn has_cached_diagnostics_for_path(&mut self, path: &Path) -> bool {
-        self.drain_notifications();
-        let Ok(uri) = DocumentUri::from_path(path) else {
-            return false;
-        };
-        self.diagnostics.latest_for(&uri).is_some()
-    }
-
-    pub(crate) fn workspace_diagnostics_summary(
-        &mut self,
-        limit: usize,
-    ) -> crate::lsp::diagnostics::DiagnosticsSummary {
-        self.drain_notifications();
-        self.diagnostics.summary(limit)
-    }
     pub(crate) fn drain_pending_notifications(&mut self) {
         self.drain_notifications();
     }
 
     pub(crate) fn is_closed(&self) -> bool {
         self.transport.is_closed()
-    }
-
-    pub(crate) fn references(
-        &mut self,
-        path: &Path,
-        position: LspPosition,
-        include_declaration: bool,
-        limit: usize,
-        timeout: Duration,
-        cancellation: &AgentCancellation,
-    ) -> anyhow::Result<Vec<ReferenceLocation>> {
-        self.drain_notifications();
-        let uri = DocumentUri::from_path(path)?;
-        let value = self.transport.request(
-            "textDocument/references",
-            json!({
-                "textDocument": {"uri": uri.as_str()},
-                "position": position,
-                "context": {"includeDeclaration": include_declaration}
-            }),
-            timeout,
-            cancellation,
-        )?;
-        let mut locations = parse_reference_locations(value)?;
-        locations.truncate(limit.min(MAX_REFERENCES));
-        Ok(locations)
     }
 
     pub(crate) fn shutdown(mut self) {
@@ -291,7 +237,6 @@ while True:
         td = msg['params']['textDocument']; seen.append('open'); publish(td['uri'], td['version'])
     elif method == 'textDocument/didChange':
         td = msg['params']['textDocument']; seen.append('change'); publish(td['uri'], td['version'])
-    elif method == 'textDocument/references':
         uri = msg['params']['textDocument']['uri']
         send({{'jsonrpc':'2.0','id':msg['id'],'result':[{{'uri':uri,'range':{{'start':{{'line':2,'character':3}},'end':{{'line':2,'character':4}}}}}}]}})
     elif method == 'shutdown':
@@ -368,21 +313,6 @@ while True:
                 .is_some()
         );
 
-        let refs = client
-            .references(
-                &path,
-                LspPosition {
-                    line: 0,
-                    character: 0,
-                },
-                false,
-                10,
-                Duration::from_secs(1),
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-        assert_eq!(refs.len(), 1);
-        assert_eq!(refs[0].range.start.line, 2);
         client.shutdown();
     }
 
@@ -434,30 +364,6 @@ while True:
             &AgentCancellation::default(),
         );
 
-        assert_eq!(client.diagnostics_for_path(&path).len(), 1);
-        client.shutdown();
-    }
-
-    #[test]
-    fn references_limit_is_bounded() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let path = temp.path().join("lib.rs");
-        fs::write(&path, "fn main() {}\n").unwrap();
-        let mut client = start_client("normal", temp.path());
-        let refs = client
-            .references(
-                &path,
-                LspPosition {
-                    line: 0,
-                    character: 0,
-                },
-                false,
-                0,
-                Duration::from_secs(1),
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-        assert!(refs.is_empty());
         client.shutdown();
     }
 }

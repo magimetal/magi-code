@@ -32,8 +32,6 @@ pub struct ToolRuntime {
     pub(super) find_absolute_paths: bool,
     pub(super) list_files_absolute_paths: bool,
     pub(super) repo_map_absolute_paths: bool,
-    pub(super) diagnostics_absolute_paths: bool,
-    pub(super) references_absolute_paths: bool,
     pub(super) ast_grep_absolute_paths: bool,
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
@@ -86,11 +84,6 @@ impl std::fmt::Debug for ToolRuntime {
             .field("write_absolute_paths", &self.write_absolute_paths)
             .field("grep_absolute_paths", &self.grep_absolute_paths)
             .field("find_absolute_paths", &self.find_absolute_paths)
-            .field(
-                "diagnostics_absolute_paths",
-                &self.diagnostics_absolute_paths,
-            )
-            .field("references_absolute_paths", &self.references_absolute_paths)
             .field("list_files_absolute_paths", &self.list_files_absolute_paths)
             .field("repo_map_absolute_paths", &self.repo_map_absolute_paths)
             .field("ast_grep_absolute_paths", &self.ast_grep_absolute_paths)
@@ -148,8 +141,6 @@ impl ToolRuntime {
             )),
             checkpoint_context: Arc::new(Mutex::new(None)),
             hashline_absolute_paths: settings.hash_edit.absolute_paths,
-            diagnostics_absolute_paths: settings.diagnostics().absolute_paths,
-            references_absolute_paths: settings.references().absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
             grep_absolute_paths: settings.grep.absolute_paths,
             find_absolute_paths: settings.find.absolute_paths,
@@ -313,8 +304,6 @@ impl ToolRuntime {
             session_manager: Arc::clone(&self.session_manager),
             checkpoint_context: Arc::clone(&self.checkpoint_context),
             hashline_absolute_paths: self.hashline_absolute_paths,
-            diagnostics_absolute_paths: self.diagnostics_absolute_paths,
-            references_absolute_paths: self.references_absolute_paths,
             write_absolute_paths: self.write_absolute_paths,
             grep_absolute_paths: self.grep_absolute_paths,
             find_absolute_paths: self.find_absolute_paths,
@@ -409,9 +398,6 @@ impl ToolRuntime {
 
     pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {
         let mut definitions = Vec::new();
-        if self.lsp_manager.is_some() {
-            definitions.extend(crate::tools::lsp_tool_provider_definitions());
-        }
         definitions.extend(
             self.mcp
                 .as_ref()
@@ -525,7 +511,7 @@ mod disabled_tool_tests {
     }
 
     #[test]
-    fn dynamic_provider_tools_include_lsp_tools_only_when_enabled() {
+    fn dynamic_provider_tools_are_empty_without_mcp() {
         let temp = tempfile::TempDir::new().unwrap();
         let paths = crate::config::McPaths::from_root(temp.path().join("mc-home"));
 
@@ -548,7 +534,7 @@ mod disabled_tool_tests {
             .into_iter()
             .filter_map(|definition| definition.get("name")?.as_str().map(str::to_string))
             .collect::<Vec<_>>();
-        assert_eq!(names, vec!["diagnostics", "references"]);
+        assert_eq!(names, Vec::<String>::new());
     }
 
     #[test]

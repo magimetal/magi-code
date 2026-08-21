@@ -1,9 +1,8 @@
 use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        AstGrepArgs, BrowserArgs, CodeSearchArgs, DiagnosticsArgs, FindArgs, GrepArgs,
-        HashEditArgs, ListFilesArgs, ReadArgs, ReferencesArgs, RepoMapArgs, SubagentsArgs,
-        ViewImageArgs, WebSearchArgs,
+        AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, HashEditArgs, ListFilesArgs,
+        ReadArgs, RepoMapArgs, SubagentsArgs, ViewImageArgs, WebSearchArgs,
     },
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext, output::redact_sensitive_text};
@@ -170,14 +169,6 @@ impl ToolRuntime {
             ),
             ToolCapability::AstGrep => self.ast_grep(
                 serde_json::from_value::<AstGrepArgs>(arguments)?.validate()?,
-                &context.cancellation,
-            ),
-            ToolCapability::Diagnostics => self.diagnostics(
-                serde_json::from_value::<DiagnosticsArgs>(arguments)?.validate()?,
-                &context.cancellation,
-            ),
-            ToolCapability::References => self.references(
-                serde_json::from_value::<ReferencesArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
         }

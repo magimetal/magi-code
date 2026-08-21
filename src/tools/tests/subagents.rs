@@ -29,11 +29,9 @@ fn subagents_schema_bounds_tasks_and_concurrency() {
             .unwrap()
             .contains("identity")
     );
-    assert!(
-        task_properties["agent"]["description"]
-            .as_str()
-            .unwrap()
-            .contains("not the same as identity")
+    assert_eq!(
+        task_properties["agent"]["description"],
+        "Optional label/persona included with the task; it does not select an identity profile."
     );
 }
 

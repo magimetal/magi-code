@@ -8,7 +8,7 @@ Delegate bounded independent child-agent tasks and discover optional prompt-only
 
 ## Details
 
-`parallel_subagents` delegates independent tasks to child agent sessions.
+`subagents` delegates independent tasks to child-agent sessions.
 
 Limits and behavior:
 
@@ -17,13 +17,13 @@ Limits and behavior:
 | Maximum tasks per batch | `10` |
 | Default concurrency | `4` |
 | Allowed requested concurrency | `1` to `4` |
-| Nesting depth limit | `2` by default; configurable with `tools.parallel_subagents.max_depth` (`1` to `4`) |
+| Nesting depth limit | `2` by default; configurable with `tools.subagents.max_depth` (`1` to `4`) |
 
-Each child receives bounded inherited context and explicit task instructions. Children use the same provider, tools, skills, `AGENTS.md` discovery, context/cache behavior, and effective tool settings as the parent unless narrowed by task context or overridden by a selected identity profile. Subagent task activity metadata includes its depth so Mission Control can show where nested work sits. When the current subagent depth reaches `tools.parallel_subagents.max_depth`, `parallel_subagents` is omitted from provider tool schemas for that child; runtime dispatch still rejects direct recursive calls at the same limit.
+Each task requires a nonblank `intent` objective. Optional `agent` is only a label/persona; optional `identity` selects a profile id from the dynamically listed identities. Optional `context` supplies exact self-contained instructions and relevant context, and optional `cwd` selects an existing child directory. Relative `cwd` resolves from the parent cwd; absolute behavior follows `tools.subagents.absolute_paths`. Requested concurrency defaults to `4`, effective workers are capped by task count, and results return in input order after synchronous completion. Each child receives bounded inherited context and explicit task instructions. Children use the same provider, tools, skills, `AGENTS.md` discovery, context/cache behavior, and effective tool settings as the parent unless narrowed by task context or overridden by a selected identity profile. Subagent task activity metadata includes its depth so Mission Control can show where nested work sits. When the current subagent depth reaches `tools.subagents.max_depth`, `subagents` is omitted from provider tool schemas for that child; runtime dispatch still rejects direct recursive calls at the same limit.
 
-Hook behavior is inherited by default. Parent tool-call hooks can still match the top-level `parallel_subagents` tool call, and those parent hook lifecycle records persist in the parent session. Child subagent tool calls also inherit the same parent hook configuration when hooks are enabled and non-inert; inherited hooks run with each child task cwd and child tool/root constraints.
+Hook behavior is inherited by default. Parent tool-call hooks can still match the top-level `subagents` tool call, and those parent hook lifecycle records persist in the parent session. Child subagent tool calls also inherit the same parent hook configuration when hooks are enabled and non-inert; inherited hooks run with each child task cwd and child tool/root constraints.
 
-Child hook lifecycle and diagnostic records persist only in child session JSONL under `sessions/subagents/`. Parent `parallel_subagents` results, parent provider continuation, parent session replay, recent context, and context cache material exclude child hook internals. If a child run stops because a local hook policy failed, the parent aggregate uses generic sanitized failure text and the child session remains the durable diagnostic source.
+Child hook lifecycle and diagnostic records persist only in child session JSONL under `sessions/subagents/`. Parent `subagents` results, parent provider continuation, parent session replay, recent context, and context cache material exclude child hook internals. If a child run stops because a local hook policy failed, the parent aggregate uses generic sanitized failure text and the child session remains the durable diagnostic source.
 
 When `hooks.show_in_tui=true`, Mission Control may show inherited child hook activity locally under the child task/tool activity. That live activity is display-only; it is not provider-visible and is not replayed through the parent result. No new subagent hook config schema or UI is added. Concurrent subagents may run inherited hook processes concurrently, so hook scripts must coordinate any shared external resources themselves.
 
@@ -45,7 +45,7 @@ output_schema:
 You are a frontend development specialist. Prioritize user-visible behavior, accessibility, small components, and browser validation when UI behavior changes.
 ```
 
-Optional `model` uses provider-qualified `provider/model-name` syntax, including configured custom provider ids such as `local-ai/gpt-test`. Optional `reasoning` accepts `default`, `low`, `medium`, or `high`; unsupported models fall back to default reasoning behavior. Optional `output_schema` declares a JSON Schema contract for the child response. Profile overrides change only the selected child agent run. Tools, auth source, permissions, skills, cwd, concurrency, and nesting limits stay inherited from the parent runtime. Set `tools.parallel_subagents.max_depth` in `~/.magi-code/settings.json` to control nesting depth; default is `2`, and `1` restores top-level-only subagents.
+Optional `model` uses provider-qualified `provider/model-name` syntax, including configured custom provider ids such as `local-ai/gpt-test`. Optional `reasoning` accepts `default`, `low`, `medium`, or `high`; unsupported models fall back to default reasoning behavior. Optional `output_schema` declares a JSON Schema contract for the child response. Profile overrides change only the selected child agent run. Tools, auth source, permissions, skills, cwd, concurrency, and nesting limits stay inherited from the parent runtime. Set `tools.subagents.max_depth` in `~/.magi-code/settings.json` to control nesting depth; default is `2`, and `1` restores top-level-only subagents.
 
 Schema-validated output:
 

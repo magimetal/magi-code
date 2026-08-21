@@ -2,13 +2,10 @@ use crate::{
     agent::cancellation::AgentCancellation,
     config::LspSettings,
     lsp::{
-        MAX_REFERENCES, MAX_TOOL_DIAGNOSTICS,
         client::LspClient,
-        diagnostics::{DiagnosticsSummary, format_diagnostics_tool, format_injected_diagnostics},
-        queries::{format_references, one_based_to_lsp},
-        sync::{LanguageRoute, read_text_for_sync, route_for_path},
+        diagnostics::format_injected_diagnostics,
+        sync::{LanguageRoute, route_for_path},
     },
-    output::redact_sensitive_text,
 };
 use std::{
     collections::BTreeMap,
@@ -73,6 +70,7 @@ impl LspManager {
         if !self.is_inside_workspace(request.path) {
             return None;
         }
+        self.shutdown_idle();
         let route = route_for_path(request.path, &self.settings)?;
         let server = self.server_entry(route)?;
         let mut server = server.lock().ok()?;
@@ -111,116 +109,7 @@ impl LspManager {
         (!block.trim().is_empty()).then_some(block)
     }
 
-    pub(crate) fn diagnostics_tool(
-        &self,
-        path: Option<&Path>,
-        limit: usize,
-        _cancellation: &AgentCancellation,
-    ) -> anyhow::Result<String> {
-        if !self.is_enabled() {
-            return Ok("LSP diagnostics disabled; set lsp.enabled=true in settings".to_string());
-        }
-        let limit = limit.min(MAX_TOOL_DIAGNOSTICS);
-        let Some(path) = path else {
-            let mut summaries = Vec::new();
-            if let Ok(servers) = self.servers.lock() {
-                for server in servers.values() {
-                    if let Ok(mut server) = server.lock()
-                        && let Some(client) = server.client.as_mut()
-                    {
-                        summaries.extend(client.workspace_diagnostics_summary(limit).files);
-                    }
-                }
-            }
-            summaries.truncate(limit);
-            let summary = DiagnosticsSummary {
-                total_files: summaries.len(),
-                files: summaries,
-            };
-            return Ok(format_diagnostics_tool(None, summary));
-        };
-        if route_for_path(path, &self.settings).is_none() {
-            return Ok(redact_sensitive_text(&format!(
-                "no cached diagnostics for {}; run after edit or use project checks",
-                path.display()
-            )));
-        }
-        let mut diagnostics = None;
-        if let Ok(servers) = self.servers.lock()
-            && let Some(server) = route_for_path(path, &self.settings)
-                .and_then(|route| servers.get(&route.server_id).cloned())
-            && let Ok(mut server) = server.lock()
-            && let Some(client) = server.client.as_mut()
-            && client.has_cached_diagnostics_for_path(path)
-        {
-            diagnostics = Some(client.diagnostics_for_path(path));
-        }
-        let Some(diagnostics) = diagnostics else {
-            return Ok(format_diagnostics_tool(
-                Some(path),
-                DiagnosticsSummary {
-                    files: Vec::new(),
-                    total_files: 0,
-                },
-            ));
-        };
-        Ok(format_injected_diagnostics("cached", path, &diagnostics))
-    }
-
-    pub(crate) fn references_tool(
-        &self,
-        path: &Path,
-        line: u32,
-        column: u32,
-        include_declaration: bool,
-        limit: usize,
-        cancellation: &AgentCancellation,
-    ) -> anyhow::Result<String> {
-        if !self.is_enabled() {
-            return Ok("LSP references disabled; set lsp.enabled=true in settings".to_string());
-        }
-        if route_for_path(path, &self.settings).is_none() {
-            anyhow::bail!("unsupported file type for LSP references");
-        }
-        let text = read_text_for_sync(path)?;
-        let position = one_based_to_lsp(line, column, &text)?;
-        let route = route_for_path(path, &self.settings)
-            .ok_or_else(|| anyhow::anyhow!("unsupported file type for LSP references"))?;
-        let deadline = Instant::now() + self.query_timeout();
-        let server = self
-            .server_entry(route)
-            .ok_or_else(|| anyhow::anyhow!("LSP manager lock poisoned"))?;
-        let mut server = server
-            .lock()
-            .map_err(|_| anyhow::anyhow!("LSP server lock poisoned"))?;
-        let client = self.client_for(&mut server, deadline, cancellation)?;
-        if let Err(error) = client.sync_full_document(path, text, deadline, cancellation) {
-            Self::drop_failed_client(&mut server);
-            return Err(error);
-        }
-        let references = match client.references(
-            path,
-            position,
-            include_declaration,
-            limit.min(MAX_REFERENCES),
-            self.query_timeout(),
-            cancellation,
-        ) {
-            Ok(references) => references,
-            Err(error) => {
-                Self::drop_failed_client(&mut server);
-                return Err(error);
-            }
-        };
-        server.last_used = Instant::now();
-        Ok(format_references(
-            &references,
-            limit.min(MAX_REFERENCES),
-            &self.workspace_root,
-        ))
-    }
-
-    pub(crate) fn shutdown_idle(&self) {
+    fn shutdown_idle(&self) {
         let idle_after =
             Duration::from_secs(self.settings.idle_shutdown_minutes.saturating_mul(60));
         let now = Instant::now();
@@ -330,10 +219,6 @@ impl LspManager {
         path.canonicalize()
             .map(|path| path.starts_with(&self.workspace_root))
             .unwrap_or(false)
-    }
-
-    fn query_timeout(&self) -> Duration {
-        Duration::from_millis(self.settings.diagnostics_wait_ms.min(30_000))
     }
 }
 
@@ -448,12 +333,6 @@ while True:
                 )
                 .is_none()
         );
-        assert!(
-            disabled
-                .diagnostics_tool(Some(&path), 10, &AgentCancellation::default())
-                .unwrap()
-                .contains("disabled")
-        );
 
         let enabled = LspManager::new(settings_with_fake("normal"), temp.path().to_path_buf());
         let txt = temp.path().join("notes.txt");
@@ -508,6 +387,43 @@ while True:
     }
 
     #[test]
+    fn stale_server_is_pruned_before_surviving_edit_injection() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("lib.rs");
+        fs::write(&path, "fn main() {}\n").unwrap();
+        let mut settings = settings_with_fake("normal");
+        settings.idle_shutdown_minutes = 1;
+        let manager = LspManager::new(settings, temp.path().to_path_buf());
+
+        manager
+            .sync_and_wait_diagnostics(
+                EditDiagnosticsRequest {
+                    path: &path,
+                    content: "fn main() {}\n".to_string(),
+                },
+                Instant::now() + Duration::from_secs(2),
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+        let server = manager.servers.lock().unwrap()["rust-analyzer"].clone();
+        server.lock().unwrap().last_used = Instant::now() - Duration::from_secs(61);
+
+        let block = manager
+            .sync_and_wait_diagnostics(
+                EditDiagnosticsRequest {
+                    path: &path,
+                    content: "fn main() { }\n".to_string(),
+                },
+                Instant::now() + Duration::from_secs(2),
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+
+        assert!(block.contains("DIAGNOSTICS"));
+        assert_eq!(server.lock().unwrap().respawns, 2);
+    }
+
+    #[test]
     fn stale_unversioned_diagnostics_before_sync_are_not_injected() {
         let temp = tempfile::TempDir::new().unwrap();
         let path = temp.path().join("lib.rs");
@@ -530,26 +446,6 @@ while True:
             block.is_none(),
             "stale unversioned diagnostics were injected: {block:?}"
         );
-    }
-
-    #[test]
-    fn diagnostics_before_edit_reports_no_cache_and_references_syncs_first() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let path = temp.path().join("lib.rs");
-        fs::write(&path, "fn main() {}\nlet x = 1;\n").unwrap();
-        let manager = LspManager::new(settings_with_fake("normal"), temp.path().to_path_buf());
-
-        let no_cache = manager
-            .diagnostics_tool(Some(&path), 10, &AgentCancellation::default())
-            .unwrap();
-        assert!(no_cache.contains("no cached diagnostics"));
-
-        let refs = manager
-            .references_tool(&path, 1, 1, false, 10, &AgentCancellation::default())
-            .unwrap();
-        assert_eq!(refs, "lib.rs:2:1");
-        let server = manager.servers.lock().unwrap()["rust-analyzer"].clone();
-        assert!(server.lock().unwrap().client.is_some());
     }
 
     #[test]

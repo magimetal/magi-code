@@ -451,12 +451,10 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
 | `bash` | 4 | Tool selection, `command` arg, `timeout`, canonical name vs `cmd` alias |
 | `browser` | 4 | Tool selection, `command` arg, `mode` |
 | `write` | 3 | Tool selection and `path`; `content` is intentionally not exact-matched because models often add conventional trailing newlines |
-| `diagnostics` | 3 | Tool selection, workspace summary with omitted path, file `path`, bounded `limit` |
 | `grep` | 6 | Tool selection, `pattern`, `path`/`limit`/`context`, TODO/FIXME markers, mixed-search split with `ast_grep` |
 | `find` | 4 | Tool selection, `query`, `kind`/`limit` |
 | `hash_edit` | 3 | Tool selection for existing-file hashline edits, tail insertion, and move operations; multiline `input` is intentionally not exact-matched |
 | `list_files` | 3 | Tool selection, `path`, `include_directories`, direct non-recursive directory listing vs search |
-| `references` | 3 | Tool selection, `path`, 1-based `line`/`column`, `include_declaration`, bounded `limit` |
 | `web_search` | 5 | Tool selection, `queries[]`, `numResults`, `recencyFilter`, `domainFilter`; exact query strings are intentionally not scored |
 | `code_search` | 4 | Tool selection and `maxTokens`; exact `query` strings are intentionally not scored |
 | `repo_map` | 4 | Tool selection, `path`, `query`, `maxTokens` |
@@ -464,7 +462,7 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
 | `view_image` | 3 | Tool selection, `path` (absolute), `prompt` |
 | `ast_grep` | 6 | Tool selection, `pattern`, `language`, `path`/`limit`, `rewrite` preview, function definitions, method calls |
 
-**Total: 74 cases across 16 tools.**
+**Total: 68 cases across 14 tools.**
 
 ## Security
 

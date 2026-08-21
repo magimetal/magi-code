@@ -3,6 +3,9 @@ use serde::Deserialize;
 use std::path::PathBuf;
 
 pub(crate) const WEB_SEARCH_MAX_QUERIES: usize = 5;
+pub(crate) const WEB_SEARCH_DEFAULT_INCLUDE_CONTENT: bool = false;
+pub(crate) const WEB_SEARCH_MAX_DOMAIN_CHARS: usize = 253;
+pub(crate) const WEB_SEARCH_MAX_DOMAIN_FILTER_ITEM_CHARS: usize = WEB_SEARCH_MAX_DOMAIN_CHARS + 1;
 pub(crate) const WEB_SEARCH_DEFAULT_RESULTS: u64 = 5;
 pub(crate) const WEB_SEARCH_MAX_RESULTS: u64 = 10;
 pub(crate) const WEB_SEARCH_MAX_DOMAINS: usize = 20;
@@ -36,11 +39,6 @@ pub(crate) const AST_GREP_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const AST_GREP_TIMEOUT_SECS: u64 = 30;
 pub(crate) const AST_GREP_DEFAULT_LIMIT: usize = 100;
 pub(crate) const AST_GREP_MAX_LIMIT: usize = 500;
-
-pub(crate) const DIAGNOSTICS_DEFAULT_LIMIT: usize = 50;
-pub(crate) const DIAGNOSTICS_MAX_LIMIT: usize = 200;
-pub(crate) const REFERENCES_DEFAULT_LIMIT: usize = 50;
-pub(crate) const REFERENCES_MAX_LIMIT: usize = 100;
 
 pub(crate) const VIEW_IMAGE_RESPONSE_MAX_BYTES: usize = 64 * 1024;
 
@@ -315,76 +313,6 @@ impl AstGrepArgs {
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DiagnosticsArgs {
-    pub(crate) path: Option<String>,
-    pub(crate) limit: Option<usize>,
-}
-
-impl DiagnosticsArgs {
-    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
-        if let Some(path) = self.path.take() {
-            let path = path.trim().to_string();
-            if path.is_empty() {
-                anyhow::bail!("path must not be empty when provided");
-            }
-            self.path = Some(path);
-        }
-        if self.limit == Some(0) {
-            anyhow::bail!("limit must be at least 1");
-        }
-        if self
-            .limit
-            .is_some_and(|limit| limit > DIAGNOSTICS_MAX_LIMIT)
-        {
-            anyhow::bail!("limit must be at most {DIAGNOSTICS_MAX_LIMIT}");
-        }
-        Ok(self)
-    }
-
-    pub(crate) fn limit(&self) -> usize {
-        self.limit.unwrap_or(DIAGNOSTICS_DEFAULT_LIMIT)
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ReferencesArgs {
-    pub(crate) path: String,
-    pub(crate) line: u32,
-    pub(crate) column: u32,
-    #[serde(default)]
-    pub(crate) include_declaration: bool,
-    pub(crate) limit: Option<usize>,
-}
-
-impl ReferencesArgs {
-    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
-        self.path = self.path.trim().to_string();
-        if self.path.is_empty() {
-            anyhow::bail!("path must not be empty");
-        }
-        if self.line == 0 {
-            anyhow::bail!("line must be at least 1");
-        }
-        if self.column == 0 {
-            anyhow::bail!("column must be at least 1");
-        }
-        if self.limit == Some(0) {
-            anyhow::bail!("limit must be at least 1");
-        }
-        if self.limit.is_some_and(|limit| limit > REFERENCES_MAX_LIMIT) {
-            anyhow::bail!("limit must be at most {REFERENCES_MAX_LIMIT}");
-        }
-        Ok(self)
-    }
-
-    pub(crate) fn limit(&self) -> usize {
-        self.limit.unwrap_or(REFERENCES_DEFAULT_LIMIT)
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct FindArgs {
     pub(crate) query: String,
     pub(crate) path: Option<String>,
@@ -576,7 +504,8 @@ impl WebSearchArgs {
     }
 
     pub(crate) fn include_content(&self) -> bool {
-        self.include_content.unwrap_or(false)
+        self.include_content
+            .unwrap_or(WEB_SEARCH_DEFAULT_INCLUDE_CONTENT)
     }
 }
 
@@ -596,8 +525,10 @@ fn validate_domain_name(domain: &str) -> anyhow::Result<()> {
     if domain.is_empty() {
         anyhow::bail!("domainFilter entries must not be empty");
     }
-    if domain.len() > 253 {
-        anyhow::bail!("domainFilter entries must be at most 253 characters");
+    if domain.len() > WEB_SEARCH_MAX_DOMAIN_CHARS {
+        anyhow::bail!(
+            "domainFilter domain portion must be at most {WEB_SEARCH_MAX_DOMAIN_CHARS} characters"
+        );
     }
     if domain.contains("://")
         || domain.contains('/')
@@ -671,81 +602,6 @@ mod lsp_arg_tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn diagnostics_args_validate_path_and_limit() {
-        let args =
-            serde_json::from_value::<DiagnosticsArgs>(json!({"path":" src/lib.rs ","limit":50}))
-                .unwrap()
-                .validate()
-                .unwrap();
-        assert_eq!(args.path.as_deref(), Some("src/lib.rs"));
-        assert_eq!(args.limit(), 50);
-        assert!(
-            serde_json::from_value::<DiagnosticsArgs>(json!({"path":"   "}))
-                .unwrap()
-                .validate()
-                .is_err()
-        );
-        assert!(
-            serde_json::from_value::<DiagnosticsArgs>(json!({"limit":0}))
-                .unwrap()
-                .validate()
-                .is_err()
-        );
-        assert!(
-            serde_json::from_value::<DiagnosticsArgs>(json!({"limit":DIAGNOSTICS_MAX_LIMIT + 1}))
-                .unwrap()
-                .validate()
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn references_args_validate_position_path_and_limit() {
-        let args = serde_json::from_value::<ReferencesArgs>(
-            json!({"path":" lib.rs ","line":1,"column":2}),
-        )
-        .unwrap()
-        .validate()
-        .unwrap();
-        assert_eq!(args.path, "lib.rs");
-        assert_eq!(args.limit(), REFERENCES_DEFAULT_LIMIT);
-        assert!(!args.include_declaration);
-        assert!(
-            serde_json::from_value::<ReferencesArgs>(json!({"path":"","line":1,"column":1}))
-                .unwrap()
-                .validate()
-                .is_err()
-        );
-        assert!(
-            serde_json::from_value::<ReferencesArgs>(json!({"path":"lib.rs","line":0,"column":1}))
-                .unwrap()
-                .validate()
-                .is_err()
-        );
-        assert!(
-            serde_json::from_value::<ReferencesArgs>(json!({"path":"lib.rs","line":1,"column":0}))
-                .unwrap()
-                .validate()
-                .is_err()
-        );
-        assert_eq!(REFERENCES_MAX_LIMIT, crate::lsp::MAX_REFERENCES);
-        let max = serde_json::from_value::<ReferencesArgs>(
-            json!({"path":"lib.rs","line":1,"column":1,"limit":REFERENCES_MAX_LIMIT}),
-        )
-        .unwrap()
-        .validate()
-        .unwrap();
-        assert_eq!(max.limit(), 100);
-        assert!(
-            serde_json::from_value::<ReferencesArgs>(
-                json!({"path":"lib.rs","line":1,"column":1,"limit":REFERENCES_MAX_LIMIT + 1})
-            )
-            .unwrap()
-            .validate()
-            .is_err()
-        );
-    }
     #[test]
     fn web_search_requires_queries_array_and_trims_items() {
         let args = serde_json::from_value::<WebSearchArgs>(json!({"queries":[" rust ", "cargo"]}))

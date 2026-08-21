@@ -5,9 +5,6 @@ pub(crate) mod arg_key {
     pub(crate) const PATHS: &str = "paths";
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const LIMIT: &str = "limit";
-    pub(crate) const LINE: &str = "line";
-    pub(crate) const COLUMN: &str = "column";
-    pub(crate) const INCLUDE_DECLARATION: &str = "include_declaration";
     pub(crate) const COMMAND: &str = "command";
     pub(crate) const CMD: &str = "cmd";
     pub(crate) const TIMEOUT: &str = "timeout";
@@ -34,7 +31,6 @@ pub(crate) mod arg_key {
 }
 
 pub(crate) mod display_label {
-    pub(crate) const STATUS: &str = "STATUS";
     pub(crate) const PATH: &str = "PATH";
     pub(crate) const PATHS: &str = "PATHS";
     pub(crate) const OFFSET: &str = "OFFSET";
@@ -78,7 +74,6 @@ pub(crate) mod display_label {
     pub(crate) const FILES_PARSED: &str = "FILES_PARSED";
     pub(crate) const SYMBOLS: &str = "SYMBOLS";
     pub(crate) const REFERENCES: &str = "REFERENCES";
-    pub(crate) const DIAGNOSTICS: &str = "DIAGNOSTICS";
 }
 
 pub(crate) mod metadata_key {
@@ -123,6 +118,7 @@ pub(crate) mod metadata_key {
     pub(crate) const SKILL: &str = "skill";
     pub(crate) const KIND: &str = "kind";
     pub(crate) const REFERENCE: &str = "reference";
+    pub(crate) const REFERENCES: &str = "references";
     pub(crate) const SUMMARY: &str = "summary";
     pub(crate) const TOTAL: &str = "total";
     pub(crate) const COMPLETED: &str = "completed";
@@ -150,10 +146,7 @@ pub(crate) mod metadata_key {
     pub(crate) const SCREENSHOT_PATH: &str = "screenshot_path";
     pub(crate) const FILES_PARSED: &str = "files_parsed";
     pub(crate) const SYMBOLS: &str = "symbols";
-    pub(crate) const REFERENCES: &str = "references";
     pub(crate) const LANGUAGES: &str = "languages";
-    pub(crate) const DIAGNOSTIC_COUNT: &str = "diagnostic_count";
-    pub(crate) const LSP_ENABLED: &str = "lsp_enabled";
 }
 
 pub(crate) mod summary_metadata_label {
@@ -190,8 +183,6 @@ pub(crate) mod tool_name {
     pub(crate) const CODE_SEARCH: &str = "code_search";
     pub(crate) const AST_GREP: &str = "ast_grep";
     pub(crate) const BROWSER: &str = "browser";
-    pub(crate) const DIAGNOSTICS: &str = "diagnostics";
-    pub(crate) const REFERENCES: &str = "references";
 }
 
 pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];
