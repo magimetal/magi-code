@@ -41,6 +41,17 @@ jobs:
       - name: Build/proc-macro dependency inventory
         run: sh scripts/build-deps-inventory.sh
 
+  windows-auto-prune:
+    name: Windows auto-prune regression
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.88.0
+      - name: Test validated relative primary removal
+        run: cargo test --locked --quiet --lib production_remove_uses_validated_relative_primary
+
   semver:
     name: Public API SemVer
     runs-on: ubuntu-latest

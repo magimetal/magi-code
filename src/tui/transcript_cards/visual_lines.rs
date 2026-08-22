@@ -1,8 +1,8 @@
 use super::{
     TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS,
     projection::{
-        SQUAD_LIVE_TAIL_ROWS, TranscriptCard, TranscriptCardChild, TranscriptCardRole,
-        TranscriptCardStatus, project_card_spans, project_card_spans_reverse, project_cards,
+        TranscriptCard, TranscriptCardChild, TranscriptCardRole, TranscriptCardStatus,
+        project_card_spans, project_card_spans_reverse, project_cards,
     },
 };
 use crate::{
@@ -474,7 +474,7 @@ pub(crate) fn visual_line_rows(line: &TranscriptVisualLine, width: u16) -> usize
 
 fn card_header_title(card: &TranscriptCard) -> String {
     if card.role == TranscriptCardRole::SubagentBatch {
-        return squad_header_text(card);
+        return subagent_card_header_text(card);
     }
 
     let title = if card.role == TranscriptCardRole::Tool {
@@ -485,24 +485,24 @@ fn card_header_title(card: &TranscriptCard) -> String {
     normalize_inline_separators(&title)
 }
 
-fn squad_header_text(card: &TranscriptCard) -> String {
-    let Some(squad) = &card.squad else {
+fn subagent_card_header_text(card: &TranscriptCard) -> String {
+    let Some(subagent_card) = &card.subagent_card else {
         return "Subagents".to_string();
     };
     let mut parts = vec![format!(
         "Subagents • {}/{} settled",
-        squad.done + squad.failed,
-        squad.total
+        subagent_card.done + subagent_card.failed,
+        subagent_card.total
     )];
-    if squad.running > 0 {
-        parts.push(format!("RUN{}", squad.running));
+    if subagent_card.running > 0 {
+        parts.push(format!("RUN{}", subagent_card.running));
     }
-    if squad.failed > 0 {
-        parts.push(format!("FAIL{}", squad.failed));
+    if subagent_card.failed > 0 {
+        parts.push(format!("FAIL{}", subagent_card.failed));
     }
-    let waiting = squad
+    let waiting = subagent_card
         .total
-        .saturating_sub(squad.done + squad.failed + squad.running);
+        .saturating_sub(subagent_card.done + subagent_card.failed + subagent_card.running);
     if waiting > 0 {
         parts.push(format!("WAIT{waiting}"));
     }
@@ -608,14 +608,14 @@ fn body_line_copy_offset(width: u16, extra: u16) -> u16 {
 
 fn append_card_body_lines(
     lines: &mut Vec<TranscriptVisualLine>,
-    _state: &MissionControlState,
+    state: &MissionControlState,
     card: &TranscriptCard,
     active: bool,
     body_style: Style,
     width: u16,
 ) {
     if card.role == TranscriptCardRole::SubagentBatch {
-        append_squad_body_lines(lines, card, active, width, body_style);
+        append_subagent_card_body_lines(lines, state, card, active, width, body_style);
         return;
     }
     for metadata in &card.metadata {
@@ -713,22 +713,23 @@ fn append_user_prompt_lines(
     push_body_blank(lines, card, width);
 }
 
-fn append_squad_body_lines(
+fn append_subagent_card_body_lines(
     lines: &mut Vec<TranscriptVisualLine>,
+    state: &MissionControlState,
     card: &TranscriptCard,
     active: bool,
     width: u16,
     body_style: Style,
 ) {
-    let Some(squad) = &card.squad else {
+    let Some(subagent_card) = &card.subagent_card else {
         return;
     };
-    let Some(batch_id) = squad.batch_id.as_ref() else {
+    let Some(batch_id) = subagent_card.batch_id.as_ref() else {
         return;
     };
-    let selected_id = squad.selected_task_id.as_deref();
+    let selected_id = subagent_card.selected_task_id.as_deref();
     let ordered = card.children.iter().collect::<Vec<_>>();
-    append_squad_roster(
+    append_subagent_card_roster(
         lines,
         &ordered,
         batch_id,
@@ -737,17 +738,17 @@ fn append_squad_body_lines(
         width,
         body_style,
     );
-    push_squad_row(lines, Vec::new(), width, body_style);
+    push_subagent_card_row(lines, Vec::new(), width, body_style);
 
     let selected = selected_id
         .and_then(|selected| card.children.iter().find(|child| child.task_id == selected));
     if let Some(selected) = selected {
-        push_squad_row(
+        push_subagent_card_row(
             lines,
-            vec![SquadSegment::plain(
+            vec![SubagentCardSegment::plain(
                 format!(
                     "{} {}{}{}",
-                    squad_status_glyph(selected.status),
+                    subagent_card_status_glyph(selected.status),
                     selected.task_id,
                     selected
                         .identity
@@ -770,9 +771,9 @@ fn append_squad_body_lines(
         } else {
             selected.intent.as_str()
         };
-        push_squad_row(
+        push_subagent_card_row(
             lines,
-            vec![SquadSegment::plain(
+            vec![SubagentCardSegment::plain(
                 intent,
                 MATRIX_GREEN
                     .transcript_tool_body()
@@ -782,15 +783,15 @@ fn append_squad_body_lines(
             body_style,
         );
     } else {
-        push_squad_row(lines, Vec::new(), width, body_style);
-        push_squad_row(lines, Vec::new(), width, body_style);
+        push_subagent_card_row(lines, Vec::new(), width, body_style);
+        push_subagent_card_row(lines, Vec::new(), width, body_style);
     }
 
     let mut activity_rows = selected
         .into_iter()
         .flat_map(|selected| &selected.live_tail)
         .map(|tail| {
-            SquadSegment::plain(
+            SubagentCardSegment::plain(
                 tail,
                 MATRIX_GREEN.dim(active).bg(card_body_background(card.role)),
             )
@@ -801,29 +802,29 @@ fn append_squad_body_lines(
             .map(|selected| selected.body.as_str())
             .filter(|body| !body.is_empty())
     {
-        activity_rows.push(SquadSegment::plain(
+        activity_rows.push(SubagentCardSegment::plain(
             format!("✗ {body}"),
             MATRIX_GREEN
                 .transcript_error_body()
                 .bg(card_body_background(card.role)),
         ));
     }
-    let activity_row_count = activity_rows.len().min(SQUAD_LIVE_TAIL_ROWS);
-    for row in activity_rows.into_iter().take(SQUAD_LIVE_TAIL_ROWS) {
-        push_squad_row(lines, vec![row], width, body_style);
+    let activity_row_count = activity_rows.len().min(state.subagent_card_rows());
+    for row in activity_rows.into_iter().take(state.subagent_card_rows()) {
+        push_subagent_card_row(lines, vec![row], width, body_style);
     }
-    for _ in activity_row_count..SQUAD_LIVE_TAIL_ROWS {
-        push_squad_row(lines, Vec::new(), width, body_style);
+    for _ in activity_row_count..state.subagent_card_rows() {
+        push_subagent_card_row(lines, Vec::new(), width, body_style);
     }
-    push_squad_row(lines, Vec::new(), width, body_style);
+    push_subagent_card_row(lines, Vec::new(), width, body_style);
 
     let follow = "[Follow live]";
     let open = "[Open transcript ↗]";
-    let available = squad_content_width(width);
+    let available = subagent_card_content_width(width);
     let controls_width = UnicodeWidthStr::width(follow)
         .saturating_add(1)
         .saturating_add(UnicodeWidthStr::width(open));
-    let follow_style = if squad.follow_live {
+    let follow_style = if subagent_card.follow_live {
         MATRIX_GREEN
             .accent(active)
             .add_modifier(Modifier::BOLD | Modifier::REVERSED)
@@ -833,16 +834,16 @@ fn append_squad_body_lines(
     let open_target = selected
         .and_then(|selected| selected.activity_id.clone())
         .map(|task_id| {
-            SquadSegment::control(
+            SubagentCardSegment::control(
                 open,
                 MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD),
                 TranscriptHitTarget::OpenTranscript { task_id },
             )
         });
     if controls_width > available {
-        push_squad_row(
+        push_subagent_card_row(
             lines,
-            vec![SquadSegment::control(
+            vec![SubagentCardSegment::control(
                 follow,
                 follow_style,
                 TranscriptHitTarget::FollowLive {
@@ -853,28 +854,28 @@ fn append_squad_body_lines(
             body_style,
         );
         if let Some(open_target) = open_target {
-            push_squad_row(lines, vec![open_target], width, body_style);
+            push_subagent_card_row(lines, vec![open_target], width, body_style);
         }
     } else {
         let spacer = " ".repeat(available.saturating_sub(controls_width));
         let mut controls = vec![
-            SquadSegment::control(
+            SubagentCardSegment::control(
                 follow,
                 follow_style,
                 TranscriptHitTarget::FollowLive {
                     batch_id: batch_id.clone(),
                 },
             ),
-            SquadSegment::plain(spacer, body_style),
+            SubagentCardSegment::plain(spacer, body_style),
         ];
         if let Some(open_target) = open_target {
             controls.push(open_target);
         }
-        push_squad_row(lines, controls, width, body_style);
+        push_subagent_card_row(lines, controls, width, body_style);
     }
 }
 
-fn squad_status_glyph(status: TranscriptCardStatus) -> &'static str {
+fn subagent_card_status_glyph(status: TranscriptCardStatus) -> &'static str {
     match status {
         TranscriptCardStatus::Success => "✓",
         TranscriptCardStatus::Failed => "✗",
@@ -884,26 +885,32 @@ fn squad_status_glyph(status: TranscriptCardStatus) -> &'static str {
     }
 }
 
-fn squad_chip_text(child: &TranscriptCardChild) -> String {
+fn subagent_card_chip_text(child: &TranscriptCardChild) -> String {
     let name = child
         .agent
         .as_deref()
         .filter(|name| !name.is_empty())
         .or_else(|| child.identity.as_deref().filter(|name| !name.is_empty()));
     name.map_or_else(
-        || format!("[{} {}]", child.task_id, squad_status_glyph(child.status)),
+        || {
+            format!(
+                "[{} {}]",
+                child.task_id,
+                subagent_card_status_glyph(child.status)
+            )
+        },
         |name| {
             format!(
                 "[{} {} {}]",
                 child.task_id,
                 name,
-                squad_status_glyph(child.status)
+                subagent_card_status_glyph(child.status)
             )
         },
     )
 }
 
-fn append_squad_roster(
+fn append_subagent_card_roster(
     lines: &mut Vec<TranscriptVisualLine>,
     ordered: &[&super::projection::TranscriptCardChild],
     batch_id: &crate::output::ActivityId,
@@ -912,12 +919,12 @@ fn append_squad_roster(
     width: u16,
     body_style: Style,
 ) {
-    let available = squad_content_width(width);
+    let available = subagent_card_content_width(width);
     let mut rows: Vec<Vec<&super::projection::TranscriptCardChild>> = vec![Vec::new()];
     let mut row_width = 0usize;
     let mut omitted = 0usize;
     for child in ordered {
-        let chip = squad_chip_text(child);
+        let chip = subagent_card_chip_text(child);
         let chip_width = UnicodeWidthStr::width(chip.as_str());
         let separator = usize::from(!rows.last().is_none_or(Vec::is_empty));
         if row_width
@@ -943,7 +950,8 @@ fn append_squad_roster(
             !row.is_empty() && row_width.saturating_add(1 + marker_width) > available
         }) {
             if let Some(removed) = rows.last_mut().and_then(Vec::pop) {
-                let removed_width = UnicodeWidthStr::width(squad_chip_text(removed).as_str());
+                let removed_width =
+                    UnicodeWidthStr::width(subagent_card_chip_text(removed).as_str());
                 row_width = row_width.saturating_sub(removed_width);
                 if !rows.last().is_none_or(Vec::is_empty) {
                     row_width = row_width.saturating_sub(1);
@@ -956,7 +964,7 @@ fn append_squad_roster(
         let mut segments = Vec::new();
         for (index, child) in row.iter().enumerate() {
             if index > 0 {
-                segments.push(SquadSegment::plain(" ", body_style));
+                segments.push(SubagentCardSegment::plain(" ", body_style));
             }
             let selected = selected_id == Some(child.task_id.as_str());
             let style = child_status_style(child.status)
@@ -967,8 +975,8 @@ fn append_squad_roster(
                     Modifier::empty()
                 });
             if let Some(task_id) = child.activity_id.clone() {
-                segments.push(SquadSegment::control(
-                    squad_chip_text(child),
+                segments.push(SubagentCardSegment::control(
+                    subagent_card_chip_text(child),
                     style,
                     TranscriptHitTarget::SelectTask {
                         batch_id: batch_id.clone(),
@@ -979,24 +987,24 @@ fn append_squad_roster(
         }
         if row_index + 1 == rows.len() && omitted > 0 {
             if !segments.is_empty() {
-                segments.push(SquadSegment::plain(" ", body_style));
+                segments.push(SubagentCardSegment::plain(" ", body_style));
             }
-            segments.push(SquadSegment::plain(
+            segments.push(SubagentCardSegment::plain(
                 format!("+{omitted} more"),
                 MATRIX_GREEN.dim(active),
             ));
         }
-        push_squad_row(lines, segments, width, body_style);
+        push_subagent_card_row(lines, segments, width, body_style);
     }
 }
 
-struct SquadSegment {
+struct SubagentCardSegment {
     text: String,
     style: Style,
     target: Option<TranscriptHitTarget>,
 }
 
-impl SquadSegment {
+impl SubagentCardSegment {
     fn plain(text: impl Into<String>, style: Style) -> Self {
         Self {
             text: text.into(),
@@ -1014,15 +1022,15 @@ impl SquadSegment {
     }
 }
 
-const SQUAD_CONTENT_INDENT: usize = 2;
+const SUBAGENT_CARD_CONTENT_INDENT: usize = 2;
 
-fn squad_content_width(width: u16) -> usize {
-    body_wrap_width(width).saturating_sub(SQUAD_CONTENT_INDENT)
+fn subagent_card_content_width(width: u16) -> usize {
+    body_wrap_width(width).saturating_sub(SUBAGENT_CARD_CONTENT_INDENT)
 }
 
-fn push_squad_row(
+fn push_subagent_card_row(
     lines: &mut Vec<TranscriptVisualLine>,
-    segments: Vec<SquadSegment>,
+    segments: Vec<SubagentCardSegment>,
     width: u16,
     body_style: Style,
 ) {
@@ -1030,7 +1038,7 @@ fn push_squad_row(
     let left = horizontal_padding(width).0;
     let mut spans = Vec::new();
     let mut hit_regions = Vec::new();
-    let indent = " ".repeat(SQUAD_CONTENT_INDENT.min(available));
+    let indent = " ".repeat(SUBAGENT_CARD_CONTENT_INDENT.min(available));
     let mut used = UnicodeWidthStr::width(indent.as_str());
     if !indent.is_empty() {
         spans.push(Span::styled(indent, body_style));

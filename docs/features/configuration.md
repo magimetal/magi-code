@@ -107,6 +107,9 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
       "enabled": false
     }
   },
+  "tui": {
+    "subagent_card_rows": 5
+  },
   "session_titles": {
     "enabled": false,
     "provider": "local-provider",
@@ -271,7 +274,7 @@ Notes:
 - `session_titles` is disabled by default. AI-generated friendly titles run only when `enabled: true` and both `provider` and `model` are explicit, non-blank strings; there is no fallback to the active assistant provider/model, CLI flags, or environment defaults. Disabled settings may retain provider/model for later reuse.
 - `compaction` is optional and non-secret. Provider/model rules are shared by `/compact` and automatic compaction: absent fields inherit active assistant provider/model; when either override is present, both must be non-blank. Credentials stay in provider-keyed `auth.json` records or configured environment variables only.
 - Automatic compaction is disabled when `compaction.auto` is absent or `compaction.auto.enabled` is false. To enable it, set `enabled: true` and exactly one trigger: `threshold_percent` from `1` through `100`, or `threshold_tokens` greater than `0`. An enabled object with neither trigger is invalid; setting both triggers is invalid. `threshold_percent` compares projected next-request tokens with active model maximum, not `context.max_tokens - context.reserve_tokens`; `threshold_tokens` is a fixed projected-token count.
-- Automatic mode applies only to eligible persisted primary sessions with context budgeting enabled and runs at clean completed-turn or settled tool-continuation boundaries before another provider request. At or above configured trigger it reuses `/compact` physical history rotation and summary boundary. Pending steering replaces fallback continuation. Without steering, runtime durably records and submits literal lowercase `continue` as a `user_input` payload with `origin: "automatic_compaction"`; CLI and Mission Control label it `automatic`. Repeated same-run compaction requires new provider-visible growth and is capped at four attempts. Failure sends no fallback continuation.
+- Automatic mode applies to eligible persisted primary and child sessions with context budgeting enabled and runs at clean completed-turn or settled tool-continuation boundaries before another provider request. At or above the configured trigger it reuses `/compact` physical history rotation and summary boundary. Child compaction rotates only that child's JSONL under `sessions/subagents/`, never the parent session. Pending primary steering replaces fallback continuation. Without steering, runtime durably records and submits literal lowercase `continue` as a `user_input` payload with `origin: "automatic_compaction"`; CLI and Mission Control label it `automatic`. Repeated same-run compaction requires new provider-visible growth and is capped at four attempts. Failure sends no fallback continuation.
 - When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
 - `file_autocomplete_respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
@@ -292,6 +295,7 @@ Notes:
 - `models.disabled` is normally maintained by `/models` in Mission Control TUI. It stores canonical `provider/model` ids only. Disabled models are marked and blocked in `/setmodel`; active model is not auto-switched, and CLI `--model` bypasses this list.
 - `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
 - API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`.
+- `tui.subagent_card_rows` controls the fixed activity-row area in live subagent cards and defaults to `5`. It must be between `1` and `50`.
 
 ## Settings, env vars, and auth records
 

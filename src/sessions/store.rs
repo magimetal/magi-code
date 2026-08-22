@@ -397,23 +397,16 @@ fn validate_file_metadata(metadata: &fs::Metadata) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn open_root(root: &Path) -> anyhow::Result<fs::File> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut options = fs::OpenOptions::new();
-        options
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
-        let file = options.open(root)?;
-        validate_root_metadata(&file.metadata()?)?;
-        Ok(file)
-    }
-    #[cfg(not(unix))]
-    {
-        validate_session_root(root)?;
-        Ok(fs::File::open(root)?)
-    }
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = fs::OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
+    let file = options.open(root)?;
+    validate_root_metadata(&file.metadata()?)?;
+    Ok(file)
 }
 
 fn open_relative(root: &Path, name: &str, write: bool, create: bool) -> anyhow::Result<fs::File> {
@@ -838,14 +831,22 @@ pub(crate) fn remove_primary(root: &Path, id: &str) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        open_root(root).map_err(|error| io::Error::other(error.to_string()))?;
-        fs::remove_file(root.join(name))
+        remove_primary_portable(root, &name)
+    }
+}
+
+#[cfg(not(unix))]
+fn remove_primary_portable(root: &Path, name: &str) -> io::Result<()> {
+    validate_session_root(root).map_err(|error| io::Error::other(error.to_string()))?;
+    let path = root.join(name);
+    match validate_existing_file(&path).map_err(|error| io::Error::other(error.to_string()))? {
+        Some(_) => fs::remove_file(path),
+        None => Err(io::Error::from(io::ErrorKind::NotFound)),
     }
 }
 
 #[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
-
 #[cfg(unix)]
 static NEXT_QUARANTINE: AtomicU64 = AtomicU64::new(0);
 

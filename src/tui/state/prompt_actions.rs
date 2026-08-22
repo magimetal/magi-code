@@ -191,7 +191,7 @@ impl MissionControlState {
         self.thinking_transcript_identities.clear();
         self.transcript_activity_links.clear();
         self.active_tool_transcripts.clear();
-        self.squad_selection.clear();
+        self.subagent_card_selection.clear();
         self.activity_update_sequence = 0;
         self.running_prompt = None;
         self.assistant_streaming = false;

@@ -1906,6 +1906,14 @@ impl AgentSession {
             .tokens)
     }
 
+    pub(crate) fn context_enabled(&self) -> bool {
+        self.context_budget.enabled
+    }
+
+    pub(crate) fn context_threshold_tokens(&self) -> usize {
+        self.context_budget.threshold_tokens()
+    }
+
     pub(crate) fn context_max_tokens(&self) -> usize {
         self.context_budget.max_tokens
     }

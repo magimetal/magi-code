@@ -216,6 +216,13 @@ fn activity_tree_label(node: &crate::tui::activity::ActivityNode) -> String {
         return metadata;
     }
 
+    if node.kind == ActivityKind::Tool
+        && !metadata.is_empty()
+        && !metadata.eq_ignore_ascii_case("tool")
+    {
+        return metadata;
+    }
+
     let kind = match node.kind {
         ActivityKind::Tool => "tool",
         ActivityKind::Assistant | ActivityKind::SubagentTask => "agent",

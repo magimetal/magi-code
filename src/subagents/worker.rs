@@ -9,12 +9,17 @@ use super::{
 };
 use crate::{
     agent::cancellation::AgentCancellation,
-    agent::{AgentRunOutput, AgentRunRequest, AgentSession},
-    hooks::HookPolicyError,
-    output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus, redact_sensitive_text},
+    agent::{
+        AgentOutputSink, AgentRunOutput, AgentRunRequest, AgentSession, ContextBudgetError,
+        ContextBudgetPhase,
+    },
+    hooks::{HookPolicyError, HookRuntime},
+    output::{
+        ActivityEvent, ActivityId, ActivityKind, ActivityStatus, OutputEvent, redact_sensitive_text,
+    },
     providers::{Provider, ProviderSelection},
-    sessions::{SessionEventKind, SessionManager},
-    tools::ToolResult,
+    sessions::{Session, SessionEventKind, SessionManager},
+    tools::{ToolResult, ToolRuntime},
 };
 use serde_json::{Value, json};
 use std::{
@@ -143,6 +148,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     } else {
         child_run.agent.clone()
     };
+    let child_compaction = child_run.compaction.clone();
     let child_config = SubagentRunConfig {
         parent_agent: child_run.agent.clone(),
         provider: Arc::clone(&child_run.provider),
@@ -163,6 +169,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
         inherited_hooks: config.inherited_hooks.clone(),
         semantic_progress_timeout: config.semantic_progress_timeout,
         schema_validation_max_retries: config.schema_validation_max_retries,
+        compaction: child_compaction.clone(),
     };
     tools = tools.with_subagents(move |arguments, context| {
         let mut config = child_config.clone();
@@ -203,30 +210,24 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     let max_schema_retries = config.schema_validation_max_retries.min(5);
     let mut attempt = 0_u64;
     let mut provider_retry_attempt = 0_u64;
+    let mut auto_compaction_state = ChildAutoCompactionState::default();
     let mut prompt = prompt;
     loop {
-        let run_result = request_agent.run_print_with_tools_streaming_output_cancellable(
-            child_run.provider.as_ref(),
-            AgentRunRequest {
-                prompt: &prompt,
-                prompt_origin: crate::output::UserPromptOrigin::User,
-                effective_prompt: None,
-                tools: Some(&tools),
-                hooks: child_hooks.as_ref(),
-                session: session.as_ref(),
-                cwd: &cwd,
-                output_sink: Some(&mut child_sink),
-                cancellation: cancellation.clone(),
-                session_title_job: None,
-                semantic_progress_timeout: Some(config.semantic_progress_timeout),
-                invocation_mode: crate::output::InvocationMode::Subagent,
-                agent_id: task.identity.clone().or_else(|| task.agent.clone()),
-                herdr_reporter: None,
-                initial_instructions: &[],
-                ttsr: crate::config::TtsrSettings::default(),
-                continuation_auto_compaction_policy: None,
-            },
-        );
+        let run_result = run_child_turn_with_auto_compaction(ChildTurnRun {
+            agent: &request_agent,
+            provider: child_run.provider.as_ref(),
+            prompt: &prompt,
+            tools: &tools,
+            hooks: child_hooks.as_ref(),
+            session: session.as_ref(),
+            cwd: &cwd,
+            sink: &mut child_sink,
+            cancellation: &cancellation,
+            semantic_progress_timeout: config.semantic_progress_timeout,
+            agent_id: task.identity.clone().or_else(|| task.agent.clone()),
+            compaction: child_compaction.as_ref(),
+            auto_compaction_state: &mut auto_compaction_state,
+        });
         match run_result {
             Ok(output) => {
                 if let Some(schema) = &output_schema {
@@ -273,10 +274,13 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             }
             Err(error) => {
                 let retryable = crate::providers::error::retryable_provider_error(&error);
-                let can_retry = provider_retry_attempt < SUBAGENT_PROVIDER_RETRY_MAX_ATTEMPTS
-                    && !cancellation.is_canceled()
-                    && retryable
-                    && !child_sink.has_filesystem_changes();
+                let can_retry = can_retry_subagent_provider(
+                    provider_retry_attempt,
+                    &cancellation,
+                    retryable,
+                    child_sink.has_filesystem_changes(),
+                    auto_compaction_state.checkpoint_committed,
+                );
                 if can_retry && wait_for_provider_retry(&cancellation) {
                     provider_retry_attempt = provider_retry_attempt.saturating_add(1);
                     continue;
@@ -317,6 +321,297 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     }
 }
 
+#[derive(Default)]
+struct ChildAutoCompactionState {
+    count: usize,
+    checkpoint_committed: bool,
+}
+
+struct ChildTurnRun<'a> {
+    agent: &'a AgentSession,
+    provider: &'a dyn Provider,
+    prompt: &'a str,
+    tools: &'a ToolRuntime,
+    hooks: Option<&'a HookRuntime>,
+    session: Option<&'a Session>,
+    cwd: &'a Path,
+    sink: &'a mut SubagentActivitySink,
+    cancellation: &'a AgentCancellation,
+    semantic_progress_timeout: Duration,
+    agent_id: Option<String>,
+    compaction: Option<&'a super::config::SubagentCompactionConfig>,
+    auto_compaction_state: &'a mut ChildAutoCompactionState,
+}
+
+fn run_child_turn_with_auto_compaction(
+    mut run: ChildTurnRun<'_>,
+) -> anyhow::Result<AgentRunOutput> {
+    let initial_prompt = run.prompt.to_string();
+    let Some(session) = run.session else {
+        return run_child_agent_once(
+            &mut run,
+            &initial_prompt,
+            crate::output::UserPromptOrigin::User,
+            None,
+        );
+    };
+    let Some(compaction) = run.compaction else {
+        return run_child_agent_once(
+            &mut run,
+            &initial_prompt,
+            crate::output::UserPromptOrigin::User,
+            None,
+        );
+    };
+    let auto = &compaction.settings.compaction.auto;
+    let Some(auto_policy) = (auto.is_enabled() && run.agent.context_enabled())
+        .then(|| crate::agent::runner::auto_compaction_policy(auto, run.agent.context_max_tokens()))
+        .flatten()
+    else {
+        return run_child_agent_once(
+            &mut run,
+            &initial_prompt,
+            crate::output::UserPromptOrigin::User,
+            None,
+        );
+    };
+
+    let mut prompt = initial_prompt;
+    let mut prompt_origin = crate::output::UserPromptOrigin::User;
+    let mut combined = AgentRunOutput::default();
+    let mut combined_segments = 0_usize;
+
+    run.cancellation.check()?;
+    let static_tokens = run
+        .agent
+        .project_prompt_input_tokens_without_session(&prompt, Some(run.tools))?;
+    let current_tokens =
+        run.agent
+            .project_prompt_input_tokens(&prompt, session, Some(run.tools))?;
+    let hard_threshold = run.agent.context_threshold_tokens();
+    if static_tokens <= hard_threshold
+        && current_tokens > hard_threshold
+        && run.auto_compaction_state.count < crate::agent::runner::MAX_AUTO_COMPACTIONS_PER_RUN
+    {
+        compact_child_session(
+            &mut run,
+            session,
+            compaction,
+            current_tokens,
+            format!("preflight hard budget ({hard_threshold} tokens)"),
+        )?;
+        run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
+        run.auto_compaction_state.checkpoint_committed = true;
+        let compacted_tokens =
+            run.agent
+                .ensure_prompt_context_fits(&prompt, session, Some(run.tools))?;
+        run.sink.output_event(OutputEvent::CompactionCompleted {
+            current_tokens: compacted_tokens,
+            max_tokens: run.agent.context_max_tokens(),
+        })?;
+    }
+
+    loop {
+        run.cancellation.check()?;
+        let policy = (run.auto_compaction_state.count
+            < crate::agent::runner::MAX_AUTO_COMPACTIONS_PER_RUN)
+            .then_some(auto_policy.clone());
+        let output_result = run_child_agent_once(&mut run, &prompt, prompt_origin, policy);
+        let mut continuation_overflow = None;
+        let output = match output_result {
+            Ok(output) => output,
+            Err(error)
+                if run.auto_compaction_state.count
+                    < crate::agent::runner::MAX_AUTO_COMPACTIONS_PER_RUN
+                    && error
+                        .downcast_ref::<ContextBudgetError>()
+                        .is_some_and(|budget| {
+                            budget.phase() == ContextBudgetPhase::Continuation
+                        }) =>
+            {
+                let budget = error
+                    .downcast::<ContextBudgetError>()
+                    .expect("context budget error checked above");
+                let threshold = budget.threshold_tokens();
+                let threshold_display = if auto_policy.0 == threshold {
+                    auto_policy.1.clone()
+                } else {
+                    format!("continuation hard budget ({threshold} tokens)")
+                };
+                continuation_overflow = Some((
+                    budget.estimated_tokens(),
+                    threshold_display,
+                    budget.to_string(),
+                ));
+                budget.into_partial_output().unwrap_or_default()
+            }
+            Err(error) => return Err(error),
+        };
+
+        let persistence_degraded = output.persistence_degraded;
+        let recovery_blocked = output.auto_compaction_blocked_by_recovery;
+        merge_agent_output(&mut combined, output, combined_segments == 0);
+        combined_segments = combined_segments.saturating_add(1);
+        if persistence_degraded || recovery_blocked {
+            if let Some((_, _, message)) = continuation_overflow {
+                return Err(anyhow::anyhow!(message));
+            }
+            return Ok(combined);
+        }
+        if run.auto_compaction_state.count >= crate::agent::runner::MAX_AUTO_COMPACTIONS_PER_RUN {
+            return Ok(combined);
+        }
+
+        let continuation_prompt = "continue";
+        let current_tokens =
+            run.agent
+                .project_prompt_input_tokens(continuation_prompt, session, Some(run.tools))?;
+        if continuation_overflow.is_none()
+            && !auto.triggered(current_tokens as u64, run.agent.context_max_tokens() as u64)
+        {
+            return Ok(combined);
+        }
+        let (trigger_tokens, trigger_threshold) = continuation_overflow
+            .map(|(tokens, threshold, _)| (tokens, threshold))
+            .unwrap_or_else(|| (current_tokens, auto_policy.1.clone()));
+        compact_child_session(
+            &mut run,
+            session,
+            compaction,
+            trigger_tokens,
+            trigger_threshold,
+        )?;
+        run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
+        run.auto_compaction_state.checkpoint_committed = true;
+
+        let compacted_tokens =
+            run.agent
+                .ensure_prompt_context_fits(continuation_prompt, session, Some(run.tools))?;
+        if auto.triggered(
+            compacted_tokens as u64,
+            run.agent.context_max_tokens() as u64,
+        ) {
+            anyhow::bail!(
+                "automatic subagent compaction completed, but the child context remains at or above threshold; no child continuation was sent"
+            );
+        }
+        run.sink.output_event(OutputEvent::CompactionCompleted {
+            current_tokens: compacted_tokens,
+            max_tokens: run.agent.context_max_tokens(),
+        })?;
+        run.cancellation.check()?;
+        prompt = continuation_prompt.to_string();
+        prompt_origin = crate::output::UserPromptOrigin::AutomaticCompaction;
+    }
+}
+
+fn run_child_agent_once(
+    run: &mut ChildTurnRun<'_>,
+    prompt: &str,
+    prompt_origin: crate::output::UserPromptOrigin,
+    continuation_auto_compaction_policy: Option<(usize, String)>,
+) -> anyhow::Result<AgentRunOutput> {
+    run.agent.run_print_with_tools_streaming_output_cancellable(
+        run.provider,
+        AgentRunRequest {
+            prompt,
+            prompt_origin,
+            effective_prompt: None,
+            tools: Some(run.tools),
+            hooks: run.hooks,
+            session: run.session,
+            cwd: run.cwd,
+            output_sink: Some(&mut *run.sink),
+            cancellation: run.cancellation.clone(),
+            session_title_job: None,
+            semantic_progress_timeout: Some(run.semantic_progress_timeout),
+            invocation_mode: crate::output::InvocationMode::Subagent,
+            agent_id: run.agent_id.clone(),
+            herdr_reporter: None,
+            initial_instructions: &[],
+            ttsr: crate::config::TtsrSettings::default(),
+            continuation_auto_compaction_policy,
+        },
+    )
+}
+
+fn compact_child_session(
+    run: &mut ChildTurnRun<'_>,
+    session: &Session,
+    compaction: &super::config::SubagentCompactionConfig,
+    current_tokens: usize,
+    threshold: String,
+) -> anyhow::Result<()> {
+    run.cancellation.check()?;
+    run.sink.output_event(OutputEvent::CompactionTriggered {
+        current_tokens,
+        max_tokens: run.agent.context_max_tokens(),
+        threshold,
+    })?;
+    run.sink.output_event(OutputEvent::CompactionStarted)?;
+    match crate::compaction::compact_session(crate::compaction::CompactSessionJob {
+        active_config: compaction.active_config.clone(),
+        settings: compaction.settings.clone(),
+        session: session.clone(),
+        cwd: run.cwd.to_path_buf(),
+        cancellation: run.cancellation.clone(),
+        custom_instructions: None,
+    }) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => anyhow::bail!(
+            "automatic subagent compaction produced no usable summary; the child session remains authoritative; no child continuation was sent"
+        ),
+        Err(error) if crate::agent::cancellation::is_run_canceled(&error) => Err(error),
+        Err(error) => {
+            if error
+                .downcast_ref::<crate::sessions::CompactionRotationError>()
+                .is_some()
+            {
+                run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
+                run.auto_compaction_state.checkpoint_committed = true;
+            }
+            Err(anyhow::anyhow!(
+                "automatic subagent compaction failed; the child session remains authoritative; no child continuation was sent: {}",
+                crate::agent::runner::bounded_auto_compaction_diagnostic(error)
+            ))
+        }
+    }
+}
+
+pub(super) fn can_retry_subagent_provider(
+    retry_attempt: u64,
+    cancellation: &AgentCancellation,
+    retryable: bool,
+    has_filesystem_changes: bool,
+    compaction_checkpoint_committed: bool,
+) -> bool {
+    retry_attempt < SUBAGENT_PROVIDER_RETRY_MAX_ATTEMPTS
+        && !cancellation.is_canceled()
+        && retryable
+        && !has_filesystem_changes
+        && !compaction_checkpoint_committed
+}
+
+fn merge_agent_output(combined: &mut AgentRunOutput, output: AgentRunOutput, first_segment: bool) {
+    if !combined.text.is_empty() && !output.text.is_empty() {
+        combined.text.push('\n');
+    }
+    combined.text.push_str(&output.text);
+    combined.usage = output.usage;
+    combined.total_tokens = if first_segment {
+        output.total_tokens
+    } else {
+        match (combined.total_tokens, output.total_tokens) {
+            (Some(total), Some(next)) => Some(total.saturating_add(next)),
+            _ => None,
+        }
+    };
+    combined.tool_results.extend(output.tool_results);
+    combined.persistence_degraded |= output.persistence_degraded;
+    combined.recovered_incomplete_stream |= output.recovered_incomplete_stream;
+    combined.auto_compaction_blocked_by_recovery |= output.auto_compaction_blocked_by_recovery;
+}
+
 fn wait_for_provider_retry(cancellation: &AgentCancellation) -> bool {
     let deadline = std::time::Instant::now() + SUBAGENT_PROVIDER_RETRY_BACKOFF;
     loop {
@@ -334,6 +629,7 @@ fn wait_for_provider_retry(cancellation: &AgentCancellation) -> bool {
 pub(super) struct ChildAgentRun {
     pub(super) agent: AgentSession,
     pub(super) provider: Arc<dyn Provider>,
+    pub(super) compaction: Option<super::config::SubagentCompactionConfig>,
 }
 
 pub(super) fn child_agent_for_task(
@@ -345,6 +641,7 @@ pub(super) fn child_agent_for_task(
         return Ok(ChildAgentRun {
             agent: config.parent_agent.clone(),
             provider: Arc::clone(&config.provider),
+            compaction: config.compaction.clone(),
         });
     };
     let identity = profiles::validate_subagent_identity_id(identity)?;
@@ -366,6 +663,7 @@ pub(super) fn child_agent_with_profile_overrides(
     config: &SubagentRunConfig,
 ) -> anyhow::Result<ChildAgentRun> {
     let mut provider = Arc::clone(&config.provider);
+    let mut compaction = config.compaction.clone();
     if let Some(model) = &profile.model {
         let override_context = config.provider_override.as_ref().ok_or_else(|| {
             anyhow::anyhow!(
@@ -379,6 +677,11 @@ pub(super) fn child_agent_with_profile_overrides(
         let resolved = (override_context.resolve_provider)(&selection, cwd)?;
         provider = resolved.provider;
         let settings = crate::config::read_settings(&override_context.paths)?;
+        let compaction_settings = config
+            .compaction
+            .as_ref()
+            .map(|compaction| compaction.settings.clone())
+            .unwrap_or_else(|| settings.clone());
         let thinking_levels =
             subagent_model_thinking_levels(&override_context.paths, &selection, resolved.scope);
         agent = agent
@@ -388,11 +691,20 @@ pub(super) fn child_agent_with_profile_overrides(
                 thinking_levels,
                 profile.reasoning,
             )
+            .with_context_budget(resolved.context_budget)
             .with_text_verbosity(settings.text_verbosity_for(&selection.provider));
+        compaction = Some(super::config::SubagentCompactionConfig::new(
+            resolved.active_config,
+            compaction_settings,
+        ));
     } else if let Some(reasoning) = profile.reasoning {
         agent = agent.with_reasoning_override(reasoning);
     }
-    Ok(ChildAgentRun { agent, provider })
+    Ok(ChildAgentRun {
+        agent,
+        provider,
+        compaction,
+    })
 }
 
 pub(super) fn subagent_model_thinking_levels(

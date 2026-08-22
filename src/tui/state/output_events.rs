@@ -379,14 +379,14 @@ impl MissionControlState {
             .retain(|_, active| (active_start..active_end).contains(&active.index));
         self.transcript_activity_links
             .retain(|index, _| (active_start..active_end).contains(index));
-        let valid_squad_batches = self
+        let valid_subagent_card_batches = self
             .transcript_activity_links
             .values()
             .filter(|link| link.tool_name == "subagents")
             .map(|link| link.activity_id.clone())
             .collect::<std::collections::HashSet<_>>();
-        self.squad_selection
-            .retain(|batch_id, _| valid_squad_batches.contains(batch_id));
+        self.subagent_card_selection
+            .retain(|batch_id, _| valid_subagent_card_batches.contains(batch_id));
     }
 
     fn normalize_transcript_indices_after_drain(&mut self, drained: usize) {
