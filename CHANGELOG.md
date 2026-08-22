@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Simplified Mission Control Activity Tree tool labels by removing the redundant `tool •` prefix; selected detail and transcript labels remain unchanged.
+
 ## [0.67.0] - 2026-08-22
 
 This minor release narrows embedded LSP to post-edit diagnostic injection and incorporates the merged tool-contract hardening changes since `0.66.1`.
