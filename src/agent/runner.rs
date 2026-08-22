@@ -49,10 +49,10 @@ fn reborrow_output_sink<'a>(
     }
 }
 
-const AUTO_COMPACTION_DIAGNOSTIC_MAX_CHARS: usize = 512;
-const MAX_AUTO_COMPACTIONS_PER_RUN: usize = 4;
+pub(crate) const AUTO_COMPACTION_DIAGNOSTIC_MAX_CHARS: usize = 512;
+pub(crate) const MAX_AUTO_COMPACTIONS_PER_RUN: usize = 4;
 
-fn auto_compaction_policy(
+pub(crate) fn auto_compaction_policy(
     auto: &crate::config::AutoCompactionSettings,
     model_max_tokens: usize,
 ) -> Option<(usize, String)> {
@@ -70,7 +70,7 @@ fn auto_compaction_policy(
     Some((threshold, auto.threshold_display()?))
 }
 
-fn bounded_auto_compaction_diagnostic(message: impl std::fmt::Display) -> String {
+pub(crate) fn bounded_auto_compaction_diagnostic(message: impl std::fmt::Display) -> String {
     crate::output::redact_sensitive_text(&message.to_string())
         .chars()
         .take(AUTO_COMPACTION_DIAGNOSTIC_MAX_CHARS)
@@ -180,6 +180,22 @@ fn apply_cached_context_window_if_eligible(
         context_budget.max_tokens = context_window;
     }
     context_budget.apply_model_override(&selection.provider, &selection.model);
+}
+
+pub(crate) fn context_budget_for_selection(
+    config: &EffectiveConfig,
+    settings: &Settings,
+    selection: &ProviderSelection,
+) -> ContextBudget {
+    let mut context_budget = settings.context.clone().unwrap_or_default();
+    let selected_custom_provider = config.custom_providers.get(&selection.provider);
+    apply_cached_context_window_if_eligible(
+        &mut context_budget,
+        config,
+        selection,
+        selected_custom_provider,
+    );
+    context_budget
 }
 
 fn custom_provider_from_config<T>(
@@ -535,13 +551,7 @@ fn run_provider_once_streaming_inner(
         .map(|disabled| disabled.clone())
         .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
     let herdr_reporter = crate::herdr::HerdrReporter::from_env(&settings.integrations.herdr);
-    let mut context_budget = settings.context.clone().unwrap_or_default();
-    apply_cached_context_window_if_eligible(
-        &mut context_budget,
-        config,
-        &selection,
-        selected_custom_provider,
-    );
+    let context_budget = context_budget_for_selection(config, &settings, &selection);
     let model = selection.model.clone();
     let mut cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
         &config.paths,
@@ -750,6 +760,7 @@ fn run_provider_once_streaming_inner(
         config.paths.clone(),
         Arc::new({
             let paths = config.paths.clone();
+            let settings = settings.clone();
             move |selection: &ProviderSelection, cwd: &Path| {
                 let provider_config = crate::config::load_effective_provider_selection(
                     &paths,
@@ -762,7 +773,14 @@ fn run_provider_once_streaming_inner(
                     &provider_config.custom_providers,
                     &provider_selection.provider,
                 );
-                Ok(crate::subagents::ResolvedProviderOverride { provider, scope })
+                let context_budget =
+                    context_budget_for_selection(&provider_config, &settings, &provider_selection);
+                Ok(crate::subagents::ResolvedProviderOverride {
+                    provider,
+                    scope,
+                    active_config: provider_config,
+                    context_budget,
+                })
             }
         }),
     );
@@ -786,6 +804,10 @@ fn run_provider_once_streaming_inner(
             .provider_stream
             .subagent_semantic_progress_timeout(),
         schema_validation_max_retries: settings.subagents.schema_validation_max_retries(),
+        compaction: Some(crate::subagents::config::SubagentCompactionConfig::new(
+            config.clone(),
+            settings.clone(),
+        )),
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
