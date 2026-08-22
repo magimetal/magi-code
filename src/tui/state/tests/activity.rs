@@ -826,13 +826,13 @@ fn activity_render_cache_clears_on_reset() {
             .is_some()
     );
 
-    state.pin_squad_task(ActivityId::new("batch"), ActivityId::new("batch/g1"));
-    assert!(!state.squad_selection.is_empty());
+    state.pin_subagent_card_task(ActivityId::new("batch"), ActivityId::new("batch/g1"));
+    assert!(!state.subagent_card_selection.is_empty());
     assert!(state.activity_update_sequence > 0);
     state.reset_for_new_session();
 
     assert!(state.nodes.is_empty());
-    assert!(state.squad_selection.is_empty());
+    assert!(state.subagent_card_selection.is_empty());
     assert_eq!(state.activity_update_sequence, 0);
     assert!(state.activity_render_cache.borrow().visible_nodes.is_none());
     assert!(
@@ -845,7 +845,7 @@ fn activity_render_cache_clears_on_reset() {
 }
 
 #[test]
-fn transcript_pruning_clears_stale_squad_selection() {
+fn transcript_pruning_clears_stale_subagent_card_selection() {
     let mut state = MissionControlState::default();
     let batch = ActivityId::new("pruned-batch");
     state.transcript.push_back("tool: ⟳ subagents".to_string());
@@ -856,12 +856,12 @@ fn transcript_pruning_clears_stale_squad_selection() {
             tool_name: "subagents".to_string(),
         },
     );
-    state.pin_squad_task(batch.clone(), ActivityId::new("pruned-batch/g1"));
-    assert!(state.squad_selection.contains_key(&batch));
+    state.pin_subagent_card_task(batch.clone(), ActivityId::new("pruned-batch/g1"));
+    assert!(state.subagent_card_selection.contains_key(&batch));
 
     state.transcript_index_base = 1;
     state.retain_valid_active_tool_transcripts();
-    assert!(!state.squad_selection.contains_key(&batch));
+    assert!(!state.subagent_card_selection.contains_key(&batch));
 }
 
 #[test]

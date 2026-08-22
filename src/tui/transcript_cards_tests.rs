@@ -2586,7 +2586,7 @@ fn detects_subagents_and_child_rows_from_activity() {
 }
 
 #[test]
-fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
+fn subagent_card_parses_intent_led_rows_and_aggregate_progress() {
     let mut state = MissionControlState::default();
     let parent = ActivityId::new("call_parallel");
     state
@@ -2616,7 +2616,7 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
         kind: ActivityKind::SubagentTask,
         status: ActivityStatus::Success,
         metadata: ActivityMetadata {
-            label: "g1 • depth 2 • implement the squad card".to_string(),
+            label: "g1 • depth 2 • implement the subagent card".to_string(),
             detail: None,
             fields: vec![
                 ("identity".to_string(), "rust-dev".to_string()),
@@ -2663,7 +2663,7 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
 
     // intent parsed, depth stripped, identity and display metadata surfaced
     assert_eq!(card.children[0].task_id, "g1");
-    assert_eq!(card.children[0].intent, "implement the squad card");
+    assert_eq!(card.children[0].intent, "implement the subagent card");
     assert_eq!(card.children[0].identity.as_deref(), Some("rust-dev"));
     assert_eq!(card.children[0].agent.as_deref(), Some("card-builder"));
     assert_eq!(
@@ -2682,11 +2682,11 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
     );
 
     // aggregate progress derived from children + tasks field
-    let squad = card.squad.as_ref().expect("squad summary");
-    assert_eq!(squad.total, 3);
-    assert_eq!(squad.done, 1);
-    assert_eq!(squad.failed, 1);
-    assert_eq!(squad.running, 1);
+    let subagent_card = card.subagent_card.as_ref().expect("subagent card summary");
+    assert_eq!(subagent_card.total, 3);
+    assert_eq!(subagent_card.done, 1);
+    assert_eq!(subagent_card.failed, 1);
+    assert_eq!(subagent_card.running, 1);
 
     // header carries the bar + tally; body is free of raw tool noise
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
@@ -2699,7 +2699,10 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
     assert!(rendered.contains("2/3 settled"), "{rendered}");
     assert!(rendered.contains("RUN1"), "{rendered}");
     assert!(rendered.contains("FAIL1"), "{rendered}");
-    assert!(rendered.contains("implement the squad card"), "{rendered}");
+    assert!(
+        rendered.contains("implement the subagent card"),
+        "{rendered}"
+    );
     assert!(!rendered.contains("DONE"), "{rendered}");
     assert!(!rendered.contains("audit cache invalidation"), "{rendered}");
     assert!(rendered.contains("[g1 card-builder ✓]"), "{rendered}");
@@ -2717,7 +2720,7 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
         wide_model_rendered.contains("✓ g1 · rust-dev · anthropic/claude-sonnet(high)"),
         "{wide_model_rendered}"
     );
-    state.pin_squad_task(parent, ActivityId::new("call_parallel/g2"));
+    state.pin_subagent_card_task(parent, ActivityId::new("call_parallel/g2"));
     let pinned_g2 = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH)
         .iter()
         .map(|line| line_text(&line.line))
@@ -2731,7 +2734,7 @@ fn squad_card_parses_intent_led_rows_and_aggregate_progress() {
 }
 
 #[test]
-fn squad_card_sanitizes_provider_controlled_metadata_fields() {
+fn subagent_card_sanitizes_provider_controlled_metadata_fields() {
     let mut state = linked_tool_state(
         "metadata-parent",
         "subagents",
@@ -2787,9 +2790,9 @@ fn squad_card_sanitizes_provider_controlled_metadata_fields() {
 }
 
 #[test]
-fn squad_headers_match_completed_and_active_failed_states() {
+fn subagent_card_headers_match_completed_and_active_failed_states() {
     let mut completed = MissionControlState::default();
-    append_squad_batch(
+    append_subagent_card_batch(
         &mut completed,
         "completed-header",
         &[ActivityStatus::Success, ActivityStatus::Success],
@@ -2805,7 +2808,7 @@ fn squad_headers_match_completed_and_active_failed_states() {
     }
 
     let mut active_failed = MissionControlState::default();
-    append_squad_batch(
+    append_subagent_card_batch(
         &mut active_failed,
         "active-failed-header",
         &[
@@ -2832,9 +2835,9 @@ fn squad_headers_match_completed_and_active_failed_states() {
 }
 
 #[test]
-fn squad_has_one_blank_row_after_final_roster_row() {
+fn subagent_card_has_one_blank_row_after_final_roster_row() {
     let mut state = MissionControlState::default();
-    append_squad_batch(
+    append_subagent_card_batch(
         &mut state,
         "roster-spacing",
         &[ActivityStatus::Running, ActivityStatus::Running],
@@ -2862,9 +2865,9 @@ fn squad_has_one_blank_row_after_final_roster_row() {
 }
 
 #[test]
-fn long_squad_intent_is_single_row_with_body_background() {
+fn long_subagent_card_intent_is_single_row_with_body_background() {
     let mut state = MissionControlState::default();
-    let parent = ActivityId::new("squad_wrap");
+    let parent = ActivityId::new("subagent_card_wrap");
     state
         .transcript
         .push_back("tool: ⟳ subagents • running".to_string());
@@ -2883,7 +2886,7 @@ fn long_squad_intent_is_single_row_with_body_background() {
         metadata: ActivityMetadata::new("subagents • 1 tasks"),
     });
     state.apply_activity_event(ActivityEvent::Started {
-        id: ActivityId::new("squad_wrap/g1"),
+        id: ActivityId::new("subagent_card_wrap/g1"),
         parent_id: Some(parent),
         kind: ActivityKind::SubagentTask,
         status: ActivityStatus::Running,
@@ -2920,7 +2923,7 @@ fn long_squad_intent_is_single_row_with_body_background() {
 }
 
 #[test]
-fn squad_card_handles_no_separator_label_shape() {
+fn subagent_card_handles_no_separator_label_shape() {
     let mut state = MissionControlState::default();
     let parent = ActivityId::new("call_parallel");
     state
@@ -3024,15 +3027,15 @@ fn subagents_card_header_uses_dispatch_name_without_task_metadata() {
 
     let cards = project_cards(&state);
     assert_eq!(cards[0].role, TranscriptCardRole::SubagentBatch);
-    // Squad panel carries aggregate progress, not raw tool-output metadata.
+    // Subagent card panel carries aggregate progress, not raw tool-output metadata.
     assert!(cards[0].metadata.is_empty());
-    let squad = cards[0]
-        .squad
+    let subagent_card = cards[0]
+        .subagent_card
         .as_ref()
-        .expect("subagent batch carries squad summary");
-    assert_eq!(squad.total, 2);
-    assert_eq!(squad.done, 0);
-    assert_eq!(squad.failed, 0);
+        .expect("subagent batch carries subagent card summary");
+    assert_eq!(subagent_card.total, 2);
+    assert_eq!(subagent_card.done, 0);
+    assert_eq!(subagent_card.failed, 0);
 
     let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
     let wide_header = line_text(&wide_lines[0].line);
@@ -4323,7 +4326,7 @@ fn repo_map_card_visual_copy_is_bounded_and_dedicated() {
     }
 }
 
-fn append_squad_batch(
+fn append_subagent_card_batch(
     state: &mut MissionControlState,
     batch: &str,
     statuses: &[ActivityStatus],
@@ -4369,25 +4372,25 @@ fn append_squad_batch(
 }
 
 #[test]
-fn squad_follow_uses_newest_updated_active_task_and_pin_stays_stable() {
+fn subagent_card_follow_uses_newest_updated_active_task_and_pin_stays_stable() {
     let mut state = MissionControlState::default();
-    let batch = append_squad_batch(
+    let batch = append_subagent_card_batch(
         &mut state,
         "follow-batch",
         &[ActivityStatus::Running, ActivityStatus::Running],
     );
     assert_eq!(
         project_cards(&state)[0]
-            .squad
+            .subagent_card
             .as_ref()
-            .and_then(|squad| squad.selected_task_id.as_deref()),
+            .and_then(|subagent_card| subagent_card.selected_task_id.as_deref()),
         Some("g1")
     );
     assert!(
         !project_cards(&state)[0]
-            .squad
+            .subagent_card
             .as_ref()
-            .expect("squad summary")
+            .expect("subagent card summary")
             .follow_live
     );
 
@@ -4401,39 +4404,39 @@ fn squad_follow_uses_newest_updated_active_task_and_pin_stays_stable() {
     });
     assert_eq!(
         project_cards(&state)[0]
-            .squad
+            .subagent_card
             .as_ref()
-            .and_then(|squad| squad.selected_task_id.as_deref()),
+            .and_then(|subagent_card| subagent_card.selected_task_id.as_deref()),
         Some("g1")
     );
 
-    state.pin_squad_task(batch.clone(), ActivityId::new("follow-batch/g2"));
+    state.pin_subagent_card_task(batch.clone(), ActivityId::new("follow-batch/g2"));
     state.apply_activity_event(ActivityEvent::Delta {
         id: ActivityId::new("follow-batch/g1"),
         preview: "\nstill newest".to_string(),
     });
     assert_eq!(
         project_cards(&state)[0]
-            .squad
+            .subagent_card
             .as_ref()
-            .and_then(|squad| squad.selected_task_id.as_deref()),
+            .and_then(|subagent_card| subagent_card.selected_task_id.as_deref()),
         Some("g2")
     );
 
-    state.follow_squad_live(batch);
+    state.follow_subagent_card_live(batch);
     assert_eq!(
         project_cards(&state)[0]
-            .squad
+            .subagent_card
             .as_ref()
-            .and_then(|squad| squad.selected_task_id.as_deref()),
+            .and_then(|subagent_card| subagent_card.selected_task_id.as_deref()),
         Some("g1")
     );
 }
 
 #[test]
-fn squad_tail_uses_latest_own_and_descendant_lines_without_prompt_context() {
+fn subagent_card_tail_uses_latest_own_and_descendant_lines_without_prompt_context() {
     let mut state = MissionControlState::default();
-    let batch = append_squad_batch(&mut state, "tail-batch", &[ActivityStatus::Running]);
+    let batch = append_subagent_card_batch(&mut state, "tail-batch", &[ActivityStatus::Running]);
     let task = ActivityId::new("tail-batch/g1");
     state.apply_activity_event(ActivityEvent::Delta {
         id: task.clone(),
@@ -4477,8 +4480,8 @@ fn squad_tail_uses_latest_own_and_descendant_lines_without_prompt_context() {
     assert!(own_final < tool_final, "{tail:?}");
     assert!(tail.len() <= 5);
 
-    state.pin_squad_task(batch, task.clone());
-    assert!(state.open_squad_transcript(task));
+    state.pin_subagent_card_task(batch, task.clone());
+    assert!(state.open_subagent_card_transcript(task));
     let detail = state.selected_activity_cached_text();
     assert!(detail.contains("task intent 1"), "{detail}");
     assert!(detail.contains("tool final"), "{detail}");
@@ -4496,9 +4499,39 @@ fn squad_tail_uses_latest_own_and_descendant_lines_without_prompt_context() {
         Some(ActivityId::new("tail-batch/g1"))
     );
 }
+#[test]
+fn subagent_card_rows_setting_limits_projected_tail_and_activity_section() {
+    let mut state = MissionControlState {
+        subagent_card_rows: 2,
+        ..Default::default()
+    };
+    append_subagent_card_batch(&mut state, "rows-batch", &[ActivityStatus::Running]);
+    let task = ActivityId::new("rows-batch/g1");
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: task,
+        preview: "first\nsecond\nthird\nfourth\nfifth\nsixth".to_string(),
+    });
+
+    let card = &project_cards(&state)[0];
+    assert_eq!(card.children[0].live_tail.len(), 2);
+
+    let lines = visual_lines(&state, 80);
+    let activity_rows = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.copy_text.contains("agent •"))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    assert_eq!(activity_rows.len(), 2, "{lines:?}");
+    let controls_row = lines
+        .iter()
+        .position(|line| line.copy_text.contains("[Follow live]"))
+        .expect("follow-live controls row");
+    assert_eq!(controls_row, activity_rows[1] + 2, "{lines:?}");
+}
 
 #[test]
-fn squad_roster_is_two_rows_bounded_typed_and_responsive() {
+fn subagent_card_roster_is_two_rows_bounded_typed_and_responsive() {
     let mut state = MissionControlState::default();
     let statuses = [
         ActivityStatus::Success,
@@ -4510,7 +4543,7 @@ fn squad_roster_is_two_rows_bounded_typed_and_responsive() {
         ActivityStatus::Queued,
         ActivityStatus::Success,
     ];
-    append_squad_batch(&mut state, "many-batch", &statuses);
+    append_subagent_card_batch(&mut state, "many-batch", &statuses);
     for width in [1, 2, 12, 24, 48, 80] {
         let lines = visual_lines(&state, width);
         assert!(lines.iter().all(|line| {
@@ -4556,10 +4589,10 @@ fn squad_roster_is_two_rows_bounded_typed_and_responsive() {
 }
 
 #[test]
-fn squad_hit_targets_keep_multiple_batches_exact() {
+fn subagent_card_hit_targets_keep_multiple_batches_exact() {
     let mut state = MissionControlState::default();
-    append_squad_batch(&mut state, "batch-a", &[ActivityStatus::Running]);
-    append_squad_batch(&mut state, "batch-b", &[ActivityStatus::Running]);
+    append_subagent_card_batch(&mut state, "batch-a", &[ActivityStatus::Running]);
+    append_subagent_card_batch(&mut state, "batch-b", &[ActivityStatus::Running]);
     let targets = visual_lines(&state, 80)
         .into_iter()
         .flat_map(|line| line.hit_regions)
@@ -4575,9 +4608,9 @@ fn squad_hit_targets_keep_multiple_batches_exact() {
 }
 
 #[test]
-fn squad_selection_keeps_roster_order_and_follow_live_has_active_style() {
+fn subagent_card_selection_keeps_roster_order_and_follow_live_has_active_style() {
     let mut state = MissionControlState::default();
-    let batch = append_squad_batch(
+    let batch = append_subagent_card_batch(
         &mut state,
         "stable-roster",
         &[
@@ -4605,7 +4638,7 @@ fn squad_selection_keeps_roster_order_and_follow_live_has_active_style() {
     assert!(initial.find("g1").unwrap() < initial.find("g2").unwrap());
     assert!(initial.find("g2").unwrap() < initial.find("g3").unwrap());
 
-    state.pin_squad_task(batch.clone(), ActivityId::new("stable-roster/g1"));
+    state.pin_subagent_card_task(batch.clone(), ActivityId::new("stable-roster/g1"));
     let pinned = visual_lines(&state, 80);
     assert_eq!(roster_text(&state), initial);
     let g1 = pinned
@@ -4632,7 +4665,7 @@ fn squad_selection_keeps_roster_order_and_follow_live_has_active_style() {
             .contains(Modifier::REVERSED)
     );
 
-    state.follow_squad_live(batch);
+    state.follow_subagent_card_live(batch);
     let following = visual_lines(&state, 80);
     assert_eq!(roster_text(&state), initial);
     let active_follow = following
@@ -4649,9 +4682,9 @@ fn squad_selection_keeps_roster_order_and_follow_live_has_active_style() {
 }
 
 #[test]
-fn squad_tail_is_five_newest_activities_in_ascending_order() {
+fn subagent_card_tail_is_five_newest_activities_in_ascending_order() {
     let mut state = MissionControlState::default();
-    let batch = append_squad_batch(&mut state, "ordered-tail", &[ActivityStatus::Running]);
+    let batch = append_subagent_card_batch(&mut state, "ordered-tail", &[ActivityStatus::Running]);
     let task = ActivityId::new("ordered-tail/g1");
     for index in 1..=5 {
         state.apply_activity_event(ActivityEvent::Started {
@@ -4665,7 +4698,7 @@ fn squad_tail_is_five_newest_activities_in_ascending_order() {
             )),
         });
     }
-    state.pin_squad_task(batch.clone(), task.clone());
+    state.pin_subagent_card_task(batch.clone(), task.clone());
 
     let card = &project_cards(&state)[0];
     let tail = &card.children[0].live_tail;
@@ -4719,7 +4752,7 @@ fn squad_tail_is_five_newest_activities_in_ascending_order() {
     );
 }
 
-fn add_squad_assistant_activity(
+fn add_subagent_card_assistant_activity(
     state: &mut MissionControlState,
     task: &ActivityId,
     id: &str,
@@ -4739,7 +4772,7 @@ fn add_squad_assistant_activity(
     });
 }
 
-fn add_squad_tool_activity(
+fn add_subagent_card_tool_activity(
     state: &mut MissionControlState,
     task: &ActivityId,
     id: &str,
@@ -4769,11 +4802,11 @@ fn add_squad_tool_activity(
 }
 
 #[test]
-fn squad_tail_includes_assistant_reasoning_and_arbitrary_id_tool_activities() {
+fn subagent_card_tail_includes_assistant_reasoning_and_arbitrary_id_tool_activities() {
     let mut state = MissionControlState::default();
-    append_squad_batch(&mut state, "coverage-batch", &[ActivityStatus::Running]);
+    append_subagent_card_batch(&mut state, "coverage-batch", &[ActivityStatus::Running]);
     let task = ActivityId::new("coverage-batch/g1");
-    add_squad_assistant_activity(
+    add_subagent_card_assistant_activity(
         &mut state,
         &task,
         "assistant-arbitrary-id",
@@ -4786,9 +4819,9 @@ fn squad_tail_includes_assistant_reasoning_and_arbitrary_id_tool_activities() {
         status: ActivityStatus::Success,
         metadata: ActivityMetadata::reasoning(&["reasoning visible summary".to_string()]),
     });
-    add_squad_tool_activity(&mut state, &task, "call-bash", "bash", "cargo check");
-    add_squad_tool_activity(&mut state, &task, "call-find", "find", "Cargo.toml");
-    add_squad_tool_activity(&mut state, &task, "call-read", "read", "src/lib.rs");
+    add_subagent_card_tool_activity(&mut state, &task, "call-bash", "bash", "cargo check");
+    add_subagent_card_tool_activity(&mut state, &task, "call-find", "find", "Cargo.toml");
+    add_subagent_card_tool_activity(&mut state, &task, "call-read", "read", "src/lib.rs");
 
     let tail = &project_cards(&state)[0].children[0].live_tail;
     assert_eq!(tail.len(), 5, "{tail:?}");
@@ -4802,7 +4835,7 @@ fn squad_tail_includes_assistant_reasoning_and_arbitrary_id_tool_activities() {
 }
 
 #[test]
-fn squad_stage_reserves_five_activity_rows_and_spacer_before_controls() {
+fn subagent_card_stage_reserves_five_activity_rows_and_spacer_before_controls() {
     fn control_distance(state: &MissionControlState) -> usize {
         let lines = visual_lines(state, 80);
         let intent = lines
@@ -4840,7 +4873,7 @@ fn squad_stage_reserves_five_activity_rows_and_spacer_before_controls() {
     });
 
     let mut empty = MissionControlState::default();
-    append_squad_batch(&mut empty, "fixed-empty", &[ActivityStatus::Running]);
+    append_subagent_card_batch(&mut empty, "fixed-empty", &[ActivityStatus::Running]);
     assert_eq!(control_distance(&empty), 7);
     assert_eq!(
         visual_lines(&zero, 80).len(),
@@ -4853,8 +4886,8 @@ fn squad_stage_reserves_five_activity_rows_and_spacer_before_controls() {
     );
 
     let mut one = MissionControlState::default();
-    append_squad_batch(&mut one, "fixed-one", &[ActivityStatus::Running]);
-    add_squad_assistant_activity(
+    append_subagent_card_batch(&mut one, "fixed-one", &[ActivityStatus::Running]);
+    add_subagent_card_assistant_activity(
         &mut one,
         &ActivityId::new("fixed-one/g1"),
         "single-assistant",
@@ -4863,10 +4896,10 @@ fn squad_stage_reserves_five_activity_rows_and_spacer_before_controls() {
     assert_eq!(control_distance(&one), 7);
 
     let mut five = MissionControlState::default();
-    append_squad_batch(&mut five, "fixed-five", &[ActivityStatus::Running]);
+    append_subagent_card_batch(&mut five, "fixed-five", &[ActivityStatus::Running]);
     let task = ActivityId::new("fixed-five/g1");
     for index in 1..=5 {
-        add_squad_tool_activity(
+        add_subagent_card_tool_activity(
             &mut five,
             &task,
             &format!("fixed-tool-{index}"),
@@ -4989,9 +5022,16 @@ fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators()
     assert_eq!(generic_title.style.fg, Some(MATRIX_GREEN.green_bright));
     assert!(generic_title.style.add_modifier.contains(Modifier::BOLD));
 
-    let mut squad = MissionControlState::default();
-    append_squad_batch(&mut squad, "header-squad", &[ActivityStatus::Success]);
-    assert!(line_text(&visual_lines(&squad, 80)[0].line).starts_with(" Subagents • 1/1 settled"));
+    let mut subagent_card = MissionControlState::default();
+    append_subagent_card_batch(
+        &mut subagent_card,
+        "header-subagent_card",
+        &[ActivityStatus::Success],
+    );
+    assert!(
+        line_text(&visual_lines(&subagent_card, 80)[0].line)
+            .starts_with(" Subagents • 1/1 settled")
+    );
 }
 
 #[test]
@@ -5109,11 +5149,11 @@ fn canceled_read_and_generic_tool_use_one_canonical_suffix() {
 }
 
 #[test]
-fn squad_rows_deduplicate_tool_names_and_format_reasoning_counts() {
+fn subagent_card_rows_deduplicate_tool_names_and_format_reasoning_counts() {
     let mut state = MissionControlState::default();
-    append_squad_batch(&mut state, "row-format", &[ActivityStatus::Running]);
+    append_subagent_card_batch(&mut state, "row-format", &[ActivityStatus::Running]);
     let task = ActivityId::new("row-format/g1");
-    add_squad_tool_activity(
+    add_subagent_card_tool_activity(
         &mut state,
         &task,
         "row-format/bash",
@@ -5160,9 +5200,9 @@ fn squad_rows_deduplicate_tool_names_and_format_reasoning_counts() {
 }
 
 #[test]
-fn squad_live_tail_uses_five_latest_lines_from_one_streaming_agent() {
+fn subagent_card_live_tail_uses_five_latest_lines_from_one_streaming_agent() {
     let mut state = MissionControlState::default();
-    append_squad_batch(&mut state, "stream-tail", &[ActivityStatus::Running]);
+    append_subagent_card_batch(&mut state, "stream-tail", &[ActivityStatus::Running]);
     let task = ActivityId::new("stream-tail/g1");
     let assistant = ActivityId::new("stream-tail/g1/assistant");
     state.apply_activity_event(ActivityEvent::Started {
@@ -5206,9 +5246,9 @@ fn squad_live_tail_uses_five_latest_lines_from_one_streaming_agent() {
 }
 
 #[test]
-fn squad_live_tail_uses_plain_category_labels_without_duplicates() {
+fn subagent_card_live_tail_uses_plain_category_labels_without_duplicates() {
     let mut state = MissionControlState::default();
-    append_squad_batch(&mut state, "plain-categories", &[ActivityStatus::Running]);
+    append_subagent_card_batch(&mut state, "plain-categories", &[ActivityStatus::Running]);
     let task = ActivityId::new("plain-categories/g1");
     for (id, kind, label) in [
         (

@@ -269,6 +269,8 @@ impl MissionControlApp {
         autocomplete_candidates: &mut Vec<state::AutocompleteCandidate>,
     ) {
         let settings = &loaded.settings;
+        ui_state.subagent_card_rows = settings.tui.subagent_card_rows();
+        ui_state.invalidate_transcript_cache();
         if let Ok(mut disabled_tools) = self.disabled_tools.lock() {
             *disabled_tools = crate::config::disabled_tool_names_from_settings(settings)
                 .into_iter()
@@ -1114,6 +1116,36 @@ mod tests {
                 .iter()
                 .any(|candidate| candidate.name == "src/lib.rs")
         );
+    }
+    #[test]
+    fn startup_loaded_applies_custom_subagent_card_rows() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut loaded = loaded_startup(&temp);
+        loaded.settings = serde_json::from_value(serde_json::json!({
+            "tui": {"subagent_card_rows": 12}
+        }))
+        .unwrap();
+        let mut ui_state = state::MissionControlState {
+            pending_startup_request_id: Some(1),
+            status: "starting Mission Control…".to_string(),
+            ..Default::default()
+        };
+        let mut autocomplete_candidates = Vec::new();
+        let mut result = DrainResult::default();
+
+        apply_control_event_to_state(
+            &mut ui_state,
+            TuiEvent::StartupLoaded {
+                request_id: 1,
+                result: Box::new(Ok(loaded)),
+            },
+            &mut result,
+        );
+        assert!(app.handle_startup_drain(&mut ui_state, &result, &mut autocomplete_candidates));
+        assert_eq!(ui_state.subagent_card_rows, 12);
+        assert_eq!(ui_state.subagent_card_rows(), 12);
     }
 
     #[test]
