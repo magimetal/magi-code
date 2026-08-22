@@ -5,7 +5,20 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
-- Removed the diagnostics and references provider tools; their deprecated Rust settings API remains inert for source compatibility.
+
+## [0.67.0] - 2026-08-22
+
+This minor release narrows embedded LSP to post-edit diagnostic injection and incorporates the merged tool-contract hardening changes since `0.66.1`.
+
+### Changed
+
+- Removed provider-visible LSP `diagnostics` and `references` query tools, their query-only settings and runtime surfaces, while retaining opt-in post-edit diagnostic injection.
+- Hardened built-in tool contracts and schemas, including strict-compatible browser arguments and consolidated capability metadata.
+- Added autonomous LSP idle cleanup and bounded unexpected-failure recovery behavior for the retained injection runtime.
+
+### Documentation
+
+- Clarified tool contracts, prompt guidance, LSP lifecycle behavior, and the PRD/ADR record for post-edit diagnostic injection.
 
 ## [0.66.1] - 2026-08-16
 

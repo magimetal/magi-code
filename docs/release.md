@@ -14,6 +14,19 @@
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as normal install target.
 
 
+
+## Release `v0.67.0`
+
+`v0.67.0` is a minor release narrowing embedded LSP to opt-in post-edit diagnostic injection and shipping the merged tool-contract remediation from PR #356.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.67.0`, changelog section is dated `2026-08-22`, and README exact install guidance matches.
+2. Confirm provider-visible LSP diagnostics/references query tools and query-only settings are absent, retained injection remains non-fatal and default-disabled, and LSP idle shutdown/recovery behavior matches PRD-0076 and ADR-0056.
+3. Run locked verification, inspect package/archive contents for required files and no credentials/private fixtures, and run `cargo publish --dry-run --locked`.
+4. After explicit approval, publish exact `magi-code 0.67.0`; verify crates.io and isolated exact-version installation before creating immutable `v0.67.0` and reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
 ## Release `v0.66.1`
 
 `v0.66.1` was requested as a patch release; it ships automatic session retention cleanup (`sessions.retention_days`, default `30`), Mission Control Squad card subagent task metadata, live context usage in prompt metadata, the TUI-only `--prompt` launch option, subagent transient provider stream retry, and duplicate session header suppression.

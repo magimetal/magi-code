@@ -1,7 +1,7 @@
 # PRD-0076: Post-Edit LSP Diagnostic Injection
 
-- **Status:** Active
-- **Date:** 2026-08-21
+- **Status:** Completed
+- **Date:** 2026-08-22
 - **Author:** Magi Metal
 - **Related:** [PR #356](https://github.com/magimetal/magi-code/pull/356); [ADR-0056](../adr/0056-narrow-embedded-lsp-to-post-edit-diagnostic-injection.md); [PRD-0071](0071-lsp-backed-live-diagnostics.md); [ADR-0047](../adr/0047-embedded-blocking-lsp-client-runtime.md)
 - **Supersedes:** PRD-0071 where it requires diagnostics/references query tools or leaves idle/crash restart accounting ambiguous
