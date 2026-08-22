@@ -443,7 +443,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
             })
             .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
         (Some(render::TuiPane::Transcript), MouseEventKind::Down(MouseButton::Left)) => {
-            if let Some(changed) = squad_click(mouse, terminal_area, state) {
+            if let Some(changed) = subagent_card_click(mouse, terminal_area, state) {
                 MouseHandlingResult::changed(changed)
             } else {
                 layout
@@ -571,7 +571,7 @@ fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
         && row < area.y.saturating_add(area.height)
 }
 
-fn squad_click(
+fn subagent_card_click(
     mouse: crossterm::event::MouseEvent,
     terminal_area: ratatui::layout::Rect,
     state: &mut state::MissionControlState,
@@ -617,15 +617,15 @@ fn squad_click(
     state.clear_selection();
     match target {
         crate::tui::transcript_cards::TranscriptHitTarget::SelectTask { batch_id, task_id } => {
-            state.pin_squad_task(batch_id, task_id);
+            state.pin_subagent_card_task(batch_id, task_id);
             Some(true)
         }
         crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id } => {
-            state.follow_squad_live(batch_id);
+            state.follow_subagent_card_live(batch_id);
             Some(true)
         }
         crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript { task_id } => {
-            Some(state.open_squad_transcript(task_id))
+            Some(state.open_subagent_card_transcript(task_id))
         }
     }
 }

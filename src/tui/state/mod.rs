@@ -159,7 +159,7 @@ pub(crate) struct ScrollViewStates {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SquadSelection {
+pub(crate) struct SubagentCardSelection {
     pub(crate) task_id: Option<ActivityId>,
     pub(crate) follow_live: bool,
 }
@@ -181,8 +181,9 @@ pub(crate) struct MissionControlState {
     pub(crate) transcript: VecDeque<String>,
     pub(crate) transcript_index_base: usize,
     pub(crate) transcript_activity_links: HashMap<usize, TranscriptActivityLink>,
-    pub(crate) squad_selection: HashMap<ActivityId, SquadSelection>,
+    pub(crate) subagent_card_selection: HashMap<ActivityId, SubagentCardSelection>,
     pub(crate) activity_update_sequence: u64,
+    pub(crate) subagent_card_rows: usize,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
     pub(super) final_assistant_plain_first_entries: RefCell<HashSet<usize>>,
     pub(super) final_assistant_rich_refresh_entries: RefCell<HashSet<usize>>,
@@ -256,23 +257,32 @@ pub(crate) struct MissionControlState {
 }
 
 impl MissionControlState {
-    pub(crate) fn pin_squad_task(&mut self, batch_id: ActivityId, task_id: ActivityId) {
-        self.squad_selection.insert(
+    pub(crate) fn subagent_card_rows(&self) -> usize {
+        if self.subagent_card_rows == 0 {
+            crate::config::DEFAULT_TUI_SUBAGENT_CARD_ROWS
+        } else {
+            self.subagent_card_rows
+        }
+    }
+}
+impl MissionControlState {
+    pub(crate) fn pin_subagent_card_task(&mut self, batch_id: ActivityId, task_id: ActivityId) {
+        self.subagent_card_selection.insert(
             batch_id,
-            SquadSelection {
+            SubagentCardSelection {
                 task_id: Some(task_id),
                 follow_live: false,
             },
         );
         self.invalidate_transcript_cache();
     }
-    pub(crate) fn follow_squad_live(&mut self, batch_id: ActivityId) {
-        let selection = self.squad_selection.get(&batch_id);
+    pub(crate) fn follow_subagent_card_live(&mut self, batch_id: ActivityId) {
+        let selection = self.subagent_card_selection.get(&batch_id);
         let task_id = selection.and_then(|selection| selection.task_id.clone());
         let follow_live = !selection.is_some_and(|selection| selection.follow_live);
-        self.squad_selection.insert(
+        self.subagent_card_selection.insert(
             batch_id,
-            SquadSelection {
+            SubagentCardSelection {
                 task_id,
                 follow_live,
             },
@@ -281,17 +291,20 @@ impl MissionControlState {
     }
 
     #[cfg(test)]
-    pub(crate) fn squad_selection_for(&self, batch_id: &ActivityId) -> SquadSelection {
-        self.squad_selection
+    pub(crate) fn subagent_card_selection_for(
+        &self,
+        batch_id: &ActivityId,
+    ) -> SubagentCardSelection {
+        self.subagent_card_selection
             .get(batch_id)
             .cloned()
-            .unwrap_or(SquadSelection {
+            .unwrap_or(SubagentCardSelection {
                 task_id: None,
                 follow_live: false,
             })
     }
 
-    pub(crate) fn open_squad_transcript(&mut self, task_id: ActivityId) -> bool {
+    pub(crate) fn open_subagent_card_transcript(&mut self, task_id: ActivityId) -> bool {
         let mut ancestor = self
             .nodes
             .get(&task_id)

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `tui.subagent_card_rows` to configure Mission Control subagent-card activity rows (default `5`, valid range `1` through `50`).
+
 ## [0.67.0] - 2026-08-22
 
 This minor release narrows embedded LSP to post-edit diagnostic injection and incorporates the merged tool-contract hardening changes since `0.66.1`.

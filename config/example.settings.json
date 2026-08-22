@@ -24,6 +24,9 @@
       "enabled": false
     }
   },
+  "tui": {
+    "subagent_card_rows": 5
+  },
   "selected_primary_agent": null,
   "session_titles": {
     "enabled": false,

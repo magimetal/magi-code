@@ -5,6 +5,7 @@ mod paths;
 mod settings;
 
 use crate::thinking::ThinkingLevel;
+pub(crate) use settings::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
 use std::{collections::BTreeMap, env, fmt, io::IsTerminal, path::PathBuf};
 
 #[cfg(test)]
