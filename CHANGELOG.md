@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.
+
 ## [0.67.0] - 2026-08-22
 
 This minor release narrows embedded LSP to post-edit diagnostic injection and incorporates the merged tool-contract hardening changes since `0.66.1`.

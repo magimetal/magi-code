@@ -11,9 +11,9 @@ use super::{
     worker::{
         SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, SUBAGENT_RESULT_ERROR_CHAR_LIMIT,
         SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT, SUBAGENT_TRUNCATION_MARKER, SubagentRunInput,
-        changed_files_from_tool_results, child_agent_for_task, failed_result,
-        failed_result_with_session_and_output, failed_subagent_session_snapshot, run_one_subagent,
-        subagent_prompt, truncate_string_field, truncate_subagents_output,
+        can_retry_subagent_provider, changed_files_from_tool_results, child_agent_for_task,
+        failed_result, failed_result_with_session_and_output, failed_subagent_session_snapshot,
+        run_one_subagent, subagent_prompt, truncate_string_field, truncate_subagents_output,
     },
 };
 use crate::{
@@ -597,6 +597,137 @@ impl Provider for LargeOutputProvider {
     }
 }
 
+struct AutoContinueChildProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl AutoContinueChildProvider {
+    fn new() -> Self {
+        Self {
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Provider for AutoContinueChildProvider {
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        _cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let attempt = {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request);
+            requests.len()
+        };
+        if attempt == 1 {
+            on_event(ProviderEvent::TextDelta("partial ".to_string()))?;
+            return Err(ProviderError::stream_failed_incomplete(
+                "provider stream ended prematurely after partial response; response is incomplete: provider stream no semantic progress before timeout",
+            )
+            .into());
+        }
+        on_event(ProviderEvent::TextDelta("done".to_string()))?;
+        on_event(ProviderEvent::Done)
+    }
+}
+
+struct ChildCompactionProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl ChildCompactionProvider {
+    fn new() -> Self {
+        Self {
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Provider for ChildCompactionProvider {
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        _cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let attempt = {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request);
+            requests.len()
+        };
+        if attempt == 1 {
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "child_compaction_read".to_string(),
+                name: "read".to_string(),
+                arguments: json!({"paths":["large-child.txt"]}),
+            }))?;
+        } else {
+            on_event(ProviderEvent::TextDelta(
+                "child continued after compaction".to_string(),
+            ))?;
+        }
+        on_event(ProviderEvent::Done)
+    }
+}
+
+fn start_child_compaction_server() -> (String, std::thread::JoinHandle<anyhow::Result<()>>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept()?;
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 8192];
+        let body_end = loop {
+            let count = stream.read(&mut buffer)?;
+            if count == 0 {
+                anyhow::bail!("child compaction test server received premature EOF");
+            }
+            request.extend_from_slice(&buffer[..count]);
+            let Some(header_end) = request.windows(4).position(|part| part == b"\r\n\r\n") else {
+                continue;
+            };
+            let headers = std::str::from_utf8(&request[..header_end])?;
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .ok_or_else(|| anyhow::anyhow!("missing Content-Length"))?;
+            break header_end + 4 + content_length;
+        };
+        while request.len() < body_end {
+            let count = stream.read(&mut buffer)?;
+            if count == 0 {
+                anyhow::bail!("child compaction test server received truncated body");
+            }
+            request.extend_from_slice(&buffer[..count]);
+        }
+        let payload = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"child compact summary\"}}]}\n\n",
+            "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        stream.write_all(response.as_bytes())?;
+        stream.flush()?;
+        Ok(())
+    });
+    (format!("http://{address}/v1"), handle)
+}
+
 struct PartialThenFailProvider {
     requests: Mutex<Vec<ProviderRequest>>,
 }
@@ -777,6 +908,7 @@ fn config(provider: Arc<dyn Provider>, cwd: &Path) -> SubagentRunConfig {
         inherited_hooks: None,
         semantic_progress_timeout: SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
         schema_validation_max_retries: 2,
+        compaction: None,
     }
 }
 
@@ -1090,6 +1222,168 @@ fn subagents_schema_retry_reuses_child_session() {
     assert_eq!(result.status, SubagentStatus::Completed);
     assert!(jsonl.contains("schema_validation_error"), "{jsonl}");
     assert_eq!(provider.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn committed_child_compaction_checkpoint_blocks_original_prompt_retry() {
+    assert!(can_retry_subagent_provider(
+        0,
+        &AgentCancellation::default(),
+        true,
+        false,
+        false,
+    ));
+    assert!(!can_retry_subagent_provider(
+        0,
+        &AgentCancellation::default(),
+        true,
+        false,
+        true,
+    ));
+}
+
+#[test]
+fn subagent_incomplete_stream_auto_continues_once() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(AutoContinueChildProvider::new());
+
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.sessions_root = Some(temp.path().join("sessions"));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "recover incomplete child stream".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(result.status, SubagentStatus::Completed);
+    assert_eq!(result.output, "partial done");
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    let session_path = result.session_path.as_ref().expect("child session path");
+    let session_text = std::fs::read_to_string(session_path).unwrap();
+    assert!(session_text.contains("partial done"), "{session_text}");
+    assert!(
+        !session_text.contains("\"status\":\"failed\""),
+        "{session_text}"
+    );
+}
+
+#[test]
+fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        temp.path().join("large-child.txt"),
+        "child context ".repeat(20_000),
+    )
+    .unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    let sessions_root = paths.sessions.clone();
+    let parent_session = SessionManager::new(sessions_root.clone()).create().unwrap();
+    parent_session
+        .append(&SessionEvent::new(
+            "user_input",
+            parent_session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"PARENT_SESSION_MUST_NOT_BE_COMPACTED"}),
+        ))
+        .unwrap();
+    let parent_before = std::fs::read(parent_session.path()).unwrap();
+
+    let provider = Arc::new(ChildCompactionProvider::new());
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let context_budget = crate::context::ContextBudget {
+        max_tokens: 500_000,
+        reserve_tokens: 0,
+        ..crate::context::ContextBudget::default()
+    };
+    let agent = AgentSession::new(
+        "child-model",
+        &[],
+        &crate::skills::SkillDiscovery::default(),
+    )
+    .with_provider_id("local-child")
+    .with_context_budget(context_budget.clone());
+    let static_tokens = agent
+        .project_prompt_input_tokens_without_session("continue", Some(&tools))
+        .unwrap();
+    let threshold_tokens = u64::try_from(static_tokens.saturating_add(3_000)).unwrap();
+    let (base_url, compaction_server) = start_child_compaction_server();
+    let custom = crate::config::make_custom_provider_config("Local child", &base_url, "").unwrap();
+    let settings = crate::config::Settings {
+        context: Some(context_budget),
+        compaction: crate::config::CompactionSettings {
+            auto: crate::config::AutoCompactionSettings {
+                enabled: true,
+                threshold_percent: None,
+                threshold_tokens: Some(threshold_tokens),
+            },
+            ..crate::config::CompactionSettings::default()
+        },
+        custom_providers: BTreeMap::from([("local-child".to_string(), custom.clone())]),
+        ..crate::config::Settings::default()
+    };
+    crate::config::write_settings(&paths, &settings).unwrap();
+    let active_config = crate::config::EffectiveConfig {
+        provider: Some("local-child".to_string()),
+        model: Some("child-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: BTreeMap::from([("local-child".to_string(), custom)]),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: Some(crate::config::ProviderCredential::NoAuth),
+        paths: paths.clone(),
+    };
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.parent_agent = agent;
+    cfg.parent_tools = tools;
+    cfg.sessions_root = Some(sessions_root);
+    cfg.compaction = Some(super::config::SubagentCompactionConfig::new(
+        active_config,
+        settings,
+    ));
+
+    let output = run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "compact child context".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+    compaction_server.join().unwrap().unwrap();
+
+    let result = &output.results[0];
+    assert_eq!(
+        result.status,
+        SubagentStatus::Completed,
+        "{:?}",
+        result.error
+    );
+    assert!(result.output.contains("child continued after compaction"));
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    let child_session_path = result.session_path.as_ref().expect("child session path");
+    assert_ne!(child_session_path, parent_session.path());
+    let child_session_text = std::fs::read_to_string(child_session_path).unwrap();
+    assert!(child_session_text.contains("\"event_type\":\"compaction\""));
+    assert!(child_session_text.contains("child compact summary"));
+    assert_eq!(std::fs::read(parent_session.path()).unwrap(), parent_before);
 }
 
 #[test]
@@ -2575,6 +2869,7 @@ fn child_prompt_reuses_parent_agents_filtered_skills_and_tools() {
         inherited_hooks: None,
         semantic_progress_timeout: SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
         schema_validation_max_retries: 2,
+        compaction: None,
     };
     run_subagents(
         SubagentsArgs {
@@ -2796,6 +3091,8 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
     let override_provider = Arc::new(CountingProvider::new("never"));
     let resolver_provider = override_provider.clone();
     let expected_cwd = temp.path().canonicalize().unwrap();
+    let resolver_config =
+        crate::config::load_effective_provider_selection(&paths, "local-ai", "gpt-test").unwrap();
     let mut cfg = config(parent_provider.clone(), temp.path());
     cfg.provider_override = Some(SubagentProviderOverride::new(
         paths,
@@ -2809,6 +3106,8 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
                 scope: crate::thinking::ThinkingCapabilityScope::Custom(
                     crate::config::CustomReasoningProtocol::GptLike,
                 ),
+                active_config: resolver_config.clone(),
+                context_budget: crate::context::ContextBudget::default(),
             })
         }),
     ));

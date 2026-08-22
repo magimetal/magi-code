@@ -2,7 +2,8 @@ use super::profiles;
 use crate::{
     agent::AgentSession,
     agent::cancellation::AgentCancellation,
-    config::McPaths,
+    config::{EffectiveConfig, McPaths, Settings},
+    context::ContextBudget,
     hooks::HookRuntime,
     output::{ActivityId, ActivitySender},
     providers::{Provider, ProviderSelection},
@@ -19,6 +20,8 @@ use std::{
 pub(crate) struct ResolvedProviderOverride {
     pub provider: Arc<dyn Provider>,
     pub scope: ThinkingCapabilityScope,
+    pub active_config: EffectiveConfig,
+    pub context_budget: ContextBudget,
 }
 
 pub(crate) type SubagentProviderResolver = Arc<
@@ -41,6 +44,21 @@ impl SubagentProviderOverride {
 }
 
 #[derive(Clone)]
+pub(crate) struct SubagentCompactionConfig {
+    pub(super) active_config: EffectiveConfig,
+    pub(super) settings: Settings,
+}
+
+impl SubagentCompactionConfig {
+    pub(crate) fn new(active_config: EffectiveConfig, settings: Settings) -> Self {
+        Self {
+            active_config,
+            settings,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct SubagentRunConfig {
     pub parent_agent: AgentSession,
     pub provider: Arc<dyn Provider>,
@@ -57,4 +75,5 @@ pub struct SubagentRunConfig {
     pub inherited_hooks: Option<HookRuntime>,
     pub semantic_progress_timeout: Duration,
     pub schema_validation_max_retries: u64,
+    pub(crate) compaction: Option<SubagentCompactionConfig>,
 }
