@@ -172,11 +172,11 @@ impl ToolCapability {
                 "type": "object",
                 "properties": {
                     (arg_key::COMMAND): {"type": "string", "minLength": 1, "description": "One command: open <url>; snapshot; click <@ref>; fill|type <@ref> <text>; select <@ref> <value>; press <key>; scroll <up|down|left|right> [px]; get text [@ref]|url|title; wait <@ref|ms>; screenshot [--full]; close. Use snapshot refs for actions and re-snapshot after page changes. Page state persists across calls. Screenshots return a path; inspect it with view_image. Close managed pages when done, but do not close an attached page unless requested."},
-                    (arg_key::MODE): {"type": "string", "enum": ["headless", "headed", "connect"], "description": "Transport for this call; defaults to headless. Use headed for requested visible UI and connect for an existing browser. Repeat non-default transport settings on follow-up calls."},
-                    (arg_key::CONNECT_URL): {"type": "string", "minLength": 1, "description": "Existing CDP http(s) or ws(s) endpoint. Required with connect mode, invalid otherwise, and repeated on every connect call."},
-                    (arg_key::IGNORE_HTTPS_ERRORS): {"type": "boolean", "description": "Ignore certificate errors in managed headless or headed mode; defaults to false and is invalid in connect mode."}
+                    (arg_key::MODE): {"type": ["string", "null"], "enum": ["headless", "headed", "connect", null], "description": "Transport for this call. Use null for the default headless mode, headed for requested visible UI, or connect for an existing browser. Repeat non-default transport settings on follow-up calls."},
+                    (arg_key::CONNECT_URL): {"type": ["string", "null"], "minLength": 1, "description": "Existing CDP http(s) or ws(s) endpoint. Use a URL with connect mode and null otherwise; repeat the URL on every connect call."},
+                    (arg_key::IGNORE_HTTPS_ERRORS): {"type": ["boolean", "null"], "description": "Ignore certificate errors in managed headless or headed mode. Use true to enable and false or null for the default. Connect mode accepts false or null; true is invalid."}
                 },
-                "required": [arg_key::COMMAND],
+                "required": [arg_key::COMMAND, arg_key::MODE, arg_key::CONNECT_URL, arg_key::IGNORE_HTTPS_ERRORS],
                 "additionalProperties": false,
                 "x-timeoutSeconds": BROWSER_TIMEOUT_SECS,
                 "x-stdoutMaxBytes": BROWSER_STDOUT_MAX_BYTES,
@@ -985,7 +985,10 @@ mod tests {
             .find(|definition| definition["name"] == "browser")
             .expect("browser definition");
         let parameters = &browser["parameters"];
-        assert_eq!(parameters["required"], json!(["command"]));
+        assert_eq!(
+            parameters["required"],
+            json!(["command", "mode", "connectUrl", "ignoreHttpsErrors"])
+        );
         assert_eq!(parameters["additionalProperties"], false);
         let properties = &parameters["properties"];
         assert_eq!(properties["command"]["type"], "string");
@@ -994,25 +997,48 @@ mod tests {
             properties["command"]["description"],
             "One command: open <url>; snapshot; click <@ref>; fill|type <@ref> <text>; select <@ref> <value>; press <key>; scroll <up|down|left|right> [px]; get text [@ref]|url|title; wait <@ref|ms>; screenshot [--full]; close. Use snapshot refs for actions and re-snapshot after page changes. Page state persists across calls. Screenshots return a path; inspect it with view_image. Close managed pages when done, but do not close an attached page unless requested."
         );
+        assert_eq!(properties["mode"]["type"], json!(["string", "null"]));
         assert_eq!(
             properties["mode"]["enum"],
-            json!(["headless", "headed", "connect"])
+            json!(["headless", "headed", "connect", null])
         );
         assert_eq!(
             properties["mode"]["description"],
-            "Transport for this call; defaults to headless. Use headed for requested visible UI and connect for an existing browser. Repeat non-default transport settings on follow-up calls."
+            "Transport for this call. Use null for the default headless mode, headed for requested visible UI, or connect for an existing browser. Repeat non-default transport settings on follow-up calls."
         );
-        assert_eq!(properties["connectUrl"]["type"], "string");
+        assert_eq!(properties["connectUrl"]["type"], json!(["string", "null"]));
         assert_eq!(properties["connectUrl"]["minLength"], 1);
         assert_eq!(
             properties["connectUrl"]["description"],
-            "Existing CDP http(s) or ws(s) endpoint. Required with connect mode, invalid otherwise, and repeated on every connect call."
+            "Existing CDP http(s) or ws(s) endpoint. Use a URL with connect mode and null otherwise; repeat the URL on every connect call."
         );
-        assert_eq!(properties["ignoreHttpsErrors"]["type"], "boolean");
+        assert_eq!(
+            properties["ignoreHttpsErrors"]["type"],
+            json!(["boolean", "null"])
+        );
         assert_eq!(
             properties["ignoreHttpsErrors"]["description"],
-            "Ignore certificate errors in managed headless or headed mode; defaults to false and is invalid in connect mode."
+            "Ignore certificate errors in managed headless or headed mode. Use true to enable and false or null for the default. Connect mode accepts false or null; true is invalid."
         );
+
+        let validator = jsonschema::validator_for(parameters).expect("valid browser schema");
+        assert!(validator.is_valid(&json!({
+            "command": "open https://example.com",
+            "mode": null,
+            "connectUrl": null,
+            "ignoreHttpsErrors": null
+        })));
+        assert!(validator.is_valid(&json!({
+            "command": "snapshot -i",
+            "mode": "connect",
+            "connectUrl": "http://localhost:9222",
+            "ignoreHttpsErrors": null
+        })));
+        assert!(!validator.is_valid(&json!({
+            "command": "snapshot -i",
+            "mode": "connect",
+            "connectUrl": "http://localhost:9222"
+        })));
     }
     #[test]
     fn grep_schema_describes_search_contract_and_defaults() {

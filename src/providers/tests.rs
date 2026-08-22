@@ -942,10 +942,21 @@ fn assert_tool_schema_contract(tools: &Value) {
     assert_eq!(tools[2]["parameters"]["x-notSandboxed"], true);
     assert_eq!(tools[2]["parameters"]["x-stdoutMaxBytes"], 64 * 1024);
     assert_eq!(tools[2]["parameters"]["x-stderrMaxBytes"], 16 * 1024);
-    assert_eq!(tools[3]["parameters"]["required"], json!(["command"]));
+    assert_eq!(
+        tools[3]["parameters"]["required"],
+        json!(["command", "mode", "connectUrl", "ignoreHttpsErrors"])
+    );
     assert_eq!(
         tools[3]["parameters"]["properties"]["mode"]["enum"],
-        json!(["headless", "headed", "connect"])
+        json!(["headless", "headed", "connect", null])
+    );
+    assert_eq!(
+        tools[3]["parameters"]["properties"]["connectUrl"]["type"],
+        json!(["string", "null"])
+    );
+    assert_eq!(
+        tools[3]["parameters"]["properties"]["ignoreHttpsErrors"]["type"],
+        json!(["boolean", "null"])
     );
     assert_eq!(tools[3]["parameters"]["x-timeoutSeconds"], 60);
     assert_eq!(tools[4]["parameters"]["required"], json!(["input"]));

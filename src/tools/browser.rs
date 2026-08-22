@@ -1072,11 +1072,41 @@ mod tests {
         let defaulted = defaulted.validate().unwrap();
         assert_eq!(defaulted.mode, None);
 
+        let strict_managed: BrowserArgs = serde_json::from_value(json!({
+            "command": "open https://example.com",
+            "mode": null,
+            "connectUrl": null,
+            "ignoreHttpsErrors": null
+        }))
+        .unwrap();
+        let strict_managed = strict_managed.validate().unwrap();
+        assert_eq!(strict_managed.mode, None);
+        assert_eq!(strict_managed.connect_url, None);
+        assert_eq!(strict_managed.ignore_https_errors, None);
+
         let connect_with_url: BrowserArgs = serde_json::from_value(
             json!({"command":"snapshot", "mode":"connect", "connectUrl":"http://localhost:9222"}),
         )
         .unwrap();
         assert!(connect_with_url.validate().is_ok());
+
+        let strict_connect: BrowserArgs = serde_json::from_value(json!({
+            "command": "snapshot",
+            "mode": "connect",
+            "connectUrl": "http://localhost:9222",
+            "ignoreHttpsErrors": null
+        }))
+        .unwrap();
+        assert!(strict_connect.validate().is_ok());
+
+        let strict_connect_with_false: BrowserArgs = serde_json::from_value(json!({
+            "command": "snapshot",
+            "mode": "connect",
+            "connectUrl": "http://localhost:9222",
+            "ignoreHttpsErrors": false
+        }))
+        .unwrap();
+        assert!(strict_connect_with_false.validate().is_ok());
 
         let connect_without_mode: BrowserArgs = serde_json::from_value(
             json!({"command":"snapshot", "connectUrl":"http://localhost:9222"}),
@@ -1106,7 +1136,10 @@ mod tests {
             json!({"command":"snapshot", "mode":"connect", "connectUrl":"ws://localhost:9222", "ignoreHttpsErrors":true}),
         )
         .unwrap();
-        assert!(ignore_with_connect.validate().is_err());
+        assert_eq!(
+            ignore_with_connect.validate().unwrap_err().to_string(),
+            "ignoreHttpsErrors cannot be enabled with mode \"connect\""
+        );
 
         let unknown =
             serde_json::from_value::<BrowserArgs>(json!({"command":"snapshot", "extra":true}));

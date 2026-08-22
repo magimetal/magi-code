@@ -206,8 +206,8 @@ impl BrowserArgs {
         if self.mode == Some(BrowserModeArg::Connect) && self.connect_url.is_none() {
             anyhow::bail!("connectUrl is required when mode is 'connect'");
         }
-        if self.mode == Some(BrowserModeArg::Connect) && self.ignore_https_errors.is_some() {
-            anyhow::bail!("ignoreHttpsErrors cannot be used with mode \"connect\"");
+        if self.mode == Some(BrowserModeArg::Connect) && self.ignore_https_errors == Some(true) {
+            anyhow::bail!("ignoreHttpsErrors cannot be enabled with mode \"connect\"");
         }
         Ok(self)
     }

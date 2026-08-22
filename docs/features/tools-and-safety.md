@@ -76,6 +76,8 @@ npm install -g dev-browser
 dev-browser install
 ```
 
+Runtime shorthand (omitted transport fields use managed headless defaults):
+
 ```json
 { "command": "open https://example.com" }
 ```
@@ -96,21 +98,22 @@ dev-browser install
 { "command": "close" }
 ```
 
-Schema:
+Provider-facing strict-schema payload:
 
 ```json
 {
   "command": "open https://example.com",
-  "mode": "headless",
-  "connectUrl": "http://localhost:9222",
-  "ignoreHttpsErrors": true
+  "mode": null,
+  "connectUrl": null,
+  "ignoreHttpsErrors": null
 }
 ```
 
 Rules:
 
-- `command` is required. `mode` defaults to `headless` and accepts `headless`, `headed`, or `connect`.
-- `connectUrl` is valid only with `mode: "connect"`; `ignoreHttpsErrors` is valid only with managed `headless`/`headed` modes.
+- All four provider-schema keys are required so strict function-calling adapters preserve the contract. `null` means “not supplied” for transport fields; direct runtime callers may omit those fields.
+- `mode: null` defaults to managed headless. `mode` also accepts `headless`, `headed`, or `connect`.
+- `connectUrl` must be a CDP URL with `mode: "connect"` and `null` otherwise. Connect mode accepts `false` or `null` for `ignoreHttpsErrors`; `true` is valid only for managed modes.
 - Accepted command grammar: `open <url>`, `snapshot [-i]`, `click <@ref>`, `fill <@ref> <text>`, `type <@ref> <text>`, `select <@ref> <value>`, `press <key>`, `scroll <up|down|left|right> [px]`, `get title|url|text [@ref]`, `wait <@ref|ms>`, `screenshot [--full]`, `close`.
 - Refs accept `@e12` or `e12`; snapshots rewrite `[ref=e12]` to `@e12` for follow-up commands.
 - Browser calls are serialized, use page name `main`, run `dev-browser` directly without shell, and never call global `dev-browser stop`.
@@ -120,11 +123,21 @@ Rules:
 Transport examples:
 
 ```json
-{ "command": "open https://localhost:3000", "mode": "headed", "ignoreHttpsErrors": true }
+{
+  "command": "open https://localhost:3000",
+  "mode": "headed",
+  "connectUrl": null,
+  "ignoreHttpsErrors": true
+}
 ```
 
 ```json
-{ "command": "snapshot -i", "mode": "connect", "connectUrl": "http://localhost:9222" }
+{
+  "command": "snapshot -i",
+  "mode": "connect",
+  "connectUrl": "http://localhost:9222",
+  "ignoreHttpsErrors": null
+}
 ```
 
 `find` discovers paths without reading file contents (legacy alias: `fffind`):
