@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+- Removed the diagnostics and references provider tools; their deprecated Rust settings API remains inert for source compatibility.
 
 ## [0.66.1] - 2026-08-16
 

@@ -29,15 +29,16 @@ pub use hooks::{
 };
 pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
+#[allow(deprecated)]
 pub use settings::{
     AnthropicCacheTtl, AutoCompactionSettings, BashToolSettings, CompactionSettings,
-    DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS, FindToolSettings,
-    GrepToolSettings, HashEditToolSettings, HerdrSettings, InstructionsSettings,
+    DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS, DiagnosticsToolSettings,
+    FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings, InstructionsSettings,
     IntegrationsSettings, LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig,
     McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig, OpenAiCodexSettings,
-    ProviderStreamSettings, ReadToolSettings, RepoMapToolSettings, SelectedModelSettings,
-    SessionSettings, SessionTitleSettings, Settings, SettingsListKind, SettingsScope,
-    SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
+    ProviderStreamSettings, ReadToolSettings, ReferencesToolSettings, RepoMapToolSettings,
+    SelectedModelSettings, SessionSettings, SessionTitleSettings, Settings, SettingsListKind,
+    SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
     ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
     ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
 };

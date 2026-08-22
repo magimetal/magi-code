@@ -72,7 +72,7 @@ Injected blocks show errors and warnings, omit information/hints, cap at 20 diag
 | --- | --- |
 | Edit injection | 20 diagnostics and about 2 KiB appended text. |
 | Edit wait | `diagnostics_wait_ms`, including spawn/init/sync/wait. |
-| Server lifetime | Idle shutdown after `idle_shutdown_minutes`. |
+| Server lifetime | Autonomous watchdog shutdown after `idle_shutdown_minutes` without accepted live-client use; planned idle shutdown/restart does not consume recovery budget. |
 
 Caps keep provider-visible tool output small and deterministic.
 
@@ -84,8 +84,8 @@ Server lifecycle behavior:
 
 - Servers spawn lazily on the first matching edit.
 - Warm servers are reused within the session.
-- Idle servers shut down after the configured idle window.
-- A server respawns at most two times per session, then disables for that session.
+- Idle servers are stopped by the autonomous watchdog after the configured idle window and restart on the next matching edit.
+- Unexpected client failures allow two recoveries after the initial attempt; the third unexpected failure disables that server for the session. Planned idle stop/restart does not change this counter.
 - Edit injection stays quiet unless fresh diagnostics are available.
 
 ## Privacy/redaction boundaries
@@ -120,8 +120,10 @@ Stale diagnostics:
 
 ## Related docs
 
-- [PRD-0071: LSP-Backed Live Diagnostics](../prd/0071-lsp-backed-live-diagnostics.md)
-- [ADR-0047: Embedded Blocking LSP Client Runtime](../adr/0047-embedded-blocking-lsp-client-runtime.md)
+- [PRD-0076: Post-Edit LSP Diagnostic Injection](../prd/0076-post-edit-lsp-diagnostic-injection.md)
+- [ADR-0056: Narrow Embedded LSP to Post-Edit Diagnostic Injection](../adr/0056-narrow-embedded-lsp-to-post-edit-diagnostic-injection.md)
+- [PRD-0071: LSP-Backed Live Diagnostics](../prd/0071-lsp-backed-live-diagnostics.md) (superseded history)
+- [ADR-0047: Embedded Blocking LSP Client Runtime](../adr/0047-embedded-blocking-lsp-client-runtime.md) (superseded history)
 - [Tools and safety model](tools-and-safety.md)
 - [Configuration](configuration.md)
 

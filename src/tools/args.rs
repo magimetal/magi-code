@@ -327,7 +327,7 @@ impl FindArgs {
         if self.query.is_empty() {
             anyhow::bail!("query must not be empty");
         }
-        if self.query.len() > 512 {
+        if self.query.chars().count() > 512 {
             anyhow::bail!("query must be at most 512 characters");
         }
         if self.limit == Some(0) {
@@ -579,7 +579,7 @@ impl CodeSearchArgs {
         if self.query.is_empty() {
             anyhow::bail!("query must not be empty");
         }
-        if self.query.len() > 512 {
+        if self.query.chars().count() > 512 {
             anyhow::bail!("query must be at most 512 characters");
         }
         if let Some(max_tokens) = self.max_tokens
@@ -602,6 +602,35 @@ mod lsp_arg_tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn find_query_boundaries_count_characters() {
+        for query in ["a".repeat(512), "é".repeat(512)] {
+            assert!(
+                FindArgs {
+                    query,
+                    path: None,
+                    kind: None,
+                    limit: None,
+                    offset: None
+                }
+                .validate()
+                .is_ok()
+            );
+        }
+        for query in ["a".repeat(513), "é".repeat(513)] {
+            assert!(
+                FindArgs {
+                    query,
+                    path: None,
+                    kind: None,
+                    limit: None,
+                    offset: None
+                }
+                .validate()
+                .is_err()
+            );
+        }
+    }
     #[test]
     fn web_search_requires_queries_array_and_trims_items() {
         let args = serde_json::from_value::<WebSearchArgs>(json!({"queries":[" rust ", "cargo"]}))
@@ -648,5 +677,29 @@ mod lsp_arg_tests {
                 .validate()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn code_search_query_boundaries_count_characters() {
+        for query in ["a".repeat(512), "é".repeat(512)] {
+            assert!(
+                CodeSearchArgs {
+                    query,
+                    max_tokens: None
+                }
+                .validate()
+                .is_ok()
+            );
+        }
+        for query in ["a".repeat(513), "é".repeat(513)] {
+            assert!(
+                CodeSearchArgs {
+                    query,
+                    max_tokens: None
+                }
+                .validate()
+                .is_err()
+            );
+        }
     }
 }

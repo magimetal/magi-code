@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 use crate::{
     config::custom_provider_config::validate_custom_provider_settings,
     persistence::{CrossProcessFileLock, atomic_write, in_process_file_lock},
@@ -856,9 +857,82 @@ pub struct ToolSettings {
     pub disabled: Vec<String>,
 }
 
+#[allow(deprecated)]
 impl ToolSettings {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
+    }
+    #[deprecated(
+        note = "provider diagnostics tools were removed; retained only for source compatibility"
+    )]
+    pub fn diagnostics(&self) -> DiagnosticsToolSettings {
+        DiagnosticsToolSettings::default()
+    }
+    #[deprecated(
+        note = "provider references tools were removed; retained only for source compatibility"
+    )]
+    pub fn references(&self) -> ReferencesToolSettings {
+        ReferencesToolSettings::default()
+    }
+    #[deprecated(
+        note = "provider diagnostics tools were removed; retained only for source compatibility"
+    )]
+    pub fn set_diagnostics(&mut self, _settings: DiagnosticsToolSettings) {}
+    #[deprecated(
+        note = "provider references tools were removed; retained only for source compatibility"
+    )]
+    pub fn set_references(&mut self, _settings: ReferencesToolSettings) {}
+}
+
+#[allow(deprecated)]
+#[deprecated(
+    note = "provider diagnostics tools were removed; retained only for source compatibility"
+)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct DiagnosticsToolSettings {
+    #[serde(default = "default_true")]
+    pub absolute_paths: bool,
+}
+
+#[allow(deprecated)]
+impl Default for DiagnosticsToolSettings {
+    fn default() -> Self {
+        Self {
+            absolute_paths: true,
+        }
+    }
+}
+
+#[allow(deprecated)]
+impl DiagnosticsToolSettings {
+    pub fn is_default(&self) -> bool {
+        self.absolute_paths
+    }
+}
+
+#[allow(deprecated)]
+#[deprecated(
+    note = "provider references tools were removed; retained only for source compatibility"
+)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct ReferencesToolSettings {
+    #[serde(default = "default_true")]
+    pub absolute_paths: bool,
+}
+
+#[allow(deprecated)]
+impl Default for ReferencesToolSettings {
+    fn default() -> Self {
+        Self {
+            absolute_paths: true,
+        }
+    }
+}
+
+#[allow(deprecated)]
+impl ReferencesToolSettings {
+    pub fn is_default(&self) -> bool {
+        self.absolute_paths
     }
 }
 

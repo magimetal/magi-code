@@ -243,7 +243,7 @@ impl ToolCapability {
                 "properties": {
                     (arg_key::PATH): {"type": "string", "minLength": 1, "description": "Optional existing file or directory to scan; defaults to the active cwd. Relative paths resolve from cwd; absolute paths follow tools.repo_map.absolute_paths. Recognized source files are Rust, Python, TypeScript, TSX, and Go."},
                     (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512, "description": "Optional case-insensitive substring ranking boost for symbol names and relative paths; it is not a filter. Whitespace-only values are ignored. Schema maxLength is 512 characters; runtime also rejects values exceeding 512 UTF-8 bytes."},
-                    (arg_key::MAX_TOKENS): {"type": "integer", "minimum": REPO_MAP_MIN_MAX_TOKENS, "maximum": REPO_MAP_MAX_MAX_TOKENS, "description": "Optional approximate output budget; defaults to 4096. Range 512–20000. Output may be truncated; this is not tokenizer-precise and rendering uses roughly maxTokens × 4 UTF-8 bytes."}
+                    (arg_key::MAX_TOKENS): {"type": "integer", "minimum": REPO_MAP_MIN_MAX_TOKENS, "maximum": REPO_MAP_MAX_MAX_TOKENS, "description": "Optional approximate output budget; defaults to 4096. Range 512–20000. Output may be truncated; rendering uses roughly maxTokens × 4 UTF-8 bytes."}
                 },
                 "additionalProperties": false,
                 "x-defaultMaxTokens": REPO_MAP_DEFAULT_MAX_TOKENS,
@@ -299,7 +299,7 @@ impl ToolCapability {
             Self::WebSearch => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::QUERIES): {"type": "array", "minItems": 1, "maxItems": WEB_SEARCH_MAX_QUERIES, "description": "Queries are trimmed and nonblank at runtime; use one item for a single search or multiple items to batch searches, processed sequentially in input order when accurate.", "items": {"type": "string", "minLength": 1, "maxLength": 512}},
+                    (arg_key::QUERIES): {"type": "array", "minItems": 1, "maxItems": WEB_SEARCH_MAX_QUERIES, "description": "Queries are trimmed and nonblank at runtime; use one item for a single search or multiple items to batch searches. Multiple items are processed sequentially in input order.", "items": {"type": "string", "minLength": 1, "maxLength": 512}},
                     (arg_key::NUM_RESULTS): {"type": "integer", "minimum": 1, "maximum": WEB_SEARCH_MAX_RESULTS, "description": "Optional results per query; defaults to 5."},
                     (arg_key::INCLUDE_CONTENT): {"type": "boolean", "description": "Optional inclusion of bounded inline source content; normal search-result snippets still exist. Defaults to false."},
                     (arg_key::RECENCY_FILTER): {"type": "string", "enum": ["day", "week", "month", "year"], "description": "Optional publication recency window."},
@@ -317,8 +317,8 @@ impl ToolCapability {
             Self::CodeSearch => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512, "description": "Programming topic or question to research."},
-                    (arg_key::MAX_TOKENS): {"type": "integer", "minimum": CODE_SEARCH_MIN_MAX_TOKENS, "maximum": CODE_SEARCH_MAX_MAX_TOKENS, "description": "Context budget; defaults to 5000."}
+                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512, "description": "Programming topic or question to research; maxTokens is an approximate output budget and may be truncated at roughly 4 UTF-8 bytes per unit."},
+                    (arg_key::MAX_TOKENS): {"type": "integer", "minimum": CODE_SEARCH_MIN_MAX_TOKENS, "maximum": CODE_SEARCH_MAX_MAX_TOKENS, "description": "Approximate output budget; defaults to 5000. Rendering uses roughly maxTokens × 4 UTF-8 bytes and may truncate."}
                 },
                 "required": [arg_key::QUERY],
                 "additionalProperties": false,
@@ -722,7 +722,7 @@ mod tests {
         );
         assert_eq!(
             properties["maxTokens"]["description"],
-            "Optional approximate output budget; defaults to 4096. Range 512–20000. Output may be truncated; this is not tokenizer-precise and rendering uses roughly maxTokens × 4 UTF-8 bytes."
+            "Optional approximate output budget; defaults to 4096. Range 512–20000. Output may be truncated; rendering uses roughly maxTokens × 4 UTF-8 bytes."
         );
     }
 
@@ -882,7 +882,7 @@ mod tests {
         assert_eq!(properties["query"]["maxLength"], json!(512));
         assert_eq!(
             properties["query"]["description"],
-            "Programming topic or question to research."
+            "Programming topic or question to research; maxTokens is an approximate output budget and may be truncated at roughly 4 UTF-8 bytes per unit."
         );
         assert_eq!(properties["maxTokens"]["type"], "integer");
         assert_eq!(
@@ -895,7 +895,7 @@ mod tests {
         );
         assert_eq!(
             properties["maxTokens"]["description"],
-            "Context budget; defaults to 5000."
+            "Approximate output budget; defaults to 5000. Rendering uses roughly maxTokens × 4 UTF-8 bytes and may truncate."
         );
     }
 
