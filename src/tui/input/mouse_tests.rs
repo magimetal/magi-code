@@ -985,7 +985,7 @@ fn skills_modal_mouse_blocks_fallthrough() {
     assert_eq!(state.transcript_scroll_offset(), 0);
 }
 
-fn append_mouse_squad(state: &mut state::MissionControlState, batch: &str) {
+fn append_mouse_subagent_card(state: &mut state::MissionControlState, batch: &str) {
     let batch_id = crate::output::ActivityId::new(batch);
     let index = state.transcript.len();
     state
@@ -1047,11 +1047,11 @@ fn transcript_target_cell(
 }
 
 #[test]
-fn squad_mouse_routes_exact_typed_controls_without_stealing_text_selection() {
+fn subagent_card_mouse_routes_exact_typed_controls_without_stealing_text_selection() {
     let area = ratatui::layout::Rect::new(0, 0, 120, 40);
     let mut state = state::MissionControlState::default();
-    append_mouse_squad(&mut state, "mouse-a");
-    append_mouse_squad(&mut state, "mouse-b");
+    append_mouse_subagent_card(&mut state, "mouse-a");
+    append_mouse_subagent_card(&mut state, "mouse-b");
     let batch_b = crate::output::ActivityId::new("mouse-b");
     let task_b = crate::output::ActivityId::new("mouse-b/g1");
 
@@ -1074,8 +1074,8 @@ fn squad_mouse_routes_exact_typed_controls_without_stealing_text_selection() {
         &mut state,
     ));
     assert_eq!(
-        state.squad_selection_for(&batch_b),
-        state::SquadSelection {
+        state.subagent_card_selection_for(&batch_b),
+        state::SubagentCardSelection {
             task_id: Some(task_b.clone()),
             follow_live: false,
         }
@@ -1097,11 +1097,11 @@ fn squad_mouse_routes_exact_typed_controls_without_stealing_text_selection() {
         area,
         &mut state,
     ));
-    assert!(state.squad_selection_for(&batch_b).follow_live);
+    assert!(state.subagent_card_selection_for(&batch_b).follow_live);
 
     assert_eq!(
-        state.squad_selection_for(&batch_b),
-        state::SquadSelection {
+        state.subagent_card_selection_for(&batch_b),
+        state::SubagentCardSelection {
             task_id: Some(task_b.clone()),
             follow_live: true,
         }
@@ -1124,8 +1124,8 @@ fn squad_mouse_routes_exact_typed_controls_without_stealing_text_selection() {
         &mut state,
     ));
     assert_eq!(
-        state.squad_selection_for(&batch_b),
-        state::SquadSelection {
+        state.subagent_card_selection_for(&batch_b),
+        state::SubagentCardSelection {
             task_id: Some(task_b.clone()),
             follow_live: false,
         }
@@ -1148,8 +1148,8 @@ fn squad_mouse_routes_exact_typed_controls_without_stealing_text_selection() {
         &mut state,
     ));
     assert_eq!(
-        state.squad_selection_for(&batch_b),
-        state::SquadSelection {
+        state.subagent_card_selection_for(&batch_b),
+        state::SubagentCardSelection {
             task_id: Some(task_b.clone()),
             follow_live: true,
         }
@@ -1210,10 +1210,10 @@ fn squad_mouse_routes_exact_typed_controls_without_stealing_text_selection() {
 }
 
 #[test]
-fn squad_mouse_routes_typed_chip_at_nonzero_transcript_scrollback() {
+fn subagent_card_mouse_routes_typed_chip_at_nonzero_transcript_scrollback() {
     let area = ratatui::layout::Rect::new(0, 0, 120, 40);
     let mut state = state::MissionControlState::default();
-    append_mouse_squad(&mut state, "scroll-batch");
+    append_mouse_subagent_card(&mut state, "scroll-batch");
     for index in 0..30 {
         state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
             text: format!("later transcript row {index}"),
@@ -1256,7 +1256,7 @@ fn squad_mouse_routes_typed_chip_at_nonzero_transcript_scrollback() {
             break;
         }
     }
-    let (column, row) = target_cell.expect("scrolled squad chip visible");
+    let (column, row) = target_cell.expect("scrolled subagent card chip visible");
     assert!(state.transcript_scroll_offset() > 0);
     assert!(handle_mouse_event(
         mouse(
@@ -1268,8 +1268,8 @@ fn squad_mouse_routes_typed_chip_at_nonzero_transcript_scrollback() {
         &mut state,
     ));
     assert_eq!(
-        state.squad_selection_for(&batch),
-        state::SquadSelection {
+        state.subagent_card_selection_for(&batch),
+        state::SubagentCardSelection {
             task_id: Some(task),
             follow_live: false,
         }

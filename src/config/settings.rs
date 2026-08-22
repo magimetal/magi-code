@@ -486,6 +486,7 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     settings.compaction.validate()?;
     settings.provider_stream.validate()?;
     settings.subagents.validate()?;
+    settings.tui.validate()?;
     settings.ttsr.validate()?;
     Ok(())
 }
@@ -1414,8 +1415,15 @@ impl HerdrSettings {
     }
 }
 
+pub const DEFAULT_TUI_SUBAGENT_CARD_ROWS: usize = 5;
+pub const MIN_TUI_SUBAGENT_CARD_ROWS: usize = 1;
+pub const MAX_TUI_SUBAGENT_CARD_ROWS: usize = 50;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TuiSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 50))]
+    pub(crate) subagent_card_rows: Option<usize>,
     #[serde(default, flatten)]
     pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }
@@ -1423,6 +1431,22 @@ pub struct TuiSettings {
 impl TuiSettings {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
+    }
+
+    pub(crate) fn subagent_card_rows(&self) -> usize {
+        self.subagent_card_rows
+            .unwrap_or(DEFAULT_TUI_SUBAGENT_CARD_ROWS)
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        if let Some(rows) = self.subagent_card_rows
+            && !(MIN_TUI_SUBAGENT_CARD_ROWS..=MAX_TUI_SUBAGENT_CARD_ROWS).contains(&rows)
+        {
+            anyhow::bail!(
+                "tui.subagent_card_rows must be between {MIN_TUI_SUBAGENT_CARD_ROWS} and {MAX_TUI_SUBAGENT_CARD_ROWS}"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -2448,6 +2472,38 @@ mod tests {
         let settings = serde_json::from_str(raw)?;
         validate_settings(&settings)?;
         Ok(settings)
+    }
+
+    #[test]
+    fn tui_subagent_card_rows_defaults_parses_and_validates_bounds() {
+        let defaults: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            defaults.tui.subagent_card_rows(),
+            DEFAULT_TUI_SUBAGENT_CARD_ROWS
+        );
+
+        let explicit: Settings =
+            serde_json::from_str(r#"{"tui":{"subagent_card_rows":12}}"#).unwrap();
+        assert_eq!(explicit.tui.subagent_card_rows(), 12);
+        assert!(parse_validated_settings(r#"{"tui":{"subagent_card_rows":1}}"#).is_ok());
+        assert!(parse_validated_settings(r#"{"tui":{"subagent_card_rows":50}}"#).is_ok());
+        for rows in [0, 51] {
+            let error =
+                parse_validated_settings(&format!(r#"{{"tui":{{"subagent_card_rows":{rows}}}}}"#))
+                    .unwrap_err()
+                    .to_string();
+            assert!(error.contains("tui.subagent_card_rows"));
+        }
+
+        let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+        assert_eq!(
+            schema.pointer("/$defs/TuiSettings/properties/subagent_card_rows/minimum"),
+            Some(&serde_json::json!(1))
+        );
+        assert_eq!(
+            schema.pointer("/$defs/TuiSettings/properties/subagent_card_rows/maximum"),
+            Some(&serde_json::json!(50))
+        );
     }
 
     #[test]

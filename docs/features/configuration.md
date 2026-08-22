@@ -107,6 +107,9 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
       "enabled": false
     }
   },
+  "tui": {
+    "subagent_card_rows": 5
+  },
   "session_titles": {
     "enabled": false,
     "provider": "local-provider",
@@ -292,6 +295,7 @@ Notes:
 - `models.disabled` is normally maintained by `/models` in Mission Control TUI. It stores canonical `provider/model` ids only. Disabled models are marked and blocked in `/setmodel`; active model is not auto-switched, and CLI `--model` bypasses this list.
 - `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
 - API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`.
+- `tui.subagent_card_rows` controls the fixed activity-row area in live subagent cards and defaults to `5`. It must be between `1` and `50`.
 
 ## Settings, env vars, and auth records
 

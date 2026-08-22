@@ -14,7 +14,6 @@ use std::cell::Cell;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-pub(super) const SQUAD_LIVE_TAIL_ROWS: usize = 5;
 #[cfg(test)]
 thread_local! {
     static PROJECT_ENTRY_COUNT: Cell<usize> = const { Cell::new(0) };
@@ -87,7 +86,7 @@ pub(crate) struct TranscriptCard {
     pub(crate) body: String,
     pub(crate) assistant_lines: Vec<DisplayLine>,
     pub(crate) children: Vec<TranscriptCardChild>,
-    pub(crate) squad: Option<SquadSummary>,
+    pub(crate) subagent_card: Option<SubagentCardSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,7 +106,7 @@ pub(crate) struct TranscriptCardChild {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SquadSummary {
+pub(crate) struct SubagentCardSummary {
     pub(crate) total: usize,
     pub(crate) done: usize,
     pub(crate) failed: usize,
@@ -128,7 +127,7 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
             body: "Transcript will appear here. Type a prompt below.".to_string(),
             assistant_lines: Vec::new(),
             children: Vec::new(),
-            squad: None,
+            subagent_card: None,
         }];
     }
     project_card_spans(state).map(|span| span.card).collect()
@@ -409,7 +408,7 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
     {
         return TranscriptCard {
             status: TranscriptCardStatus::Canceled,
-            squad: None,
+            subagent_card: None,
             ..basic_card(id, TranscriptCardRole::Diagnostic, "Canceled", body)
         };
     }
@@ -453,7 +452,7 @@ fn basic_card(
         body,
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -522,7 +521,7 @@ fn assistant_card(
         body,
         assistant_lines,
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -603,7 +602,7 @@ fn write_card(
         body,
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -700,7 +699,7 @@ fn view_image_card(
         body: response,
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 fn bounded_preview_lines(text: &str) -> String {
@@ -880,7 +879,7 @@ fn hash_edit_card(
         body: lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -1127,7 +1126,7 @@ fn read_card(
         body: sanitize_display_controls(&card_body),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -1400,7 +1399,7 @@ fn browser_card(
         body,
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -1558,7 +1557,7 @@ fn bash_card(
         body: body_lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -1778,7 +1777,7 @@ fn search_card(
         body: lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -1898,7 +1897,7 @@ fn grep_card(
         body: lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -2118,7 +2117,7 @@ fn ast_grep_card(
         body: lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -2254,7 +2253,7 @@ fn list_files_card(
         body: lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -2425,7 +2424,7 @@ fn repo_map_card(
         body: lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -2530,7 +2529,7 @@ fn find_card(
         body: lines.join("\n"),
         assistant_lines: Vec::new(),
         children: Vec::new(),
-        squad: None,
+        subagent_card: None,
     }
 }
 
@@ -2653,7 +2652,7 @@ fn tool_card(
     };
     if let Some((_, node)) = activity {
         status = transcript_status_from_activity(node.status);
-        // Squad panel: aggregate progress lives in `squad`, per-agent intent in
+        // Subagent card panel: aggregate progress lives in `subagent_card`, per-agent intent in
         // `children`. The raw tool-output metadata/preview is dropped for
         // SubagentBatch; Tool cards keep their preview but never carry a
         // metadata line (unchanged behavior).
@@ -2670,8 +2669,8 @@ fn tool_card(
     if preview.is_empty() && role != TranscriptCardRole::SubagentBatch {
         preview = body.clone();
     }
-    let squad = if role == TranscriptCardRole::SubagentBatch {
-        Some(squad_summary_from_children(
+    let subagent_card = if role == TranscriptCardRole::SubagentBatch {
+        Some(subagent_card_summary_from_children(
             state,
             link.as_ref().map(|link| &link.activity_id),
             &children,
@@ -2689,7 +2688,7 @@ fn tool_card(
         body: preview,
         assistant_lines: Vec::new(),
         children,
-        squad,
+        subagent_card,
     }
 }
 
@@ -2769,7 +2768,7 @@ fn subagent_children(
                     let identity = identity_from_fields(&node.metadata.fields);
                     let agent = agent_from_fields(&node.metadata.fields);
                     let model_line = model_line_from_fields(&node.metadata.fields);
-                    let status = squad_status_from_activity(node.status);
+                    let status = subagent_card_status_from_activity(node.status);
                     let body = if status == TranscriptCardStatus::Failed {
                         first_non_empty_line(&node.preview).unwrap_or_default()
                     } else {
@@ -2805,7 +2804,7 @@ fn subagent_children(
                 .strip_prefix("├─ ")
                 .or_else(|| trimmed.strip_prefix("└─ "))?;
             let (label, status) = rsplit_once_inline_separator(rest)
-                .map(|(label, status)| (label, squad_status_from_text(status)))
+                .map(|(label, status)| (label, subagent_card_status_from_text(status)))
                 .unwrap_or((rest, TranscriptCardStatus::None));
             let sanitized = transcript::sanitize_preview(label);
             let (task_id, intent) = parse_subagent_intent(&sanitized);
@@ -2917,9 +2916,9 @@ fn task_live_tail(state: &MissionControlState, task_id: &ActivityId) -> Vec<Stri
 
     let mut lines = Vec::new();
     for node in events {
-        for line in squad_activity_lines(node) {
+        for line in subagent_card_activity_lines(node) {
             lines.push(line);
-            if lines.len() == SQUAD_LIVE_TAIL_ROWS {
+            if lines.len() == state.subagent_card_rows() {
                 lines.reverse();
                 return lines;
             }
@@ -2952,12 +2951,12 @@ fn activity_is_descendant_of(
     false
 }
 
-fn squad_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
+fn subagent_card_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
     match node.kind {
         crate::output::ActivityKind::SubagentTask if node.preview.trim().is_empty() => Vec::new(),
-        crate::output::ActivityKind::Tool => squad_tool_activity_lines(node),
+        crate::output::ActivityKind::Tool => subagent_card_tool_activity_lines(node),
         crate::output::ActivityKind::Assistant if node.metadata.label.starts_with("reasoning") => {
-            squad_reasoning_activity_lines(node)
+            subagent_card_reasoning_activity_lines(node)
         }
         crate::output::ActivityKind::Assistant => {
             let source = if node.preview.trim().is_empty() {
@@ -2965,12 +2964,12 @@ fn squad_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String
             } else {
                 &node.preview
             };
-            squad_activity_source_lines(source, "agent")
+            subagent_card_activity_source_lines(source, "agent")
         }
         crate::output::ActivityKind::SubagentTask => {
-            squad_activity_source_lines(&node.preview, "agent")
+            subagent_card_activity_source_lines(&node.preview, "agent")
         }
-        crate::output::ActivityKind::Diagnostic => squad_activity_source_lines(
+        crate::output::ActivityKind::Diagnostic => subagent_card_activity_source_lines(
             if node.preview.trim().is_empty() {
                 &node.metadata.label
             } else {
@@ -2979,29 +2978,31 @@ fn squad_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String
             "diagnostic",
         ),
         crate::output::ActivityKind::Hook => {
-            squad_activity_source_lines(&node.metadata.label, "hook")
+            subagent_card_activity_source_lines(&node.metadata.label, "hook")
         }
         crate::output::ActivityKind::ProviderContextInjection => {
-            squad_activity_source_lines(&node.metadata.label, "provider context injection")
+            subagent_card_activity_source_lines(&node.metadata.label, "provider context injection")
         }
         crate::output::ActivityKind::SubagentBatch => {
-            squad_activity_source_lines(&node.metadata.label, "subagent batch")
+            subagent_card_activity_source_lines(&node.metadata.label, "subagent batch")
         }
         crate::output::ActivityKind::Compaction => {
-            squad_activity_source_lines(&node.metadata.label, "compaction")
+            subagent_card_activity_source_lines(&node.metadata.label, "compaction")
         }
     }
 }
 
-fn squad_reasoning_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
-    let label =
-        squad_sanitized_line(&node.metadata.label).unwrap_or_else(|| "reasoning".to_string());
+fn subagent_card_reasoning_activity_lines(
+    node: &crate::tui::activity::ActivityNode,
+) -> Vec<String> {
+    let label = subagent_card_sanitized_line(&node.metadata.label)
+        .unwrap_or_else(|| "reasoning".to_string());
     let latest = node
         .metadata
         .detail
         .as_deref()
         .and_then(|detail| detail.lines().rev().find(|line| !line.trim().is_empty()))
-        .and_then(squad_sanitized_line)
+        .and_then(subagent_card_sanitized_line)
         .map(|line| strip_reasoning_number(&line));
     let count = label
         .strip_prefix("reasoning summaries ×")
@@ -3026,9 +3027,9 @@ fn strip_reasoning_number(line: &str) -> String {
         .to_string()
 }
 
-fn squad_tool_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
+fn subagent_card_tool_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
     if node.tool_detail.is_none() && !node.preview.trim().is_empty() {
-        return squad_activity_source_lines(&node.preview, "tool");
+        return subagent_card_activity_source_lines(&node.preview, "tool");
     }
     let status = match node.status {
         ActivityStatus::Queued => "○",
@@ -3041,21 +3042,21 @@ fn squad_tool_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<S
         || ("tool".to_string(), node.metadata.label.clone()),
         |detail| (detail.tool_name.to_string(), detail.label.to_string()),
     );
-    let Some(name) = squad_sanitized_line(&name) else {
+    let Some(name) = subagent_card_sanitized_line(&name) else {
         return Vec::new();
     };
-    let label = squad_sanitized_line(&label)
+    let label = subagent_card_sanitized_line(&label)
         .filter(|label| !label.eq_ignore_ascii_case(&name))
         .map(|label| strip_tool_prefix(&label, &name).to_string());
     let summary = label.map_or_else(|| name.clone(), |label| format!("{name} • {label}"));
     vec![format!("{summary} • {status}")]
 }
 
-fn squad_activity_source_lines(source: &str, prefix: &str) -> Vec<String> {
+fn subagent_card_activity_source_lines(source: &str, prefix: &str) -> Vec<String> {
     source
         .lines()
         .rev()
-        .filter_map(squad_sanitized_line)
+        .filter_map(subagent_card_sanitized_line)
         .map(|line| {
             if line.eq_ignore_ascii_case(prefix) {
                 prefix.to_string()
@@ -3083,12 +3084,12 @@ fn strip_tool_prefix<'a>(label: &'a str, tool: &str) -> &'a str {
     }
 }
 
-fn squad_summary_from_children(
+fn subagent_card_summary_from_children(
     state: &MissionControlState,
     batch_id: Option<&ActivityId>,
     children: &[TranscriptCardChild],
     node: Option<&crate::tui::activity::ActivityNode>,
-) -> SquadSummary {
+) -> SubagentCardSummary {
     let (done, failed, running) = children.iter().fold(
         (0usize, 0usize, 0usize),
         |(done, failed, running), child| match child.status {
@@ -3101,8 +3102,8 @@ fn squad_summary_from_children(
     );
     let total = children
         .len()
-        .max(node.and_then(squad_total_from_fields).unwrap_or(0));
-    let selection = batch_id.and_then(|id| state.squad_selection.get(id));
+        .max(node.and_then(subagent_card_total_from_fields).unwrap_or(0));
+    let selection = batch_id.and_then(|id| state.subagent_card_selection.get(id));
     let selected = batch_id.and_then(|batch_id| {
         let pinned = selection
             .filter(|selection| !selection.follow_live)
@@ -3129,7 +3130,7 @@ fn squad_summary_from_children(
         })
     });
 
-    SquadSummary {
+    SubagentCardSummary {
         total: total.max(done + failed + running),
         done,
         failed,
@@ -3142,7 +3143,7 @@ fn squad_summary_from_children(
     }
 }
 
-fn squad_total_from_fields(node: &crate::tui::activity::ActivityNode) -> Option<usize> {
+fn subagent_card_total_from_fields(node: &crate::tui::activity::ActivityNode) -> Option<usize> {
     node.metadata.fields.iter().find_map(|(key, value)| {
         (key == "tasks")
             .then(|| value.trim().parse::<usize>().ok())
@@ -3159,14 +3160,14 @@ fn legacy_diagnostic_card(id: TranscriptCardId, entry: &str) -> TranscriptCard {
     )
 }
 
-fn squad_status_from_activity(status: ActivityStatus) -> TranscriptCardStatus {
+fn subagent_card_status_from_activity(status: ActivityStatus) -> TranscriptCardStatus {
     match status {
         ActivityStatus::Queued => TranscriptCardStatus::None,
         status => transcript_status_from_activity(status),
     }
 }
 
-fn squad_status_from_text(text: &str) -> TranscriptCardStatus {
+fn subagent_card_status_from_text(text: &str) -> TranscriptCardStatus {
     if text.trim() == "queued" {
         TranscriptCardStatus::None
     } else {
@@ -3238,7 +3239,7 @@ fn truncate_preview_line(line: &str, max_width: usize) -> String {
     out
 }
 
-fn squad_sanitized_line(source: &str) -> Option<String> {
+fn subagent_card_sanitized_line(source: &str) -> Option<String> {
     let sanitized = normalize_inline_separators(&transcript::sanitize_preview(
         &redact_sensitive_text(source.trim()),
     ));
