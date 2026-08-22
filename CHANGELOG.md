@@ -9,6 +9,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed automatic startup session pruning on Windows by removing expired sessions without attempting to open the sessions directory as a regular file.
+### Changed
+
+- Simplified Mission Control Activity Tree tool labels by removing the redundant `tool •` prefix; selected detail and transcript labels remain unchanged.
 
 ## [0.67.0] - 2026-08-22
 

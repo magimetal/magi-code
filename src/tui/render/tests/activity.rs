@@ -90,6 +90,7 @@ fn render_activity_tree_includes_compact_metadata_without_raw_detail_noise() {
     let rendered = rendered_text_in_area(buffer, layout.activity_tree);
 
     assert!(rendered.contains("bash cargo test • exit 101 • lines 12"));
+    assert!(!rendered.contains("tool •"), "{rendered}");
     assert!(!rendered.contains("timed out false"));
     assert!(!rendered.contains("final output only"));
 }

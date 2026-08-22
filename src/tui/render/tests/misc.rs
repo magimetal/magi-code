@@ -73,7 +73,7 @@ fn render_focus_group_controls_pane_borders() {
 
     let transcript_text = find_text(buffer, "transcript-active").unwrap();
     let prompt_text = find_text(buffer, "ready").unwrap();
-    let activity_text = find_text(buffer, "tool •").unwrap();
+    let activity_text = find_text(buffer, "activity-inactive").unwrap();
     let detail_text = find_text(buffer, "id: a1").unwrap();
     assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
     assert_eq!(buffer[prompt_text].bg, MATRIX_GREEN.background);
@@ -100,7 +100,7 @@ fn render_focus_group_controls_pane_borders() {
     let buffer = terminal.backend().buffer();
     let transcript_text = find_text(buffer, "transcript-active").unwrap();
     let prompt_text = find_text(buffer, "ready").unwrap();
-    let activity_text = find_text(buffer, "tool •").unwrap();
+    let activity_text = find_text(buffer, "activity-inactive").unwrap();
     let detail_text = find_text(buffer, "id: a1").unwrap();
     assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
     assert_eq!(buffer[prompt_text].bg, MATRIX_GREEN.background);
