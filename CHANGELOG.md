@@ -9,6 +9,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added `tui.subagent_card_rows` to configure Mission Control subagent-card activity rows (default `5`, valid range `1` through `50`).
+### Fixed
+
+- Fixed automatic startup session pruning on Windows by removing expired sessions without attempting to open the sessions directory as a regular file.
+### Changed
+
+- Simplified Mission Control Activity Tree tool labels by removing the redundant `tool •` prefix; selected detail and transcript labels remain unchanged.
 
 ## [0.67.0] - 2026-08-22
 
