@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Updated agent tool guidance to favor bounded, focused discovery and reads while avoiding large batched or repeated output.
 ### Added
 
 - Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.
