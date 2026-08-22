@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed automatic startup session pruning on Windows by removing expired sessions without attempting to open the sessions directory as a regular file.
+
 ## [0.67.0] - 2026-08-22
 
 This minor release narrows embedded LSP to post-edit diagnostic injection and incorporates the merged tool-contract hardening changes since `0.66.1`.
