@@ -2,33 +2,33 @@ use crate::{
     agent::cancellation::AgentCancellation,
     config::LspSettings,
     lsp::{
-        MAX_REFERENCES, MAX_TOOL_DIAGNOSTICS,
         client::LspClient,
-        diagnostics::{DiagnosticsSummary, format_diagnostics_tool, format_injected_diagnostics},
-        queries::{format_references, one_based_to_lsp},
-        sync::{LanguageRoute, read_text_for_sync, route_for_path},
+        diagnostics::format_injected_diagnostics,
+        sync::{LanguageRoute, route_for_path},
     },
-    output::redact_sensitive_text,
 };
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
-const MAX_RESPAWNS_PER_SESSION: u8 = 2;
+const MAX_UNEXPECTED_FAILURES_PER_SESSION: u8 = 3;
 
 pub(crate) struct LspManager {
     settings: LspSettings,
     workspace_root: PathBuf,
-    servers: Mutex<BTreeMap<String, Arc<Mutex<ManagedServer>>>>,
+    servers: Arc<Mutex<BTreeMap<String, Arc<Mutex<ManagedServer>>>>>,
+    watchdog_stop: Mutex<Option<mpsc::Sender<()>>>,
+    watchdog: Mutex<Option<JoinHandle<()>>>,
 }
 
 struct ManagedServer {
     route: LanguageRoute,
     client: Option<LspClient>,
-    respawns: u8,
+    unexpected_failures: u8,
     disabled_for_session: bool,
     last_used: Instant,
     notice_emitted: bool,
@@ -39,13 +39,86 @@ pub(crate) struct EditDiagnosticsRequest<'a> {
     pub(crate) content: String,
 }
 
+struct WatchdogAccess {
+    servers: Arc<Mutex<BTreeMap<String, Arc<Mutex<ManagedServer>>>>>,
+    idle_after: Duration,
+}
+
+impl WatchdogAccess {
+    fn shutdown_idle(&self) {
+        let now = Instant::now();
+        let clients = self
+            .servers
+            .lock()
+            .ok()
+            .map(|servers| {
+                servers
+                    .values()
+                    .filter_map(|entry| {
+                        let mut server = entry.lock().ok()?;
+                        if server.client.is_some()
+                            && now.duration_since(server.last_used) >= self.idle_after
+                        {
+                            server.client.take()
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        for client in clients {
+            client.shutdown();
+        }
+    }
+}
+
 impl LspManager {
     pub(crate) fn new(settings: LspSettings, workspace_root: PathBuf) -> Self {
+        let idle_after = Duration::from_secs(settings.idle_shutdown_minutes.saturating_mul(60));
+        let tick = idle_after
+            .min(Duration::from_secs(1))
+            .max(Duration::from_millis(10));
+        Self::new_with_timing_impl(settings, workspace_root, idle_after, tick)
+    }
+
+    #[cfg(test)]
+    fn new_with_timing(
+        settings: LspSettings,
+        workspace_root: PathBuf,
+        idle_after: Duration,
+        tick: Duration,
+    ) -> Self {
+        Self::new_with_timing_impl(settings, workspace_root, idle_after, tick)
+    }
+
+    fn new_with_timing_impl(
+        settings: LspSettings,
+        workspace_root: PathBuf,
+        idle_after: Duration,
+        tick: Duration,
+    ) -> Self {
         let workspace_root = workspace_root.canonicalize().unwrap_or(workspace_root);
+        let (stop_tx, stop_rx) = mpsc::channel();
+        let servers = Arc::new(Mutex::new(BTreeMap::new()));
+        let access = Arc::new(WatchdogAccess {
+            servers: Arc::clone(&servers),
+            idle_after,
+        });
+        let handle = thread::spawn(move || {
+            loop {
+                match stop_rx.recv_timeout(tick) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => access.shutdown_idle(),
+                }
+            }
+        });
         Self {
             settings,
             workspace_root,
-            servers: Mutex::new(BTreeMap::new()),
+            servers,
+            watchdog_stop: Mutex::new(Some(stop_tx)),
+            watchdog: Mutex::new(Some(handle)),
         }
     }
 
@@ -76,6 +149,7 @@ impl LspManager {
         let route = route_for_path(request.path, &self.settings)?;
         let server = self.server_entry(route)?;
         let mut server = server.lock().ok()?;
+        server.last_used = Instant::now();
         let client = self.client_for(&mut server, deadline, cancellation).ok()?;
         client.drain_pending_notifications();
         let (version, started) = match client.sync_full_document(
@@ -86,168 +160,50 @@ impl LspManager {
         ) {
             Ok(result) => result,
             Err(_) => {
-                Self::drop_failed_client(&mut server);
+                let failed = Self::take_failed_client(&mut server);
+                drop(server);
+                if let Some(client) = failed {
+                    client.shutdown();
+                }
                 return None;
             }
         };
-        let diagnostics = match client.wait_for_fresh_diagnostics(
+        let diagnostics = client.wait_for_fresh_diagnostics(
             request.path,
             version,
             started,
             deadline,
             cancellation,
-        ) {
-            Some(diagnostics) => diagnostics,
-            None => {
-                if client.is_closed() {
-                    Self::drop_failed_client(&mut server);
-                }
-                return None;
+        );
+        if diagnostics.is_none() && client.is_closed() {
+            let failed = Self::take_failed_client(&mut server);
+            drop(server);
+            if let Some(client) = failed {
+                client.shutdown();
             }
-        };
+            return None;
+        }
+        let diagnostics = diagnostics?;
         server.last_used = Instant::now();
         let block =
             format_injected_diagnostics(&server.route.server_id, request.path, &diagnostics);
         (!block.trim().is_empty()).then_some(block)
     }
 
-    pub(crate) fn diagnostics_tool(
-        &self,
-        path: Option<&Path>,
-        limit: usize,
-        _cancellation: &AgentCancellation,
-    ) -> anyhow::Result<String> {
-        if !self.is_enabled() {
-            return Ok("LSP diagnostics disabled; set lsp.enabled=true in settings".to_string());
-        }
-        let limit = limit.min(MAX_TOOL_DIAGNOSTICS);
-        let Some(path) = path else {
-            let mut summaries = Vec::new();
-            if let Ok(servers) = self.servers.lock() {
-                for server in servers.values() {
-                    if let Ok(mut server) = server.lock()
-                        && let Some(client) = server.client.as_mut()
-                    {
-                        summaries.extend(client.workspace_diagnostics_summary(limit).files);
-                    }
-                }
-            }
-            summaries.truncate(limit);
-            let summary = DiagnosticsSummary {
-                total_files: summaries.len(),
-                files: summaries,
-            };
-            return Ok(format_diagnostics_tool(None, summary));
-        };
-        if route_for_path(path, &self.settings).is_none() {
-            return Ok(redact_sensitive_text(&format!(
-                "no cached diagnostics for {}; run after edit or use project checks",
-                path.display()
-            )));
-        }
-        let mut diagnostics = None;
-        if let Ok(servers) = self.servers.lock()
-            && let Some(server) = route_for_path(path, &self.settings)
-                .and_then(|route| servers.get(&route.server_id).cloned())
-            && let Ok(mut server) = server.lock()
-            && let Some(client) = server.client.as_mut()
-            && client.has_cached_diagnostics_for_path(path)
-        {
-            diagnostics = Some(client.diagnostics_for_path(path));
-        }
-        let Some(diagnostics) = diagnostics else {
-            return Ok(format_diagnostics_tool(
-                Some(path),
-                DiagnosticsSummary {
-                    files: Vec::new(),
-                    total_files: 0,
-                },
-            ));
-        };
-        Ok(format_injected_diagnostics("cached", path, &diagnostics))
-    }
-
-    pub(crate) fn references_tool(
-        &self,
-        path: &Path,
-        line: u32,
-        column: u32,
-        include_declaration: bool,
-        limit: usize,
-        cancellation: &AgentCancellation,
-    ) -> anyhow::Result<String> {
-        if !self.is_enabled() {
-            return Ok("LSP references disabled; set lsp.enabled=true in settings".to_string());
-        }
-        if route_for_path(path, &self.settings).is_none() {
-            anyhow::bail!("unsupported file type for LSP references");
-        }
-        let text = read_text_for_sync(path)?;
-        let position = one_based_to_lsp(line, column, &text)?;
-        let route = route_for_path(path, &self.settings)
-            .ok_or_else(|| anyhow::anyhow!("unsupported file type for LSP references"))?;
-        let deadline = Instant::now() + self.query_timeout();
-        let server = self
-            .server_entry(route)
-            .ok_or_else(|| anyhow::anyhow!("LSP manager lock poisoned"))?;
-        let mut server = server
-            .lock()
-            .map_err(|_| anyhow::anyhow!("LSP server lock poisoned"))?;
-        let client = self.client_for(&mut server, deadline, cancellation)?;
-        if let Err(error) = client.sync_full_document(path, text, deadline, cancellation) {
-            Self::drop_failed_client(&mut server);
-            return Err(error);
-        }
-        let references = match client.references(
-            path,
-            position,
-            include_declaration,
-            limit.min(MAX_REFERENCES),
-            self.query_timeout(),
-            cancellation,
-        ) {
-            Ok(references) => references,
-            Err(error) => {
-                Self::drop_failed_client(&mut server);
-                return Err(error);
-            }
-        };
-        server.last_used = Instant::now();
-        Ok(format_references(
-            &references,
-            limit.min(MAX_REFERENCES),
-            &self.workspace_root,
-        ))
-    }
-
-    pub(crate) fn shutdown_idle(&self) {
-        let idle_after =
-            Duration::from_secs(self.settings.idle_shutdown_minutes.saturating_mul(60));
-        let now = Instant::now();
-        if let Ok(servers) = self.servers.lock() {
-            for server in servers.values() {
-                if let Ok(mut server) = server.lock()
-                    && server
-                        .client
-                        .as_ref()
-                        .is_some_and(|_| now.duration_since(server.last_used) >= idle_after)
-                    && let Some(client) = server.client.take()
-                {
-                    client.shutdown();
-                }
-            }
-        }
-    }
-
     pub(crate) fn shutdown_all(&self) {
-        if let Ok(servers) = self.servers.lock() {
-            for server in servers.values() {
-                if let Ok(mut server) = server.lock()
-                    && let Some(client) = server.client.take()
-                {
-                    client.shutdown();
-                }
-            }
+        let clients = self
+            .servers
+            .lock()
+            .ok()
+            .map(|servers| {
+                servers
+                    .values()
+                    .filter_map(|entry| entry.lock().ok()?.client.take())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        for client in clients {
+            client.shutdown();
         }
     }
 
@@ -260,7 +216,7 @@ impl LspManager {
                     Arc::new(Mutex::new(ManagedServer {
                         route,
                         client: None,
-                        respawns: 0,
+                        unexpected_failures: 0,
                         disabled_for_session: false,
                         last_used: Instant::now(),
                         notice_emitted: false,
@@ -280,10 +236,10 @@ impl LspManager {
             anyhow::bail!("LSP server disabled for session");
         }
         if server.client.is_none() {
-            if server.respawns >= MAX_RESPAWNS_PER_SESSION {
+            if server.unexpected_failures >= MAX_UNEXPECTED_FAILURES_PER_SESSION {
                 server.disabled_for_session = true;
                 server.notice_emitted = true;
-                anyhow::bail!("LSP server respawn limit reached");
+                anyhow::bail!("LSP server unexpected failure limit reached");
             }
             let timeout = deadline.saturating_duration_since(Instant::now());
             if timeout.is_zero() {
@@ -298,11 +254,10 @@ impl LspManager {
             ) {
                 Ok(client) => {
                     server.client = Some(client);
-                    server.respawns += 1;
                 }
                 Err(error) => {
-                    server.respawns += 1;
-                    if server.respawns >= MAX_RESPAWNS_PER_SESSION {
+                    server.unexpected_failures = server.unexpected_failures.saturating_add(1);
+                    if server.unexpected_failures >= MAX_UNEXPECTED_FAILURES_PER_SESSION {
                         server.disabled_for_session = true;
                         server.notice_emitted = true;
                     }
@@ -316,14 +271,16 @@ impl LspManager {
             .ok_or_else(|| anyhow::anyhow!("LSP client unavailable"))
     }
 
-    fn drop_failed_client(server: &mut ManagedServer) {
-        if let Some(client) = server.client.take() {
-            client.shutdown();
+    fn take_failed_client(server: &mut ManagedServer) -> Option<LspClient> {
+        let client = server.client.take();
+        if client.is_some() {
+            server.unexpected_failures = server.unexpected_failures.saturating_add(1);
         }
-        if server.respawns >= MAX_RESPAWNS_PER_SESSION {
+        if server.unexpected_failures >= MAX_UNEXPECTED_FAILURES_PER_SESSION {
             server.disabled_for_session = true;
             server.notice_emitted = true;
         }
+        client
     }
 
     fn is_inside_workspace(&self, path: &Path) -> bool {
@@ -331,14 +288,18 @@ impl LspManager {
             .map(|path| path.starts_with(&self.workspace_root))
             .unwrap_or(false)
     }
-
-    fn query_timeout(&self) -> Duration {
-        Duration::from_millis(self.settings.diagnostics_wait_ms.min(30_000))
-    }
 }
 
 impl Drop for LspManager {
     fn drop(&mut self) {
+        if let Ok(mut stop) = self.watchdog_stop.lock() {
+            stop.take();
+        }
+        if let Ok(mut watchdog) = self.watchdog.lock()
+            && let Some(handle) = watchdog.take()
+        {
+            let _ = handle.join();
+        }
         self.shutdown_all();
     }
 }
@@ -448,12 +409,6 @@ while True:
                 )
                 .is_none()
         );
-        assert!(
-            disabled
-                .diagnostics_tool(Some(&path), 10, &AgentCancellation::default())
-                .unwrap()
-                .contains("disabled")
-        );
 
         let enabled = LspManager::new(settings_with_fake("normal"), temp.path().to_path_buf());
         let txt = temp.path().join("notes.txt");
@@ -504,7 +459,63 @@ while True:
             .unwrap();
         assert!(second.contains("boom"));
         let server = manager.servers.lock().unwrap()["rust-analyzer"].clone();
-        assert_eq!(server.lock().unwrap().respawns, 1);
+        assert_eq!(server.lock().unwrap().unexpected_failures, 0);
+    }
+
+    #[test]
+    fn watchdog_autonomously_retires_and_restarts_idle_servers() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("lib.rs");
+        fs::write(&path, "fn main() {}\n").unwrap();
+        let manager = LspManager::new_with_timing(
+            settings_with_fake("normal"),
+            temp.path().to_path_buf(),
+            Duration::from_millis(40),
+            Duration::from_millis(5),
+        );
+
+        for cycle in 0..3 {
+            let block = manager
+                .sync_and_wait_diagnostics(
+                    EditDiagnosticsRequest {
+                        path: &path,
+                        content: format!("fn main() {{ /* cycle {cycle} */ }}\n"),
+                    },
+                    Instant::now() + Duration::from_secs(2),
+                    &AgentCancellation::default(),
+                )
+                .unwrap();
+            assert!(block.contains("DIAGNOSTICS"));
+            let server = manager.servers.lock().unwrap()["rust-analyzer"].clone();
+            assert_eq!(server.lock().unwrap().unexpected_failures, 0);
+
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if server.lock().unwrap().client.is_none() {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "watchdog did not retire idle client"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!server.lock().unwrap().disabled_for_session);
+        }
+    }
+
+    #[test]
+    fn dropping_manager_stops_and_joins_watchdog_promptly() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let started = Instant::now();
+        let manager = LspManager::new_with_timing(
+            settings_with_fake("normal"),
+            temp.path().to_path_buf(),
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+        );
+        drop(manager);
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
@@ -530,26 +541,6 @@ while True:
             block.is_none(),
             "stale unversioned diagnostics were injected: {block:?}"
         );
-    }
-
-    #[test]
-    fn diagnostics_before_edit_reports_no_cache_and_references_syncs_first() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let path = temp.path().join("lib.rs");
-        fs::write(&path, "fn main() {}\nlet x = 1;\n").unwrap();
-        let manager = LspManager::new(settings_with_fake("normal"), temp.path().to_path_buf());
-
-        let no_cache = manager
-            .diagnostics_tool(Some(&path), 10, &AgentCancellation::default())
-            .unwrap();
-        assert!(no_cache.contains("no cached diagnostics"));
-
-        let refs = manager
-            .references_tool(&path, 1, 1, false, 10, &AgentCancellation::default())
-            .unwrap();
-        assert_eq!(refs, "lib.rs:2:1");
-        let server = manager.servers.lock().unwrap()["rust-analyzer"].clone();
-        assert!(server.lock().unwrap().client.is_some());
     }
 
     #[test]
@@ -591,7 +582,10 @@ while True:
         let server = crashing.servers.lock().unwrap()["rust-analyzer"].clone();
         let server = server.lock().unwrap();
         assert!(server.disabled_for_session);
-        assert_eq!(server.respawns, MAX_RESPAWNS_PER_SESSION);
+        assert_eq!(
+            server.unexpected_failures,
+            MAX_UNEXPECTED_FAILURES_PER_SESSION
+        );
     }
 
     #[test]
@@ -623,6 +617,9 @@ while True:
         let server = server.lock().unwrap();
         assert!(server.disabled_for_session);
         assert!(server.client.is_none());
-        assert_eq!(server.respawns, MAX_RESPAWNS_PER_SESSION);
+        assert_eq!(
+            server.unexpected_failures,
+            MAX_UNEXPECTED_FAILURES_PER_SESSION
+        );
     }
 }

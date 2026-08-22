@@ -83,8 +83,6 @@
     "list_files": { "absolute_paths": true },
     "repo_map": { "absolute_paths": true },
     "ast_grep": { "absolute_paths": true },
-    "diagnostics": { "absolute_paths": true },
-    "references": { "absolute_paths": true },
     "bash": { "absolute_paths": true },
     "subagents": { "absolute_paths": true },
     "output_compression": { "enabled": false }

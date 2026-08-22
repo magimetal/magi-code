@@ -15,7 +15,7 @@ Hook facts:
 - Disabled by default. No hook process starts unless `hooks.enabled` is `true` and at least one matching hook is configured.
 - Successful hook visibility in Mission Control is separate and off by default. Set `hooks.show_in_tui: true` to show running/success/failure hook rows in the TUI activity tree; this does not enable hooks by itself.
 - Provider context injection visibility in Mission Control uses separate `hooks.injected_content.*` settings. `hooks.show_in_tui` does not control injected-content transcript or activity-tree rows.
-- Hooks wrap built-in tools only: `read`, `bash`/`shell`, `hash_edit`, `write`, `ffgrep`, `parallel_subagents`, `web_search`, and `code_search`.
+- Hooks wrap built-in tools only: `read`, `bash`/`shell`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web_search`, and `code_search`.
 - Each hook receives one JSON payload on stdin and runs in the active agent cwd. For subagent child tool calls, inherited hooks run in the child task cwd, not the parent cwd.
 - Hook stdout/stderr is local diagnostic material by default. It is not sent to providers and cannot rewrite tool arguments or results. Exception: successful `after_tool`, `after_assistant`, and `after_reasoning` hooks can opt in to provider-visible context injection with `provider_context_injection: true` and a bounded `context_items` JSON stdout contract.
 - `before_tool` hooks never inject provider-visible context, even if injection fields are present for config symmetry.
@@ -24,7 +24,7 @@ Hook facts:
 - Hook processes are bounded. On supported platforms, magi-code cleans up the hook's process tree after the shell exits, including successful exits, and after timeout or cancellation. Do not use hooks to launch background jobs that must outlive the hook invocation.
 - Hook diagnostics and hook lifecycle records are recorded as local-only session events. They are excluded from provider replay. A blocked tool result is still returned to the assistant, but with a sanitized message only.
 - Successful hook lifecycle records persist to active session JSONL as `hook_lifecycle` events even when `hooks.show_in_tui` is `false`; that setting controls live TUI rows only.
-- `parallel_subagents` is wrapped as one top-level parent tool call. Parent hooks can match `parallel_subagents`. Child subagent tool calls automatically inherit the parent hook configuration when hooks are enabled and non-inert; child hook lifecycle/diagnostic records persist only in child session JSONL under `sessions/subagents/` and are excluded from parent provider replay and parent `parallel_subagents` results.
+- `subagents` is wrapped as one top-level parent tool call. Parent hooks can match `subagents`. Child subagent tool calls automatically inherit the parent hook configuration when hooks are enabled and non-inert; child hook lifecycle/diagnostic records persist only in child session JSONL under `sessions/subagents/` and are excluded from parent provider replay and parent `subagents` results.
 
 ## Quick start
 
@@ -120,7 +120,7 @@ Hook definition fields inside `before_tool` or `after_tool`:
 | `stderr_max_bytes` | integer | global `hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
 | `provider_context_injection` | boolean | global `hooks.provider_context_injection` | Per-hook override for `after_tool` provider context injection. Has no runtime effect for `before_tool`. |
 | `provider_context_max_bytes` | integer | global `hooks.provider_context_max_bytes` | Per-hook context byte limit, `1` to `16384`. |
-| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `hash_edit`, `write`, `ffgrep`, `parallel_subagents`, `web_search`, `code_search`. Has no effect for `after_assistant` / `after_reasoning`. |
+| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web_search`, `code_search`. Has no effect for `after_assistant` / `after_reasoning`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. Has no effect for `after_assistant` / `after_reasoning`. |
 
 Hard runtime limit: hook stdin JSON stays capped at 1 MiB. Redacted payloads are summarized before spawn. Trusted `payload: "full"` bodies that would exceed the cap are moved to an ephemeral local `payload_ref` file when possible; otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded legacy summaries.
@@ -457,7 +457,7 @@ Rules:
 - `provider_context_max_bytes` counts total UTF-8 content bytes per hook. Default `4096`, max `16384`. Set `stdout_max_bytes` at least as high as expected JSON stdout too; default stdout cap is `8192`, so 16KiB context needs a larger stdout cap or it fails as `hook_failed`/output-limit.
 - Validation is all-or-nothing per hook. Invalid JSON, missing/wrong `context_items`, unsupported role, empty/non-string content, or over-limit content injects nothing.
 - `hook_context_injection` records sanitized local audit status such as `success`, `invalid_json`, `invalid_shape`, `unsupported_role`, `empty_content`, `over_limit`, or `hook_failed`.
-- Child subagent injections stay in child conversation/session. Parent provider requests and parent `parallel_subagents` results do not receive child injected context unless child final answer intentionally includes it.
+- Child subagent injections stay in child conversation/session. Parent provider requests and parent `subagents` results do not receive child injected context unless the child final answer intentionally includes it.
 
 #### `after_assistant` and `after_reasoning` phases
 
@@ -674,7 +674,7 @@ Include/exclude tools example:
       {
         "label": "everything-except-noisy-readers",
         "command": "./scripts/magi-hooks/after-summary.sh",
-        "exclude_tools": ["read", "ffgrep"]
+        "exclude_tools": ["read", "grep"]
       }
     ]
   }
@@ -691,7 +691,7 @@ Include/exclude tools example:
 - Opt-in injected context is persisted separately as provider-visible `provider_context_item` session events so resumed sessions replay what the provider saw.
 - Replayed Mission Control history reads persisted hook lifecycle rows from JSONL and does not rerun hook commands.
 - A `before_tool` block creates a provider-visible tool result saying the tool was blocked by local hook policy. Hook label and detailed script output are redacted from that result.
-- Inherited subagent hook internals stay in child session JSONL. Parent `parallel_subagents` output and parent provider continuation receive only child task summaries and sanitized hook-policy failure text.
+- Inherited subagent hook internals stay in child session JSONL. Parent `subagents` output and parent provider continuation receive only child task summaries and sanitized hook-policy failure text.
 - Subagents may run concurrently, so inherited hook commands may also run concurrently in different child cwd values. Hook scripts that touch shared external files, sockets, or services must provide their own locking.
 
 ### Troubleshooting hooks

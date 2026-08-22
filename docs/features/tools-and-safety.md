@@ -15,21 +15,19 @@ Built-in tool contracts:
 | `read` | Read 1 to 8 scoped UTF-8 local files or internal resources with `paths`, each up to 1 MiB, with optional 1-based line offset and maximum line limit of 2,000. Local file output defaults to hashline mode (`[path#TAG]` plus `LINE:TEXT`) for `hash_edit`; selector suffixes support line windows and `:raw`. `skill://<name>`, `skill://<name>/<relative-reference>`, `session://`, `issue://`, `pr://`, and direct `http`/`https` URLs route through bounded internal readers. Output is aggregate-capped at 1 MiB including file headers and errors. |
 | `bash` / `shell` | Run a non-interactive command in the active working directory with configurable cwd preflight, timeout, and bounded captured output. Unix-like hosts use `/bin/bash -lc`; native Windows hosts use PowerShell. |
 | `browser` | Control a browser through external `dev-browser` CLI with strict commands, serialized session state, and bounded stdout/stderr. Supports headless/headed managed Chromium and connect mode. |
-| `hash_edit` | Apply hashline patches to existing UTF-8 files using latest current-session `read` tags, line anchors, stale-tag recovery, optional block ops, whole-file `MV`, and regular-file-only `REM`. Use for existing-file edits. |
-| `write` | Create/overwrite a file and create parent directories as needed, with content limited to 1 MiB. |
-| `ffgrep` | Search file contents with fully in-process Rust engine using `grep-regex`, `grep-searcher`, and `ignore`; no external `rg` process. Chooses bounded search strategy, rejects special files, sanitizes regex mistakes, falls back to literal matching, and shares workspace traversal with Perforce ignore support. |
-| `fffind` | Search cwd-relative file and directory paths through shared gitignore-aware workspace walker, backed by listings-only `fs_cache`, fuzzy matching, pagination, and bounded output. Walker also honors Perforce ignore files: default `.p4ignore`/`p4ignore.txt`, semicolon-separated `P4IGNORE`, nested files, and values from `P4CONFIG`/`P4ENVIRO`. |
-| `list_files` | Return raw shallow direct child files/directories; does not read or honor ignore files. `fffind`, `ffgrep`, and `repo_map` use shared git/P4-aware traversal where applicable. |
+| `hash_edit` | Apply hashline patches to existing UTF-8 files using latest current-session `read` tags, line anchors, stale-tag recovery, optional block ops, whole-file `MV`, and regular-file-only `REM`. Use for anchored changes to existing files. |
+| `write` | Create or fully replace a file; both `path` and `content` are required. Empty content is allowed, replacement is atomic, parent directories are created recursively, UTF-8 content is capped at 1 MiB, and final symlink targets are rejected. Relative paths resolve from cwd; absolute behavior follows `tools.write.absolute_paths`. Use for new files or complete replacements. |
+| `grep` | Search file contents with fully in-process Rust engine using `grep-regex`, `grep-searcher`, and `ignore`; no external `rg` process. Chooses bounded search strategy, rejects special files, sanitizes regex mistakes, falls back to literal matching, and shares workspace traversal with Perforce ignore support. |
+| `find` | Search cwd-relative file and directory paths through shared gitignore-aware workspace walker, backed by listings-only `fs_cache`, fuzzy matching, pagination, and bounded output. Walker also honors Perforce ignore files: default `.p4ignore`/`p4ignore.txt`, semicolon-separated `P4IGNORE`, nested files, and values from `P4CONFIG`/`P4ENVIRO`. |
+| `list_files` | Return raw shallow direct child files/directories; does not read or honor ignore files. `find`, `grep`, and `repo_map` use shared git/P4-aware traversal where applicable. |
 | `ast_grep` | Run external ast-grep. Explicit single-file paths pass through directly. Directory paths are expanded to visible regular files by shared git/P4-aware workspace walking, then passed explicitly after `--`; ignored files, including P4IGNORE files, are never scanned or rewritten. Empty visible worksets return successful no-match. |
-| `repo_map` | Return compact ranked structural map of Rust/Python/TypeScript/TSX/Go symbols. Accepts optional `path`, `query`, and `maxTokens` 512–20,000 (default 4,096). Respects `.gitignore` and Perforce ignore files, skips generated/vendor dirs, caps files/bytes/symbols/references, mutates nothing, and ranking is approximate. |
-| `diagnostics` | Return latest cached LSP diagnostics for one safe file path or a bounded workspace summary. Available when LSP is enabled; output is capped, redacted, and not a replacement for project checks. |
-| `references` | Query LSP references for a safe file path and 1-based line/column position, returning bounded `path:line:column` locations. Use for dead-code verification where text search can match comments or strings. |
+| `repo_map` | Return a compact ranked structural map of Rust/Python/TypeScript/TSX/Go symbols. `path` is optional (defaults to cwd); `query` is optional and provides a case-insensitive substring ranking boost for symbol names and relative paths, not a filter; `maxTokens` is optional, 512–20,000 (default 4,096), approximate, and may truncate at roughly four UTF-8 bytes per token. Schema `maxLength` is 512 characters; runtime also rejects values exceeding 512 UTF-8 bytes. Uses Git/P4-aware traversal, explicitly skips `.git`, `target`, `node_modules`, `.venv`, `dist`, and `build`, caps 1,000 files at 512 KiB each, 200 symbols per file, and 2,000 references per file, and mutates nothing. |
 | `view_image` | Inspect one local image through a configured vision model. Requires absolute `path` and `prompt`; supports `png`, `jpg`, `jpeg`, `gif`, and `webp`; enforces `max_image_bytes`; sends image bytes only to configured `tools.view_image.vision_model` (`openai-codex`/`openai` Responses API, Anthropic, Claude Code direct Anthropic Messages API, or OpenAI-compatible custom provider). Never falls back to active chat model. |
-| `parallel_subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
-| `web_search` | Search current public web information through EXA REST `/search`. Requires `queries` with 1–5 strings; use one item for a single search. Also accepts `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare-domain include/exclude filters (`-domain.com` excludes). Requires `EXA_API_KEY`. |
-| `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and `maxTokens` 1,000–10,000 (default 5,000); query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
+| `subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
+| `web_search` | Search current public web information through EXA REST `/search`. Requires `queries` with 1–5 trimmed, nonblank strings; each query item is at most 512 characters. Use one item for a single search or multiple items to batch, processed sequentially in input order. Also accepts `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare ASCII domains (domain.com includes; -domain.com excludes). A domain portion is at most 253 characters; an optional leading `-` makes an exclusion item up to 254 characters. Inline source content is capped at 2,000 UTF-8 bytes/source and 8,000 UTF-8 bytes/query; output is capped at 48 KiB. Requires `EXA_API_KEY`. |
+| `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and approximate `maxTokens` 1,000–10,000 (default 5,000); each unit is roughly 4 UTF-8 bytes and output may truncate. Query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes and use concise `STATUS`, metadata, and optional `OUTPUT` lines without `--- TOOL START/END` wrappers. Mutating `write` calls appear as soon as they start with `STATUS: writing`, safe path/size metadata, and then resolve with the final success/failure block. Mutating `hash_edit` calls appear as soon as they start with `STATUS: running`, safe input-byte metadata, and then resolve with the final success/failure block. When opt-in LSP edit injection has fresh diagnostics, the diagnostics text is appended to the same successful `write`/`hash_edit` tool result. `browser` calls appear while running and show safe command/mode/action/exit/truncation metadata without generated JavaScript or binary screenshot data. `read` calls show requested path values instead of path counts. `repo_map` calls show path/query/files/symbol/truncation metadata without duplicating symbol lists in summary metadata. `diagnostics` and `references` show safe path/server/count/truncation metadata without raw language-server streams. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `parallel_subagents` calls show safe aggregate summary output and never raw child output. Pending `write`/`hash_edit` entries do not include file contents or edit replacement payloads. Mission Control may additionally show successful `hash_edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff; both are display-only and are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes and use concise `STATUS`, metadata, and optional `OUTPUT` lines without `--- TOOL START/END` wrappers. Mutating `write` calls appear as soon as they start with `STATUS: writing`, safe path/size metadata, and then resolve with the final success/failure block. Mutating `hash_edit` calls appear as soon as they start with `STATUS: running`, safe input-byte metadata, and then resolve with the final success/failure block. When opt-in LSP edit injection has fresh diagnostics, the diagnostics text is appended to the same successful `write`/`hash_edit` tool result. `browser` calls appear while running and show safe command/mode/action/exit/truncation metadata without generated JavaScript or binary screenshot data. `read` calls show requested path values instead of path counts. `repo_map` calls show path/query/files/symbol/truncation metadata without duplicating symbol lists in summary metadata. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `subagents` calls show safe aggregate summary output and never raw child output. Pending `write`/`hash_edit` entries do not include file contents or edit replacement payloads. Mission Control may additionally show successful `hash_edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff; both are display-only and are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
 
 ```text
 STATUS: success
@@ -38,7 +36,7 @@ OUTPUT:
 <tool output>
 ```
 
-`parallel_subagents` uses the same wrapper-free shape but displays only a bounded aggregate summary:
+`subagents` uses the same wrapper-free shape but displays only a bounded aggregate summary. `ffgrep` and `fffind` remain dispatch aliases for `grep` and `find`; `parallel_subagents` is not a callable tool alias.
 
 ```text
 STATUS: success
@@ -61,11 +59,11 @@ Rules:
 - Provider-facing schema requires `paths`, accepting 1 to 8 entries; runtime validation rejects missing, empty, blank, unknown-file, or both `paths` and legacy `path` inputs.
 - Legacy single-file `path` remains accepted only by runtime/session replay; new tool calls should use `paths`.
 - Recognized read targets: local files, `skill://<name>` skill definitions, `skill://<name>/<relative-reference>` skill reference files, `session://<id>` session records, `issue://<n>` GitHub issues via `gh`, `pr://<n>` GitHub PRs via `gh`, and direct `http`/`https` URLs through the bounded URL-fetch path.
-- String selector suffixes: `:N`, `:N-M`, `:N+`, `:N+K`, `:raw`, and compounds such as `:raw:50-100`. Selectors apply to the single target string they suffix; global `offset`/`limit` still apply uniformly when provided.
-- Each local file remains limited to 1 MiB and UTF-8 text. `offset` and `limit` apply uniformly to every requested path; `limit` is at most 2,000 lines per file.
+- String selector suffixes: `:N`, `:-M`, `:N-M`, `:N+`, `:N+K`, `:raw`, and compounds such as `:raw:50-100`. Selectors apply to the single target string they suffix and override global `offset`/`limit` for that target.
+- Each local file remains limited to 1 MiB and UTF-8 text. Without a selector, `offset` and `limit` apply uniformly to every requested path; `limit` is at most 2,000 lines per file.
 - Multi-file output uses `--- FILE: <requested path> ---` sections. File-specific errors appear as `ERROR:` sections, and successful file sections remain visible when another requested file fails.
 - Complete multi-file `ToolResult.content` is capped at 1 MiB measured as UTF-8 bytes, including file headers, separators, file content, and `ERROR:` text.
-- `read` does not search, expand globs, or discover files. Use `fffind` for fuzzy path discovery or `ffgrep` for content search, then `read` known paths/resources.
+- `read` does not search, expand globs, or discover files. Use `find` for fuzzy path discovery or `grep` for content search, then `read` known paths/resources. Legacy `fffind` and `ffgrep` aliases remain accepted.
 - Local file reads default to hashline output: `[path#TAG]` header plus 1-indexed `LINE:TEXT` rows.
 - `:raw` bypasses hashline formatting for plain text (`path:raw`, `path:raw:20-40`); it does not bypass file caps or URL/resource protections.
 - Skill reference reads are limited to discovered/enabled skills. References must be relative, cannot contain `..`, cannot target symlinks or directories, must remain under the canonical skill directory, and must be UTF-8 under the 1 MiB read cap.
@@ -77,6 +75,8 @@ Rules:
 npm install -g dev-browser
 dev-browser install
 ```
+
+Runtime shorthand (omitted transport fields use managed headless defaults):
 
 ```json
 { "command": "open https://example.com" }
@@ -98,21 +98,22 @@ dev-browser install
 { "command": "close" }
 ```
 
-Schema:
+Provider-facing strict-schema payload:
 
 ```json
 {
   "command": "open https://example.com",
-  "mode": "headless",
-  "connectUrl": "http://localhost:9222",
-  "ignoreHttpsErrors": true
+  "mode": null,
+  "connectUrl": null,
+  "ignoreHttpsErrors": null
 }
 ```
 
 Rules:
 
-- `command` is required. `mode` defaults to `headless` and accepts `headless`, `headed`, or `connect`.
-- `connectUrl` is valid only with `mode: "connect"`; `ignoreHttpsErrors` is valid only with managed `headless`/`headed` modes.
+- All four provider-schema keys are required so strict function-calling adapters preserve the contract. `null` means “not supplied” for transport fields; direct runtime callers may omit those fields.
+- `mode: null` defaults to managed headless. `mode` also accepts `headless`, `headed`, or `connect`.
+- `connectUrl` must be a CDP URL with `mode: "connect"` and `null` otherwise. Connect mode accepts `false` or `null` for `ignoreHttpsErrors`; `true` is valid only for managed modes.
 - Accepted command grammar: `open <url>`, `snapshot [-i]`, `click <@ref>`, `fill <@ref> <text>`, `type <@ref> <text>`, `select <@ref> <value>`, `press <key>`, `scroll <up|down|left|right> [px]`, `get title|url|text [@ref]`, `wait <@ref|ms>`, `screenshot [--full]`, `close`.
 - Refs accept `@e12` or `e12`; snapshots rewrite `[ref=e12]` to `@e12` for follow-up commands.
 - Browser calls are serialized, use page name `main`, run `dev-browser` directly without shell, and never call global `dev-browser stop`.
@@ -122,14 +123,24 @@ Rules:
 Transport examples:
 
 ```json
-{ "command": "open https://localhost:3000", "mode": "headed", "ignoreHttpsErrors": true }
+{
+  "command": "open https://localhost:3000",
+  "mode": "headed",
+  "connectUrl": null,
+  "ignoreHttpsErrors": true
+}
 ```
 
 ```json
-{ "command": "snapshot -i", "mode": "connect", "connectUrl": "http://localhost:9222" }
+{
+  "command": "snapshot -i",
+  "mode": "connect",
+  "connectUrl": "http://localhost:9222",
+  "ignoreHttpsErrors": null
+}
 ```
 
-`fffind` discovers paths without reading file contents:
+`find` discovers paths without reading file contents (legacy alias: `fffind`):
 
 ```json
 { "query": "lib", "kind": "mixed", "path": "src", "limit": 20, "offset": 0 }
@@ -141,19 +152,19 @@ Rules:
 - `kind` defaults to `files`; `directories` results end with `/` in output, and `mixed` can return both files and directories.
 - `limit` defaults to 50 and is capped at 200; `offset` supports pagination.
 - `path` is optional and must resolve to an existing directory under cwd. Output stays cwd-relative and slash-normalized.
-- `fffind` is read-only, uses the shared workspace walker, and does not replace `ffgrep` content search.
-- Workspace walking honors standard hidden/`.ignore`/Git filters plus Perforce defaults and configuration. It prunes ignored directories before scanning and feeds `fffind`, `ffgrep`, `repo_map`, and directory-mode `ast_grep`; `list_files` intentionally remains a raw shallow listing.
+- `find` is read-only, uses the shared workspace walker, and does not replace `grep` content search.
+- Workspace walking honors standard hidden/`.ignore`/Git filters plus Perforce defaults and configuration. It prunes ignored directories before scanning and feeds `find`, `grep`, `repo_map`, and directory-mode `ast_grep`; `list_files` intentionally remains a raw shallow listing.
 - Perforce resolution follows `P4CONFIG` → `P4ENVIRO` → process environment → Windows user/system registry. `P4IGNORE` accepts ordered semicolon-separated relative or absolute rule files; unset values use `.p4ignore` followed by `p4ignore.txt`. Non-macOS POSIX systems default `P4ENVIRO` to `$HOME/.p4enviro`; Windows and macOS require it explicitly. `.p4root` is always excluded; `.p4config` and configured `P4CONFIG` filename are excluded when configuration discovery is active. P4 rule/config reads are bounded. macOS `p4 set` preferences are not read directly; expose those values through `P4CONFIG`, `P4ENVIRO`, or process environment.
 - `fs_cache` stores directory listings only, keyed by path plus directory mtime with TTL expiry. It does not cache file bytes or provider-visible tool output.
 
-`ffgrep` searches file contents:
+`grep` searches file contents (legacy alias: `ffgrep`):
 
 ```json
 { "pattern": "fn run", "path": "src", "limit": 20, "context": 2 }
 ```
 
-- `ffgrep` is fully in-process Rust search. It does not spawn `rg`.
-- Engine uses `grep-regex` + `grep-searcher` + `ignore`; path traversal shares hidden/`.ignore`/Git/Perforce behavior with `fffind` and `repo_map`.
+- `grep` is fully in-process Rust search. It does not spawn `rg`.
+- Engine uses `grep-regex` + `grep-searcher` + `ignore`; path traversal shares hidden/`.ignore`/Git/Perforce behavior with `find` and `repo_map`.
 - Strategy selection: parallel for no/small limits, sequential for `limit <= 64`, and 512-file windowed search for larger bounded worksets.
 - File reading uses an in-memory `Vec` for small files under 128 KiB, memory maps large files, and prefix-only reads for oversized files over 4 MiB.
 - Regex input is sanitized for common brace and unescaped-parenthesis mistakes (`sanitize_braces`, `escape_unescaped_parentheses`); if regex compilation/search still fails, literal fallback is used.
@@ -196,46 +207,28 @@ Rules:
 
 Rules:
 
-- `path` must be absolute and end in `png`, `jpg`, `jpeg`, `gif`, or `webp`.
-- `prompt` is required and should name exact visual details to inspect.
-- Image bytes go to configured vision model only; active chat model is not reused as fallback.
-- `tools.view_image.max_image_bytes` bounds payload size.
+- `path` must be an absolute path to one existing regular local image. The path is canonicalized; supported formats are PNG, JPEG, GIF, and WebP, with case-insensitive extensions that must match the file signature. Outside-cwd access follows `tools.view_image.absolute_paths`.
+- `prompt` is required and should name the exact visual details to inspect.
+- Image bytes go only to the explicitly configured vision model; there is no active-chat-model fallback.
+- `tools.view_image.max_image_bytes` defaults to 5 MiB and is configurable from 1 byte through 20 MiB. Returned text is capped at 64 KiB.
 
 
-`diagnostics` and `references` use opt-in LSP state:
-
-```json
-{ "path": "src/example.rs", "limit": 50 }
-```
-
-```json
-{ "path": "src/example.rs", "line": 42, "column": 13, "include_declaration": false, "limit": 50 }
-```
-
-Rules:
-
-- LSP is disabled by default; enable `lsp.enabled` and install matching language servers on `PATH` before expecting useful output.
-- `diagnostics` accepts optional `path`; with no path it returns a bounded workspace summary from cached diagnostics.
-- `references` requires an existing file path plus 1-based `line` and `column`; `include_declaration` defaults to `false`.
-- Path-scoped calls follow the independent absolute-path policies in [Configuration](configuration.md); relative traversal remains blocked.
-- Outputs are redacted and capped. Raw LSP stdout/stderr is never returned in tool content, metadata, sessions, or provider context.
-- LSP failures never make `write` or `hash_edit` fail; missing, slow, crashed, stale, or indexing servers skip edit injection or return concise query guidance.
-- LSP diagnostics complement project checks. They do not replace `cargo check`, tests, linters, or repository-specific verification.
+LSP edit diagnostics are opt-in and workspace-bound. Missing, slow, crashed, stale, or indexing servers skip injection without changing `write` or `hash_edit` success. They complement project checks and do not replace `cargo check`, tests, linters, or repository-specific verification.
 
 Safety boundaries:
 
 - Tool calls and effects are represented in the session transcript.
 - Relative paths resolve from active working directory and cannot escape it. Built-ins accepting caller-controlled OS paths have independent, default-allow absolute-path settings; see the authoritative [Configuration](configuration.md) matrix for keys, aliases, exceptions, and opt-out behavior. LSP edit-diagnostic injection remains workspace-bound because it has no caller path argument.
 - `bash` / `shell` allows shell expansion by default. Set `tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
-- `read`, `ffgrep`, and `fffind` are read-only.
-- `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored or unseen-line hunks, and guards `REM` to regular files only.
+- `read`, `grep`, and `find` are read-only; legacy `ffgrep` and `fffind` aliases remain accepted.
+- `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored or unseen-line hunks, and guards `REM` to regular files only. Write replacement is atomic, but committed-but-undurable failures are possible.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
 - `read skill://<name>` resolves names only against the already-discovered skill list; absolute paths, traversal, directories, symlink escapes, non-UTF-8 files, and files over 1 MiB are rejected.
 - `browser` uses `Command::new("dev-browser")` directly, never a shell. Provider text is parsed by strict grammar and every generated JavaScript string literal is JSON-quoted. Temporary scripts live in a unique OS temp directory and are removed after each call. Browser sessions are named per `ToolRuntime`, cloned runtimes share serialized state, and `close` only closes page `main` for that named session.
 - `web_search` and `code_search` use direct EXA REST only, require `EXA_API_KEY` in the process environment, do not use `MC_API_KEY`/`OPENAI_API_KEY`, do not read EXA keys from settings/auth files, and have no MCP or `fetch_content` fallback.
-- Search and browser outputs are bounded: `ffgrep` content output is capped at 64 KiB, browser stdout is capped at 64 KiB, browser stderr at 16 KiB with a 60s timeout, EXA connect timeout 5s, request timeout 20s, web inline content 2,000 chars/source and 8,000 chars/query, code context up to `maxTokens * 4` chars (clamped 4,000–40,000), and EXA provider-visible tool output 48 KiB with explicit `[truncated]` markers.
-- Classic/print visible tool output generally follows tool result content, except `parallel_subagents` displays only safe aggregate summaries. Mission Control uses separate [transcript-card and Selected Activity Detail projections](mission-control-tui.md). Opt-in provider-visible tool output compression can summarize recognized `bash` outputs only for the next provider request. Local/session raw `ToolResult` preservation remains unchanged. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
+- Search and browser outputs are bounded: `grep` content output is capped at 64 KiB, browser stdout is capped at 64 KiB, browser stderr at 16 KiB with a 60s timeout, EXA connect timeout 5s, request timeout 20s, web inline content 2,000 UTF-8 bytes/source and 8,000 UTF-8 bytes/query, code context up to `maxTokens * 4` UTF-8 bytes (clamped 4,000–40,000), and EXA provider-visible tool output 48 KiB with explicit `[truncated]` markers.
+- Classic/print visible tool output generally follows tool result content, except `subagents` displays only safe aggregate summaries. `ffgrep` and `fffind` are dispatch aliases for `grep` and `find`; `parallel_subagents` is not a callable tool alias. Mission Control uses separate [transcript-card and Selected Activity Detail projections](mission-control-tui.md). Opt-in provider-visible tool output compression can summarize recognized `bash` outputs only for the next provider request. Local/session raw `ToolResult` preservation remains unchanged. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 
 ## Token-triggered streaming reminders

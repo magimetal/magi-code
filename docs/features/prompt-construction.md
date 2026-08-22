@@ -106,9 +106,9 @@ Tools are exposed twice for different reasons:
 | Surface | Source | Purpose |
 | --- | --- | --- |
 | Prompt text | `{{TOOLS_LIST}}` from `MVP_TOOL_CAPABILITIES` descriptions | Teach model what tools exist and when to use them. |
-| Provider-native JSON schemas | `mvp_tool_definitions_json_with_parallel_subagents(...)` | Let provider emit validated function/tool calls. |
+| Provider-native JSON schemas | `mvp_tool_definitions_json_with_subagents(...)` | Let provider emit validated function/tool calls. |
 
-Tool names and descriptions share one source in `src/tools/capability.rs`, keeping prompt text and JSON schemas aligned. `parallel_subagents` may be omitted from provider schemas when nesting limits disable further delegation; other tools remain available when tools are enabled.
+Tool names and descriptions share one source in `src/tools/capability.rs`, keeping prompt text and JSON schemas aligned. `subagents` may be omitted from provider schemas when nesting limits disable further delegation; other tools remain available when tools are enabled.
 
 ## Skills
 
@@ -133,8 +133,7 @@ Discovery accepts direct `<skill>/SKILL.md` and one-level grouped `<group>/<skil
 ## Subagents
 
 Subagent identity metadata is optional. When available, generated identity text is inserted between tools and skills. Child agent sessions receive their own prompt construction using the same defaults, provider, skills, tools, and `AGENTS.md` discovery unless task context or selected identity narrows behavior.
-
-`parallel_subagents` tool calls return bounded aggregate parent-visible output; raw child transcript details stay in child sessions.
+`subagents` tool calls return bounded aggregate parent-visible output; raw child transcript details stay in child sessions.
 
 ## Provider request mapping
 

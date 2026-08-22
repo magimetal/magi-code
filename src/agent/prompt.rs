@@ -596,9 +596,8 @@ mod tests {
         assert!(prompt.contains("/repo/AGENTS.md"));
         assert!(prompt.contains("/shared/one.md"));
         assert!(prompt.contains("- review"));
-        assert!(prompt.contains("### Bash Tool"));
         assert!(prompt.contains("**Tool Name**: `bash`"));
-        assert!(prompt.contains("### Read Tool"));
+        assert!(!prompt.contains("### Read Tool"));
         assert!(prompt.contains("**Tool Name**: `read`"));
         assert!(!prompt.contains("### Skill Tool"));
         assert!(!prompt.contains("**Tool Name**: `skill`"));
@@ -683,7 +682,7 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("USER SYSTEM"));
-        assert!(prompt.contains("TOOLS\n\n### Read Tool"));
+        assert!(prompt.contains("TOOLS\n\n**Tool Name**: `read`"));
         assert!(prompt.contains("**Tool Name**: `read`"));
         assert!(prompt.contains("USER SKILLS\n- none"));
         assert!(!prompt.contains("\nSYSTEM\n"));
@@ -703,7 +702,7 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("SYSTEM"));
-        assert!(prompt.contains("TOOLS\n\n### Read Tool"));
+        assert!(prompt.contains("TOOLS\n\n**Tool Name**: `read`"));
         assert!(prompt.contains("**Tool Name**: `read`"));
         assert!(prompt.contains("SKILLS\n- none"));
     }
@@ -793,8 +792,11 @@ mod tests {
         assert!(tools.contains("grep"), "{tools}");
         assert!(!tools.contains("ffgrep"), "{tools}");
         assert!(tools.contains("**Tool Name**: `bash`"), "{tools}");
-        assert!(tools.contains("cwd-scope preflight"), "{tools}");
-        assert!(!tools.contains("bash/shell"), "{tools}");
+        assert!(
+            tools.contains("Prefer dedicated tools when available"),
+            "{tools}"
+        );
+        assert!(tools.contains("instead of shell-based editing"), "{tools}");
     }
 
     #[test]

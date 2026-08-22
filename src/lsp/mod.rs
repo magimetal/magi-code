@@ -1,23 +1,19 @@
 mod client;
 mod diagnostics;
 mod manager;
-mod queries;
 mod stdio;
 mod sync;
 pub(crate) use manager::{EditDiagnosticsRequest, LspManager};
 
 pub(crate) use diagnostics::{DiagnosticsStore, LspDiagnostic};
-pub(crate) use queries::ReferenceLocation;
 pub(crate) use sync::DocumentVersions;
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(crate) const MAX_INJECTED_DIAGNOSTICS: usize = 20;
 pub(crate) const MAX_INJECTED_DIAGNOSTICS_BYTES: usize = 2 * 1024;
-pub(crate) const MAX_TOOL_DIAGNOSTICS: usize = 200;
-pub(crate) const MAX_REFERENCES: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(crate) struct DocumentUri(String);
@@ -33,13 +29,6 @@ impl DocumentUri {
             .canonicalize()
             .with_context(|| format!("canonicalizing {}", absolute.display()))?;
         Ok(Self(format!("file://{}", percent_encode_path(&path))))
-    }
-
-    pub(crate) fn to_file_path(&self) -> anyhow::Result<PathBuf> {
-        let Some(rest) = self.0.strip_prefix("file://") else {
-            bail!("unsupported LSP URI scheme");
-        };
-        Ok(PathBuf::from(percent_decode(rest)?))
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -100,26 +89,6 @@ fn percent_encode_path(path: &Path) -> String {
         .collect()
 }
 
-fn percent_decode(value: &str) -> anyhow::Result<String> {
-    let bytes = value.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            if index + 2 >= bytes.len() {
-                bail!("invalid percent-encoded URI");
-            }
-            let hex = std::str::from_utf8(&bytes[index + 1..index + 3])?;
-            decoded.push(u8::from_str_radix(hex, 16).context("invalid percent-encoded URI")?);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    Ok(String::from_utf8(decoded)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +103,5 @@ mod tests {
 
         assert!(uri.as_str().starts_with("file://"));
         assert!(uri.as_str().contains("%20"));
-        assert_eq!(uri.to_file_path().unwrap(), path.canonicalize().unwrap());
     }
 }

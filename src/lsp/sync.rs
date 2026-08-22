@@ -102,10 +102,6 @@ fn server_id_for_language(language_id: &str) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn read_text_for_sync(path: &Path) -> anyhow::Result<String> {
-    Ok(std::fs::read_to_string(path)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

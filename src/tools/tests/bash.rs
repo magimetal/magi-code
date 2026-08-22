@@ -137,10 +137,17 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     assert_eq!(read["parameters"]["x-maxLines"], FILE_READ_MAX_LINES);
     assert_eq!(read["parameters"]["x-maxFiles"], FILE_READ_MAX_FILES);
     let read_description = read["description"].as_str().unwrap();
-    assert!(read_description.contains("resources"));
-    assert!(read_description.contains("paths"));
-    assert!(read_description.contains("**Tool Name**: `read`"));
-    assert!(read_description.contains("**Tool Arguments**"));
+    assert_eq!(
+        read_description,
+        "**Tool Name**: `read`\nRead ordered local, URL, or internal text resources. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices."
+    );
+    assert_eq!(
+        read_description
+            .lines()
+            .filter(|line| !line.is_empty())
+            .count(),
+        2
+    );
 
     let find = definitions
         .iter()
@@ -168,8 +175,15 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
         .iter()
         .find(|definition| definition["name"] == "bash")
         .unwrap();
-    assert!(bash["parameters"]["properties"].get("command").is_some());
-    assert!(bash["parameters"]["properties"].get("timeout").is_some());
+    assert_eq!(bash["parameters"]["properties"]["command"]["minLength"], 1);
+    assert_eq!(
+        bash["parameters"]["properties"]["command"]["description"],
+        "Shell command to run."
+    );
+    assert_eq!(
+        bash["parameters"]["properties"]["timeout"]["description"],
+        "Timeout in seconds; defaults to 30."
+    );
     assert!(bash["parameters"]["properties"].get("cmd").is_none());
     assert!(bash["parameters"].get("anyOf").is_none());
     assert_eq!(bash["parameters"]["required"], json!(["command"]));
@@ -181,8 +195,8 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     );
     let bash_description = bash["description"].as_str().unwrap();
     assert!(bash_description.contains("**Tool Name**: `bash`"));
-    assert!(bash_description.contains("non-interactive shell command"));
-    assert!(bash_description.contains("cwd-scope preflight"));
+    assert!(bash_description.contains("Run non-interactive commands from cwd"));
+    assert!(bash_description.contains("instead of shell-based editing"));
 }
 
 #[test]

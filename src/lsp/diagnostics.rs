@@ -63,48 +63,6 @@ impl DiagnosticsStore {
             None => None,
         }
     }
-
-    pub(crate) fn latest_for(&self, uri: &DocumentUri) -> Option<&DiagnosticSnapshot> {
-        self.by_uri.get(uri)
-    }
-
-    pub(crate) fn summary(&self, limit: usize) -> DiagnosticsSummary {
-        let total_files = self.by_uri.len();
-        let files = self
-            .by_uri
-            .iter()
-            .take(limit)
-            .map(|(uri, snapshot)| FileDiagnosticsSummary {
-                uri: uri.clone(),
-                error_count: snapshot
-                    .diagnostics
-                    .iter()
-                    .filter(|diagnostic| diagnostic.severity == Some(DiagnosticSeverity::Error))
-                    .count(),
-                warning_count: snapshot
-                    .diagnostics
-                    .iter()
-                    .filter(|diagnostic| diagnostic.severity == Some(DiagnosticSeverity::Warning))
-                    .count(),
-                total_count: snapshot.diagnostics.len(),
-            })
-            .collect();
-        DiagnosticsSummary { files, total_files }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DiagnosticsSummary {
-    pub(crate) files: Vec<FileDiagnosticsSummary>,
-    pub(crate) total_files: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FileDiagnosticsSummary {
-    pub(crate) uri: DocumentUri,
-    pub(crate) error_count: usize,
-    pub(crate) warning_count: usize,
-    pub(crate) total_count: usize,
 }
 
 pub(crate) fn format_injected_diagnostics(
@@ -163,37 +121,6 @@ pub(crate) fn format_injected_diagnostics(
         push_utf8_capped(&mut output, &line, MAX_INJECTED_DIAGNOSTICS_BYTES);
     }
     redact_sensitive_text(&output)
-}
-
-pub(crate) fn format_diagnostics_tool(path: Option<&Path>, summary: DiagnosticsSummary) -> String {
-    if summary.files.is_empty() {
-        return redact_sensitive_text(&match path {
-            Some(path) => format!(
-                "no cached diagnostics for {}; run after edit or use project checks",
-                path.display()
-            ),
-            None => "no cached LSP diagnostics; run after edit or use project checks".to_string(),
-        });
-    }
-    let mut lines = Vec::new();
-    for file in &summary.files {
-        let path = file
-            .uri
-            .to_file_path()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|_| file.uri.as_str().to_string());
-        lines.push(format!(
-            "{}: {} diagnostics ({} errors, {} warnings)",
-            path, file.total_count, file.error_count, file.warning_count
-        ));
-    }
-    if summary.total_files > summary.files.len() {
-        lines.push(format!(
-            "... truncated {} files",
-            summary.total_files - summary.files.len()
-        ));
-    }
-    redact_sensitive_text(&lines.join("\n"))
 }
 
 fn push_utf8_capped(output: &mut String, line: &str, max_bytes: usize) {

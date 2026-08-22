@@ -113,7 +113,7 @@ Maintain in `docs/adr/README.md`:
 | 0044 | View Image Tool Uses Tool-Internal Vision HTTP Requests | Accepted | 2026-06-20 |
 | 0045 | MCP Stdio Client Tools | Accepted | 2026-06-21 |
 | 0046 | MCP OAuth Token Authentication | Accepted | 2026-06-21 |
-| 0047 | Embedded Blocking LSP Client Runtime | Accepted | 2026-07-08 |
+| 0047 | Embedded Blocking LSP Client Runtime | Superseded by ADR-0056 | 2026-07-08 |
 | 0048 | Custom Provider Reasoning Protocol | Superseded by ADR-0049 | 2026-07-08 |
 | 0049 | Provider-Wide GPT-Like Reasoning Capability | Superseded by ADR-0051 | 2026-07-11 |
 | 0050 | Isolate Async Runtime for MCP HTTP GET-SSE Cancellation | Accepted | 2026-07-10 |
@@ -122,3 +122,4 @@ Maintain in `docs/adr/README.md`:
 | 0053 | Crates.io Distribution and Custom Source-Available License | Superseded by ADR-0054 | 2026-07-11 |
 | 0054 | Apache 2.0 with Commons Clause for magi-code | Accepted | 2026-07-18 |
 | 0055 | Opt-in Post-Turn Session Auto-Compaction | Accepted | 2026-08-09 |
+| 0056 | Narrow Embedded LSP to Post-Edit Diagnostic Injection | Accepted | 2026-08-21 |

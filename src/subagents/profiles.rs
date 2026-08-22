@@ -417,6 +417,23 @@ mod tests {
     }
 
     #[test]
+    fn bundled_subagents_template_renders_cleanly() {
+        let discovery = SubagentProfileDiscovery::default();
+        let rendered = render_subagent_profiles_prompt_from_template(
+            SUBAGENTS_FRAGMENT,
+            DEFAULT_SUBAGENTS_TEMPLATE,
+            &discovery,
+        )
+        .unwrap();
+        assert_eq!(
+            rendered,
+            "<Subagents>\nProactively spawn subagents using the `subagents` tool. Subagents are given their own context window, have specific specialties, and can work in parallel on tasks you delegate to them. The `subagents` tool is synchronous, so all subagents must finish before the tool is considered complete. A specific identity is often better than no identity.\n- none\n</Subagents>"
+        );
+        assert!(rendered.lines().all(|line| line.trim_end() == line));
+        assert!(!rendered.contains("  "));
+        assert!(!rendered.ends_with('\n'));
+    }
+    #[test]
     fn discovers_valid_profiles_from_direct_markdown_files() {
         let temp = TempDir::new().unwrap();
         write_profile(

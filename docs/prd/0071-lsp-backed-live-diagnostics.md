@@ -1,9 +1,9 @@
 # PRD-0071: LSP-Backed Live Diagnostics
 
-- **Status:** Completed
+- **Status:** Superseded by PRD-0076
 - **Date:** 2026-07-08
 - **Author:** magimetal
-- **Related:** [Issue #267](https://github.com/magimetal/magi-code/issues/267); [ADR-0047](../adr/0047-embedded-blocking-lsp-client-runtime.md)
+- **Related:** [Issue #267](https://github.com/magimetal/magi-code/issues/267); [PR #356](https://github.com/magimetal/magi-code/pull/356); [ADR-0047](../adr/0047-embedded-blocking-lsp-client-runtime.md); [PRD-0076](0076-post-edit-lsp-diagnostic-injection.md); [ADR-0056](../adr/0056-narrow-embedded-lsp-to-post-edit-diagnostic-injection.md)
 - **Supersedes:** —
 
 ## Problem Statement
@@ -115,3 +115,4 @@ No diagnostics available before the deadline means no diagnostics block. Avoid e
 - 2026-07-08: Refined first-release route scope to built-in language routes with command/args overrides; arbitrary new route mapping deferred unless explicit settings are added.
 - 2026-07-08: Activated for implementation handoff after issue #267 implementation plan readiness.
 - 2026-07-08: Completed after implementation and automated verification; manual real-language-server smoke remains recommended follow-up.
+- 2026-08-21: Superseded by [PRD-0076](0076-post-edit-lsp-diagnostic-injection.md), which retains post-edit injection while retiring provider-visible query tools and clarifying idle/crash lifecycle accounting.

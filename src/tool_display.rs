@@ -648,47 +648,6 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             push_meta_value(lines, label::ENGINE, &result.metadata, meta::ENGINE);
             push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
         }
-        Some(ToolCapability::Diagnostics) => {
-            push_arg_or_meta_string(
-                lines,
-                label::PATH,
-                &call.arguments,
-                &result.metadata,
-                meta::PATH,
-            );
-            push_arg_or_meta_usize(
-                lines,
-                label::LIMIT,
-                &call.arguments,
-                &result.metadata,
-                meta::LIMIT,
-            );
-            push_meta_value(
-                lines,
-                label::DIAGNOSTICS,
-                &result.metadata,
-                meta::DIAGNOSTIC_COUNT,
-            );
-            push_meta_value(lines, label::STATUS, &result.metadata, meta::LSP_ENABLED);
-        }
-        Some(ToolCapability::References) => {
-            push_arg_or_meta_string(
-                lines,
-                label::PATH,
-                &call.arguments,
-                &result.metadata,
-                meta::PATH,
-            );
-            push_arg_or_meta_usize(
-                lines,
-                label::LIMIT,
-                &call.arguments,
-                &result.metadata,
-                meta::LIMIT,
-            );
-            push_meta_value(lines, label::REFERENCES, &result.metadata, meta::REFERENCES);
-            push_meta_value(lines, label::STATUS, &result.metadata, meta::LSP_ENABLED);
-        }
         Some(ToolCapability::AstGrep) => {
             push_arg_string(lines, label::PATTERN, &call.arguments, arg_key::PATTERN);
             push_arg_string(lines, label::LANGUAGE, &call.arguments, arg_key::LANGUAGE);
@@ -1102,11 +1061,6 @@ fn tool_label(call: &ToolCall) -> String {
         Some(ToolCapability::ListFiles) => string_arg(&call.arguments, arg_key::PATH)
             .map(|path| format!("{} {path}", call.name))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::Diagnostics | ToolCapability::References) => {
-            string_arg(&call.arguments, arg_key::PATH)
-                .map(|path| format!("{} {path}", call.name))
-                .unwrap_or_else(|| call.name.clone())
-        }
         Some(ToolCapability::Subagents) => call
             .arguments
             .get(arg_key::TASKS)
@@ -1144,8 +1098,6 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
                 | ToolCapability::ViewImage
                 | ToolCapability::Find
                 | ToolCapability::RepoMap
-                | ToolCapability::Diagnostics
-                | ToolCapability::References
                 | ToolCapability::WebSearch
                 | ToolCapability::CodeSearch
                 | ToolCapability::Browser,
@@ -1207,14 +1159,6 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
             }
             if let Some(query) = string_arg(&call.arguments, arg_key::QUERY) {
                 metadata.push((summary_label::QUERY.to_string(), query));
-            }
-        }
-        Some(ToolCapability::Diagnostics | ToolCapability::References) => {
-            if let Some(path) = string_arg(&call.arguments, arg_key::PATH) {
-                metadata.push((summary_label::PATH.to_string(), path));
-            }
-            if let Some(limit) = scalar_value(call.arguments.get(arg_key::LIMIT)) {
-                metadata.push((summary_label::LIMIT.to_string(), limit));
             }
         }
         _ => {}
@@ -1360,58 +1304,6 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 summary_label::EXIT_CODE,
                 &result.metadata,
                 meta::EXIT_CODE,
-            );
-            metadata.push((
-                summary_label::OUTPUT_LINES.to_string(),
-                line_count(&result.content).to_string(),
-            ));
-        }
-        Some(ToolCapability::Diagnostics) => {
-            push_summary_arg_or_meta(
-                &mut metadata,
-                summary_label::PATH,
-                &call.arguments,
-                &result.metadata,
-                meta::PATH,
-            );
-            push_summary_arg_or_meta(
-                &mut metadata,
-                summary_label::LIMIT,
-                &call.arguments,
-                &result.metadata,
-                meta::LIMIT,
-            );
-            push_summary_meta(
-                &mut metadata,
-                meta::DIAGNOSTIC_COUNT,
-                &result.metadata,
-                meta::DIAGNOSTIC_COUNT,
-            );
-            metadata.push((
-                summary_label::OUTPUT_LINES.to_string(),
-                line_count(&result.content).to_string(),
-            ));
-        }
-        Some(ToolCapability::References) => {
-            push_summary_arg_or_meta(
-                &mut metadata,
-                summary_label::PATH,
-                &call.arguments,
-                &result.metadata,
-                meta::PATH,
-            );
-            push_summary_arg_or_meta(
-                &mut metadata,
-                summary_label::LIMIT,
-                &call.arguments,
-                &result.metadata,
-                meta::LIMIT,
-            );
-            push_summary_meta(
-                &mut metadata,
-                meta::REFERENCES,
-                &result.metadata,
-                meta::REFERENCES,
             );
             metadata.push((
                 summary_label::OUTPUT_LINES.to_string(),

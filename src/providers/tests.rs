@@ -925,7 +925,14 @@ fn assert_tool_schema_contract(tools: &Value) {
         tools[1]["parameters"]["required"],
         json!(["path", "prompt"])
     );
-    assert_eq!(tools[1]["parameters"]["x-maxImageBytes"], 5 * 1024 * 1024);
+    assert_eq!(
+        tools[1]["parameters"]["x-defaultMaxImageBytes"],
+        5 * 1024 * 1024
+    );
+    assert_eq!(
+        tools[1]["parameters"]["x-maxConfigurableImageBytes"],
+        20 * 1024 * 1024
+    );
     assert_eq!(tools[1]["parameters"]["x-outputMaxBytes"], 64 * 1024);
     assert_eq!(tools[2]["parameters"]["required"], json!(["command"]));
     assert_eq!(
@@ -935,10 +942,21 @@ fn assert_tool_schema_contract(tools: &Value) {
     assert_eq!(tools[2]["parameters"]["x-notSandboxed"], true);
     assert_eq!(tools[2]["parameters"]["x-stdoutMaxBytes"], 64 * 1024);
     assert_eq!(tools[2]["parameters"]["x-stderrMaxBytes"], 16 * 1024);
-    assert_eq!(tools[3]["parameters"]["required"], json!(["command"]));
+    assert_eq!(
+        tools[3]["parameters"]["required"],
+        json!(["command", "mode", "connectUrl", "ignoreHttpsErrors"])
+    );
     assert_eq!(
         tools[3]["parameters"]["properties"]["mode"]["enum"],
-        json!(["headless", "headed", "connect"])
+        json!(["headless", "headed", "connect", null])
+    );
+    assert_eq!(
+        tools[3]["parameters"]["properties"]["connectUrl"]["type"],
+        json!(["string", "null"])
+    );
+    assert_eq!(
+        tools[3]["parameters"]["properties"]["ignoreHttpsErrors"]["type"],
+        json!(["boolean", "null"])
     );
     assert_eq!(tools[3]["parameters"]["x-timeoutSeconds"], 60);
     assert_eq!(tools[4]["parameters"]["required"], json!(["input"]));
@@ -951,9 +969,12 @@ fn assert_tool_schema_contract(tools: &Value) {
         tools[5]["parameters"]["required"],
         json!(["path", "content"])
     );
-    assert_eq!(
-        tools[5]["parameters"]["properties"]["content"]["maxLength"],
-        1024 * 1024
+    assert_eq!(tools[5]["parameters"]["x-maxContentBytes"], 1024 * 1024);
+    assert_eq!(tools[5]["parameters"]["properties"]["path"]["minLength"], 1);
+    assert!(
+        tools[5]["parameters"]["properties"]["content"]
+            .get("maxLength")
+            .is_none()
     );
     assert_eq!(tools[6]["parameters"]["required"], json!(["pattern"]));
     assert_eq!(
@@ -995,10 +1016,11 @@ fn assert_tool_schema_contract(tools: &Value) {
         tools[11]["parameters"]["properties"]["queries"]["maxItems"],
         5
     );
-    assert_eq!(
-        tools[11]["parameters"]["properties"]["numResults"]["maximum"],
-        10
-    );
+    assert_eq!(tools[11]["parameters"]["x-defaultNumResults"], 5);
+    assert_eq!(tools[11]["parameters"]["x-defaultIncludeContent"], false);
+    assert_eq!(tools[11]["parameters"]["x-maxInlineSourceBytes"], 2_000);
+    assert_eq!(tools[11]["parameters"]["x-maxInlineQueryBytes"], 8_000);
+    assert_eq!(tools[11]["parameters"]["x-outputMaxBytes"], 48 * 1024);
     assert_eq!(tools[12]["parameters"]["required"], json!(["query"]));
     assert_eq!(
         tools[12]["parameters"]["properties"]["maxTokens"]["maximum"],

@@ -1,9 +1,9 @@
 # ADR-0047: Embedded Blocking LSP Client Runtime
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0056
 - **Date:** 2026-07-08
 - **Decision Maker:** magimetal
-- **Related:** [Issue #267](https://github.com/magimetal/magi-code/issues/267); [PRD-0071](../prd/0071-lsp-backed-live-diagnostics.md); planned `src/lsp/`; [`src/mcp/`](../../src/mcp/); [`src/agent/tool_lifecycle.rs`](../../src/agent/tool_lifecycle.rs); [`src/config/settings.rs`](../../src/config/settings.rs)
+- **Related:** [Issue #267](https://github.com/magimetal/magi-code/issues/267); [PR #356](https://github.com/magimetal/magi-code/pull/356); [PRD-0071](../prd/0071-lsp-backed-live-diagnostics.md); [PRD-0076](../prd/0076-post-edit-lsp-diagnostic-injection.md); [ADR-0056](0056-narrow-embedded-lsp-to-post-edit-diagnostic-injection.md); planned `src/lsp/`; [`src/mcp/`](../../src/mcp/); [`src/agent/tool_lifecycle.rs`](../../src/agent/tool_lifecycle.rs); [`src/config/settings.rs`](../../src/config/settings.rs)
 - **Supersedes:** None
 
 ## Context
@@ -98,3 +98,4 @@ If a later change extracts shared JSON-RPC transport helpers, it must be crate-p
 ## Status History
 
 - 2026-07-08: Accepted
+- 2026-08-21: Superseded by [ADR-0056](0056-narrow-embedded-lsp-to-post-edit-diagnostic-injection.md), which retains post-edit injection while retiring provider-visible query tools and clarifying idle/crash lifecycle accounting.

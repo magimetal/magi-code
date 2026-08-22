@@ -159,7 +159,7 @@ To add rule:
 ## Limitations
 
 - No arbitrary shell-output compression.
-- No compression for `read`, `ffgrep`, `hash_edit`, `write`, `parallel_subagents`, `web_search`, or `code_search`.
+- No compression for `read`, `grep`, `hash_edit`, `write`, `subagents`, `web_search`, or `code_search`.
 - No token-ratio guarantee; summaries reduce common noisy outputs but preserve correctness by passing through when unrecognized.
 - No shell parsing beyond conservative token/operator checks. Exact fd redirects `2>&1` / `1>&2` and safe filter pipes are the only supported compound shell forms.
 - Safe pipe whitelist is fixed: `grep`, `rg`, `tail`, `head`, `sed`, `cat`, `wc`, `sort`, `uniq`, `cut`, `tr`. Other targets pass through unchanged.

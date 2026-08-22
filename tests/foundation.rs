@@ -26,7 +26,7 @@ fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
     };
     assert!(settings.context.unwrap().enabled);
 
-    let tools = ToolSettings {
+    let _tools = ToolSettings {
         read: Default::default(),
         view_image: Default::default(),
         hash_edit: Default::default(),
@@ -41,8 +41,6 @@ fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
         output_compression: Default::default(),
         disabled: Vec::new(),
     };
-    assert!(tools.diagnostics().absolute_paths);
-    assert!(tools.references().absolute_paths);
     assert_eq!(ThinkingLevel::Low.to_string(), "low");
 
     let paths = McPaths::from_root(std::path::PathBuf::from("/tmp/magi-code-foundation"));

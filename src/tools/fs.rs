@@ -89,20 +89,6 @@ impl ExistingPathPolicy {
             setting_name: "tools.ast_grep.absolute_paths",
         }
     }
-
-    pub(super) fn diagnostics(allow_absolute_paths: bool) -> Self {
-        Self {
-            allow_absolute_paths,
-            setting_name: "tools.diagnostics.absolute_paths",
-        }
-    }
-
-    pub(super) fn references(allow_absolute_paths: bool) -> Self {
-        Self {
-            allow_absolute_paths,
-            setting_name: "tools.references.absolute_paths",
-        }
-    }
 }
 
 impl ToolRuntime {

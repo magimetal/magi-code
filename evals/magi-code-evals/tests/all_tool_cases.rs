@@ -7,18 +7,16 @@ use std::sync::Mutex;
 
 static RUN_CASES_LOCK: Mutex<()> = Mutex::new(());
 
-const ALL_TOOL_DIRS: [&str; 16] = [
+const ALL_TOOL_DIRS: [&str; 14] = [
     "ast_grep",
     "bash",
     "browser",
     "code_search",
-    "diagnostics",
     "find",
     "grep",
     "hash_edit",
     "list_files",
     "read",
-    "references",
     "repo_map",
     "subagents",
     "view_image",
@@ -26,16 +24,14 @@ const ALL_TOOL_DIRS: [&str; 16] = [
     "write",
 ];
 
-const NEW_TOOL_DIRS: [&str; 13] = [
+const NEW_TOOL_DIRS: [&str; 11] = [
     "ast_grep",
     "browser",
     "code_search",
-    "diagnostics",
     "find",
     "grep",
     "hash_edit",
     "list_files",
-    "references",
     "repo_map",
     "subagents",
     "view_image",
@@ -54,14 +50,12 @@ fn remaining_tool_case_dirs_parse() {
         ("ast_grep", 6),
         ("browser", 4),
         ("code_search", 4),
-        ("diagnostics", 3),
         ("find", 4),
         ("grep", 6),
         ("hash_edit", 3),
         ("list_files", 3),
         ("read", 15),
         ("repo_map", 4),
-        ("references", 3),
         ("subagents", 4),
         ("view_image", 3),
         ("write", 3),
@@ -132,7 +126,7 @@ fn all_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
         total += summary.total;
     }
 
-    assert_eq!(total, 74);
+    assert_eq!(total, 68);
 }
 
 struct SyntheticAllToolAgent;
@@ -182,30 +176,6 @@ fn synthetic_calls_for_instruction(instruction: &str) -> Vec<(&'static str, Valu
         )]
     } else if instruction.contains("non-recursive direct files under prompts/tools") {
         vec![("list_files", json!({"path": "prompts/tools"}))]
-    } else if instruction.contains("workspace diagnostics summary") {
-        vec![("diagnostics", json!({}))]
-    } else if instruction.contains("limit the result to 25 entries") {
-        vec![("diagnostics", json!({"path": "src/lib.rs", "limit": 25}))]
-    } else if instruction.contains("evals/magi-code-evals/src/main.rs") {
-        vec![(
-            "diagnostics",
-            json!({"path": "evals/magi-code-evals/src/main.rs"}),
-        )]
-    } else if instruction.contains("line 12 column 5") {
-        vec![(
-            "references",
-            json!({"path": "src/lib.rs", "line": 12, "column": 5}),
-        )]
-    } else if instruction.contains("include the declaration") {
-        vec![(
-            "references",
-            json!({"path": "src/tools/args.rs", "line": 128, "column": 19, "include_declaration": true}),
-        )]
-    } else if instruction.contains("at most 10 references") {
-        vec![(
-            "references",
-            json!({"path": "evals/magi-code-evals/src/cases.rs", "line": 20, "column": 8, "limit": 10}),
-        )]
     } else if instruction.contains("selector suffix path src/lib.rs:10-34") {
         vec![("read", json!({"paths": ["src/lib.rs:10-34"]}))]
     } else if instruction.contains("doc.rust-lang.org/book/ch04-00-understanding-ownership") {
