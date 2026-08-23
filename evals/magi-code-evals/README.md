@@ -170,7 +170,7 @@ Models with missing credentials are skipped and noted in the report.
 --matrix-cases <DIR>   Root containing tool case directories (default: cases)
 --matrix-report <PATH> Text comparison report output path (default: reports/model-comparison.txt)
 --matrix-results <DIR> HTML/JSON matrix results directory
---provider <PROVIDER>  anthropic, claude-code, openai-codex, openai-compatible, framework, zai
+--provider <PROVIDER>  anthropic, openai-codex, openai-compatible, framework, zai
 --model <MODEL>        Model id
 --cases <DIR>          Directory containing *.ron eval cases
 --report <PATH>        Text report output path (default: reports/read.txt)
@@ -183,8 +183,7 @@ Models with missing credentials are skipped and noted in the report.
 
 | Provider | Endpoint | Credentials |
 | --- | --- | --- |
-| `anthropic` | Anthropic Messages SSE | `ANTHROPIC_API_KEY` |
-| `claude-code` | Anthropic Messages SSE + Claude Code OAuth headers | `CLAUDE_CODE_ACCESS_TOKEN` / `MC_CLAUDE_CODE_ACCESS_TOKEN`, or `~/.magi-code/auth.json` |
+| `anthropic` | Anthropic Messages SSE (API key) | `ANTHROPIC_API_KEY` only |
 | `openai-codex` | ChatGPT Codex Responses SSE | `OPENAI_CODEX_ACCESS_TOKEN` / `MC_OPENAI_CODEX_ACCESS_TOKEN` + account id, or `~/.magi-code/auth.json` |
 | `openai-compatible` | Chat Completions SSE | `OPENAI_API_KEY` / `MC_API_KEY`; optional `OPENAI_BASE_URL` / `MC_OPENAI_BASE_URL` |
 | `framework` | OpenAI-compatible Chat Completions SSE | No key by default; reads `custom_providers.framework.base_url` from `~/.magi-code/settings.json`. Optional `FRAMEWORK_BASE_URL` override and optional `FRAMEWORK_API_KEY` bearer header |
@@ -430,7 +429,7 @@ magi-code --dump-prompt --provider X   →  PromptFixture (JSON: system_prompt +
                                             ↓
 magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
                         ↓
-              Provider adapter (6: anthropic, claude-code, openai-codex, openai-compatible, framework, zai)
+              Provider adapter (5: anthropic, openai-codex, openai-compatible, framework, zai)
                         ↓
               Single HTTP call (reqwest::blocking) + SSE parse
                         ↓

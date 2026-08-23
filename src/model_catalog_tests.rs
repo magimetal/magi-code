@@ -4,76 +4,6 @@ use std::{fs, sync::Arc};
 use tempfile::TempDir;
 
 #[test]
-fn aggregated_catalog_includes_claude_code_static_models() {
-    let temp = TempDir::new().unwrap();
-    let paths = McPaths::from_root(temp.path().join("mc"));
-
-    let catalog = load_aggregated_catalog(&paths, CachePreference::AllowStale);
-    let ids = catalog
-        .entries
-        .iter()
-        .map(|entry| entry.id.as_str())
-        .collect::<Vec<_>>();
-
-    assert!(ids.contains(&"claude-code/sonnet"));
-    assert!(ids.contains(&"claude-code/opus"));
-    assert!(ids.contains(&"claude-code/fable"));
-}
-
-#[test]
-fn claude_code_static_catalog_has_token_metadata() {
-    let entries = claude_code_static_catalog();
-    for (model, max_output_tokens) in [("sonnet", 64_000), ("opus", 128_000), ("fable", 128_000)] {
-        let entry = entries.iter().find(|entry| entry.model == model).unwrap();
-        assert_eq!(entry.context_window, Some(1_000_000));
-        assert_eq!(entry.max_output_tokens, Some(max_output_tokens));
-    }
-}
-
-#[test]
-fn switch_model_accepts_claude_code_static_model() {
-    let temp = TempDir::new().unwrap();
-    let paths = McPaths::from_root(temp.path().join("mc"));
-    let auth = AuthState::Missing {
-        provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
-    };
-
-    let (_provider, model, notice) = switch_model(&paths, &auth, "claude-code/sonnet").unwrap();
-
-    assert_eq!(model, "sonnet");
-    assert!(notice.is_none());
-    let saved = crate::config::read_settings(&paths).unwrap();
-    assert_eq!(
-        saved.selected_model.provider.as_deref(),
-        Some(providers::CLAUDE_CODE_PROVIDER)
-    );
-    assert_eq!(saved.selected_model.model.as_deref(), Some("sonnet"));
-}
-
-#[test]
-fn claude_code_model_aliases_resolve_to_real_anthropic_model_ids() {
-    assert_eq!(
-        resolve_claude_code_model_alias("sonnet"),
-        "claude-sonnet-4-6"
-    );
-    assert_eq!(resolve_claude_code_model_alias("opus"), "claude-opus-4-8");
-    assert_eq!(resolve_claude_code_model_alias("fable"), "claude-fable-5");
-    assert_eq!(
-        resolve_claude_code_model_alias("claude-code/sonnet"),
-        "claude-sonnet-4-6"
-    );
-    assert_eq!(
-        resolve_claude_code_model_alias("custom-model"),
-        "custom-model"
-    );
-}
-
-#[test]
-fn model_usage_mentions_claude_code() {
-    assert!(model_usage().contains("claude-code/sonnet"));
-}
-
-#[test]
 fn model_catalog_parses_current_reasoning_options_and_none_as_default() {
     let model = serde_json::json!({
         "reasoning": true,
@@ -186,12 +116,6 @@ fn aggregated_catalog_reports_settings_and_auth_read_failures() {
 
     assert!(
         catalog
-            .entries
-            .iter()
-            .any(|entry| entry.id == "claude-code/sonnet")
-    );
-    assert!(
-        catalog
             .notices
             .iter()
             .any(|notice| notice.contains("settings.json could not be read"))
@@ -264,12 +188,6 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
     provider_a_handle.join().unwrap();
     provider_b_handle.join().unwrap();
 
-    assert!(
-        catalog
-            .entries
-            .iter()
-            .any(|entry| entry.id == "claude-code/sonnet")
-    );
     assert_eq!(
         catalog
             .entries
@@ -524,15 +442,7 @@ fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
         .map(|entry| entry.id.as_str())
         .collect::<Vec<_>>();
 
-    assert_eq!(
-        &ids[..4],
-        [
-            "claude-code/sonnet",
-            "claude-code/opus",
-            "claude-code/fable",
-            "provider-a/success-a"
-        ]
-    );
+    assert_eq!(&ids[..1], ["provider-a/success-a"]);
     assert!(catalog.notices.iter().any(|notice| {
         notice.contains("provider-b model discovery unavailable") && notice.contains("500")
     }));
@@ -1721,37 +1631,6 @@ fn cached_model_max_output_tokens_reads_selected_catalog_entry() {
 }
 
 #[test]
-fn cached_claude_code_metadata_uses_static_catalog_without_sidecar() {
-    let temp = TempDir::new().unwrap();
-    let paths = McPaths::from_root(temp.path().join("mc"));
-
-    assert_eq!(
-        cached_model_context_window(&paths, providers::CLAUDE_CODE_PROVIDER, "sonnet"),
-        Some(1_000_000)
-    );
-    assert_eq!(
-        cached_model_max_output_tokens(&paths, providers::CLAUDE_CODE_PROVIDER, "opus"),
-        Some(128_000)
-    );
-    assert_eq!(
-        cached_model_max_output_tokens(&paths, providers::CLAUDE_CODE_PROVIDER, "missing"),
-        None
-    );
-    assert!(
-        !catalog_cache_path(&paths, providers::CLAUDE_CODE_PROVIDER)
-            .unwrap()
-            .exists()
-    );
-    assert_eq!(
-        cached_model_thinking_metadata(&paths, providers::CLAUDE_CODE_PROVIDER, "sonnet"),
-        Some(crate::thinking::CatalogThinkingMetadata {
-            reasoning_efforts: None,
-            supports_reasoning: None,
-        })
-    );
-}
-
-#[test]
 fn model_catalog_cache_rejects_bad_provider_path_corrupt_json_and_old_schema() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
@@ -1930,6 +1809,125 @@ fn model_catalog_no_cache_failure_does_not_persist() {
     );
 }
 
+#[test]
+fn switch_model_rejects_retired_claude_code_before_auth_or_catalog_guidance() {
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    let auth = AuthState::Missing {
+        provider: "claude-code".to_string(),
+    };
+
+    let error = switch_model(&paths, &auth, "claude-code/sonnet")
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        error.contains("stale provider selection 'claude-code/sonnet'"),
+        "{error}"
+    );
+    assert!(error.contains("select 'anthropic/sonnet'"), "{error}");
+    assert!(error.contains("ANTHROPIC_API_KEY"), "{error}");
+    assert!(!error.contains("missing auth"), "{error}");
+    assert!(!error.contains("custom provider"), "{error}");
+    assert!(!error.contains("model discovery"), "{error}");
+}
+
+#[test]
+fn switch_model_rejects_retired_provider_before_disabled_model_check() {
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    crate::config::set_model_disabled_for_scope(
+        &paths,
+        crate::config::SettingsScope::Global,
+        "claude-code/sonnet",
+        true,
+    )
+    .unwrap();
+    let auth = AuthState::Missing {
+        provider: "claude-code".to_string(),
+    };
+
+    let error = switch_model(&paths, &auth, "claude-code/sonnet")
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        error.contains("stale provider selection 'claude-code/sonnet'"),
+        "{error}"
+    );
+    assert!(error.contains("select 'anthropic/sonnet'"), "{error}");
+    assert!(error.contains("ANTHROPIC_API_KEY"), "{error}");
+    assert!(!error.contains("cannot select disabled model"), "{error}");
+}
+
+#[test]
+fn switch_model_rejects_disabled_anthropic_and_custom_models() {
+    for (provider, model) in [("anthropic", "claude-test"), ("local-ai", "local-test")] {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        if provider == "local-ai" {
+            crate::config::write_settings(
+                &paths,
+                &crate::config::Settings {
+                    custom_providers: std::collections::BTreeMap::from([(
+                        provider.to_string(),
+                        custom_provider_config_with_models_dev_provider(None),
+                    )]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let model_id = format!("{provider}/{model}");
+        crate::config::set_model_disabled_for_scope(
+            &paths,
+            crate::config::SettingsScope::Global,
+            &model_id,
+            true,
+        )
+        .unwrap();
+        let auth = AuthState::Missing {
+            provider: provider.to_string(),
+        };
+
+        let error = switch_model(&paths, &auth, &model_id)
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, format!("cannot select disabled model: {model_id}"));
+    }
+}
+
+#[test]
+fn switch_model_checks_disabled_models_using_normalized_codex_id() {
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    write_catalog_cache(
+        &paths,
+        providers::OPENAI_CODEX_PROVIDER,
+        &[ModelCatalogEntry::new_codex("gpt-5.6-luna")],
+    )
+    .unwrap();
+    crate::config::set_model_disabled_for_scope(
+        &paths,
+        crate::config::SettingsScope::Global,
+        "openai-codex/gpt-5.6-luna",
+        true,
+    )
+    .unwrap();
+    let auth = AuthState::Missing {
+        provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
+    };
+
+    let error = switch_model(&paths, &auth, "openai-codex/luna")
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        error,
+        "cannot select disabled model: openai-codex/gpt-5.6-luna"
+    );
+}
 #[test]
 fn switch_model_accepts_anthropic_catalog_model() {
     let temp = TempDir::new().unwrap();

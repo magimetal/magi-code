@@ -39,13 +39,11 @@ pub(super) fn handle_login_builtin_interactive(
     if provider == crate::login::CUSTOM_PROVIDER_LOGIN_ID || provider == "custom" {
         return prompt_custom_provider_login(state, line_reader, writer);
     }
-    if provider == crate::providers::CLAUDE_CODE_PROVIDER {
-        return Ok(crate::login::claude_code_login_instructions().to_string());
+    if provider == crate::providers::ANTHROPIC_PROVIDER {
+        return Ok(crate::login::anthropic_api_key_setup_guidance().to_string());
     }
     if provider != crate::providers::OPENAI_CODEX_PROVIDER {
-        anyhow::bail!(
-            "unsupported login provider '{provider}'; supported providers: openai-codex, claude-code, custom-provider"
-        );
+        anyhow::bail!(crate::login::unsupported_login_provider_message(provider));
     }
 
     let worker = spawn_login_worker(config.paths.clone());
@@ -297,14 +295,15 @@ pub(super) fn handle_logout_builtin_interactive(
     line_reader: &mut dyn LineReader,
     writer: &mut dyn Write,
 ) -> anyhow::Result<String> {
-    let config = state
+    let paths = state
         .config
         .as_ref()
+        .map(|config| config.paths.clone())
         .ok_or_else(|| anyhow::anyhow!("/logout requires loaded runtime config"))?;
     let Some(provider_id) = arg else {
-        return crate::login::logout_provider_list_text(&config.paths);
+        return crate::login::logout_provider_list_text(&paths);
     };
-    if crate::config::read_settings(&config.paths)?
+    if crate::config::read_settings(&paths)?
         .custom_providers
         .contains_key(provider_id)
     {
@@ -320,14 +319,12 @@ pub(super) fn handle_logout_builtin_interactive(
                 ));
             }
         }
-        if crate::config::remove_custom_provider(&config.paths, provider_id)? {
-            crate::commands::runtime::clear_runtime_auth_for_provider(state, provider_id);
-            return Ok(format!("removed custom provider {provider_id}"));
-        }
-        return Ok(format!("custom provider {provider_id} is not configured"));
+        let removal = crate::commands::runtime::remove_logout_target(&paths, provider_id)?;
+        crate::commands::runtime::reconcile_runtime_after_logout(state, None, &removal);
+        return Ok(removal.message());
     }
     let provider = crate::login::validate_logout_provider(provider_id)?;
-    let status = crate::login::logout_provider_status(&config.paths, provider.id)?;
+    let status = crate::login::logout_provider_status(&paths, provider.id)?;
     if status == crate::login::LogoutProviderStatus::Missing {
         return Ok(format!(
             "{} ({}) is not configured; credentials unchanged",
@@ -348,19 +345,9 @@ pub(super) fn handle_logout_builtin_interactive(
             ));
         }
     }
-    let removal = crate::config::remove_provider_auth(&config.paths, provider.id)?;
-    if removal.removed {
-        crate::commands::runtime::clear_runtime_auth_for_provider(state, provider.id);
-        Ok(format!(
-            "removed local auth for {} ({})",
-            provider.label, provider.id
-        ))
-    } else {
-        Ok(format!(
-            "{} ({}) is not configured; credentials unchanged",
-            provider.label, provider.id
-        ))
-    }
+    let removal = crate::commands::runtime::remove_logout_target(&paths, provider.id)?;
+    crate::commands::runtime::reconcile_runtime_after_logout(state, None, &removal);
+    Ok(removal.message())
 }
 
 #[cfg(test)]

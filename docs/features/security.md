@@ -10,6 +10,7 @@ Keep credentials out of docs, sessions, transcripts, update flows, and provider-
 
 - Do not commit `~/.magi-code/auth.json`, access tokens, refresh tokens, API keys, account ids, transcripts containing secrets, or live auth output.
 - Use provider-keyed auth records so OpenAI API keys and Codex OAuth tokens cannot be confused.
+- For Anthropic, use `ANTHROPIC_API_KEY` or the provider-keyed `anthropic` API-key record; OAuth and OpenAI keys are not substitutes.
 - Prefer environment variables for short-lived local smoke tests and `~/.magi-code/auth.json` with restrictive permissions for longer-lived local use.
 - On Unix, `auth.json` must be owner-only (`0600` or stricter); CLI writes use `0600`, and symlinked auth files are rejected before parsing.
 - Review tool calls and transcript output when working in sensitive repositories.

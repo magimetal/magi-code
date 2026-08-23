@@ -14,8 +14,8 @@ pub use error::{EvalHarnessError, Result};
 pub use fixture::{PromptFixture, PromptFixtureLoader};
 pub use mock_exa::{MockExaResponse, MockExaResult, MockExaServer};
 pub use providers::{
-    AnthropicConfig, AnthropicProvider, ClaudeCodeConfig, ClaudeCodeProvider, OpenAiCodexConfig,
-    OpenAiCodexProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+    AnthropicConfig, AnthropicProvider, OpenAiCodexConfig, OpenAiCodexProvider,
+    OpenAiCompatibleConfig, OpenAiCompatibleProvider,
 };
 pub use skill_bench::{
     ExpectedFinding, ResolvedSkill, SkillBenchCase, SkillBenchConfig, SkillBenchReport,

@@ -81,7 +81,7 @@ Local `<cwd>/.magi-code/settings.json`:
 
 Effective settings: `selected_model.provider` stays `openai-codex`; `selected_model.model` becomes `repo-model`; `tools.bash.absolute_paths` stays `true`; `tools.bash.shell_expansion` becomes `false`; `tools.disabled`, `skills.disabled`, and `subagents.disabled` become empty arrays for this cwd; `mcp_servers` contains `global_docs` and `repo_docs`; `custom_providers.local-ai` uses local value.
 
-Provider-specific auth exceptions: `openai-codex` ignores API keys and requires provider-keyed OAuth; `anthropic` uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth; `claude-code` reads Claude Code OAuth from Keychain/`~/.claude/.credentials.json` first and uses only explicit provider-keyed `claude-code` API-key fallback, not `--api-key`, `MC_API_KEY`, or ambient `ANTHROPIC_API_KEY`.
+Provider-specific auth exceptions: `openai-codex` ignores API keys and requires provider-keyed OAuth; `anthropic` checks `ANTHROPIC_API_KEY` first, then provider-keyed `anthropic` API-key auth, rejects OAuth/no-auth, and does not use `--api-key`, `MC_API_KEY`, or OpenAI keys such as `OPENAI_API_KEY`.
 
 ### Example `~/.magi-code/settings.json`
 
@@ -306,7 +306,7 @@ Notes:
 | `NO_COLOR` | `no_color` | None | Non-secret ANSI color option. Precedence: `--color` > `settings.no_color` > `NO_COLOR` > auto TTY. Does not disable Unicode marks or line editor. |
 | `MC_HOME` | None | None | Bootstrap path selector for config/state location. Must be absolute when set; resolved paths are used in diagnostics. |
 | OpenAI Codex text verbosity | `openai_codex.text_verbosity` (`"low"`, `"medium"`, or `"high"`) | None | Optional non-secret Codex response text verbosity hint. Defaults `low`; does not control reasoning effort or hidden chain-of-thought. |
-| Anthropic prompt-cache TTL | `anthropic_cache_ttl` (`"5m"` or `"1h"`) | None | Optional non-secret request-cache setting for `anthropic` and direct `claude-code` providers only. Claude Code sends no cache control when absent; cache writes can increase cost and savings are not guaranteed. |
+| Anthropic prompt-cache TTL | `anthropic_cache_ttl` (`"5m"` or `"1h"`) | None | Optional non-secret request-cache setting for `anthropic` only. Cache control is omitted when absent; cache writes can increase cost and savings are not guaranteed. |
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
 | Custom provider metadata namespace | `custom_providers.<id>.models_dev_provider` | `custom_providers.<id>` | Optional non-secret exact `models.dev` provider namespace for catalog enrichment; explicit values override provider-id fallback; never a credential. |
 | Custom provider catalog override models | `custom_providers.<id>.extra_models` | None | Optional non-secret provider-local model ids appended to discovered `/models` results for validation; for example `glm-5.2` under `zai`. |

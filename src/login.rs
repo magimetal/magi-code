@@ -1,6 +1,6 @@
 use crate::config::{self, AuthProviderRecord, AuthState, McPaths, ProviderCredential};
 use crate::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
-use crate::providers::{ANTHROPIC_PROVIDER, CLAUDE_CODE_PROVIDER, OPENAI_CODEX_PROVIDER};
+use crate::providers::{ANTHROPIC_PROVIDER, OPENAI_CODEX_PROVIDER};
 use anyhow::Context;
 use base64::Engine;
 use chrono::Utc;
@@ -19,8 +19,6 @@ use std::time::{Duration, Instant};
 pub(crate) const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 pub(crate) const OPENAI_CODEX_RELOGIN_GUIDANCE: &str =
     "openai-codex OAuth credentials need re-login; run /login openai-codex";
-pub(crate) const CLAUDE_CODE_LOGIN_STATUS: &str = "setup via Claude Code CLI";
-const CLAUDE_CODE_READY_STATUS: &str = "ready via Claude Code auth";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
 const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
@@ -58,6 +56,19 @@ impl LoginProviderStatus {
 }
 
 pub(crate) const CUSTOM_PROVIDER_LOGIN_ID: &str = "custom-provider";
+const CUSTOM_PROVIDER_SETUP_STATUS: &str = "configure with prompts";
+const ANTHROPIC_READY_STATUS: &str = "ready via Anthropic API key";
+const ANTHROPIC_NEEDS_API_KEY_STATUS: &str = "needs API key";
+pub(crate) fn anthropic_api_key_setup_guidance() -> &'static str {
+    "set ANTHROPIC_API_KEY or configure provider-keyed anthropic API-key auth"
+}
+
+pub(crate) fn unsupported_login_provider_message(provider_id: &str) -> String {
+    format!(
+        "unsupported login provider '{provider_id}'; supported providers: openai-codex, anthropic, custom-provider; for anthropic {}",
+        anthropic_api_key_setup_guidance()
+    )
+}
 
 pub(crate) fn providers() -> Vec<LoginProvider> {
     vec![
@@ -72,11 +83,6 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
             description: "Anthropic Messages API using ANTHROPIC_API_KEY or provider-keyed API-key auth",
         },
         LoginProvider {
-            id: CLAUDE_CODE_PROVIDER,
-            label: "Claude Code",
-            description: "Local Claude Code CLI subscription auth; run claude auth login externally",
-        },
-        LoginProvider {
             id: CUSTOM_PROVIDER_LOGIN_ID,
             label: "Custom Provider",
             description: "OpenAI-compatible API root plus optional API-key environment variable name",
@@ -84,29 +90,10 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
     ]
 }
 
-pub(crate) fn claude_code_login_instructions() -> &'static str {
-    "Claude Code setup: run `claude auth login` in your shell, then use `claude-code/<model>` in magi-code. magi-code reads Claude Code OAuth credentials from macOS Keychain service `Claude Code-credentials` or `~/.claude/.credentials.json`. You can also configure a provider-keyed API key for `claude-code` in magi-code auth.json; API-key fallback bills Anthropic API credits."
-}
-
-pub(crate) fn claude_code_provider_status(paths: &McPaths) -> anyhow::Result<LoginProviderStatus> {
-    let auth = config::read_auth(paths)
-        .map_err(|error| anyhow::anyhow!("could not read auth store: {error}"))?;
-    Ok(match auth.providers.get(CLAUDE_CODE_PROVIDER) {
-        Some(AuthProviderRecord::ApiKey { key }) if !key.is_empty() => {
-            LoginProviderStatus::Configured
-        }
-        Some(_) => LoginProviderStatus::NeedsRelogin,
-        None => LoginProviderStatus::Missing,
-    })
-}
-
 pub(crate) fn provider_status(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LoginProviderStatus> {
-    if provider_id == CLAUDE_CODE_PROVIDER {
-        return claude_code_provider_status(paths);
-    }
     if provider_id == ANTHROPIC_PROVIDER {
         if std::env::var("ANTHROPIC_API_KEY")
             .ok()
@@ -140,6 +127,25 @@ pub(crate) fn provider_status(
     })
 }
 
+pub(crate) fn login_provider_status_label(
+    paths: &McPaths,
+    provider_id: &str,
+) -> anyhow::Result<&'static str> {
+    if provider_id == CUSTOM_PROVIDER_LOGIN_ID {
+        return Ok(CUSTOM_PROVIDER_SETUP_STATUS);
+    }
+    let status = provider_status(paths, provider_id)?;
+    if provider_id == ANTHROPIC_PROVIDER {
+        return Ok(match status {
+            LoginProviderStatus::Configured => ANTHROPIC_READY_STATUS,
+            LoginProviderStatus::Missing | LoginProviderStatus::NeedsRelogin => {
+                ANTHROPIC_NEEDS_API_KEY_STATUS
+            }
+        });
+    }
+    Ok(status.label())
+}
+
 fn oauth_record_is_configured_or_refreshable(
     access: &str,
     refresh: &Option<String>,
@@ -160,33 +166,11 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
     let mut out = String::from("login providers:\n");
     let mut auth_error = None;
     for provider in providers() {
-        let status = if provider.id == CUSTOM_PROVIDER_LOGIN_ID {
-            "configure with prompts".to_string()
-        } else if provider.id == ANTHROPIC_PROVIDER {
-            match provider_status(paths, provider.id) {
-                Ok(LoginProviderStatus::Configured) => "ready via ANTHROPIC_API_KEY".to_string(),
-                Ok(_) => "set ANTHROPIC_API_KEY".to_string(),
-                Err(error) => {
-                    auth_error.get_or_insert_with(|| error.to_string());
-                    "auth store error".to_string()
-                }
-            }
-        } else if provider.id == CLAUDE_CODE_PROVIDER {
-            match claude_code_provider_status(paths) {
-                Ok(LoginProviderStatus::Configured) => CLAUDE_CODE_READY_STATUS.to_string(),
-                Ok(_) => CLAUDE_CODE_LOGIN_STATUS.to_string(),
-                Err(error) => {
-                    auth_error.get_or_insert_with(|| error.to_string());
-                    "auth store error".to_string()
-                }
-            }
-        } else {
-            match provider_status(paths, provider.id) {
-                Ok(status) => status.label().to_string(),
-                Err(error) => {
-                    auth_error.get_or_insert_with(|| error.to_string());
-                    "auth store error".to_string()
-                }
+        let status = match login_provider_status_label(paths, provider.id) {
+            Ok(status) => status,
+            Err(error) => {
+                auth_error.get_or_insert_with(|| error.to_string());
+                "auth store error"
             }
         };
         out.push_str(&format!(
@@ -212,9 +196,10 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
     if let Some(error) = auth_error {
         out.push_str(&format!("auth store error: {error}\n"));
     }
-    out.push_str(
-        "usage: /login openai-codex, /login claude-code, or /login custom-provider; for anthropic set ANTHROPIC_API_KEY; /login claude-code shows setup for `claude auth login`",
-    );
+    out.push_str(&format!(
+        "usage: /login openai-codex, /login anthropic, or /login custom-provider; for anthropic {}",
+        anthropic_api_key_setup_guidance()
+    ));
     out
 }
 
@@ -223,6 +208,7 @@ pub(crate) enum LogoutProviderStatus {
     Missing,
     Configured,
     NeedsRelogin,
+    NeedsApiKey,
 }
 
 impl LogoutProviderStatus {
@@ -231,6 +217,7 @@ impl LogoutProviderStatus {
             Self::Missing => "not configured",
             Self::Configured => "configured",
             Self::NeedsRelogin => "needs re-login",
+            Self::NeedsApiKey => "needs API key",
         }
     }
 }
@@ -240,6 +227,15 @@ pub(crate) fn logout_provider_status(
     provider_id: &str,
 ) -> anyhow::Result<LogoutProviderStatus> {
     let auth = config::read_auth(paths)?;
+    if provider_id == ANTHROPIC_PROVIDER {
+        return Ok(match auth.providers.get(provider_id) {
+            Some(AuthProviderRecord::ApiKey { key }) if !key.is_empty() => {
+                LogoutProviderStatus::Configured
+            }
+            Some(_) => LogoutProviderStatus::NeedsApiKey,
+            None => LogoutProviderStatus::Missing,
+        });
+    }
     Ok(match auth.providers.get(provider_id) {
         Some(AuthProviderRecord::OAuth {
             access,
@@ -273,7 +269,7 @@ pub(crate) fn logout_provider_list_text(paths: &McPaths) -> anyhow::Result<Strin
             ));
         }
     }
-    out.push_str("usage: /logout openai-codex or /logout <custom-provider-id>");
+    out.push_str("usage: /logout openai-codex, /logout anthropic, or /logout <custom-provider-id>");
     Ok(out)
 }
 
@@ -283,7 +279,7 @@ pub(crate) fn validate_logout_provider(provider_id: &str) -> anyhow::Result<Logi
         .find(|provider| provider.id == provider_id)
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "unsupported logout provider '{provider_id}'; supported providers: openai-codex and configured custom provider ids"
+                "unsupported logout provider '{provider_id}'; supported providers: openai-codex, anthropic, and configured custom provider ids; usage: /logout anthropic"
             )
         })
 }
@@ -905,69 +901,103 @@ mod tests {
     #[test]
     fn provider_list_includes_custom_provider() {
         let list = providers();
-        assert_eq!(list.len(), 4);
+        assert_eq!(list.len(), 3);
         assert_eq!(list[0].id, OPENAI_CODEX_PROVIDER);
         assert_eq!(list[0].label, "OpenAI Codex");
         assert_eq!(list[1].id, ANTHROPIC_PROVIDER);
         assert_eq!(list[1].label, "Anthropic");
-        assert_eq!(list[2].id, CLAUDE_CODE_PROVIDER);
-        assert_eq!(list[2].label, "Claude Code");
-        assert_eq!(list[3].id, CUSTOM_PROVIDER_LOGIN_ID);
-        assert_eq!(list[3].label, "Custom Provider");
+        assert_eq!(list[2].id, CUSTOM_PROVIDER_LOGIN_ID);
+        assert_eq!(list[2].label, "Custom Provider");
     }
 
     #[test]
-    fn claude_code_login_instructions_names_external_setup_and_credential_sources() {
-        let instructions = claude_code_login_instructions();
-
-        for marker in [
-            "claude auth login",
-            "Claude Code-credentials",
-            "~/.claude/.credentials.json",
-            "provider-keyed API key",
-            "Anthropic API credits",
-        ] {
-            assert!(instructions.contains(marker), "{instructions}");
-        }
-    }
-
-    #[test]
-    fn provider_list_mentions_login_claude_code() {
+    fn anthropic_provider_list_reports_env_api_key_neutrally() {
+        let env = crate::test_support::env::env_lock();
+        let _saved_key = env.save("ANTHROPIC_API_KEY");
+        env.set_var("ANTHROPIC_API_KEY", "test-key");
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
 
         let list = provider_list_text(&paths);
 
-        assert!(list.contains("/login claude-code"), "{list}");
-        assert!(list.contains("claude auth login"), "{list}");
+        assert!(
+            list.contains("- Anthropic (anthropic) [ready via Anthropic API key]"),
+            "{list}"
+        );
+        assert!(!list.contains("ready via ANTHROPIC_API_KEY"), "{list}");
     }
 
     #[test]
-    fn claude_code_provider_status_uses_provider_keyed_api_key() {
+    fn anthropic_provider_list_reports_provider_keyed_api_key_neutrally() {
+        let env = crate::test_support::env::env_lock();
+        let _saved_key = env.save("ANTHROPIC_API_KEY");
+        env.remove_var("ANTHROPIC_API_KEY");
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        assert_eq!(
-            claude_code_provider_status(&paths).unwrap(),
-            LoginProviderStatus::Missing
-        );
-
         let mut auth = config::Auth::default();
         auth.providers.insert(
-            CLAUDE_CODE_PROVIDER.to_string(),
+            ANTHROPIC_PROVIDER.to_string(),
             AuthProviderRecord::ApiKey {
-                key: "sk-ant-api-test".into(),
+                key: "stored-key".to_string(),
             },
         );
         config::write_auth(&paths, &auth).unwrap();
 
-        assert_eq!(
-            claude_code_provider_status(&paths).unwrap(),
-            LoginProviderStatus::Configured
-        );
         let list = provider_list_text(&paths);
-        assert!(list.contains("Claude Code (claude-code) [ready via Claude Code auth]"));
+
+        assert!(
+            list.contains("- Anthropic (anthropic) [ready via Anthropic API key]"),
+            "{list}"
+        );
+        assert!(!list.contains("ready via ANTHROPIC_API_KEY"), "{list}");
     }
 
+    #[test]
+    fn anthropic_provider_list_missing_status_and_usage_mention_both_api_key_sources() {
+        let env = crate::test_support::env::env_lock();
+        let _saved_key = env.save("ANTHROPIC_API_KEY");
+        env.remove_var("ANTHROPIC_API_KEY");
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+
+        let list = provider_list_text(&paths);
+
+        assert!(
+            list.contains("- Anthropic (anthropic) [needs API key]"),
+            "{list}"
+        );
+        assert!(!list.contains("configured/refreshable"), "{list}");
+        assert!(!list.contains("needs re-login"), "{list}");
+        assert!(
+            list.contains(&format!(
+                "for anthropic {}",
+                anthropic_api_key_setup_guidance()
+            )),
+            "{list}"
+        );
+    }
+
+    #[test]
+    fn login_provider_status_label_preserves_provider_specific_vocabulary() {
+        let env = crate::test_support::env::env_lock();
+        let _saved_key = env.save("ANTHROPIC_API_KEY");
+        env.remove_var("ANTHROPIC_API_KEY");
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+
+        assert_eq!(
+            login_provider_status_label(&paths, ANTHROPIC_PROVIDER).unwrap(),
+            "needs API key"
+        );
+        assert_eq!(
+            login_provider_status_label(&paths, OPENAI_CODEX_PROVIDER).unwrap(),
+            "missing"
+        );
+        assert_eq!(
+            login_provider_status_label(&paths, CUSTOM_PROVIDER_LOGIN_ID).unwrap(),
+            "configure with prompts"
+        );
+    }
     #[test]
     fn login_wait_timeout_is_five_minutes() {
         assert_eq!(LOGIN_WAIT_TIMEOUT.as_secs(), 300);
@@ -1401,10 +1431,64 @@ mod tests {
             vec![
                 OPENAI_CODEX_PROVIDER,
                 ANTHROPIC_PROVIDER,
-                CLAUDE_CODE_PROVIDER,
                 CUSTOM_PROVIDER_LOGIN_ID
             ]
         );
+    }
+
+    #[test]
+    fn logout_anthropic_status_uses_api_key_semantics() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = config::Auth::default();
+        auth.providers.insert(
+            ANTHROPIC_PROVIDER.to_string(),
+            AuthProviderRecord::ApiKey {
+                key: "anthropic-key".to_string(),
+            },
+        );
+        config::write_auth(&paths, &auth).unwrap();
+
+        assert_eq!(
+            logout_provider_status(&paths, ANTHROPIC_PROVIDER).unwrap(),
+            LogoutProviderStatus::Configured
+        );
+
+        auth.providers.insert(
+            ANTHROPIC_PROVIDER.to_string(),
+            AuthProviderRecord::ApiKey { key: String::new() },
+        );
+        config::write_auth(&paths, &auth).unwrap();
+        assert_eq!(
+            logout_provider_status(&paths, ANTHROPIC_PROVIDER).unwrap(),
+            LogoutProviderStatus::NeedsApiKey
+        );
+
+        auth.providers.insert(
+            ANTHROPIC_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: String::new(),
+                refresh: None,
+                expires: None,
+                account_id: None,
+            },
+        );
+        config::write_auth(&paths, &auth).unwrap();
+        assert_eq!(
+            logout_provider_status(&paths, ANTHROPIC_PROVIDER).unwrap(),
+            LogoutProviderStatus::NeedsApiKey
+        );
+
+        let list = logout_provider_list_text(&paths).unwrap();
+        assert!(
+            list.contains("- Anthropic (anthropic) [needs API key]"),
+            "{list}"
+        );
+        assert!(list.contains("/logout anthropic"), "{list}");
+        let error = validate_logout_provider("unsupported")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("/logout anthropic"), "{error}");
     }
 
     #[test]
@@ -1413,6 +1497,7 @@ mod tests {
             LogoutProviderStatus::Missing.label(),
             LogoutProviderStatus::Configured.label(),
             LogoutProviderStatus::NeedsRelogin.label(),
+            LogoutProviderStatus::NeedsApiKey.label(),
         ];
         for label in labels {
             assert!(!label.contains("access"));

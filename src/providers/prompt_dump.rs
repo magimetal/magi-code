@@ -1,6 +1,6 @@
 use crate::providers::{
     ChatMessage, ProviderConversationItem, ProviderRequest, anthropic_messages_body,
-    claude_code_messages_body, codex_responses_body, openai_compatible_chat_completions_body,
+    codex_responses_body, openai_compatible_chat_completions_body,
 };
 use anyhow::Context;
 use serde::Serialize;
@@ -13,7 +13,6 @@ pub(crate) enum PromptDumpProviderTarget {
     OpenAi,
     OpenAiCompatible,
     OpenAiCodex,
-    ClaudeCode,
 }
 
 impl FromStr for PromptDumpProviderTarget {
@@ -25,9 +24,8 @@ impl FromStr for PromptDumpProviderTarget {
             "openai" => Ok(Self::OpenAi),
             "openai-compatible" => Ok(Self::OpenAiCompatible),
             "openai-codex" => Ok(Self::OpenAiCodex),
-            "claude-code" => Ok(Self::ClaudeCode),
             other => anyhow::bail!(
-                "unsupported --provider target '{other}' for --dump-prompt; expected one of: anthropic, openai, openai-compatible, openai-codex, claude-code"
+                "unsupported --provider target '{other}' for --dump-prompt; expected one of: anthropic, openai, openai-compatible, openai-codex"
             ),
         }
     }
@@ -53,10 +51,6 @@ pub(crate) fn provider_prompt_dump(
     match target {
         PromptDumpProviderTarget::Anthropic => dump_from_anthropic_body(
             anthropic_messages_body(&request.model, &request, None),
-            "system",
-        ),
-        PromptDumpProviderTarget::ClaudeCode => dump_from_anthropic_body(
-            claude_code_messages_body(&request.model, &request, false, None, None),
             "system",
         ),
         PromptDumpProviderTarget::OpenAi | PromptDumpProviderTarget::OpenAiCompatible => {
@@ -91,7 +85,6 @@ pub(crate) fn provider_prompt_dump_with_openai_compatible_responses(
 fn dump_model_for_target(target: PromptDumpProviderTarget) -> &'static str {
     match target {
         PromptDumpProviderTarget::Anthropic => crate::providers::DEFAULT_ANTHROPIC_MODEL,
-        PromptDumpProviderTarget::ClaudeCode => crate::providers::DEFAULT_CLAUDE_CODE_MODEL,
         PromptDumpProviderTarget::OpenAi
         | PromptDumpProviderTarget::OpenAiCompatible
         | PromptDumpProviderTarget::OpenAiCodex => crate::providers::DEFAULT_CODEX_MODEL,

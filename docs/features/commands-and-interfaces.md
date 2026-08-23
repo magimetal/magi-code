@@ -17,7 +17,7 @@ magi-code --continue              # continue the most recent session, or create 
 magi-code --resume <SESSION_ID>   # resume a specific session
 magi-code --provider local-provider # override provider
 magi-code --model gpt-5.5         # override model
-magi-code --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
+magi-code --api-key <KEY>         # process-local API-key override where supported; ignored for openai-codex and anthropic
 magi-code --version               # print the installed magi-code version and exit
 magi-code --color <auto|always|never> # ANSI color: flag > settings.no_color > NO_COLOR > auto TTY
 magi-code --print "Prompt"        # one-shot prompt with plain streamed output
@@ -58,6 +58,7 @@ Interactive slash commands:
 | `/login custom-provider` | Configure a custom OpenAI-compatible provider. |
 | `/logout` | List logout-capable providers in classic shell; open a logout provider modal in Mission Control. |
 | `/logout openai-codex` | Remove local OpenAI Codex auth after confirmation/cancel handling. |
+| `/logout anthropic` | Remove only the provider-keyed local `anthropic` auth record after confirmation. It cannot unset or override `ANTHROPIC_API_KEY`, which has highest precedence. |
 | `/logout <custom-provider-id>` | Remove local custom provider metadata from settings after confirmation. |
 | `/compact [custom instructions]` | Run manual session compaction for the active persisted session. Older turns stay in JSONL history; future provider requests use the generated summary boundary plus later turns. Fails locally with no checkpoint when sessions are disabled, no active session exists, provider/auth/config fails, or the compaction request exceeds context budget. Mission Control rejects it while another provider run is active. |
 | `/new` | Create and switch to a new session. |

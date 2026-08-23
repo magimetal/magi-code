@@ -12,6 +12,7 @@ Install, run, and manually update `magi-code` from crates.io, a source checkout,
 - Network access for live provider calls.
 - Credentials for at least one provider:
   - ChatGPT/Codex OAuth for `openai-codex`;
+  - Anthropic API key via `ANTHROPIC_API_KEY` or provider-keyed `anthropic` API-key auth;
   - or a configured OpenAI-compatible custom provider.
 - Content search is in-process; external `rg`/ripgrep is not required for `ffgrep`.
 
