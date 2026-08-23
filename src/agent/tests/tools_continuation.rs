@@ -50,6 +50,261 @@ fn reasoning_only_turn_auto_continues_once() {
 }
 
 #[test]
+fn dangling_tool_intent_recovery_finishes_the_promise_segment() {
+    const PROMISE: &str = "Let me actually invoke the browser and subagents tools now.";
+    let corrective_prompt = crate::agent::recovery::DANGLING_TOOL_INTENT_PROMPT;
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![text_done(PROMISE), text_done("done")]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "invoke the tools",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, format!("{PROMISE}\n\ndone"));
+
+    let assistant_deltas = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::AssistantDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(assistant_deltas, vec![PROMISE, "\n\n", "done"]);
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let conversation = requests[1].conversation_items();
+    assert_eq!(conversation.len(), 4);
+    assert!(matches!(
+        &conversation[0],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::System
+    ));
+    assert!(matches!(
+        &conversation[1],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User
+                && message.content == "invoke the tools"
+    ));
+    assert!(matches!(
+        &conversation[2],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::Assistant
+                && message.content == PROMISE
+    ));
+    assert!(matches!(
+        &conversation[3],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User
+                && message.content == corrective_prompt
+    ));
+
+    let assistant_completes = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::AssistantComplete { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(assistant_completes, vec!["done"]);
+
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.event_type.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "user_input",
+            "assistant_chunk",
+            "user_input",
+            "diagnostic",
+            "assistant_chunk",
+            "assistant_output",
+        ]
+    );
+    let recovery_prompt_index = events
+        .iter()
+        .position(|event| {
+            event.event_type == "user_input"
+                && event.payload["reason"] == crate::agent::recovery::DANGLING_TOOL_INTENT_REASON
+        })
+        .expect("dangling tool intent prompt persistence");
+    let corrective_assistant_chunk = events
+        .iter()
+        .skip(recovery_prompt_index + 1)
+        .find(|event| event.event_type == "assistant_chunk")
+        .expect("corrective assistant chunk persistence");
+    assert_eq!(corrective_assistant_chunk.payload["text"], "done");
+
+    let assistant_outputs = events
+        .iter()
+        .filter(|event| event.event_type == "assistant_output")
+        .map(|event| event.payload["text"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(assistant_outputs, vec!["done"]);
+
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    assert!(matches!(
+        replay.items.last(),
+        Some(ProviderConversationItem::Message(message))
+            if message.role == crate::providers::MessageRole::Assistant
+                && message.content == "done"
+    ));
+
+    let recovery_prompt = events
+        .iter()
+        .find(|event| {
+            event.event_type == "user_input"
+                && event.payload["reason"] == crate::agent::recovery::DANGLING_TOOL_INTENT_REASON
+        })
+        .expect("dangling tool intent prompt persistence");
+    assert_eq!(recovery_prompt.payload["text"], corrective_prompt);
+    assert_eq!(recovery_prompt.payload["auto_recovery"], true);
+    let diagnostic = events
+        .iter()
+        .find(|event| {
+            event.event_type == "diagnostic"
+                && event.payload["reason"] == crate::agent::recovery::DANGLING_TOOL_INTENT_REASON
+        })
+        .expect("dangling tool intent diagnostic persistence");
+    assert_eq!(diagnostic.payload["level"], "info");
+    assert!(
+        diagnostic.payload["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("emitted no tool call"))
+    );
+
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::UserPrompt { text } if text == corrective_prompt
+    )));
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::Diagnostic { message, .. }
+            if message.contains("dangling_tool_intent")
+    )));
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_tool_intent_after_assistant_hook_receives_only_new_response() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        after_assistant_hook("capture", "cat > hook.json", None),
+        true,
+    )
+    .unwrap();
+    let provider = ScriptedProvider::new(vec![
+        text_done("I'll invoke browser now."),
+        text_done("final response"),
+    ]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                hooks: Some(&hooks),
+                session: Some(&session),
+                output_sink: None,
+                ..run_request("invoke the tool", temp.path())
+            },
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "I'll invoke browser now.\n\nfinal response");
+    let payload: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(temp.path().join("hook.json")).unwrap())
+            .unwrap();
+    assert_eq!(payload["request"]["text"], "final response");
+}
+
+#[test]
+fn repeated_dangling_tool_intent_cannot_loop() {
+    const PROMISE: &str = "I'll invoke tool X now.";
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![text_done(PROMISE), text_done(PROMISE)]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "invoke the tool",
+            None,
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    assert_eq!(provider.requests().len(), 2);
+    assert_eq!(
+        session
+            .read_events()
+            .unwrap()
+            .iter()
+            .filter(|event| {
+                event.event_type == "user_input"
+                    && event.payload["reason"]
+                        == crate::agent::recovery::DANGLING_TOOL_INTENT_REASON
+            })
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn dangling_tool_intent_respects_another_auto_recovery() {
+    const PROMISE: &str = "I'll invoke browser now.";
+
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::ReasoningSummaryComplete("thinking only".to_string()),
+            done(),
+        ],
+        text_done(PROMISE),
+    ]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "invoke the tool",
+            None,
+            None,
+            Path::new("."),
+            None,
+        )
+        .unwrap();
+
+    assert_eq!(provider.requests().len(), 2);
+}
+
+#[test]
 fn reasoning_only_recovery_blocks_soft_compaction_after_tool_growth() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "large enough").unwrap();
@@ -1693,7 +1948,7 @@ fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
     assert_eq!(output.text, "I'll read.\n\nDone.");
     assert_eq!(
         assistant_chunk_text(&session.read_events().unwrap()),
-        output.text
+        "I'll read.Done."
     );
     assert_eq!(sink.text, "I'll read.\n\nDone.");
     let assistant_deltas = sink
@@ -1729,6 +1984,37 @@ fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
         provider.requests()[1].conversation_items()[4],
         ProviderConversationItem::ToolResult(ref result)
             if result.call_id == "call_1" && result.output == "file contents"
+    ));
+
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    assert_eq!(replay.items.len(), 5);
+    assert!(matches!(
+        &replay.items[0],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User
+                && message.content == "inspect file"
+    ));
+    assert!(matches!(
+        &replay.items[1],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::Assistant
+                && message.content == "I'll read."
+    ));
+    assert!(matches!(
+        &replay.items[2],
+        ProviderConversationItem::ResponseItem(item)
+            if item["type"] == "function_call" && item["call_id"] == "call_1"
+    ));
+    assert!(matches!(
+        &replay.items[3],
+        ProviderConversationItem::ToolResult(result)
+            if result.call_id == "call_1" && result.output == "file contents"
+    ));
+    assert!(matches!(
+        &replay.items[4],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::Assistant
+                && message.content == "Done."
     ));
 }
 

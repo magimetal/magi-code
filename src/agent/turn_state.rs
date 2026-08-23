@@ -25,8 +25,12 @@ impl AgentTurnState {
         self.iteration
     }
 
-    pub(super) fn take_segment_separator(&mut self) -> bool {
-        std::mem::take(&mut self.pending_segment_separator)
+    pub(super) fn has_pending_segment_separator(&self) -> bool {
+        self.pending_segment_separator
+    }
+
+    pub(super) fn commit_pending_segment_separator(&mut self) {
+        self.pending_segment_separator = false;
     }
 
     pub(super) fn push_assistant_delta(&mut self, delta: &str) {
@@ -79,11 +83,13 @@ impl AgentTurnState {
         self.push_conversation_item(ProviderConversationItem::ToolResult(provider_result));
     }
 
-    pub(super) fn append_auto_continue(&mut self) {
+    pub(super) fn append_auto_continue(&mut self, prompt: &str) {
         self.flush_pending_assistant_replay();
-        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::user(
-            "Continue",
-        )));
+        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::user(prompt)));
+    }
+
+    pub(super) fn finish_dangling_tool_intent_recovery(&mut self) {
+        self.finish_text_action_for_continuation();
     }
 
     pub(super) fn append_ttsr_system_reminder(&mut self, reminder: String) {
@@ -171,7 +177,7 @@ mod tests {
         let mut state = AgentTurnState::default();
 
         state.push_assistant_delta("partial answer");
-        state.append_auto_continue();
+        state.append_auto_continue("Continue");
 
         assert_eq!(state.current_assistant_segment, "partial answer");
         assert_eq!(state.current_turn_items.len(), 2);
@@ -187,6 +193,44 @@ mod tests {
                 if message.role == crate::providers::MessageRole::User
                     && message.content == "Continue"
         ));
+    }
+
+    #[test]
+    fn dangling_tool_intent_recovery_finishes_assistant_segment() {
+        let mut state = AgentTurnState::default();
+
+        state.push_assistant_delta("I'll invoke browser now.");
+        state.append_auto_continue("corrective prompt");
+        state.finish_dangling_tool_intent_recovery();
+
+        assert_eq!(state.current_assistant_segment, "");
+        assert_eq!(state.current_assistant_replay_pending, "");
+        assert!(state.pending_segment_separator);
+        assert_eq!(state.iteration, 1);
+        assert_eq!(state.current_turn_items.len(), 2);
+        assert!(matches!(
+            &state.current_turn_items[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::Assistant
+                    && message.content == "I'll invoke browser now."
+        ));
+        assert!(matches!(
+            &state.current_turn_items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User
+                    && message.content == "corrective prompt"
+        ));
+    }
+
+    #[test]
+    fn pending_segment_separator_peek_is_non_mutating_until_commit() {
+        let mut state = AgentTurnState::default();
+        state.finish_tool_iteration();
+
+        assert!(state.has_pending_segment_separator());
+        assert!(state.has_pending_segment_separator());
+        state.commit_pending_segment_separator();
+        assert!(!state.has_pending_segment_separator());
     }
 
     #[test]

@@ -1,5 +1,8 @@
 use crate::{
-    agent::steering::STEERING_HEADER,
+    agent::{
+        recovery::{DANGLING_TOOL_INTENT_PROMPT, DANGLING_TOOL_INTENT_REASON},
+        steering::STEERING_HEADER,
+    },
     output::redact_sensitive_text,
     providers::{ChatMessage, ProviderConversationItem, ProviderToolResult},
     sessions::{
@@ -709,10 +712,18 @@ impl ConversationReplayBuilder {
 }
 
 fn auto_recovery_continue(event: &SessionEvent) -> bool {
-    event.payload.get("auto_recovery").and_then(Value::as_bool) == Some(true)
-        && event.payload.get("reason").and_then(Value::as_str)
-            == Some("incomplete_semantic_progress_timeout")
-        && event.payload.get("text").and_then(Value::as_str) == Some("Continue")
+    if event.payload.get("auto_recovery").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    match event.payload.get("reason").and_then(Value::as_str) {
+        Some("incomplete_semantic_progress_timeout") => {
+            event.payload.get("text").and_then(Value::as_str) == Some("Continue")
+        }
+        Some(DANGLING_TOOL_INTENT_REASON) => {
+            event.payload.get("text").and_then(Value::as_str) == Some(DANGLING_TOOL_INTENT_PROMPT)
+        }
+        _ => false,
+    }
 }
 
 fn safe_durable_pre_failure_items(

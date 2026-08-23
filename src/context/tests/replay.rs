@@ -140,6 +140,84 @@ fn auto_recovery_continue_replays_inside_active_turn() {
 }
 
 #[test]
+fn dangling_tool_intent_recovery_replays_inside_active_turn() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let prompt = crate::agent::recovery::DANGLING_TOOL_INTENT_PROMPT;
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"initial request"})),
+        (
+            "assistant_chunk",
+            json!({"text":"Let me actually invoke the browser and subagents tools now."}),
+        ),
+        (
+            "user_input",
+            json!({"text":prompt,"auto_recovery":true,"reason":crate::agent::recovery::DANGLING_TOOL_INTENT_REASON}),
+        ),
+        ("assistant_chunk", json!({"text":"final answer"})),
+        ("assistant_output", json!({"text":"final answer"})),
+    ] {
+        append_test_event(&session, temp.path(), event_type, payload);
+    }
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+
+    assert_eq!(
+        replay.items,
+        vec![
+            user_message("initial request"),
+            assistant_message("Let me actually invoke the browser and subagents tools now."),
+            user_message(prompt),
+            assistant_message("final answer"),
+        ]
+    );
+}
+
+#[test]
+fn dangling_tool_intent_recovery_requires_the_canonical_prompt() {
+    for invalid_text in [
+        "",
+        "modified corrective prompt",
+        "Please continue with the task.",
+    ] {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for (event_type, payload) in [
+            ("user_input", json!({"text":"initial request"})),
+            (
+                "assistant_chunk",
+                json!({"text":"I'll invoke browser now."}),
+            ),
+            (
+                "user_input",
+                json!({
+                    "text":invalid_text,
+                    "auto_recovery":true,
+                    "reason":crate::agent::recovery::DANGLING_TOOL_INTENT_REASON
+                }),
+            ),
+            ("assistant_chunk", json!({"text":"final answer"})),
+            ("assistant_output", json!({"text":"final answer"})),
+        ] {
+            append_test_event(&session, temp.path(), event_type, payload);
+        }
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+
+        assert_eq!(
+            replay.items,
+            vec![
+                user_message(invalid_text),
+                assistant_message("final answer")
+            ],
+            "invalid recovery prompt was treated as active-turn recovery: {invalid_text:?}"
+        );
+    }
+}
+
+#[test]
 fn normal_continue_does_not_replay_inside_active_turn() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
