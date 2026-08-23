@@ -134,6 +134,8 @@ pub(crate) struct TuiStartupCritical {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TuiStartupDecorative {
+    pub(crate) active_session_id: Option<String>,
+    pub(crate) session_generation: u64,
     pub(crate) active_latest_title: Option<String>,
     pub(crate) file_autocomplete_candidates: Vec<state::AutocompleteCandidate>,
     pub(crate) skill_autocomplete_candidates: Vec<state::AutocompleteCandidate>,
