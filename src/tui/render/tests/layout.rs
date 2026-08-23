@@ -55,7 +55,7 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
     assert!(!rendered.contains("Header"));
     assert!(!rendered.contains("Mission Control"));
     assert!(rendered.contains("Session:"));
-    assert!(rendered.contains("Activity Tree"));
+    assert!(rendered.contains("Activity Tree [Alt-A] hide"));
     assert!(rendered.contains("Selected Activity Detail"));
     assert!(rendered.contains("Prompt"));
 
@@ -71,6 +71,91 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
     assert!(rendered_with_help.contains("Help"));
 }
 
+#[test]
+fn hidden_activity_column_renders_only_full_width_transcript() {
+    let mut state = MissionControlState::default();
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("hidden-activity"),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("hidden activity label"),
+    });
+    state.toggle_activity_column();
+
+    let area = Rect::new(0, 0, 100, 30);
+    let layout = layout_for(area, &state);
+    assert_eq!(layout.transcript.width, area.width);
+    assert_eq!(layout.activity_tree, None);
+    assert_eq!(layout.detail, None);
+
+    let backend = TestBackend::new(area.width, area.height);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
+    assert!(rendered.contains("[Alt-A] show Activity"), "{rendered}");
+    assert!(!rendered.contains("Activity Tree"), "{rendered}");
+    assert!(!rendered.contains("Selected Activity Detail"), "{rendered}");
+    assert!(!rendered.contains("hidden activity label"), "{rendered}");
+}
+
+#[test]
+fn narrow_titles_keep_activity_toggle_affordance_visible() {
+    const SESSION_ID: &str = "01234567-89ab-cdef-0123-456789abcdef-0123456789abcdef";
+
+    for width in [40, 60, 80] {
+        let area = Rect::new(0, 0, width, 30);
+        let mut state = MissionControlState {
+            footer_session: SESSION_ID.to_string(),
+            ..Default::default()
+        };
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("narrow-title-activity"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("narrow title activity"),
+        });
+
+        {
+            let backend = TestBackend::new(area.width, area.height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let layout = layout_for(area, &state);
+            let activity = layout.activity_tree.expect("activity tree");
+            let title_area = Rect::new(activity.x, activity.y, activity.width, 1);
+            let hotkey = find_text_in_area(buffer, title_area, "[Alt-A] hide")
+                .unwrap_or_else(|| panic!("missing Activity toggle at width {width}"));
+            assert_eq!(
+                layout.pane_at(hotkey.0, hotkey.1),
+                Some(TuiPane::ActivityTree)
+            );
+            assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
+        }
+
+        state.toggle_activity_column();
+        {
+            let backend = TestBackend::new(area.width, area.height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let layout = layout_for(area, &state);
+            let title_area = transcript_title_area_for_pane(layout.transcript);
+            let hotkey = find_text_in_area(buffer, title_area, "[Alt-A] show Activity")
+                .unwrap_or_else(|| panic!("missing Transcript toggle at width {width}"));
+            assert_eq!(
+                layout.pane_at(hotkey.0, hotkey.1),
+                Some(TuiPane::Transcript)
+            );
+            assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
+            assert!(
+                find_text_in_area(buffer, title_area, "Activity • Session:").is_some(),
+                "hidden title lost separator/session label at width {width}"
+            );
+        }
+    }
+}
 #[test]
 fn duplicate_session_headers_render_as_one_transcript_card() {
     let mut state = MissionControlState::default();
@@ -157,15 +242,17 @@ fn activity_focused_layout_makes_activity_column_wider() {
     state.focus_activity_layout();
 
     let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
+    let activity_tree = layout.activity_tree.expect("activity tree");
+    let detail = layout.detail.expect("detail");
 
     assert_eq!(
         state.layout_mode,
         crate::tui::state::TuiLayoutMode::ActivityFocused
     );
-    assert!(layout.activity_tree.width > layout.transcript.width);
-    assert_eq!(layout.activity_tree.width, layout.detail.width);
-    assert_eq!(layout.activity_tree.x, layout.detail.x);
-    assert!(layout.activity_tree.y < layout.detail.y);
+    assert!(activity_tree.width > layout.transcript.width);
+    assert_eq!(activity_tree.width, detail.width);
+    assert_eq!(activity_tree.x, detail.x);
+    assert!(activity_tree.y < detail.y);
 }
 
 #[test]

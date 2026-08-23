@@ -80,6 +80,8 @@ fn render_focus_group_controls_pane_borders() {
     assert_eq!(buffer[activity_text].bg, MATRIX_GREEN.background);
     assert_eq!(buffer[detail_text].bg, MATRIX_GREEN.background);
     let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
+    let activity_tree = layout.activity_tree.expect("activity tree");
+    let detail = layout.detail.expect("detail");
     let transcript_title = find_text(buffer, "Session:").unwrap();
     assert_eq!(buffer[transcript_title].fg, MATRIX_GREEN.green_muted);
     assert_eq!(
@@ -87,13 +89,10 @@ fn render_focus_group_controls_pane_borders() {
         MATRIX_GREEN.green_bright
     );
     assert_eq!(
-        buffer[(layout.activity_tree.x, layout.activity_tree.y)].fg,
+        buffer[(activity_tree.x, activity_tree.y)].fg,
         MATRIX_GREEN.border_dark
     );
-    assert_eq!(
-        buffer[(layout.detail.x, layout.detail.y)].fg,
-        MATRIX_GREEN.border_dark
-    );
+    assert_eq!(buffer[(detail.x, detail.y)].fg, MATRIX_GREEN.border_dark);
 
     state.focus_activity_tree();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -107,6 +106,8 @@ fn render_focus_group_controls_pane_borders() {
     assert_eq!(buffer[activity_text].bg, MATRIX_GREEN.selection);
     assert_eq!(buffer[detail_text].bg, MATRIX_GREEN.background);
     let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
+    let activity_tree = layout.activity_tree.expect("activity tree");
+    let detail = layout.detail.expect("detail");
     let transcript_title = find_text(buffer, "Session:").unwrap();
     assert_eq!(buffer[transcript_title].fg, MATRIX_GREEN.green_muted);
     assert_eq!(
@@ -114,13 +115,10 @@ fn render_focus_group_controls_pane_borders() {
         MATRIX_GREEN.border_dark
     );
     assert_eq!(
-        buffer[(layout.activity_tree.x, layout.activity_tree.y)].fg,
+        buffer[(activity_tree.x, activity_tree.y)].fg,
         MATRIX_GREEN.green_bright
     );
-    assert_eq!(
-        buffer[(layout.detail.x, layout.detail.y)].fg,
-        MATRIX_GREEN.border_dark
-    );
+    assert_eq!(buffer[(detail.x, detail.y)].fg, MATRIX_GREEN.border_dark);
 }
 
 #[test]
@@ -148,10 +146,12 @@ fn active_style_tracks_exact_focused_pane() {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
+        let activity_tree = layout.activity_tree.expect("activity tree");
+        let detail = layout.detail.expect("detail");
         for (pane, area) in [
             (TuiPane::Transcript, layout.transcript),
-            (TuiPane::ActivityTree, layout.activity_tree),
-            (TuiPane::Detail, layout.detail),
+            (TuiPane::ActivityTree, activity_tree),
+            (TuiPane::Detail, detail),
             (TuiPane::Prompt, layout.prompt),
         ] {
             let expected_fg = if pane == TuiPane::Transcript {
@@ -191,7 +191,9 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     let buffer = terminal.backend().buffer();
     let layout = layout_for(Rect::new(0, 0, 200, 24), &state);
 
-    for area in [layout.activity_tree, layout.detail, layout.prompt] {
+    let activity_tree = layout.activity_tree.expect("activity tree");
+    let detail = layout.detail.expect("detail");
+    for area in [activity_tree, detail, layout.prompt] {
         assert_square_corners(buffer, area);
     }
 
@@ -200,12 +202,11 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert!(!transcript.contains("Transcript [Alt-1]"));
     assert!(!transcript.contains(" Recent action/status "));
     assert!(
-        rendered_text_in_area(buffer, layout.activity_tree).contains(" Activity Tree [Alt-1] ")
+        rendered_text_in_area(buffer, activity_tree)
+            .contains(" Activity Tree [Alt-A] hide [Alt-1] ")
     );
-    assert!(!rendered_text_in_area(buffer, layout.activity_tree).contains(" 0 Activities "));
-    assert!(
-        rendered_text_in_area(buffer, layout.detail).contains(" Selected Activity Detail [Alt-2] ")
-    );
+    assert!(!rendered_text_in_area(buffer, activity_tree).contains(" 0 Activities "));
+    assert!(rendered_text_in_area(buffer, detail).contains(" Selected Activity Detail [Alt-2] "));
     let prompt = rendered_text_in_area(buffer, layout.prompt);
     assert!(prompt.contains(" Prompt [Alt-P] • [Shift-Tab] Agent: None "));
     assert!(!prompt.contains(" [Enter] Submit • [Shift-Enter] Newline "));

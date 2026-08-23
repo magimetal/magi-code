@@ -300,6 +300,156 @@ fn f1_toggles_help_and_quit_submit_still_exits() {
 }
 
 #[test]
+fn alt_a_toggles_activity_column_without_editing_or_losing_state() {
+    let mut state = state_with_activity();
+    state.focus_activity_detail();
+    state.focus_activity_layout();
+    state.input = "draft".to_string();
+    state.prompt_cursor = 3;
+    state.selected = 1;
+    state.expanded.insert(ActivityId::new("running"));
+    state.set_scroll_offset(&state.scroll_views.transcript, 4);
+    state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
+    state.set_scroll_offset(&state.scroll_views.detail, 6);
+    let before = (
+        state.layout_mode,
+        state.input.clone(),
+        state.prompt_cursor,
+        state.selected,
+        state.expanded.clone(),
+        state.transcript_scroll_offset(),
+        state.activity_scroll_offset(),
+        state.detail_offset(),
+    );
+
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
+            &mut state,
+        ),
+        InputAction::None
+    );
+    assert!(!state.activity_column_visible());
+    assert!(state.is_transcript_focused());
+    assert!(!state.prompt_cursor_visible);
+    assert_eq!(
+        (
+            state.layout_mode,
+            state.input.clone(),
+            state.prompt_cursor,
+            state.selected,
+            state.expanded.clone(),
+            state.transcript_scroll_offset(),
+            state.activity_scroll_offset(),
+            state.detail_offset(),
+        ),
+        before
+    );
+
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
+            &mut state,
+        ),
+        InputAction::None
+    );
+    assert!(state.activity_column_visible());
+    assert!(state.is_transcript_focused());
+    assert_eq!(state.input, "draft");
+
+    state.focus_prompt();
+    state.toggle_activity_column();
+    assert!(!state.activity_column_visible());
+    assert!(state.is_prompt_focused());
+    handle_key(
+        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
+        &mut state,
+    );
+    assert!(state.activity_column_visible());
+    assert!(state.is_prompt_focused());
+    assert_eq!(state.input, "draft");
+}
+
+#[test]
+fn activity_focus_shortcuts_reveal_hidden_column() {
+    let mut state = state_with_activity();
+    state.toggle_activity_column();
+    assert!(!state.activity_column_visible());
+
+    handle_key(
+        modified_key(KeyCode::Char('1'), KeyModifiers::ALT),
+        &mut state,
+    );
+    assert!(state.activity_column_visible());
+    assert!(state.is_activity_tree_focused());
+
+    handle_key(
+        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
+        &mut state,
+    );
+    handle_key(
+        modified_key(KeyCode::Char('2'), KeyModifiers::ALT),
+        &mut state,
+    );
+    assert!(state.activity_column_visible());
+    assert!(state.is_activity_detail_focused());
+
+    handle_key(
+        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
+        &mut state,
+    );
+    handle_key(
+        modified_key(KeyCode::Char('t'), KeyModifiers::CONTROL),
+        &mut state,
+    );
+    assert!(state.activity_column_visible());
+    assert!(state.is_activity_tree_focused());
+}
+
+#[test]
+fn activity_layout_shortcuts_reveal_hidden_column_without_changing_focus() {
+    for key in [
+        modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+        modified_key(KeyCode::Right, KeyModifiers::ALT),
+    ] {
+        let mut state = state_with_activity();
+        state.focus_transcript();
+        state.toggle_activity_column();
+        let focus_before = state.focus_pane;
+        assert!(!state.activity_column_visible());
+
+        assert_eq!(handle_key(key, &mut state), InputAction::None);
+        assert!(state.activity_column_visible());
+        assert_eq!(
+            state.layout_mode,
+            super::super::state::TuiLayoutMode::ActivityFocused
+        );
+        assert_eq!(state.focus_pane, focus_before);
+        assert!(state.is_transcript_focused());
+    }
+}
+
+#[test]
+fn alt_a_works_with_help_but_modal_precedence_blocks_it() {
+    let mut state = state_with_activity();
+    state.show_help = true;
+    handle_key(
+        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
+        &mut state,
+    );
+    assert!(!state.activity_column_visible());
+    assert!(state.show_help);
+
+    state.open_system_prompt_modal("modal content".to_string());
+    handle_key(
+        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
+        &mut state,
+    );
+    assert!(!state.activity_column_visible());
+    assert!(state.system_prompt_modal_visible());
+}
+
+#[test]
 fn alt_c_cancels_startup_prompt_from_non_prompt_focus() {
     let mut state = state_with_activity();
     state.focus_activity_tree();
