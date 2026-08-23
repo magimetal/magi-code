@@ -2226,3 +2226,69 @@ fn streamed_osc_payload_stays_hidden_across_non_backslash_escape_chunks() {
     assert_eq!(coarse, vec!["thinking: safe visible"]);
     assert_eq!(bytewise, coarse);
 }
+
+#[test]
+fn transcript_timestamps_preserve_live_replacements_and_prune_with_rows() {
+    let first = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 3, 4, 5).unwrap();
+    let second = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 3, 4, 6).unwrap();
+    let mut assistant = MissionControlState::default();
+    assistant.apply_output_event_at(
+        &OutputEvent::AssistantDelta {
+            text: "streamed".into(),
+        },
+        Some(first),
+    );
+    assistant.apply_output_event_at(
+        &OutputEvent::AssistantComplete {
+            text: "streamed final".into(),
+        },
+        Some(second),
+    );
+    assert_eq!(
+        assistant.transcript_timestamp(0),
+        Some(first.with_timezone(&chrono::Local))
+    );
+
+    let call = test_tool_call("timestamp-tool", "read", serde_json::json!({"path":"a"}));
+    let result = test_tool_result("read", true, "ok", serde_json::json!({}));
+    let summary = crate::output::tool_display_summary(&call, &result);
+    let mut tool = MissionControlState::default();
+    tool.apply_output_event_at(
+        &OutputEvent::ToolStarted {
+            call: Box::new(call.clone()),
+            label: "read".into(),
+        },
+        Some(first),
+    );
+    tool.apply_output_event_at(
+        &OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        },
+        Some(second),
+    );
+    assert_eq!(
+        tool.transcript_timestamp(0),
+        Some(first.with_timezone(&chrono::Local))
+    );
+
+    for index in 0..500 {
+        tool.apply_output_event_at(
+            &OutputEvent::Diagnostic {
+                level: "info".into(),
+                message: format!("row {index}"),
+            },
+            Some(second),
+        );
+    }
+    assert!(tool.transcript_index_base > 0);
+    assert!(!tool.transcript_timestamps.contains_key(&0));
+    assert_eq!(
+        tool.transcript_timestamp(0),
+        Some(second.with_timezone(&chrono::Local))
+    );
+
+    tool.reset_for_new_session();
+    assert!(tool.transcript_timestamps.is_empty());
+}

@@ -23,6 +23,7 @@ pub(crate) fn hydrate_session_history(
     let mut hook_activity_sequence = 0usize;
     let mut started_hooks = std::collections::HashSet::<ActivityId>::new();
     let mut pending_assistant_text = String::new();
+    let mut pending_assistant_timestamp = None;
     let mut projected_assistant_chunk_text = String::new();
     let mut prior_assistant_chunk_text = String::new();
     let mut reasoning_group = ReasoningSummaryGroup::default();
@@ -35,6 +36,7 @@ pub(crate) fn hydrate_session_history(
                     ui_state,
                     &mut pending_assistant_text,
                     &mut projected_assistant_chunk_text,
+                    &mut pending_assistant_timestamp,
                 );
                 projected_assistant_chunk_text.clear();
                 prior_assistant_chunk_text.clear();
@@ -45,9 +47,12 @@ pub(crate) fn hydrate_session_history(
                     .get("text")
                     .and_then(serde_json::Value::as_str)
                 {
-                    ui_state.apply_output_event(&OutputEvent::UserPrompt {
-                        text: text.to_string(),
-                    });
+                    ui_state.apply_output_event_at(
+                        &OutputEvent::UserPrompt {
+                            text: text.to_string(),
+                        },
+                        Some(event.timestamp),
+                    );
                 }
             }
             Some(SessionEventKind::AssistantChunk) => {
@@ -56,6 +61,9 @@ pub(crate) fn hydrate_session_history(
                     .get("text")
                     .and_then(serde_json::Value::as_str)
                 {
+                    if !text.is_empty() {
+                        pending_assistant_timestamp.get_or_insert(event.timestamp);
+                    }
                     pending_assistant_text.push_str(text);
                 }
             }
@@ -67,6 +75,9 @@ pub(crate) fn hydrate_session_history(
                     .unwrap_or(&pending_assistant_text)
                     .to_string();
                 pending_assistant_text.clear();
+                let assistant_timestamp = pending_assistant_timestamp
+                    .take()
+                    .unwrap_or(event.timestamp);
                 let cumulative_suffix = output_text.strip_prefix(&prior_assistant_chunk_text);
                 let text = if !prior_assistant_chunk_text.is_empty()
                     && cumulative_suffix
@@ -79,7 +90,10 @@ pub(crate) fn hydrate_session_history(
                 projected_assistant_chunk_text.clear();
                 prior_assistant_chunk_text.clear();
                 if !text.is_empty() {
-                    ui_state.apply_output_event(&OutputEvent::AssistantComplete { text });
+                    ui_state.apply_output_event_at(
+                        &OutputEvent::AssistantComplete { text },
+                        Some(assistant_timestamp),
+                    );
                 }
             }
             Some(SessionEventKind::ReasoningSummary) => {
@@ -87,6 +101,7 @@ pub(crate) fn hydrate_session_history(
                     ui_state,
                     &mut pending_assistant_text,
                     &mut projected_assistant_chunk_text,
+                    &mut pending_assistant_timestamp,
                 );
                 if let Some(text) = event
                     .payload
@@ -111,12 +126,13 @@ pub(crate) fn hydrate_session_history(
                         {
                             ui_state.apply_activity_event(activity_event);
                         }
-                        ui_state.apply_output_event(
+                        ui_state.apply_output_event_at(
                             &OutputEvent::ThinkingSummaryCompleteIdentified {
                                 text: text.to_string(),
                                 item_id: Some(item_id.to_string()),
                                 turn_id: Some(turn_id),
                             },
+                            Some(event.timestamp),
                         );
                     } else {
                         let item_id = format!("legacy-{reasoning_turn_sequence}-{event_index}");
@@ -128,12 +144,13 @@ pub(crate) fn hydrate_session_history(
                         ) {
                             ui_state.apply_activity_event(activity_event);
                         }
-                        ui_state.apply_output_event(
+                        ui_state.apply_output_event_at(
                             &OutputEvent::ThinkingSummaryCompleteIdentified {
                                 text: text.to_string(),
                                 item_id: Some(item_id),
                                 turn_id: Some(turn_id),
                             },
+                            Some(event.timestamp),
                         );
                     }
                 }
@@ -143,6 +160,7 @@ pub(crate) fn hydrate_session_history(
                     ui_state,
                     &mut pending_assistant_text,
                     &mut projected_assistant_chunk_text,
+                    &mut pending_assistant_timestamp,
                 );
                 prior_assistant_chunk_text.push_str(&projected_assistant_chunk_text);
                 projected_assistant_chunk_text.clear();
@@ -163,16 +181,20 @@ pub(crate) fn hydrate_session_history(
                 });
                 let mut display_call = call.clone();
                 display_call.id = activity_id.as_str().to_string();
-                ui_state.apply_output_event(&OutputEvent::ToolStarted {
-                    label: crate::output::tool_display_label(&call),
-                    call: Box::new(display_call),
-                });
+                ui_state.apply_output_event_at(
+                    &OutputEvent::ToolStarted {
+                        label: crate::output::tool_display_label(&call),
+                        call: Box::new(display_call),
+                    },
+                    Some(event.timestamp),
+                );
             }
             Some(SessionEventKind::ToolResult | SessionEventKind::ToolDisplayResult) => {
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
                     &mut projected_assistant_chunk_text,
+                    &mut pending_assistant_timestamp,
                 );
                 prior_assistant_chunk_text.push_str(&projected_assistant_chunk_text);
                 projected_assistant_chunk_text.clear();
@@ -185,17 +207,25 @@ pub(crate) fn hydrate_session_history(
                             .unwrap_or_else(|| ActivityId::new(history_tool_activity_id(&call)));
                         let mut display_call = call.clone();
                         display_call.id = activity_id.as_str().to_string();
-                        ui_state.apply_output_event(&OutputEvent::ToolResult {
-                            summary: Box::new(crate::output::tool_display_summary(&call, &result)),
-                            call: Box::new(display_call),
-                            result: Box::new(result),
-                        });
+                        ui_state.apply_output_event_at(
+                            &OutputEvent::ToolResult {
+                                summary: Box::new(crate::output::tool_display_summary(
+                                    &call, &result,
+                                )),
+                                call: Box::new(display_call),
+                                result: Box::new(result),
+                            },
+                            Some(event.timestamp),
+                        );
                     }
                     Err(message) => {
-                        ui_state.apply_output_event(&OutputEvent::Diagnostic {
-                            level: "warning".to_string(),
-                            message,
-                        });
+                        ui_state.apply_output_event_at(
+                            &OutputEvent::Diagnostic {
+                                level: "warning".to_string(),
+                                message,
+                            },
+                            Some(event.timestamp),
+                        );
                     }
                 }
             }
@@ -227,6 +257,7 @@ pub(crate) fn hydrate_session_history(
                     ui_state,
                     &mut pending_assistant_text,
                     &mut projected_assistant_chunk_text,
+                    &mut pending_assistant_timestamp,
                 );
                 hydrate_hook_lifecycle_event(
                     ui_state,
@@ -241,6 +272,7 @@ pub(crate) fn hydrate_session_history(
                     ui_state,
                     &mut pending_assistant_text,
                     &mut projected_assistant_chunk_text,
+                    &mut pending_assistant_timestamp,
                 );
                 hydrate_hook_context_injection_event(
                     ui_state,
@@ -255,6 +287,7 @@ pub(crate) fn hydrate_session_history(
                     ui_state,
                     &mut pending_assistant_text,
                     &mut projected_assistant_chunk_text,
+                    &mut pending_assistant_timestamp,
                 );
                 hydrate_diagnostic_event(ui_state, event);
             }
@@ -263,6 +296,7 @@ pub(crate) fn hydrate_session_history(
                     ui_state,
                     &mut pending_assistant_text,
                     &mut projected_assistant_chunk_text,
+                    &mut pending_assistant_timestamp,
                 );
                 hydrate_hook_diagnostic_event(ui_state, event);
             }
@@ -271,6 +305,7 @@ pub(crate) fn hydrate_session_history(
                     ui_state,
                     &mut pending_assistant_text,
                     &mut projected_assistant_chunk_text,
+                    &mut pending_assistant_timestamp,
                 );
                 hydrate_subdir_instruction_load_event(ui_state, event, &tool_activity_ids);
             }
@@ -281,6 +316,7 @@ pub(crate) fn hydrate_session_history(
         ui_state,
         &mut pending_assistant_text,
         &mut projected_assistant_chunk_text,
+        &mut pending_assistant_timestamp,
     );
     ui_state.finish_assistant_streaming();
 }
@@ -291,7 +327,10 @@ fn hydrate_diagnostic_event(ui_state: &mut state::MissionControlState, event: &S
     };
     let level =
         sanitized_payload_str(&event.payload, "level").unwrap_or_else(|| "warning".to_string());
-    ui_state.apply_output_event(&OutputEvent::Diagnostic { level, message });
+    ui_state.apply_output_event_at(
+        &OutputEvent::Diagnostic { level, message },
+        Some(event.timestamp),
+    );
 }
 
 fn hydrate_hook_diagnostic_event(ui_state: &mut state::MissionControlState, event: &SessionEvent) {
@@ -328,9 +367,12 @@ fn hydrate_hook_diagnostic_event(ui_state: &mut state::MissionControlState, even
             .unwrap_or(false),
         message,
     };
-    ui_state.apply_output_event(&OutputEvent::HookDiagnostic {
-        diagnostic: Box::new(diagnostic),
-    });
+    ui_state.apply_output_event_at(
+        &OutputEvent::HookDiagnostic {
+            diagnostic: Box::new(diagnostic),
+        },
+        Some(event.timestamp),
+    );
 }
 
 fn provider_context_content_pairs(
@@ -498,9 +540,12 @@ fn hydrate_hook_context_injection_event(
         content,
     );
     if settings.show_in_transcript {
-        ui_state.apply_output_event(&OutputEvent::ProviderContextInjection {
-            metadata: display.clone(),
-        });
+        ui_state.apply_output_event_at(
+            &OutputEvent::ProviderContextInjection {
+                metadata: display.clone(),
+            },
+            Some(event.timestamp),
+        );
     }
     if settings.show_in_activity_tree {
         hydrate_provider_context_injection_activity(
@@ -616,11 +661,15 @@ fn flush_pending_assistant_history(
     ui_state: &mut state::MissionControlState,
     pending_assistant_text: &mut String,
     projected_assistant_chunk_text: &mut String,
+    pending_assistant_timestamp: &mut Option<chrono::DateTime<chrono::Utc>>,
 ) {
     if !pending_assistant_text.is_empty() {
         let text = std::mem::take(pending_assistant_text);
         projected_assistant_chunk_text.push_str(&text);
-        ui_state.apply_output_event(&OutputEvent::AssistantDelta { text });
+        let timestamp = pending_assistant_timestamp.take();
+        ui_state.apply_output_event_at(&OutputEvent::AssistantDelta { text }, timestamp);
+    } else {
+        pending_assistant_timestamp.take();
     }
 }
 
@@ -686,11 +735,14 @@ fn hydrate_subdir_instruction_load_event(
         .and_then(serde_json::Value::as_str)
         .and_then(|call_id| tool_activity_ids.get(call_id))
         .map(|id| id.as_str().to_string());
-    ui_state.apply_output_event(&OutputEvent::SubdirInstructionInjection {
-        path: std::path::PathBuf::from(&path),
-        bytes,
-        parent_activity_id: parent_activity_id.clone(),
-    });
+    ui_state.apply_output_event_at(
+        &OutputEvent::SubdirInstructionInjection {
+            path: std::path::PathBuf::from(&path),
+            bytes,
+            parent_activity_id: parent_activity_id.clone(),
+        },
+        Some(event.timestamp),
+    );
     let id = ActivityId::new(format!(
         "history/subdir-instruction-load/{}",
         event.timestamp.timestamp_micros()
@@ -1765,5 +1817,55 @@ mod tests {
         hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
 
         assert_eq!(ui_state.transcript, vec!["hook: ok".to_string()]);
+    }
+
+    #[test]
+    fn hydrate_history_uses_event_timestamps_for_rows_and_pending_chunks() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "timestamp-history";
+        let event = |event_type: &str, payload: serde_json::Value, second: u32| {
+            let mut event = crate::sessions::SessionEvent::new(
+                event_type,
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            );
+            event.timestamp =
+                chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 3, 4, second).unwrap();
+            event
+        };
+        let events = vec![
+            event("user_input", serde_json::json!({"text":"prompt"}), 1),
+            event("assistant_chunk", serde_json::json!({"text":"answer"}), 2),
+            event(
+                "diagnostic",
+                serde_json::json!({"level":"info","message":"boundary"}),
+                3,
+            ),
+        ];
+        let mut state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut state, &events, &InjectedContentSettings::default());
+
+        assert_eq!(
+            state.transcript,
+            vec![
+                "you: prompt".to_string(),
+                "assistant: answer".to_string(),
+                "info: boundary".to_string(),
+            ]
+        );
+        assert_eq!(
+            state.transcript_timestamp(0),
+            Some(events[0].timestamp.with_timezone(&chrono::Local))
+        );
+        assert_eq!(
+            state.transcript_timestamp(1),
+            Some(events[1].timestamp.with_timezone(&chrono::Local))
+        );
+        assert_eq!(
+            state.transcript_timestamp(2),
+            Some(events[2].timestamp.with_timezone(&chrono::Local))
+        );
     }
 }

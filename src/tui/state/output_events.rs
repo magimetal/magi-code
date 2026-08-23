@@ -3,7 +3,23 @@ use super::*;
 use crate::output::{StreamingRedactor, pending_tool_display_summary};
 
 impl MissionControlState {
+    pub(crate) fn apply_output_event_at(
+        &mut self,
+        event: &OutputEvent,
+        timestamp: Option<chrono::DateTime<chrono::Utc>>,
+    ) {
+        let previous_timestamp = self.transcript_timestamp_context;
+        self.transcript_timestamp_context =
+            timestamp.map(|timestamp| timestamp.with_timezone(&chrono::Local));
+        self.apply_output_event_inner(event);
+        self.transcript_timestamp_context = previous_timestamp;
+    }
+
     pub(crate) fn apply_output_event(&mut self, event: &OutputEvent) {
+        self.apply_output_event_at(event, None);
+    }
+
+    fn apply_output_event_inner(&mut self, event: &OutputEvent) {
         match event {
             OutputEvent::SessionHeader {
                 session_id,
@@ -214,9 +230,12 @@ impl MissionControlState {
         self.finish_hard_stream_boundary();
         let before = self.transcript.len();
         let last = self.transcript.back().cloned();
+        let original_index = self.transcript.len();
+        let timestamp = self.next_transcript_timestamp();
         let drained = transcript::push_error_transcript(&mut self.transcript, message);
-        self.normalize_transcript_indices_after_drain(drained);
         if self.transcript.len() != before || self.transcript.back() != last.as_ref() {
+            let _ = self.finish_transcript_append(original_index, drained, timestamp);
+            self.retain_valid_active_tool_transcripts();
             self.invalidate_transcript_append_cache(drained);
         }
     }
@@ -276,11 +295,41 @@ impl MissionControlState {
         self.context_usage = Some(merge_context_usage(self.context_usage, incoming));
     }
 
-    pub(super) fn push_transcript(&mut self, line: String) {
-        let drained = transcript::push_transcript(&mut self.transcript, line);
+    fn next_transcript_timestamp(&self) -> chrono::DateTime<chrono::Local> {
+        self.transcript_timestamp_context
+            .unwrap_or_else(chrono::Local::now)
+    }
+
+    fn finish_transcript_append(
+        &mut self,
+        original_index: usize,
+        drained: usize,
+        timestamp: chrono::DateTime<chrono::Local>,
+    ) -> Option<usize> {
         self.normalize_transcript_indices_after_drain(drained);
+        let local_index = original_index
+            .checked_sub(drained)
+            .filter(|index| *index < self.transcript.len());
+        if let Some(local_index) = local_index
+            && let Some(absolute_index) = self.transcript_absolute_index(local_index)
+        {
+            self.transcript_timestamps.insert(absolute_index, timestamp);
+        }
+        local_index
+    }
+
+    fn append_transcript_entry(&mut self, line: String) -> (usize, Option<usize>) {
+        let original_index = self.transcript.len();
+        let timestamp = self.next_transcript_timestamp();
+        let drained = transcript::push_transcript(&mut self.transcript, line);
+        let local_index = self.finish_transcript_append(original_index, drained, timestamp);
         self.retain_valid_active_tool_transcripts();
         self.invalidate_transcript_append_cache(drained);
+        (drained, local_index)
+    }
+
+    pub(super) fn push_transcript(&mut self, line: String) {
+        let _ = self.append_transcript_entry(line);
     }
 
     fn start_tool_transcript(&mut self, call: &crate::providers::ToolCall, label: &str) {
@@ -308,9 +357,8 @@ impl MissionControlState {
             activity,
             subagents,
         };
-        let drained = transcript::push_transcript(&mut self.transcript, active.render_line());
-        self.normalize_transcript_indices_after_drain(drained);
-        let index = active.index.saturating_sub(drained);
+        let (_, index) = self.append_transcript_entry(active.render_line());
+        let index = index.unwrap_or(self.transcript.len().saturating_sub(1));
         let absolute_index = self
             .transcript_absolute_index(index)
             .unwrap_or(self.transcript_index_base);
@@ -324,7 +372,6 @@ impl MissionControlState {
             },
         );
         self.active_tool_transcripts.insert(id, active);
-        self.invalidate_transcript_append_cache(drained);
     }
 
     pub(super) fn update_tool_transcript(&mut self, id: &ActivityId, activity: &str) {
@@ -354,10 +401,11 @@ impl MissionControlState {
             self.invalidate_transcript_entry_cache(index);
             return;
         }
-        let index = self.transcript.len();
-        self.push_transcript(normalize_inline_separators(&format!("tool: {final_row}")));
+        let (_, normalized_index) = self
+            .append_transcript_entry(normalize_inline_separators(&format!("tool: {final_row}")));
         if !id.as_str().trim().is_empty() {
-            let normalized_index = index.min(self.transcript.len().saturating_sub(1));
+            let normalized_index =
+                normalized_index.unwrap_or(self.transcript.len().saturating_sub(1));
             let absolute_index = self
                 .transcript_absolute_index(normalized_index)
                 .unwrap_or(self.transcript_index_base);
@@ -378,6 +426,8 @@ impl MissionControlState {
         self.active_tool_transcripts
             .retain(|_, active| (active_start..active_end).contains(&active.index));
         self.transcript_activity_links
+            .retain(|index, _| (active_start..active_end).contains(index));
+        self.transcript_timestamps
             .retain(|index, _| (active_start..active_end).contains(index));
         let valid_subagent_card_batches = self
             .transcript_activity_links
@@ -471,16 +521,8 @@ impl MissionControlState {
             return;
         }
         self.active_assistant_transcript_index = None;
-        let index = self.transcript.len();
-        let drained = transcript::push_transcript(&mut self.transcript, "assistant: ".to_string());
-        self.normalize_transcript_indices_after_drain(drained);
-        self.active_assistant_transcript_index = Some(
-            index
-                .saturating_sub(drained)
-                .min(self.transcript.len().saturating_sub(1)),
-        );
-        self.retain_valid_active_tool_transcripts();
-        self.invalidate_transcript_append_cache(drained);
+        let (_, index) = self.append_transcript_entry("assistant: ".to_string());
+        self.active_assistant_transcript_index = index;
     }
 
     fn append_assistant_visible_delta(&mut self, visible_delta: &str) {
@@ -500,19 +542,8 @@ impl MissionControlState {
             return;
         }
         self.active_assistant_transcript_index = None;
-        let index = self.transcript.len();
-        let drained = transcript::push_transcript(
-            &mut self.transcript,
-            format!("assistant: {visible_delta}"),
-        );
-        self.normalize_transcript_indices_after_drain(drained);
-        self.active_assistant_transcript_index = Some(
-            index
-                .saturating_sub(drained)
-                .min(self.transcript.len().saturating_sub(1)),
-        );
-        self.retain_valid_active_tool_transcripts();
-        self.invalidate_transcript_append_cache(drained);
+        let (_, index) = self.append_transcript_entry(format!("assistant: {visible_delta}"));
+        self.active_assistant_transcript_index = index;
     }
 
     fn reconcile_assistant_text(&mut self, text: &str) {
@@ -526,12 +557,20 @@ impl MissionControlState {
         }
         self.active_assistant_text.clear();
         self.active_assistant_redactor = StreamingRedactor::default();
+        let original_index = self.transcript.len();
+        let timestamp = self.next_transcript_timestamp();
         let (drained, index) = transcript::reconcile_assistant_text(
             &mut self.transcript,
             text,
             self.active_assistant_transcript_index,
         );
         self.normalize_transcript_indices_after_drain(drained);
+        if index == original_index.checked_sub(drained)
+            && let Some(local_index) = index
+            && let Some(absolute_index) = self.transcript_absolute_index(local_index)
+        {
+            self.transcript_timestamps.insert(absolute_index, timestamp);
+        }
         self.active_assistant_transcript_index = None;
         self.pending_assistant_completion_index = index;
         self.invalidate_transcript_changed_entry_cache(drained, index);
@@ -570,17 +609,8 @@ impl MissionControlState {
             self.invalidate_transcript_entry_cache(index);
             return;
         }
-        let index = self.transcript.len();
-        let drained =
-            transcript::push_transcript(&mut self.transcript, format!("thinking: {visible_delta}"));
-        self.normalize_transcript_indices_after_drain(drained);
-        self.active_thinking_transcript_index = Some(
-            index
-                .saturating_sub(drained)
-                .min(self.transcript.len().saturating_sub(1)),
-        );
-        self.retain_valid_active_tool_transcripts();
-        self.invalidate_transcript_append_cache(drained);
+        let (_, index) = self.append_transcript_entry(format!("thinking: {visible_delta}"));
+        self.active_thinking_transcript_index = index;
     }
 
     fn reconcile_thinking_summary(
@@ -623,6 +653,9 @@ impl MissionControlState {
         {
             let active_absolute_index = self.transcript_absolute_index(active_index);
             self.transcript.pop_back();
+            if let Some(active_absolute_index) = active_absolute_index {
+                self.transcript_timestamps.remove(&active_absolute_index);
+            }
             self.active_thinking_transcript_index = None;
             self.retain_valid_active_tool_transcripts();
             if let Some(active_absolute_index) = active_absolute_index {
@@ -684,18 +717,14 @@ impl MissionControlState {
             self.invalidate_transcript_entry_cache(index);
             return;
         }
-        let index = self.transcript.len();
-        let drained = transcript::push_transcript(&mut self.transcript, final_line);
-        self.normalize_transcript_indices_after_drain(drained);
-        let local_index = index
-            .saturating_sub(drained)
-            .min(self.transcript.len().saturating_sub(1));
-        if let Some(identity_key) = identity_key {
+        let (_, local_index) = self.append_transcript_entry(final_line);
+        if let Some(identity_key) = identity_key
+            && let Some(local_index) = local_index
+        {
             self.thinking_transcript_identities
                 .insert(identity_key, local_index);
         }
         self.active_thinking_transcript_index = None;
-        self.invalidate_transcript_append_cache(drained);
     }
 
     pub(super) fn upsert_activity_final_preview(
