@@ -175,6 +175,7 @@ pub(crate) struct LastSessionHeader {
 pub(crate) struct MissionControlState {
     // layout/activity tree
     pub(crate) layout_mode: TuiLayoutMode,
+    pub(crate) activity_column_hidden: bool,
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
     pub(crate) roots: Vec<ActivityId>,
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,

@@ -40,14 +40,16 @@ fn render_places_activity_tree_above_detail_with_wider_transcript() {
 
     let area = Rect::new(0, 0, 100, 30);
     let layout = layout_for(area, &state);
+    let activity_tree = layout.activity_tree.expect("activity tree");
+    let detail = layout.detail.expect("detail");
     assert_eq!(
         state.layout_mode,
         crate::tui::state::TuiLayoutMode::TranscriptFocused
     );
-    assert!(layout.transcript.width > layout.activity_tree.width);
-    assert_eq!(layout.activity_tree.width, layout.detail.width);
-    assert_eq!(layout.activity_tree.x, layout.detail.x);
-    assert!(layout.activity_tree.y < layout.detail.y);
+    assert!(layout.transcript.width > activity_tree.width);
+    assert_eq!(activity_tree.width, detail.width);
+    assert_eq!(activity_tree.x, detail.x);
+    assert!(activity_tree.y < detail.y);
 
     let backend = TestBackend::new(100, 30);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
