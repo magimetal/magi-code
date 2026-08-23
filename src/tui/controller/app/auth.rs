@@ -219,6 +219,8 @@ impl MissionControlApp {
         self.active_run = true;
         let cancel = Arc::new(AtomicBool::new(false));
         let outcome = Arc::new(WorkerOutcomeState::default());
+        ui_state.active_worker_id = Some(outcome.worker_id());
+        ui_state.last_run_finished_worker_id = None;
         let worker_cancel = Arc::clone(&cancel);
         let worker_outcome = Arc::clone(&outcome);
         let (manual_tx, manual_rx) = mpsc::channel();

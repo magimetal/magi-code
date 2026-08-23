@@ -8,7 +8,25 @@ Use the opt-in ratatui Mission Control interface, activity tree, transcript, mod
 
 ## Details
 
-`magi-code --tui` launches the opt-in Mission Control interface. When launched with an [initial prompt](commands-and-interfaces.md), Mission Control prefills it and submits it unchanged after startup policy/config loading succeeds. Initial input is submitted only if untouched; editing, clearing, or submitting it during startup cancels auto-submit. Startup failure leaves the input available without submission. For non-interactive use, pipes, or automation, use `--print`.
+### Startup and readiness
+
+CLI setup still runs before Mission Control: it loads settings/config and instructions, discovers skills, and performs session setup/discovery. It schedules automatic session pruning before entering the interactive TUI runtime on an unjoined background thread; pruning may overlap interactive startup and is not readiness-critical. The first-frame/edit responsiveness contract begins at that boundary; it is not a whole-process startup guarantee.
+
+At that boundary, `magi-code --tui` draws its first frame before the Mission Control readiness loader finishes. The prompt is focused and editable immediately. The accepted latency gate is a strict controlled `TestBackend` `<50 ms>` measurement from process-side edit receipt through bounded post-drain/state projection to completed Ratatui draw. The `<16 ms>` edit-to-draw target is non-gating and remains unverified on a physical terminal; the measurement does not cover physical terminal write/flush, and no physical TTY test has been performed.
+
+Before a prompt can execute, critical readiness uses the current settings/policy snapshot, resolves the selected primary-agent profile (or explicit no-selection), loads enabled subagent profiles, and connects, initializes, and runs `tools/list` for every configured enabled MCP server. Autocomplete candidates, session titles, Git/branch lookup, and other display-only decoration do not hold execution. Decoration is best effort and may be detached after a short shutdown grace. Failures in the selected primary agent, enabled subagent profiles, or strict MCP startup prevent execution; non-selected/disabled profile diagnostics and decoration warn without blocking. Mission Control's MCP startup gate is intentionally stricter than `magi-code mcp list`, classic shell, and other best-effort MCP diagnostics; see [MCP stdio and HTTP tools](mcp-stdio-tools.md).
+
+### Startup prompt queue
+
+During readiness, one normal prompt can be accepted. The accepted prompt is immutable; the editor clears, and later typing continues as a separate draft. A second normal submission is rejected without replacing either the queued prompt or the draft. `Alt-C` cancels the queued prompt and preserves the draft. `/help` and `/quit` remain immediate; all other slash commands are blocked until readiness. After readiness, an input fence confirms that no later input changed the queue decision, then the queued prompt runs exactly once. An untouched `--prompt` follows this same queue and fence rather than a separate eager-submit path.
+
+If an execution-critical startup item fails, Mission Control restores the terminal, exits nonzero, and never runs the queued prompt. The one-item startup queue is separate from active-run steering. For non-interactive use, pipes, or automation, use `--print`.
+
+### Exit and cleanup limits
+
+Mission Control restores the terminal before worker cleanup. On exit or critical failure, cancellation is requested first; critical startup and provider workers each have a 2 s cleanup join bound before detach/error. Decorative work has only a short shutdown grace and may be detached. A detached non-cooperative startup or provider worker is not covered by a no-side-effects guarantee; user-facing behavior is limited to terminal restoration and bounded worker handling.
+
+HTTP MCP uses blocking POST/body operations. Once an HTTP POST is in flight it cannot be interrupted by cancellation, and `notifications/initialized` uses the same path. The 2 s critical join may detach a worker before the server's configured request timeout; that detached worker can remain in the call until the timeout (30 s by default, 300 s maximum), so cancellation is not observed in flight. The terminal is restored first. Cancellation before the request starts, and stdio/pending-response paths, remain responsive.
 
 The prompt border displays running status/cancel actions on upper left and prompt/agent controls on lower left. Lower-right metadata keeps right alignment and shows live context usage as `Ctx   5%/272k`, followed by provider/model/thinking metadata when available; `[Alt-M]` changes model and `[Alt-T]` changes thinking level. Context usage remains visible while a new prompt starts, then refreshes as estimates arrive; switching models or sessions hides usage until the new context is known. Login fallback remains visible when no provider is ready. Footer left shows `Cwd: <cwd> • Branch: <branch>` when a branch is available; footer right shows `MAGI-CODE vX.Y.Z`.
 
@@ -24,7 +42,7 @@ When tool-call hooks are enabled and `hooks.show_in_tui` is `true`, matching bef
 
 | Key | Behavior |
 | --- | --- |
-| `Enter` | Submit prompt when Prompt is focused. Accept autocomplete when suggestions are visible. |
+| `Enter` | Submit prompt when Prompt is focused. During startup, accept one normal prompt into the startup queue. Accept autocomplete when suggestions are visible. |
 | `Shift-Enter` | Insert newline in prompt. |
 | `Ctrl-C` | Clear input, or exit when input is empty. |
 | `Ctrl-D` | Exit. |
@@ -39,7 +57,7 @@ When tool-call hooks are enabled and `hooks.show_in_tui` is `true`, matching bef
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Switch to activity-focused columns, or restore transcript-focused columns. `Alt-Right` / `Alt-Left` remain secondary aliases where terminals deliver them. |
 | `F1` or `/help` | Toggle/open help overlay. |
 | `Up` / `Down` | Route by focused pane or active modal/autocomplete: prompt cursor, transcript scroll, Activity selection, selected activity detail scroll, suggestions, or picker rows. |
-| `Alt-E` / `Alt-C` | Expand or collapse all activities. While a prompt is running, `Alt-C` instead requests cancellation of that active prompt and does not submit editor text. |
+| `Alt-E` / `Alt-C` | Expand or collapse all activities. While a prompt is running, `Alt-C` requests cancellation of that active prompt; during startup, it cancels the queued prompt and preserves the current draft. Neither action submits editor text. |
 | `Alt-F` / `Alt-R` | Select the first failed or running activity. |
 | Left click | Select transcript text, expand/collapse Activity Detail metadata, or activate subagent card task, Follow live, and Open transcript controls. |
 

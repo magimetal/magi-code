@@ -3,7 +3,7 @@
 - **Status:** Completed
 - **Date:** 2026-06-20
 - **Author:** Magi Metal
-- **Related:** [PRD-0004](0004-opt-in-mission-control-tui.md), [PRD-0005](0005-live-tui-streaming-assistant-tool-events.md), [PRD-0059](0059-live-tokenizer-backed-tui-context-usage-projection.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md)
+- **Related:** [PRD-0004](0004-opt-in-mission-control-tui.md), [PRD-0005](0005-live-tui-streaming-assistant-tool-events.md), [PRD-0059](0059-live-tokenizer-backed-tui-context-usage-projection.md), [PRD-0077](0077-mission-control-interactive-startup-and-queued-prompts.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md)
 - **Supersedes:** N/A
 
 ## Problem Statement
@@ -66,6 +66,10 @@ This is a user-facing behavior change for the opt-in Mission Control TUI. The pr
 - **Documentation/tests (`README.md`, focused Rust tests):** Update docs when behavior ships and add coverage for redraw scheduling or visible-state invalidation where testable.
 - **Related ADRs:** No new ADR required for PRD creation. Existing Mission Control architecture is covered by [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md); implementation should only create an ADR if it materially changes TUI/runtime architecture or event contracts.
 
+### Follow-on startup scope
+
+Follow-on startup behavior is specified by [PRD-0077](0077-mission-control-interactive-startup-and-queued-prompts.md). It reuses this PRD's immediate-render contract for the first interactive frame and adds readiness, startup queue, and input-fence semantics; it does not rewrite this completed PRD's render-speed history. PRD-0077's controlled timing evidence is narrower than physical-terminal latency: the accepted `TestBackend` gate is strict `<50 ms>` through process-side input receipt, post-drain/state projection, and completed Ratatui draw; `<16 ms>` remains a non-gating, unverified physical-terminal target, and no physical TTY test has been performed.
+
 ## UX Notes
 
 - Immediate means no deliberate waiting after a renderable state change is received. It does not mean impossible zero-latency terminal I/O.
@@ -86,3 +90,4 @@ This is a user-facing behavior change for the opt-in Mission Control TUI. The pr
 - 2026-06-20: Status reverted to Active after execution review found blocking correctness issues and manual real-TTY paint validation remained unexercised.
 - 2026-06-20: Implementation removed production visual pacing and fixed poll delays, added unified event wake loop, preserved bounded preview backpressure, and verified automated acceptance suite. Manual real-TTY paint validation not exercised in API harness.
 - 2026-06-20: Draft created for Mission Control immediate render speed behavior change.
+- 2026-08-23: Added [PRD-0077](0077-mission-control-interactive-startup-and-queued-prompts.md) as the follow-on startup/readiness scope; the completed render-speed record remains unchanged.

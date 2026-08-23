@@ -9,6 +9,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Updated agent tool guidance to favor bounded, focused discovery and reads while avoiding large batched or repeated output.
+- Mission Control now paints an interactive first frame while critical startup readiness loads and accepts one immutable startup prompt with deterministic draft, cancel, and slash-command behavior.
+- Mission Control uses a strict all-enabled-MCP readiness gate with terminal-first fatal cleanup, while other interfaces remain best effort; bounded input, drain, and fence behavior has a strict controlled TestBackend `<50 ms>` edit-receipt-to-completed-draw gate.
+
 ### Added
 
 - Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.

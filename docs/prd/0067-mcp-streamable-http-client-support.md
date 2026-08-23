@@ -3,7 +3,7 @@
 - **Status:** Completed
 - **Date:** 2026-06-21
 - **Author:** Magi Metal
-- **Related:** [Implementation plan](../plans/mcp-streamable-http-phase-2.md), [PRD-0066](0066-mcp-stdio-tools-client-support.md), [ADR-0045](../adr/0045-mcp-stdio-client-tools.md)
+- **Related:** [Implementation plan](../plans/mcp-streamable-http-phase-2.md), [PRD-0066](0066-mcp-stdio-tools-client-support.md), [PRD-0077](0077-mission-control-interactive-startup-and-queued-prompts.md), [ADR-0045](../adr/0045-mcp-stdio-client-tools.md)
 - **Supersedes:** N/A
 
 ## Problem Statement
@@ -133,6 +133,10 @@ Phase 2 needs a narrow remote MCP slice: Streamable HTTP transport, tools-only c
 - Security copy should be direct: put secrets in environment variables, not `settings.json`; magi-code redacts header values everywhere.
 - Unsupported capabilities should be explicit. Phase 2 does not imply OAuth, resources, prompts, sampling, elicitation, WebSocket, legacy SSE, server mode, or dynamic route refresh support.
 
+### Mission Control startup integration
+
+The Phase 2 best-effort HTTP-server failure behavior remains authoritative for classic/print agent execution and standalone MCP diagnostics. [PRD-0077](0077-mission-control-interactive-startup-and-queued-prompts.md) permits a stricter Mission Control gate: every configured enabled HTTP or stdio MCP server must connect, initialize, and discover tools before a startup-queued prompt can execute. A critical failure restores the terminal before bounded worker cleanup, exits nonzero, and does not run the queue. HTTP blocking POST/body operations, including `notifications/initialized`, cannot be interrupted once in flight and can keep the underlying critical worker until the configured request timeout (30 s default, 300 s maximum); pre-request cancellation and stdio/pending-response paths remain responsive. Classic/print and standalone diagnostics retain their best-effort behavior; this forward integration note does not revise Phase 2's completed transport or acceptance history.
+
 ## Open Questions
 
 - Real-world server compatibility may require small JSON Schema normalization refinements after testing against cloud-hosted MCP providers.
@@ -143,3 +147,4 @@ Phase 2 needs a narrow remote MCP slice: Streamable HTTP transport, tools-only c
 
 - 2026-06-21: Marked Completed after Phase 2 implementation landed; acceptance criteria satisfied with 1833 tests passing.
 - 2026-06-21: Active PRD created for MCP Phase 2 Streamable HTTP client support.
+- 2026-08-23: Added the forward Mission Control startup link and clarified its interface-specific strict MCP gate without changing Phase 2 history.

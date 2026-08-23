@@ -38,11 +38,11 @@ fn footer_left_text(state: &MissionControlState) -> String {
     text
 }
 
-fn footer_right_text(state: &MissionControlState) -> String {
+fn footer_right_text(_state: &MissionControlState) -> String {
     let base = format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"));
     #[cfg(any(test, debug_assertions))]
     {
-        if let Some(perf) = state.perf.footer_text() {
+        if let Some(perf) = _state.perf.footer_text() {
             return format!("{perf}{PADDED_INLINE_SEPARATOR}{base}");
         }
     }
@@ -165,9 +165,11 @@ mod tests {
             state.perf.set_backlog_after_drain(2);
             state.perf.set_backlog_before_draw(1);
             state.perf.record_draw_us(2100);
+            state.perf.record_prompt_edit_to_draw_us(17_300);
         }
         let text = footer_right_text(&state);
         assert!(text.contains("perf drain 0.4/0.4ms draw 2.1/2.1ms cards 1 backlog 3/2/1"));
+        assert!(text.contains("edit->draw 17.3ms"));
         assert!(text.contains("MAGI-CODE v"));
     }
 }

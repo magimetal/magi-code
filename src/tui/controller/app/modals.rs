@@ -599,22 +599,10 @@ impl MissionControlApp {
     ) {
         match crate::config::set_mcp_server_enabled(&self.config.paths, name, enabled) {
             Ok(()) => {
-                self.mcp = crate::config::read_settings(&self.config.paths)
-                    .ok()
-                    .and_then(|settings| {
-                        (!settings.mcp_servers.is_empty()).then(|| {
-                            std::sync::Arc::new(std::sync::Mutex::new(
-                                crate::mcp::manager::McpManager::from_settings_with_paths(
-                                    &settings.mcp_servers,
-                                    Some(&self.config.paths.root),
-                                ),
-                            ))
-                        })
-                    });
                 ui_state.status = if enabled {
-                    format!("MCP server enabled: {name}; takes effect now")
+                    format!("MCP server enabled: {name}; takes effect next magi-code launch")
                 } else {
-                    format!("MCP server disabled: {name}; takes effect now")
+                    format!("MCP server disabled: {name}; takes effect next magi-code launch")
                 };
             }
             Err(error) => {

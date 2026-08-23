@@ -92,6 +92,8 @@ Fields:
 | `enabled` | Optional; defaults to `true`. Disabled servers are skipped. |
 | `timeout` | Optional seconds per request; defaults to `30`, max `300`. |
 
+HTTP `timeout` bounds each request. Cancellation is checked before and around an HTTP request, but an in-flight blocking POST/body cannot be interrupted; `notifications/initialized` uses the same path. Stdio and pending-response waits remain cancellation-responsive.
+
 Server ids must use ASCII letters, digits, `_`, or `-`, and cannot contain `__`.
 
 ## HTTP security rules
@@ -165,6 +167,12 @@ magi-code mcp test remote_search
 
 Starts only the selected server, runs initialize and `tools/list`, prints server name/version/protocol plus discovered tool names/descriptions, then shuts down. For HTTP servers, shutdown sends best-effort session `DELETE` when the server issued an MCP session id. It exits non-zero for missing, disabled, spawn/connect, initialize, or list failures.
 
+### Startup policy by interface
+
+The completed MCP phases use best-effort per-server behavior for classic/print agent execution and for `magi-code mcp list` and `magi-code mcp test`: one broken server is reported without making unrelated servers unusable. Mission Control may apply a stricter launch gate, as defined by [PRD-0077](../prd/0077-mission-control-interactive-startup-and-queued-prompts.md): every configured enabled MCP server must connect, initialize, and discover tools before a queued prompt can run. An execution-critical failure restores the terminal, exits nonzero, and never runs that queue. The strict path's first-success/second-canceled stdio cleanup is covered by tests; this interface-specific policy does not change the completed MCP transport or diagnostic contracts above.
+
+Mission Control requests cancellation before cleanup. Critical/provider worker joins are bounded at 2 s each before detach/error, but an in-flight HTTP POST/body—including `notifications/initialized`—cannot observe cancellation. The 2 s critical join may detach the worker while it remains subject to that server's configured request timeout (30 s default, 300 s maximum). Terminal restoration happens first. Pre-request cancellation and stdio/pending-response paths remain responsive; a detached non-cooperative worker is not a no-side-effects guarantee.
+
 ## Supported MCP surface
 
 Supported now:
@@ -187,6 +195,7 @@ Not supported yet:
 
 ## Related docs
 
+- [PRD-0077: Mission Control Interactive Startup and Queued Prompts](../prd/0077-mission-control-interactive-startup-and-queued-prompts.md)
 - [PRD-0066: MCP Stdio Tools Client Support](../prd/0066-mcp-stdio-tools-client-support.md)
 - [PRD-0067: MCP Streamable HTTP Client Support](../prd/0067-mcp-streamable-http-client-support.md)
 - [ADR-0045: MCP Stdio Client Tools](../adr/0045-mcp-stdio-client-tools.md)

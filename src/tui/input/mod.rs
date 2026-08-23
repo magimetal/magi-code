@@ -185,6 +185,7 @@ pub(crate) enum InputAction {
     ConfirmRewind,
     CancelRewind,
     CancelRunningPrompt,
+    CancelStartupPrompt,
     OpenSetModel,
     Exit,
 }
@@ -392,19 +393,24 @@ fn handle_key_inner_at(
         sessions_modal: sessions_modal_viewport,
         models_modal: models_modal_viewport,
     };
+    let is_alt_c = key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::ALT;
+    if is_alt_c {
+        if state.running_prompt_cancelable() {
+            clear_standalone_ctrl_after_non_standalone_key(key, state);
+            return InputAction::CancelRunningPrompt;
+        }
+        if state.startup_prompt_queued {
+            clear_standalone_ctrl_after_non_standalone_key(key, state);
+            return InputAction::CancelStartupPrompt;
+        }
+    }
+
     if let Some(action) = modal::handle_modal_key(key, state, modal_viewports) {
         clear_standalone_ctrl_after_non_standalone_key(key, state);
         return action;
     }
 
     clear_standalone_ctrl_after_non_standalone_key(key, state);
-
-    if state.running_prompt_cancelable()
-        && key.code == KeyCode::Char('c')
-        && key.modifiers == KeyModifiers::ALT
-    {
-        return InputAction::CancelRunningPrompt;
-    }
 
     if state.is_prompt_focused() && state.autocomplete_visible() {
         match (key.code, key.modifiers) {

@@ -689,14 +689,20 @@ mod tests {
             }))
             .unwrap();
         sender
-            .send(TuiEvent::RunFinished { final_event: None })
+            .send(TuiEvent::RunFinished {
+                worker_id: 0,
+                final_event: None,
+            })
             .unwrap();
 
         preserve_critical_tui_events(&receiver, &sender).unwrap();
 
         assert!(matches!(
             receiver.try_recv(),
-            Ok(TuiEvent::RunFinished { final_event: None })
+            Ok(TuiEvent::RunFinished {
+                worker_id: 0,
+                final_event: None,
+            })
         ));
         assert!(receiver.try_recv().is_err());
     }

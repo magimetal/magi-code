@@ -4,6 +4,9 @@ use super::*;
 struct DrainLoopBudgetState {
     draw_before_next_drain: bool,
     continue_after_pending_draw: bool,
+    input_paint_barrier: bool,
+    #[cfg(any(test, debug_assertions))]
+    input_paint_started: Option<Instant>,
 }
 
 impl DrainLoopBudgetState {
@@ -11,18 +14,55 @@ impl DrainLoopBudgetState {
         !self.draw_before_next_drain
     }
 
-    fn apply_outcome(&mut self, outcome: &DrainOutcome, redraw_intent: &mut RedrawIntent) {
-        if outcome.result.changed {
-            redraw_intent.request_immediate();
+    fn request_input_paint(
+        &mut self,
+        redraw_intent: &mut RedrawIntent,
+        perf_enabled: bool,
+        input_received_at: Instant,
+    ) {
+        self.input_paint_barrier = true;
+        #[cfg(any(test, debug_assertions))]
+        if perf_enabled {
+            let earliest = self
+                .input_paint_started
+                .map_or(input_received_at, |started| started.min(input_received_at));
+            self.input_paint_started = Some(earliest);
         }
-        if outcome.exhausted && outcome.result.changed {
+        #[cfg(not(any(test, debug_assertions)))]
+        let _ = (perf_enabled, input_received_at);
+        redraw_intent.request_immediate();
+    }
+
+    #[cfg(test)]
+    fn request_input_paint_at(&mut self, redraw_intent: &mut RedrawIntent, started: Instant) {
+        self.request_input_paint(redraw_intent, true, started);
+    }
+
+    fn input_paint_barrier_pending(&self) -> bool {
+        self.input_paint_barrier
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    fn take_input_paint_started(&mut self) -> Option<Instant> {
+        self.input_paint_started.take()
+    }
+
+    fn apply_outcome(&mut self, outcome: &DrainOutcome) -> bool {
+        let changed = outcome.result.changed;
+        if outcome.exhausted && changed {
             self.draw_before_next_drain = true;
             self.continue_after_pending_draw = true;
         }
+        changed
     }
 
     fn after_draw(&mut self) -> bool {
         self.draw_before_next_drain = false;
+        self.input_paint_barrier = false;
+        #[cfg(any(test, debug_assertions))]
+        {
+            self.input_paint_started = None;
+        }
         std::mem::take(&mut self.continue_after_pending_draw)
     }
 }
@@ -36,73 +76,261 @@ fn accepted_prompt_key_burst_text(
         .flatten()
 }
 
-fn initial_prompt_text_and_cursor(prompt: Option<&str>) -> (String, usize) {
-    let text = prompt.unwrap_or_default().to_string();
-    let cursor = text.len();
-    (text, cursor)
+#[inline]
+fn tui_perf_enabled(_state: &state::MissionControlState) -> bool {
+    #[cfg(any(test, debug_assertions))]
+    {
+        _state.perf.enabled()
+    }
+    #[cfg(not(any(test, debug_assertions)))]
+    {
+        false
+    }
 }
-fn draw_initial_frame<B>(
+
+fn draw_frame<B>(
     terminal: &mut ratatui::Terminal<B>,
     state: &mut state::MissionControlState,
-) -> Result<()>
+    last_area: &mut ratatui::layout::Rect,
+    _receiver: &Receiver<TuiEvent>,
+    redraw_intent: &mut RedrawIntent,
+    drain_budget_state: &mut DrainLoopBudgetState,
+) -> Result<bool>
 where
     B: ratatui::backend::Backend,
     B::Error: Send + Sync + 'static,
 {
-    terminal.draw(|frame| render::draw(frame, state))?;
-    Ok(())
+    #[cfg(any(test, debug_assertions))]
+    let input_paint_started = drain_budget_state.take_input_paint_started();
+    state.begin_final_assistant_plain_first_paint();
+    #[cfg(any(test, debug_assertions))]
+    let draw_started = if state.perf.enabled() {
+        state.perf.set_backlog_before_draw(_receiver.len());
+        state.perf.reset_projected_cards();
+        Some(Instant::now())
+    } else {
+        None
+    };
+    let draw_result = terminal.draw(|frame| {
+        *last_area = frame.area();
+        render::draw(frame, state);
+    });
+    #[cfg(any(test, debug_assertions))]
+    if draw_result.is_ok() {
+        let completed_at = Instant::now();
+        if let Some(started) = draw_started {
+            state
+                .perf
+                .record_draw_us(completed_at.duration_since(started).as_micros() as u64);
+        }
+        if let Some(started) = input_paint_started {
+            state.perf.record_prompt_edit_to_draw_us(
+                completed_at.duration_since(started).as_micros() as u64,
+            );
+        }
+    }
+    draw_result?;
+    redraw_intent.clear();
+    let continue_after_pending_draw = drain_budget_state.after_draw();
+    let final_plain_refresh = state.finish_final_assistant_plain_first_paint();
+    if final_plain_refresh {
+        redraw_intent.request_immediate();
+    }
+    Ok(continue_after_pending_draw || final_plain_refresh)
 }
 
-fn load_startup_data(
-    config: EffectiveConfig,
-    manager: SessionManager,
-    active_session_id: Option<String>,
-    cwd: PathBuf,
-    skills: SkillDiscovery,
-    model: String,
-    provider: String,
-) -> anyhow::Result<TuiStartupLoaded> {
-    let settings = crate::config::read_settings(&config.paths)?;
-    let subagent_profile_discovery =
-        crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
-    let primary_agent_discovery =
-        crate::primary_agents::discover_primary_agent_profiles(&config.paths.primary_agents);
-    let (persisted_primary_agent, persisted_primary_agent_error) =
-        match crate::config::selected_primary_agent(&config.paths) {
-            Ok(selected) => (selected, None),
-            Err(error) => (None, Some(error.to_string())),
-        };
-    let active_latest_title = active_session_id.and_then(|active_id| {
-        manager
-            .list_metadata_summaries()
-            .ok()?
-            .into_iter()
-            .find(|summary| summary.session.id() == active_id)
-            .and_then(|summary| summary.latest_title)
-    });
-    let file_autocomplete_candidates =
-        tui_file_autocomplete_candidates(&cwd, config.file_autocomplete_respects_gitignore);
-    let skill_autocomplete_candidates = tui_skill_autocomplete_candidates(&skills);
-    let thinking_levels = cached_thinking_levels_for_model(
-        &config.paths,
-        &provider,
-        &model,
-        crate::thinking::capability_scope_for_provider(&config.custom_providers, &provider),
-    );
-    let footer_git_branch = crate::tui::sessions::commands::current_git_branch(&cwd);
-    Ok(TuiStartupLoaded {
-        settings,
-        subagent_profile_discovery,
-        primary_agent_discovery,
-        persisted_primary_agent,
-        persisted_primary_agent_error,
-        active_latest_title,
-        file_autocomplete_candidates,
-        skill_autocomplete_candidates,
-        thinking_levels,
-        footer_git_branch,
-    })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StartupInputBoundary {
+    remaining: usize,
 }
+
+impl StartupInputBoundary {
+    fn capture(pending_input_events: usize, queued_input_events: usize) -> Self {
+        Self {
+            remaining: pending_input_events.saturating_add(queued_input_events),
+        }
+    }
+
+    fn is_complete(self) -> bool {
+        self.remaining == 0
+    }
+
+    fn consume(&mut self) {
+        self.remaining = self.remaining.saturating_sub(1);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PostDrainFlow {
+    Continue,
+    Exit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PostDrainProcessing {
+    flow: PostDrainFlow,
+    redraw_requested: bool,
+    skip_loop: bool,
+}
+
+struct PostDrainContext<'a> {
+    receiver: &'a Receiver<TuiEvent>,
+    input_events: &'a TerminalInputBridge,
+    terminal_area: ratatui::layout::Rect,
+    pending_input_events: &'a mut VecDeque<TerminalInputEvent>,
+    drain_budget_state: &'a mut DrainLoopBudgetState,
+    finish_completed_worker: bool,
+}
+
+impl MissionControlApp {
+    fn process_post_drain(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_outcome: &mut DrainOutcome,
+        autocomplete_candidates: &mut Vec<state::AutocompleteCandidate>,
+        context: PostDrainContext<'_>,
+    ) -> Result<PostDrainProcessing> {
+        let mut redraw_requested = false;
+        if self.handle_model_catalog_drain(ui_state, &drain_outcome.result) {
+            redraw_requested = true;
+        }
+
+        // The control receiver is intentionally handled before terminal input
+        // in the biased select below. When critical readiness and input meet,
+        // capture only the events accepted at this boundary and keep the
+        // readiness result deferred until that finite prefix has gone through
+        // Loading policy. Later input does not extend the boundary, so a
+        // replenished input queue cannot starve readiness.
+        let critical_result_available = self.startup_readiness == StartupReadiness::Loading
+            && (!drain_outcome.result.startup_critical_loaded.is_empty()
+                || !self.deferred_startup_critical_loaded.is_empty());
+        if critical_result_available && self.startup_input_boundary.is_none() {
+            self.startup_input_boundary = Some(StartupInputBoundary::capture(
+                context.pending_input_events.len(),
+                context.input_events.receiver.len(),
+            ));
+        }
+        let startup_input_boundary_open = self
+            .startup_input_boundary
+            .is_some_and(|boundary| !boundary.is_complete());
+        if startup_input_boundary_open {
+            self.deferred_startup_critical_loaded
+                .append(&mut drain_outcome.result.startup_critical_loaded);
+        } else if !self.deferred_startup_critical_loaded.is_empty() {
+            let deferred = std::mem::take(&mut self.deferred_startup_critical_loaded);
+            drain_outcome
+                .result
+                .startup_critical_loaded
+                .splice(0..0, deferred);
+        }
+
+        // Classify an untouched --prompt while the app is still Loading. This
+        // deliberately happens before applying a readiness result, so a
+        // normal prompt follows the same queue path as typed input and slash
+        // commands cannot become deferred startup work.
+        self.request_initial_prompt_flush(context.input_events)?;
+        match self.submit_initial_prompt_if_ready(
+            ui_state,
+            context.receiver,
+            context.terminal_area,
+            &context.input_events.receiver,
+            context.pending_input_events,
+        )? {
+            Some(actions::AppControlFlow::Exit) => {
+                return Ok(PostDrainProcessing {
+                    flow: PostDrainFlow::Exit,
+                    redraw_requested,
+                    skip_loop: false,
+                });
+            }
+            Some(actions::AppControlFlow::Continue) => redraw_requested = true,
+            None => {}
+        }
+        if let Some(error) = self.startup_failure.clone() {
+            return Err(anyhow::anyhow!(error));
+        }
+
+        if self.handle_startup_drain(ui_state, &mut drain_outcome.result, autocomplete_candidates) {
+            redraw_requested = true;
+        }
+        if self.startup_readiness != StartupReadiness::Loading {
+            self.startup_input_boundary = None;
+        }
+        self.check_startup_worker_health(ui_state);
+        if let Some(error) = self.startup_failure.clone() {
+            return Err(anyhow::anyhow!(error));
+        }
+        if self.handle_background_session_drain(ui_state, &drain_outcome.result, context.receiver) {
+            redraw_requested = true;
+        }
+
+        // A queued normal prompt may become launchable after the critical
+        // readiness result above. It still needs the painted frame and input
+        // fence checks in submit_initial_prompt_if_ready.
+        self.request_initial_prompt_flush(context.input_events)?;
+        match self.submit_initial_prompt_if_ready(
+            ui_state,
+            context.receiver,
+            context.terminal_area,
+            &context.input_events.receiver,
+            context.pending_input_events,
+        )? {
+            Some(actions::AppControlFlow::Exit) => {
+                return Ok(PostDrainProcessing {
+                    flow: PostDrainFlow::Exit,
+                    redraw_requested,
+                    skip_loop: false,
+                });
+            }
+            Some(actions::AppControlFlow::Continue) => redraw_requested = true,
+            None => {}
+        }
+        if let Some(error) = self.startup_failure.clone() {
+            return Err(anyhow::anyhow!(error));
+        }
+        if self.sync_steering_feedback(ui_state) {
+            redraw_requested = true;
+        }
+        let run_finished_worker_ids = drain_outcome.result.run_finished_worker_ids.clone();
+        let model_catalog_finished = drain_outcome.result.model_catalog_finished;
+        for worker_id in run_finished_worker_ids {
+            if self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.outcome.worker_id() == worker_id)
+            {
+                self.active_run = false;
+                if self.join_completed_worker(ui_state) {
+                    redraw_requested = true;
+                }
+            }
+        }
+        if context.finish_completed_worker
+            && self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.handle.is_finished())
+            && self.finish_worker_if_ready(ui_state)
+        {
+            redraw_requested = true;
+        }
+        if context.drain_budget_state.apply_outcome(drain_outcome) {
+            redraw_requested = true;
+        }
+        if model_catalog_finished {
+            self.model_catalog_loading = false;
+        }
+        let skip_loop = drain_outcome.exhausted
+            && !drain_outcome.result.changed
+            && context.pending_input_events.is_empty();
+        Ok(PostDrainProcessing {
+            flow: PostDrainFlow::Continue,
+            redraw_requested,
+            skip_loop,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingSessionPreview {
     request_id: u64,
@@ -123,6 +351,7 @@ enum PendingModelCatalogConsumer {
 
 pub(crate) struct MissionControlApp {
     pub(crate) config: EffectiveConfig,
+    pub(crate) settings: crate::config::Settings,
     pub(crate) instructions: Vec<InstructionFile>,
     pub(crate) discovered_skills: SkillDiscovery,
     pub(crate) subagent_profile_discovery: crate::subagents::profiles::SubagentProfileDiscovery,
@@ -132,7 +361,9 @@ pub(crate) struct MissionControlApp {
     pub(crate) events: Sender<TuiEvent>,
     pub(crate) active_run: bool,
     pub(crate) last_steering_pending_count: usize,
-    pub(crate) worker: Option<WorkerState>,
+    pub(in crate::tui) worker: Option<WorkerState>,
+    startup_cancel: Arc<AtomicBool>,
+    startup_critical_event_sent: Arc<AtomicBool>,
     pub(crate) model_catalog_loading: bool,
     pub(crate) next_model_catalog_request_id: u64,
     pub(crate) next_usage_request_id: u64,
@@ -143,16 +374,26 @@ pub(crate) struct MissionControlApp {
     pub(crate) disabled_subagent_profiles:
         std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) mcp: Option<std::sync::Arc<std::sync::Mutex<crate::mcp::manager::McpManager>>>,
-    pub(crate) startup_policy_loaded: bool,
+    pub(crate) startup_readiness: StartupReadiness,
+    pub(crate) startup_failure: Option<String>,
+    pub(crate) startup_warning: Option<String>,
+    startup_critical_worker: Option<JoinHandle<()>>,
+    startup_decorative_worker: Option<JoinHandle<()>>,
     pub(crate) next_startup_request_id: u64,
+    pending_startup_prompt: Option<PendingStartupPrompt>,
+    // This remains the initial-prompt source for the prefilled editor; the
+    // startup queue below is the single launch path.
     pending_initial_prompt: Option<String>,
     initial_prompt_flush_ack: Option<Receiver<()>>,
+    startup_input_boundary: Option<StartupInputBoundary>,
+    deferred_startup_critical_loaded: Vec<(u64, Result<TuiStartupCritical, String>)>,
     session_generation: u64,
     next_session_preview_request_id: u64,
     active_session_preview: Option<PendingSessionPreview>,
     queued_session_preview: Option<String>,
     next_session_switch_request_id: u64,
     pending_session_switch: Option<PendingSessionSwitch>,
+    startup_prompt_launch_in_progress: bool,
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
     #[cfg(any(test, debug_assertions))]
@@ -165,11 +406,14 @@ mod catalog;
 mod compaction;
 mod modals;
 mod reducer;
+mod startup;
 mod submit;
 mod workers;
+use startup::{PendingStartupPrompt, draw_initial_frame, initial_prompt_text_and_cursor};
 
 impl MissionControlApp {
     pub(crate) fn new(config: TuiSessionConfig, events: Sender<TuiEvent>) -> Self {
+        let initial_prompt = config.initial_prompt.clone();
         let model = config
             .config
             .model
@@ -185,6 +429,7 @@ impl MissionControlApp {
         .with_config(config.config.clone());
         Self {
             config: config.config,
+            settings: config.settings,
             instructions: config.instructions,
             discovered_skills: config.discovered_skills,
             subagent_profile_discovery:
@@ -209,223 +454,30 @@ impl MissionControlApp {
                 std::collections::HashSet::new(),
             )),
             mcp: None,
-            startup_policy_loaded: false,
+            startup_readiness: StartupReadiness::Loading,
+            startup_failure: None,
+            startup_warning: None,
+            startup_cancel: Arc::new(AtomicBool::new(false)),
+            startup_critical_event_sent: Arc::new(AtomicBool::new(false)),
+            startup_critical_worker: None,
+            startup_decorative_worker: None,
             next_startup_request_id: 0,
-            pending_initial_prompt: config.initial_prompt,
+            pending_startup_prompt: None,
+            pending_initial_prompt: initial_prompt,
             initial_prompt_flush_ack: None,
+            deferred_startup_critical_loaded: Vec::new(),
+            startup_input_boundary: None,
             session_generation: 0,
             next_session_preview_request_id: 0,
             active_session_preview: None,
             queued_session_preview: None,
             next_session_switch_request_id: 0,
             pending_session_switch: None,
+            startup_prompt_launch_in_progress: false,
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
             #[cfg(any(test, debug_assertions))]
             tui_perf_enabled: crate::tui::perf::TuiPerfCounters::from_env().enabled(),
-        }
-    }
-
-    fn start_startup_loader(&mut self) -> u64 {
-        self.next_startup_request_id = self.next_startup_request_id.saturating_add(1);
-        let request_id = self.next_startup_request_id;
-        let sender = self.events.clone();
-        let config = self.config.clone();
-        let manager = self.state.session_manager.clone();
-        let active_session_id = self.state.active_session_id().map(ToOwned::to_owned);
-        let cwd = self.state.cwd.clone();
-        let skills = self.skills.clone();
-        let model = self.state.model.clone();
-        let provider = self.state.auth_state.provider().to_string();
-        thread::spawn(move || {
-            let result = std::panic::catch_unwind(|| {
-                load_startup_data(
-                    config,
-                    manager,
-                    active_session_id,
-                    cwd,
-                    skills,
-                    model,
-                    provider,
-                )
-            })
-            .map_err(|_| "startup loader panicked".to_string())
-            .and_then(|result| result.map_err(|error| error.to_string()));
-            let _ = send_tui_event(
-                &sender,
-                TuiEvent::StartupLoaded {
-                    request_id,
-                    result: Box::new(result),
-                },
-            );
-        });
-        request_id
-    }
-
-    fn apply_startup_loaded(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        loaded: TuiStartupLoaded,
-        autocomplete_candidates: &mut Vec<state::AutocompleteCandidate>,
-    ) {
-        let settings = &loaded.settings;
-        ui_state.subagent_card_rows = settings.tui.subagent_card_rows();
-        ui_state.invalidate_transcript_cache();
-        if let Ok(mut disabled_tools) = self.disabled_tools.lock() {
-            *disabled_tools = crate::config::disabled_tool_names_from_settings(settings)
-                .into_iter()
-                .collect();
-        }
-        if let Ok(mut disabled_subagents) = self.disabled_subagent_profiles.lock() {
-            *disabled_subagents =
-                crate::config::disabled_subagent_profile_names_from_settings(settings)
-                    .into_iter()
-                    .collect();
-        }
-        self.skills = filter_enabled_skills(
-            &self.discovered_skills,
-            &crate::config::disabled_skill_names_from_settings(settings),
-        );
-        self.mcp = (!settings.mcp_servers.is_empty()).then(|| {
-            std::sync::Arc::new(std::sync::Mutex::new(
-                crate::mcp::manager::McpManager::from_settings_with_paths(
-                    &settings.mcp_servers,
-                    Some(&self.config.paths.root),
-                ),
-            ))
-        });
-        self.subagent_profile_discovery = loaded.subagent_profile_discovery;
-        autocomplete_candidates.extend(loaded.file_autocomplete_candidates);
-        autocomplete_candidates.extend(loaded.skill_autocomplete_candidates);
-        ui_state.refresh_thinking_levels(self.config.thinking_level, loaded.thinking_levels);
-        if let Some(error) = loaded.persisted_primary_agent_error {
-            record_primary_agent_startup_diagnostics(
-                ui_state,
-                &[crate::primary_agents::PrimaryAgentProfileDiagnostic {
-                    id: None,
-                    path: None,
-                    message: format!(
-                        "could not read stored primary agent selection; using None: {error}"
-                    ),
-                }],
-            );
-        }
-        let persisted_resolution = resolve_persisted_primary_agent_selection(
-            loaded.persisted_primary_agent.as_deref(),
-            &loaded.primary_agent_discovery.profiles,
-        );
-        ui_state.set_primary_agents(
-            loaded
-                .primary_agent_discovery
-                .profiles
-                .into_values()
-                .map(Into::into)
-                .collect(),
-        );
-        ui_state.set_selected_primary_agent_id(persisted_resolution.selected_id.as_deref());
-        record_primary_agent_startup_diagnostics(
-            ui_state,
-            &loaded.primary_agent_discovery.diagnostics,
-        );
-        record_primary_agent_startup_diagnostics(ui_state, &persisted_resolution.diagnostics);
-        apply_footer_context(
-            ui_state,
-            self.state.current_session.as_ref(),
-            loaded.active_latest_title.as_deref(),
-            &self.state.cwd,
-        );
-        ui_state.footer_git_branch = loaded.footer_git_branch;
-        self.startup_policy_loaded = true;
-        if ui_state.status == "starting Mission Control…" {
-            ui_state.status = "Mission Control ready".to_string();
-        }
-    }
-
-    fn handle_startup_drain(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        drain_result: &DrainResult,
-        autocomplete_candidates: &mut Vec<state::AutocompleteCandidate>,
-    ) -> bool {
-        let mut changed = false;
-        for (_request_id, loaded) in &drain_result.startup_loaded {
-            match loaded {
-                Ok(loaded) => {
-                    self.apply_startup_loaded(ui_state, loaded.clone(), autocomplete_candidates);
-                    changed = true;
-                }
-                Err(error) => {
-                    ui_state.record_error_transcript(error);
-                    ui_state.status = error.clone();
-                    changed = true;
-                }
-            }
-        }
-        changed
-    }
-    fn mark_initial_prompt_input(
-        &mut self,
-        input_changed: bool,
-        action: Option<&input::InputAction>,
-    ) {
-        let submitted_or_exited = action.is_some_and(|action| {
-            matches!(
-                action,
-                input::InputAction::Submit(_) | input::InputAction::Exit
-            )
-        });
-        if input_changed || submitted_or_exited {
-            self.pending_initial_prompt = None;
-            self.initial_prompt_flush_ack = None;
-        }
-    }
-
-    fn request_initial_prompt_flush(&mut self, input_events: &TerminalInputBridge) {
-        if self.startup_policy_loaded
-            && self.pending_initial_prompt.is_some()
-            && self.initial_prompt_flush_ack.is_none()
-        {
-            self.initial_prompt_flush_ack = Some(input_events.flush());
-        }
-    }
-
-    fn submit_initial_prompt_if_ready(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        receiver: &Receiver<TuiEvent>,
-        terminal_area: ratatui::layout::Rect,
-        input_receiver: &Receiver<TerminalInputEvent>,
-        pending_input_events: &mut VecDeque<TerminalInputEvent>,
-    ) -> Option<actions::AppControlFlow> {
-        let prompt = self.pending_initial_prompt.clone()?;
-        if !self.startup_policy_loaded {
-            return None;
-        }
-        let flush_ack = self.initial_prompt_flush_ack.as_ref()?;
-        match flush_ack.try_recv() {
-            Ok(()) => self.initial_prompt_flush_ack = None,
-            Err(crossbeam_channel::TryRecvError::Empty) => return None,
-            Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                self.pending_initial_prompt = None;
-                return None;
-            }
-        }
-        pending_input_events.extend(input_receiver.try_iter());
-        if !pending_input_events.is_empty() {
-            return None;
-        }
-        if ui_state.input != prompt {
-            self.pending_initial_prompt = None;
-            return None;
-        }
-        self.pending_initial_prompt = None;
-        match input::take_prompt_action(ui_state) {
-            input::InputAction::Submit(prompt) => {
-                let _ = self.submit(prompt, ui_state, receiver, terminal_area);
-                Some(actions::AppControlFlow::Continue)
-            }
-            input::InputAction::Exit => Some(actions::AppControlFlow::Exit),
-            _ => unreachable!("prompt submission produces submit or exit"),
         }
     }
 
@@ -539,22 +591,38 @@ impl MissionControlApp {
         changed
     }
 
+    fn input_reader_disconnected_error(&self) -> anyhow::Error {
+        if self.pending_startup_prompt.is_some() {
+            anyhow::anyhow!(
+                "terminal input reader disconnected while waiting for startup prompt input fence"
+            )
+        } else {
+            anyhow::anyhow!("terminal input reader disconnected unexpectedly")
+        }
+    }
+
+    fn consume_startup_input_boundary_events(&mut self, count: usize) {
+        if let Some(boundary) = self.startup_input_boundary.as_mut() {
+            boundary.remaining = boundary.remaining.saturating_sub(count);
+        }
+    }
+    fn consume_startup_input_boundary_event(&mut self) {
+        if let Some(boundary) = self.startup_input_boundary.as_mut() {
+            boundary.consume();
+        }
+    }
     pub(crate) fn run(&mut self, receiver: Receiver<TuiEvent>) -> Result<()> {
+        // The reader is ready before terminal takeover. Declaring it first
+        // makes TerminalGuard restore the terminal before the bridge joins its
+        // reader thread on every return path.
+        let input_events = TerminalInputBridge::spawn();
         let _terminal_guard = terminal::TerminalGuard::enter()?;
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
 
         let provider = self.state.auth_state.provider().to_string();
         let model = self.state.model.clone();
-        let thinking_levels = cached_thinking_levels_for_model(
-            &self.config.paths,
-            &provider,
-            &model,
-            crate::thinking::capability_scope_for_provider(
-                &self.config.custom_providers,
-                &provider,
-            ),
-        );
+        let thinking_levels = vec![self.config.thinking_level];
         let (initial_prompt, initial_prompt_cursor) =
             initial_prompt_text_and_cursor(self.pending_initial_prompt.as_deref());
         let mut state = state::MissionControlState {
@@ -567,6 +635,7 @@ impl MissionControlApp {
             prompt_cursor: initial_prompt_cursor,
             input: initial_prompt,
             prompt_cursor_visible: true,
+            startup_prompt_queued: self.pending_initial_prompt.is_some(),
             status: "starting Mission Control…".to_string(),
             footer_session: self
                 .state
@@ -587,94 +656,93 @@ impl MissionControlApp {
             state.perf = crate::tui::perf::TuiPerfCounters::with_enabled(self.tui_perf_enabled);
         }
         state.refresh_thinking_levels(self.config.thinking_level, thinking_levels);
-        let context_max = crate::config::load_context_budget(&self.config)
-            .map(|budget| budget.max_tokens)
-            .unwrap_or_else(|_| crate::context::ContextBudget::default().max_tokens);
-        state.update_context_window(context_max);
+        state.update_context_window(crate::context::ContextBudget::default().max_tokens);
         let mut autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
-        draw_initial_frame(&mut terminal, &mut state)?;
+        let mut last_area = draw_initial_frame(&mut terminal, &mut state)?;
+        self.initialize_startup_prompt_queue(true);
         let startup_request_id = self.start_startup_loader();
-        state.pending_startup_request_id = Some(startup_request_id);
-        let mut redraw_intent = RedrawIntent::Immediate;
+        state.pending_startup_critical_request_id = Some(startup_request_id);
+        state.pending_startup_decorative_request_id = Some(startup_request_id);
+        let mut redraw_intent = RedrawIntent::None;
         let mut pending_input_events: VecDeque<TerminalInputEvent> = VecDeque::new();
-        let terminal_size = terminal.size()?;
-        let mut last_area =
-            ratatui::layout::Rect::new(0, 0, terminal_size.width, terminal_size.height);
         let mut last_prompt_cursor_blink = Instant::now();
         let mut last_footer_git_branch_refresh = Instant::now();
         let mut clipboard = input::clipboard::Osc52Clipboard;
-        let input_events = TerminalInputBridge::spawn();
         let mut drain_budget_state = DrainLoopBudgetState::default();
+        let mut input_priority_turn = false;
         loop {
-            let drain_outcome = if drain_budget_state.should_drain_at_loop_top() {
-                #[cfg(any(test, debug_assertions))]
-                {
-                    if state.perf.enabled() {
-                        state.perf.set_backlog_before_drain(receiver.len());
-                        let started = Instant::now();
-                        let outcome =
-                            drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET);
-                        state.perf.record_drain_us(
-                            Instant::now().duration_since(started).as_micros() as u64,
-                        );
-                        state.perf.set_backlog_after_drain(receiver.len());
-                        outcome
-                    } else {
+            self.sync_startup_prompt_signal(&mut state);
+            if drain_budget_state.input_paint_barrier_pending() {
+                draw_frame(
+                    &mut terminal,
+                    &mut state,
+                    &mut last_area,
+                    &receiver,
+                    &mut redraw_intent,
+                    &mut drain_budget_state,
+                )?;
+                self.mark_pending_startup_prompt_painted();
+                continue;
+            }
+            let input_queued_for_priority =
+                !pending_input_events.is_empty() || !input_events.receiver.is_empty();
+            // Give one input-priority turn after each control drain, but never
+            // suppress control drains merely because Loading has input. The
+            // finite boundary in process_post_drain is the startup ordering
+            // rule; this alternating turn is only the fairness rule.
+            let skip_tui_drain_for_input = input_queued_for_priority && input_priority_turn;
+            // Keep the control receiver first. If readiness and terminal input
+            // are both ready, process_post_drain snapshots the already-accepted
+            // input prefix before applying readiness; later input cannot extend
+            // that prefix or replace the immutable queued prompt.
+            let mut drain_outcome =
+                if drain_budget_state.should_drain_at_loop_top() && !skip_tui_drain_for_input {
+                    #[cfg(any(test, debug_assertions))]
+                    {
+                        if state.perf.enabled() {
+                            state.perf.set_backlog_before_drain(receiver.len());
+                            let started = Instant::now();
+                            let outcome =
+                                drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET);
+                            state.perf.record_drain_us(
+                                Instant::now().duration_since(started).as_micros() as u64,
+                            );
+                            state.perf.set_backlog_after_drain(receiver.len());
+                            outcome
+                        } else {
+                            drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET)
+                        }
+                    }
+                    #[cfg(not(any(test, debug_assertions)))]
+                    {
                         drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET)
                     }
-                }
-                #[cfg(not(any(test, debug_assertions)))]
-                {
-                    drain_tui_events_budgeted(&receiver, &mut state, UI_DRAIN_BUDGET)
-                }
-            } else {
-                DrainOutcome::default()
-            };
-            let drain_result = &drain_outcome.result;
-            if self.handle_model_catalog_drain(&mut state, drain_result) {
-                redraw_intent.request_immediate();
+                } else {
+                    DrainOutcome::default()
+                };
+            if !skip_tui_drain_for_input {
+                input_priority_turn = true;
             }
-            if self.handle_startup_drain(&mut state, drain_result, &mut autocomplete_candidates) {
-                redraw_intent.request_immediate();
-            }
-            if self.handle_background_session_drain(&mut state, drain_result, &receiver) {
-                redraw_intent.request_immediate();
-            }
-            self.request_initial_prompt_flush(&input_events);
-            match self.submit_initial_prompt_if_ready(
+            let post_drain = self.process_post_drain(
                 &mut state,
-                &receiver,
-                last_area,
-                &input_events.receiver,
-                &mut pending_input_events,
-            ) {
-                Some(actions::AppControlFlow::Exit) => break,
-                Some(actions::AppControlFlow::Continue) => redraw_intent.request_immediate(),
-                None => {}
-            }
-            if self.sync_steering_feedback(&mut state) {
+                &mut drain_outcome,
+                &mut autocomplete_candidates,
+                PostDrainContext {
+                    receiver: &receiver,
+                    input_events: &input_events,
+                    terminal_area: last_area,
+                    pending_input_events: &mut pending_input_events,
+                    drain_budget_state: &mut drain_budget_state,
+                    finish_completed_worker: true,
+                },
+            )?;
+            if post_drain.redraw_requested {
                 redraw_intent.request_immediate();
             }
-            if drain_result.run_finished {
-                self.join_completed_worker(&mut state);
-                self.active_run = false;
+            if post_drain.flow == PostDrainFlow::Exit {
+                break;
             }
-            if self
-                .worker
-                .as_ref()
-                .is_some_and(|worker| worker.handle.is_finished())
-            {
-                self.finish_worker_if_ready(&mut state);
-                redraw_intent.request_immediate();
-            }
-            drain_budget_state.apply_outcome(&drain_outcome, &mut redraw_intent);
-            if drain_result.model_catalog_finished {
-                self.model_catalog_loading = false;
-            }
-            if drain_outcome.exhausted
-                && !drain_outcome.result.changed
-                && pending_input_events.is_empty()
-            {
+            if post_drain.skip_loop {
                 continue;
             }
             let now = Instant::now();
@@ -693,42 +761,27 @@ impl MissionControlApp {
                 redraw_intent.request_immediate();
             }
             if should_draw_frame(redraw_intent) {
-                let terminal_size = terminal.size()?;
-                last_area =
-                    ratatui::layout::Rect::new(0, 0, terminal_size.width, terminal_size.height);
-            }
-            if should_draw_frame(redraw_intent) {
-                state.begin_final_assistant_plain_first_paint();
-                #[cfg(any(test, debug_assertions))]
-                let draw_started = if state.perf.enabled() {
-                    state.perf.set_backlog_before_draw(receiver.len());
-                    state.perf.reset_projected_cards();
-                    Some(Instant::now())
-                } else {
-                    None
-                };
-                terminal.draw(|frame| {
-                    last_area = frame.area();
-                    render::draw(frame, &state);
-                })?;
-                #[cfg(any(test, debug_assertions))]
-                if let Some(started) = draw_started {
-                    state
-                        .perf
-                        .record_draw_us(Instant::now().duration_since(started).as_micros() as u64);
-                }
-                redraw_intent.clear();
-                let continue_after_pending_draw = drain_budget_state.after_draw();
-                if state.finish_final_assistant_plain_first_paint() {
-                    redraw_intent.request_immediate();
-                    continue;
-                }
+                let continue_after_pending_draw = draw_frame(
+                    &mut terminal,
+                    &mut state,
+                    &mut last_area,
+                    &receiver,
+                    &mut redraw_intent,
+                    &mut drain_budget_state,
+                )?;
+                self.mark_pending_startup_prompt_painted();
                 if continue_after_pending_draw {
                     continue;
                 }
             }
-            let input_event = if let Some(event) = pending_input_events.pop_front() {
-                event
+            let (input_event, input_received_at) = if let Some(event) =
+                pending_input_events.pop_front()
+            {
+                self.consume_startup_input_boundary_event();
+                (event, Instant::now())
+            } else if let Ok(event) = input_events.receiver.try_recv() {
+                self.consume_startup_input_boundary_event();
+                (event, Instant::now())
             } else {
                 let now = Instant::now();
                 let timeout = next_ui_timer_timeout(
@@ -737,7 +790,7 @@ impl MissionControlApp {
                     last_footer_git_branch_refresh,
                     now,
                 );
-                crossbeam_channel::select! {
+                crossbeam_channel::select_biased! {
                     recv(receiver) -> event => {
                         match event {
                             Ok(event) => {
@@ -771,60 +824,40 @@ impl MissionControlApp {
                                     );
                                     state.perf.set_backlog_after_drain(receiver.len());
                                 }
-                                if self.handle_model_catalog_drain(&mut state, &drain_outcome.result) {
-                                    redraw_intent.request_immediate();
-                                }
-                                if self.handle_startup_drain(
+                                let post_drain = self.process_post_drain(
                                     &mut state,
-                                    &drain_outcome.result,
+                                    &mut drain_outcome,
                                     &mut autocomplete_candidates,
-                                ) {
+                                    PostDrainContext {
+                                        receiver: &receiver,
+                                        input_events: &input_events,
+                                        terminal_area: last_area,
+                                        pending_input_events: &mut pending_input_events,
+                                        drain_budget_state: &mut drain_budget_state,
+                                        finish_completed_worker: false,
+                                    },
+                                )?;
+                                if post_drain.redraw_requested {
                                     redraw_intent.request_immediate();
                                 }
-                                if self.handle_background_session_drain(
-                                    &mut state,
-                                    &drain_outcome.result,
-                                    &receiver,
-                                ) {
-                                    redraw_intent.request_immediate();
-                                }
-                                self.request_initial_prompt_flush(&input_events);
-                                match self.submit_initial_prompt_if_ready(
-                                    &mut state,
-                                    &receiver,
-                                    last_area,
-                                    &input_events.receiver,
-                                    &mut pending_input_events,
-                                ) {
-                                    Some(actions::AppControlFlow::Exit) => break,
-                                    Some(actions::AppControlFlow::Continue) => {
-                                        redraw_intent.request_immediate();
-                                    }
-                                    None => {}
-                                }
-                                if self.sync_steering_feedback(&mut state) {
-                                    redraw_intent.request_immediate();
-                                }
-                                if drain_outcome.result.run_finished {
-                                    self.join_completed_worker(&mut state);
-                                    self.active_run = false;
-                                }
-                                drain_budget_state.apply_outcome(
-                                    &drain_outcome,
-                                    &mut redraw_intent,
-                                );
-                                if drain_outcome.result.model_catalog_finished {
-                                    self.model_catalog_loading = false;
+                                if post_drain.flow == PostDrainFlow::Exit {
+                                    break;
                                 }
                                 continue;
                             }
                             Err(_) => break,
                         }
                     }
+                    // Normal shutdown breaks from input handling before
+                    // reaching this select arm; a disconnected reader here
+                    // is therefore an unexpected runtime failure.
                     recv(input_events.receiver) -> event => {
                         match event {
-                            Ok(event) => event,
-                            Err(_) => break,
+                            Ok(event) => {
+                                self.consume_startup_input_boundary_event();
+                                (event, Instant::now())
+                            }
+                            Err(_) => return Err(self.input_reader_disconnected_error()),
                         }
                     }
                     default(timeout.unwrap_or(Duration::MAX)) => {
@@ -832,6 +865,7 @@ impl MissionControlApp {
                     }
                 }
             };
+            input_priority_turn = false;
             let input_event = match input_event {
                 TerminalInputEvent::KeyBurst(keys) => {
                     let input_before = state.input.clone();
@@ -843,11 +877,20 @@ impl MissionControlApp {
                             viewports,
                             &autocomplete_candidates,
                         );
-                        self.mark_initial_prompt_input(state.input != input_before, None);
+                        let input_changed = state.input != input_before;
+                        self.mark_initial_prompt_input(input_changed, None, &mut state);
                         redraw_intent.request_immediate();
+                        if input_changed {
+                            drain_budget_state.request_input_paint(
+                                &mut redraw_intent,
+                                tui_perf_enabled(&state),
+                                input_received_at,
+                            );
+                        }
                     }
                     continue;
                 }
+
                 TerminalInputEvent::Event(event) => event,
             };
             match input_event {
@@ -861,7 +904,11 @@ impl MissionControlApp {
                         viewports,
                         &autocomplete_candidates,
                     );
-                    self.mark_initial_prompt_input(state.input != input_before, Some(&action));
+                    self.mark_initial_prompt_input(
+                        state.input != input_before,
+                        Some(&action),
+                        &mut state,
+                    );
                     let mut action_context = actions::ActionContext {
                         receiver: &receiver,
                         autocomplete_candidates: &mut autocomplete_candidates,
@@ -878,8 +925,17 @@ impl MissionControlApp {
                         self.refresh_selected_session_preview(&mut state);
                     }
                     let _ = focus_before;
+                    let input_changed = state.input != input_before;
                     redraw_intent.request_immediate();
+                    if input_changed {
+                        drain_budget_state.request_input_paint(
+                            &mut redraw_intent,
+                            tui_perf_enabled(&state),
+                            input_received_at,
+                        );
+                    }
                 }
+
                 crossterm::event::Event::Paste(text) => {
                     let input_before = state.input.clone();
                     let paste_viewports = viewports::paste_viewports(last_area, &state);
@@ -889,18 +945,30 @@ impl MissionControlApp {
                         paste_viewports,
                         &autocomplete_candidates,
                     );
-                    self.mark_initial_prompt_input(state.input != input_before, None);
+                    let input_changed = state.input != input_before;
+                    self.mark_initial_prompt_input(input_changed, None, &mut state);
                     redraw_intent.request_immediate();
+                    if input_changed {
+                        drain_budget_state.request_input_paint(
+                            &mut redraw_intent,
+                            tui_perf_enabled(&state),
+                            input_received_at,
+                        );
+                    }
                 }
                 crossterm::event::Event::Mouse(mouse) => {
                     let focus_before = state.focus_pane;
-                    let (mouse, scroll_rows) = coalesce_mouse_scroll_event(
+                    let (mouse, scroll_rows, coalesced_events) = coalesce_mouse_scroll_event(
                         mouse,
                         last_area,
                         &state,
                         &input_events.receiver,
                         &mut pending_input_events,
                     );
+                    // Coalesced scroll records were accepted at the same time
+                    // as this event and are handled by this one Loading-policy
+                    // turn, so retire them from the finite boundary too.
+                    self.consume_startup_input_boundary_events(coalesced_events);
                     let scroll_only = mouse_scroll_batch(mouse, last_area, &state).is_some();
                     let result = if scroll_only {
                         handle_mouse_event_with_scroll_rows(
@@ -937,10 +1005,8 @@ impl MissionControlApp {
                 _ => {}
             }
         }
-        self.cancel_active_worker(&mut state);
-        if !self.join_worker_with_timeout(&mut state, WORKER_EXIT_JOIN_TIMEOUT) {
-            return Err(anyhow::anyhow!(state.status.clone()));
-        }
+        self.startup_cancel.store(true, Ordering::SeqCst);
+        let _ = self.request_cancel_active_worker(&mut state);
         Ok(())
     }
     pub(crate) fn sync_steering_feedback(
@@ -959,7 +1025,7 @@ impl MissionControlApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -984,7 +1050,7 @@ mod tests {
         assert!(state.rewind_modal_visible());
     }
 
-    fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
+    pub(super) fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
         crate::config::McPaths {
             root: root.join("mc"),
             cache: root.join("mc/cache"),
@@ -1003,7 +1069,10 @@ mod tests {
         }
     }
 
-    fn test_app(temp: &tempfile::TempDir, sender: Sender<TuiEvent>) -> MissionControlApp {
+    pub(super) fn test_app(
+        temp: &tempfile::TempDir,
+        sender: Sender<TuiEvent>,
+    ) -> MissionControlApp {
         let mut app = MissionControlApp::new(
             TuiSessionConfig {
                 config: EffectiveConfig {
@@ -1017,6 +1086,7 @@ mod tests {
                     auth: None,
                     paths: test_paths(temp.path()),
                 },
+                settings: crate::config::Settings::default(),
                 initial_prompt: None,
                 instructions: Vec::new(),
                 discovered_skills: SkillDiscovery::default(),
@@ -1028,11 +1098,11 @@ mod tests {
             },
             sender,
         );
-        app.startup_policy_loaded = true;
+        app.startup_readiness = StartupReadiness::Ready;
         app
     }
 
-    fn action_context<'a>(
+    pub(super) fn action_context<'a>(
         receiver: &'a Receiver<TuiEvent>,
         autocomplete_candidates: &'a mut Vec<state::AutocompleteCandidate>,
         clipboard: &'a mut input::clipboard::Osc52Clipboard,
@@ -1045,544 +1115,340 @@ mod tests {
         }
     }
 
-    fn loaded_startup(_temp: &tempfile::TempDir) -> TuiStartupLoaded {
-        TuiStartupLoaded {
-            settings: crate::config::Settings::default(),
-            subagent_profile_discovery:
-                crate::subagents::profiles::SubagentProfileDiscovery::default(),
-            primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
-            persisted_primary_agent: None,
-            persisted_primary_agent_error: None,
-            active_latest_title: Some("Loaded title".to_string()),
-            file_autocomplete_candidates: vec![state::AutocompleteCandidate::file_tag(
-                "src/lib.rs",
-            )],
-            skill_autocomplete_candidates: vec![state::AutocompleteCandidate::skill_tag(
-                "rust-dev",
-            )],
-            thinking_levels: vec![crate::thinking::ThinkingLevel::Default],
-            footer_git_branch: Some("main".to_string()),
-        }
-    }
-
-    fn test_area() -> ratatui::layout::Rect {
+    pub(super) fn test_area() -> ratatui::layout::Rect {
         ratatui::layout::Rect::new(0, 0, 100, 30)
     }
-
-    fn complete_initial_prompt_flush(app: &mut MissionControlApp) {
-        let (sender, receiver) = bounded(1);
-        sender.send(()).unwrap();
-        app.initial_prompt_flush_ack = Some(receiver);
-    }
-
-    #[test]
-    fn startup_loaded_applies_once_and_stale_request_is_ignored() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut ui_state = state::MissionControlState {
-            pending_startup_request_id: Some(2),
-            status: "starting Mission Control…".to_string(),
-            ..Default::default()
-        };
-        let mut autocomplete_candidates = tui_autocomplete_candidates(&app.commands);
-        let mut result = DrainResult::default();
-
-        apply_control_event_to_state(
-            &mut ui_state,
-            TuiEvent::StartupLoaded {
-                request_id: 1,
-                result: Box::new(Ok(loaded_startup(&temp))),
-            },
-            &mut result,
-        );
-        assert!(result.startup_loaded.is_empty());
-        assert_eq!(ui_state.status, "starting Mission Control…");
-
-        apply_control_event_to_state(
-            &mut ui_state,
-            TuiEvent::StartupLoaded {
-                request_id: 2,
-                result: Box::new(Ok(loaded_startup(&temp))),
-            },
-            &mut result,
-        );
-        assert_eq!(result.startup_loaded.len(), 1);
-        assert!(app.handle_startup_drain(&mut ui_state, &result, &mut autocomplete_candidates));
-        assert!(app.startup_policy_loaded);
-        assert_eq!(ui_state.footer_git_branch.as_deref(), Some("main"));
-        assert!(
-            autocomplete_candidates
-                .iter()
-                .any(|candidate| candidate.name == "src/lib.rs")
-        );
-    }
-    #[test]
-    fn startup_loaded_applies_custom_subagent_card_rows() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut loaded = loaded_startup(&temp);
-        loaded.settings = serde_json::from_value(serde_json::json!({
-            "tui": {"subagent_card_rows": 12}
-        }))
-        .unwrap();
-        let mut ui_state = state::MissionControlState {
-            pending_startup_request_id: Some(1),
-            status: "starting Mission Control…".to_string(),
-            ..Default::default()
-        };
+    fn process_test_post_drain(
+        app: &mut MissionControlApp,
+        ui_state: &mut state::MissionControlState,
+        receiver: &Receiver<TuiEvent>,
+        input_events: &TerminalInputBridge,
+        drain_budget_state: &mut DrainLoopBudgetState,
+        drain_outcome: &mut DrainOutcome,
+    ) {
         let mut autocomplete_candidates = Vec::new();
-        let mut result = DrainResult::default();
-
-        apply_control_event_to_state(
-            &mut ui_state,
-            TuiEvent::StartupLoaded {
-                request_id: 1,
-                result: Box::new(Ok(loaded)),
-            },
-            &mut result,
-        );
-        assert!(app.handle_startup_drain(&mut ui_state, &result, &mut autocomplete_candidates));
-        assert_eq!(ui_state.subagent_card_rows, 12);
-        assert_eq!(ui_state.subagent_card_rows(), 12);
-    }
-
-    #[test]
-    fn startup_loaded_preserves_user_prompt_focus_and_modal_state() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut ui_state = state::MissionControlState {
-            pending_startup_request_id: Some(1),
-            input: "typed before load".to_string(),
-            prompt_cursor: 5,
-            focus_pane: state::TuiFocusPane::ActivityTree,
-            ..Default::default()
-        };
-        ui_state.start_custom_provider_setup();
-        let mut autocomplete_candidates = Vec::new();
-        let mut result = DrainResult::default();
-
-        apply_control_event_to_state(
-            &mut ui_state,
-            TuiEvent::StartupLoaded {
-                request_id: 1,
-                result: Box::new(Ok(loaded_startup(&temp))),
-            },
-            &mut result,
-        );
-        app.handle_startup_drain(&mut ui_state, &result, &mut autocomplete_candidates);
-
-        assert_eq!(ui_state.input, "typed before load");
-        assert_eq!(ui_state.prompt_cursor, 5);
-        assert_eq!(ui_state.focus_pane, state::TuiFocusPane::ActivityTree);
-        assert!(ui_state.modals.custom_provider_setup.is_some());
-        assert!(ui_state.running_prompt.is_none());
-    }
-
-    #[test]
-    fn initial_state_draws_before_startup_loaded_event_arrives() {
-        let backend = ratatui::backend::TestBackend::new(80, 24);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-        let mut ui_state = state::MissionControlState {
-            provider: "openai".to_string(),
-            model: "test-model".to_string(),
-            focus_pane: state::TuiFocusPane::Prompt,
-            status: "starting Mission Control…".to_string(),
-            ..Default::default()
-        };
-        let (sender, receiver) = bounded::<TuiEvent>(1);
-
-        draw_initial_frame(&mut terminal, &mut ui_state).unwrap();
-
-        assert!(receiver.try_recv().is_err());
-        assert_eq!(ui_state.status, "starting Mission Control…");
-        sender
-            .send(TuiEvent::StartupLoaded {
-                request_id: 1,
-                result: Box::new(Ok(loaded_startup(&tempfile::TempDir::new().unwrap()))),
-            })
-            .unwrap();
-        assert!(matches!(
-            receiver.try_recv(),
-            Ok(TuiEvent::StartupLoaded { request_id: 1, .. })
-        ));
-    }
-
-    #[test]
-    fn initial_prompt_waits_for_startup_and_drops_stale_input() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let (_input_sender, input_receiver) = bounded::<TerminalInputEvent>(4);
         let mut pending_input_events = VecDeque::new();
-        let mut app = test_app(&temp, sender);
-        app.startup_policy_loaded = false;
-        app.pending_initial_prompt = Some("initial".to_string());
-        let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            ..Default::default()
-        };
-        assert!(
-            app.submit_initial_prompt_if_ready(
-                &mut ui_state,
-                &receiver,
-                test_area(),
-                &input_receiver,
-                &mut pending_input_events,
-            )
-            .is_none()
-        );
-        assert_eq!(app.pending_initial_prompt.as_deref(), Some("initial"));
-        app.startup_policy_loaded = true;
-        complete_initial_prompt_flush(&mut app);
-        ui_state.input = "edited".to_string();
-        assert!(
-            app.submit_initial_prompt_if_ready(
-                &mut ui_state,
-                &receiver,
-                test_area(),
-                &input_receiver,
-                &mut pending_input_events,
-            )
-            .is_none()
-        );
-        assert!(app.pending_initial_prompt.is_none());
-    }
-
-    #[test]
-    fn initial_prompt_prefills_at_unicode_safe_end() {
-        let prompt = "Review café 🦀";
-        let (input, cursor) = initial_prompt_text_and_cursor(Some(prompt));
-
-        assert_eq!(input, prompt);
-        assert_eq!(cursor, prompt.len());
-        assert!(input.is_char_boundary(cursor));
-
-        let state = state::MissionControlState {
-            input,
-            prompt_cursor: cursor,
-            prompt_cursor_visible: true,
-            focus_pane: state::TuiFocusPane::Prompt,
-            ..Default::default()
-        };
-        assert_eq!(state.prompt_text(), format!("{prompt}█"));
-    }
-
-    #[test]
-    fn initial_prompt_submits_once_through_normal_submit_path() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let (_input_sender, input_receiver) = bounded::<TerminalInputEvent>(4);
-        let mut pending_input_events = VecDeque::new();
-        let mut app = test_app(&temp, sender);
-        app.pending_initial_prompt = Some("/help".to_string());
-        let mut ui_state = state::MissionControlState {
-            input: "/help".to_string(),
-            prompt_cursor: "/help".len(),
-            prompt_cursor_visible: true,
-            focus_pane: state::TuiFocusPane::Prompt,
-            ..Default::default()
-        };
-
-        complete_initial_prompt_flush(&mut app);
-        assert!(matches!(
-            app.submit_initial_prompt_if_ready(
-                &mut ui_state,
-                &receiver,
-                test_area(),
-                &input_receiver,
-                &mut pending_input_events,
-            ),
-            Some(actions::AppControlFlow::Continue)
-        ));
-        assert_eq!(ui_state.input, "");
-        assert_eq!(ui_state.prompt_cursor, 0);
-        assert!(ui_state.show_help);
-        assert!(app.pending_initial_prompt.is_none());
-
-        assert!(
-            app.submit_initial_prompt_if_ready(
-                &mut ui_state,
-                &receiver,
-                test_area(),
-                &input_receiver,
-                &mut pending_input_events,
-            )
-            .is_none()
-        );
-        assert_eq!(ui_state.input, "");
-        assert!(ui_state.show_help);
-    }
-
-    #[test]
-    fn initial_quit_prompt_uses_normal_exit_action() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let (_input_sender, input_receiver) = bounded::<TerminalInputEvent>(4);
-        let mut pending_input_events = VecDeque::new();
-        let mut app = test_app(&temp, sender);
-        app.pending_initial_prompt = Some("/quit".to_string());
-        let mut ui_state = state::MissionControlState {
-            input: "/quit".to_string(),
-            prompt_cursor: "/quit".len(),
-            focus_pane: state::TuiFocusPane::Prompt,
-            ..Default::default()
-        };
-        complete_initial_prompt_flush(&mut app);
-
-        assert!(matches!(
-            app.submit_initial_prompt_if_ready(
-                &mut ui_state,
-                &receiver,
-                test_area(),
-                &input_receiver,
-                &mut pending_input_events,
-            ),
-            Some(actions::AppControlFlow::Exit)
-        ));
-        assert!(ui_state.input.is_empty());
-        assert!(app.worker.is_none());
-    }
-
-    #[test]
-    fn startup_settings_failure_preserves_initial_prompt_and_blocks_auto_submit() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let (_input_sender, input_receiver) = bounded::<TerminalInputEvent>(4);
-        let mut pending_input_events = VecDeque::new();
-        let mut app = test_app(&temp, sender);
-        app.startup_policy_loaded = false;
-        app.pending_initial_prompt = Some("initial".to_string());
-        std::fs::create_dir_all(&app.config.paths.root).unwrap();
-        std::fs::write(&app.config.paths.settings_file, "not json").unwrap();
-        let error = load_startup_data(
-            app.config.clone(),
-            app.state.session_manager.clone(),
-            None,
-            app.state.cwd.clone(),
-            app.skills.clone(),
-            app.state.model.clone(),
-            app.state.auth_state.provider().to_string(),
-        )
-        .unwrap_err()
-        .to_string();
-        let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: "initial".len(),
-            prompt_cursor_visible: true,
-            focus_pane: state::TuiFocusPane::Prompt,
-            ..Default::default()
-        };
-        let mut drain_result = DrainResult::default();
-        drain_result.startup_loaded.push((1, Err(error)));
-        let mut autocomplete_candidates = Vec::new();
-
-        assert!(app.handle_startup_drain(
-            &mut ui_state,
-            &drain_result,
+        app.process_post_drain(
+            ui_state,
+            drain_outcome,
             &mut autocomplete_candidates,
+            PostDrainContext {
+                receiver,
+                input_events,
+                terminal_area: test_area(),
+                pending_input_events: &mut pending_input_events,
+                drain_budget_state,
+                finish_completed_worker: true,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn startup_readiness_defers_simultaneous_enter_until_queue_paint_and_fence() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.startup_readiness = StartupReadiness::Loading;
+        app.pending_initial_prompt = Some("initial".to_string());
+        app.initialize_startup_prompt_queue(true);
+        let mut ui_state = state::MissionControlState {
+            input: "initial".to_string(),
+            prompt_cursor: "initial".len(),
+            focus_pane: state::TuiFocusPane::Prompt,
+            pending_startup_critical_request_id: Some(1),
+            ..Default::default()
+        };
+        let mut drain_outcome = DrainOutcome::default();
+        drain_outcome.result.startup_critical_loaded.push((
+            1,
+            Ok(TuiStartupCritical {
+                disabled_tools: std::collections::HashSet::new(),
+                disabled_subagent_profiles: std::collections::HashSet::new(),
+                skills: SkillDiscovery::default(),
+                subagent_profile_discovery:
+                    crate::subagents::profiles::SubagentProfileDiscovery::default(),
+                primary_agent_discovery:
+                    crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
+                selected_primary_agent: None,
+                subagent_card_rows: crate::config::DEFAULT_TUI_SUBAGENT_CARD_ROWS,
+                mcp: None,
+            }),
         ));
-        assert!(!app.startup_policy_loaded);
-        assert_eq!(ui_state.input, "initial");
-        assert_eq!(app.pending_initial_prompt.as_deref(), Some("initial"));
-        assert!(
-            app.submit_initial_prompt_if_ready(
-                &mut ui_state,
-                &receiver,
-                test_area(),
-                &input_receiver,
-                &mut pending_input_events,
-            )
-            .is_none()
-        );
-        assert_eq!(ui_state.input, "initial");
-        assert!(ui_state.running_prompt.is_none());
-    }
-
-    #[test]
-    fn initial_prompt_edit_before_startup_cancels_auto_submit() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let (_input_sender, input_receiver) = bounded::<TerminalInputEvent>(4);
-        let mut pending_input_events = VecDeque::new();
-        let mut app = test_app(&temp, sender);
-        app.pending_initial_prompt = Some("initial".to_string());
-        let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: "initial".len(),
-            prompt_cursor_visible: true,
-            focus_pane: state::TuiFocusPane::Prompt,
-            ..Default::default()
-        };
-        let input_before = ui_state.input.clone();
-        let action = input::handle_key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Char('!'),
+        let mut autocomplete_candidates = Vec::new();
+        let mut pending_input_events = VecDeque::from([TerminalInputEvent::Event(
+            crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Enter,
                 crossterm::event::KeyModifiers::NONE,
-            ),
+            )),
+        )]);
+        let (_test_input_sender, test_input_receiver) = bounded::<TerminalInputEvent>(1);
+        let input_events = TerminalInputBridge::spawn();
+        let mut drain_budget_state = DrainLoopBudgetState::default();
+
+        app.process_post_drain(
             &mut ui_state,
-        );
-        app.mark_initial_prompt_input(ui_state.input != input_before, Some(&action));
+            &mut drain_outcome,
+            &mut autocomplete_candidates,
+            PostDrainContext {
+                receiver: &receiver,
+                input_events: &input_events,
+                terminal_area: test_area(),
+                pending_input_events: &mut pending_input_events,
+                drain_budget_state: &mut drain_budget_state,
+                finish_completed_worker: true,
+            },
+        )
+        .unwrap();
 
-        assert_eq!(ui_state.input, "initial!");
+        assert_eq!(app.startup_readiness, StartupReadiness::Loading);
+        assert_eq!(app.deferred_startup_critical_loaded.len(), 1);
+        assert_eq!(pending_input_events.len(), 1);
         assert!(
-            app.submit_initial_prompt_if_ready(
-                &mut ui_state,
-                &receiver,
-                test_area(),
-                &input_receiver,
-                &mut pending_input_events,
-            )
-            .is_none()
+            app.pending_startup_prompt
+                .as_ref()
+                .is_some_and(|pending| pending.initial_candidate)
         );
-        assert!(app.pending_initial_prompt.is_none());
-        assert_eq!(ui_state.input, "initial!");
-        assert!(ui_state.running_prompt.is_none());
-    }
 
-    #[test]
-    fn initial_prompt_clear_before_startup_cancels_auto_submit() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let (_input_sender, input_receiver) = bounded::<TerminalInputEvent>(4);
-        let mut pending_input_events = VecDeque::new();
-        let mut app = test_app(&temp, sender);
-        app.pending_initial_prompt = Some("initial".to_string());
-        let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: "initial".len(),
-            prompt_cursor_visible: true,
-            focus_pane: state::TuiFocusPane::Prompt,
-            ..Default::default()
-        };
-        let input_before = ui_state.input.clone();
-        let action = input::handle_key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Char('c'),
-                crossterm::event::KeyModifiers::CONTROL,
-            ),
-            &mut ui_state,
-        );
-        app.mark_initial_prompt_input(ui_state.input != input_before, Some(&action));
-
-        assert!(ui_state.input.is_empty());
-        assert!(
-            app.submit_initial_prompt_if_ready(
-                &mut ui_state,
-                &receiver,
-                test_area(),
-                &input_receiver,
-                &mut pending_input_events,
-            )
-            .is_none()
-        );
-        assert!(app.pending_initial_prompt.is_none());
-        assert!(ui_state.input.is_empty());
-        assert!(ui_state.running_prompt.is_none());
-    }
-
-    #[test]
-    fn queued_terminal_edit_wins_startup_boundary() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let (input_sender, input_receiver) = bounded::<TerminalInputEvent>(4);
-        let mut pending_input_events = VecDeque::new();
-        let mut app = test_app(&temp, sender);
-        app.pending_initial_prompt = Some("initial".to_string());
-        let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: "initial".len(),
-            prompt_cursor_visible: true,
-            focus_pane: state::TuiFocusPane::Prompt,
-            ..Default::default()
-        };
-        input_sender
-            .send(TerminalInputEvent::Event(crossterm::event::Event::Key(
-                crossterm::event::KeyEvent::new(
-                    crossterm::event::KeyCode::Char('x'),
-                    crossterm::event::KeyModifiers::NONE,
-                ),
-            )))
-            .unwrap();
-
-        complete_initial_prompt_flush(&mut app);
-        assert!(
-            app.submit_initial_prompt_if_ready(
-                &mut ui_state,
-                &receiver,
-                test_area(),
-                &input_receiver,
-                &mut pending_input_events,
-            )
-            .is_none()
-        );
-        assert_eq!(app.pending_initial_prompt.as_deref(), Some("initial"));
         let TerminalInputEvent::Event(crossterm::event::Event::Key(key)) =
             pending_input_events.pop_front().unwrap()
         else {
-            panic!("expected queued key event");
+            panic!("expected simultaneous Enter event");
         };
+        app.consume_startup_input_boundary_event();
         let input_before = ui_state.input.clone();
         let action = input::handle_key(key, &mut ui_state);
-        app.mark_initial_prompt_input(ui_state.input != input_before, Some(&action));
+        app.mark_initial_prompt_input(ui_state.input != input_before, Some(&action), &mut ui_state);
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut action_context =
+            action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+        assert!(matches!(
+            app.apply_input_action(action.into(), &mut ui_state, &mut action_context),
+            actions::AppControlFlow::Continue
+        ));
+        assert_eq!(app.startup_readiness, StartupReadiness::Loading);
+        assert!(ui_state.input.is_empty());
+        assert!(app.pending_startup_prompt.as_ref().is_some_and(|pending| {
+            pending.prompt == "initial" && !pending.initial_candidate && !pending.painted
+        }));
+        assert!(app.worker.is_none());
 
-        assert_eq!(ui_state.input, "initialx");
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let mut last_area = test_area();
+        let mut redraw_intent = RedrawIntent::None;
+        draw_frame(
+            &mut terminal,
+            &mut ui_state,
+            &mut last_area,
+            &receiver,
+            &mut redraw_intent,
+            &mut drain_budget_state,
+        )
+        .unwrap();
+        app.mark_pending_startup_prompt_painted();
+
+        let (fence_sender, fence_receiver) = bounded(1);
+        app.initial_prompt_flush_ack = Some(fence_receiver);
+        let mut readiness_outcome = DrainOutcome::default();
+        app.process_post_drain(
+            &mut ui_state,
+            &mut readiness_outcome,
+            &mut autocomplete_candidates,
+            PostDrainContext {
+                receiver: &receiver,
+                input_events: &input_events,
+                terminal_area: last_area,
+                pending_input_events: &mut pending_input_events,
+                drain_budget_state: &mut drain_budget_state,
+                finish_completed_worker: true,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(app.startup_readiness, StartupReadiness::Ready);
+        assert!(app.deferred_startup_critical_loaded.is_empty());
+        assert!(app.pending_startup_prompt.is_some());
+        assert!(app.initial_prompt_flush_ack.is_some());
+        fence_sender.send(()).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut launches = 0;
+        while launches == 0 {
+            match app
+                .submit_initial_prompt_if_ready(
+                    &mut ui_state,
+                    &receiver,
+                    last_area,
+                    &test_input_receiver,
+                    &mut pending_input_events,
+                )
+                .unwrap()
+            {
+                Some(actions::AppControlFlow::Continue) => launches += 1,
+                Some(actions::AppControlFlow::Exit) => panic!("queued prompt exited the app"),
+                None => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "startup fence did not acknowledge"
+                    );
+                    thread::yield_now();
+                }
+            }
+        }
+        assert_eq!(launches, 1);
+        assert!(app.pending_startup_prompt.is_none());
+        assert!(app.active_run);
+        assert!(app.worker.is_some());
         assert!(
             app.submit_initial_prompt_if_ready(
                 &mut ui_state,
                 &receiver,
-                test_area(),
-                &input_receiver,
+                last_area,
+                &test_input_receiver,
                 &mut pending_input_events,
             )
+            .unwrap()
             .is_none()
         );
-        assert!(app.pending_initial_prompt.is_none());
-        assert!(ui_state.running_prompt.is_none());
+
+        app.cleanup_after_run().unwrap();
     }
 
     #[test]
-    fn startup_success_does_not_race_queued_terminal_input() {
+    fn startup_readiness_boundary_is_finite_when_input_is_replenished() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(4);
-        let (input_sender, input_receiver) = bounded::<TerminalInputEvent>(4);
-        let mut pending_input_events = VecDeque::new();
-        let mut app = test_app(&temp, sender.clone());
-        app.startup_policy_loaded = false;
-        app.pending_initial_prompt = Some("initial".to_string());
+        let mut app = test_app(&temp, sender);
+        app.startup_readiness = StartupReadiness::Loading;
         let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: "initial".len(),
-            prompt_cursor_visible: true,
             focus_pane: state::TuiFocusPane::Prompt,
-            pending_startup_request_id: Some(1),
+            pending_startup_critical_request_id: Some(1),
             ..Default::default()
         };
-        input_sender
-            .send(TerminalInputEvent::Event(crossterm::event::Event::Key(
+        assert!(!app.submit(
+            "queued prompt".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        ));
+        app.mark_pending_startup_prompt_painted();
+        ui_state.input = "draft".to_string();
+        ui_state.prompt_cursor = ui_state.input.len();
+
+        let enter_event = || {
+            TerminalInputEvent::Event(crossterm::event::Event::Key(
                 crossterm::event::KeyEvent::new(
-                    crossterm::event::KeyCode::Char('x'),
+                    crossterm::event::KeyCode::Enter,
                     crossterm::event::KeyModifiers::NONE,
                 ),
-            )))
-            .unwrap();
-        sender
-            .send(TuiEvent::StartupLoaded {
-                request_id: 1,
-                result: Box::new(Ok(loaded_startup(&temp))),
-            })
-            .unwrap();
-
-        let drain_result = drain_tui_events(&receiver, &mut ui_state);
-        let mut autocomplete_candidates = Vec::new();
-        assert!(app.handle_startup_drain(
-            &mut ui_state,
-            &drain_result,
-            &mut autocomplete_candidates,
+            ))
+        };
+        let mut pending_input_events = VecDeque::from([enter_event()]);
+        let (input_sender, input_receiver) = bounded::<TerminalInputEvent>(8);
+        let input_events = TerminalInputBridge::spawn();
+        let mut drain_budget_state = DrainLoopBudgetState::default();
+        let mut drain_outcome = DrainOutcome::default();
+        drain_outcome.result.startup_critical_loaded.push((
+            1,
+            Ok(TuiStartupCritical {
+                disabled_tools: std::collections::HashSet::new(),
+                disabled_subagent_profiles: std::collections::HashSet::new(),
+                skills: SkillDiscovery::default(),
+                subagent_profile_discovery:
+                    crate::subagents::profiles::SubagentProfileDiscovery::default(),
+                primary_agent_discovery:
+                    crate::primary_agents::PrimaryAgentProfileDiscovery::default(),
+                selected_primary_agent: None,
+                subagent_card_rows: crate::config::DEFAULT_TUI_SUBAGENT_CARD_ROWS,
+                mcp: None,
+            }),
         ));
-        assert!(app.startup_policy_loaded);
-        complete_initial_prompt_flush(&mut app);
+        let mut autocomplete_candidates = Vec::new();
+
+        app.process_post_drain(
+            &mut ui_state,
+            &mut drain_outcome,
+            &mut autocomplete_candidates,
+            PostDrainContext {
+                receiver: &receiver,
+                input_events: &input_events,
+                terminal_area: test_area(),
+                pending_input_events: &mut pending_input_events,
+                drain_budget_state: &mut drain_budget_state,
+                finish_completed_worker: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(app.startup_readiness, StartupReadiness::Loading);
+        assert_eq!(
+            app.startup_input_boundary,
+            Some(StartupInputBoundary { remaining: 1 })
+        );
+        assert_eq!(app.deferred_startup_critical_loaded.len(), 1);
+
+        let TerminalInputEvent::Event(crossterm::event::Event::Key(key)) =
+            pending_input_events.pop_front().unwrap()
+        else {
+            panic!("expected boundary Enter event");
+        };
+        app.consume_startup_input_boundary_event();
+        let input_before = ui_state.input.clone();
+        let action = input::handle_key(key, &mut ui_state);
+        app.mark_initial_prompt_input(ui_state.input != input_before, Some(&action), &mut ui_state);
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut action_ctx =
+            action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+        assert!(matches!(
+            app.apply_input_action(action.into(), &mut ui_state, &mut action_ctx),
+            actions::AppControlFlow::Continue
+        ));
+        assert_eq!(
+            app.pending_startup_prompt
+                .as_ref()
+                .map(|pending| pending.prompt.as_str()),
+            Some("queued prompt")
+        );
+        assert_eq!(ui_state.input, "draft");
+        assert!(!app.active_run);
+        assert!(app.worker.is_none());
+
+        // These events arrived after the boundary. They must be handled as
+        // later draft input, not extend Loading or replace the queued prompt.
+        for _ in 0..8 {
+            pending_input_events.push_back(enter_event());
+        }
+        let (readiness_fence_sender, readiness_fence_receiver) = bounded(1);
+        app.initial_prompt_flush_ack = Some(readiness_fence_receiver);
+        let mut readiness_outcome = DrainOutcome::default();
+        app.process_post_drain(
+            &mut ui_state,
+            &mut readiness_outcome,
+            &mut autocomplete_candidates,
+            PostDrainContext {
+                receiver: &receiver,
+                input_events: &input_events,
+                terminal_area: test_area(),
+                pending_input_events: &mut pending_input_events,
+                drain_budget_state: &mut drain_budget_state,
+                finish_completed_worker: true,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(app.startup_readiness, StartupReadiness::Ready);
+        assert!(app.startup_input_boundary.is_none());
+        assert!(app.deferred_startup_critical_loaded.is_empty());
+        assert_eq!(pending_input_events.len(), 8);
+        assert_eq!(
+            app.pending_startup_prompt
+                .as_ref()
+                .map(|pending| pending.prompt.as_str()),
+            Some("queued prompt")
+        );
+        assert!(!app.active_run);
+
+        readiness_fence_sender.send(()).unwrap();
         assert!(
             app.submit_initial_prompt_if_ready(
                 &mut ui_state,
@@ -1591,50 +1457,83 @@ mod tests {
                 &input_receiver,
                 &mut pending_input_events,
             )
+            .unwrap()
             .is_none()
         );
-        assert_eq!(app.pending_initial_prompt.as_deref(), Some("initial"));
-        assert!(ui_state.running_prompt.is_none());
-    }
+        for _ in 0..8 {
+            let TerminalInputEvent::Event(crossterm::event::Event::Key(key)) =
+                pending_input_events.pop_front().unwrap()
+            else {
+                panic!("expected replenished Enter event");
+            };
+            app.consume_startup_input_boundary_event();
+            let input_before = ui_state.input.clone();
+            let action = input::handle_key(key, &mut ui_state);
+            app.mark_initial_prompt_input(
+                ui_state.input != input_before,
+                Some(&action),
+                &mut ui_state,
+            );
+            let mut clipboard = input::clipboard::Osc52Clipboard;
+            let mut action_ctx =
+                action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+            assert!(matches!(
+                app.apply_input_action(action.into(), &mut ui_state, &mut action_ctx),
+                actions::AppControlFlow::Continue
+            ));
+            assert_eq!(
+                app.pending_startup_prompt
+                    .as_ref()
+                    .map(|pending| pending.prompt.as_str()),
+                Some("queued prompt")
+            );
+            assert!(!app.active_run);
+        }
 
-    #[test]
-    fn submit_is_blocked_until_startup_policy_loaded() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = MissionControlApp::new(
-            TuiSessionConfig {
-                config: EffectiveConfig {
-                    provider: Some("openai".to_string()),
-                    model: Some("test-model".to_string()),
-                    no_color: false,
-                    file_autocomplete_respects_gitignore: true,
-                    custom_providers: std::collections::BTreeMap::new(),
-                    thinking_level: crate::thinking::ThinkingLevel::Default,
-                    api_key: None,
-                    auth: None,
-                    paths: test_paths(temp.path()),
-                },
-                instructions: Vec::new(),
-                initial_prompt: None,
-                discovered_skills: SkillDiscovery::default(),
-                skills: SkillDiscovery::default(),
-                commands: CommandRegistry::mvp(),
-                manager: SessionManager::new(temp.path().join("sessions")),
-                active_session: None,
-                cwd: temp.path().to_path_buf(),
-            },
-            sender,
+        // The already-completed fence was consumed while the refill was
+        // pending. A new fence is required before the immutable prompt can
+        // launch, and it can launch only once.
+        assert!(
+            app.submit_initial_prompt_if_ready(
+                &mut ui_state,
+                &receiver,
+                test_area(),
+                &input_receiver,
+                &mut pending_input_events,
+            )
+            .unwrap()
+            .is_none()
         );
-        let mut ui_state = state::MissionControlState::default();
-
-        assert!(!app.submit("hello".to_string(), &mut ui_state, &receiver, test_area()));
-
-        assert_eq!(ui_state.input, "hello");
-        assert_eq!(
-            ui_state.status,
-            "startup policy still loading; prompt execution disabled"
+        let (fence_sender, fence_receiver) = bounded(1);
+        fence_sender.send(()).unwrap();
+        app.initial_prompt_flush_ack = Some(fence_receiver);
+        assert!(matches!(
+            app.submit_initial_prompt_if_ready(
+                &mut ui_state,
+                &receiver,
+                test_area(),
+                &input_receiver,
+                &mut pending_input_events,
+            )
+            .unwrap(),
+            Some(actions::AppControlFlow::Continue)
+        ));
+        assert!(app.active_run);
+        assert!(app.worker.is_some());
+        assert!(
+            app.submit_initial_prompt_if_ready(
+                &mut ui_state,
+                &receiver,
+                test_area(),
+                &input_receiver,
+                &mut pending_input_events,
+            )
+            .unwrap()
+            .is_none()
         );
-        assert!(!app.active_run);
+
+        app.cleanup_after_run().unwrap();
+        drop(input_sender);
     }
 
     #[test]
@@ -1791,7 +1690,10 @@ mod tests {
         )
         .unwrap();
         sender
-            .send(TuiEvent::RunFinished { final_event: None })
+            .send(TuiEvent::RunFinished {
+                worker_id: 0,
+                final_event: None,
+            })
             .unwrap();
         let mut ui_state = state::MissionControlState {
             transcript: vec!["old".to_string()].into(),
@@ -1808,7 +1710,10 @@ mod tests {
         assert_eq!(ui_state.transcript, vec!["you: target prompt".to_string()]);
         assert!(matches!(
             receiver.try_recv(),
-            Ok(TuiEvent::RunFinished { final_event: None })
+            Ok(TuiEvent::RunFinished {
+                worker_id: _,
+                final_event: None,
+            })
         ));
     }
 
@@ -1896,7 +1801,9 @@ mod tests {
                 max_elapsed: Duration::from_secs(1),
             },
         );
-        budget_state.apply_outcome(&outcome, &mut redraw_intent);
+        if budget_state.apply_outcome(&outcome) {
+            redraw_intent.request_immediate();
+        }
 
         assert!(outcome.exhausted);
         assert_eq!(receiver.len(), 2);
@@ -1907,7 +1814,153 @@ mod tests {
     }
 
     #[test]
-    fn reducer_exit_returns_exit_and_joins_without_worker() {
+    fn input_paint_marker_keeps_earliest_coalesced_edit() {
+        let first = Instant::now();
+        let second = first + Duration::from_millis(1);
+        let mut redraw_intent = RedrawIntent::None;
+        let mut budget_state = DrainLoopBudgetState::default();
+
+        budget_state.request_input_paint_at(&mut redraw_intent, second);
+        budget_state.request_input_paint_at(&mut redraw_intent, first);
+
+        assert_eq!(budget_state.input_paint_started, Some(first));
+        assert!(budget_state.input_paint_barrier_pending());
+        assert_eq!(budget_state.take_input_paint_started(), Some(first));
+        assert_eq!(budget_state.input_paint_started, None);
+    }
+
+    #[test]
+    fn input_receipt_to_completed_test_backend_draw_stays_below_ci_ceiling() {
+        // TestBackend covers the production-side input, bounded drain, state
+        // projection, and completed Ratatui draw seam. It does not cover a
+        // physical TTY write or flush, so this is intentionally a process
+        // latency assertion rather than a terminal-device claim.
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let mut ui_state = state::MissionControlState {
+            provider: "openai".to_string(),
+            model: "test-model".to_string(),
+            focus_pane: state::TuiFocusPane::Prompt,
+            perf: crate::tui::perf::TuiPerfCounters::with_enabled(true),
+            ..Default::default()
+        };
+        let input_received_at = Instant::now();
+        let before = ui_state.input.clone();
+        let _ = input::handle_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('x'),
+                crossterm::event::KeyModifiers::NONE,
+            ),
+            &mut ui_state,
+        );
+        assert_ne!(ui_state.input, before);
+
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        sender.send(TuiEvent::Done).unwrap();
+        let mut redraw_intent = RedrawIntent::None;
+        let mut budget_state = DrainLoopBudgetState::default();
+        budget_state.request_input_paint(
+            &mut redraw_intent,
+            tui_perf_enabled(&ui_state),
+            input_received_at,
+        );
+        assert!(budget_state.input_paint_started.is_some());
+
+        let post_drain = drain_tui_events_budgeted(&receiver, &mut ui_state, UI_DRAIN_BUDGET);
+        assert!(post_drain.result.changed);
+        if budget_state.apply_outcome(&post_drain) {
+            redraw_intent.request_immediate();
+        }
+
+        let mut last_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        draw_frame(
+            &mut terminal,
+            &mut ui_state,
+            &mut last_area,
+            &receiver,
+            &mut redraw_intent,
+            &mut budget_state,
+        )
+        .unwrap();
+
+        assert_eq!(budget_state.input_paint_started, None);
+        let snapshot = ui_state.perf.latest_snapshot().unwrap();
+        assert_eq!(ui_state.status, "run complete");
+        assert!(
+            snapshot.last_prompt_edit_to_draw_us < 50_000,
+            "input receipt took {} µs through post-drain completed TestBackend draw",
+            snapshot.last_prompt_edit_to_draw_us
+        );
+    }
+
+    #[test]
+    fn prompt_mutation_paints_before_control_drain() {
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let mut ui_state = state::MissionControlState {
+            provider: "openai".to_string(),
+            model: "test-model".to_string(),
+            focus_pane: state::TuiFocusPane::Prompt,
+            status: "starting Mission Control…".to_string(),
+            ..Default::default()
+        };
+        let input_received_at = Instant::now();
+        let before = ui_state.input.clone();
+        let _ = input::handle_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('x'),
+                crossterm::event::KeyModifiers::NONE,
+            ),
+            &mut ui_state,
+        );
+        assert_ne!(ui_state.input, before);
+
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        sender.send(TuiEvent::Done).unwrap();
+        let mut redraw_intent = RedrawIntent::None;
+        let mut budget_state = DrainLoopBudgetState::default();
+        if ui_state.input != before {
+            budget_state.request_input_paint(
+                &mut redraw_intent,
+                tui_perf_enabled(&ui_state),
+                input_received_at,
+            );
+        }
+        assert!(budget_state.input_paint_barrier_pending());
+        assert!(should_draw_frame(redraw_intent));
+
+        let mut last_area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let mut operations = Vec::new();
+        if budget_state.input_paint_barrier_pending() {
+            draw_frame(
+                &mut terminal,
+                &mut ui_state,
+                &mut last_area,
+                &receiver,
+                &mut redraw_intent,
+                &mut budget_state,
+            )
+            .unwrap();
+            operations.push("draw");
+        }
+        operations.push("control-drain");
+        let outcome = drain_tui_events_budgeted(
+            &receiver,
+            &mut ui_state,
+            DrainBudget {
+                max_events: 1,
+                max_elapsed: Duration::from_secs(1),
+            },
+        );
+
+        assert_eq!(operations, ["draw", "control-drain"]);
+        assert!(outcome.result.changed);
+        assert_eq!(ui_state.status, "run complete");
+        assert!(!budget_state.input_paint_barrier_pending());
+    }
+
+    #[test]
+    fn reducer_exit_returns_exit_without_worker() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(1);
         let mut app = test_app(&temp, sender);
@@ -1921,6 +1974,42 @@ mod tests {
 
         assert!(matches!(result, actions::AppControlFlow::Exit));
         assert!(!app.active_run);
+        assert!(app.worker.is_none());
+    }
+
+    #[test]
+    fn reducer_exit_defers_provider_join_to_post_terminal_cleanup() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let cancel = Arc::new(AtomicBool::new(false));
+        app.active_run = true;
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(|| {}),
+            cancel: Arc::clone(&cancel),
+            login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
+            steering: crate::agent::steering::AgentSteering::default(),
+            accepts_steering: true,
+        });
+        while !app.worker.as_ref().unwrap().handle.is_finished() {
+            thread::yield_now();
+        }
+
+        let mut ui_state = state::MissionControlState::default();
+        let mut autocomplete_candidates = Vec::new();
+        let mut clipboard = input::clipboard::Osc52Clipboard;
+        let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+        let result =
+            app.apply_input_action(input::InputAction::Exit.into(), &mut ui_state, &mut context);
+
+        assert!(matches!(result, actions::AppControlFlow::Exit));
+        assert!(cancel.load(Ordering::SeqCst));
+        assert!(!app.active_run);
+        assert!(app.worker.is_some());
+
+        app.cleanup_after_run().unwrap();
         assert!(app.worker.is_none());
     }
 
@@ -2064,6 +2153,257 @@ mod tests {
         assert!(autocomplete_candidates.iter().any(|candidate| {
             candidate.kind == state::AutocompleteKind::SkillTag && candidate.name == "demo"
         }));
+    }
+
+    #[test]
+    fn cleanup_after_run_cancels_and_joins_provider_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        app.active_run = true;
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(move || {
+                while !worker_cancel.load(Ordering::SeqCst) {
+                    thread::yield_now();
+                }
+            }),
+            cancel: Arc::clone(&cancel),
+            login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
+            steering: crate::agent::steering::AgentSteering::default(),
+            accepts_steering: true,
+        });
+
+        app.cleanup_after_run().unwrap();
+
+        assert!(cancel.load(Ordering::SeqCst));
+        assert!(!app.active_run);
+        assert!(app.worker.is_none());
+    }
+
+    #[test]
+    fn submit_defers_finished_worker_until_bounded_reconciliation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender.clone());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = Arc::new(WorkerOutcomeState::default());
+        let handle = thread::spawn(|| {});
+        while !handle.is_finished() {
+            thread::yield_now();
+        }
+        app.active_run = true;
+        send_completion(&sender, &outcome, None);
+        app.worker = Some(WorkerState {
+            handle,
+            cancel,
+            login_manual: None,
+            outcome,
+            outcome_reconciled: false,
+            steering: crate::agent::steering::AgentSteering::default(),
+            accepts_steering: true,
+        });
+
+        let mut ui_state = state::MissionControlState {
+            input: "next prompt".to_string(),
+            prompt_cursor: "next prompt".len(),
+            focus_pane: state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+        ui_state.start_running_prompt("previous prompt".to_string());
+        let input::InputAction::Submit(prompt) = input::take_prompt_action(&mut ui_state) else {
+            panic!("expected prompt submission");
+        };
+
+        assert!(!app.submit(prompt, &mut ui_state, &receiver, test_area()));
+        assert_eq!(ui_state.input, "next prompt");
+        assert_eq!(ui_state.prompt_cursor, "next prompt".len());
+        assert_eq!(
+            ui_state.status,
+            "previous prompt worker still shutting down"
+        );
+        assert!(ui_state.running_prompt.is_some());
+        assert!(app.worker.is_some());
+        assert!(app.active_run);
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(TuiEvent::RunFinished { .. })
+        ));
+
+        app.cleanup_after_run().unwrap();
+    }
+
+    #[test]
+    fn submit_succeeds_after_bounded_reconciliation_finishes_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender.clone());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = Arc::new(WorkerOutcomeState::default());
+        let worker_id = outcome.worker_id();
+        let handle = thread::spawn(|| {});
+        while !handle.is_finished() {
+            thread::yield_now();
+        }
+        app.active_run = true;
+        send_completion(&sender, &outcome, None);
+        app.worker = Some(WorkerState {
+            handle,
+            cancel,
+            login_manual: None,
+            outcome,
+            outcome_reconciled: false,
+            steering: crate::agent::steering::AgentSteering::default(),
+            accepts_steering: true,
+        });
+
+        let mut ui_state = state::MissionControlState {
+            active_worker_id: Some(worker_id),
+            ..Default::default()
+        };
+        let drain = drain_tui_events_budgeted(&receiver, &mut ui_state, UI_DRAIN_BUDGET);
+        assert!(drain.result.run_finished);
+        assert!(app.join_completed_worker(&mut ui_state));
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+
+        assert!(app.submit(
+            "next prompt".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area()
+        ));
+        assert!(app.worker.is_some());
+        assert!(app.active_run);
+
+        app.cleanup_after_run().unwrap();
+    }
+
+    #[test]
+    fn bounded_drain_keeps_old_worker_until_matching_completion_and_ignores_stale_marker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let capacity = UI_DRAIN_BUDGET.max_events + 3;
+        let (sender, receiver) = bounded::<TuiEvent>(capacity);
+        let old_outcome = Arc::new(WorkerOutcomeState::default());
+        let old_worker_outcome = Arc::clone(&old_outcome);
+        for _ in 0..=UI_DRAIN_BUDGET.max_events {
+            sender.send(TuiEvent::Done).unwrap();
+        }
+        let old_sender = sender.clone();
+        let old_handle = thread::spawn(move || {
+            send_completion(&old_sender, &old_worker_outcome, None);
+        });
+        while !old_handle.is_finished() {
+            thread::yield_now();
+        }
+        let old_worker_id = old_outcome.worker_id();
+
+        let mut app = test_app(&temp, sender.clone());
+        app.active_run = true;
+        app.worker = Some(WorkerState {
+            handle: old_handle,
+            cancel: Arc::new(AtomicBool::new(false)),
+            login_manual: None,
+            outcome: old_outcome,
+            outcome_reconciled: false,
+            steering: crate::agent::steering::AgentSteering::default(),
+            accepts_steering: true,
+        });
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.start_running_prompt("old prompt".to_string());
+        ui_state.active_worker_id = Some(old_worker_id);
+        let input_events = TerminalInputBridge::spawn();
+        let mut drain_budget_state = DrainLoopBudgetState::default();
+
+        let mut first = drain_tui_events_budgeted(&receiver, &mut ui_state, UI_DRAIN_BUDGET);
+        assert_eq!(first.processed, UI_DRAIN_BUDGET.max_events);
+        assert!(!first.result.run_finished);
+        process_test_post_drain(
+            &mut app,
+            &mut ui_state,
+            &receiver,
+            &input_events,
+            &mut drain_budget_state,
+            &mut first,
+        );
+        assert!(app.worker.is_some());
+        assert!(app.active_run);
+
+        ui_state.input = "next prompt".to_string();
+        ui_state.prompt_cursor = ui_state.input.len();
+        assert!(!app.submit(
+            "next prompt".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        ));
+        assert!(app.worker.is_some());
+        assert!(app.active_run);
+
+        let mut second = drain_tui_events_budgeted(&receiver, &mut ui_state, UI_DRAIN_BUDGET);
+        assert!(second.result.run_finished);
+        assert_eq!(second.result.run_finished_worker_ids, vec![old_worker_id]);
+        process_test_post_drain(
+            &mut app,
+            &mut ui_state,
+            &receiver,
+            &input_events,
+            &mut drain_budget_state,
+            &mut second,
+        );
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+
+        sender
+            .send(TuiEvent::RunFinished {
+                worker_id: old_worker_id,
+                final_event: Some(Box::new(TuiEvent::Error(
+                    "stale old completion".to_string(),
+                ))),
+            })
+            .unwrap();
+        assert!(app.submit(
+            "new prompt".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        ));
+        let new_worker_id = app.worker.as_ref().unwrap().outcome.worker_id();
+        assert_ne!(new_worker_id, old_worker_id);
+        assert!(app.active_run);
+
+        let mut stale = drain_tui_events_budgeted(
+            &receiver,
+            &mut ui_state,
+            DrainBudget {
+                max_events: 1,
+                max_elapsed: Duration::from_secs(1),
+            },
+        );
+        assert_eq!(stale.processed, 1);
+        assert!(!stale.result.run_finished);
+        process_test_post_drain(
+            &mut app,
+            &mut ui_state,
+            &receiver,
+            &input_events,
+            &mut drain_budget_state,
+            &mut stale,
+        );
+        assert!(app.active_run);
+        assert_eq!(ui_state.active_worker_id, Some(new_worker_id));
+        assert_eq!(
+            ui_state
+                .running_prompt
+                .as_ref()
+                .map(|prompt| prompt.text.as_str()),
+            Some("new prompt")
+        );
+
+        app.cleanup_after_run().unwrap();
     }
 
     fn catalog(

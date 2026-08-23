@@ -153,9 +153,15 @@ impl MissionControlState {
         );
         self.set_scroll_offset(&self.scroll_views.prompt, scroll);
         self.clear_autocomplete();
+        self.prompt_submit_cursor = None;
+        self.prompt_submit_scroll = None;
+        self.prompt_submit_target_column = None;
     }
 
     pub(crate) fn take_prompt_for_submit(&mut self) -> String {
+        self.prompt_submit_cursor = Some(self.prompt_cursor);
+        self.prompt_submit_scroll = Some(self.prompt_offset());
+        self.prompt_submit_target_column = self.prompt_target_column;
         let mut scroll = self.prompt_offset();
         let submitted = prompt::take_for_submit(
             &mut self.input,
@@ -196,6 +202,8 @@ impl MissionControlState {
         self.subagent_card_selection.clear();
         self.activity_update_sequence = 0;
         self.running_prompt = None;
+        self.active_worker_id = None;
+        self.last_run_finished_worker_id = None;
         self.assistant_streaming = false;
         self.active_assistant_text.clear();
         self.active_assistant_redactor = StreamingRedactor::default();
@@ -217,6 +225,9 @@ impl MissionControlState {
         self.selection = None;
         self.toast = None;
         self.clear_autocomplete();
+        self.prompt_submit_cursor = None;
+        self.prompt_submit_scroll = None;
+        self.prompt_submit_target_column = None;
         self.invalidate_transcript_cache();
         self.invalidate_activity_render_cache();
     }

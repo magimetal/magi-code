@@ -56,6 +56,7 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         TuiEvent::Output(event) => output_event_delivery(event),
         TuiEvent::Activity(event) => activity_event_delivery(event),
         TuiEvent::Error(_)
+        | TuiEvent::WorkerCompletionDeliveryFailed { .. }
         | TuiEvent::ModelCatalog { .. }
         | TuiEvent::LoginInstructions(_)
         | TuiEvent::LoginFinished { .. }
@@ -67,7 +68,8 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         | TuiEvent::SessionPreviewLoaded { .. }
         | TuiEvent::SessionSwitchLoaded { .. }
         | TuiEvent::FooterGitBranchLoaded { .. }
-        | TuiEvent::StartupLoaded { .. }
+        | TuiEvent::StartupCriticalLoaded { .. }
+        | TuiEvent::StartupDecorativeLoaded { .. }
         | TuiEvent::UsageLoaded { .. } => EventDelivery::Critical,
     }
 }

@@ -8,6 +8,8 @@ use crossterm::{
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use std::io;
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
 
 const ENHANCED_KEYBOARD_FLAGS: KeyboardEnhancementFlags =
     KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
@@ -120,6 +122,37 @@ impl Drop for TerminalGuard {
             .run(TerminalOp::DisableInputAndLeaveAlternateScreen);
         let _ = self.ops.run(TerminalOp::DisableRawMode);
     }
+}
+#[cfg(test)]
+#[derive(Debug)]
+struct RestoreProbeOps {
+    calls: Arc<Mutex<Vec<&'static str>>>,
+}
+
+#[cfg(test)]
+impl TerminalOps for RestoreProbeOps {
+    fn run(&self, op: TerminalOp) -> Result<()> {
+        let label = match op {
+            TerminalOp::EnableRawMode => "enable raw mode",
+            TerminalOp::EnterAlternateScreenEnableInput => "enter alternate screen",
+            TerminalOp::EnableEnhancedKeyboard => "enable enhanced keyboard",
+            TerminalOp::DisableEnhancedKeyboard => "disable enhanced keyboard",
+            TerminalOp::DisableInputAndLeaveAlternateScreen => "leave alternate screen",
+            TerminalOp::DisableRawMode => "terminal restored",
+        };
+        self.calls
+            .lock()
+            .expect("restore probe lock should not be poisoned")
+            .push(label);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_guard_with_restore_probe(
+    calls: Arc<Mutex<Vec<&'static str>>>,
+) -> Result<TerminalGuard> {
+    TerminalGuard::enter_with_ops(Box::new(RestoreProbeOps { calls }))
 }
 
 #[cfg(test)]

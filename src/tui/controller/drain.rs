@@ -22,6 +22,7 @@ pub(crate) struct DrainOutcome {
 pub(crate) struct DrainResult {
     pub(crate) changed: bool,
     pub(crate) run_finished: bool,
+    pub(crate) run_finished_worker_ids: Vec<u64>,
     pub(crate) model_catalog_finished: bool,
     pub(crate) model_catalog_loaded: Vec<(
         u64,
@@ -29,7 +30,8 @@ pub(crate) struct DrainResult {
         usize,
     )>,
     pub(crate) usage_loaded: Vec<(u64, crate::tui::usage::UsageLoadResult)>,
-    pub(crate) startup_loaded: Vec<(u64, Result<TuiStartupLoaded, String>)>,
+    pub(crate) startup_critical_loaded: Vec<(u64, Result<TuiStartupCritical, String>)>,
+    pub(crate) startup_decorative_loaded: Vec<(u64, Result<TuiStartupDecorative, String>)>,
     pub(crate) session_preview_loaded: Vec<(u64, String, state::SessionPreviewState)>,
     pub(crate) session_switch_loaded: Vec<(u64, String, Result<SessionSwitchLoad, String>)>,
     pub(crate) footer_git_branch_loaded: Vec<(u64, Option<String>)>,
@@ -39,10 +41,17 @@ impl PartialEq for DrainResult {
     fn eq(&self, other: &Self) -> bool {
         self.changed == other.changed
             && self.run_finished == other.run_finished
+            && self.run_finished_worker_ids == other.run_finished_worker_ids
             && self.model_catalog_finished == other.model_catalog_finished
             && self.model_catalog_loaded.len() == other.model_catalog_loaded.len()
             && self.usage_loaded == other.usage_loaded
-            && self.startup_loaded == other.startup_loaded
+            && self.startup_critical_loaded.len() == other.startup_critical_loaded.len()
+            && self
+                .startup_critical_loaded
+                .iter()
+                .zip(&other.startup_critical_loaded)
+                .all(|(left, right)| left.0 == right.0 && left.1.is_ok() == right.1.is_ok())
+            && self.startup_decorative_loaded == other.startup_decorative_loaded
             && self.session_preview_loaded == other.session_preview_loaded
             && self.session_switch_loaded.len() == other.session_switch_loaded.len()
             && self
@@ -58,6 +67,7 @@ impl PartialEq for DrainResult {
 
 impl Eq for DrainResult {}
 
+#[cfg(test)]
 pub(crate) fn drain_tui_events(
     receiver: &Receiver<TuiEvent>,
     state: &mut state::MissionControlState,
@@ -156,8 +166,19 @@ pub(crate) fn apply_control_event_to_state(
     match event {
         TuiEvent::Error(error) => {
             state.finish_assistant_streaming();
+            if error.starts_with("provider not configured for '")
+                || error.starts_with("openai-codex credential refresh failed:")
+            {
+                state.provider_ready = false;
+            }
             state.record_error_transcript(&error);
             state.status = error;
+        }
+        TuiEvent::WorkerCompletionDeliveryFailed { worker_id, error } => {
+            if state.active_worker_id != Some(worker_id) {
+                return;
+            }
+            state.status = format!("worker completion delivery failed: {error}");
         }
         TuiEvent::ModelCatalog {
             request_id,
@@ -238,28 +259,60 @@ pub(crate) fn apply_control_event_to_state(
             state.record_canceled_transcript(&preview);
             state.status = format!("canceled: {preview}");
         }
-        TuiEvent::RunFinished { final_event } => {
+        TuiEvent::RunFinished {
+            worker_id,
+            final_event,
+        } => {
+            // Completion markers are ordered through the worker identity so a
+            // late or orphaned marker cannot reconcile a newer or idle state.
+            if state.active_worker_id != Some(worker_id) {
+                return;
+            }
             if let Some(event) = final_event {
                 apply_control_event_to_state(state, *event, result);
             }
             state.finish_assistant_streaming();
             state.clear_running_prompt();
+            state.active_worker_id = None;
+            state.last_run_finished_worker_id = Some(worker_id);
             result.run_finished = true;
+            result.run_finished_worker_ids.push(worker_id);
         }
         TuiEvent::SessionTitleUpdated { session_id, title } => {
             state.apply_session_title_update(&session_id, &title);
         }
-        TuiEvent::StartupLoaded {
+        TuiEvent::StartupCriticalLoaded {
             request_id,
             result: loaded,
         } => {
-            if state.pending_startup_request_id != Some(request_id) {
+            if state.pending_startup_critical_request_id != Some(request_id) {
                 return;
             }
-            state.pending_startup_request_id = None;
+            state.pending_startup_critical_request_id = None;
             match *loaded {
-                Ok(loaded) => result.startup_loaded.push((request_id, Ok(loaded))),
-                Err(error) => result.startup_loaded.push((request_id, Err(error))),
+                Ok(loaded) => result
+                    .startup_critical_loaded
+                    .push((request_id, Ok(loaded))),
+                Err(error) => result
+                    .startup_critical_loaded
+                    .push((request_id, Err(error))),
+            }
+        }
+        TuiEvent::StartupDecorativeLoaded {
+            request_id,
+            result: loaded,
+        } => {
+            if state.pending_startup_decorative_request_id != Some(request_id) {
+                return;
+            }
+            state.pending_startup_decorative_request_id = None;
+            match *loaded {
+                Ok(loaded) => result
+                    .startup_decorative_loaded
+                    .push((request_id, Ok(loaded))),
+                Err(error) => result
+                    .startup_decorative_loaded
+                    .push((request_id, Err(error))),
             }
         }
         TuiEvent::SessionPreviewLoaded {
@@ -288,17 +341,18 @@ pub(crate) fn apply_control_event_to_state(
     result.changed = true;
 }
 
+#[cfg(test)]
 pub(crate) fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
     let mut result = DrainResult::default();
     while let Ok(event) = receiver.try_recv() {
-        if matches!(event, TuiEvent::RunFinished { .. }) {
+        if let TuiEvent::RunFinished { worker_id, .. } = event {
             result.run_finished = true;
+            result.run_finished_worker_ids.push(worker_id);
         }
         result.changed = true;
     }
     result
 }
-
 pub(crate) fn picker_visible_rows(list_area: Option<ratatui::layout::Rect>) -> usize {
     list_area
         .map(|area| area.height.max(1) as usize)

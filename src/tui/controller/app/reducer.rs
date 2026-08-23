@@ -193,6 +193,15 @@ impl MissionControlApp {
             input::InputAction::CancelRunningPrompt => {
                 self.cancel_running_prompt(ui_state);
             }
+            input::InputAction::CancelStartupPrompt => {
+                let was_queued = self.pending_startup_prompt.is_some();
+                self.clear_pending_startup_prompt();
+                ui_state.startup_prompt_queued = false;
+                if was_queued {
+                    ui_state.focus_prompt();
+                    ui_state.status = "startup prompt cancelled".to_string();
+                }
+            }
             input::InputAction::OpenSetModel => {
                 if self.active_run || self.worker.is_some() {
                     ui_state.status = "cannot change model while a prompt is running".to_string();
@@ -201,10 +210,13 @@ impl MissionControlApp {
                 }
             }
             input::InputAction::Exit => {
-                if let Some(status) = self.cancel_active_worker(ui_state) {
+                self.clear_pending_startup_prompt();
+                ui_state.startup_prompt_queued = false;
+                if let Some(status) = self.request_cancel_active_worker(ui_state) {
                     ui_state.status = status;
                 }
-                self.join_worker_with_timeout(ui_state, WORKER_EXIT_JOIN_TIMEOUT);
+                // The post-terminal cleanup seam owns the final blocking join;
+                // only request cancellation while the terminal is active.
                 return AppControlFlow::Exit;
             }
             input::InputAction::None => {}

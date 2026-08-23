@@ -18,6 +18,7 @@ static ASSETS: OnceLock<HighlightAssets> = OnceLock::new();
 
 /// Eagerly initialize syntect highlighting assets to avoid cold-start latency
 /// on the first highlighted code block during TUI rendering.
+#[cfg(test)]
 pub(crate) fn prewarm() {
     ASSETS.get_or_init(load_assets);
 }

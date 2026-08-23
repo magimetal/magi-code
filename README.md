@@ -105,7 +105,7 @@ magi-code --tui
 magi-code --tui --prompt "Summarize this repository."
 ```
 
-`--prompt` starts Mission Control with an initial prompt. See [Commands and interfaces](docs/features/commands-and-interfaces.md) for launch constraints and [Mission Control TUI](docs/features/mission-control-tui.md) for startup behavior.
+CLI setup still loads settings/config, instructions, skills, and session setup/discovery before TUI entry. It schedules automatic session pruning before TUI entry on an unjoined background thread; pruning may overlap interactive startup and is not readiness-critical. Once Mission Control's interactive runtime starts, it paints an interactive first frame while execution readiness loads. The accepted controlled `TestBackend` responsiveness gate is strict `<50 ms>` from process-side edit receipt through bounded post-drain/state projection to completed Ratatui draw; `<16 ms>` remains a non-gating, unverified physical-terminal target, and no physical TTY test has been performed. An untouched `--prompt` follows the one-item startup queue and runs once after readiness and the input fence; editing, queue controls, and failure behavior are documented in [Mission Control TUI](docs/features/mission-control-tui.md). See [Commands and interfaces](docs/features/commands-and-interfaces.md) for launch constraints.
 
 Run one prompt for scripts/logs:
 

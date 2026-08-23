@@ -29,6 +29,8 @@ pub use hooks::{
     InjectedContentStyle,
 };
 pub use paths::McPaths;
+#[cfg(test)]
+pub(crate) use settings::selected_primary_agent;
 pub(crate) use settings::set_selected_model;
 #[allow(deprecated)]
 pub use settings::{
@@ -55,10 +57,9 @@ pub(crate) use settings::{
     load_config_with_settings,
 };
 pub(crate) use settings::{
-    disabled_names_for_modal_scope, read_settings, remove_custom_provider, selected_primary_agent,
-    set_mcp_server_enabled, set_model_disabled_for_scope, set_selected_primary_agent,
-    set_skill_disabled_for_scope, set_subagent_profile_disabled, set_thinking_level,
-    set_tool_disabled, upsert_custom_provider,
+    disabled_names_for_modal_scope, read_settings, remove_custom_provider, set_mcp_server_enabled,
+    set_model_disabled_for_scope, set_selected_primary_agent, set_skill_disabled_for_scope,
+    set_subagent_profile_disabled, set_thinking_level, set_tool_disabled, upsert_custom_provider,
 };
 #[cfg(test)]
 pub(crate) use settings::{

@@ -1,11 +1,20 @@
 #!/bin/sh
 mode="${MCP_MOCK_MODE:-normal}"
 
+pid_file="${MCP_MOCK_TEST_PID_FILE:-}"
+if [ -n "$pid_file" ]; then
+  printf '%s\n' "$$" > "$pid_file"
+fi
+
 json_escape() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
 while IFS= read -r line; do
+  request_file="${MCP_MOCK_TEST_REQUEST_FILE:-}"
+  if [ -n "$request_file" ]; then
+    printf '%s\n' "$$" > "$request_file"
+  fi
   method=$(printf '%s' "$line" | sed -n 's/.*"method"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
   id=$(printf '%s' "$line" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([^,}]*\).*/\1/p')
 

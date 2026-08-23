@@ -59,11 +59,12 @@ pub(crate) fn coalesce_mouse_scroll_event(
     state: &state::MissionControlState,
     bridged_events: &Receiver<TerminalInputEvent>,
     pending_events: &mut VecDeque<TerminalInputEvent>,
-) -> (crossterm::event::MouseEvent, u16) {
+) -> (crossterm::event::MouseEvent, u16, usize) {
     let Some(first_batch) = mouse_scroll_batch(first, terminal_area, state) else {
-        return (first, state::MOUSE_WHEEL_SCROLL_ROWS);
+        return (first, state::MOUSE_WHEEL_SCROLL_ROWS, 0);
     };
     let mut notches = 1u16;
+    let mut coalesced_events: usize = 0;
     while let Ok(event) = bridged_events.try_recv() {
         let TerminalInputEvent::Event(crossterm::event::Event::Mouse(mouse)) = event else {
             pending_events.push_back(event);
@@ -82,10 +83,12 @@ pub(crate) fn coalesce_mouse_scroll_event(
             break;
         }
         notches = notches.saturating_add(1);
+        coalesced_events = coalesced_events.saturating_add(1);
     }
     (
         first,
         notches.saturating_mul(state::MOUSE_WHEEL_SCROLL_ROWS),
+        coalesced_events,
     )
 }
 
@@ -93,9 +96,14 @@ impl DrainResult {
     pub(crate) fn merge(&mut self, other: DrainResult) {
         self.changed |= other.changed;
         self.run_finished |= other.run_finished;
+        self.run_finished_worker_ids
+            .extend(other.run_finished_worker_ids);
         self.model_catalog_finished |= other.model_catalog_finished;
         self.model_catalog_loaded.extend(other.model_catalog_loaded);
-        self.startup_loaded.extend(other.startup_loaded);
+        self.startup_critical_loaded
+            .extend(other.startup_critical_loaded);
+        self.startup_decorative_loaded
+            .extend(other.startup_decorative_loaded);
         self.session_preview_loaded
             .extend(other.session_preview_loaded);
         self.session_switch_loaded

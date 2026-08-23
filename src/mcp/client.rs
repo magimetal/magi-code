@@ -162,9 +162,35 @@ impl McpClient {
     }
 
     pub(crate) fn initialize(&self) -> McpResult<InitializeResult> {
+        self.initialize_inner(None)
+    }
+
+    pub(crate) fn initialize_cancellable(
+        &self,
+        cancellation: &AgentCancellation,
+    ) -> McpResult<InitializeResult> {
+        self.initialize_inner(Some(cancellation))
+    }
+
+    fn initialize_inner(
+        &self,
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<InitializeResult> {
+        if let Some(cancellation) = cancellation {
+            cancellation.check().map_err(McpError::transport)?;
+        }
         let params = serde_json::to_value(InitializeRequestParams::default())
             .map_err(McpError::transport)?;
-        let result: InitializeResult = decode(self.send_request(METHOD_INITIALIZE, Some(params))?)?;
+        let response = match cancellation {
+            Some(cancellation) => {
+                self.send_request_cancellable(METHOD_INITIALIZE, Some(params), cancellation)
+            }
+            None => self.send_request(METHOD_INITIALIZE, Some(params)),
+        }?;
+        if let Some(cancellation) = cancellation {
+            cancellation.check().map_err(McpError::transport)?;
+        }
+        let result: InitializeResult = decode(response)?;
         if result.protocol_version != PROTOCOL_VERSION {
             return Err(McpError::Protocol {
                 code: -32602,
@@ -177,22 +203,53 @@ impl McpClient {
         if let Ok(mut server_info) = self.server_info.lock() {
             *server_info = Some(result.server_info.clone());
         }
+        if let Some(cancellation) = cancellation {
+            cancellation.check().map_err(McpError::transport)?;
+        }
         self.send_notification(METHOD_INITIALIZED, None)?;
+        if let Some(cancellation) = cancellation {
+            cancellation.check().map_err(McpError::transport)?;
+        }
         Ok(result)
     }
 
     pub(crate) fn list_tools(&self) -> McpResult<Vec<Tool>> {
+        self.list_tools_inner(None)
+    }
+
+    pub(crate) fn list_tools_cancellable(
+        &self,
+        cancellation: &AgentCancellation,
+    ) -> McpResult<Vec<Tool>> {
+        self.list_tools_inner(Some(cancellation))
+    }
+
+    fn list_tools_inner(&self, cancellation: Option<&AgentCancellation>) -> McpResult<Vec<Tool>> {
         let mut tools = Vec::new();
         let mut cursor = None;
         let mut seen_cursors = HashSet::new();
         for page in 0..MAX_TOOLS_LIST_PAGES {
+            if let Some(cancellation) = cancellation {
+                cancellation.check().map_err(McpError::transport)?;
+            }
             let params = serde_json::to_value(ListToolsParams {
                 cursor: cursor.clone(),
             })
             .map_err(McpError::transport)?;
-            let result: ListToolsResult =
-                decode(self.send_request(METHOD_TOOLS_LIST, Some(params))?)?;
+            let response = match cancellation {
+                Some(cancellation) => {
+                    self.send_request_cancellable(METHOD_TOOLS_LIST, Some(params), cancellation)
+                }
+                None => self.send_request(METHOD_TOOLS_LIST, Some(params)),
+            }?;
+            if let Some(cancellation) = cancellation {
+                cancellation.check().map_err(McpError::transport)?;
+            }
+            let result: ListToolsResult = decode(response)?;
             tools.extend(result.tools);
+            if let Some(cancellation) = cancellation {
+                cancellation.check().map_err(McpError::transport)?;
+            }
             cursor = result.next_cursor;
             if let Some(next_cursor) = cursor.as_ref() {
                 if !seen_cursors.insert(next_cursor.clone()) {
@@ -342,6 +399,30 @@ mod tests {
             .send_request_cancellable(METHOD_INITIALIZE, None, &cancellation)
             .unwrap_err()
             .to_string();
+        canceler.join().unwrap();
+        assert!(error.contains("prompt canceled"), "{error}");
+        assert!(!client.is_process_running());
+    }
+
+    #[test]
+    fn canceled_initialize_terminates_hanging_server() {
+        let client = McpClient::connect_stdio(&mock_config("hang", 5)).unwrap();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let cancellation =
+            crate::agent::cancellation::AgentCancellation::new(Arc::clone(&cancel_flag));
+        let canceler = {
+            let cancel_flag = Arc::clone(&cancel_flag);
+            thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                cancel_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            })
+        };
+
+        let error = client
+            .initialize_cancellable(&cancellation)
+            .unwrap_err()
+            .to_string();
+
         canceler.join().unwrap();
         assert!(error.contains("prompt canceled"), "{error}");
         assert!(!client.is_process_running());
