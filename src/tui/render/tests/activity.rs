@@ -87,7 +87,7 @@ fn render_activity_tree_includes_compact_metadata_without_raw_detail_noise() {
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
     let layout = layout_for(Rect::new(0, 0, 200, 20), &state);
-    let rendered = rendered_text_in_area(buffer, layout.activity_tree);
+    let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
 
     assert!(rendered.contains("bash cargo test • exit 101 • lines 12"));
     assert!(!rendered.contains("tool •"), "{rendered}");
@@ -113,7 +113,7 @@ fn render_subagent_activity_tree_includes_identity_metadata() {
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
     let layout = layout_for(Rect::new(0, 0, 200, 20), &state);
-    let rendered = rendered_text_in_area(buffer, layout.activity_tree);
+    let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
 
     assert!(rendered.contains("g1 • inspect UI • identity: frontend-dev"));
 }
@@ -195,7 +195,10 @@ fn activity_tree_formats_single_and_grouped_reasoning_without_agent_duplication(
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let layout = layout_for(Rect::new(0, 0, 120, 20), &state);
-    let rendered = rendered_text_in_area(terminal.backend().buffer(), layout.activity_tree);
+    let rendered = rendered_text_in_area(
+        terminal.backend().buffer(),
+        layout.activity_tree.expect("activity tree"),
+    );
 
     assert!(
         rendered.contains("reasoning • checked inputs"),
