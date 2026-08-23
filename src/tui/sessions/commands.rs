@@ -332,6 +332,8 @@ pub(crate) const SESSION_SWITCH_MAX_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) struct SessionHydrationSnapshot {
     pub(crate) transcript: std::collections::VecDeque<String>,
     pub(crate) transcript_index_base: usize,
+    pub(crate) transcript_timestamps:
+        std::collections::HashMap<usize, chrono::DateTime<chrono::Local>>,
     pub(crate) transcript_activity_links:
         std::collections::HashMap<usize, crate::tui::transcript_cards::TranscriptActivityLink>,
     pub(crate) thinking_transcript_identities:
@@ -365,6 +367,7 @@ pub(crate) fn hydrate_session_history_snapshot(
     SessionHydrationSnapshot {
         transcript: ui_state.transcript,
         transcript_index_base: ui_state.transcript_index_base,
+        transcript_timestamps: ui_state.transcript_timestamps,
         transcript_activity_links: ui_state.transcript_activity_links,
         thinking_transcript_identities: ui_state.thinking_transcript_identities,
         nodes: ui_state.nodes,
@@ -382,6 +385,7 @@ pub(crate) fn apply_session_hydration_snapshot(
 ) {
     ui_state.transcript = snapshot.transcript;
     ui_state.transcript_index_base = snapshot.transcript_index_base;
+    ui_state.transcript_timestamps = snapshot.transcript_timestamps;
     ui_state.transcript_activity_links = snapshot.transcript_activity_links;
     ui_state.thinking_transcript_identities = snapshot.thinking_transcript_identities;
     ui_state.nodes = snapshot.nodes;
@@ -763,6 +767,7 @@ mod tests {
 
         let expected_base = snapshot.transcript_index_base;
         let expected_identities = snapshot.thinking_transcript_identities.clone();
+        let expected_timestamps = snapshot.transcript_timestamps.clone();
         let mut ui_state = state::MissionControlState {
             context_usage: Some(state::ContextUsageState {
                 current_tokens: 12_345,
@@ -779,6 +784,7 @@ mod tests {
 
         assert_eq!(ui_state.transcript_index_base, expected_base);
         assert_eq!(ui_state.thinking_transcript_identities, expected_identities);
+        assert_eq!(ui_state.transcript_timestamps, expected_timestamps);
         assert_eq!(ui_state.context_usage, None);
         assert!(ui_state.transcript_absolute_index(0).is_some());
     }

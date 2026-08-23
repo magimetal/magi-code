@@ -20,6 +20,7 @@ use crate::rendering::DisplayLine;
 #[cfg(test)]
 use crate::rendering::plain_projection;
 use crate::tui::{PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators};
+use chrono::{DateTime, Local};
 use ratatui::layout::Position;
 #[cfg(test)]
 use ratatui::text::Line;
@@ -180,6 +181,8 @@ pub(crate) struct MissionControlState {
     pub(crate) expanded: HashSet<ActivityId>,
     pub(crate) transcript: VecDeque<String>,
     pub(crate) transcript_index_base: usize,
+    pub(crate) transcript_timestamps: HashMap<usize, DateTime<Local>>,
+    pub(crate) transcript_timestamp_context: Option<DateTime<Local>>,
     pub(crate) transcript_activity_links: HashMap<usize, TranscriptActivityLink>,
     pub(crate) subagent_card_selection: HashMap<ActivityId, SubagentCardSelection>,
     pub(crate) activity_update_sequence: u64,
@@ -418,6 +421,24 @@ impl MissionControlState {
         absolute_index
             .checked_sub(self.transcript_index_base)
             .filter(|index| *index < self.transcript.len())
+    }
+
+    pub(crate) fn transcript_timestamp(&self, local_index: usize) -> Option<DateTime<Local>> {
+        self.transcript_absolute_index(local_index)
+            .and_then(|absolute_index| self.transcript_timestamps.get(&absolute_index))
+            .cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_transcript_timestamp_for_test(
+        &mut self,
+        local_index: usize,
+        timestamp: DateTime<Local>,
+    ) {
+        if let Some(absolute_index) = self.transcript_absolute_index(local_index) {
+            self.transcript_timestamps.insert(absolute_index, timestamp);
+            self.invalidate_transcript_entry_cache(local_index);
+        }
     }
 
     fn invalidate_transcript_front_cache(&self, old_base: usize, drained: usize) {

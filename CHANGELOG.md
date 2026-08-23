@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.
 - Added `tui.subagent_card_rows` to configure Mission Control subagent-card activity rows (default `5`, valid range `1` through `50`).
+- Mission Control transcript cards now show stable, right-aligned local timestamps, and restored sessions retain original event times.
 ### Fixed
 
 - Fixed automatic startup session pruning on Windows by removing expired sessions without attempting to open the sessions directory as a regular file.

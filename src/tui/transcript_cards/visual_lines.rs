@@ -513,6 +513,54 @@ fn visual_rows_for_lines(lines: &[TranscriptVisualLine], width: u16) -> usize {
     lines.iter().map(|line| visual_line_rows(line, width)).sum()
 }
 
+fn transcript_timestamp_text(state: &MissionControlState, card: &TranscriptCard) -> Option<String> {
+    state
+        .transcript_timestamp(card.id.entry_index)
+        .map(|timestamp| timestamp.format("%H:%M:%S").to_string())
+}
+
+fn timestamp_header_style(role: TranscriptCardRole, active: bool) -> Style {
+    MATRIX_GREEN
+        .muted(active)
+        .bg(card_header_background(role))
+        .add_modifier(Modifier::DIM)
+}
+
+fn append_timestamp_header_line(
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    width: u16,
+    timestamp: Option<&str>,
+    active: bool,
+) {
+    let display_width = usize::from(width);
+    let header_style = timestamp_header_style(card.role, active);
+    let timestamp = timestamp
+        .map(|timestamp| truncate_to_display_width(timestamp, display_width))
+        .unwrap_or_default();
+    let timestamp_width = UnicodeWidthStr::width(timestamp.as_str());
+    let padding = display_width.saturating_sub(timestamp_width);
+    let mut spans = Vec::new();
+    if padding > 0 {
+        spans.push(Span::styled(" ".repeat(padding), header_style));
+    }
+    if !timestamp.is_empty() {
+        spans.push(Span::styled(timestamp, header_style));
+    }
+    if spans.is_empty() && display_width > 0 {
+        spans.push(Span::styled(" ".repeat(display_width), header_style));
+    }
+    lines.push(TranscriptVisualLine {
+        line: Line::from(spans),
+        copy_text: String::new(),
+        copy_byte_range: None,
+        copyable: false,
+        copy_continuation: false,
+        visual_copy_column_offset: 0,
+        hit_regions: Vec::new(),
+    });
+}
+
 fn append_wide_card_lines(
     state: &MissionControlState,
     lines: &mut Vec<TranscriptVisualLine>,
@@ -520,31 +568,69 @@ fn append_wide_card_lines(
     active: bool,
     width: u16,
 ) {
+    let timestamp = transcript_timestamp_text(state, card);
     let body_style = role_body_style(card.role, active).bg(card_body_background(card.role));
     if card.role == TranscriptCardRole::UserPrompt {
-        append_user_prompt_lines(lines, card, body_style, width);
+        append_user_prompt_lines(lines, card, body_style, width, timestamp.as_deref(), active);
         return;
     }
+
     let label_style = role_label_style(card.role, active).bg(card_header_background(card.role));
     let title = card_header_title(card);
     let status = display_status_mark(card);
-    let status_width = UnicodeWidthStr::width(status);
     let display_width = usize::from(width);
-    let content_width = display_width.saturating_sub(1);
-    let title_width = if status.is_empty() {
-        content_width
-    } else if content_width <= status_width {
-        0
+    let timestamp_text = timestamp
+        .as_deref()
+        .map(|timestamp| truncate_to_display_width(timestamp, display_width))
+        .filter(|timestamp| !timestamp.is_empty());
+    let timestamp_width = timestamp_text
+        .as_deref()
+        .map(UnicodeWidthStr::width)
+        .unwrap_or(0);
+    let timestamp_start = display_width.saturating_sub(timestamp_width);
+    let prefix_limit = if timestamp_width == 0 {
+        display_width
     } else {
-        content_width.saturating_sub(status_width + 1)
+        // Keep one separator cell before the timestamp whenever the width permits.
+        timestamp_start.saturating_sub(usize::from(timestamp_start > 0))
+    };
+    let leading_width = usize::from(prefix_limit > 0);
+    let content_width = prefix_limit.saturating_sub(leading_width);
+    let status_width = UnicodeWidthStr::width(status);
+    let status_visible = !status.is_empty() && content_width >= status_width;
+    let title_width = if status_visible {
+        content_width
+            .saturating_sub(status_width)
+            .saturating_sub(usize::from(content_width > status_width))
+    } else {
+        content_width
     };
     let title_text = truncate_to_display_width(&title, title_width);
     let header_background = card_header_background(card.role);
+    let copy_text = if timestamp_width > 0 {
+        let mut copy_text = String::new();
+        if status_visible {
+            copy_text.push_str(status);
+            if content_width > status_width {
+                copy_text.push(' ');
+            }
+        }
+        copy_text.push_str(&title_text);
+        copy_text
+    } else if status.is_empty() {
+        title.clone()
+    } else {
+        format!("{status} {title}")
+    };
+
     let mut header_spans = Vec::new();
-    if display_width > 0 {
-        header_spans.push(Span::styled(" ", Style::default().bg(header_background)));
+    if leading_width > 0 {
+        header_spans.push(Span::styled(
+            " ".repeat(leading_width),
+            Style::default().bg(header_background),
+        ));
     }
-    if !status.is_empty() && content_width > 0 {
+    if status_visible {
         header_spans.push(Span::styled(
             status.to_string(),
             status_header_style(card.status).bg(header_background),
@@ -556,25 +642,35 @@ fn append_wide_card_lines(
     if !title_text.is_empty() {
         header_spans.push(Span::styled(title_text, label_style));
     }
-    let header = Line::from(pad_full_width_spans(header_spans, width));
+    let used = spans_display_width(&header_spans);
+    if timestamp_width > 0 {
+        let padding = timestamp_start.saturating_sub(used);
+        if padding > 0 {
+            header_spans.push(Span::styled(
+                " ".repeat(padding),
+                Style::default().bg(header_background),
+            ));
+        }
+        header_spans.push(Span::styled(
+            timestamp_text.expect("timestamp width implies timestamp text"),
+            timestamp_header_style(card.role, active),
+        ));
+    } else {
+        header_spans = pad_full_width_spans(header_spans, width);
+    }
     lines.push(TranscriptVisualLine {
-        line: header,
-        copy_text: if status.is_empty() {
-            title.clone()
-        } else {
-            format!("{status} {title}")
-        },
+        line: Line::from(header_spans),
+        copy_text,
         copy_byte_range: None,
         copyable: true,
         copy_continuation: false,
-        visual_copy_column_offset: 1,
+        visual_copy_column_offset: display_width_to_u16(leading_width),
         hit_regions: Vec::new(),
     });
     push_body_blank(lines, card, width);
     append_card_body_lines(lines, state, card, active, body_style, width);
     push_body_blank(lines, card, width);
 }
-
 fn push_body_blank(lines: &mut Vec<TranscriptVisualLine>, card: &TranscriptCard, width: u16) {
     lines.push(TranscriptVisualLine {
         line: Line::from(Span::styled(
@@ -687,8 +783,10 @@ fn append_user_prompt_lines(
     card: &TranscriptCard,
     body_style: Style,
     width: u16,
+    timestamp: Option<&str>,
+    active: bool,
 ) {
-    push_body_blank(lines, card, width);
+    append_timestamp_header_line(lines, card, width, timestamp, active);
     let mut first = true;
     for body_line in card.body.lines() {
         let text = if first {
