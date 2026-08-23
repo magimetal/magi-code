@@ -7,6 +7,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ## [Unreleased]
 ### Fixed
 
+- Fixed automatic session titles with automatic compaction by starting title generation after the first durable user input, preserving title attempts when the primary provider fails, and preventing stale Mission Control startup data from hiding newer titles.
 - Fixed dangling tool intent when a model explicitly promises or announces an immediate available tool invocation but emits no call by performing one bounded corrective continuation, recording the diagnostic for resume, and avoiding loops.
 
 ### Changed
