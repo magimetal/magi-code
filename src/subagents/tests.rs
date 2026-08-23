@@ -1324,7 +1324,7 @@ fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
         compaction: crate::config::CompactionSettings {
             auto: crate::config::AutoCompactionSettings {
                 enabled: true,
-                threshold_percent: None,
+                threshold_percent: Some(90),
                 threshold_tokens: Some(threshold_tokens),
             },
             ..crate::config::CompactionSettings::default()
@@ -1383,6 +1383,15 @@ fn subagent_auto_compaction_rotates_only_child_session_and_continues() {
     let child_session_text = std::fs::read_to_string(child_session_path).unwrap();
     assert!(child_session_text.contains("\"event_type\":\"compaction\""));
     assert!(child_session_text.contains("child compact summary"));
+    let child_events = child_session_text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert!(child_events.iter().any(|event| {
+        event["event_type"] == "user_input"
+            && event["payload"]["origin"] == "automatic_compaction"
+            && event["payload"]["text"] == "continue"
+    }));
     assert_eq!(std::fs::read(parent_session.path()).unwrap(), parent_before);
 }
 

@@ -17,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added simultaneous percentage and fixed-token auto-compaction thresholds (PRD-0078; ADR-0057); either condition can trigger first, and diagnostics retain both configured values.
 - Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.
 - Added `tui.subagent_card_rows` to configure Mission Control subagent-card activity rows (default `5`, valid range `1` through `50`).
 - Mission Control transcript cards now show stable, right-aligned local timestamps, and restored sessions retain original event times.

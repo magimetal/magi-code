@@ -1,6 +1,6 @@
 # ADR-0055: Opt-in Post-Turn Session Auto-Compaction
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0057
 - **Date:** 2026-08-09
 - **Decision Maker:** Magi Metal
 - **Related:** [PRD-0075](../prd/0075-opt-in-automatic-session-compaction.md); [PRD-0050](../prd/0050-session-compaction-slash-command.md); [PRD-0062](../prd/0062-real-time-message-steering-mission-control-tui.md); [ADR-0023](0023-use-full-structured-conversation-replay-for-session-continuity.md); [ADR-0037](0037-non-authoritative-session-metadata-index-sidecar.md)
@@ -107,3 +107,4 @@ ADR-0052 remains historical source for physical rotation rationale. This ADR car
 - 2026-08-09: Accepted; supersedes ADR-0052 by retaining physical history rotation and adding opt-in post-clean-turn automatic compaction and continuation.
 - 2026-08-09: Corrected approved settings shape and trigger contract; clarified literal `continue` payload, typed persistence origin, and automatic UI label.
 - 2026-08-11: Clarified that settled tool continuations are clean boundaries, required non-failure compaction handoff state, and bounded repeated compaction after new provider-visible growth.
+- 2026-08-23: Superseded by ADR-0057, which extends the eligible persisted scope to child sessions and defines dual percentage/token first-hit behavior.

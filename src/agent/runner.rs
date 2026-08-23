@@ -59,13 +59,17 @@ pub(crate) fn auto_compaction_policy(
     if !auto.is_enabled() {
         return None;
     }
-    let threshold = match (auto.threshold_percent, auto.threshold_tokens) {
-        (Some(percent), None) => {
-            let numerator = (model_max_tokens as u128).saturating_mul(u128::from(percent));
-            usize::try_from(numerator.div_ceil(100)).unwrap_or(usize::MAX)
-        }
-        (None, Some(tokens)) => usize::try_from(tokens).unwrap_or(usize::MAX),
-        _ => return None,
+    let percent_threshold = auto.threshold_percent.map(|percent| {
+        let numerator = (model_max_tokens as u128).saturating_mul(u128::from(percent));
+        usize::try_from(numerator.div_ceil(100)).unwrap_or(usize::MAX)
+    });
+    let token_threshold = auto
+        .threshold_tokens
+        .map(|tokens| usize::try_from(tokens).unwrap_or(usize::MAX));
+    let threshold = match (percent_threshold, token_threshold) {
+        (Some(percent), Some(tokens)) => percent.min(tokens),
+        (Some(threshold), None) | (None, Some(threshold)) => threshold,
+        (None, None) => return None,
     };
     Some((threshold, auto.threshold_display()?))
 }
@@ -1702,6 +1706,85 @@ mod primary_agent_tests {
     }
 
     #[test]
+    fn auto_compaction_policy_uses_ceil_minimum_and_safe_large_values() {
+        let percent_first = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(900),
+        };
+        assert_eq!(
+            auto_compaction_policy(&percent_first, 1_001),
+            Some((501, "50% or 900 tokens".to_string()))
+        );
+
+        let token_first = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(80),
+            threshold_tokens: Some(300),
+        };
+        assert_eq!(
+            auto_compaction_policy(&token_first, 1_000),
+            Some((300, "80% or 300 tokens".to_string()))
+        );
+
+        let tie = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(500),
+        };
+        assert_eq!(
+            auto_compaction_policy(&tie, 1_000),
+            Some((500, "50% or 500 tokens".to_string()))
+        );
+
+        let percent_only = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(1),
+            threshold_tokens: None,
+        };
+        assert_eq!(
+            auto_compaction_policy(&percent_only, 101),
+            Some((2, "1%".to_string()))
+        );
+        let token_only = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: None,
+            threshold_tokens: Some(300),
+        };
+        assert_eq!(
+            auto_compaction_policy(&token_only, 1_000),
+            Some((300, "300 tokens".to_string()))
+        );
+
+        let disabled = crate::config::AutoCompactionSettings {
+            enabled: false,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(300),
+        };
+        assert_eq!(auto_compaction_policy(&disabled, 1_000), None);
+
+        let enabled_without_thresholds = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: None,
+            threshold_tokens: None,
+        };
+        assert_eq!(
+            auto_compaction_policy(&enabled_without_thresholds, 1_000),
+            None
+        );
+
+        let large = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(100),
+            threshold_tokens: Some(u64::MAX),
+        };
+        assert_eq!(
+            auto_compaction_policy(&large, 1_000_001),
+            Some((1_000_001, format!("100% or {} tokens", u64::MAX)))
+        );
+    }
+
+    #[test]
     fn auto_compaction_eligibility_requires_opt_in_context_session_and_primary_mode() {
         for mode in [
             InvocationMode::Print,
@@ -2286,7 +2369,7 @@ mod primary_agent_tests {
     }
 
     #[test]
-    fn auto_compaction_triggers_at_soft_threshold_inside_tool_continuation() {
+    fn auto_compaction_triggers_at_soft_threshold_inside_tool_continuation_with_both_triggers() {
         let temp = tempfile::TempDir::new().unwrap();
         write_large_context_fixture(&temp);
         let (base_url, server) = start_auto_compact_server(
@@ -2300,7 +2383,7 @@ mod primary_agent_tests {
         );
         let (config, settings, session) =
             prepare_auto_compact_fixture_with_history(&temp, &base_url, 70_000, 100);
-        let settings = Settings {
+        let mut settings = Settings {
             context: Some(crate::context::ContextBudget {
                 max_tokens: 300_000,
                 reserve_tokens: 0,
@@ -2308,6 +2391,7 @@ mod primary_agent_tests {
             }),
             ..settings
         };
+        settings.compaction.auto.threshold_percent = Some(25);
         let mut sink = AutoCompactSink::default();
 
         let output =
@@ -2327,7 +2411,9 @@ mod primary_agent_tests {
                 current_tokens,
                 threshold,
                 ..
-            } if *current_tokens >= 70_000 && *current_tokens < 300_000 && threshold == "70000 tokens"
+            } if *current_tokens >= 70_000
+                && *current_tokens < 300_000
+                && threshold == "25% or 70000 tokens"
         )));
         assert!(sink.events.iter().any(|event| matches!(
             event,
@@ -2522,7 +2608,9 @@ mod primary_agent_tests {
             ],
             true,
         );
-        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let (config, mut settings, session) =
+            prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        settings.compaction.auto.threshold_percent = Some(90);
         let mut sink = AutoCompactSink::default();
 
         let output =
@@ -2533,11 +2621,14 @@ mod primary_agent_tests {
         assert_eq!(requests.len(), 3);
         assert!(output.text.contains("first done"));
         assert!(output.text.contains("continued done"));
-        assert!(
-            sink.events
-                .iter()
-                .any(|event| matches!(event, OutputEvent::CompactionTriggered { .. }))
-        );
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::CompactionTriggered {
+                current_tokens,
+                threshold,
+                ..
+            } if *current_tokens >= 30_000 && threshold == "90% or 30000 tokens"
+        )));
         assert!(sink.events.iter().any(|event| matches!(
             event,
             OutputEvent::AutomaticUserPrompt { text } if text == "continue"
