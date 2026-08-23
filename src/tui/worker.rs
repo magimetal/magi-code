@@ -3,7 +3,7 @@ use crossbeam_channel::Sender;
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
         mpsc,
     },
     thread::JoinHandle,
@@ -54,19 +54,41 @@ impl WorkerFinalEvent {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct WorkerOutcomeState {
+    worker_id: u64,
     final_event: Mutex<Option<WorkerFinalEvent>>,
-    final_event_sent: AtomicBool,
+    completion_delivery: AtomicU8,
+}
+const COMPLETION_DELIVERY_PENDING: u8 = 0;
+const COMPLETION_DELIVERY_SENT: u8 = 1;
+const COMPLETION_DELIVERY_FAILED: u8 = 2;
+const UNEXPECTED_WORKER_FAILURE: &str = "worker exited unexpectedly before completion";
+static NEXT_WORKER_ID: AtomicU64 = AtomicU64::new(1);
+
+impl Default for WorkerOutcomeState {
+    fn default() -> Self {
+        Self {
+            worker_id: NEXT_WORKER_ID.fetch_add(1, Ordering::Relaxed),
+            final_event: Mutex::new(None),
+            completion_delivery: AtomicU8::new(COMPLETION_DELIVERY_PENDING),
+        }
+    }
 }
 
 impl WorkerOutcomeState {
+    pub(super) fn worker_id(&self) -> u64 {
+        self.worker_id
+    }
+
     fn store_final_event(&self, event: Option<WorkerFinalEvent>) {
         let mut final_event = self
             .final_event
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        *final_event = event;
+        if self.completion_delivery.load(Ordering::Acquire) == COMPLETION_DELIVERY_PENDING {
+            *final_event = event;
+        }
     }
 
     pub(super) fn final_event(&self) -> Option<WorkerFinalEvent> {
@@ -76,12 +98,52 @@ impl WorkerOutcomeState {
             .clone()
     }
 
-    fn mark_final_event_sent(&self) {
-        self.final_event_sent.store(true, Ordering::SeqCst);
+    fn mark_completion_delivered(&self) -> bool {
+        self.completion_delivery
+            .compare_exchange(
+                COMPLETION_DELIVERY_PENDING,
+                COMPLETION_DELIVERY_SENT,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
     }
 
-    pub(super) fn final_event_sent(&self) -> bool {
-        self.final_event_sent.load(Ordering::SeqCst)
+    pub(super) fn mark_completion_delivery_failed(&self) -> bool {
+        self.completion_delivery
+            .compare_exchange(
+                COMPLETION_DELIVERY_PENDING,
+                COMPLETION_DELIVERY_FAILED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
+    }
+
+    pub(super) fn mark_unexpected_worker_failure_if_pending(&self) -> bool {
+        let mut final_event = self
+            .final_event
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let marked = self
+            .completion_delivery
+            .compare_exchange(
+                COMPLETION_DELIVERY_PENDING,
+                COMPLETION_DELIVERY_FAILED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok();
+        if marked {
+            *final_event = Some(WorkerFinalEvent::Error(
+                UNEXPECTED_WORKER_FAILURE.to_string(),
+            ));
+        }
+        marked
+    }
+
+    pub(super) fn completion_delivery_failed(&self) -> bool {
+        self.completion_delivery.load(Ordering::SeqCst) == COMPLETION_DELIVERY_FAILED
     }
 }
 
@@ -101,16 +163,25 @@ pub(super) fn send_completion(
     final_event: Option<WorkerFinalEvent>,
 ) {
     outcome.store_final_event(final_event.clone());
-    let final_event_sent = final_event.is_some();
+    let worker_id = outcome.worker_id();
     let final_event = final_event.map(|event| Box::new(event.into_tui_event()));
-    match send_critical(sender, TuiEvent::RunFinished { final_event }) {
+    match send_critical(
+        sender,
+        TuiEvent::RunFinished {
+            worker_id,
+            final_event,
+        },
+    ) {
         Ok(()) => {
-            if final_event_sent {
-                outcome.mark_final_event_sent();
-            }
+            let _ = outcome.mark_completion_delivered();
         }
         Err(error) => {
-            let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+            if outcome.mark_completion_delivery_failed() {
+                let _ = sender.try_send(TuiEvent::WorkerCompletionDeliveryFailed {
+                    worker_id,
+                    error: error.to_string(),
+                });
+            }
         }
     }
 }
@@ -133,6 +204,11 @@ pub(super) fn apply_worker_final_event(
         }
         WorkerFinalEvent::Error(error) => {
             state.finish_assistant_streaming();
+            if error.starts_with("provider not configured for '")
+                || error.starts_with("openai-codex credential refresh failed:")
+            {
+                state.provider_ready = false;
+            }
             state.record_error_transcript(&error);
             state.status = error;
         }
@@ -205,16 +281,21 @@ mod tests {
 
         send_completion(&sender, &outcome, Some(WorkerFinalEvent::Done));
 
-        assert!(outcome.final_event_sent());
+        assert!(!outcome.completion_delivery_failed());
+        assert!(!outcome.mark_unexpected_worker_failure_if_pending());
+        assert!(matches!(
+            outcome.final_event(),
+            Some(WorkerFinalEvent::Done)
+        ));
         assert!(matches!(
             receiver.try_recv().unwrap(),
             TuiEvent::RunFinished {
-                final_event: Some(event)
+                worker_id: _,
+                final_event: Some(event),
             } if matches!(*event, TuiEvent::Done)
         ));
         assert!(receiver.try_recv().is_err());
     }
-
     #[test]
     fn final_event_lock_recovers_after_poison() {
         let outcome = WorkerOutcomeState::default();
@@ -283,6 +364,7 @@ mod tests {
             }),
         );
         let TuiEvent::RunFinished {
+            worker_id: _,
             final_event: Some(event),
         } = receiver.try_recv().unwrap()
         else {

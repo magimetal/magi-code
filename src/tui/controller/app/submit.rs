@@ -3,11 +3,67 @@ use super::MissionControlApp;
 use crate::agent::{cancellation::is_run_canceled, steering::SteeringRejected};
 
 impl MissionControlApp {
+    fn restore_prompt_input(ui_state: &mut state::MissionControlState, prompt: String) {
+        let cursor = ui_state
+            .prompt_submit_cursor
+            .take()
+            .filter(|cursor| *cursor <= prompt.len() && prompt.is_char_boundary(*cursor))
+            .unwrap_or(prompt.len());
+        let scroll = ui_state.prompt_submit_scroll.take().unwrap_or(0);
+        let target_column = ui_state.prompt_submit_target_column.take();
+        ui_state.input = prompt;
+        ui_state.prompt_cursor = cursor;
+        ui_state.set_scroll_offset(&ui_state.scroll_views.prompt, scroll);
+        ui_state.prompt_target_column = target_column;
+        ui_state.focus_prompt();
+    }
+
+    fn queue_startup_prompt(
+        &mut self,
+        prompt: String,
+        ui_state: &mut state::MissionControlState,
+    ) -> bool {
+        self.initialize_startup_prompt_queue(true);
+        self.initial_prompt_flush_ack = None;
+        if let Some(pending) = self.pending_startup_prompt.as_mut() {
+            if pending.initial_candidate && pending.prompt == prompt {
+                pending.initial_candidate = false;
+                pending.painted = false;
+                self.pending_initial_prompt = None;
+                ui_state.clear_prompt_input();
+                ui_state.focus_prompt();
+                ui_state.startup_prompt_queued = true;
+                ui_state.status = "Prompt queued — waiting for startup".to_string();
+                return false;
+            }
+            if pending.initial_candidate {
+                self.cancel_initial_startup_prompt();
+            } else {
+                Self::restore_prompt_input(ui_state, prompt);
+                ui_state.startup_prompt_queued = true;
+                ui_state.status = "startup prompt already queued".to_string();
+                return false;
+            }
+        }
+
+        self.pending_startup_prompt = Some(super::PendingStartupPrompt {
+            prompt,
+            painted: false,
+            initial_candidate: false,
+        });
+        self.pending_initial_prompt = None;
+        ui_state.clear_prompt_input();
+        ui_state.focus_prompt();
+        ui_state.startup_prompt_queued = true;
+        ui_state.status = "Prompt queued — waiting for startup".to_string();
+        false
+    }
+
     pub(crate) fn submit(
         &mut self,
         prompt: String,
         ui_state: &mut state::MissionControlState,
-        receiver: &Receiver<TuiEvent>,
+        _receiver: &Receiver<TuiEvent>,
         terminal_area: ratatui::layout::Rect,
     ) -> bool {
         if self
@@ -15,52 +71,93 @@ impl MissionControlApp {
             .as_ref()
             .is_some_and(|worker| worker.handle.is_finished())
         {
-            let drain_result = drain_tui_events(receiver, ui_state);
-            if drain_result.run_finished {
-                self.join_completed_worker(ui_state);
-            }
-            if self
-                .worker
-                .as_ref()
-                .is_some_and(|worker| worker.handle.is_finished())
-            {
-                self.finish_worker_if_ready(ui_state);
+            let _ = self.finish_worker_if_ready(ui_state);
+            if self.worker.is_some() {
+                Self::restore_prompt_input(ui_state, prompt);
+                ui_state.status = "previous prompt worker still shutting down".to_string();
+                return false;
             }
         }
 
         let command = tui_submit_command(&prompt, &self.commands);
+        if self.worker.is_some() && !self.active_run {
+            Self::restore_prompt_input(ui_state, prompt);
+            ui_state.status = "previous prompt worker still shutting down".to_string();
+            return false;
+        }
+        self.initialize_startup_prompt_queue(true);
+        // Once a normal prompt is queued, later Enter events must remain a
+        // draft and cannot replace it. The readiness path sets the launch
+        // marker only for its immutable queued-prompt submission.
+        let normal_prompt = matches!(command, TuiSubmitCommand::None) && !prompt.trim().is_empty();
+        if normal_prompt
+            && !self.startup_prompt_launch_in_progress
+            && self
+                .pending_startup_prompt
+                .as_ref()
+                .is_some_and(|pending| !pending.initial_candidate)
+        {
+            Self::restore_prompt_input(ui_state, prompt);
+            ui_state.startup_prompt_queued = true;
+            ui_state.status = "startup prompt already queued".to_string();
+            return false;
+        }
         if self.pending_session_switch.is_some()
             && matches!(
                 command,
                 TuiSubmitCommand::None | TuiSubmitCommand::New | TuiSubmitCommand::PruneSessions(_)
             )
         {
-            ui_state.input = prompt;
-            ui_state.prompt_cursor = ui_state.input.len();
-            ui_state.set_scroll_offset(&ui_state.scroll_views.prompt, 0);
-            ui_state.prompt_target_column = None;
-            ui_state.focus_prompt();
+            Self::restore_prompt_input(ui_state, prompt);
             ui_state.status = "session switch loading; action blocked".to_string();
             return false;
         }
-        if !self.startup_policy_loaded
-            && !matches!(command, TuiSubmitCommand::Help | TuiSubmitCommand::Quit)
-        {
-            ui_state.input = prompt;
-            ui_state.prompt_cursor = ui_state.input.len();
-            ui_state.set_scroll_offset(&ui_state.scroll_views.prompt, 0);
-            ui_state.prompt_target_column = None;
-            ui_state.focus_prompt();
-            ui_state.status = "startup policy still loading; prompt execution disabled".to_string();
-            return false;
+        if self.startup_readiness != StartupReadiness::Ready {
+            self.initial_prompt_flush_ack = None;
+            if self.startup_readiness == StartupReadiness::Failed {
+                self.clear_pending_startup_prompt();
+                Self::restore_prompt_input(ui_state, prompt);
+                ui_state.startup_prompt_queued = false;
+                ui_state.status = self
+                    .startup_failure
+                    .clone()
+                    .unwrap_or_else(|| "Mission Control startup failed".to_string());
+                return false;
+            }
+            match &command {
+                TuiSubmitCommand::Help => {
+                    self.cancel_initial_startup_prompt();
+                    self.sync_startup_prompt_signal(ui_state);
+                }
+                TuiSubmitCommand::Quit => {
+                    self.clear_pending_startup_prompt();
+                    ui_state.startup_prompt_queued = false;
+                }
+                TuiSubmitCommand::None if prompt.trim().is_empty() => {
+                    if self.pending_startup_prompt.is_some() {
+                        Self::restore_prompt_input(ui_state, prompt);
+                        ui_state.status = "startup prompt already queued".to_string();
+                    }
+                    return false;
+                }
+                TuiSubmitCommand::None => return self.queue_startup_prompt(prompt, ui_state),
+                _ => {
+                    self.cancel_initial_startup_prompt();
+                    Self::restore_prompt_input(ui_state, prompt);
+                    self.sync_startup_prompt_signal(ui_state);
+                    ui_state.status =
+                        "startup policy still loading; prompt execution disabled".to_string();
+                    return false;
+                }
+            }
         }
+
         if command.requires_idle() && (self.active_run || self.worker.is_some()) {
             if let Some(message) = command.active_run_error() {
                 let _ = send_critical(&self.events, TuiEvent::Error(message.to_string()));
             }
             return false;
         }
-
         match command {
             TuiSubmitCommand::Help => {
                 ui_state.show_help = true;
@@ -227,7 +324,6 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::New => {
-                let _ = drain_stale_tui_events(receiver);
                 match execute_new_session_command(&mut self.state, ui_state) {
                     Ok(status) => {
                         self.session_generation = self.session_generation.saturating_add(1);
@@ -373,10 +469,8 @@ impl MissionControlApp {
             }
         }
         if self.worker.is_some() {
-            let _ = send_critical(
-                &self.events,
-                TuiEvent::Error("previous prompt worker still shutting down".to_string()),
-            );
+            Self::restore_prompt_input(ui_state, prompt);
+            ui_state.status = "previous prompt worker still shutting down".to_string();
             return false;
         }
         let sender = self.events.clone();
@@ -399,28 +493,8 @@ impl MissionControlApp {
         run_config.model = Some(self.state.model.clone());
         run_config.thinking_level = ui_state.thinking_level;
         let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&prompt).is_some();
-        let auth_state = if is_bash_mode {
-            self.state.auth_state.clone()
-        } else {
-            match crate::login::refreshed_auth_state(&run_config.paths, &self.state.auth_state) {
-                Ok(auth_state) => auth_state,
-                Err(error) => {
-                    ui_state.provider_ready = false;
-                    let message = codex_refresh_error_message(error);
-                    let _ = send_critical(&sender, TuiEvent::Error(message));
-                    return false;
-                }
-            }
-        };
-        if !is_bash_mode {
-            if auth_state.is_ready() {
-                self.state.auth_state = auth_state.clone();
-                ui_state.provider_ready = true;
-                run_config.auth = auth_state.credential().cloned();
-            } else {
-                ui_state.provider_ready = false;
-            }
-        }
+        let auth_snapshot = self.state.auth_state.clone();
+        let settings = self.settings.clone();
         let session = self.state.current_session.clone();
         let cwd = self.state.cwd.clone();
         let instructions = self.instructions.clone();
@@ -430,17 +504,8 @@ impl MissionControlApp {
         let disabled_subagent_profiles = Arc::clone(&self.disabled_subagent_profiles);
         let subagent_profile_discovery = self.subagent_profile_discovery.clone();
         let mcp = self.mcp.clone();
-        if !is_bash_mode && !auth_state.is_ready() {
-            let message = format!("provider not configured for '{}'", auth_state.provider());
-            let _ = record_session_event(
-                session.as_ref(),
-                &cwd,
-                SessionEventKind::Diagnostic,
-                serde_json::json!({"level":"error", "message": message}),
-            );
-            let _ = send_critical(&sender, TuiEvent::Error(message));
-            return false;
-        }
+        self.clear_pending_startup_prompt();
+        ui_state.startup_prompt_queued = false;
         ui_state.start_running_prompt(prompt.clone());
         ui_state.status = if is_bash_mode {
             "bash-mode: running command…".to_string()
@@ -450,6 +515,8 @@ impl MissionControlApp {
         self.active_run = true;
         let cancel = Arc::new(AtomicBool::new(false));
         let outcome = Arc::new(WorkerOutcomeState::default());
+        ui_state.active_worker_id = Some(outcome.worker_id());
+        ui_state.last_run_finished_worker_id = None;
         let worker_cancel = Arc::clone(&cancel);
         let worker_outcome = Arc::clone(&outcome);
         let steering = crate::agent::steering::AgentSteering::new();
@@ -468,6 +535,59 @@ impl MissionControlApp {
                 );
                 return;
             }
+
+            let auth_state = if is_bash_mode {
+                auth_snapshot
+            } else {
+                match crate::login::refreshed_auth_state(&run_config.paths, &auth_snapshot) {
+                    Ok(auth_state) => auth_state,
+                    Err(error) => {
+                        let message = codex_refresh_error_message(error);
+                        let _ = record_session_event(
+                            session.as_ref(),
+                            &cwd,
+                            SessionEventKind::Diagnostic,
+                            serde_json::json!({"level":"error", "message": message}),
+                        );
+                        send_completion(
+                            &sender,
+                            &worker_outcome,
+                            Some(WorkerFinalEvent::Error(message)),
+                        );
+                        return;
+                    }
+                }
+            };
+            if !is_bash_mode {
+                if !auth_state.is_ready() {
+                    let message =
+                        format!("provider not configured for '{}'", auth_state.provider());
+                    let _ = record_session_event(
+                        session.as_ref(),
+                        &cwd,
+                        SessionEventKind::Diagnostic,
+                        serde_json::json!({"level":"error", "message": message}),
+                    );
+                    send_completion(
+                        &sender,
+                        &worker_outcome,
+                        Some(WorkerFinalEvent::Error(message)),
+                    );
+                    return;
+                }
+                run_config.auth = auth_state.credential().cloned();
+            }
+            if worker_cancel.load(Ordering::SeqCst) {
+                send_completion(
+                    &sender,
+                    &worker_outcome,
+                    Some(WorkerFinalEvent::RunCanceled {
+                        prompt: prompt.clone(),
+                    }),
+                );
+                return;
+            }
+
             let mut sink =
                 events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
             let title_sender = sender.clone();
@@ -486,7 +606,7 @@ impl MissionControlApp {
                     &run_config,
                     &skills,
                     ProviderRunOptions {
-                        settings: None,
+                        settings: Some(settings.clone()),
                         prompt: &prompt,
                         session: session.as_ref(),
                         cwd: &cwd,
@@ -507,7 +627,7 @@ impl MissionControlApp {
                     &instructions,
                     &skills,
                     ProviderRunOptions {
-                        settings: None,
+                        settings: Some(settings.clone()),
                         prompt: &prompt,
                         session: session.as_ref(),
                         cwd: &cwd,

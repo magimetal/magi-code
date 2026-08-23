@@ -1803,6 +1803,7 @@ pub(crate) fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<S
     Ok(disabled_skill_names_from_settings(&read_settings(paths)?))
 }
 
+#[cfg(test)]
 pub(crate) fn selected_primary_agent(paths: &McPaths) -> anyhow::Result<Option<String>> {
     Ok(read_settings(paths)?.selected_primary_agent)
 }

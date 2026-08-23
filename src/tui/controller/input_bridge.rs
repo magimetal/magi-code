@@ -68,9 +68,11 @@ impl TerminalInputBridge {
     {
         let (sender, receiver) = bounded::<TerminalInputEvent>(1024);
         let (command_sender, command_receiver) = bounded::<TerminalInputCommand>(1);
+        let (ready_sender, ready_receiver) = bounded(1);
         let shutdown = Arc::new(AtomicBool::new(false));
         let thread_shutdown = Arc::clone(&shutdown);
         let handle = thread::spawn(move || {
+            let _ = ready_sender.send(());
             run_input_reader(
                 reader,
                 sender,
@@ -79,6 +81,10 @@ impl TerminalInputBridge {
                 burst_gap_timeout,
             );
         });
+        // Do not paint the first interactive frame until the reader thread has
+        // taken ownership of terminal input. This closes the startup window in
+        // which keys could arrive before the bridge existed.
+        let _ = ready_receiver.recv();
         Self {
             receiver,
             commands: command_sender,
@@ -87,16 +93,17 @@ impl TerminalInputBridge {
         }
     }
 
-    pub(crate) fn flush(&self) -> Receiver<()> {
+    pub(crate) fn flush(&self) -> Option<Receiver<()>> {
         let (sender, receiver) = bounded(1);
-        if self
-            .commands
-            .send(TerminalInputCommand::Flush(sender))
-            .is_err()
-        {
-            return receiver;
+        match self.commands.try_send(TerminalInputCommand::Flush(sender)) {
+            Ok(()) => Some(receiver),
+            Err(_) => None,
         }
-        receiver
+    }
+    pub(crate) fn reader_finished(&self) -> bool {
+        self.handle
+            .as_ref()
+            .is_some_and(|handle| handle.is_finished())
     }
 }
 
@@ -268,6 +275,12 @@ fn run_input_reader<R>(
             INPUT_POLL_DRAIN_TIMEOUT
         };
     }
+    // A command may have been queued while the reader was blocked in poll/read.
+    // Drop those acknowledgements explicitly; keeping the bridge sender alive
+    // must not leave a startup fence waiting forever after reader failure.
+    while let Ok(command) = commands.try_recv() {
+        drop(command);
+    }
 }
 
 impl Drop for TerminalInputBridge {
@@ -341,6 +354,39 @@ mod tests {
         }
     }
 
+    struct HandshakeReader {
+        release: Receiver<()>,
+        released: bool,
+    }
+
+    impl TerminalEventReader for HandshakeReader {
+        fn poll(&mut self, _timeout: Duration) -> io::Result<bool> {
+            if !self.released {
+                self.release
+                    .recv()
+                    .map_err(|_| io::Error::other("reader release channel closed"))?;
+                self.released = true;
+            }
+            Err(io::Error::other("reader stopped"))
+        }
+
+        fn read(&mut self) -> io::Result<Event> {
+            Err(io::Error::other("read should not be called"))
+        }
+    }
+
+    #[test]
+    fn spawn_completes_reader_ready_handshake_before_polling() {
+        let (release_sender, release_receiver) = bounded(1);
+        let bridge = TerminalInputBridge::spawn_with_reader(HandshakeReader {
+            release: release_receiver,
+            released: false,
+        });
+
+        release_sender.send(()).unwrap();
+        drop(bridge);
+    }
+
     struct TimedPollReader {
         first_poll_started: Arc<AtomicBool>,
         poll_count: Arc<AtomicU64>,
@@ -386,13 +432,73 @@ mod tests {
             event: Some(key_event('x')),
         });
 
-        let flush_ack = bridge.flush();
+        let flush_ack = bridge.flush().expect("flush command should be accepted");
 
         flush_ack.recv_timeout(Duration::from_secs(1)).unwrap();
         assert_eq!(
             bridge.receiver.try_recv().unwrap(),
             TerminalInputEvent::Event(key_event('x'))
         );
+    }
+
+    #[test]
+    fn flush_ack_disconnects_when_reader_stops_before_acknowledging() {
+        let (release_sender, release_receiver) = bounded(1);
+        let bridge = TerminalInputBridge::spawn_with_reader(HandshakeReader {
+            release: release_receiver,
+            released: false,
+        });
+
+        let flush_ack = bridge.flush().expect("flush command should be accepted");
+        release_sender.send(()).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !bridge.reader_finished() {
+            assert!(Instant::now() < deadline, "reader did not stop");
+            thread::yield_now();
+        }
+        let result = flush_ack.try_recv();
+        assert!(
+            matches!(result, Err(crossbeam_channel::TryRecvError::Disconnected)),
+            "unexpected flush result: {result:?}"
+        );
+    }
+
+    #[test]
+    fn flush_is_nonblocking_across_repeated_invalidations_and_full_command_queue() {
+        let first_poll_started = Arc::new(AtomicBool::new(false));
+        let poll_count = Arc::new(AtomicU64::new(0));
+        let bridge = TerminalInputBridge::spawn_with_reader(TimedPollReader {
+            first_poll_started,
+            poll_count,
+        });
+
+        let first = bridge
+            .flush()
+            .expect("first flush command should be accepted");
+        drop(first);
+
+        let mut saw_full_command_queue = false;
+        for _ in 0..10_000 {
+            if bridge.flush().is_none() {
+                saw_full_command_queue = true;
+                break;
+            }
+        }
+        assert!(saw_full_command_queue);
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let fresh_ack = loop {
+            if let Some(ack) = bridge.flush() {
+                break ack;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "flush retry did not make progress"
+            );
+            thread::yield_now();
+        };
+        fresh_ack.recv_timeout(Duration::from_secs(1)).unwrap();
     }
 
     struct ShutdownOnReadReader {

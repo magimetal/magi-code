@@ -102,6 +102,7 @@ impl TranscriptDequeExt for VecDeque<String> {
 // channel entrypoints, cross-module separators, and terminal panic restore wiring.
 pub(crate) struct TuiSessionConfig {
     pub(crate) config: EffectiveConfig,
+    pub(crate) settings: crate::config::Settings,
     pub(crate) instructions: Vec<InstructionFile>,
     pub(crate) discovered_skills: SkillDiscovery,
     pub(crate) skills: SkillDiscovery,
@@ -110,6 +111,36 @@ pub(crate) struct TuiSessionConfig {
     pub(crate) active_session: Option<Session>,
     pub(crate) cwd: PathBuf,
     pub(crate) initial_prompt: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartupReadiness {
+    Loading,
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TuiStartupCritical {
+    pub(crate) disabled_tools: std::collections::HashSet<String>,
+    pub(crate) disabled_subagent_profiles: std::collections::HashSet<String>,
+    pub(crate) skills: SkillDiscovery,
+    pub(crate) subagent_profile_discovery: crate::subagents::profiles::SubagentProfileDiscovery,
+    pub(crate) primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery,
+    pub(crate) selected_primary_agent: Option<String>,
+    pub(crate) subagent_card_rows: usize,
+    pub(crate) mcp: Option<std::sync::Arc<std::sync::Mutex<crate::mcp::manager::McpManager>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TuiStartupDecorative {
+    pub(crate) active_latest_title: Option<String>,
+    pub(crate) file_autocomplete_candidates: Vec<state::AutocompleteCandidate>,
+    pub(crate) skill_autocomplete_candidates: Vec<state::AutocompleteCandidate>,
+    pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
+    pub(crate) context_max_tokens: usize,
+    pub(crate) footer_git_branch: Option<String>,
+    pub(crate) warning: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -139,7 +170,12 @@ pub(crate) enum TuiEvent {
     RunCanceled {
         prompt: String,
     },
+    WorkerCompletionDeliveryFailed {
+        worker_id: u64,
+        error: String,
+    },
     RunFinished {
+        worker_id: u64,
         final_event: Option<Box<TuiEvent>>,
     },
     SessionTitleUpdated {
@@ -160,24 +196,14 @@ pub(crate) enum TuiEvent {
         request_id: u64,
         branch: Option<String>,
     },
-    StartupLoaded {
+    StartupCriticalLoaded {
         request_id: u64,
-        result: Box<Result<TuiStartupLoaded, String>>,
+        result: Box<Result<TuiStartupCritical, String>>,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TuiStartupLoaded {
-    pub(crate) settings: crate::config::Settings,
-    pub(crate) subagent_profile_discovery: crate::subagents::profiles::SubagentProfileDiscovery,
-    pub(crate) primary_agent_discovery: crate::primary_agents::PrimaryAgentProfileDiscovery,
-    pub(crate) persisted_primary_agent: Option<String>,
-    pub(crate) persisted_primary_agent_error: Option<String>,
-    pub(crate) active_latest_title: Option<String>,
-    pub(crate) file_autocomplete_candidates: Vec<state::AutocompleteCandidate>,
-    pub(crate) skill_autocomplete_candidates: Vec<state::AutocompleteCandidate>,
-    pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
-    pub(crate) footer_git_branch: Option<String>,
+    StartupDecorativeLoaded {
+        request_id: u64,
+        result: Box<Result<TuiStartupDecorative, String>>,
+    },
 }
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
@@ -237,11 +263,31 @@ pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
 }
 
 pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
-    crate::rendering::highlight::prewarm();
     install_terminal_restore_panic_hook();
     let (sender, receiver) = bounded::<TuiEvent>(1024);
     let mut app = MissionControlApp::new(config, sender);
-    app.run(receiver)
+    run_with_cleanup(
+        &mut app,
+        |app| app.run(receiver),
+        |app| app.cleanup_after_run(),
+    )
+}
+
+pub(crate) fn run_with_cleanup(
+    app: &mut MissionControlApp,
+    run: impl FnOnce(&mut MissionControlApp) -> Result<()>,
+    cleanup: impl FnOnce(&mut MissionControlApp) -> Result<()>,
+) -> Result<()> {
+    let run_result = run(app);
+    let cleanup_result = cleanup(app);
+    match (run_result, cleanup_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(error)) => Err(anyhow::anyhow!("Mission Control cleanup failed: {error}")),
+        (Err(run_error), Err(cleanup_error)) => Err(anyhow::anyhow!(
+            "Mission Control run failed: {run_error}; cleanup failed: {cleanup_error}"
+        )),
+    }
 }
 
 fn install_terminal_restore_panic_hook() {

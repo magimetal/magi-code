@@ -12,6 +12,7 @@ mod active {
         pub(crate) max_drain_us: u64,
         pub(crate) last_draw_us: u64,
         pub(crate) max_draw_us: u64,
+        pub(crate) last_prompt_edit_to_draw_us: u64,
         pub(crate) projected_cards: usize,
         pub(crate) backlog_before_drain: usize,
         pub(crate) backlog_after_drain: usize,
@@ -26,6 +27,7 @@ mod active {
         max_drain_us: Cell<u64>,
         last_draw_us: Cell<u64>,
         max_draw_us: Cell<u64>,
+        last_prompt_edit_to_draw_us: Cell<u64>,
         projected_cards: Cell<usize>,
         backlog_before_drain: Cell<usize>,
         backlog_after_drain: Cell<usize>,
@@ -102,12 +104,22 @@ mod active {
                 max_drain_us: self.max_drain_us.get(),
                 last_draw_us: self.last_draw_us.get(),
                 max_draw_us: self.max_draw_us.get(),
+                last_prompt_edit_to_draw_us: self.last_prompt_edit_to_draw_us.get(),
                 projected_cards: self.projected_cards.get(),
                 backlog_before_drain: self.backlog_before_drain.get(),
                 backlog_after_drain: self.backlog_after_drain.get(),
                 backlog_before_draw: self.backlog_before_draw.get(),
             };
             *self.latest_snapshot.borrow_mut() = Some(snapshot);
+        }
+        pub(crate) fn record_prompt_edit_to_draw_us(&self, elapsed_us: u64) {
+            if !self.enabled() {
+                return;
+            }
+            self.last_prompt_edit_to_draw_us.set(elapsed_us);
+            if let Some(snapshot) = self.latest_snapshot.borrow_mut().as_mut() {
+                snapshot.last_prompt_edit_to_draw_us = elapsed_us;
+            }
         }
 
         pub(crate) fn latest_snapshot(&self) -> Option<TuiPerfSnapshot> {
@@ -117,7 +129,7 @@ mod active {
         pub(crate) fn footer_text(&self) -> Option<String> {
             let snapshot = self.latest_snapshot()?;
             Some(format!(
-                "perf drain {:.1}/{:.1}ms draw {:.1}/{:.1}ms cards {} backlog {}/{}/{}",
+                "perf drain {:.1}/{:.1}ms draw {:.1}/{:.1}ms cards {} backlog {}/{}/{} edit->draw {:.1}ms",
                 micros_to_millis(snapshot.last_drain_us),
                 micros_to_millis(snapshot.max_drain_us),
                 micros_to_millis(snapshot.last_draw_us),
@@ -126,6 +138,7 @@ mod active {
                 snapshot.backlog_before_drain,
                 snapshot.backlog_after_drain,
                 snapshot.backlog_before_draw,
+                micros_to_millis(snapshot.last_prompt_edit_to_draw_us),
             ))
         }
     }
@@ -155,13 +168,14 @@ mod active {
             perf.set_backlog_after_drain(3);
             perf.set_backlog_before_draw(2);
             perf.record_draw_us(200);
+            perf.record_prompt_edit_to_draw_us(300);
 
             assert_eq!(perf.latest_snapshot(), None);
             assert_eq!(perf.footer_text(), None);
         }
 
         #[test]
-        fn tui_perf_enabled_records_drain_draw_cards_and_backlog() {
+        fn tui_perf_enabled_records_drain_draw_cards_backlog_and_prompt_latency() {
             let perf = TuiPerfCounters::with_enabled(true);
             perf.set_backlog_before_drain(5);
             perf.record_drain_us(400);
@@ -170,6 +184,7 @@ mod active {
             perf.set_backlog_after_drain(2);
             perf.set_backlog_before_draw(1);
             perf.record_draw_us(2100);
+            perf.record_prompt_edit_to_draw_us(15_700);
 
             let snapshot = perf.latest_snapshot().unwrap();
             assert_eq!(snapshot.frame, 1);
@@ -177,15 +192,14 @@ mod active {
             assert_eq!(snapshot.max_drain_us, 400);
             assert_eq!(snapshot.last_draw_us, 2100);
             assert_eq!(snapshot.max_draw_us, 2100);
+            assert_eq!(snapshot.last_prompt_edit_to_draw_us, 15_700);
             assert_eq!(snapshot.projected_cards, 2);
             assert_eq!(snapshot.backlog_before_drain, 5);
             assert_eq!(snapshot.backlog_after_drain, 2);
             assert_eq!(snapshot.backlog_before_draw, 1);
-            assert!(
-                perf.footer_text()
-                    .unwrap()
-                    .contains("perf drain 0.4/0.4ms draw 2.1/2.1ms cards 2 backlog 5/2/1")
-            );
+            assert!(perf.footer_text().unwrap().contains(
+                "perf drain 0.4/0.4ms draw 2.1/2.1ms cards 2 backlog 5/2/1 edit->draw 15.7ms"
+            ));
         }
 
         #[test]

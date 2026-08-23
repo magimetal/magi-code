@@ -159,6 +159,10 @@ impl HttpConnection {
             .insert(id.clone(), sender);
         let message = serde_json::to_value(JsonRpcRequest::new(id.clone(), method, params))
             .map_err(McpError::transport)?;
+        // This is a blocking reqwest POST. Cancellation is checked around it, not inside
+        // reqwest's send/body operation; after POST starts it remains subject to the timeout.
+        // Notifications use the same blocking path and have no cancellation parameter.
+
         let posted = self.post_json(message, true, Some(&id));
         match posted {
             Ok(Some(value)) => {
@@ -941,6 +945,7 @@ mod tests {
         UnauthorizedEchoAuthorization,
         SsePriming,
         Timeout,
+        HangingPost,
         MalformedSse,
         SessionMismatch,
         OAuthRequireNewToken,
@@ -962,6 +967,7 @@ mod tests {
         active_gets: usize,
         peer_closed_gets: usize,
         request_ids: Vec<Value>,
+        post_started: bool,
         post_count: usize,
         authorization_headers: Vec<String>,
         delete_authorization_headers: Vec<String>,
@@ -1082,6 +1088,12 @@ mod tests {
         let head = parts.next().unwrap_or("");
         let body = parts.next().unwrap_or("");
         let request_line = head.lines().next().unwrap_or("");
+        if matches!(mode, Mode::HangingPost) && request_line.starts_with("POST ") {
+            seen.lock().unwrap().post_started = true;
+            thread::sleep(Duration::from_millis(1500));
+            return;
+        }
+
         if request_line.starts_with("POST ") {
             let authorization = head
                 .lines()
@@ -1597,6 +1609,55 @@ mod tests {
 
         assert!(error.contains("prompt canceled"), "{error}");
         assert!(server.seen.lock().unwrap().request_ids.is_empty());
+    }
+
+    #[test]
+    fn http_cancellation_after_post_starts_waits_for_configured_timeout() {
+        let server = MockServer::start(Mode::HangingPost);
+        let http_config = match server.config() {
+            McpServerConfig::Http(config) => config,
+            McpServerConfig::Stdio(_) => unreachable!(),
+        };
+        let connection = Arc::new(HttpConnection::connect(&http_config).unwrap());
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let cancellation = AgentCancellation::new(Arc::clone(&cancel_flag));
+        let request_connection = Arc::clone(&connection);
+        let request = thread::spawn(move || {
+            request_connection
+                .send_request(
+                    RequestId::Number(1),
+                    METHOD_INITIALIZE,
+                    None,
+                    Some(&cancellation),
+                )
+                .unwrap_err()
+                .to_string()
+        });
+
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while !server.seen.lock().unwrap().post_started && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let post_started = server.seen.lock().unwrap().post_started;
+        let canceled_at = Instant::now();
+        cancel_flag.store(true, Ordering::SeqCst);
+        let error = request.join().unwrap();
+        let elapsed = canceled_at.elapsed();
+
+        assert!(
+            post_started,
+            "mock server did not observe the in-flight POST"
+        );
+        assert!(
+            elapsed >= Duration::from_millis(700),
+            "cancellation interrupted blocking POST unexpectedly: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "request exceeded timeout bound: {elapsed:?}"
+        );
+        assert_eq!(error, "MCP request timed out after 1s");
+        assert!(!error.contains(&server.url), "{error}");
     }
 
     #[test]

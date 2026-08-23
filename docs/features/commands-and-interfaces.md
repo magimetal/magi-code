@@ -26,7 +26,13 @@ magi-code --tui                   # opt-in Mission Control TUI; requires TTY std
 magi-code --tui --prompt "Prompt" # launch Mission Control with an initial prompt
 ```
 
-`--prompt` is named and TUI-only; it rejects whitespace-only text. Positional `PROMPT` keeps existing classic/print behavior and is rejected with `--tui`. Mission Control also rejects `--print` and requires TTY stdin/stdout. See [Mission Control TUI](mission-control-tui.md) for initial-prompt startup and submission behavior.
+`--prompt` is named and TUI-only; it rejects whitespace-only text. Positional `PROMPT` keeps existing classic/print behavior and is rejected with `--tui`. Mission Control also rejects `--print` and requires TTY stdin/stdout. The CLI still loads settings/config, instructions, skills, and session setup/discovery before entering the TUI runtime. It schedules automatic session pruning before TUI entry on an unjoined background thread; pruning may overlap interactive startup and is not readiness-critical. Once that runtime starts, it paints an interactive first frame before Mission Control readiness completes. The accepted controlled `TestBackend` responsiveness gate is strict `<50 ms>` from process-side edit receipt through bounded post-drain/state projection to completed Ratatui draw; `<16 ms>` remains a non-gating, unverified physical-terminal target, and no physical TTY test has been performed. See [Mission Control TUI](mission-control-tui.md) for readiness, queue, and failure behavior.
+
+### Mission Control startup queue
+
+Mission Control execution waits for the current settings/policy snapshot, selected primary-agent resolution, enabled subagent profiles, and every configured enabled MCP server through connect, initialize, and `tools/list`. Autocomplete, session titles, Git/branch data, and other display metadata do not block the gate. Decoration is best effort and may be detached after a short shutdown grace. During the gate, one normal prompt may be accepted into an immutable queue; the editor clears for a new draft, a second submission is rejected, and `Alt-C` cancels the queued prompt while preserving that draft. `/help` and `/quit` are immediate; other slash commands wait until readiness.
+
+After readiness, an input fence releases the queued prompt exactly once. An untouched `--prompt` follows the same path. An execution-critical startup failure restores the terminal before worker cleanup, exits nonzero, and never runs the queue. Critical/provider cleanup requests cancellation first and bounds each worker join to 2 s before detach/error. Mission Control may require every configured enabled MCP server to be ready even though classic/print execution and standalone `mcp list`/`mcp test` diagnostics keep their best-effort per-server behavior; see [MCP stdio and HTTP tools](mcp-stdio-tools.md) for blocking HTTP request limits.
 
 Use `magi-code --print "Prompt"` or `magi-code "Prompt"` for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output by default, but `--color=always` forces ANSI color even when stdout is not a TTY and `--color=never` suppresses it.
 
@@ -66,7 +72,7 @@ Interactive slash commands:
 | `/skills` | Open Mission Control skill enable/disable modal; `[Tab]` switches Global/Project settings scope; classic shell reports that it is TUI-only. |
 | `/tools` | Open Mission Control tool enable/disable modal; `[Tab]` switches Global/Project settings scope; classic shell reports that it is TUI-only. |
 | `/subagents` | Open Mission Control subagent profile enable/disable modal; `[Tab]` switches Global/Project settings scope; classic shell reports that it is TUI-only. |
-| `/mcp` | Open the Mission Control MCP server enable/disable modal; classic shell reports that it is TUI-only. Changes persist to settings and take effect next run/session. |
+| `/mcp` | Open the Mission Control MCP server enable/disable modal; classic shell reports that it is TUI-only. Changes persist to settings and take effect on the next magi-code launch, not after an in-process `/new`. |
 | `/system-prompt` | Open a read-only Mission Control modal showing the computed system prompt. |
 | `/quit` | Exit the shell or TUI. |
 
@@ -82,7 +88,7 @@ Interactive slash commands:
 
 `/skills`, `/tools`, `/subagents`, and `/models` open keyboard-only toggle modals in Mission Control. Rows show enabled checkboxes. `[Tab]` switches active settings scope between Global (`MC_HOME/settings.json` or `~/.magi-code/settings.json`) and Project (exact cwd `<cwd>/.magi-code/settings.json`; no parent search). `Enter` writes only active scope, creating project settings on first mutation. Project disabled lists replace global disabled lists for that cwd, so an explicit empty project list can re-enable globally disabled entries. `Esc` closes. `/models` stores canonical `provider/model` strings under `models.disabled`; disabled models remain visible in `/setmodel` with `[disabled]`, but `/setmodel` rejects selection. Current active model is not auto-switched if later disabled. CLI `--model provider/model` remains explicit override.
 
-`/mcp` opens a keyboard-only MCP server toggle modal in Mission Control. Rows show configured server name, stdio/http type, and enabled checkbox. `Up`/`Down` moves, `Enter` toggles and saves `mcp_servers.<name>.enabled` in `settings.json`, and `Esc` closes. Changes do not reconnect live MCP managers; they apply next run/session.
+`/mcp` opens a keyboard-only MCP server toggle modal in Mission Control. Rows show configured server name, stdio/http type, and enabled checkbox. `Up`/`Down` moves, `Enter` toggles and saves `mcp_servers.<name>.enabled` in `settings.json`, and `Esc` closes. Changes do not reconnect live MCP managers; the persisted setting takes effect on the next magi-code launch (the next Mission Control process), not after an in-process `/new`.
 
 `/usage` runs `quota-axi --json` off the UI thread, parses schema v2 usage JSON, and shows providers/windows with percentage remaining gauge bars. Providers with no displayable quota window are omitted. Missing CLI shows `npm install -g quota-axi` instructions. `Esc`/`q` closes; `Up`/`Down`, `PgUp`/`PgDn`, `Home`, and `End` scroll.
 

@@ -3,7 +3,7 @@
 - **Status:** Completed
 - **Date:** 2026-06-21
 - **Author:** Magi Metal
-- **Related:** [Implementation plan](../plans/mcp-stdio-tools-phase-1.md), [ADR-0045](../adr/0045-mcp-stdio-client-tools.md)
+- **Related:** [Implementation plan](../plans/mcp-stdio-tools-phase-1.md), [PRD-0077](0077-mission-control-interactive-startup-and-queued-prompts.md), [ADR-0045](../adr/0045-mcp-stdio-client-tools.md)
 - **Supersedes:** N/A
 
 ## Problem Statement
@@ -85,6 +85,10 @@ Phase 1 needs a narrow, useful MCP client slice: stdio transport, tools only, sa
 - Security messaging should be direct: MCP servers are external processes; magi-code does not pass full environment variables and users should not put secrets directly in `settings.json`.
 - Phase 1 should make unsupported MCP capabilities explicit rather than silently implying resources, prompts, HTTP, OAuth, or server mode are available.
 
+### Mission Control startup integration
+
+The Phase 1 best-effort startup requirement remains the behavior for classic/print agent execution and standalone MCP diagnostics. [PRD-0077](0077-mission-control-interactive-startup-and-queued-prompts.md) defines a stricter Mission Control gate: all configured enabled MCP servers must connect, initialize, and discover tools before a startup-queued prompt can execute. A critical failure restores the terminal, exits nonzero, and does not run the queue. Strict cleanup coverage includes a first configured stdio server completing before a second server is canceled, with started processes stopped. This forward integration note does not change Phase 1's completed status, acceptance criteria, or best-effort interfaces.
+
 ## Open Questions
 
 - Follow-up real-server compatibility may refine provider-specific JSON Schema normalization beyond Phase 1 defaults.
@@ -94,3 +98,4 @@ Phase 1 needs a narrow, useful MCP client slice: stdio transport, tools only, sa
 
 - 2026-06-21: Draft created for MCP Phase 1 stdio, tools-only client support.
 - 2026-06-21: Marked Completed after Phase 1 implementation and execution-review fixes passed automated verification.
+- 2026-08-23: Added the forward Mission Control startup link and clarified that its strict MCP gate is separate from Phase 1 best-effort behavior; Phase 1 status and acceptance history were not changed.

@@ -73,6 +73,8 @@ impl MissionControlApp {
         let sender = self.events.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let outcome = Arc::new(WorkerOutcomeState::default());
+        ui_state.active_worker_id = Some(outcome.worker_id());
+        ui_state.last_run_finished_worker_id = None;
         let worker_cancel = Arc::clone(&cancel);
         let worker_outcome = Arc::clone(&outcome);
         let handle = thread::spawn(move || {

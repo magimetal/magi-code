@@ -1,4 +1,5 @@
 use crate::{
+    agent::cancellation::AgentCancellation,
     config::{McpServerConfig, McpServersSettings, validate_mcp_server_name},
     mcp::tool_schema::{provider_tool_definition, validate_tool_name},
     mcp::{CallToolResult, InitializeResult, McpClient, McpError, McpResult, Tool},
@@ -8,12 +9,14 @@ use std::{collections::HashMap, path::Path};
 
 pub(crate) const MCP_QUALIFIED_NAME_MAX_BYTES: usize = 64;
 
+#[derive(Debug)]
 pub(crate) struct McpManager {
     servers: Vec<McpServerHandle>,
     routes: HashMap<String, (usize, String)>,
     statuses: HashMap<String, McpServerStatus>,
 }
 
+#[derive(Debug)]
 pub(crate) struct McpServerHandle {
     pub(crate) server_name: String,
     pub(crate) client: McpClient,
@@ -56,7 +59,7 @@ impl McpManager {
                 manager.record_failure(server_name, "config", error);
                 continue;
             }
-            match Self::connect_server(server_name, config, mc_home) {
+            match Self::connect_server(server_name, config, mc_home, None) {
                 Ok((client, init, tools)) => {
                     let server_index = manager.servers.len();
                     let route_result = manager.validate_routes(server_index, server_name, &tools);
@@ -85,19 +88,128 @@ impl McpManager {
         manager
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn from_settings_strict(
+        mcp_servers: &McpServersSettings,
+        mc_home: Option<&Path>,
+    ) -> McpResult<Self> {
+        Self::from_settings_strict_inner(mcp_servers, mc_home, None)
+    }
+
+    pub(crate) fn from_settings_strict_cancellable(
+        mcp_servers: &McpServersSettings,
+        mc_home: Option<&Path>,
+        cancellation: &AgentCancellation,
+    ) -> McpResult<Self> {
+        Self::from_settings_strict_inner(mcp_servers, mc_home, Some(cancellation))
+    }
+
+    fn from_settings_strict_inner(
+        mcp_servers: &McpServersSettings,
+        mc_home: Option<&Path>,
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<Self> {
+        let mut manager = Self {
+            servers: Vec::new(),
+            routes: HashMap::new(),
+            statuses: HashMap::new(),
+        };
+
+        for (server_name, config) in mcp_servers {
+            if let Some(cancellation) = cancellation
+                && let Err(error) = cancellation.check()
+            {
+                manager.shutdown();
+                return Err(McpError::transport(error));
+            }
+            if !config.enabled() {
+                continue;
+            }
+            if let Err(error) = validate_mcp_server_name(server_name) {
+                manager.shutdown();
+                return Err(McpError::Config(format!(
+                    "MCP server '{server_name}' failed during config validation: {error}"
+                )));
+            }
+            let (client, init, tools) =
+                match Self::connect_server(server_name, config, mc_home, cancellation) {
+                    Ok(connected) => connected,
+                    Err((phase, error)) => {
+                        manager.shutdown();
+                        return Err(McpError::Config(format!(
+                            "MCP server '{server_name}' failed during {phase}: {error}"
+                        )));
+                    }
+                };
+            let server_index = manager.servers.len();
+            let routes = match manager.validate_routes(server_index, server_name, &tools) {
+                Ok(routes) => routes,
+                Err(error) => {
+                    manager.shutdown();
+                    return Err(McpError::Config(format!(
+                        "MCP server '{server_name}' failed during route validation: {error}"
+                    )));
+                }
+            };
+            manager.servers.push(McpServerHandle {
+                server_name: server_name.clone(),
+                client,
+                tools,
+            });
+            manager.routes.extend(routes);
+            manager.statuses.insert(
+                server_name.clone(),
+                McpServerStatus::Connected {
+                    server_info: init.server_info,
+                    tool_count: manager.servers[server_index].tools.len(),
+                },
+            );
+        }
+        Ok(manager)
+    }
+
     fn connect_server(
         server_name: &str,
         config: &McpServerConfig,
         mc_home: Option<&Path>,
+        cancellation: Option<&AgentCancellation>,
     ) -> Result<(McpClient, InitializeResult, Vec<Tool>), (&'static str, McpError)> {
         let connect_phase = match config {
             McpServerConfig::Stdio(_) => "spawn",
             McpServerConfig::Http(_) => "connect",
         };
+        if let Some(cancellation) = cancellation {
+            cancellation
+                .check()
+                .map_err(|error| (connect_phase, McpError::transport(error)))?;
+        }
         let client = McpClient::connect_named(Some(server_name), config, mc_home)
             .map_err(|error| (connect_phase, error))?;
-        let init = client.initialize().map_err(|error| ("initialize", error))?;
-        let tools = client.list_tools().map_err(|error| ("list_tools", error))?;
+        if let Some(cancellation) = cancellation {
+            cancellation
+                .check()
+                .map_err(|error| (connect_phase, McpError::transport(error)))?;
+        }
+        let init = match cancellation {
+            Some(cancellation) => client.initialize_cancellable(cancellation),
+            None => client.initialize(),
+        }
+        .map_err(|error| ("initialize", error))?;
+        if let Some(cancellation) = cancellation {
+            cancellation
+                .check()
+                .map_err(|error| ("initialize", McpError::transport(error)))?;
+        }
+        let tools = match cancellation {
+            Some(cancellation) => client.list_tools_cancellable(cancellation),
+            None => client.list_tools(),
+        }
+        .map_err(|error| ("list_tools", error))?;
+        if let Some(cancellation) = cancellation {
+            cancellation
+                .check()
+                .map_err(|error| ("list_tools", McpError::transport(error)))?;
+        }
         Ok((client, init, tools))
     }
 
@@ -250,6 +362,13 @@ fn bounded_error(mut error: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::{
+        path::Path,
+        process::Command,
+        thread,
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn bounded_error_truncates_ascii() {
@@ -342,6 +461,176 @@ mod tests {
             enabled: true,
             timeout: Some(timeout),
         })
+    }
+
+    #[cfg(unix)]
+    fn mock_config_with_test_files(
+        mode: &str,
+        timeout: u64,
+        pid_file: &Path,
+        request_file: Option<&Path>,
+    ) -> crate::config::McpServerConfig {
+        let mut config = mock_config(mode, timeout);
+        let crate::config::McpServerConfig::Stdio(stdio) = &mut config else {
+            unreachable!();
+        };
+        stdio.env.insert(
+            "MCP_MOCK_TEST_PID_FILE".to_string(),
+            pid_file.to_string_lossy().into_owned(),
+        );
+        if let Some(request_file) = request_file {
+            stdio.env.insert(
+                "MCP_MOCK_TEST_REQUEST_FILE".to_string(),
+                request_file.to_string_lossy().into_owned(),
+            );
+        }
+        config
+    }
+
+    #[cfg(unix)]
+    fn wait_for_pid_file(path: &Path, timeout: Duration) -> u32 {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(pid) = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|contents| contents.trim().parse::<u32>().ok())
+            {
+                return pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {}",
+                path.display()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    fn pid_is_running(pid: u32) -> bool {
+        Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[cfg(unix)]
+    fn assert_pid_stopped(pid: u32) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pid_is_running(pid) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !pid_is_running(pid),
+            "MCP fixture process {pid} is still running"
+        );
+    }
+
+    #[test]
+    fn strict_manager_connects_enabled_servers() {
+        let mut settings = crate::config::McpServersSettings::new();
+        settings.insert("good".to_string(), mock_config("normal", 2));
+
+        let manager = McpManager::from_settings_strict(&settings, None).unwrap();
+
+        assert!(matches!(
+            manager.statuses().get("good"),
+            Some(McpServerStatus::Connected { tool_count: 2, .. })
+        ));
+        assert_eq!(manager.list_tool_definitions().len(), 2);
+    }
+
+    #[test]
+    fn strict_manager_fails_route_errors() {
+        let mut settings = crate::config::McpServersSettings::new();
+        settings.insert("bad".to_string(), mock_config("one_valid_one_long", 2));
+
+        let error = McpManager::from_settings_strict(&settings, None)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("failed during route validation"), "{error}");
+        assert!(error.contains("exceeds"), "{error}");
+    }
+
+    #[test]
+    fn cancellable_strict_manager_aborts_hanging_stdio_initialization() {
+        let mut settings = crate::config::McpServersSettings::new();
+        settings.insert("hang".to_string(), mock_config("hang", 5));
+        let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancellation =
+            crate::agent::cancellation::AgentCancellation::new(std::sync::Arc::clone(&cancel_flag));
+        let canceler = {
+            let cancel_flag = std::sync::Arc::clone(&cancel_flag);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                cancel_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            })
+        };
+        let started = std::time::Instant::now();
+
+        let error = McpManager::from_settings_strict_cancellable(&settings, None, &cancellation)
+            .unwrap_err()
+            .to_string();
+
+        canceler.join().unwrap();
+        assert!(error.contains("prompt canceled"), "{error}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn strict_manager_cancellation_stops_all_ordered_stdio_processes() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let first_pid_file = temp.path().join("first.pid");
+        let second_pid_file = temp.path().join("second.pid");
+        let second_request_file = temp.path().join("second.request");
+        let mut settings = crate::config::McpServersSettings::new();
+        // BTreeMap ordering makes `first` complete before `second` is spawned.
+        settings.insert(
+            "first".to_string(),
+            mock_config_with_test_files("normal", 3, &first_pid_file, None),
+        );
+        settings.insert(
+            "second".to_string(),
+            mock_config_with_test_files("hang", 3, &second_pid_file, Some(&second_request_file)),
+        );
+
+        let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancellation =
+            crate::agent::cancellation::AgentCancellation::new(std::sync::Arc::clone(&cancel_flag));
+        let canceler = {
+            let cancel_flag = std::sync::Arc::clone(&cancel_flag);
+            let second_request_file = second_request_file.clone();
+            std::thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !second_request_file.exists() && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                // The fixture writes this only after receiving initialize, then enters its hang.
+                thread::sleep(Duration::from_millis(50));
+                cancel_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            })
+        };
+
+        let error = McpManager::from_settings_strict_cancellable(&settings, None, &cancellation)
+            .unwrap_err()
+            .to_string();
+
+        canceler.join().unwrap();
+        assert!(
+            second_request_file.exists(),
+            "second stdio server never received initialize"
+        );
+        assert!(error.contains("second"), "{error}");
+        assert!(error.contains("prompt canceled"), "{error}");
+
+        let first_pid = wait_for_pid_file(&first_pid_file, Duration::from_secs(1));
+        let second_pid = wait_for_pid_file(&second_pid_file, Duration::from_secs(1));
+        assert_ne!(first_pid, second_pid);
+        assert_pid_stopped(first_pid);
+        assert_pid_stopped(second_pid);
     }
 
     #[test]

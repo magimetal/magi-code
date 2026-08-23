@@ -92,9 +92,15 @@ fn later_budgeted_drain_resumes_and_applies_run_finished() {
     let (sender, receiver) = bounded::<TuiEvent>(4);
     sender.send(TuiEvent::Done).unwrap();
     sender
-        .send(TuiEvent::RunFinished { final_event: None })
+        .send(TuiEvent::RunFinished {
+            worker_id: 0,
+            final_event: None,
+        })
         .unwrap();
-    let mut ui_state = state::MissionControlState::default();
+    let mut ui_state = state::MissionControlState {
+        active_worker_id: Some(0),
+        ..Default::default()
+    };
     let budget = DrainBudget {
         max_events: 1,
         max_elapsed: Duration::from_secs(1),
@@ -108,6 +114,34 @@ fn later_budgeted_drain_resumes_and_applies_run_finished() {
     assert_eq!(second.processed, 1);
     assert!(second.result.run_finished);
     assert_eq!(receiver.len(), 0);
+}
+
+#[test]
+fn idle_worker_completion_events_are_ignored() {
+    let (sender, receiver) = bounded::<TuiEvent>(2);
+    sender
+        .send(TuiEvent::WorkerCompletionDeliveryFailed {
+            worker_id: 7,
+            error: "stale completion failure".to_string(),
+        })
+        .unwrap();
+    sender
+        .send(TuiEvent::RunFinished {
+            worker_id: 7,
+            final_event: Some(Box::new(TuiEvent::Error("stale completion".to_string()))),
+        })
+        .unwrap();
+
+    let mut state = state::MissionControlState {
+        status: "idle".to_string(),
+        ..Default::default()
+    };
+    let result = drain_tui_events(&receiver, &mut state);
+
+    assert_eq!(result, DrainResult::default());
+    assert_eq!(state.status, "idle");
+    assert!(state.active_worker_id.is_none());
+    assert!(state.transcript.is_empty());
 }
 
 #[test]
@@ -319,6 +353,7 @@ fn test_app_with_active_session(
                 auth: None,
                 paths: test_paths(temp.path()),
             },
+            settings: crate::config::Settings::default(),
             initial_prompt: None,
             instructions: Vec::new(),
             discovered_skills: SkillDiscovery::default(),
@@ -330,7 +365,7 @@ fn test_app_with_active_session(
         },
         sender,
     );
-    app.startup_policy_loaded = true;
+    app.startup_readiness = StartupReadiness::Ready;
     app.subagent_profile_discovery =
         crate::subagents::profiles::discover_subagent_profiles(&app.config.paths.subagents);
     app
@@ -802,10 +837,16 @@ fn drain_tui_events_reports_run_finished_without_overwriting_status() {
     let (sender, receiver) = bounded::<TuiEvent>(2);
     sender.send(TuiEvent::Error("failed".to_string())).unwrap();
     sender
-        .send(TuiEvent::RunFinished { final_event: None })
+        .send(TuiEvent::RunFinished {
+            worker_id: 0,
+            final_event: None,
+        })
         .unwrap();
 
-    let mut state = state::MissionControlState::default();
+    let mut state = state::MissionControlState {
+        active_worker_id: Some(0),
+        ..Default::default()
+    };
     let result = drain_tui_events(&receiver, &mut state);
 
     assert!(result.changed);
@@ -822,11 +863,15 @@ fn drain_tui_events_records_canceled_prompt_without_error_event() {
         })
         .unwrap();
     sender
-        .send(TuiEvent::RunFinished { final_event: None })
+        .send(TuiEvent::RunFinished {
+            worker_id: 0,
+            final_event: None,
+        })
         .unwrap();
 
     let mut state = state::MissionControlState::default();
     state.start_running_prompt("inspect repo".to_string());
+    state.active_worker_id = Some(0);
     let result = drain_tui_events(&receiver, &mut state);
 
     assert!(result.changed);
@@ -862,7 +907,7 @@ fn provider_ready_stays_false_when_login_finishes_for_non_active_provider() {
 }
 
 #[test]
-fn provider_ready_becomes_false_when_refresh_fails_before_prompt_run() {
+fn provider_refresh_failure_starts_worker_and_finishes_as_worker_error() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
@@ -880,18 +925,28 @@ fn provider_ready_becomes_false_when_refresh_fails_before_prompt_run() {
         ..Default::default()
     };
 
-    app.submit("hello".to_string(), &mut ui_state, &receiver, test_area());
+    assert!(app.submit("hello".to_string(), &mut ui_state, &receiver, test_area()));
+    assert!(app.worker.is_some());
+    assert!(app.active_run);
 
-    assert!(!ui_state.provider_ready);
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message)
-            if message.starts_with("openai-codex credential refresh failed:")
-                && message.ends_with("; run /login openai-codex")
-    ));
-    assert!(receiver.try_recv().is_err());
+    while app
+        .worker
+        .as_ref()
+        .is_some_and(|worker| !worker.handle.is_finished())
+    {
+        std::thread::yield_now();
+    }
+    let result = drain_tui_events(&receiver, &mut ui_state);
+    assert!(result.run_finished);
+    assert!(app.finish_worker_if_ready(&mut ui_state));
     assert!(app.worker.is_none());
     assert!(!app.active_run);
+    assert!(!ui_state.provider_ready);
+    assert!(
+        ui_state
+            .status
+            .starts_with("openai-codex credential refresh failed:")
+    );
 }
 
 #[test]
@@ -1190,11 +1245,13 @@ fn cancel_active_worker_clears_pending_steering_for_finished_worker() {
     steering.try_enqueue("stale steering".to_string()).unwrap();
     app.steering = steering.clone();
     app.last_steering_pending_count = 1;
+    let outcome = Arc::new(WorkerOutcomeState::default());
+    outcome.mark_completion_delivery_failed();
     app.worker = Some(WorkerState {
         handle: thread::spawn(|| {}),
         cancel,
         login_manual: None,
-        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome,
         outcome_reconciled: false,
         steering: steering.clone(),
         accepts_steering: true,
@@ -1228,6 +1285,8 @@ fn cancel_active_worker_returns_before_join_grace_while_worker_shuts_down() {
     steering.try_enqueue("stale steering".to_string()).unwrap();
     app.steering = steering.clone();
     app.last_steering_pending_count = 1;
+    let outcome = Arc::new(WorkerOutcomeState::default());
+    outcome.mark_completion_delivery_failed();
     app.worker = Some(WorkerState {
         handle: thread::spawn(move || {
             while !worker_cancel.load(Ordering::SeqCst) {
@@ -1237,7 +1296,7 @@ fn cancel_active_worker_returns_before_join_grace_while_worker_shuts_down() {
         }),
         cancel,
         login_manual: None,
-        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome,
         outcome_reconciled: false,
         steering: steering.clone(),
         accepts_steering: true,
@@ -1265,42 +1324,6 @@ fn cancel_active_worker_returns_before_join_grace_while_worker_shuts_down() {
 }
 
 #[test]
-fn join_worker_timeout_sets_blocking_status_and_keeps_worker_attached() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(2);
-    let mut app = test_app(&temp, sender);
-    app.active_run = true;
-    let running = Arc::new(AtomicBool::new(true));
-    let thread_running = Arc::clone(&running);
-    app.worker = Some(WorkerState {
-        handle: thread::spawn(move || {
-            while thread_running.load(Ordering::SeqCst) {
-                thread::sleep(Duration::from_millis(1));
-            }
-        }),
-        cancel: Arc::new(AtomicBool::new(false)),
-        login_manual: None,
-        outcome: Arc::new(WorkerOutcomeState::default()),
-        outcome_reconciled: false,
-        steering: crate::agent::steering::AgentSteering::default(),
-        accepts_steering: true,
-    });
-    let mut ui_state = state::MissionControlState::default();
-
-    assert!(!app.join_worker_with_timeout(&mut ui_state, Duration::from_millis(5)));
-
-    assert!(app.worker.is_some());
-    assert!(
-        ui_state.status.contains("exit blocked"),
-        "{}",
-        ui_state.status
-    );
-    assert!(!ui_state.status.contains("detach"), "{}", ui_state.status);
-    running.store(false, Ordering::SeqCst);
-    assert!(app.join_worker_with_timeout(&mut ui_state, Duration::from_secs(1)));
-}
-
-#[test]
 fn cancel_running_prompt_sets_visible_status_before_worker_reconciliation() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(2);
@@ -1308,6 +1331,8 @@ fn cancel_running_prompt_sets_visible_status_before_worker_reconciliation() {
     app.active_run = true;
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = cancel.clone();
+    let outcome = Arc::new(WorkerOutcomeState::default());
+    outcome.mark_completion_delivery_failed();
     app.worker = Some(WorkerState {
         handle: thread::spawn(move || {
             while !worker_cancel.load(Ordering::SeqCst) {
@@ -1317,7 +1342,7 @@ fn cancel_running_prompt_sets_visible_status_before_worker_reconciliation() {
         }),
         cancel,
         login_manual: None,
-        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome,
         outcome_reconciled: false,
         steering: crate::agent::steering::AgentSteering::default(),
         accepts_steering: true,
@@ -1640,7 +1665,7 @@ fn submit_mcp_extra_reports_usage_without_opening_modal() {
 }
 
 #[test]
-fn set_mcp_server_enabled_persists_setting() {
+fn set_mcp_server_enabled_persists_setting_without_reloading_runtime_manager() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(1);
     let mut app = test_app(&temp, sender);
@@ -1661,13 +1686,22 @@ fn set_mcp_server_enabled_persists_setting() {
         },
     )
     .unwrap();
+    let runtime_manager = std::sync::Arc::new(std::sync::Mutex::new(
+        crate::mcp::manager::McpManager::from_settings(&crate::config::McpServersSettings::new()),
+    ));
+    app.mcp = Some(std::sync::Arc::clone(&runtime_manager));
     let mut ui_state = state::MissionControlState::default();
 
     app.set_mcp_server_enabled("alpha", false, &mut ui_state);
 
     assert_eq!(
         ui_state.status,
-        "MCP server disabled: alpha; takes effect now"
+        "MCP server disabled: alpha; takes effect next magi-code launch"
+    );
+    assert!(
+        app.mcp
+            .as_ref()
+            .is_some_and(|current| std::sync::Arc::ptr_eq(current, &runtime_manager))
     );
     let settings = crate::config::read_settings(&app.config.paths).unwrap();
     assert!(!settings.mcp_servers.get("alpha").unwrap().enabled());
@@ -1821,7 +1855,10 @@ fn drain_stale_tui_events_discards_queued_previous_run_events() {
         .unwrap();
     sender.send(TuiEvent::Done).unwrap();
     sender
-        .send(TuiEvent::RunFinished { final_event: None })
+        .send(TuiEvent::RunFinished {
+            worker_id: 0,
+            final_event: None,
+        })
         .unwrap();
 
     let result = drain_stale_tui_events(&receiver);
@@ -1850,7 +1887,7 @@ fn submit_new_rejects_while_provider_run_active() {
 }
 
 #[test]
-fn submit_new_drains_stale_events_resets_ui_and_creates_no_worker() {
+fn submit_new_preserves_queued_controller_events_for_centralized_drain() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(8);
     let mut app = test_app(&temp, sender.clone());
@@ -1883,7 +1920,10 @@ fn submit_new_drains_stale_events_resets_ui_and_creates_no_worker() {
         .unwrap();
     sender.send(TuiEvent::Done).unwrap();
     sender
-        .send(TuiEvent::RunFinished { final_event: None })
+        .send(TuiEvent::RunFinished {
+            worker_id: 0,
+            final_event: None,
+        })
         .unwrap();
 
     app.submit(
@@ -1893,7 +1933,7 @@ fn submit_new_drains_stale_events_resets_ui_and_creates_no_worker() {
         test_area(),
     );
     let status = ui_state.status.clone();
-    let drain_after_submit = drain_tui_events(&receiver, &mut ui_state);
+    assert_eq!(receiver.len(), 4);
 
     assert!(status.starts_with("new session: "));
     assert_eq!(ui_state.status, status);
@@ -1904,7 +1944,6 @@ fn submit_new_drains_stale_events_resets_ui_and_creates_no_worker() {
     assert!(app.state.current_session.is_some());
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert_eq!(drain_after_submit, DrainResult::default());
 }
 
 #[test]
@@ -2723,9 +2762,15 @@ fn submit_decision_queues_while_run_active() {
 fn submit_decision_accepts_after_run_finished() {
     let (sender, receiver) = bounded::<TuiEvent>(2);
     sender
-        .send(TuiEvent::RunFinished { final_event: None })
+        .send(TuiEvent::RunFinished {
+            worker_id: 0,
+            final_event: None,
+        })
         .unwrap();
-    let mut state = state::MissionControlState::default();
+    let mut state = state::MissionControlState {
+        active_worker_id: Some(0),
+        ..Default::default()
+    };
     assert!(drain_tui_events(&receiver, &mut state).run_finished);
     assert_eq!(submit_decision(false, "next"), SubmitDecision::Accept);
 }
@@ -2763,6 +2808,7 @@ fn worker_handle_is_joined_after_run_finished() {
                 auth: None,
                 paths,
             },
+            settings: crate::config::Settings::default(),
             initial_prompt: None,
             instructions: Vec::new(),
             discovered_skills: SkillDiscovery::default(),
@@ -2775,11 +2821,13 @@ fn worker_handle_is_joined_after_run_finished() {
         sender,
     );
     app.active_run = true;
+    let outcome = Arc::new(WorkerOutcomeState::default());
+    outcome.mark_completion_delivery_failed();
     app.worker = Some(WorkerState {
         handle: thread::spawn(|| {}),
         cancel: Arc::new(AtomicBool::new(false)),
         login_manual: None,
-        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome,
         outcome_reconciled: false,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
@@ -2793,6 +2841,55 @@ fn worker_handle_is_joined_after_run_finished() {
 
     assert!(!app.active_run);
     assert!(app.worker.is_none());
+}
+
+#[test]
+fn panicked_tracked_workers_retire_through_shared_failure_fallback() {
+    for worker_kind in ["provider", "auth", "compaction"] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(2);
+        let mut app = test_app(&temp, sender);
+        let outcome = Arc::new(WorkerOutcomeState::default());
+        let worker_id = outcome.worker_id();
+        let handle = thread::spawn(|| panic!("panic payload must not reach the UI"));
+        while !handle.is_finished() {
+            thread::yield_now();
+        }
+        app.active_run = true;
+        app.worker = Some(WorkerState {
+            handle,
+            cancel: Arc::new(AtomicBool::new(false)),
+            login_manual: None,
+            outcome: Arc::clone(&outcome),
+            outcome_reconciled: false,
+            steering: crate::agent::steering::AgentSteering::default(),
+            accepts_steering: worker_kind != "compaction",
+        });
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.start_running_prompt(format!("{worker_kind} prompt"));
+        ui_state.active_worker_id = Some(worker_id);
+
+        assert!(app.finish_worker_if_ready(&mut ui_state), "{worker_kind}");
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert!(ui_state.active_worker_id.is_none());
+        assert_eq!(
+            ui_state.status,
+            "worker exited unexpectedly before completion"
+        );
+        assert!(
+            ui_state
+                .transcript
+                .iter()
+                .any(|line| line == "error: worker exited unexpectedly before completion")
+        );
+        assert!(outcome.completion_delivery_failed());
+        assert!(matches!(
+            outcome.final_event(),
+            Some(WorkerFinalEvent::Error(message))
+                if message == "worker exited unexpectedly before completion"
+        ));
+    }
 }
 
 #[test]
@@ -3016,7 +3113,7 @@ fn logout_unsafe_auth_file_failure_does_not_start_worker_or_submit_prompt() {
 }
 
 #[test]
-fn post_logout_prompt_requires_relogin_without_starting_provider_worker() {
+fn post_logout_prompt_starts_worker_and_finishes_with_relogin_error() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(8);
     let mut app = ready_codex_app(&temp, sender);
@@ -3026,22 +3123,29 @@ fn post_logout_prompt_requires_relogin_without_starting_provider_worker() {
     };
 
     app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
-    app.submit("hello".to_string(), &mut ui_state, &receiver, test_area());
+    assert!(app.submit("hello".to_string(), &mut ui_state, &receiver, test_area()));
+    assert!(app.worker.is_some());
+    assert!(app.active_run);
+    while app
+        .worker
+        .as_ref()
+        .is_some_and(|worker| !worker.handle.is_finished())
+    {
+        std::thread::yield_now();
+    }
+    assert!(drain_tui_events(&receiver, &mut ui_state).run_finished);
+    assert!(app.finish_worker_if_ready(&mut ui_state));
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
     assert!(!ui_state.provider_ready);
-    let message = match receiver.try_recv().unwrap() {
-        TuiEvent::Error(message) => message,
-        other => panic!("expected provider configuration error, got {other:?}"),
-    };
+    let message = ui_state.status.clone();
     assert!(
         message.contains("openai-codex credential refresh failed")
             && message.contains("run /login openai-codex"),
         "unexpected message: {message}"
     );
 }
-
 #[test]
 fn post_logout_model_discovery_requires_relogin() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -3065,11 +3169,13 @@ fn finished_worker_is_joined_without_run_finished_event() {
     let (sender, _receiver) = bounded::<TuiEvent>(2);
     let mut app = test_app(&temp, sender);
     app.active_run = true;
+    let outcome = Arc::new(WorkerOutcomeState::default());
+    outcome.mark_completion_delivery_failed();
     app.worker = Some(WorkerState {
         handle: thread::spawn(|| {}),
         cancel: Arc::new(AtomicBool::new(false)),
         login_manual: None,
-        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome,
         outcome_reconciled: false,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
@@ -3092,11 +3198,13 @@ fn cancel_finished_worker_joins_and_clears_state() {
     let mut app = test_app(&temp, sender);
     app.active_run = true;
     let cancel = Arc::new(AtomicBool::new(false));
+    let outcome = Arc::new(WorkerOutcomeState::default());
+    outcome.mark_completion_delivery_failed();
     app.worker = Some(WorkerState {
         handle: thread::spawn(|| {}),
         cancel: cancel.clone(),
         login_manual: None,
-        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome,
         outcome_reconciled: false,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
@@ -3122,6 +3230,8 @@ fn cancel_running_worker_reconciles_on_subsequent_ready_check() {
     app.active_run = true;
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = cancel.clone();
+    let outcome = Arc::new(WorkerOutcomeState::default());
+    outcome.mark_completion_delivery_failed();
     app.worker = Some(WorkerState {
         handle: thread::spawn(move || {
             while !worker_cancel.load(Ordering::SeqCst) {
@@ -3131,7 +3241,7 @@ fn cancel_running_worker_reconciles_on_subsequent_ready_check() {
         }),
         cancel: cancel.clone(),
         login_manual: None,
-        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome,
         outcome_reconciled: false,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
@@ -3159,6 +3269,8 @@ fn cancel_blocked_worker_reports_blocking_call_limitation_without_joining() {
     app.active_run = true;
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = cancel.clone();
+    let outcome = Arc::new(WorkerOutcomeState::default());
+    outcome.mark_completion_delivery_failed();
     app.worker = Some(WorkerState {
         handle: thread::spawn(move || {
             while !worker_cancel.load(Ordering::SeqCst) {
@@ -3168,7 +3280,7 @@ fn cancel_blocked_worker_reports_blocking_call_limitation_without_joining() {
         }),
         cancel: cancel.clone(),
         login_manual: None,
-        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome,
         outcome_reconciled: false,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
@@ -3210,6 +3322,7 @@ fn worker_outcome_reconciles_after_saturated_completion_channel() {
     while !handle.is_finished() {
         thread::yield_now();
     }
+    assert!(outcome.completion_delivery_failed());
     let mut app = test_app(&temp, sender);
     app.active_run = true;
     app.worker = Some(WorkerState {
@@ -3479,12 +3592,23 @@ fn selected_session_is_used_for_next_provider_run() {
         &sender,
     )
     .unwrap();
-    app.submit(
+    assert!(app.submit(
         "next prompt".to_string(),
         &mut ui_state,
         &receiver,
         test_area(),
-    );
+    ));
+    assert!(app.worker.is_some());
+    assert!(app.active_run);
+    while app
+        .worker
+        .as_ref()
+        .is_some_and(|worker| !worker.handle.is_finished())
+    {
+        std::thread::yield_now();
+    }
+    assert!(drain_tui_events(&receiver, &mut ui_state).run_finished);
+    assert!(app.finish_worker_if_ready(&mut ui_state));
 
     assert_eq!(app.state.active_session_id(), Some(target.id()));
     assert_eq!(active.read_events().unwrap().len(), active_before);

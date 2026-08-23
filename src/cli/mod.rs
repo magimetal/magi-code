@@ -315,6 +315,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         let discovered_skills_for_tui = discovered_skills.metadata_only();
         let tui_config = TuiSessionConfig {
             config,
+            settings,
             instructions,
             initial_prompt,
             discovered_skills: discovered_skills_for_tui,
@@ -324,7 +325,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             active_session,
             cwd,
         };
-        crate::rendering::highlight::prewarm();
         return runtime(crate::tui::run_tui(tui_config));
     }
 

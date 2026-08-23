@@ -3,7 +3,7 @@
 - **Status:** Completed
 - **Date:** 2026-06-21
 - **Author:** Magi Metal
-- **Related:** [Implementation plan](../plans/mcp-oauth-http-phase-3.md), [PRD-0066](0066-mcp-stdio-tools-client-support.md), [PRD-0067](0067-mcp-streamable-http-client-support.md), [ADR-0045](../adr/0045-mcp-stdio-client-tools.md), [ADR-0046](../adr/0046-mcp-oauth-token-authentication.md)
+- **Related:** [Implementation plan](../plans/mcp-oauth-http-phase-3.md), [PRD-0066](0066-mcp-stdio-tools-client-support.md), [PRD-0067](0067-mcp-streamable-http-client-support.md), [PRD-0077](0077-mission-control-interactive-startup-and-queued-prompts.md), [ADR-0045](../adr/0045-mcp-stdio-client-tools.md), [ADR-0046](../adr/0046-mcp-oauth-token-authentication.md)
 - **Supersedes:** N/A
 
 ## Problem Statement
@@ -152,6 +152,10 @@ Phase 3 adds explicit OAuth authentication for remote HTTP MCP servers while pre
 - `mcp logout` is local credential deletion only; remote token revocation is deferred unless a later scope adds it.
 - Unsupported OAuth grants should be named directly so users do not infer Client Credentials or Device Code support from OAuth 2.1 support.
 
+### Mission Control startup integration
+
+OAuth login remains explicit and normal runs never start a browser login. Once an enabled OAuth HTTP server is configured and authenticated, [PRD-0077](../prd/0077-mission-control-interactive-startup-and-queued-prompts.md) permits Mission Control to require that server, along with every other configured enabled MCP server, to connect, initialize, and discover tools before a startup-queued prompt can execute. A critical failure restores the terminal before bounded worker cleanup, exits nonzero, and does not run the queue. OAuth HTTP uses the same blocking POST/body limitation as other HTTP MCP servers, including `notifications/initialized`: an in-flight request can keep the underlying critical worker until the configured request timeout (30 s default, 300 s maximum), while pre-request cancellation and stdio/pending-response paths remain responsive. Classic/print execution and standalone MCP diagnostics retain their best-effort per-server behavior; this note does not revise Phase 3's completed OAuth history.
+
 ## Open Questions
 
 - Real-world OAuth MCP providers may vary in protected-resource metadata and authorization-server metadata strictness; implementation should start strict on security fields and tolerant on optional RFC fields where safe.
@@ -164,3 +168,4 @@ Phase 3 adds explicit OAuth authentication for remote HTTP MCP servers while pre
 - 2026-06-21: Completed Phase 3 after OAuth 2.1 login/logout/list/test CLI, metadata discovery, dynamic registration, locked token storage/refresh, redaction, HTTP 401 retry, documentation, and full verification passed.
 - 2026-06-21: Phase 3 Batch 3 completed OAuth diagnostics, loopback OAuth/MCP fixture coverage, and user-facing documentation updates.
 - 2026-06-21: Active PRD created for MCP Phase 3 OAuth 2.1 authentication for remote HTTP MCP servers.
+- 2026-08-23: Added the forward Mission Control startup link and clarified the interface-specific strict MCP gate without changing Phase 3 history.

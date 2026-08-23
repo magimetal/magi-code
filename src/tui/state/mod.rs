@@ -214,7 +214,9 @@ pub(crate) struct MissionControlState {
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) selected: usize,
     pub(crate) input: String,
-
+    pub(crate) prompt_submit_cursor: Option<usize>,
+    pub(crate) prompt_submit_scroll: Option<usize>,
+    pub(crate) prompt_submit_target_column: Option<usize>,
     // focus, cursor, and viewport state
     pub(crate) focus_pane: TuiFocusPane,
     pub(crate) last_standalone_ctrl: Option<Instant>,
@@ -238,6 +240,8 @@ pub(crate) struct MissionControlState {
     pub(crate) effective_thinking_level: crate::thinking::ThinkingLevel,
     pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     pub(crate) running_prompt: Option<RunningPromptState>,
+    pub(crate) active_worker_id: Option<u64>,
+    pub(crate) last_run_finished_worker_id: Option<u64>,
     pub(crate) pending_steering_count: usize,
 
     // prompt affordances and transient UI overlays
@@ -248,8 +252,9 @@ pub(crate) struct MissionControlState {
     pub(crate) toast: Option<ToastState>,
     pub(crate) pending_model_catalog_request_id: Option<u64>,
     pub(crate) pending_usage_request_id: Option<u64>,
-    pub(crate) pending_startup_request_id: Option<u64>,
-
+    pub(crate) pending_startup_critical_request_id: Option<u64>,
+    pub(crate) pending_startup_decorative_request_id: Option<u64>,
+    pub(crate) startup_prompt_queued: bool,
     // modal and primary-agent display state
     pub(crate) modals: ModalState,
     pub(crate) primary_agents: Vec<PrimaryAgentEntry>,

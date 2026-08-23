@@ -300,6 +300,88 @@ fn f1_toggles_help_and_quit_submit_still_exits() {
 }
 
 #[test]
+fn alt_c_cancels_startup_prompt_from_non_prompt_focus() {
+    let mut state = state_with_activity();
+    state.focus_activity_tree();
+    state.startup_prompt_queued = true;
+
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
+            &mut state,
+        ),
+        InputAction::CancelStartupPrompt
+    );
+}
+
+#[test]
+fn alt_c_collapses_all_activity_tree_when_no_startup_prompt_is_queued() {
+    let mut state = state_with_parent_and_child();
+    state.expanded.insert(ActivityId::new("parent"));
+
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
+            &mut state,
+        ),
+        InputAction::None
+    );
+    assert!(state.expanded.is_empty());
+}
+
+#[test]
+fn alt_c_cancels_active_prompt_before_modal_handling() {
+    let mut state = state_with_activity();
+    state.focus_activity_tree();
+    state.start_running_prompt("running prompt".to_string());
+    state.open_system_prompt_modal("modal content".to_string());
+
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
+            &mut state,
+        ),
+        InputAction::CancelRunningPrompt
+    );
+    assert!(state.system_prompt_modal_visible());
+}
+
+#[test]
+fn alt_c_cancels_queued_startup_prompt_before_modal_handling() {
+    let mut state = state_with_activity();
+    state.focus_activity_tree();
+    state.startup_prompt_queued = true;
+    state.open_system_prompt_modal("modal content".to_string());
+
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
+            &mut state,
+        ),
+        InputAction::CancelStartupPrompt
+    );
+    assert!(state.system_prompt_modal_visible());
+}
+
+#[test]
+fn alt_c_keeps_modal_handling_and_does_not_collapse_activity_without_cancellation() {
+    let mut state = state_with_parent_and_child();
+    let parent = ActivityId::new("parent");
+    state.expanded.insert(parent.clone());
+    state.open_system_prompt_modal("modal content".to_string());
+
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
+            &mut state,
+        ),
+        InputAction::None
+    );
+    assert!(state.system_prompt_modal_visible());
+    assert!(state.expanded.contains(&parent));
+}
+
+#[test]
 fn modifier_bindings_trigger_activity_actions() {
     let mut state = state_with_activity();
     state.focus_activity_tree();
@@ -3436,11 +3518,12 @@ fn alt_c_running_prompt_takes_priority_over_activity_collapse() {
 }
 
 #[test]
-fn alt_c_idle_prompt_focus_does_not_mutate_prompt_or_submit() {
+fn alt_c_idle_prompt_focus_returns_startup_cancel_intent_without_mutating_prompt() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         input: "draft".to_string(),
         prompt_cursor: 5,
+        startup_prompt_queued: true,
         ..Default::default()
     };
 
@@ -3449,7 +3532,7 @@ fn alt_c_idle_prompt_focus_does_not_mutate_prompt_or_submit() {
             modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
             &mut state
         ),
-        InputAction::None
+        InputAction::CancelStartupPrompt
     ));
     assert_eq!(state.input, "draft");
     assert_eq!(state.prompt_cursor, 5);
