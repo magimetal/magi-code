@@ -27,6 +27,16 @@ pub(crate) fn is_dangling_tool_intent(text: &str, advertised_tool_names: &HashSe
         .iter()
         .map(|token| token.to_ascii_lowercase())
         .collect::<Vec<_>>();
+    if lowered_tokens.first().map(String::as_str) == Some("now") {
+        let action_index =
+            1 + usize::from(lowered_tokens.get(1).map(String::as_str) == Some("actually"));
+        if lowered_tokens.get(action_index).map(String::as_str) == Some("running") {
+            let target_start = action_index + 1;
+            return target_start < tokens.len()
+                && matches_tool_target(&tokens[target_start..], advertised_tool_names);
+        }
+    }
+
     let Some(prefix_len) = promise_prefix_len(&lowered_tokens) else {
         return false;
     };
@@ -177,6 +187,50 @@ mod tests {
                 "expected match: {text}"
             );
         }
+    }
+
+    #[test]
+    fn accepts_fronted_running_tool_announcements() {
+        let advertised_tools = standard_tools();
+        for text in [
+            "Now running the browser tool.",
+            "Now actually running the browser tool.",
+        ] {
+            assert!(
+                is_dangling_tool_intent(text, &advertised_tools),
+                "expected match: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn fronted_running_tool_announcements_are_strict() {
+        let advertised_tools = standard_tools();
+        for text in [
+            "Now actually running unknown tool.",
+            "Now actually running the browser tool later.",
+            "Now actually running the browser tool because it is needed.",
+            "The process is now running the browser tool.",
+            "Now explaining the browser tool.",
+            "Now run the browser tool.",
+            "Now actually running the browser tool",
+            "Now actually running the browser tool!",
+            "\"Now actually running the browser tool.\"",
+            "`Now actually running the browser tool.`",
+            "Now actually running the browser\n tool.",
+            "Now actually running the browser\ttool.",
+        ] {
+            assert!(
+                !is_dangling_tool_intent(text, &advertised_tools),
+                "unexpected match: {text}"
+            );
+        }
+
+        let browser_disabled = advertised(&["hash_edit", "read", "subagents"]);
+        assert!(!is_dangling_tool_intent(
+            "Now actually running the browser tool.",
+            &browser_disabled
+        ));
     }
 
     #[test]

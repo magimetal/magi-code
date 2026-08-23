@@ -7,7 +7,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ## [Unreleased]
 ### Fixed
 
-- Fixed dangling tool intent when a model explicitly promises to invoke an available tool but emits no call by performing one bounded corrective continuation, recording the diagnostic for resume, and avoiding loops.
+- Fixed dangling tool intent when a model explicitly promises or announces an immediate available tool invocation but emits no call by performing one bounded corrective continuation, recording the diagnostic for resume, and avoiding loops.
 
 ### Changed
 

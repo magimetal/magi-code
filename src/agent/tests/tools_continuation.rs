@@ -51,7 +51,7 @@ fn reasoning_only_turn_auto_continues_once() {
 
 #[test]
 fn dangling_tool_intent_recovery_finishes_the_promise_segment() {
-    const PROMISE: &str = "Let me actually invoke the browser and subagents tools now.";
+    const PROMISE: &str = "Now actually running the browser tool.";
     let corrective_prompt = crate::agent::recovery::DANGLING_TOOL_INTENT_PROMPT;
 
     let temp = tempfile::TempDir::new().unwrap();
@@ -137,6 +137,28 @@ fn dangling_tool_intent_recovery_finishes_the_promise_segment() {
             "assistant_chunk",
             "assistant_output",
         ]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| {
+                event.event_type == "user_input"
+                    && event.payload["reason"]
+                        == crate::agent::recovery::DANGLING_TOOL_INTENT_REASON
+            })
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| {
+                event.event_type == "diagnostic"
+                    && event.payload["reason"]
+                        == crate::agent::recovery::DANGLING_TOOL_INTENT_REASON
+            })
+            .count(),
+        1
     );
     let recovery_prompt_index = events
         .iter()
