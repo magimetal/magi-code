@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Fixed
+
+- Fixed dangling tool intent when a model explicitly promises to invoke an available tool but emits no call by performing one bounded corrective continuation, recording the diagnostic for resume, and avoiding loops.
 
 ### Changed
 

@@ -189,8 +189,37 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             }
             match event {
                 ProviderEvent::TextDelta(delta) => {
-                    let should_emit_separator = collector.turn_state.take_segment_separator()
-                        && !collector.output.text.is_empty();
+                    let pending_separator = collector.turn_state.has_pending_segment_separator();
+                    let should_emit_separator =
+                        pending_separator && !collector.output.text.is_empty();
+                    if let Some(ttsr) = collector.ttsr.as_deref_mut() {
+                        let candidate = if should_emit_separator {
+                            format!("\n\n{delta}")
+                        } else {
+                            delta.clone()
+                        };
+                        if let Some(ttsr_match) = ttsr.check_text(&candidate) {
+                            if let Some(handle) = collector.ttsr_cancel_handle {
+                                handle.cancel();
+                            }
+                            if let Err(persistence_error) = collector.assistant_chunk_batch.flush()
+                            {
+                                collector
+                                    .session_persistence
+                                    .warn_once(collector.output_sink, &persistence_error)?;
+                            }
+                            return Err(TtsrInterrupted { ttsr_match }.into());
+                        }
+                    }
+                    if should_emit_separator {
+                        if let Some(sink) = collector.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::AssistantDelta {
+                                text: "\n\n".to_string(),
+                            })?;
+                        }
+                        collector.output.text.push_str("\n\n");
+                        collector.turn_state.commit_pending_segment_separator();
+                    }
                     let mut emit_delta = |text: &str,
                                           record_turn_state: bool|
                      -> anyhow::Result<()> {
@@ -223,29 +252,11 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         }
                         Ok(())
                     };
-                    if let Some(ttsr) = collector.ttsr.as_deref_mut() {
-                        let candidate = if should_emit_separator {
-                            format!("\n\n{delta}")
-                        } else {
-                            delta.clone()
-                        };
-                        if let Some(ttsr_match) = ttsr.check_text(&candidate) {
-                            if let Some(handle) = collector.ttsr_cancel_handle {
-                                handle.cancel();
-                            }
-                            if let Err(persistence_error) = collector.assistant_chunk_batch.flush()
-                            {
-                                collector
-                                    .session_persistence
-                                    .warn_once(collector.output_sink, &persistence_error)?;
-                            }
-                            return Err(TtsrInterrupted { ttsr_match }.into());
-                        }
+                    let delta_result = emit_delta(&delta, true);
+                    if pending_separator && !should_emit_separator && delta_result.is_ok() {
+                        collector.turn_state.commit_pending_segment_separator();
                     }
-                    if should_emit_separator {
-                        emit_delta("\n\n", false)?;
-                    }
-                    emit_delta(&delta, true)?;
+                    delta_result?;
                 }
                 ProviderEvent::Usage(usage) => {
                     let input_tokens = provider_usage_input_tokens(collector.provider_id, &usage);

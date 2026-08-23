@@ -2,6 +2,7 @@ pub(crate) mod cancellation;
 mod prompt;
 pub(crate) mod prompt_injections;
 mod provider_stream;
+pub(crate) mod recovery;
 pub(crate) mod runner;
 mod session_persistence;
 pub(crate) mod steering;
@@ -23,6 +24,7 @@ use self::{
         ProviderEventCollector, ProviderStreamFailure, ProviderStreamResult,
         collect_provider_events,
     },
+    recovery::{DANGLING_TOOL_INTENT_PROMPT, DANGLING_TOOL_INTENT_REASON, is_dangling_tool_intent},
     session_persistence::{SessionPersistence, emit_replay_diagnostics},
     steering::{AgentSteering, SteeringBatch},
     subdir_instructions::SubdirInstructionState,
@@ -59,10 +61,20 @@ use crate::{
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
+
+const DANGLING_TOOL_INTENT_DIAGNOSTIC: &str = "Provider said it would invoke tools but emitted no tool call; auto-continuing once (reason: dangling_tool_intent).";
+
+#[derive(Clone, Copy)]
+enum AutoContinuePersistence {
+    Ephemeral,
+    Prompt,
+    PromptAndDiagnostic,
+}
 
 fn inject_steering_update_at_continuation_boundary(
     steering: Option<&AgentSteering>,
@@ -368,10 +380,12 @@ struct PreparedInitialRun<'run> {
     initial_context_projection: Option<ContextTokenCount>,
     request_projection_cache: RequestTokenProjectionCache,
     session_persistence: SessionPersistence<'run>,
+    tool_request_configuration: ToolRequestConfiguration,
 }
 
 struct PrintTurnState<'run> {
     base_conversation: Arc<[ProviderConversationItem]>,
+    tool_request_configuration: ToolRequestConfiguration,
     prompt_cache_key: Option<String>,
     session_persistence: SessionPersistence<'run>,
     subdir_instruction_state: SubdirInstructionState,
@@ -593,9 +607,15 @@ impl RequestTokenProjectionCache {
     }
 }
 
-fn disabled_tool_names_for_request(
-    tools: Option<&ToolRuntime>,
-) -> std::collections::HashSet<String> {
+#[derive(Debug, Clone)]
+struct ToolRequestConfiguration {
+    disabled_tool_names: HashSet<String>,
+    subagents_tool_enabled: bool,
+    dynamic_tool_definitions: Vec<serde_json::Value>,
+    advertised_tool_names: HashSet<String>,
+}
+
+fn disabled_tool_names_for_request(tools: Option<&ToolRuntime>) -> HashSet<String> {
     let Some(tools) = tools else {
         return Default::default();
     };
@@ -616,6 +636,56 @@ fn disabled_tool_names_for_request(
             )
             .collect()
     })
+}
+
+fn tool_request_configuration(tools: Option<&ToolRuntime>) -> ToolRequestConfiguration {
+    let (disabled_tool_names, subagents_tool_enabled, dynamic_tool_definitions) =
+        if let Some(tools) = tools {
+            let disabled_tool_names = disabled_tool_names_for_request(Some(tools));
+            let dynamic_tool_definitions = tools
+                .dynamic_provider_tool_definitions()
+                .into_iter()
+                .filter(|definition| {
+                    definition
+                        .get("name")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|name| !disabled_tool_names.contains(name))
+                })
+                .collect();
+            (
+                disabled_tool_names,
+                tools.subagents_schema_enabled(),
+                dynamic_tool_definitions,
+            )
+        } else {
+            (HashSet::new(), true, Vec::new())
+        };
+
+    let mut advertised_tool_names = crate::tools::MVP_TOOL_CAPABILITIES
+        .iter()
+        .filter(|tool| {
+            (subagents_tool_enabled || **tool != crate::tools::ToolCapability::Subagents)
+                && !disabled_tool_names.contains(tool.canonical_name())
+        })
+        .map(|tool| tool.canonical_name().to_string())
+        .collect::<HashSet<_>>();
+    for definition in &dynamic_tool_definitions {
+        if let Some(name) = definition.get("name").and_then(serde_json::Value::as_str) {
+            advertised_tool_names.insert(name.to_string());
+        }
+    }
+
+    ToolRequestConfiguration {
+        disabled_tool_names,
+        subagents_tool_enabled,
+        dynamic_tool_definitions,
+        advertised_tool_names,
+    }
+}
+
+#[cfg(test)]
+fn advertised_tool_names_for_request(tools: Option<&ToolRuntime>) -> HashSet<String> {
+    tool_request_configuration(tools).advertised_tool_names
 }
 
 impl AgentSession {
@@ -952,7 +1022,8 @@ impl AgentSession {
         cancellation.check()?;
 
         let mut ttsr_rules = ttsr::TtsrRuleSet::new(&run.ttsr, run.initial_instructions)?;
-        let mut prepared = self.prepare_initial_run(&run)?;
+        let request_tools = tool_request_configuration(run.tools);
+        let mut prepared = self.prepare_initial_run(&run, request_tools)?;
         self.record_initial_user_input_and_cache(&mut prepared, &mut run)?;
         if matches!(run.prompt_origin, crate::output::UserPromptOrigin::Steering)
             && let Some(steering) = steering.as_ref()
@@ -1108,6 +1179,20 @@ impl AgentSession {
                 auto_continue_used = true;
                 continue;
             }
+            if stream_result.tool_calls.is_empty()
+                && !auto_continue_used
+                && is_dangling_tool_intent(
+                    state.turn_state.assistant_segment(),
+                    &state.tool_request_configuration.advertised_tool_names,
+                )
+            {
+                terminal_try!(cancellation.check());
+                terminal_try!(self.auto_continue_after_dangling_tool_intent(&mut state, &mut run));
+                state.output.auto_compaction_blocked_by_recovery = true;
+                auto_continue_used = true;
+                continue;
+            }
+
             if stream_result.tool_calls.is_empty() {
                 terminal_try!(self.complete_assistant_turn_without_tools(
                     &mut state,
@@ -1163,7 +1248,7 @@ impl AgentSession {
                     &projected_items,
                     run.semantic_progress_timeout,
                     state.prompt_cache_key.as_deref(),
-                    run.tools,
+                    &state.tool_request_configuration,
                 );
                 let projection =
                     project_provider_request_input_tokens(&self.provider_id, &projected_request);
@@ -1201,6 +1286,7 @@ impl AgentSession {
     fn prepare_initial_run<'run, 'sink>(
         &self,
         run: &AgentRunRequest<'run, 'sink>,
+        tool_configuration: ToolRequestConfiguration,
     ) -> anyhow::Result<PreparedInitialRun<'run>> {
         let effective_prompt = run
             .effective_prompt
@@ -1215,11 +1301,11 @@ impl AgentSession {
         let base_conversation =
             Arc::<[ProviderConversationItem]>::from(initial_conversation.conversation.clone());
         let prompt_cache_key = prompt_cache_key_for_run(run, &self.provider_id, &self.model);
-        let initial_request = self.request_from_conversation(
+        let initial_request = self.request_from_conversation_with_configuration(
             initial_conversation.conversation.clone(),
             None,
             prompt_cache_key.as_deref(),
-            run.tools,
+            &tool_configuration,
         );
         let request_projection_cache =
             RequestTokenProjectionCache::new_for_request(&self.provider_id, &initial_request);
@@ -1241,6 +1327,7 @@ impl AgentSession {
             initial_context_projection,
             request_projection_cache,
             session_persistence: SessionPersistence::new(run.session, run.cwd),
+            tool_request_configuration: tool_configuration,
         })
     }
 
@@ -1387,6 +1474,7 @@ impl AgentSession {
     ) -> PrintTurnState<'run> {
         PrintTurnState {
             base_conversation: prepared.base_conversation,
+            tool_request_configuration: prepared.tool_request_configuration,
             prompt_cache_key: prepared.prompt_cache_key,
             session_persistence: prepared.session_persistence,
             subdir_instruction_state: SubdirInstructionState::new(
@@ -1419,7 +1507,7 @@ impl AgentSession {
             state.turn_state.request_items_slice(),
             run.semantic_progress_timeout,
             state.prompt_cache_key.as_deref(),
-            run.tools,
+            &state.tool_request_configuration,
         );
         let context_projection = self.ensure_request_context_fits(
             state
@@ -1630,9 +1718,10 @@ impl AgentSession {
         self.auto_continue_turn(
             state,
             run,
+            "Continue",
             "incomplete_provider_stream",
             "Provider stream ended before completion after partial response; auto-continuing once.",
-            false,
+            AutoContinuePersistence::Ephemeral,
         )
     }
 
@@ -1644,44 +1733,78 @@ impl AgentSession {
         self.auto_continue_turn(
             state,
             run,
+            "Continue",
             "reasoning_only_no_output",
             "Provider returned reasoning with no text or tool calls; auto-continuing once.",
-            true,
+            AutoContinuePersistence::Prompt,
         )
+    }
+
+    fn auto_continue_after_dangling_tool_intent(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<()> {
+        self.auto_continue_turn(
+            state,
+            run,
+            DANGLING_TOOL_INTENT_PROMPT,
+            DANGLING_TOOL_INTENT_REASON,
+            DANGLING_TOOL_INTENT_DIAGNOSTIC,
+            AutoContinuePersistence::PromptAndDiagnostic,
+        )?;
+        state.turn_state.finish_dangling_tool_intent_recovery();
+        Ok(())
     }
 
     fn auto_continue_turn(
         &self,
         state: &mut PrintTurnState<'_>,
         run: &mut AgentRunRequest<'_, '_>,
+        prompt: &str,
         reason: &str,
         diagnostic: &str,
-        persist_prompt: bool,
+        persistence: AutoContinuePersistence,
     ) -> anyhow::Result<()> {
+        let persist_prompt = !matches!(persistence, AutoContinuePersistence::Ephemeral);
+        let persist_diagnostic =
+            matches!(persistence, AutoContinuePersistence::PromptAndDiagnostic);
         if let Err(error) = state.assistant_chunk_batch.flush() {
             state
                 .session_persistence
                 .warn_once(&mut run.output_sink, &error)?;
         }
-        state.turn_state.append_auto_continue();
+        state.turn_state.append_auto_continue(prompt);
         if persist_prompt {
             state.session_persistence.record_required(
                 SessionEventKind::UserInput,
                 json!({
-                    "text": "Continue",
+                    "text": prompt,
                     "auto_recovery": true,
                     "reason": reason
                 }),
             )?;
         }
+        if persist_diagnostic {
+            state.session_persistence.try_record(
+                SessionEventKind::Diagnostic,
+                json!({
+                    "level": "info",
+                    "message": diagnostic,
+                    "auto_recovery": true,
+                    "reason": reason
+                }),
+                &mut run.output_sink,
+            )?;
+        }
         if let Some(sink) = run.output_sink.as_deref_mut() {
             let event = if persist_prompt {
                 OutputEvent::UserPrompt {
-                    text: "Continue".to_string(),
+                    text: prompt.to_string(),
                 }
             } else {
                 OutputEvent::AutomaticUserPrompt {
-                    text: "Continue".to_string(),
+                    text: prompt.to_string(),
                 }
             };
             sink.output_event(event)?;
@@ -1946,21 +2069,35 @@ impl AgentSession {
         prompt_cache_key: Option<&str>,
         tools: Option<&ToolRuntime>,
     ) -> ProviderRequest {
-        let disabled_tool_names = disabled_tool_names_for_request(tools);
-        let subagents_tool_enabled = tools
-            .map(ToolRuntime::subagents_schema_enabled)
-            .unwrap_or(true);
+        let tool_configuration = tool_request_configuration(tools);
+        self.request_from_conversation_with_configuration(
+            conversation,
+            semantic_progress_timeout,
+            prompt_cache_key,
+            &tool_configuration,
+        )
+    }
+
+    fn request_from_conversation_with_configuration(
+        &self,
+        conversation: Vec<ProviderConversationItem>,
+        semantic_progress_timeout: Option<Duration>,
+        prompt_cache_key: Option<&str>,
+        tool_configuration: &ToolRequestConfiguration,
+    ) -> ProviderRequest {
         let mut request = ProviderRequest::from_conversation(self.model.clone(), conversation)
             .with_thinking_level(self.thinking_level)
             .with_text_verbosity(self.text_verbosity)
             .with_default_reasoning_summary(self.send_default_reasoning_summary)
-            .with_subagents_tool_enabled(subagents_tool_enabled)
-            .with_disabled_tool_names(disabled_tool_names.into_iter().collect())
-            .with_dynamic_tool_definitions(
-                tools
-                    .map(ToolRuntime::dynamic_provider_tool_definitions)
-                    .unwrap_or_default(),
-            );
+            .with_subagents_tool_enabled(tool_configuration.subagents_tool_enabled)
+            .with_disabled_tool_names(
+                tool_configuration
+                    .disabled_tool_names
+                    .iter()
+                    .cloned()
+                    .collect(),
+            )
+            .with_dynamic_tool_definitions(tool_configuration.dynamic_tool_definitions.clone());
         if let Some(prompt_cache_key) = prompt_cache_key {
             request = request.with_prompt_cache_key(prompt_cache_key);
         }
@@ -1976,12 +2113,8 @@ impl AgentSession {
         turn_items: &[ProviderConversationItem],
         semantic_progress_timeout: Option<Duration>,
         prompt_cache_key: Option<&str>,
-        tools: Option<&ToolRuntime>,
+        tool_configuration: &ToolRequestConfiguration,
     ) -> ProviderRequest {
-        let disabled_tool_names = disabled_tool_names_for_request(tools);
-        let subagents_tool_enabled = tools
-            .map(ToolRuntime::subagents_schema_enabled)
-            .unwrap_or(true);
         let mut request = ProviderRequest::from_shared_conversation(
             self.model.clone(),
             base_conversation,
@@ -1990,13 +2123,15 @@ impl AgentSession {
         .with_thinking_level(self.thinking_level)
         .with_text_verbosity(self.text_verbosity)
         .with_default_reasoning_summary(self.send_default_reasoning_summary)
-        .with_subagents_tool_enabled(subagents_tool_enabled)
-        .with_disabled_tool_names(disabled_tool_names.into_iter().collect())
-        .with_dynamic_tool_definitions(
-            tools
-                .map(ToolRuntime::dynamic_provider_tool_definitions)
-                .unwrap_or_default(),
-        );
+        .with_subagents_tool_enabled(tool_configuration.subagents_tool_enabled)
+        .with_disabled_tool_names(
+            tool_configuration
+                .disabled_tool_names
+                .iter()
+                .cloned()
+                .collect(),
+        )
+        .with_dynamic_tool_definitions(tool_configuration.dynamic_tool_definitions.clone());
         if let Some(prompt_cache_key) = prompt_cache_key {
             request = request.with_prompt_cache_key(prompt_cache_key);
         }

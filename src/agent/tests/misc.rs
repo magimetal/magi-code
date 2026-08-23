@@ -151,6 +151,117 @@ fn request_token_projection_cache_includes_static_and_dynamic_tool_schemas_once(
 }
 
 #[test]
+fn dangling_tool_detector_uses_only_advertised_request_names() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    tools.set_tool_enabled("read", false).unwrap();
+
+    let advertised = advertised_tool_names_for_request(Some(&tools));
+    assert!(!advertised.contains("read"));
+    assert!(!is_dangling_tool_intent(
+        "I'll invoke read now.",
+        &advertised
+    ));
+    assert!(is_dangling_tool_intent(
+        "I'll invoke tool X now.",
+        &advertised
+    ));
+
+    tools.set_tool_enabled("subagents", false).unwrap();
+    let advertised = advertised_tool_names_for_request(Some(&tools));
+    assert!(!advertised.contains("subagents"));
+    assert!(!is_dangling_tool_intent(
+        "I'll invoke subagents now.",
+        &advertised
+    ));
+    tools.set_tool_enabled("subagents", true).unwrap();
+
+    let depth_ineligible_tools = tools
+        .clone_for_cwd_with_subagent_depth(temp.path(), tools.subagents_max_depth())
+        .unwrap();
+    let advertised = advertised_tool_names_for_request(Some(&depth_ineligible_tools));
+    assert!(!advertised.contains("subagents"));
+    assert!(!is_dangling_tool_intent(
+        "I'll invoke subagents now.",
+        &advertised
+    ));
+
+    let defaults = advertised_tool_names_for_request(None);
+    for alias in ["shell", "ffgrep", "fffind"] {
+        assert!(
+            !defaults.contains(alias),
+            "dispatch alias advertised: {alias}"
+        );
+        assert!(!is_dangling_tool_intent(
+            &format!("I'll invoke {alias} now."),
+            &defaults
+        ));
+    }
+}
+
+#[test]
+fn advertised_names_match_owned_and_shared_request_schemas() {
+    fn request_tool_names(request: &ProviderRequest) -> HashSet<String> {
+        request
+            .tool_definitions_json()
+            .as_array()
+            .expect("tool definitions")
+            .iter()
+            .filter_map(|definition| definition.get("name").and_then(serde_json::Value::as_str))
+            .map(str::to_string)
+            .collect()
+    }
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let conversation = vec![ProviderConversationItem::Message(ChatMessage::user(
+        "prompt",
+    ))];
+    let assert_schema_matches_configuration = |tools: Option<&ToolRuntime>| {
+        let configuration = tool_request_configuration(tools);
+        let owned = agent.request_from_conversation(conversation.clone(), None, None, tools);
+        let shared = agent.request_from_shared_conversation(
+            Arc::from(conversation.clone()),
+            &[],
+            None,
+            None,
+            &configuration,
+        );
+        assert_eq!(
+            request_tool_names(&owned),
+            configuration.advertised_tool_names
+        );
+        assert_eq!(
+            request_tool_names(&shared),
+            configuration.advertised_tool_names
+        );
+        for alias in ["shell", "ffgrep", "fffind"] {
+            assert!(!configuration.advertised_tool_names.contains(alias));
+        }
+        (owned, shared, configuration)
+    };
+
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let (_, _, configuration) = assert_schema_matches_configuration(Some(&tools));
+    assert!(configuration.advertised_tool_names.contains("subagents"));
+
+    tools.set_tool_enabled("read", false).unwrap();
+    let (_, _, configuration) = assert_schema_matches_configuration(Some(&tools));
+    assert!(!configuration.advertised_tool_names.contains("read"));
+
+    tools.set_tool_enabled("subagents", false).unwrap();
+    let (_, _, configuration) = assert_schema_matches_configuration(Some(&tools));
+    assert!(!configuration.advertised_tool_names.contains("subagents"));
+
+    tools.set_tool_enabled("subagents", true).unwrap();
+    let depth_ineligible_tools = tools
+        .clone_for_cwd_with_subagent_depth(temp.path(), tools.subagents_max_depth())
+        .unwrap();
+    let (_, _, configuration) = assert_schema_matches_configuration(Some(&depth_ineligible_tools));
+    assert!(!configuration.advertised_tool_names.contains("subagents"));
+}
+
+#[test]
 fn request_token_projection_cache_uses_openai_codex_tokenizer_source() {
     let base_items = vec![ProviderConversationItem::Message(ChatMessage::user(
         "お誕生日おめでとう",
