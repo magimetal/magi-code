@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::recovery::is_dangling_tool_intent;
 
 #[test]
 fn no_tool_assistant_complete_precedes_chunk_flush_and_output_persistence() {

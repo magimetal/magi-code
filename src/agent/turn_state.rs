@@ -12,6 +12,7 @@ pub(super) struct AgentTurnState {
     seen_tool_calls: HashSet<ToolCallFingerprint>,
     seen_tool_call_ids: HashMap<String, ToolCallFingerprint>,
     function_call_item_ids: HashSet<String>,
+    saw_function_call_response_item: bool,
     pending_segment_separator: bool,
     iteration: usize,
 }
@@ -19,6 +20,10 @@ pub(super) struct AgentTurnState {
 impl AgentTurnState {
     pub(super) fn request_items_slice(&self) -> &[ProviderConversationItem] {
         &self.current_turn_items
+    }
+
+    pub(super) fn has_tool_protocol_activity(&self) -> bool {
+        !self.seen_tool_calls.is_empty() || self.saw_function_call_response_item
     }
 
     pub(super) fn iteration(&self) -> usize {
@@ -149,6 +154,7 @@ impl AgentTurnState {
         if value.get("type").and_then(serde_json::Value::as_str) != Some("function_call") {
             return;
         }
+        self.saw_function_call_response_item = true;
         if let Some(call_id) = value.get("call_id").and_then(serde_json::Value::as_str) {
             self.function_call_item_ids.insert(call_id.to_string());
         }
@@ -240,6 +246,7 @@ mod tests {
 
         state.push_assistant_delta("I'll read.");
         state.push_response_item(item.clone());
+        assert!(state.has_tool_protocol_activity());
 
         assert!(matches!(
             &state.current_turn_items[0],
@@ -253,11 +260,19 @@ mod tests {
     }
 
     #[test]
+    fn function_call_response_item_without_id_still_counts_as_protocol_activity() {
+        let mut state = AgentTurnState::default();
+        state.push_response_item(json!({"type": "function_call"}));
+        assert!(state.has_tool_protocol_activity());
+    }
+
+    #[test]
     fn duplicate_registration_blocks_replayed_tool_call_before_state_append() {
         let mut state = AgentTurnState::default();
         let call = read_call("call_1");
 
         state.register_tool_call(&call).unwrap();
+        assert!(state.has_tool_protocol_activity());
         let error = state.register_tool_call(&call).unwrap_err().to_string();
 
         assert_eq!(error, "duplicate tool call suppressed");

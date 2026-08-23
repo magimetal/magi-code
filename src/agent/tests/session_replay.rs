@@ -82,6 +82,8 @@ fn session_persistence_warning_is_emitted_once_per_run() {
     let session = manager.create().unwrap();
     let provider = SessionBreakingProvider {
         session_path: session.path().to_path_buf(),
+        response: "still runs".to_string(),
+        requests: RecordedRequests::default(),
     };
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
