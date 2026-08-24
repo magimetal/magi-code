@@ -1,12 +1,14 @@
 use crate::{
     commands::CommandRegistry,
     config::{CliConfigOverrides, ColorChoice, EffectiveConfig, McPaths},
+    herdr::{HerdrOwner, HerdrSessionStartSource},
     instructions::discover_agents_with_additional_markdown,
     providers::OPENAI_CODEX_PROVIDER,
     sessions::SessionManager,
     skills::{SkillRoots, discover_skills, filter_enabled_skills},
     tui::TuiSessionConfig,
 };
+
 use anyhow::{Error, Result};
 use clap::{Parser, Subcommand};
 use std::{env, io, path::Path};
@@ -83,6 +85,57 @@ fn runtime<T>(result: Result<T>) -> AppResult<T> {
     result.map_err(AppError::runtime)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HerdrStartupSnapshot {
+    session_id: Option<String>,
+    session_start_source: Option<HerdrSessionStartSource>,
+    initial_title: Option<String>,
+}
+
+impl HerdrStartupSnapshot {
+    fn from_session(
+        session: Option<&crate::sessions::Session>,
+        session_start_source: Option<HerdrSessionStartSource>,
+    ) -> Self {
+        let session_id = session.map(|session| session.id().to_string());
+        let initial_title = session
+            .and_then(|session| crate::sessions::latest_session_title(session).ok())
+            .flatten();
+        Self {
+            session_start_source: session_id.as_ref().and(session_start_source),
+            session_id,
+            initial_title,
+        }
+    }
+}
+
+fn report_herdr_startup(owner: &HerdrOwner, snapshot: &HerdrStartupSnapshot) {
+    let reporter = owner.reporter();
+    reporter.report_ready();
+    reporter.report_metadata(snapshot.initial_title.as_deref(), Some("ready"));
+    if let (Some(session_id), Some(source)) = (
+        snapshot.session_id.as_deref(),
+        snapshot.session_start_source,
+    ) {
+        reporter.report_agent_session_with_source(session_id, source);
+    }
+}
+
+fn run_with_herdr_lifecycle<T>(
+    owner: Option<HerdrOwner>,
+    startup: Option<HerdrStartupSnapshot>,
+    mode: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    if let (Some(owner), Some(snapshot)) = (owner.as_ref(), startup.as_ref()) {
+        report_herdr_startup(owner, snapshot);
+    }
+    let mode_result = mode();
+    if let Some(owner) = owner {
+        owner.release();
+    }
+    mode_result
+}
+
 fn prepare_session_for_launch(
     session: crate::sessions::Session,
 ) -> AppResult<crate::sessions::Session> {
@@ -109,7 +162,7 @@ fn prepare_session_for_launch(
     name = "magi-code",
     about = "Local CLI coding agent MVP foundation",
     version,
-    after_long_help = "Slash commands (interactive shell / Mission Control): /help, /login, /logout, /setmodel, /models, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /prune-sessions, /sessions, /skills, /tools, /subagents, /mcp, /system-prompt, /quit"
+    after_long_help = "Slash commands (interactive shell / Mission Control): /help, /login, /logout, /setmodel, /models, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /prune-sessions, /sessions, /skills, /tools, /subagents, /mcp, /system-prompt, /quit"
 )]
 pub struct CliArgs {
     #[arg(long, help = "Run a single prompt and print the assistant response")]
@@ -265,8 +318,8 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     let commands = CommandRegistry::mvp();
 
     let manager = SessionManager::new(paths.sessions.clone());
-    let active_session = if args.no_session {
-        None
+    let (active_session, session_start_source) = if args.no_session {
+        (None, None)
     } else if let Some(id) = args.resume {
         let id = crate::sessions::validate_session_id(id).map_err(AppError::usage)?;
         let session = manager
@@ -277,11 +330,20 @@ pub fn run(args: CliArgs) -> AppResult<()> {
                     "cannot resume session: session is missing, unreadable, unsafe, or active elsewhere; use --continue or start a new session"
                 ))
             })?;
-        Some(prepare_session_for_launch(session)?)
+        (
+            Some(prepare_session_for_launch(session)?),
+            Some(HerdrSessionStartSource::Resume),
+        )
     } else if args.continue_session {
         match manager.most_recent() {
-            Ok(Some(session)) => Some(prepare_session_for_launch(runtime(session.activate())?)?),
-            Ok(None) => Some(runtime(runtime(manager.create())?.activate())?),
+            Ok(Some(session)) => (
+                Some(prepare_session_for_launch(runtime(session.activate())?)?),
+                Some(HerdrSessionStartSource::Resume),
+            ),
+            Ok(None) => (
+                Some(runtime(runtime(manager.create())?.activate())?),
+                Some(HerdrSessionStartSource::Startup),
+            ),
             Err(_) => {
                 return Err(AppError::runtime(anyhow::anyhow!(
                     "cannot continue session: history discovery failed; use --resume with a valid session or start a new session"
@@ -289,63 +351,71 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             }
         }
     } else {
-        Some(runtime(runtime(manager.create())?.activate())?)
+        (
+            Some(runtime(runtime(manager.create())?.activate())?),
+            Some(HerdrSessionStartSource::Startup),
+        )
     };
     manager.spawn_auto_prune(
         session_settings.retention_days,
         active_session.as_ref().map(|session| session.id()),
     );
 
-    if args.print || !args.prompt.is_empty() {
-        runtime(print::run_print_mode(
-            &config,
-            &instructions,
-            &skills,
-            &settings,
-            &args.prompt,
-            active_session.as_ref(),
-            &cwd,
-        ))?;
-        return Ok(());
-    }
-
-    let initial_prompt = args.initial_prompt.clone();
-
-    if args.tui {
-        let discovered_skills_for_tui = discovered_skills.metadata_only();
-        let tui_config = TuiSessionConfig {
-            config,
-            settings,
-            instructions,
-            initial_prompt,
-            discovered_skills: discovered_skills_for_tui,
-            skills,
-            commands,
-            manager,
-            active_session,
-            cwd,
-        };
-        return runtime(crate::tui::run_tui(tui_config));
-    }
-
-    print_summary(
-        &cwd,
-        &config,
-        &instructions,
-        &skills,
-        &commands,
-        active_session.as_ref().map(|session| session.id()),
-        &args.prompt,
-    );
-    runtime(interactive::run_interactive(
-        config,
-        instructions,
-        skills,
-        commands,
-        manager,
-        active_session,
-        cwd,
-    ))
+    let herdr_owner = HerdrOwner::from_env(&settings.integrations.herdr);
+    let herdr_reporter = herdr_owner.as_ref().map(HerdrOwner::reporter);
+    let herdr_startup =
+        HerdrStartupSnapshot::from_session(active_session.as_ref(), session_start_source);
+    let mode_result = run_with_herdr_lifecycle(herdr_owner, Some(herdr_startup), || {
+        if args.print || !args.prompt.is_empty() {
+            print::run_print_mode(
+                &config,
+                &instructions,
+                &skills,
+                &settings,
+                &args.prompt,
+                active_session.as_ref(),
+                &cwd,
+                herdr_reporter.clone(),
+            )
+        } else if args.tui {
+            let discovered_skills_for_tui = discovered_skills.metadata_only();
+            let tui_config = TuiSessionConfig {
+                config,
+                settings,
+                instructions,
+                initial_prompt: args.initial_prompt.clone(),
+                discovered_skills: discovered_skills_for_tui,
+                skills,
+                commands,
+                manager,
+                active_session,
+                cwd,
+                herdr_reporter: herdr_reporter.clone(),
+            };
+            crate::tui::run_tui(tui_config)
+        } else {
+            print_summary(
+                &cwd,
+                &config,
+                &instructions,
+                &skills,
+                &commands,
+                active_session.as_ref().map(|session| session.id()),
+                &args.prompt,
+            );
+            interactive::run_interactive(
+                config,
+                instructions,
+                skills,
+                commands,
+                manager,
+                active_session,
+                cwd,
+                herdr_reporter,
+            )
+        }
+    });
+    mode_result.map_err(AppError::runtime)
 }
 
 fn run_subcommand(command: &CliCommand) -> Result<()> {
@@ -943,6 +1013,7 @@ mod tests {
             auth: None,
             paths: McPaths::from_root(temp.path().join("mc")),
         };
+        let (owner, lines) = HerdrOwner::new_for_test();
         let err = print::run_print_mode(
             &config,
             &[],
@@ -951,6 +1022,7 @@ mod tests {
             &["hello".to_string()],
             Some(&session),
             temp.path(),
+            Some(owner.reporter()),
         )
         .unwrap_err()
         .to_string();
@@ -958,5 +1030,137 @@ mod tests {
         let events = session.read_events().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "diagnostic");
+        let statuses = lines
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap();
+                (
+                    value["params"]["state"].as_str().unwrap().to_string(),
+                    value["params"]["message"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            statuses,
+            vec![
+                ("working".to_string(), "thinking".to_string()),
+                ("blocked".to_string(), "needs attention".to_string()),
+            ]
+        );
+    }
+    #[test]
+    fn herdr_startup_reports_ready_metadata_then_session_and_release_cleanup() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        crate::sessions::record_session_title(
+            &session,
+            temp.path(),
+            "Initial title",
+            "provider",
+            "model",
+        )
+        .unwrap();
+        let snapshot = HerdrStartupSnapshot::from_session(
+            Some(&session),
+            Some(HerdrSessionStartSource::Startup),
+        );
+        let (owner, lines) = HerdrOwner::new_for_test();
+
+        run_with_herdr_lifecycle(Some(owner), Some(snapshot), || Ok::<_, anyhow::Error>(()))
+            .unwrap();
+
+        let lines = lines.lock().unwrap();
+        let reports = lines
+            .iter()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            reports
+                .iter()
+                .map(|report| report["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec![
+                "pane.report_agent",
+                "pane.report_metadata",
+                "pane.report_agent_session",
+                "pane.report_metadata",
+                "pane.release_agent",
+            ]
+        );
+        assert_eq!(reports[1]["params"]["title"], "Initial title");
+        assert_eq!(reports[1]["params"]["tokens"]["summary"], "ready");
+        assert_eq!(reports[2]["params"]["agent_session_id"], session.id());
+        assert_eq!(reports[2]["params"]["session_start_source"], "startup");
+        assert_eq!(reports[3]["params"]["clear_title"], true);
+    }
+
+    #[test]
+    fn herdr_startup_source_mapping_distinguishes_startup_resume_and_no_session() {
+        let temp = TempDir::new().unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+
+        for (source, expected) in [
+            (HerdrSessionStartSource::Startup, "startup"),
+            (HerdrSessionStartSource::Resume, "resume"),
+        ] {
+            let snapshot = HerdrStartupSnapshot::from_session(Some(&session), Some(source));
+            assert_eq!(snapshot.session_id.as_deref(), Some(session.id()));
+            assert_eq!(snapshot.session_start_source, Some(source));
+            let serialized = serde_json::to_value(source).unwrap();
+            assert_eq!(serialized, expected);
+        }
+
+        let no_session =
+            HerdrStartupSnapshot::from_session(None, Some(HerdrSessionStartSource::Resume));
+        assert_eq!(no_session.session_id, None);
+        assert_eq!(no_session.session_start_source, None);
+        assert_eq!(no_session.initial_title, None);
+    }
+
+    #[test]
+    fn herdr_release_happens_after_mode_return_and_preserves_success_or_error() {
+        let (owner, lines) = HerdrOwner::new_for_test();
+        let reporter = owner.reporter();
+        let success = run_with_herdr_lifecycle(Some(owner), None, || {
+            reporter.report_thinking();
+            Ok::<_, anyhow::Error>("mode success")
+        })
+        .unwrap();
+        assert_eq!(success, "mode success");
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&lines[0]).unwrap()["method"],
+            "pane.report_agent"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&lines[1]).unwrap()["method"],
+            "pane.report_metadata"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&lines[2]).unwrap()["method"],
+            "pane.release_agent"
+        );
+        drop(lines);
+
+        let (owner, lines) = HerdrOwner::new_for_test();
+        let reporter = owner.reporter();
+        let error = run_with_herdr_lifecycle(Some(owner), None, || {
+            reporter.report_done();
+            Err::<(), _>(anyhow::anyhow!("mode failure"))
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "mode failure");
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&lines[2]).unwrap()["method"],
+            "pane.release_agent"
+        );
     }
 }

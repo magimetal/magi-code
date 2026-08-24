@@ -29,6 +29,8 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,
     pub(crate) cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) session_title_notifier: Option<crate::sessions::titles::SessionTitleNotifier>,
+    pub(crate) herdr_reporter: Option<crate::herdr::HerdrReporter>,
+
     pub(crate) invocation_mode: InvocationMode,
     pub(crate) disabled_tools: Option<Arc<Mutex<HashSet<String>>>>,
     pub(crate) disabled_subagent_profiles: Option<Arc<Mutex<HashSet<String>>>>,
@@ -336,6 +338,21 @@ pub(crate) fn run_bash_mode_once(
     skills: &crate::skills::SkillDiscovery,
     mut options: ProviderRunOptions<'_, '_>,
 ) -> Result<crate::agent::AgentRunOutput> {
+    let invocation_mode = options.invocation_mode;
+    let reporter =
+        crate::agent::filtered_herdr_reporter(invocation_mode, options.herdr_reporter.clone());
+    let mut turn = crate::herdr::HerdrTurnReporter::pending(reporter.clone());
+    options.herdr_reporter = reporter;
+    let result = run_bash_mode_once_inner(config, skills, options);
+    turn.finish_bash_result(&result);
+    result
+}
+
+fn run_bash_mode_once_inner(
+    config: &EffectiveConfig,
+    skills: &crate::skills::SkillDiscovery,
+    mut options: ProviderRunOptions<'_, '_>,
+) -> Result<crate::agent::AgentRunOutput> {
     let Some(bash_prompt) = crate::bash_mode::parse_bash_mode_prompt(options.prompt) else {
         anyhow::bail!("bash-mode prompt must start with '!'");
     };
@@ -414,6 +431,9 @@ pub(crate) fn run_bash_mode_once(
         },
         cancellation.clone(),
     );
+    if let Some(reporter) = options.herdr_reporter.as_ref() {
+        reporter.report_bash();
+    }
     let outcome = crate::agent::tool_lifecycle::execute_tool_call(
         Some(&tools),
         Some(&hooks),
@@ -462,19 +482,29 @@ pub(crate) fn run_provider_once_streaming(
     config: &EffectiveConfig,
     instructions: &[crate::instructions::InstructionFile],
     skills: &crate::skills::SkillDiscovery,
-    options: ProviderRunOptions<'_, '_>,
+    mut options: ProviderRunOptions<'_, '_>,
 ) -> Result<crate::agent::AgentRunOutput> {
-    run_provider_once_streaming_inner(config, instructions, skills, options, None)
+    let invocation_mode = options.invocation_mode;
+    let reporter = options.herdr_reporter.clone();
+    crate::agent::run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
+        options.herdr_reporter = herdr_reporter;
+        run_provider_once_streaming_inner(config, instructions, skills, options, None)
+    })
 }
 
 pub(crate) fn run_provider_once_streaming_with_steering(
     config: &EffectiveConfig,
     instructions: &[crate::instructions::InstructionFile],
     skills: &crate::skills::SkillDiscovery,
-    options: ProviderRunOptions<'_, '_>,
+    mut options: ProviderRunOptions<'_, '_>,
     steering: AgentSteering,
 ) -> Result<crate::agent::AgentRunOutput> {
-    run_provider_once_streaming_inner(config, instructions, skills, options, Some(steering))
+    let invocation_mode = options.invocation_mode;
+    let reporter = options.herdr_reporter.clone();
+    crate::agent::run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
+        options.herdr_reporter = herdr_reporter;
+        run_provider_once_streaming_inner(config, instructions, skills, options, Some(steering))
+    })
 }
 
 fn run_provider_once_streaming_inner(
@@ -527,7 +557,7 @@ fn run_provider_once_streaming_inner(
     )?
     .with_skills(skills);
     let web_extract_available = base_tools.web_extract_available();
-    let herdr_reporter = crate::herdr::HerdrReporter::from_env(&settings.integrations.herdr);
+    let herdr_reporter = options.herdr_reporter.clone();
     let context_budget = context_budget_for_selection(config, &settings, &selection);
     let model = selection.model.clone();
     let mut cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
@@ -944,19 +974,26 @@ fn run_provider_once_streaming_inner(
         };
         let output_result = match steering.as_ref() {
             Some(steering) if auto_eligible => parent_agent_for_provider
-                .run_print_with_tools_streaming_output_cancellable_with_deferred_steering(
+                .run_print_with_tools_streaming_output_cancellable_untracked(
                     provider.as_ref(),
                     request,
-                    steering.clone(),
+                    Some(steering.clone()),
+                    true,
                 ),
             Some(steering) => parent_agent_for_provider
-                .run_print_with_tools_streaming_output_cancellable_with_steering(
+                .run_print_with_tools_streaming_output_cancellable_untracked(
                     provider.as_ref(),
                     request,
-                    steering.clone(),
+                    Some(steering.clone()),
+                    false,
                 ),
             None => parent_agent_for_provider
-                .run_print_with_tools_streaming_output_cancellable(provider.as_ref(), request),
+                .run_print_with_tools_streaming_output_cancellable_untracked(
+                    provider.as_ref(),
+                    request,
+                    None,
+                    false,
+                ),
         };
         let mut continuation_context_overflow = None;
         let output = match output_result {
@@ -2085,6 +2122,8 @@ mod primary_agent_tests {
             selected_primary_agent: None,
             cancellation,
             session_title_notifier: None,
+            herdr_reporter: None,
+
             invocation_mode: InvocationMode::Print,
             disabled_tools: None,
             disabled_subagent_profiles: None,
@@ -2163,6 +2202,82 @@ mod primary_agent_tests {
                 })
                 .count(),
             1
+        );
+    }
+
+    fn run_auto_compact_fixture_with_herdr(
+        temp: &tempfile::TempDir,
+        config: &EffectiveConfig,
+        settings: Settings,
+        session: &Session,
+        sink: &mut AutoCompactSink,
+        reporter: crate::herdr::HerdrReporter,
+    ) -> anyhow::Result<crate::agent::AgentRunOutput> {
+        run_provider_once_streaming(
+            config,
+            &[],
+            &crate::skills::SkillDiscovery::default(),
+            ProviderRunOptions {
+                settings: Some(settings),
+                prompt: "finish current task",
+                session: Some(session),
+                cwd: temp.path(),
+                output_sink: Some(sink),
+                selected_primary_agent: None,
+                cancellation: None,
+                session_title_notifier: None,
+                herdr_reporter: Some(reporter),
+                invocation_mode: InvocationMode::Print,
+                disabled_tools: None,
+                disabled_subagent_profiles: None,
+                subagent_profile_discovery: None,
+                mcp: None,
+            },
+        )
+    }
+
+    #[test]
+    fn herdr_runner_auto_compaction_continuation_reports_one_turn() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(
+            vec![Ok("first done"), Ok("summary"), Ok("continued done")],
+            false,
+        );
+        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
+        let mut sink = AutoCompactSink::default();
+
+        let output = run_auto_compact_fixture_with_herdr(
+            &temp,
+            &config,
+            settings,
+            &session,
+            &mut sink,
+            herdr_owner.reporter(),
+        )
+        .unwrap();
+
+        assert!(output.text.contains("first done"));
+        assert!(output.text.contains("continued done"));
+        assert_eq!(server.join().unwrap().unwrap().len(), 3);
+        let statuses = herdr_lines
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap();
+                (
+                    value["params"]["state"].as_str().unwrap().to_string(),
+                    value["params"]["message"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            statuses,
+            vec![
+                ("working".to_string(), "thinking".to_string()),
+                ("idle".to_string(), "done".to_string()),
+            ]
         );
     }
 
@@ -2610,6 +2725,8 @@ mod primary_agent_tests {
             selected_primary_agent: None,
             cancellation,
             session_title_notifier: None,
+            herdr_reporter: None,
+
             invocation_mode,
             disabled_tools: None,
             disabled_subagent_profiles: None,
@@ -2684,6 +2801,7 @@ mod primary_agent_tests {
                     selected_primary_agent: None,
                     cancellation: None,
                     session_title_notifier: None,
+                    herdr_reporter: None,
                     invocation_mode: InvocationMode::Print,
                     disabled_tools,
                     disabled_subagent_profiles: None,
@@ -2725,6 +2843,7 @@ mod primary_agent_tests {
                 selected_primary_agent: None,
                 cancellation: None,
                 session_title_notifier: None,
+                herdr_reporter: None,
                 invocation_mode: InvocationMode::Shell,
                 disabled_tools: None,
                 disabled_subagent_profiles: None,

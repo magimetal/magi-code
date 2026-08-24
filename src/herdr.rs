@@ -1,61 +1,113 @@
 use crate::config::HerdrSettings;
 use serde::Serialize;
 use std::{
+    collections::BTreeMap,
     ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const SOURCE: &str = "custom:magi-code";
+const METADATA_SOURCE: &str = "custom:magi-code:metadata";
 const AGENT: &str = "magi-code";
 const DEFAULT_SOCKET_RELATIVE: &str = ".config/herdr/herdr.sock";
+
+// Keep provider-visible values bounded before they become local socket requests. Session IDs
+// use the upstream HERDR limit below and are validated without rewriting their identity.
+const MAX_LOCAL_TEXT_CHARS: usize = 64;
+const MAX_LOCAL_IDENTIFIER_CHARS: usize = 64;
+const MAX_TOOL_NAME_CHARS: usize = 48;
+const MAX_SESSION_ID_BYTES: usize = 512;
+const IPC_TIMEOUT: Duration = Duration::from_millis(100);
+
 static NEXT_REPORT_ID: AtomicU64 = AtomicU64::new(1);
-// Sequence values describe report generation order inside this process. Herdr transport is
-// best-effort and opens one socket connection per report, so receivers must not treat seq as a
-// sender-side delivery-order guarantee.
-static NEXT_REPORT_SEQ: AtomicU64 = AtomicU64::new(1);
+// This counter is process-wide so a newly constructed reporter cannot restart below a sequence
+// already used by an older reporter in the same process.
+static NEXT_REPORT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum HerdrAgentState {
     Idle,
     Working,
+    Blocked,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) enum HerdrSessionStartSource {
+    Startup,
+    Resume,
+    New,
+    Select,
+}
+
+/// The application-lifetime authority for one HERDR pane.
+///
+/// This type is intentionally not cloneable. Reporting code receives [`HerdrReporter`] handles,
+/// while only this owner can release the lifecycle authority.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct HerdrOwner {
+    shared: Arc<HerdrShared>,
+}
+
+/// A cloneable, reporting-only handle to an application-owned HERDR pane.
 #[derive(Clone)]
 pub(crate) struct HerdrReporter {
+    shared: Arc<HerdrShared>,
+}
+impl std::fmt::Debug for HerdrReporter {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HerdrReporter")
+            .finish_non_exhaustive()
+    }
+}
+
+struct HerdrShared {
     pane_id: String,
     socket_path: PathBuf,
     transport: Arc<dyn HerdrTransport>,
+    clock: Arc<dyn HerdrClock>,
+    io: Mutex<HerdrIoState>,
+}
+
+struct HerdrIoState {
+    released: bool,
 }
 
 trait HerdrTransport: Send + Sync {
     fn write_line(&self, socket_path: &Path, line: &str) -> io::Result<()>;
 }
 
-#[derive(Debug, Clone, Copy)]
-struct UnixSocketTransport;
-
-#[cfg(test)]
-#[derive(Default)]
-struct RecordingHerdrTransport {
-    lines: Arc<std::sync::Mutex<Vec<String>>>,
+trait HerdrClock: Send + Sync {
+    fn epoch_ms(&self) -> u64;
 }
 
-#[cfg(test)]
-impl HerdrTransport for RecordingHerdrTransport {
-    fn write_line(&self, _socket_path: &Path, line: &str) -> io::Result<()> {
-        self.lines.lock().unwrap().push(line.to_string());
-        Ok(())
+mod transport;
+use transport::UnixSocketTransport;
+
+#[derive(Debug, Clone, Copy)]
+struct SystemHerdrClock;
+
+impl HerdrClock for SystemHerdrClock {
+    fn epoch_ms(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+            .min(u64::MAX as u128) as u64
     }
 }
 
-impl HerdrReporter {
+impl HerdrOwner {
     pub(crate) fn from_env(settings: &HerdrSettings) -> Option<Self> {
         Self::from_env_map(settings, RealEnv)
     }
@@ -64,14 +116,7 @@ impl HerdrReporter {
         if !settings.enabled || env.get_os("HERDR_ENV")? != OsStr::new("1") {
             return None;
         }
-        let pane_id = env
-            .get_os("HERDR_PANE_ID")?
-            .to_string_lossy()
-            .trim()
-            .to_string();
-        if pane_id.is_empty() {
-            return None;
-        }
+        let pane_id = sanitize_identifier(&env.get_os("HERDR_PANE_ID")?.to_string_lossy())?;
         let socket_path = resolve_socket_path(&env)?;
         Some(Self::new_with_transport(
             pane_id,
@@ -85,16 +130,42 @@ impl HerdrReporter {
         socket_path: PathBuf,
         transport: Arc<dyn HerdrTransport>,
     ) -> Self {
-        Self {
+        Self::new_with_transport_and_clock(
             pane_id,
             socket_path,
             transport,
+            Arc::new(SystemHerdrClock),
+        )
+    }
+
+    fn new_with_transport_and_clock(
+        pane_id: String,
+        socket_path: PathBuf,
+        transport: Arc<dyn HerdrTransport>,
+        clock: Arc<dyn HerdrClock>,
+    ) -> Self {
+        Self {
+            shared: Arc::new(HerdrShared {
+                pane_id,
+                socket_path,
+                transport,
+                clock,
+                io: Mutex::new(HerdrIoState { released: false }),
+            }),
         }
     }
 
+    pub(crate) fn reporter(&self) -> HerdrReporter {
+        HerdrReporter {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// Test-only construction still returns the non-cloneable owner; tests must obtain a
+    /// reporting handle through [`Self::reporter`].
     #[cfg(test)]
-    pub(crate) fn new_for_test() -> (Self, Arc<std::sync::Mutex<Vec<String>>>) {
-        let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+    pub(crate) fn new_for_test() -> (Self, Arc<Mutex<Vec<String>>>) {
+        let lines = Arc::new(Mutex::new(Vec::new()));
         let transport = Arc::new(RecordingHerdrTransport {
             lines: Arc::clone(&lines),
         });
@@ -108,42 +179,243 @@ impl HerdrReporter {
         )
     }
 
-    pub(crate) fn report(&self, state: HerdrAgentState, custom_status: &str, message: &str) {
-        let seq = NEXT_REPORT_SEQ.fetch_add(1, Ordering::Relaxed);
-        if let Ok(line) = report_agent_line(&self.pane_id, state, custom_status, message, seq) {
-            // Herdr status is observability only. Dropped/unavailable sockets must never fail the
-            // active agent turn; receivers can use seq to sort generated reports if delivery races.
-            let _ = self.transport.write_line(&self.socket_path, &line);
+    /// Fence every reporting handle, clear metadata owned by the metadata source, then release
+    /// the lifecycle source. Consuming the owner makes release exclusive by construction.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn release(self) {
+        let mut io = self
+            .shared
+            .io
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if io.released {
+            return;
+        }
+        // Set the fence before doing I/O. Reports racing with this call are rejected, while the
+        // cleanup writes below remain the only writes allowed by this critical section.
+        io.released = true;
+
+        let Some((clear_seq, release_seq)) =
+            reserve_report_seq_range(self.shared.clock.as_ref(), 2)
+        else {
+            return;
+        };
+        let Ok(clear_line) =
+            report_metadata_line(&self.shared.pane_id, MetadataUpdate::clear_all(), clear_seq)
+        else {
+            return;
+        };
+        let Ok(release_line) = release_agent_line(&self.shared.pane_id, release_seq) else {
+            return;
+        };
+
+        let _ = self
+            .shared
+            .transport
+            .write_line(&self.shared.socket_path, &clear_line);
+        let _ = self
+            .shared
+            .transport
+            .write_line(&self.shared.socket_path, &release_line);
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl HerdrReporter {
+    fn with_open_request<F>(&self, build: F)
+    where
+        F: FnOnce(u64) -> Option<String>,
+    {
+        let io = self
+            .shared
+            .io
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if io.released {
+            return;
+        }
+
+        let Some(seq) = next_report_seq(self.shared.clock.as_ref()) else {
+            return;
+        };
+        if let Some(line) = build(seq) {
+            let _ = self
+                .shared
+                .transport
+                .write_line(&self.shared.socket_path, &line);
         }
     }
 
-    pub(crate) fn report_thinking(&self) {
-        self.report(HerdrAgentState::Working, "thinking", "magi-code: thinking");
+    fn send_agent_report(
+        &self,
+        state: HerdrAgentState,
+        message: Option<&str>,
+        session_id: Option<&str>,
+    ) {
+        let message = message.and_then(sanitize_message);
+        let session_id = session_id.and_then(validate_session_id);
+        self.with_open_request(|seq| {
+            report_agent_line(
+                &self.shared.pane_id,
+                state,
+                message.as_deref(),
+                seq,
+                session_id,
+            )
+            .ok()
+        });
     }
 
-    pub(crate) fn report_tool(&self, tool_name: &str) {
+    /// Report semantic lifecycle state. Presentation fields belong in [`Self::report_metadata`].
+    fn report(&self, state: HerdrAgentState, message: Option<&str>) {
+        self.send_agent_report(state, message, None);
+    }
+
+    pub(crate) fn report_ready(&self) {
+        self.report(HerdrAgentState::Idle, Some("ready"));
+    }
+
+    pub(crate) fn report_thinking(&self) {
+        self.report(HerdrAgentState::Working, Some("thinking"));
+    }
+
+    pub(crate) fn report_tool(&self, tool_name: &'static str) {
         let tool_name = sanitize_tool_name(tool_name);
-        self.report(
-            HerdrAgentState::Working,
-            "tool",
-            &format!("magi-code: running {tool_name}"),
-        );
+        let message = format!("running {tool_name}");
+        self.report(HerdrAgentState::Working, Some(&message));
+    }
+
+    pub(crate) fn report_bash(&self) {
+        self.report(HerdrAgentState::Working, Some("running bash"));
     }
 
     pub(crate) fn report_done(&self) {
-        self.report(HerdrAgentState::Idle, "done", "magi-code: done");
+        self.report(HerdrAgentState::Idle, Some("done"));
     }
 
-    pub(crate) fn report_stopped(&self) {
-        self.report(HerdrAgentState::Idle, "stopped", "magi-code: stopped");
+    pub(crate) fn report_cancelled(&self) {
+        self.report(HerdrAgentState::Idle, Some("cancelled"));
     }
+
+    pub(crate) fn report_blocked(&self) {
+        self.report(HerdrAgentState::Blocked, Some("needs attention"));
+    }
+
+    fn report_unfinished_blocked(&self) {
+        self.report(HerdrAgentState::Blocked, Some("turn incomplete"));
+    }
+
+    /// Report the independent native session identity. Only the session ID is accepted and sent;
+    /// filesystem session paths are intentionally not part of this integration.
+    pub(crate) fn report_agent_session(&self, session_id: &str) {
+        self.report_agent_session_with_optional_source(session_id, None);
+    }
+
+    pub(crate) fn report_agent_session_with_source(
+        &self,
+        session_id: &str,
+        source: HerdrSessionStartSource,
+    ) {
+        self.report_agent_session_with_optional_source(session_id, Some(source));
+    }
+
+    fn report_agent_session_with_optional_source(
+        &self,
+        session_id: &str,
+        session_start_source: Option<HerdrSessionStartSource>,
+    ) {
+        let Some(session_id) = validate_session_id(session_id) else {
+            return;
+        };
+        self.with_open_request(|seq| {
+            report_agent_session_line(&self.shared.pane_id, session_id, session_start_source, seq)
+                .ok()
+        });
+    }
+
+    /// Publish the owned title, presentation snapshot, and summary token. `None` explicitly
+    /// clears the corresponding field; an invalid `Some` value drops this request instead.
+    pub(crate) fn report_metadata(&self, title: Option<&str>, summary: Option<&str>) {
+        let Some(title) = metadata_field(title) else {
+            return;
+        };
+        let Some(summary) = metadata_field(summary) else {
+            return;
+        };
+        self.with_open_request(|seq| {
+            report_metadata_line(
+                &self.shared.pane_id,
+                MetadataUpdate {
+                    title,
+                    summary,
+                    presentation: PresentationUpdate::Replace,
+                },
+                seq,
+            )
+            .ok()
+        });
+    }
+
+    /// Update only the owned title while resending the complete presentation snapshot.
+    pub(crate) fn report_title(&self, title: Option<&str>) {
+        let Some(title) = metadata_field(title) else {
+            return;
+        };
+        self.with_open_request(|seq| {
+            report_metadata_line(
+                &self.shared.pane_id,
+                MetadataUpdate {
+                    title,
+                    summary: MetadataField::Keep,
+                    presentation: PresentationUpdate::Replace,
+                },
+                seq,
+            )
+            .ok()
+        });
+    }
+
+    /// Patch only the owned summary token. `None` is an explicit JSON null clear.
+    pub(crate) fn report_summary(&self, summary: Option<&str>) {
+        let Some(summary) = metadata_field(summary) else {
+            return;
+        };
+        self.with_open_request(|seq| {
+            report_metadata_line(
+                &self.shared.pane_id,
+                MetadataUpdate {
+                    title: MetadataField::Keep,
+                    summary,
+                    presentation: PresentationUpdate::Keep,
+                },
+                seq,
+            )
+            .ok()
+        });
+    }
+
+    /// Clear every metadata field owned by the metadata source.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn clear_metadata(&self) {
+        self.with_open_request(|seq| {
+            report_metadata_line(&self.shared.pane_id, MetadataUpdate::clear_all(), seq).ok()
+        });
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HerdrTurnOutcome {
+    Done,
+    Cancelled,
+    Blocked,
 }
 
 pub(crate) struct HerdrTurnReporter {
     reporter: Option<HerdrReporter>,
-    finished: bool,
+    outcome: Option<HerdrTurnOutcome>,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl HerdrTurnReporter {
     pub(crate) fn start(reporter: Option<HerdrReporter>) -> Self {
         if let Some(reporter) = &reporter {
@@ -151,37 +423,97 @@ impl HerdrTurnReporter {
         }
         Self {
             reporter,
-            finished: false,
+            outcome: None,
+        }
+    }
+    pub(crate) fn pending(reporter: Option<HerdrReporter>) -> Self {
+        Self {
+            reporter,
+            outcome: None,
         }
     }
 
-    pub(crate) fn reporter(&self) -> Option<&HerdrReporter> {
-        self.reporter.as_ref()
+    pub(crate) fn finish_done(&mut self) {
+        self.finish(HerdrTurnOutcome::Done);
+    }
+
+    pub(crate) fn finish_cancelled(&mut self) {
+        self.finish(HerdrTurnOutcome::Cancelled);
+    }
+
+    pub(crate) fn finish_blocked(&mut self) {
+        self.finish(HerdrTurnOutcome::Blocked);
+    }
+
+    pub(crate) fn finish_result<T>(&mut self, result: &anyhow::Result<T>) {
+        match result {
+            Ok(_) => self.finish_done(),
+            Err(error) if crate::agent::cancellation::is_run_canceled(error) => {
+                self.finish_cancelled()
+            }
+            Err(_) => self.finish_blocked(),
+        }
+    }
+
+    pub(crate) fn finish_bash_result(
+        &mut self,
+        result: &anyhow::Result<crate::agent::AgentRunOutput>,
+    ) {
+        match result {
+            Ok(output) if output.tool_results.len() == 1 && output.tool_results[0].success => {
+                self.finish_done()
+            }
+            Ok(_) => self.finish_blocked(),
+            Err(error) if crate::agent::cancellation::is_run_canceled(error) => {
+                self.finish_cancelled()
+            }
+            Err(_) => self.finish_blocked(),
+        }
+    }
+
+    fn finish(&mut self, outcome: HerdrTurnOutcome) {
+        if self.outcome.is_some() {
+            return;
+        }
+        self.outcome = Some(outcome);
+        if let Some(reporter) = &self.reporter {
+            match outcome {
+                HerdrTurnOutcome::Done => reporter.report_done(),
+                HerdrTurnOutcome::Cancelled => reporter.report_cancelled(),
+                HerdrTurnOutcome::Blocked => reporter.report_blocked(),
+            }
+        }
     }
 
     pub(crate) fn done(&mut self) {
-        if let Some(reporter) = &self.reporter {
-            reporter.report_done();
-        }
-        self.finished = true;
+        self.finish(HerdrTurnOutcome::Done);
+    }
+
+    pub(crate) fn cancelled(&mut self) {
+        self.finish(HerdrTurnOutcome::Cancelled);
+    }
+
+    pub(crate) fn blocked(&mut self) {
+        self.finish(HerdrTurnOutcome::Blocked);
     }
 }
 
 impl Drop for HerdrTurnReporter {
     fn drop(&mut self) {
-        if !self.finished
-            && let Some(reporter) = &self.reporter
-        {
-            reporter.report_stopped();
+        if self.outcome.is_none() {
+            self.outcome = Some(HerdrTurnOutcome::Blocked);
+            if let Some(reporter) = &self.reporter {
+                reporter.report_unfinished_blocked();
+            }
         }
     }
 }
 
 #[derive(Serialize)]
-struct JsonRpcRequest<'a> {
+struct JsonRpcRequest<P> {
     id: String,
     method: &'static str,
-    params: PaneReportAgentParams<'a>,
+    params: P,
 }
 
 #[derive(Serialize)]
@@ -190,42 +522,299 @@ struct PaneReportAgentParams<'a> {
     source: &'static str,
     agent: &'static str,
     state: HerdrAgentState,
-    message: &'a str,
-    custom_status: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<&'a str>,
+    seq: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_session_id: Option<&'a str>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Serialize)]
+struct PaneReportAgentSessionParams<'a> {
+    pane_id: &'a str,
+    source: &'static str,
+    agent: &'static str,
+    seq: u64,
+    agent_session_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_start_source: Option<HerdrSessionStartSource>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Serialize)]
+struct PaneReportMetadataParams<'a> {
+    pane_id: &'a str,
+    source: &'static str,
+    agent: &'static str,
+    applies_to_source: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display_agent: Option<&'static str>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    state_labels: BTreeMap<&'static str, &'static str>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    tokens: BTreeMap<&'static str, Option<&'a str>>,
+    clear_title: bool,
+    clear_display_agent: bool,
+    clear_state_labels: bool,
     seq: u64,
 }
 
-fn report_agent_line(
-    pane_id: &str,
-    state: HerdrAgentState,
-    custom_status: &str,
-    message: &str,
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Serialize)]
+struct PaneReleaseAgentParams<'a> {
+    pane_id: &'a str,
+    source: &'static str,
+    agent: &'static str,
     seq: u64,
-) -> serde_json::Result<String> {
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+enum MetadataField {
+    Keep,
+    Set(String),
+    Clear,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PresentationUpdate {
+    Keep,
+    Replace,
+    Clear,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+struct MetadataUpdate {
+    title: MetadataField,
+    summary: MetadataField,
+    presentation: PresentationUpdate,
+}
+
+impl MetadataUpdate {
+    fn clear_all() -> Self {
+        Self {
+            title: MetadataField::Clear,
+            summary: MetadataField::Clear,
+            presentation: PresentationUpdate::Clear,
+        }
+    }
+}
+
+fn json_rpc_line<P: Serialize>(method: &'static str, params: P) -> serde_json::Result<String> {
     let id = NEXT_REPORT_ID.fetch_add(1, Ordering::Relaxed);
     let request = JsonRpcRequest {
         id: format!("magi-code-{id}"),
-        method: "pane.report_agent",
-        params: PaneReportAgentParams {
-            pane_id,
-            source: SOURCE,
-            agent: AGENT,
-            state,
-            message,
-            custom_status,
-            seq,
-        },
+        method,
+        params,
     };
     let mut line = serde_json::to_string(&request)?;
     line.push('\n');
     Ok(line)
 }
 
+fn report_agent_line(
+    pane_id: &str,
+    state: HerdrAgentState,
+    message: Option<&str>,
+    seq: u64,
+    session_id: Option<&str>,
+) -> serde_json::Result<String> {
+    json_rpc_line(
+        "pane.report_agent",
+        PaneReportAgentParams {
+            pane_id,
+            source: SOURCE,
+            agent: AGENT,
+            state,
+            message,
+            seq,
+            agent_session_id: session_id,
+        },
+    )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn report_agent_session_line(
+    pane_id: &str,
+    session_id: &str,
+    session_start_source: Option<HerdrSessionStartSource>,
+    seq: u64,
+) -> serde_json::Result<String> {
+    json_rpc_line(
+        "pane.report_agent_session",
+        PaneReportAgentSessionParams {
+            pane_id,
+            source: SOURCE,
+            agent: AGENT,
+            seq,
+            agent_session_id: session_id,
+            session_start_source,
+        },
+    )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn report_metadata_line(
+    pane_id: &str,
+    update: MetadataUpdate,
+    seq: u64,
+) -> serde_json::Result<String> {
+    let title = match &update.title {
+        MetadataField::Set(value) => Some(value.as_str()),
+        MetadataField::Keep | MetadataField::Clear => None,
+    };
+    let clear_title = matches!(update.title, MetadataField::Clear);
+
+    let (display_agent, state_labels, clear_display_agent, clear_state_labels) =
+        match update.presentation {
+            PresentationUpdate::Keep => (None, BTreeMap::new(), false, false),
+            PresentationUpdate::Replace => {
+                let mut state_labels = BTreeMap::new();
+                state_labels.insert("blocked", "needs attention");
+                state_labels.insert("done", "done");
+                state_labels.insert("idle", "ready");
+                state_labels.insert("working", "working");
+                (Some(AGENT), state_labels, false, false)
+            }
+            PresentationUpdate::Clear => (None, BTreeMap::new(), true, true),
+        };
+
+    let mut tokens = BTreeMap::new();
+    match &update.summary {
+        MetadataField::Set(value) => {
+            tokens.insert("summary", Some(value.as_str()));
+        }
+        MetadataField::Clear => {
+            tokens.insert("summary", None);
+        }
+        MetadataField::Keep => {}
+    }
+
+    json_rpc_line(
+        "pane.report_metadata",
+        PaneReportMetadataParams {
+            pane_id,
+            source: METADATA_SOURCE,
+            agent: AGENT,
+            applies_to_source: SOURCE,
+            title,
+            display_agent,
+            state_labels,
+            tokens,
+            clear_title,
+            clear_display_agent,
+            clear_state_labels,
+            seq,
+        },
+    )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn release_agent_line(pane_id: &str, seq: u64) -> serde_json::Result<String> {
+    json_rpc_line(
+        "pane.release_agent",
+        PaneReleaseAgentParams {
+            pane_id,
+            source: SOURCE,
+            agent: AGENT,
+            seq,
+        },
+    )
+}
+
+fn next_report_seq(clock: &dyn HerdrClock) -> Option<u64> {
+    reserve_report_seq_range(clock, 1).map(|(first, _last)| first)
+}
+
+fn reserve_report_seq_range(clock: &dyn HerdrClock, count: u64) -> Option<(u64, u64)> {
+    let epoch_ms = clock.epoch_ms();
+    loop {
+        let previous = NEXT_REPORT_SEQ.load(Ordering::Relaxed);
+        let (first, last) = allocate_report_seq_range_at(previous, epoch_ms, count)?;
+        if NEXT_REPORT_SEQ
+            .compare_exchange(previous, last, Ordering::SeqCst, Ordering::Relaxed)
+            .is_ok()
+        {
+            return Some((first, last));
+        }
+    }
+}
+
+/// Allocate a contiguous sequence range without touching process-global state. `None` is the
+/// fail-closed result after exhaustion; the global counter is unchanged when the range overflows.
+fn allocate_report_seq_range_at(previous: u64, epoch_ms: u64, count: u64) -> Option<(u64, u64)> {
+    if count == 0 {
+        return None;
+    }
+    let first = previous.checked_add(1)?.max(epoch_ms.saturating_mul(1_000));
+    let last = first.checked_add(count - 1)?;
+    Some((first, last))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn metadata_field(value: Option<&str>) -> Option<MetadataField> {
+    match value {
+        None => Some(MetadataField::Clear),
+        Some(value) if value.chars().any(char::is_control) => None,
+        Some(value) => sanitize_metadata_text(value).map(MetadataField::Set),
+    }
+}
+
+fn validate_session_id(value: &str) -> Option<&str> {
+    (!value.is_empty()
+        && value.len() <= MAX_SESSION_ID_BYTES
+        && !value.chars().any(char::is_control))
+    .then_some(value)
+}
+
+fn sanitize_message(message: &str) -> Option<String> {
+    sanitize_visible_text(message, MAX_LOCAL_TEXT_CHARS)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn sanitize_metadata_text(value: &str) -> Option<String> {
+    sanitize_visible_text(value, MAX_LOCAL_TEXT_CHARS)
+}
+
+fn sanitize_visible_text(value: &str, max_chars: usize) -> Option<String> {
+    let mut sanitized = String::new();
+    for ch in value.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        sanitized.push(ch);
+        if sanitized.chars().count() == max_chars {
+            break;
+        }
+    }
+    let sanitized = sanitized.trim().to_string();
+    (!sanitized.is_empty()).then_some(sanitized)
+}
+
+fn sanitize_identifier(value: &str) -> Option<String> {
+    let mut sanitized = String::new();
+    for ch in value.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        sanitized.push(ch);
+        if sanitized.chars().count() == MAX_LOCAL_IDENTIFIER_CHARS {
+            break;
+        }
+    }
+    let sanitized = sanitized.trim().to_string();
+    (!sanitized.is_empty()).then_some(sanitized)
+}
+
 fn sanitize_tool_name(name: &str) -> String {
     let mut sanitized = name
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
-        .take(48)
+        .take(MAX_TOOL_NAME_CHARS)
         .collect::<String>();
     if sanitized.is_empty() {
         sanitized = "tool".to_string();
@@ -258,234 +847,21 @@ impl HerdrEnv for RealEnv {
     }
 }
 
-impl HerdrTransport for UnixSocketTransport {
-    fn write_line(&self, socket_path: &Path, line: &str) -> io::Result<()> {
-        write_line_to_socket(socket_path, line)
-    }
-}
-
-#[cfg(unix)]
-fn write_line_to_socket(socket_path: &Path, line: &str) -> io::Result<()> {
-    use std::{io::Write, os::unix::net::UnixStream};
-
-    let mut stream = UnixStream::connect(socket_path)?;
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
-    stream.write_all(line.as_bytes())?;
-    stream.flush()
-}
-
-#[cfg(not(unix))]
-fn write_line_to_socket(_socket_path: &Path, _line: &str) -> io::Result<()> {
-    Ok(())
+#[cfg(test)]
+struct RecordingHerdrTransport {
+    lines: Arc<Mutex<Vec<String>>>,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    struct MapEnv(Vec<(&'static str, OsString)>);
-
-    impl MapEnv {
-        fn with(mut self, key: &'static str, value: impl Into<OsString>) -> Self {
-            self.0.push((key, value.into()));
-            self
-        }
-    }
-
-    impl HerdrEnv for MapEnv {
-        fn get_os(&self, key: &str) -> Option<OsString> {
-            self.0
-                .iter()
-                .find(|(candidate, _)| *candidate == key)
-                .map(|(_, value)| value.clone())
-        }
-    }
-
-    #[derive(Default)]
-    struct RecordingTransport {
-        lines: Mutex<Vec<String>>,
-    }
-
-    impl HerdrTransport for RecordingTransport {
-        fn write_line(&self, _socket_path: &Path, line: &str) -> io::Result<()> {
-            self.lines.lock().unwrap().push(line.to_string());
-            Ok(())
-        }
-    }
-
-    struct FailingTransport;
-
-    impl HerdrTransport for FailingTransport {
-        fn write_line(&self, _socket_path: &Path, _line: &str) -> io::Result<()> {
-            Err(io::Error::new(io::ErrorKind::NotFound, "herdr unavailable"))
-        }
-    }
-
-    fn report_params(line: &str) -> serde_json::Value {
-        serde_json::from_str::<serde_json::Value>(line).unwrap()["params"].clone()
-    }
-
-    #[test]
-    fn herdr_sequence_is_process_monotonic_across_reporters_for_same_source() {
-        let first_transport = Arc::new(RecordingTransport::default());
-        let first_reporter = HerdrReporter::new_with_transport(
-            "pane-1".to_string(),
-            PathBuf::from("/tmp/herdr.sock"),
-            first_transport.clone(),
-        );
-        let second_transport = Arc::new(RecordingTransport::default());
-        let second_reporter = HerdrReporter::new_with_transport(
-            "pane-1".to_string(),
-            PathBuf::from("/tmp/herdr.sock"),
-            second_transport.clone(),
-        );
-
-        first_reporter.report_thinking();
-        second_reporter.report_thinking();
-
-        let first_lines = first_transport.lines.lock().unwrap();
-        let second_lines = second_transport.lines.lock().unwrap();
-        let first_params = report_params(&first_lines[0]);
-        let second_params = report_params(&second_lines[0]);
-        let first_seq = first_params["seq"].as_u64().unwrap();
-        let second_seq = second_params["seq"].as_u64().unwrap();
-
-        assert_eq!(first_params["source"], SOURCE);
-        assert_eq!(second_params["source"], SOURCE);
-        assert!(
-            second_seq > first_seq,
-            "second reporter seq {second_seq} must be greater than first reporter seq {first_seq}"
-        );
-    }
-
-    #[test]
-    fn herdr_sequence_stays_monotonic_within_reporter() {
-        let transport = Arc::new(RecordingTransport::default());
-        let reporter = HerdrReporter::new_with_transport(
-            "pane-1".to_string(),
-            PathBuf::from("/tmp/herdr.sock"),
-            transport.clone(),
-        );
-
-        reporter.report_thinking();
-        reporter.report_done();
-
-        let lines = transport.lines.lock().unwrap();
-        let first_seq = report_params(&lines[0])["seq"].as_u64().unwrap();
-        let second_seq = report_params(&lines[1])["seq"].as_u64().unwrap();
-        assert!(
-            second_seq > first_seq,
-            "same reporter seq must increase from {first_seq} to {second_seq}"
-        );
-    }
-
-    #[test]
-    fn herdr_reporter_resolver_requires_enabled_env_and_pane() {
-        let enabled = HerdrSettings {
-            enabled: true,
-            ..Default::default()
-        };
-        assert!(
-            HerdrReporter::from_env_map(&HerdrSettings::default(), MapEnv::default()).is_none()
-        );
-        assert!(HerdrReporter::from_env_map(&enabled, MapEnv::default()).is_none());
-        assert!(
-            HerdrReporter::from_env_map(&enabled, MapEnv::default().with("HERDR_ENV", "0"))
-                .is_none()
-        );
-        assert!(
-            HerdrReporter::from_env_map(&enabled, MapEnv::default().with("HERDR_ENV", "1"))
-                .is_none()
-        );
-
-        let reporter = HerdrReporter::from_env_map(
-            &enabled,
-            MapEnv::default()
-                .with("HERDR_ENV", "1")
-                .with("HERDR_PANE_ID", " pane-1 ")
-                .with("HERDR_SOCKET_PATH", "/tmp/herdr.sock"),
-        )
-        .unwrap();
-        assert_eq!(reporter.pane_id, "pane-1");
-        assert_eq!(reporter.socket_path, PathBuf::from("/tmp/herdr.sock"));
-    }
-
-    #[test]
-    fn herdr_report_agent_json_is_newline_framed_and_sanitized() {
-        let line = report_agent_line(
-            "pane-1",
-            HerdrAgentState::Working,
-            "tool",
-            "magi-code: running read",
-            7,
-        )
-        .unwrap();
-        assert!(line.ends_with('\n'));
-        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(value["method"], "pane.report_agent");
-        assert_eq!(value["params"]["pane_id"], "pane-1");
-        assert_eq!(value["params"]["source"], SOURCE);
-        assert_eq!(value["params"]["agent"], AGENT);
-        assert_eq!(value["params"]["state"], "working");
-        assert_eq!(value["params"]["custom_status"], "tool");
-        assert_eq!(value["params"]["message"], "magi-code: running read");
-        assert_eq!(value["params"]["seq"], 7);
-        assert!(value["params"].get("model").is_none());
-        assert!(value["params"].get("cwd").is_none());
-    }
-
-    #[test]
-    fn herdr_completion_reports_clear_working_with_valid_idle_state() {
-        for (report, expected_status, expected_message) in [
-            (
-                HerdrReporter::report_done as fn(&HerdrReporter),
-                "done",
-                "magi-code: done",
-            ),
-            (
-                HerdrReporter::report_stopped as fn(&HerdrReporter),
-                "stopped",
-                "magi-code: stopped",
-            ),
-        ] {
-            let (reporter, lines) = HerdrReporter::new_for_test();
-            report(&reporter);
-            let line = lines.lock().unwrap().pop().unwrap();
-            let value: serde_json::Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(value["method"], "pane.report_agent");
-            assert_eq!(value["params"]["state"], "idle");
-            assert_eq!(value["params"]["custom_status"], expected_status);
-            assert_eq!(value["params"]["message"], expected_message);
-        }
-    }
-
-    #[test]
-    fn herdr_reporter_writes_best_effort_lines() {
-        let transport = Arc::new(RecordingTransport::default());
-        let reporter = HerdrReporter::new_with_transport(
-            "pane-1".to_string(),
-            PathBuf::from("/tmp/herdr.sock"),
-            transport.clone(),
-        );
-        reporter.report_tool("bad/tool name with spaces");
-        let lines = transport.lines.lock().unwrap();
-        let value: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
-        assert_eq!(
-            value["params"]["message"],
-            "magi-code: running badtoolnamewithspaces"
-        );
-    }
-
-    #[test]
-    fn herdr_transport_failure_is_best_effort() {
-        let reporter = HerdrReporter::new_with_transport(
-            "pane-1".to_string(),
-            PathBuf::from("/tmp/missing-herdr.sock"),
-            Arc::new(FailingTransport),
-        );
-
-        reporter.report_thinking();
+impl HerdrTransport for RecordingHerdrTransport {
+    fn write_line(&self, _socket_path: &Path, line: &str) -> io::Result<()> {
+        self.lines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(line.to_string());
+        Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

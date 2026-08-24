@@ -648,6 +648,10 @@ impl MissionControlApp {
         let disabled_subagent_profiles = Arc::clone(&self.disabled_subagent_profiles);
         let subagent_profile_discovery = self.subagent_profile_discovery.clone();
         let mcp = self.mcp.clone();
+        let herdr_reporter = self.state.herdr_reporter.clone();
+        #[cfg(test)]
+        let worker_start_gate = self.worker_start_gate.clone();
+
         self.clear_pending_startup_prompt();
         ui_state.startup_prompt_queued = false;
         ui_state.start_running_prompt(prompt.clone());
@@ -669,22 +673,30 @@ impl MissionControlApp {
         self.steering = steering.clone();
         let thread_steering = steering.clone();
         let handle = thread::spawn(move || {
-            if worker_cancel.load(Ordering::SeqCst) {
-                send_completion(
-                    &sender,
-                    &worker_outcome,
-                    Some(WorkerFinalEvent::RunCanceled {
-                        prompt: prompt.clone(),
-                    }),
-                );
-                return;
+            #[cfg(test)]
+            if let Some(gate) = worker_start_gate {
+                gate.wait();
             }
 
-            let auth_state = if is_bash_mode {
+            let auth_state = if is_bash_mode || worker_cancel.load(Ordering::SeqCst) {
                 auth_snapshot
             } else {
                 match crate::login::refreshed_auth_state(&run_config.paths, &auth_snapshot) {
                     Ok(auth_state) => auth_state,
+                    Err(_) if worker_cancel.load(Ordering::SeqCst) => {
+                        crate::agent::report_preflight_cancelled(
+                            crate::output::InvocationMode::MissionControl,
+                            herdr_reporter.clone(),
+                        );
+                        send_completion(
+                            &sender,
+                            &worker_outcome,
+                            Some(WorkerFinalEvent::RunCanceled {
+                                prompt: prompt.clone(),
+                            }),
+                        );
+                        return;
+                    }
                     Err(error) => {
                         let message = codex_refresh_error_message(error);
                         let _ = record_session_event(
@@ -692,6 +704,10 @@ impl MissionControlApp {
                             &cwd,
                             SessionEventKind::Diagnostic,
                             serde_json::json!({"level":"error", "message": message}),
+                        );
+                        crate::agent::report_preflight_blocked(
+                            crate::output::InvocationMode::MissionControl,
+                            herdr_reporter.clone(),
                         );
                         send_completion(
                             &sender,
@@ -703,7 +719,7 @@ impl MissionControlApp {
                 }
             };
             if !is_bash_mode {
-                if !auth_state.is_ready() {
+                if !auth_state.is_ready() && !worker_cancel.load(Ordering::SeqCst) {
                     let message =
                         format!("provider not configured for '{}'", auth_state.provider());
                     let _ = record_session_event(
@@ -711,6 +727,10 @@ impl MissionControlApp {
                         &cwd,
                         SessionEventKind::Diagnostic,
                         serde_json::json!({"level":"error", "message": message}),
+                    );
+                    crate::agent::report_preflight_blocked(
+                        crate::output::InvocationMode::MissionControl,
+                        herdr_reporter.clone(),
                     );
                     send_completion(
                         &sender,
@@ -720,16 +740,6 @@ impl MissionControlApp {
                     return;
                 }
                 run_config.auth = auth_state.credential().cloned();
-            }
-            if worker_cancel.load(Ordering::SeqCst) {
-                send_completion(
-                    &sender,
-                    &worker_outcome,
-                    Some(WorkerFinalEvent::RunCanceled {
-                        prompt: prompt.clone(),
-                    }),
-                );
-                return;
             }
 
             let mut sink =
@@ -758,6 +768,8 @@ impl MissionControlApp {
                         selected_primary_agent: None,
                         cancellation: Some(Arc::clone(&worker_cancel)),
                         session_title_notifier: None,
+                        herdr_reporter: herdr_reporter.clone(),
+
                         invocation_mode: crate::output::InvocationMode::MissionControl,
                         disabled_tools: Some(Arc::clone(&disabled_tools)),
                         disabled_subagent_profiles: Some(Arc::clone(&disabled_subagent_profiles)),
@@ -779,6 +791,7 @@ impl MissionControlApp {
                         selected_primary_agent,
                         cancellation: Some(Arc::clone(&worker_cancel)),
                         session_title_notifier: Some(title_notifier),
+                        herdr_reporter: herdr_reporter.clone(),
                         invocation_mode: crate::output::InvocationMode::MissionControl,
                         disabled_tools: Some(Arc::clone(&disabled_tools)),
                         disabled_subagent_profiles: Some(Arc::clone(&disabled_subagent_profiles)),
@@ -788,16 +801,6 @@ impl MissionControlApp {
                     thread_steering,
                 )
             };
-            if worker_cancel.load(Ordering::SeqCst) {
-                send_completion(
-                    &sender,
-                    &worker_outcome,
-                    Some(WorkerFinalEvent::RunCanceled {
-                        prompt: prompt.clone(),
-                    }),
-                );
-                return;
-            }
             match result {
                 Ok(_) => {
                     send_completion(&sender, &worker_outcome, Some(WorkerFinalEvent::Done));

@@ -40,6 +40,11 @@ fn help_lists_stable_cli_modes_and_session_flags() {
         );
     }
 
+    assert!(
+        stdout.contains("/fast [on|off|status]"),
+        "missing /fast usage in help output"
+    );
+
     assert!(!stdout.contains("--update"));
     assert!(!stdout.contains("--tui-experimental"));
 }
