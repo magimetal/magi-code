@@ -771,10 +771,7 @@ fn event_current_tokens(event: &OutputEvent) -> usize {
 }
 
 fn provider_usage_input_tokens(provider_id: &str, usage: &Usage) -> usize {
-    if matches!(
-        provider_id,
-        ANTHROPIC_PROVIDER | crate::providers::CLAUDE_CODE_PROVIDER
-    ) {
+    if provider_id == ANTHROPIC_PROVIDER {
         let tokens = usage
             .input
             .saturating_add(usage.cache_read)
@@ -887,10 +884,6 @@ mod tests {
             ..Usage::default()
         };
         assert_eq!(provider_usage_input_tokens(ANTHROPIC_PROVIDER, &usage), 60);
-        assert_eq!(
-            provider_usage_input_tokens(crate::providers::CLAUDE_CODE_PROVIDER, &usage),
-            60
-        );
         assert_eq!(provider_usage_input_tokens("custom", &usage), 10);
     }
 

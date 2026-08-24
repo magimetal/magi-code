@@ -1084,30 +1084,6 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_compaction_inherits_sonnet_default() {
-        let temp = TempDir::new().unwrap();
-        let active = EffectiveConfig {
-            provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
-            model: None,
-            no_color: false,
-            file_autocomplete_respects_gitignore: true,
-            custom_providers: std::collections::BTreeMap::new(),
-            thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
-            auth: Some(ProviderCredential::NoAuth),
-            paths: McPaths::from_root(temp.path().join("mc")),
-        };
-
-        assert_eq!(
-            active_compaction_defaults(&active),
-            (
-                crate::providers::CLAUDE_CODE_PROVIDER,
-                crate::providers::DEFAULT_CLAUDE_CODE_MODEL
-            )
-        );
-    }
-
-    #[test]
     fn compaction_active_auth_refresh_is_only_required_when_inheriting_active_provider() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));

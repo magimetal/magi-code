@@ -108,8 +108,6 @@ impl ProviderCredential {
             (provider, self),
             (crate::providers::OPENAI_CODEX_PROVIDER, Self::OAuth { .. })
                 | (crate::providers::ANTHROPIC_PROVIDER, Self::ApiKey { .. })
-                | (crate::providers::CLAUDE_CODE_PROVIDER, Self::ApiKey { .. })
-                | (crate::providers::CLAUDE_CODE_PROVIDER, Self::OAuth { .. })
         )
     }
 }
@@ -202,9 +200,6 @@ pub fn resolve_provider_credential(
     cli_api_key: Option<String>,
     custom_providers: &BTreeMap<String, CustomProviderConfig>,
 ) -> anyhow::Result<Option<ProviderCredential>> {
-    if provider == crate::providers::CLAUDE_CODE_PROVIDER {
-        return crate::providers::claude_code::auth::ClaudeCodeAuth::readiness_credential(auth);
-    }
     if let Some(custom) = custom_providers.get(provider) {
         return Ok(match &custom.api_key_env_var {
             Some(env_var) => env::var(env_var)
@@ -574,79 +569,5 @@ mod tests {
             "{error}"
         );
         assert!(!error.contains("target-secret"), "{error}");
-    }
-
-    #[test]
-    fn claude_code_auth_state_accepts_oauth_and_api_key_but_not_no_auth() {
-        assert!(
-            AuthState::for_provider(
-                crate::providers::CLAUDE_CODE_PROVIDER,
-                Some(&ProviderCredential::OAuth {
-                    access: "cc-access".to_string(),
-                    account_id: None,
-                }),
-            )
-            .is_ready()
-        );
-        assert!(
-            AuthState::for_provider(
-                crate::providers::CLAUDE_CODE_PROVIDER,
-                Some(&ProviderCredential::ApiKey {
-                    key: "sk-ant-api-test".to_string(),
-                }),
-            )
-            .is_ready()
-        );
-        assert!(
-            !AuthState::for_provider(
-                crate::providers::CLAUDE_CODE_PROVIDER,
-                Some(&ProviderCredential::NoAuth),
-            )
-            .is_ready()
-        );
-    }
-
-    #[test]
-    fn claude_code_resolve_uses_provider_keyed_api_key_fallback_only() {
-        let env = crate::test_support::env::env_lock();
-        let _saved = [
-            env.save("MC_API_KEY"),
-            env.save("OPENAI_API_KEY"),
-            env.save("ANTHROPIC_API_KEY"),
-            env.save("MC_CLAUDE_CODE_CREDENTIALS_PATH"),
-        ];
-        let temp = tempfile::TempDir::new().unwrap();
-        env.set_var(
-            "MC_CLAUDE_CODE_CREDENTIALS_PATH",
-            temp.path().join("missing-claude-credentials.json"),
-        );
-        env.set_var("MC_API_KEY", "mc-key");
-        env.set_var("OPENAI_API_KEY", "openai-key");
-        env.set_var("ANTHROPIC_API_KEY", "anthropic-key");
-        let auth = Auth {
-            providers: BTreeMap::from([(
-                crate::providers::CLAUDE_CODE_PROVIDER.to_string(),
-                AuthProviderRecord::ApiKey {
-                    key: "provider-key".to_string(),
-                },
-            )]),
-            ..Auth::default()
-        };
-
-        let credential = resolve_provider_credential(
-            crate::providers::CLAUDE_CODE_PROVIDER,
-            &auth,
-            Some("cli-key".to_string()),
-            &BTreeMap::new(),
-        )
-        .unwrap()
-        .unwrap();
-
-        assert_eq!(
-            credential,
-            ProviderCredential::ApiKey {
-                key: "provider-key".to_string()
-            }
-        );
     }
 }

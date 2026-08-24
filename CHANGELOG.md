@@ -17,6 +17,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Mission Control now paints an interactive first frame while critical startup readiness loads and accepts one immutable startup prompt with deterministic draft, cancel, and slash-command behavior.
 - Mission Control uses a strict all-enabled-MCP readiness gate with terminal-first fatal cleanup, while other interfaces remain best effort; bounded input, drain, and fence behavior has a strict controlled TestBackend `<50 ms>` edit-receipt-to-completed-draw gate.
 
+### Removed
+
+- Removed the `claude-code` provider and subscription OAuth support, including its eval, `view_image`, model-catalog, and login paths ([ADR-0057](docs/adr/0057-remove-claude-code-subscription-provider.md)). Migrate by selecting `anthropic/<model>` and configuring an Anthropic API key through `ANTHROPIC_API_KEY` or provider-keyed `anthropic` API-key auth; no model/auth migration occurs and Claude OAuth is not reused.
+
 ### Added
 
 - Added simultaneous percentage and fixed-token auto-compaction thresholds (PRD-0078; ADR-0057); either condition can trigger first, and diagnostics retain both configured values.

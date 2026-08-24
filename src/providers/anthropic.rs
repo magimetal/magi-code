@@ -182,58 +182,6 @@ pub(crate) fn anthropic_messages_body_with_cache_ttl(
     max_output_tokens: Option<u64>,
     thinking_level: ThinkingLevel,
 ) -> Value {
-    anthropic_messages_body_with_system_prefix_inner(
-        model,
-        request,
-        None,
-        cache_ttl,
-        max_output_tokens,
-        thinking_level,
-    )
-}
-
-pub(crate) fn anthropic_messages_body_with_system_prefix(
-    model: &str,
-    request: &ProviderRequest,
-    system_prefix: Option<&str>,
-    cache_ttl: AnthropicCacheTtl,
-    max_output_tokens: Option<u64>,
-    thinking_level: ThinkingLevel,
-) -> Value {
-    anthropic_messages_body_with_system_prefix_inner(
-        model,
-        request,
-        system_prefix,
-        Some(cache_ttl),
-        max_output_tokens,
-        thinking_level,
-    )
-}
-
-pub(crate) fn anthropic_messages_body_with_system_prefix_without_cache_control(
-    model: &str,
-    request: &ProviderRequest,
-    system_prefix: Option<&str>,
-    max_output_tokens: Option<u64>,
-) -> Value {
-    anthropic_messages_body_with_system_prefix_inner(
-        model,
-        request,
-        system_prefix,
-        None,
-        max_output_tokens,
-        ThinkingLevel::Default,
-    )
-}
-
-fn anthropic_messages_body_with_system_prefix_inner(
-    model: &str,
-    request: &ProviderRequest,
-    system_prefix: Option<&str>,
-    cache_ttl: Option<AnthropicCacheTtl>,
-    max_output_tokens: Option<u64>,
-    thinking_level: ThinkingLevel,
-) -> Value {
     let mut state = AnthropicBodyBuildState::default();
     for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
@@ -252,7 +200,7 @@ fn anthropic_messages_body_with_system_prefix_inner(
     if let Some(cache_ttl) = cache_ttl {
         body["cache_control"] = anthropic_cache_control_json(cache_ttl);
     }
-    let system = response_instructions_with_prefix(request, system_prefix);
+    let system = response_instructions(request);
     if !system.is_empty() {
         body["system"] = json!(system);
     }
@@ -275,18 +223,6 @@ fn anthropic_cache_control_json(cache_ttl: AnthropicCacheTtl) -> Value {
     match cache_ttl {
         AnthropicCacheTtl::FiveMinutes => json!({"type":"ephemeral"}),
         AnthropicCacheTtl::OneHour => json!({"type":"ephemeral","ttl":"1h"}),
-    }
-}
-
-fn response_instructions_with_prefix(
-    request: &ProviderRequest,
-    system_prefix: Option<&str>,
-) -> String {
-    let base = response_instructions(request);
-    match (system_prefix, base.is_empty()) {
-        (Some(prefix), false) => format!("{prefix}\n\n{base}"),
-        (Some(prefix), true) => prefix.to_string(),
-        (None, _) => base,
     }
 }
 
@@ -1318,24 +1254,6 @@ mod tests {
         );
 
         assert!(body.get("cache_control").is_none());
-    }
-
-    #[test]
-    fn anthropic_request_with_system_prefix_includes_cache_control() {
-        let body = anthropic_messages_body_with_system_prefix(
-            "claude-test",
-            &ProviderRequest::new(
-                "ignored",
-                vec![ChatMessage::system("base sys"), ChatMessage::user("hello")],
-            ),
-            Some("prefix sys"),
-            AnthropicCacheTtl::FiveMinutes,
-            None,
-            ThinkingLevel::Default,
-        );
-
-        assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
-        assert_eq!(body["system"], "prefix sys\n\nbase sys");
     }
 
     #[test]

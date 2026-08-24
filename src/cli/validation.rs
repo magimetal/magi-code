@@ -79,7 +79,7 @@ pub(super) fn validate_dump_prompt_launch(args: &CliArgs) -> AppResult<()> {
     }
     if args.provider.is_none() {
         return Err(usage_error(
-            "--dump-prompt requires --provider with one of: anthropic, openai, openai-compatible, openai-codex, claude-code",
+            "--dump-prompt requires --provider with one of: anthropic, openai, openai-compatible, openai-codex",
         ));
     }
     if args.print {

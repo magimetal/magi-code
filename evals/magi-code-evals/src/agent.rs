@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use crate::fixture::{PromptFixture, PromptFixtureLoader};
 use crate::providers::{
-    AnthropicConfig, AnthropicProvider, ClaudeCodeConfig, ClaudeCodeProvider, OpenAiCodexConfig,
-    OpenAiCodexProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider, claude_code,
+    AnthropicConfig, AnthropicProvider, OpenAiCodexConfig, OpenAiCodexProvider,
+    OpenAiCompatibleConfig, OpenAiCompatibleProvider,
 };
 
 #[derive(Debug)]
@@ -21,7 +21,6 @@ pub struct MagiCodeAgent {
 #[derive(Debug)]
 enum MagiCodeProvider {
     Anthropic(AnthropicProvider),
-    ClaudeCode(ClaudeCodeProvider),
     OpenAiCodex(OpenAiCodexProvider),
     OpenAiCompatible(OpenAiCompatibleProvider),
 }
@@ -35,9 +34,6 @@ impl MagiCodeProvider {
     ) -> Result<RunArtifacts, EvalError> {
         match self {
             MagiCodeProvider::Anthropic(provider) => {
-                provider.run_continuation(fixture, instruction, prior_tool_calls)
-            }
-            MagiCodeProvider::ClaudeCode(provider) => {
                 provider.run_continuation(fixture, instruction, prior_tool_calls)
             }
             MagiCodeProvider::OpenAiCodex(provider) => {
@@ -67,13 +63,12 @@ impl MagiCodeAgent {
         let model = model.into();
         match provider.as_ref() {
             "anthropic" => Self::anthropic(model),
-            "claude-code" => Self::claude_code(model),
             "openai-codex" => Self::openai_codex(model),
             "openai-compatible" => Self::openai_compatible_with_optional_base_url(model, base_url),
             "framework" => Self::framework(model),
             "zai" => Self::zai(model),
             provider => Err(EvalError::agent(format!(
-                "unsupported provider `{provider}`; supported providers: `anthropic`, `claude-code`, `openai-codex`, `openai-compatible`, `framework`, `zai`"
+                "unsupported provider `{provider}`; supported providers: `anthropic`, `openai-codex`, `openai-compatible`, `framework`, `zai`"
             ))),
         }
     }
@@ -105,31 +100,6 @@ impl MagiCodeAgent {
         }
     }
 
-    pub fn claude_code(model: impl Into<String>) -> Result<Self, EvalError> {
-        let mut loader = PromptFixtureLoader::new().map_err(EvalError::agent)?;
-        let fixture = loader
-            .load_provider("claude-code")
-            .map_err(EvalError::agent)?;
-        Self::claude_code_with_fixture(fixture, model)
-    }
-
-    pub fn claude_code_with_fixture(
-        fixture: PromptFixture,
-        model: impl Into<String>,
-    ) -> Result<Self, EvalError> {
-        let config = ClaudeCodeConfig::from_env_or_auth_store(model).map_err(EvalError::agent)?;
-        Ok(Self::claude_code_with_provider(
-            fixture,
-            ClaudeCodeProvider::new(config),
-        ))
-    }
-
-    pub fn claude_code_with_provider(fixture: PromptFixture, provider: ClaudeCodeProvider) -> Self {
-        Self {
-            fixture,
-            provider: MagiCodeProvider::ClaudeCode(provider),
-        }
-    }
 
     pub fn openai_codex(model: impl Into<String>) -> Result<Self, EvalError> {
         let mut loader = PromptFixtureLoader::new().map_err(EvalError::agent)?;
@@ -241,19 +211,11 @@ impl MagiCodeAgent {
     }
 
     pub fn effective_system_prompt(&self) -> Cow<'_, str> {
-        match &self.provider {
-            MagiCodeProvider::ClaudeCode(_) => {
-                Cow::Owned(claude_code::effective_system_prompt(&self.fixture))
-            }
-            MagiCodeProvider::Anthropic(_)
-            | MagiCodeProvider::OpenAiCodex(_)
-            | MagiCodeProvider::OpenAiCompatible(_) => Cow::Borrowed(&self.fixture.system_prompt),
-        }
+        Cow::Borrowed(&self.fixture.system_prompt)
     }
     fn run_single(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
         match &self.provider {
             MagiCodeProvider::Anthropic(provider) => provider.run(&self.fixture, instruction),
-            MagiCodeProvider::ClaudeCode(provider) => provider.run(&self.fixture, instruction),
             MagiCodeProvider::OpenAiCodex(provider) => provider.run(&self.fixture, instruction),
             MagiCodeProvider::OpenAiCompatible(provider) => {
                 provider.run(&self.fixture, instruction)
@@ -389,27 +351,13 @@ mod tests {
     }
 
     #[test]
-    fn effective_system_prompt_adds_claude_code_prefix_only_for_claude_code() {
-        let claude = MagiCodeAgent::claude_code_with_provider(
-            fixture(),
-            ClaudeCodeProvider::new(ClaudeCodeConfig::new("claude-test", "token")),
-        );
-        let anthropic = MagiCodeAgent::anthropic_with_provider(
+    fn effective_system_prompt_uses_fixture_prompt() {
+        let agent = MagiCodeAgent::anthropic_with_provider(
             fixture(),
             AnthropicProvider::new(AnthropicConfig::new("claude-test", "token")),
         );
 
-        assert_eq!(
-            claude.effective_system_prompt(),
-            claude_code::effective_system_prompt(&fixture())
-        );
-        assert!(
-            claude
-                .effective_system_prompt()
-                .starts_with("You are Claude Code")
-        );
-        assert!(claude.effective_system_prompt().ends_with("fixture prompt"));
-        assert_eq!(anthropic.effective_system_prompt(), "fixture prompt");
+        assert_eq!(agent.effective_system_prompt(), "fixture prompt");
     }
 
     #[test]

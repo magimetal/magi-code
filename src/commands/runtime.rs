@@ -1,5 +1,5 @@
 use crate::{
-    config::{AuthState, EffectiveConfig, McPaths},
+    config::{AuthState, EffectiveConfig, McPaths, ProviderCredential},
     shell::ShellState,
 };
 
@@ -32,12 +32,6 @@ pub(crate) fn switch_shell_model(
         .config
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("/setmodel requires loaded runtime config"))?;
-    let disabled = crate::config::disabled_model_ids_from_settings(&crate::config::read_settings(
-        &config.paths,
-    )?);
-    if disabled.contains(model_id) {
-        anyhow::bail!("cannot select disabled model: {model_id}");
-    }
     let result = switch_model_selection(&config.paths, &state.auth_state, model_id)?;
     refresh_runtime_provider_selection(state, &result.provider, &result.model)?;
     Ok(result)
@@ -159,27 +153,65 @@ fn remove_provider_logout_target(
     })
 }
 
-pub(crate) fn clear_runtime_auth_for_provider(state: &mut ShellState, provider_id: &str) {
-    if state.auth_state.provider() == provider_id {
-        state.auth_state = AuthState::Missing {
-            provider: provider_id.to_string(),
-        };
+fn auth_after_local_logout(provider_id: &str) -> Option<ProviderCredential> {
+    if provider_id != crate::providers::ANTHROPIC_PROVIDER {
+        return None;
     }
-    if let Some(config) = &mut state.config
-        && config.provider_id() == provider_id
-    {
+    std::env::var("ANTHROPIC_API_KEY")
+        .ok()
+        .filter(|key| !key.is_empty())
+        .map(|key| ProviderCredential::ApiKey { key })
+}
+
+fn set_effective_config_auth(
+    config: &mut EffectiveConfig,
+    provider_id: &str,
+    credential: Option<&ProviderCredential>,
+) {
+    if provider_id == crate::providers::ANTHROPIC_PROVIDER {
+        config.api_key = match credential {
+            Some(ProviderCredential::ApiKey { key }) => Some(key.clone()),
+            _ => None,
+        };
+        config.auth = credential.cloned();
+    } else {
         config.auth = None;
     }
 }
 
-pub(crate) fn sync_effective_config_after_logout(
+fn sync_effective_config_after_logout(
     config: &mut EffectiveConfig,
     removal: &LogoutRemoval,
+    credential: Option<&ProviderCredential>,
 ) {
     if let Some(provider_id) = removal.removed_custom_provider() {
         config.custom_providers.remove(provider_id);
     }
     if removal.removed() && config.provider_id() == removal.provider_id() {
-        config.auth = None;
+        set_effective_config_auth(config, removal.provider_id(), credential);
+    }
+}
+
+pub(crate) fn reconcile_runtime_after_logout(
+    state: &mut ShellState,
+    app_config: Option<&mut EffectiveConfig>,
+    removal: &LogoutRemoval,
+) {
+    if !removal.removed() {
+        return;
+    }
+
+    let credential = auth_after_local_logout(removal.provider_id());
+    let state_auth_state = state.config.as_mut().and_then(|config| {
+        sync_effective_config_after_logout(config, removal, credential.as_ref());
+        (config.provider_id() == removal.provider_id()).then(|| config.auth_state())
+    });
+    if let Some(config) = app_config {
+        sync_effective_config_after_logout(config, removal, credential.as_ref());
+    }
+    if state.auth_state.provider() == removal.provider_id() {
+        state.auth_state = state_auth_state.unwrap_or_else(|| AuthState::Missing {
+            provider: removal.provider_id().to_string(),
+        });
     }
 }
