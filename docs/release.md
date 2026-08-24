@@ -15,6 +15,19 @@ Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during m
 
 
 
+## Release `v0.68.0`
+
+`v0.68.0` is a minor release adding global OpenAI Codex Fast mode, dual automatic-compaction thresholds, Mission Control startup and activity/transcript controls, persisted subagent compaction parity, optional HERDR reporting, and conditional static HTML extraction; it also removes Claude Code subscription support and includes bounded tool guidance and recovery, session-title, and Windows startup-pruning fixes.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.68.0`, changelog section is dated `2026-08-24`, and README exact install guidance matches.
+2. Confirm Fast mode, dual compaction thresholds, Mission Control readiness/input/activity/timestamp behavior, subagent compaction and card-row settings, optional HERDR reporting, conditional `web_extract`, Claude Code removal, and bounded recovery/title/pruning changes match the changelog.
+3. Run locked verification, inspect package/archive contents for required files and no credentials/private fixtures, and run `cargo publish --dry-run --locked`.
+4. After explicit approval, publish exact `magi-code 0.68.0`; verify crates.io and isolated exact-version installation before creating immutable `v0.68.0` and reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 ## Release `v0.67.0`
 
 `v0.67.0` is a minor release narrowing embedded LSP to opt-in post-edit diagnostic injection and shipping the merged tool-contract remediation from PR #356.

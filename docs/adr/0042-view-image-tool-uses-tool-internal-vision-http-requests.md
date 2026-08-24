@@ -1,9 +1,9 @@
 # ADR-0042: View Image Tool Uses Tool-Internal Vision HTTP Requests
 
-- **Status:** Accepted; Claude Code scope superseded by [ADR-0057](0057-remove-claude-code-subscription-provider.md)
+- **Status:** Accepted; Claude Code scope superseded by [ADR-0058](0058-remove-claude-code-subscription-provider.md)
 - **Date:** 2026-06-20
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0063](../prd/0063-built-in-view-image-tool.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0018](0018-codex-oauth-and-custom-chat-completions-provider-boundary.md); [ADR-0020](0020-per-tool-absolute-path-settings-default-to-allowed.md); [ADR-0031](0031-custom-provider-endpoint-selection-config.md); [ADR-0057](0057-remove-claude-code-subscription-provider.md); [`src/config/settings.rs`](../../src/config/settings.rs); [`src/tools/`](../../src/tools/); [`src/providers/`](../../src/providers/)
+- **Related:** [PRD-0063](../prd/0063-built-in-view-image-tool.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0018](0018-codex-oauth-and-custom-chat-completions-provider-boundary.md); [ADR-0020](0020-per-tool-absolute-path-settings-default-to-allowed.md); [ADR-0031](0031-custom-provider-endpoint-selection-config.md); [ADR-0058](0058-remove-claude-code-subscription-provider.md); [`src/config/settings.rs`](../../src/config/settings.rs); [`src/tools/`](../../src/tools/); [`src/providers/`](../../src/providers/)
 - **Supersedes:** None
 
 
@@ -129,4 +129,4 @@ Keep test fixtures synthetic and tiny. Real screenshots can accidentally contain
 
 - 2026-06-20: Accepted
 - 2026-06-20: Added Claude Code direct Anthropic Messages support using Claude Code OAuth headers with API-key fallback.
-- 2026-08-23: Claude Code scope superseded by [ADR-0057](0057-remove-claude-code-subscription-provider.md); historical provider and OAuth details retained.
+- 2026-08-23: Claude Code scope superseded by [ADR-0058](0058-remove-claude-code-subscription-provider.md); historical provider and OAuth details retained.

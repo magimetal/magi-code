@@ -96,7 +96,7 @@ Resolved by accepted implementation plan and [ADR-0044](../adr/0044-view-image-t
 
 ## Revision History
 
-- 2026-08-23: Claude Code-specific `view_image` provider and OAuth scope described by [ADR-0044](../adr/0044-view-image-tool-uses-tool-internal-vision-http-requests.md) is superseded by [ADR-0057](../adr/0057-remove-claude-code-subscription-provider.md); historical requirements remain retained, and current `view_image` routing excludes Claude Code.
+- 2026-08-23: Claude Code-specific `view_image` provider and OAuth scope described by [ADR-0044](../adr/0044-view-image-tool-uses-tool-internal-vision-http-requests.md) is superseded by [ADR-0058](../adr/0058-remove-claude-code-subscription-provider.md); historical requirements remain retained, and current `view_image` routing excludes Claude Code.
 - 2026-08-13: Aligned the completed path-policy contract with the normalized per-tool behavior: `absolute_paths = false` keeps absolute image paths cwd-bounded instead of disabling path input.
 
 - 2026-06-20: Marked PRD Completed after implementation finished, execution review passed, and standard verification passed (`cargo fmt --check`, `cargo check`, `cargo test --quiet` with 1702 passed/0 failed/10 ignored, `cargo clippy -- -D warnings`, and `cargo run --bin magi-code -- --help`); live provider smoke test requiring real credentials and image was not exercised.

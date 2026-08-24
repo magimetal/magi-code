@@ -1,4 +1,4 @@
-# ADR-0057: Remove the Claude Code Subscription Provider
+# ADR-0058: Remove the Claude Code Subscription Provider
 
 - **Status:** Accepted
 - **Date:** 2026-08-23

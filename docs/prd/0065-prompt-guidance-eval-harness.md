@@ -91,4 +91,4 @@ The project needs a credential-controlled eval harness that exercises the actual
 
 - 2026-06-20: Marked Active after accepted implementation plan.
 - 2026-06-20: Draft created before implementation planning.
-- 2026-08-23: [ADR-0057](../adr/0057-remove-claude-code-subscription-provider.md) supersedes only the Claude Code portions of the original provider-matrix/user-story, adapter, and acceptance requirements above. The original Claude Code-inclusive wording is retained as historical; the current provider matrix is Anthropic API-key, OpenAI Codex, and OpenAI-compatible, and the non-Claude-Code portions remain active.
+- 2026-08-23: [ADR-0058](../adr/0058-remove-claude-code-subscription-provider.md) supersedes only the Claude Code portions of the original provider-matrix/user-story, adapter, and acceptance requirements above. The original Claude Code-inclusive wording is retained as historical; the current provider matrix is Anthropic API-key, OpenAI Codex, and OpenAI-compatible, and the non-Claude-Code portions remain active.

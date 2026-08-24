@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.68.0] - 2026-08-24
+
 ### Fixed
 
 - Fixed bounded recovery for explicit tool-execution requests and procedural promises when configured, advertised tools produce zero protocol activity; structured activity and steering take precedence, with one canonical correction persisted safely for replay.
@@ -22,12 +24,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Removed
 
-- Removed the `claude-code` provider and subscription OAuth support, including its eval, `view_image`, model-catalog, and login paths ([ADR-0057](docs/adr/0057-remove-claude-code-subscription-provider.md)). Migrate by selecting `anthropic/<model>` and configuring an Anthropic API key through `ANTHROPIC_API_KEY` or provider-keyed `anthropic` API-key auth; no model/auth migration occurs and Claude OAuth is not reused.
+- Removed the `claude-code` provider and subscription OAuth support, including its eval, `view_image`, model-catalog, and login paths ([ADR-0058](docs/adr/0058-remove-claude-code-subscription-provider.md)). Migrate by selecting `anthropic/<model>` and configuring an Anthropic API key through `ANTHROPIC_API_KEY` or provider-keyed `anthropic` API-key auth; no model/auth migration occurs and Claude OAuth is not reused.
 
 ### Added
 
 - Added global OpenAI Codex Fast mode via `/fast`, with catalog-advertised service tiers, a strict GPT-5.4+ fallback only when service-tier metadata or the catalog model entry is missing, snapshot propagation across eligible requests, and Mission Control async persistence with right-to-left rainbow feedback.
-- Added simultaneous percentage and fixed-token auto-compaction thresholds (PRD-0078; ADR-0057); either condition can trigger first, and diagnostics retain both configured values.
+- Added simultaneous percentage and fixed-token auto-compaction thresholds (PRD-0078; [ADR-0057](docs/adr/0057-first-hit-dual-threshold-auto-compaction.md)); either condition can trigger first, and diagnostics retain both configured values.
 - Added an `Alt-A` toggle to hide or show the entire Mission Control Activity column; hidden mode expands Transcript to full width, while contextual title and help hints keep restoration discoverable.
 - Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.
 - Added `tui.subagent_card_rows` to configure Mission Control subagent-card activity rows (default `5`, valid range `1` through `50`).
