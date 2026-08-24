@@ -2,44 +2,37 @@
 # src/tui/controller KNOWLEDGE BASE
 
 ## OVERVIEW
-Main event loop, event drain, input dispatch, worker lifecycle, and side-effectful TUI actions. Owns `MissionControlApp`: mutable runtime boundary between input state and display state.
+Mission Control controller: event drain, action dispatch, redraw pacing, input bridge, worker lifecycle, and side-effectful UI commands.
 
 ## STRUCTURE
 ```text
 src/tui/controller/
-├── mod.rs             # module boundary, re-exports
-├── app_support.rs     # picker sizing, browser open, activity namespace
-├── drain.rs           # DrainResult and event application
-├── pacing.rs          # RedrawIntent, cursor blink, timer math, mouse scroll coalescing
-└── app/               # MissionControlApp struct + split impl blocks
-    ├── mod.rs         # struct def, run() main loop, paste-burst heuristic
-    ├── auth.rs        # login/logout flows, custom provider setup
-    ├── catalog.rs     # model picker and model selection
-    ├── compaction.rs  # /compact session compaction worker
-    ├── modals.rs      # skills/sessions/thinking/primary-agent pickers
-    ├── submit.rs      # prompt submit, slash commands, steering queue, worker spawn
-    └── workers.rs     # worker join, cancel, reconcile, timeout
+├── mod.rs, app_support.rs  # boundary, picker sizing, browser/activity helpers
+├── drain.rs                # event application and `DrainResult`
+├── pacing.rs               # redraw intent, blink/timer, scroll coalescing
+└── app/                    # `MissionControlApp` split implementations
+    ├── mod.rs              # loop and app state
+    ├── auth.rs, catalog.rs # login/provider and model selection
+    ├── compaction.rs       # compaction worker
+    ├── modals.rs           # picker actions
+    ├── submit.rs           # prompt/slash/steering and worker spawn
+    └── workers.rs          # cancel/join/reconcile/timeout
 ```
 
 ## WHERE TO LOOK
 | Need | Path | Signal |
-|------|------|--------|
-| Main loop | `app/mod.rs::run()` | Event select, drain, draw, input dispatch, timer. |
-| Submit/commands | `app/submit.rs` | Slash commands, prompt submission, worker thread spawn. |
-| Worker lifecycle | `app/workers.rs` | Join, cancel, reconcile outcome, timeout detach. |
-| Auth flows | `app/auth.rs` | Login/logout, OAuth callback, custom provider wizard. |
-| Event drain | `drain.rs` | `drain_tui_events`, output/activity/control application. |
-| Redraw control | `pacing.rs` | `RedrawIntent`, blink/timer, mouse scroll batching. |
+|------|------|-------|
+| Main loop | `app/mod.rs::run()` | Event select, drain, draw, input, timer. |
+| Event state effects | `drain.rs` | Output/activity/control → reducers and redraw intent. |
+| Submit | `app/submit.rs` | Prompt, slash command, steering, worker start. |
+| Worker lifecycle | `app/workers.rs` | Cancellation, join polling, final reconciliation, detach timeout. |
+| Auth/catalog | `app/auth.rs`, `app/catalog.rs` | UI workflows that call runtime boundaries. |
 
 ## CONVENTIONS
-- Worker spawn is fire-and-forget; completion detected via `handle.is_finished()` poll in main loop.
-- Cancellation sets `AtomicBool`; worker checks before provider call and during streaming.
-- Steering feedback syncs from pending count changes.
+- Input handlers produce explicit controller actions; reducers apply display effects. Do not use direct global state mutation as the boundary.
+- Worker threads are tracked and polled with `is_finished()`; cancellation uses the shared atomic flag and joins never block the main loop.
+- `DrainResult` is the event-application contract. Keep redraw/pacing decisions bounded and preserve critical event reconciliation.
 
 ## ANTI-PATTERNS
-- Do not mutate `MissionControlState` directly from input handlers; route through controller actions.
-- Do not block main loop on worker joins; use timeout detach.
-- Do not spawn provider work outside `WorkerState` tracking.
-- Do not bypass `DrainResult` for event-application state changes.
-- Do not let paste-burst heuristic fire during active modals.
-- Do not coalesce mouse scroll across different panes.
+- Do not block on worker joins, bypass `DrainResult`, spawn provider work outside `WorkerState`, or make input fire provider work directly.
+- Do not let paste-burst or scroll coalescing alter modal routing or cross pane boundaries.

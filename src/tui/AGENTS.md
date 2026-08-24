@@ -2,49 +2,40 @@
 # src/tui KNOWLEDGE BASE
 
 ## OVERVIEW
-Mission Control Ratatui display shell: input, render, event drain, local UI state; runtime truth lives outside TUI.
+Mission Control Ratatui display shell: worker bridge, event delivery, input actions, display-only reducers, transcript cards, and pure rendering.
 
 ## STRUCTURE
 ```text
 src/tui/
-├── mod.rs             # module boundary, TuiEvent, run_tui, channel helpers
-├── terminal.rs        # raw mode, alt screen, mouse/paste, terminal cleanup
-├── worker.rs          # blocking worker outcome/final-event reconciliation
-├── transcript.rs      # transcript sanitizing, wrapping, render cache helpers
-├── controller/        # child AGENTS.md; app loop, event drain, pacing, input bridge, worker lifecycle
-├── events/            # delivery/backpressure helpers
-├── input/             # child AGENTS.md; key/mouse/clipboard/autocomplete/submit
-├── render/            # child AGENTS.md; Ratatui widgets and pane projection
-├── screens/           # startup/primary-agent screens
-├── sessions/          # session picker commands/history previews
-├── transcript_cards/  # transcript card projection: copy mapping, visual lines
-└── state/             # child AGENTS.md; display-only reducers and modal state
+├── mod.rs, terminal.rs       # entry, channels, raw/alternate terminal guard
+├── worker.rs                 # blocking worker outcome/final-event reconciliation
+├── transcript.rs             # sanitizing/wrapping transcript helpers
+├── controller/               # actions, event drain, pacing, worker lifecycle
+├── events/                   # delivery/backpressure helpers
+├── input/                    # terminal events → controller actions
+├── render/                   # Ratatui projection and modals
+├── sessions/                 # picker/history previews
+├── state/                    # display reducers/modal state
+└── transcript_cards/         # card projection, copy mapping, visual lines
 ```
 
 ## WHERE TO LOOK
 | Need | Path | Signal |
 |------|------|--------|
-| TUI entry/lifecycle | `mod.rs`, `terminal.rs` | channel setup, terminal guard, public crate-local seam |
-| Worker completion | `worker.rs` | final event storage, `RunFinished`, cancellation display |
-| Event application | `controller/drain.rs` | output/activity/control events mutate display state |
-| Main loop | `controller/app/mod.rs`, `controller/pacing.rs` | frame cadence, input bridge, redraw decisions; see `controller/AGENTS.md` |
-| Activity/UI flow | `controller/drain.rs`, `controller/app/mod.rs` | event application, redraw, input bridge, worker lifecycle |
-| Text transcript | `transcript.rs`, `transcript_cards/` | sanitization, wrapping, activity links |
-| Rendering details | `render/AGENTS.md` then `render/` | panes, modals, header, prompt, transcript, activity |
-| State details | `state/AGENTS.md` then `state/` | display model, modals, caches, selectors |
+| Lifecycle/channel | `mod.rs`, `terminal.rs`, `worker.rs` | Worker completion, cleanup, event setup. |
+| Main loop | `controller/` | Drain, action dispatch, redraw pacing, worker ownership. |
+| Input | `input/` | Keys/mouse/paste/autocomplete become explicit actions. |
+| State/render | `state/`, `render/` | Reducers and deterministic projection. |
+| Transcript | `transcript.rs`, `transcript_cards/` | Sanitization, wrapping, activity links. |
 
 ## CONVENTIONS
-- TUI owns presentation only: focus, scroll, modals, panes, toasts, prompt cursor, render caches.
-- Runtime events remain the input contract; request shaping, replay, auth, and tool dispatch stay outside `src/tui/`.
-- `MissionControlState` stays display-only; session/replay/provider code owns durable execution truth.
-- Final/critical events must reconstruct readable state; preview deltas are best-effort and may drop.
-- Provider work stays on blocking worker/thread/channel path; no async side-channel in UI.
-- `send_critical` reports saturation; `send_best_effort` protects provider/tool progress.
-- Sanitize transcript/status/control text before display; keep status terse and factual.
-- TestBackend proves render/state projection only; not real TTY/write/flush validation.
+- TUI owns focus, scroll, modals, panes, prompt cursor, toasts, caches, and other presentation state only. Runtime owns execution, auth, replay, and tool truth.
+- Workers use blocking threads. Channel capacity is 1024; critical events use bounded sends with saturation reporting, while preview deltas are best effort and may drop.
+- The UI drains at most 128 events or 2ms per pass. Final/critical events must reconstruct readable state; preview loss is not execution loss.
+- Input/controller use action and reducer boundaries; render consumes state without mutation or side effects. Sanitize text before display.
+- Ratatui `TestBackend` verifies state/layout projection, not terminal compatibility or write/flush behavior. TachyonFX is removed; no active effects architecture exists.
 
 ## ANTI-PATTERNS
-- Do not add provider request shaping, auth policy, session replay, or tool dispatch under `src/tui/`.
-- Do not render unsanitized escape/control sequences from tool output, Git diff, prompts, provider events, or errors.
-- Do not let preview floods block final reconciliation or worker completion.
-- Do not treat `ratatui::backend::TestBackend` as evidence for terminal compatibility.
+- Do not put provider request shaping, auth, session replay, tool dispatch, or worker execution in TUI projection modules.
+- Do not let preview floods block worker completion, mutate state directly from input helpers, or persist focus/layout/render state.
+- Do not render unsanitized escape/control sequences, secrets, or raw provider/tool diagnostics.

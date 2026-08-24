@@ -2,45 +2,29 @@
 # src/tui/input KNOWLEDGE BASE
 
 ## OVERVIEW
-Input subsystem translates terminal keys, paste, mouse, clipboard, autocomplete, and submit gestures into controller actions for Mission Control display state.
+Terminal input translator for keys, paste, mouse, clipboard, autocomplete, selection, modal navigation, and submit gestures. It emits controller-facing actions.
 
 ## WHERE TO LOOK
 | Need | Path | Signal |
 |------|------|--------|
-| Module boundary | `mod.rs` | public input handlers, action types, command dispatch seam |
-| Key routing | `keybindings.rs` | key chord map, command names, help labels |
-| Prompt submit | `submit_command.rs` | enter/send behavior, command extraction, multiline rules |
-| Path completion | `autocomplete.rs` | completion lifecycle, selection, replacement ranges |
-| Completion sources | `autocomplete_sources.rs` | filesystem candidates, `.gitignore` filtering, cwd-relative paths |
-| Mouse input | `mouse.rs` | scroll wheel, pane hit tests, click-driven focus/selection |
-| Clipboard | `clipboard.rs` | paste/copy plumbing and terminal clipboard integration |
-| Modal keys | `modal.rs` | modal-local navigation and confirmation/cancel paths |
-| Text selection | `selection.rs` | selection anchors, drag updates, copyable spans |
+| Boundary/actions | `mod.rs` | Input handlers and command dispatch seam. |
+| Key routing | `keybindings.rs` | Chords, command names, help labels. |
+| Submit | `submit_command.rs` | Enter/send, command extraction, multiline rules. |
+| Completion | `autocomplete.rs`, `autocomplete_sources.rs` | Ranges, candidates, cwd-relative paths, ignore filtering. |
+| Mouse/clipboard | `mouse.rs`, `clipboard.rs` | Hit tests, focus, scroll, terminal clipboard. |
+| Modals/selection | `modal.rs`, `selection.rs` | Modal-local navigation and copy spans. |
 
 ## CONVENTIONS
-- Map raw terminal events to explicit commands before state effects.
-- Dispatch state changes through controller-facing actions; avoid direct global mutation.
-- Keep input display-only: focus, cursor, prompt text, selection, scroll, modal intent.
-- Keep provider, tool, auth, session, and model semantics out of input handlers.
-- Prefer command names stable enough for key help and tests.
-- Keep keybindings discoverable from one table-like source when possible.
-- Let modal handlers consume keys before global shortcuts.
-- Preserve text editing expectations: cursor movement, selection, paste, multiline submit.
-- Autocomplete paths stay cwd-relative for display and insertion.
-- Autocomplete must respect `.gitignore` and hidden-file behavior already implemented.
-- Mouse scroll should target hovered/active pane predictably.
-- Click handling should select focus or item; never trigger provider work directly.
-- Treat paste as user input; sanitize only at display/render boundary where existing code does.
-- Add focused tests for new chord, completion replacement, mouse hit-test, or modal routing changes.
+- Map raw terminal events to explicit commands before state effects; modal handlers consume keys before global shortcuts.
+- Input owns focus, cursor, prompt text, selection, scroll, modal intent, and completion—not provider, tool, auth, session, or model semantics.
+- Keep key names stable for help/tests. Preserve cursor movement, selection, paste, multiline submit, and cwd-relative autocomplete behavior.
+- Autocomplete respects `.gitignore`, hidden-file settings, and allowed cwd/root boundaries. Mouse clicks select/focus; submit/cancel use controller paths.
+- Sanitize at the established display boundary and add focused tests for chords, completion replacement, hit tests, and modal routing.
 
 ## ANTI-PATTERNS
-- Do not mutate `MissionControlState` from helper code that should return an action.
-- Do not put provider request shaping, tool dispatch, or session persistence in this directory.
-- Do not make keybindings depend on provider/model names.
-- Do not bypass controller event flow for submit, cancel, focus, or scroll effects.
-- Do not let autocomplete scan outside allowed cwd/root boundaries.
-- Do not ignore `.gitignore` when offering file path completions.
-- Do not trigger submit from mouse click without explicit controller command path.
-- Do not duplicate keybinding truth across help text and handlers.
-- Do not add terminal escape parsing here; upstream event layer owns raw decoding.
-- Do not leak raw clipboard, prompt, or path data into logs beyond existing redaction rules.
+- Do not mutate `MissionControlState` from helpers that should return actions.
+- Do not put provider shaping, tool dispatch, session persistence, or terminal escape parsing here.
+- Do not let keybindings depend on provider/model names, scan outside allowed roots, or duplicate binding truth in help and handlers.
+- Do not bypass controller flow for submit, cancel, focus, or scroll, or log raw clipboard/prompt/path data.
+- Add focused coverage for cancellation, paste boundaries, and action ordering when input paths change.
+- Keep raw terminal decoding upstream; this layer handles semantic input only.

@@ -2,39 +2,29 @@
 # src/config KNOWLEDGE BASE
 
 ## OVERVIEW
-`src/config/` owns MC_HOME path resolution, settings.json schema/read-write, protected auth.json, provider auth readiness, hook config structs, custom provider validation.
+Configuration boundary for `MC_HOME`, `settings.json`, protected `auth.json`, provider readiness, hook settings, and custom-provider validation.
 
 ## WHERE TO LOOK
 | Task | File | Notes |
 |------|------|-------|
-| Module boundary | `mod.rs` | Re-exports public config surface; `EffectiveConfig` merges settings/env/CLI/auth. |
-| Runtime paths | `paths.rs` | `McPaths::resolve()` reads `MC_HOME`; selection happens before settings reads. |
-| Settings model | `settings.rs` | `Settings`, tool knobs, skills/instructions, schema generation, preserving unknown fields. |
-| Settings writes | `settings.rs` | `write_settings`, `update_settings_preserving_unknown_top_level_fields`; lock + atomic write. |
-| Auth model | `auth.rs` | `Auth`, `AuthProviderRecord`, `ProviderCredential`, `AuthState`; provider-keyed credentials. |
-| Auth writes | `auth.rs` | `write_auth`, `update_auth`, `remove_provider_auth`; private permissions and file locks. |
-| Hook config | `hooks.rs` | `HookSettings`, `HookDefinition`, payload/failure policies, validation limits. |
-| Custom providers | `custom_provider_config.rs` | IDs, labels, base URLs, env-var names, extra model validation. |
+| Module facade | `mod.rs` | `EffectiveConfig` and crate-local exports. |
+| Paths | `paths.rs` | Resolve `MC_HOME` before reading settings. |
+| Settings | `settings.rs` | Schema, unknown-field preservation, tool/skill knobs. |
+| Auth | `auth.rs` | Provider-keyed credentials, protected writes, readiness. |
+| Hooks | `hooks.rs` | Definitions, phases, limits, failure policies. |
+| Custom providers | `custom_provider_config.rs` | IDs, endpoint, env-var, model validation. |
 
 ## CONVENTIONS
-- `settings.json` non-secret. Keep API keys/OAuth tokens out of `Settings` fields and fixtures.
-- `auth.json` protected. Read validates owner-only mode and rejects symlinks on Unix.
-- `MC_HOME` from env only. Never add `mc_home` setting fallback; settings file is read after paths exist.
-- Settings schema comes from `Settings` via `schemars`; update struct attrs before hand-editing schema behavior.
-- Preserve unknown top-level settings fields during mutations; nested `extra` fields carry forward where modeled.
-- Settings read-modify-write path uses in-process mutex + `CrossProcessFileLock` + `atomic_write`.
-- Auth read-modify-write path uses in-process mutex + `CrossProcessFileLock` + `atomic_write_with_permissions(0600)`.
-- `EffectiveConfig` precedence: CLI provider/model, then `MC_PROVIDER`/`MC_MODEL`, then selected model.
-- Provider auth readiness is provider-specific: `openai-codex` OAuth, `anthropic` API key, configured custom provider env-var, or configured custom no-auth mode.
-- Custom provider API key source is its named env var only; blank env var means missing auth.
-- Hook config validates here; hook execution remains outside this module and may observe/block depending phase.
+- `settings.json` is non-secret. Keep API keys and OAuth tokens out of settings models, schemas, examples, and fixtures.
+- `auth.json` and MCP token files use owner-only permissions, symlink rejection, locks, and `atomic_write_with_permissions`.
+- Read paths after `MC_HOME` resolution; do not add a settings-file `mc_home` fallback.
+- Partial settings mutations preserve unknown top-level fields. Settings writes use mutex + cross-process lock + atomic write.
+- Auth writes use mutex + cross-process lock + atomic write with `0600` permissions.
+- Provider readiness is explicit: Codex OAuth, Anthropic API key, custom named env var, or custom no-auth mode. CLI provider/model overrides env, then selected model.
 
 ## ANTI-PATTERNS
-- Do not route `OPENAI_API_KEY`, `MC_API_KEY`, or `--api-key` into `openai-codex` or `anthropic`; custom providers use their configured env var.
-- Do not deserialize credential-looking fields from `settings.json` into active auth.
-- Do not bypass `update_settings_preserving_unknown_top_level_fields` for partial settings mutations.
-- Do not write auth with plain `fs::write`, broad permissions, symlink targets, or without locks.
-- Do not leak secrets through `Debug`, errors, tests, schema examples, snapshots, or docs.
-- Do not treat legacy flat `api_key` as ready auth for built-in providers.
-- Do not accept custom provider endpoint URLs, URL userinfo, secret-looking env var names, or secret-looking model ids.
-- Do not allow `block` failure policy on post-phase hooks.
+- Do not route global or Codex credentials into Anthropic/custom transports; custom keys come only from the configured env var.
+- Do not deserialize credential-looking settings into active auth or expose secrets through `Debug`, errors, schemas, tests, or docs.
+- Do not use plain writes, broad permissions, symlink targets, or unlocked read-modify-write paths.
+- Do not accept secret-looking custom endpoint/userinfo/env-var/model values or legacy flat `api_key` as built-in auth.
+- Do not permit `block` hook policy on post-phase hooks.

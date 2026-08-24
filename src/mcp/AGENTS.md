@@ -2,59 +2,30 @@
 # src/mcp KNOWLEDGE BASE
 
 ## OVERVIEW
-Model Context Protocol client runtime: stdio and Streamable HTTP transports, OAuth 2.1 PKCE auth, JSON-RPC request/response, tool discovery, and routing to provider-visible tool definitions.
+MCP client boundary: stdio and Streamable HTTP transports, JSON-RPC, OAuth 2.1 PKCE, tool discovery, qualified routing, cancellation, and teardown.
 
 ## WHERE TO LOOK
-| Task | File | Notes |
+| Need | File | Notes |
 |------|------|-------|
-| Module boundary | `mod.rs` | `McpError`, `McpResult`, crate-private re-exports. |
-| Client lifecycle | `client.rs` | `McpClient`: connect, initialize, list_tools, call_tool. Cancellable variants. |
-| Server registry | `manager.rs` | `McpManager`: settings → connected servers, route table, qualified names `mcp__server__tool`, provider tool definitions. |
-| Protocol types | `protocol.rs` | Initialize/tool-list/call-tool params/results, content blocks, protocol version `2025-03-26`. |
-| JSON-RPC | `jsonrpc.rs` | Request/response/error/notification message types, `RequestId`. |
-| Stdio transport | `stdio.rs` | Spawn child process, newline-delimited JSON-RPC frames, reader thread, bounded stderr, timeout/cancel. |
-| HTTP transport | `http.rs` | Streamable HTTP: POST JSON/SSE, GET SSE notification stream, session ID, DELETE teardown. |
-| SSE parser | `sse.rs` | Incremental SSE event reader, bounded bytes, JSON-RPC extraction. |
-| OAuth | `oauth.rs` | PKCE flow, token storage (`$MC_HOME/mcp-tokens/*.json`, 0600), refresh, discovery, dynamic client registration. |
-| HTTP headers | `headers.rs` | Env-var references `{env:VAR}`, sensitive header detection, literal secret rejection. |
-| Tool schema | `tool_schema.rs` | MCP `Tool` → provider JSON schema, name validation, qualified name length cap (64 bytes). |
+| Client lifecycle | `client.rs` | Connect, initialize, list/call, cancellable requests. |
+| Registry/routing | `manager.rs` | Settings, server isolation, `mcp__server__tool` routes/schemas. |
+| Protocol | `protocol.rs`, `jsonrpc.rs` | Versioned params/results and request ids. |
+| Stdio | `stdio.rs` | Child process, newline JSON-RPC, bounded stderr, reader shutdown. |
+| HTTP | `http.rs`, `sse.rs` | POST JSON/SSE, best-effort GET SSE, session id, DELETE. |
+| OAuth/headers | `oauth.rs`, `headers.rs` | PKCE/token files, env header references, redaction. |
+| Schemas | `tool_schema.rs` | Name validation and provider JSON schema conversion. |
 
 ## CONVENTIONS
-- MCP protocol version pinned `2025-03-26`. Reject unsupported versions at initialize.
-- Tool names validated: non-empty, ASCII alphanumeric plus `_`/`-`, no `__`.
-- Qualified names use `mcp__server__tool` and cap at 64 bytes.
-- Duplicate qualified tool names are config errors.
-- One bad server does not break other configured servers.
-- Stdio uses newline-delimited JSON-RPC over child stdin/stdout.
-- Stdio frame cap is 1 MiB.
-- Stdio reader thread fails all pending requests on EOF.
-- HTTP uses Streamable HTTP with session ID header.
-- HTTP POST returns JSON or SSE.
-- HTTP GET opens notification SSE best-effort; tolerate 404/405.
-- All transports support cancellation through `AgentCancellation` checks in send-request loops.
-- Timeout comes from config `timeout`; default is `DEFAULT_MCP_TIMEOUT_SECONDS`.
-- Timeout fails in-flight request and terminates connection.
-- OAuth tokens stored at `$MC_HOME/mcp-tokens/{server}.json`.
-- OAuth token files require 0600 permissions and cross-process file lock.
-- OAuth uses PKCE S256.
-- OAuth dynamic client registration used when no `client_id` configured.
-- OAuth refresh uses 60s expiry skew.
-- Discovery supports RFC 8414 and OIDC metadata.
-- Sensitive HTTP headers (`authorization`, `token`, `secret`, `api-key`) must use `{env:VAR}` syntax.
-- Literal sensitive header values are rejected.
-- Error messages sanitize URLs: strip userinfo, query, fragment.
-- Error messages redact header values and bearer tokens.
-- `Drop` shuts down connections: kill child process, join reader thread, DELETE HTTP session.
+- Protocol version is `2025-03-26`; reject unsupported initialization. Tool names are non-empty ASCII alphanumeric/underscore/hyphen, contain no `__`, and qualified names cap at 64 bytes.
+- A bad server is isolated. Duplicate qualified names are configuration errors. Provider-visible names use `mcp__server__tool`.
+- Stdio uses newline-delimited JSON-RPC with a 1 MiB frame cap; EOF fails pending requests and `Drop` kills/joins the child.
+- HTTP POST accepts JSON or SSE and carries the session id. HTTP GET opens notification SSE best effort; tolerate 404/405 and never block the POST request flow.
+- GET-SSE runs in an isolated Tokio current-thread runtime/thread because the core stays blocking. Cancellation and shutdown stop it; teardown sends DELETE for the HTTP session.
+- Request loops check `AgentCancellation`; configured timeout failure terminates the connection. OAuth token files use `$MC_HOME/mcp-tokens/`, locks, and `0600` permissions.
+- Sensitive headers require `{env:VAR}` references. Sanitize URL userinfo/query/fragment and header/token values in errors and debug output.
 
 ## ANTI-PATTERNS
-- Do not accept MCP tool names with `__`, slashes, or non-ASCII characters.
-- Do not bypass qualified name length cap.
-- Do not bypass route deduplication.
-- Do not store OAuth tokens without file lock.
-- Do not store OAuth tokens without 0600 permissions.
-- Do not combine static Authorization header with OAuth config.
-- Do not leak URLs with query/fragment in errors or Debug output.
-- Do not leak header values or bearer tokens in errors or Debug output.
-- Do not let HTTP GET SSE failure block POST request flow.
-- Do not skip cancellation checks in request loops.
-- Do not make MCP module types public; keep crate-private.
+- Do not bypass route validation, name/length checks, server isolation, cancellation, or connection teardown.
+- Do not store literal sensitive headers, unlocked/unprotected OAuth tokens, or URLs with secret query data in diagnostics.
+- Do not turn the GET notification stream into a shared async runtime or let its failure break POST tool calls.
+- Do not make MCP types public or leak tool definitions/credentials through logs and provider errors.

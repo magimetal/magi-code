@@ -2,49 +2,36 @@
 # src/providers KNOWLEDGE BASE
 
 ## OVERVIEW
-Provider transport/auth boundary for OpenAI Codex, first-class Anthropic API-key Messages API, and configured custom OpenAI-compatible endpoints. Owns request shape, stream parsing, retry/cancel semantics, sanitized errors, and model catalog fetches.
+Provider boundary for Codex OAuth, Anthropic API-key Messages API, and configured OpenAI-compatible/no-auth endpoints. Owns request bodies, headers, stream parsing, retry/cancel behavior, model catalogs, and redacted diagnostics.
 
 ## STRUCTURE
 ```text
 src/providers/
-├── mod.rs             # provider exports, IDs/default models, shared trait/types
-├── request.rs         # ProviderRequest, conversation/tool/result items, defaults
-├── stream/            # stream parser implementations and reasoning/tool assembly helpers
-├── openai_stream.rs   # shared OpenAI-family streaming attempts and semantic timeout
-├── transport.rs       # blocking reqwest transport, timeout/read-idle diagnostics
-├── error.rs           # provider error categories and redacted diagnostics
-├── prompt_dump.rs     # provider request preview path
-├── openai/            # Codex Responses API and custom compatible endpoints/catalog
-└── anthropic.rs       # Anthropic Messages API provider and stream parser
+├── mod.rs, request.rs       # provider trait/types, conversation/tool items
+├── openai/                  # Codex Responses and compatible endpoint logic
+├── stream/                  # stream parsers and event assembly
+├── openai_stream.rs         # OpenAI-family attempts and semantic timeout
+├── transport.rs, error.rs   # blocking HTTP and error categories
+├── prompt_dump.rs           # redacted request preview
+└── anthropic.rs             # Messages API and SSE parser
 ```
 
 ## WHERE TO LOOK
-| Need | File/dir | Contract |
+| Need | Location | Contract |
 |------|----------|----------|
-| Module surface | `mod.rs` | Provider exports, IDs, defaults, shared trait/types. Keep boundary crate-private unless tests prove public need. |
-| Request model | `request.rs` | Conversation items, tool mode, reasoning, text verbosity, cache key, default provider/model mapping. |
-| Stream events | `stream/`, `openai_stream.rs` | `ProviderEvent`, tool-call assembly, usage, reasoning summaries, buffer limits, semantic progress. |
-| HTTP boundary | `transport.rs` | Blocking `reqwest`, timeout threads, bounded/redacted error bodies, transport test doubles. |
-| Provider errors | `error.rs` | Retryability, sanitized diagnostics, user-visible failure categories. |
-| Prompt dump | `prompt_dump.rs` | Provider request preview path. Redaction still required. |
-| OpenAI family | `openai/` | Codex Responses API plus custom compatible chat-completions/responses bodies, headers, catalog. |
-| Anthropic | `anthropic.rs` | Messages API, API-key headers, SSE parser, tool-use/result shape, model catalog. |
+| Request shape | `request.rs`, `openai/`, `anthropic.rs` | Provider-specific conversation/tool/body fields. |
+| Stream events | `stream/`, `openai_stream.rs` | Text/reasoning/tool/usage/done ordering and assembly. |
+| HTTP | `transport.rs` | Blocking reqwest, read-idle watchdog, bounded error body. |
+| Auth/catalog | provider modules | Provider-keyed credentials and model fetches. |
 
 ## CONVENTIONS
-- Provider IDs own credential lanes: `openai-codex` uses provider-keyed OAuth/account data; `anthropic` uses `ANTHROPIC_API_KEY` or provider-keyed API-key records; custom providers use their configured env-var or no-auth mode.
-- OpenAI Codex uses ChatGPT/Codex OAuth/account headers. Custom compatible uses its configured endpoint and key/no-auth setting.
-- Anthropic uses `x-api-key` Messages API headers and never accepts OAuth or no-auth credentials.
-- Provider tool schemas live in request/body builders. Codex, Anthropic, and compatible shapes differ; do not normalize by wish.
-- Transport stays blocking `reqwest`. No casual async fork, no second stream driver.
-- Preserve event order: text deltas, reasoning summary deltas/completion, response items, tool calls, usage, done.
-- Preserve tool-call IDs and argument accumulation. Tool result replay depends on exact IDs.
-- Retry only before semantic progress. Cancellation checks must survive header wait, stream read, and backoff sleep.
-- Usage parsing matters for token reports and cache accounting; keep partial/final usage semantics distinct.
-- Transport diagnostics must be redacted before surfacing through errors, prompt dumps, fixtures, or catalog/debug paths.
+- Keep Codex OAuth/account headers, Anthropic `x-api-key`, and custom configured env/no-auth lanes separate.
+- Preserve text, reasoning, response item, tool-call, usage, and done ordering; keep call ids and accumulated arguments exact.
+- Retry only before semantic progress. The 120s read-idle diagnostic means no bytes; the 60s semantic-progress diagnostic means chunks arrived without parsed progress.
+- Keep transport timeout/cancel checks through header wait, stream read, and backoff. Sanitize bodies, URLs, headers, prompt dumps, and catalog errors.
+- Provider internals stay crate-private; normalize events upward without moving body/header quirks into agent, CLI, or TUI.
 
 ## ANTI-PATTERNS
-- Do not route global or Codex OAuth credentials into Anthropic or custom compatible transports; use each provider's configured auth lane.
-- Do not reorder stream events, collapse tool-call chunks early, drop `call_id`, or emit `Done` before terminal completion.
-- Do not broaden retry buffering, wall timeouts, idle timeouts, semantic timeouts, or buffer caps without focused cancellation/redaction tests.
-- Do not push provider-specific body/header quirks into CLI/TUI/agent dispatch; keep shape code here.
-- Do not persist prompt dumps or diagnostics with secrets, raw bearer headers, auth codes, account ids, or credential JSON.
+- Do not route Codex/global credentials into Anthropic or custom providers.
+- Do not emit `Done` early, drop call ids, collapse tool chunks prematurely, or widen retry/buffer/timeout caps without tests.
+- Do not expose raw bearer headers, auth codes, account ids, credential JSON, or prompt dumps.

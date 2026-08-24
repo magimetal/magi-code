@@ -2,34 +2,30 @@
 # src/output KNOWLEDGE BASE
 
 ## OVERVIEW
-Normalized output surface between agent/tool/runtime events and terminal/TUI presentation: event DTOs, redaction, streaming redactor, CLI transcript renderers, pending activity/tool summaries.
+Normalized output seam between runtime events and CLI/TUI presentation: event DTOs, redaction, streaming buffers, renderer projections, and bounded activity/tool summaries.
 
 ## STRUCTURE
 ```text
 src/output/
-├── mod.rs        # facade re-exports for events, redaction, renderers
-├── events.rs     # OutputEvent, ActivityEvent, InvocationMode, context/hook metadata
-├── redaction.rs  # credential-like key detection, sensitive text redaction, streaming buffers
-└── renderers/    # CLI/plain/rich transcript renderers and status labels
+├── mod.rs        # event/rendering facade
+├── events.rs     # OutputEvent, ActivityEvent, context/hook metadata
+├── redaction.rs  # sensitive-key detection and streaming redactor
+└── renderers/    # CLI/plain/rich transcript projection
 ```
 
 ## WHERE TO LOOK
-| Task | Location | Notes |
+| Need | Location | Notes |
 |------|----------|-------|
-| Event contract | `events.rs` | Agent/TUI/CLI normalized event payloads. |
-| Secret scrubbing | `redaction.rs` | `redact_sensitive_text`, `StreamingRedactor`, credential-key detection. |
-| CLI display | `renderers/cli.rs`, `renderers/rich.rs`, `renderers/plain.rs` | Human transcript projection. |
-| Tool/activity labels | `renderers/mod.rs` | Pending summaries and status labels. |
+| Event contract | `events.rs` | Agent/TUI/CLI normalized payloads. |
+| Secret scrubbing | `redaction.rs` | Text/key detection and cross-delta buffering. |
+| CLI display | `renderers/` | Plain/rich/CLI transcript and status labels. |
 
 ## CONVENTIONS
-- Output events are runtime/display seam; keep provider payloads, session JSONL, and TUI state separate.
-- Redact before terminal/TUI/test snapshot display when text may include credentials.
-- Keep streaming redaction stateful across deltas; hard stream boundaries must flush/clear callers' buffers.
-- Display summaries are bounded and factual; raw tool output stays in local display data or tool result caps.
-- Add tests when changing redaction patterns, event shapes, or renderer status text.
+- Keep output events, provider payloads, session JSONL, and TUI state as separate contracts.
+- Redact before terminal/TUI/snapshot display. Keep streaming redaction state across deltas and flush it at hard stream boundaries.
+- Display summaries are bounded and factual; raw tool output remains local display data or capped provider result content.
+- Renderer labels are presentation-only. Add focused tests for event shape, redaction, bounds, and status text changes.
 
 ## ANTI-PATTERNS
-- Do not leak API keys, OAuth tokens, auth codes, bearer headers, account IDs, or credential JSON through events/renderers.
-- Do not persist `OutputEvent` directly to JSONL; sessions own durable event shape.
-- Do not put provider request shaping, tool dispatch, or TUI layout state here.
-- Do not make renderer-specific labels part of provider-visible context.
+- Do not leak keys, tokens, auth codes, bearer headers, account ids, credential JSON, or unredacted sensitive URLs.
+- Do not persist `OutputEvent` directly, put provider request shaping/tool dispatch here, or expose renderer labels to provider context.

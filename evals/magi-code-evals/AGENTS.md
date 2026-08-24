@@ -2,59 +2,44 @@
 # evals/magi-code-evals KNOWLEDGE BASE
 
 ## OVERVIEW
-Separate Rust eval crate for magi-code prompt-guidance/tool-choice scoring; distinct from production runtime.
+Separate Rust eval crate for prompt guidance and tool-choice scoring. It builds a prompt fixture plus provider-visible tool schemas; it does not run production tools.
 
 ## STRUCTURE
-- `Cargo.toml` — crate metadata; `publish = false`; Rust 2024; eval-core dependency.
-- `Cargo.lock` — eval crate lockfile.
-- `README.md` — harness usage, provider credentials, case authoring rules.
-- `matrix.toml` — default model/provider matrix config.
-- `src/lib.rs` — public eval harness exports.
-- `src/main.rs` — CLI entry; single-provider run plus matrix mode.
-- `src/runner.rs` — loads cases, builds agent, writes report.
-- `src/matrix.rs` — matrix config and multi-model comparison runner.
-- `src/cases.rs` — RON case loading and eval-core case mapping.
-- `src/agent.rs` — magi-code prompt fixture + tool schema agent wrapper.
-- `src/fixture.rs` — prompt fixture extraction/loading.
-- `src/providers/` — Anthropic API-key, OpenAI Codex, and OpenAI-compatible/custom endpoint adapters.
-- `src/mock_exa.rs` — local mock for Exa-shaped responses.
-- `cases/` — tool-specific `.ron` eval cases.
-- `tests/` — parser, fixture, adapter, and case coverage tests.
-- `reports/` — generated reports; do not treat as source truth.
+```text
+evals/magi-code-evals/
+├── src/              # crate runner, fixture, cases, providers, reports
+├── cases/            # RON tool-choice cases; data only
+├── tests/            # parser/fixture/adapter/case coverage; no child guide
+├── reports/          # generated local reports, created on write if absent; not source truth
+├── matrix.toml       # provider/model matrix
+└── README.md         # usage, authoring, credentials, and bench workflow
+```
 
 ## WHERE TO LOOK
-- CLI flags: `src/main.rs`.
-- Single eval execution: `src/runner.rs`.
-- Matrix execution: `src/matrix.rs` and `matrix.toml`.
-- Case parsing/scoring: `src/cases.rs`.
-- Provider request shaping: `src/providers/`.
-- Prompt fixture behavior: `src/fixture.rs` and `src/agent.rs`.
-- Tool case examples: `cases/<tool>/basic.ron`.
-- Default parse/score verification: `tests/all_tool_cases.rs`.
-- Network-free provider tests: `tests/anthropic_adapter.rs`, `tests/mock_exa.rs`.
-- Live credentialed smoke tests: `tests/live_anthropic.rs`; not default expectation.
+| Need | Location | Notes |
+|------|----------|-------|
+| CLI and report flow | `src/main.rs`, `src/runner.rs` | Single-provider and matrix runs. |
+| Case parsing/scoring | `src/cases.rs` | Preserve RON expectation semantics. |
+| Prompt fixture | `src/fixture.rs`, `src/agent.rs` | Source bundle and schema boundary. |
+| Provider adapters | `src/providers/` | Anthropic, Codex, and compatible endpoints. |
+| Matrix | `src/matrix.rs`, `matrix.toml` | Comparison configuration and output. |
+| Skill bench | README and bench modules | Candidate is accepted only when score is strictly greater than baseline. |
 
 ## CONVENTIONS
-- Default tests stay network-free.
-- Live evals may need credentials; never require them for ordinary CI/local test pass.
-- Runner scores model tool choice and args only; it does not execute magi-code tools.
-- Matrix config lives under `evals/magi-code-evals/matrix.toml`.
-- Matrix CLI: `--matrix`, `--matrix-config`, `--matrix-cases`, `--matrix-report`.
-- Single run CLI: `--provider`, `--model`, `--cases`, `--report`.
-- Preserve eval-core RON expectation syntax exactly.
-- Valid expectation examples: `CalledTool(tool: "read")`, `CalledToolWith(tool: "read", args: {...})`.
-- Tool call count syntax: `ToolCallCount(tool: Some("read"), min: Some(1), max: Some(1))`.
-- No-call syntax: `NoToolCalls`.
-- Keep case names descriptive and stable; reports depend on readable names.
-- Use realistic instructions; ambiguity can be intentional signal.
-- After case edits, run `cargo test --manifest-path evals/magi-code-evals/Cargo.toml`.
+- Ordinary tests are network-free. Credentialed live runs are explicit and optional.
+- Scoring covers tool selection and arguments; cases never execute tools, shell commands, or scorers.
+- The provider-visible bundle must have one unique source for each included prompt/schema item; avoid duplicate fixture injection.
+- Upload is optional. Missing project id/key or an upload failure must leave the local report authoritative; read-only continuation may still produce the local result.
+- Keep case names stable and expectations explicit: `CalledTool`, `CalledToolWith`, `ToolCallCount`, and `NoToolCalls`.
+- Reports are generated artifacts. Do not treat them as current prompt source or silently loosen expectations to hide regressions.
 
 ## ANTI-PATTERNS
-- Do not import production runtime internals when fixture/schema boundary is enough.
-- Do not make default tests call external networks or real providers.
-- Do not commit API keys, OAuth tokens, account ids, bearer headers, or credential JSON.
-- Do not rewrite RON expectations into tuple/JSON-like syntax.
-- Do not silently loosen expectations to hide prompt regressions.
-- Do not execute tools from eval cases; scoring is selection/parameterization only.
-- Do not treat missing live credentials as harness failure.
-- Do not place matrix config outside this eval crate without explicit CLI path.
+- Do not import production runtime internals when the fixture/schema boundary is sufficient.
+- Do not require external networks or live credentials for default verification.
+- Do not auto-adopt a candidate, execute eval tools, or let upload replace a local report.
+- Do not commit keys, OAuth tokens, account ids, bearer headers, or credential JSON.
+
+## COMMANDS
+```bash
+cargo test --manifest-path evals/magi-code-evals/Cargo.toml
+```

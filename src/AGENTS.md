@@ -2,55 +2,42 @@
 # src KNOWLEDGE BASE
 
 ## OVERVIEW
-`src/` is runtime root: CLI, agent loop, provider streams, tools, sessions, prompt assembly, output rendering, and optional Mission Control TUI.
+`src/` is the runtime root: CLI routing, agent turns, provider transports, tools, sessions, prompt assembly, hooks, output, and Mission Control projection.
 
 ## STRUCTURE
 ```text
 src/
-├── lib.rs                  # crate entry boundary; small public API
-├── bin/magi-code.rs        # thin binary shim
-├── cli/                    # parsing, validation, mode/subcommand routing
-├── agent/                  # turn loop, prompt build, replay, tool lifecycle, cancellation
-├── providers/              # provider transports and stream parsing
-├── tools/                  # schemas, dispatch, cwd/root safety, display metadata
-├── sessions/ context/      # JSONL lifecycle, replay, cache keys, token budgets
-├── config/                 # settings/auth paths and schema
-├── output/ rendering/      # events, redaction, CLI renderers, markdown/code/diff projection
-├── tui/                   # Mission Control display/input/controller/state/render
-├── skills/ subagents/      # discovery and bounded child-agent execution
-├── commands/ hooks/ shell/ # slash commands, hook runtime, shell helpers
-├── mcp/                    # MCP client, OAuth, JSON-RPC, tool routing
-├── instructions/           # runtime instruction discovery/assembly
-└── herdr.rs                # herd/coordination reporting helpers
+├── lib.rs, bin/              # public entry and thin binary shim
+├── cli/, commands/           # flags, modes, slash-command routing
+├── agent/                    # turns, replay, tool lifecycle, cancellation
+├── providers/                # request bodies, auth, streams, timeouts
+├── tools/, shell/            # dispatch, filesystem/search, bounded processes
+├── sessions/, context/       # JSONL lifecycle, replay, budgets, cache context
+├── config/                   # MC_HOME, settings/auth, provider readiness
+├── output/, rendering/       # normalized events and terminal projection
+├── tui/                      # action/controller boundary and display projection
+├── instructions/, skills/    # runtime guidance discovery and assembly
+├── hooks/, mcp/, lsp/        # lifecycle hooks, MCP, diagnostics bridge
+└── subagents/                # bounded child-agent execution
 ```
 
 ## WHERE TO LOOK
-| Task | Location | Notes |
+| Need | Location | Notes |
 |------|----------|-------|
-| Entry/mode routing | `lib.rs`, `bin/`, `cli/` | CLI decides mode; semantics stay below. |
-| Parent agent setup | `agent/runner.rs` | Construction gate for prompt/tool/profile-ready agents. |
-| Turn execution | `agent/mod.rs`, `agent/tool_lifecycle.rs` | Provider stream → tool call → result → continuation. |
-| Provider request shape | `providers/` | Keep auth/header/body quirks provider-local. |
-| Tool safety/dispatch | `tools/`, `shell/` | Cwd bounds, schemas, processes, search, file tools. |
-| Session/replay/cache | `sessions/`, `context/`, `persistence.rs` | JSONL, sidecars, replay, atomic writes. |
-| Config/auth/models | `config/`, `login.rs`, `model_catalog.rs`, `thinking.rs` | MC_HOME and provider capabilities. |
-| Prompt inputs | `instructions/`, `skills/`, `subagents/`, `../prompts/` | Discovery/filtering before provider payload. |
-| User-visible output | `output/`, `rendering/`, `tool_display.rs` | Events, redaction, transcript renderers. |
-| Mission Control | `tui/` | Display/input state only; runtime owns execution truth. |
-| MCP servers | `mcp/` | Stdio/HTTP, OAuth PKCE, JSON-RPC, qualified routing. |
+| Entry/mode routing | `lib.rs`, `bin/`, `cli/` | Keep CLI glue above runtime policy. |
+| Turn execution | `agent/` | Provider stream, tool calls, continuation, persistence. |
+| Request/stream shape | `providers/` | Keep auth/body quirks provider-local. |
+| Tool safety | `tools/`, `shell/` | Cwd bounds, symlinks, locks, process cleanup, caps. |
+| Replay/cache | `sessions/`, `context/`, `persistence.rs` | Durable source versus derived context. |
+| Provider-visible inputs | `instructions/`, `skills/`, `../prompts/` | Ordering, filtering, and unique source. |
+| Display | `output/`, `rendering/`, `tui/` | Events and projection, not execution truth. |
 
 ## CONVENTIONS
-- Runtime stays blocking/synchronous unless ADR changes architecture.
-- `cli/` stays glue: parse, select mode, call runtime; no provider/tool/session policy here.
-- Keep provider details inside `providers/`; expose normalized events/errors upward.
-- Keep durable writes behind persistence/config/session write paths; preserve locking and atomic semantics.
-- Use typed structs across internal seams; keep loose JSON near provider/tool protocol edges.
-- TUI owns display/input state only. Shared runtime owns execution truth.
-- Prompt-visible changes need deterministic ordering and redaction review.
+- Keep typed internal seams and loose JSON at protocol edges. Preserve persistence, redaction, cancellation, and bounded-output contracts in the owning module.
+- `cli/` selects modes; it does not own provider, tool, session, or auth semantics. `tui/` displays worker/runtime events and does not become a second runner.
+- Public exports need integration-test or external-use evidence. Prompt-visible changes need deterministic ordering and focused verification.
 
 ## ANTI-PATTERNS
-- Do not bypass `agent/runner.rs` with ad hoc provider-driving loops.
-- Do not move provider/tool/session semantics into `cli/`.
-- Do not make async runtime changes without architecture decision update.
-- Keep cwd/root-sensitive behavior in owning modules with focused safety coverage.
-- Keep TUI persistence boundaries explicit when those seams change.
+- Do not bypass the agent runner with ad hoc provider loops or move provider/tool/session policy into CLI/TUI glue.
+- Do not add async side paths, unbounded channels, or unbounded child/process work without an architecture and safety decision.
+- Do not widen cwd/root access, skip atomic/locked writes, or persist display-only state.

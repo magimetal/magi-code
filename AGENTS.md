@@ -4,84 +4,84 @@
 
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-08-23T20:59:58Z
-**Commit:** 847e5bfd0
-**Branch:** worktree/quiet-field-1915
+**Generated:** 2026-08-24T18:57:08Z
+**Commit:** 93125cd49
+**Branch:** main
 
 ## OVERVIEW
-Rust 2024 local CLI coding-agent crate. Ships `magi-code` binary and `magi_code::run_from_env()` library entry.
+Rust 2024 / Rust 1.88 local coding-agent crate. Ships one `magi-code` binary and the `magi_code::run_from_env()` library entry.
 
-Runtime is blocking/synchronous: `reqwest::blocking`, threads, bounded channels, JSONL sessions, local tools, and optional Ratatui Mission Control TUI. Provider/tool/TUI/subagent internals stay crate-private unless tests prove public surface need.
+The production core is blocking and synchronous: `reqwest::blocking`, worker threads, crossbeam channels, bounded local tools, and JSONL sessions. The only async exception is the isolated Tokio current-thread runtime/thread used by MCP HTTP GET-SSE notification streams; it must not turn the core into an async runtime.
 
 ## STRUCTURE
 ```text
 magi-code/
-├── src/          # runtime code; read src/AGENTS.md before source edits
-│   ├── agent/                 # provider turn loop, tool lifecycle, replay, hooks, cancellation
-│   ├── tools/                 # built-in tool runtime, schemas, safety, bounded external bridges
-│   ├── providers/             # OpenAI Codex, Anthropic Messages API, custom OpenAI-compatible transports
-│   ├── sessions/              # JSONL sessions, metadata sidecars, titles, pruning, compaction
-│   ├── output/                # normalized output events, redaction, CLI transcript renderers
-│   ├── tui/                   # Mission Control TUI display/input/controller/state/render
-│   ├── mcp/                   # MCP stdio/HTTP client, OAuth, JSON-RPC, tool routing
-│   ├── hooks/                 # hook runtime: payload, lifecycle records, activity bridge
-│   ├── config/                # settings/auth paths, schemas, provider auth readiness
-│   └── herdr.rs               # herd/coordination reporting helpers
-├── prompts/      # provider-visible prompt/tool templates; read prompts/AGENTS.md before prompt edits
-├── docs/         # feature, PRD, ADR, RFC, and historical plan docs; read docs/AGENTS.md before governance/user docs
-├── tests/        # integration/public API checks
-├── scripts/      # profiling/cache-audit helpers
-├── config/       # example non-secret settings
-├── evals/        # eval harness crate (magi-code-evals)
-└── Cargo.toml    # single bin + library crate metadata
+├── src/              # CLI, agent loop, providers, tools, sessions, output, TUI
+│   ├── agent/        # turns, replay, tool lifecycle, hooks, cancellation
+│   ├── providers/    # Codex, Anthropic, compatible transports and stream parsers
+│   ├── tools/        # built-in dispatch, filesystem, shell, search, MCP bridge
+│   ├── sessions/     # JSONL replay, metadata, pruning, compaction, titles
+│   ├── tui/          # controller/input/events, display state, Ratatui projection
+│   └── config/       # MC_HOME, settings/auth, provider readiness
+├── prompts/          # provider-visible templates and tool descriptions
+├── docs/             # shipped feature contracts and architecture history
+├── evals/            # separate `magi-code-evals` crate and cases
+├── tests/            # integration/public API checks; no child guides
+└── Cargo.toml        # single binary plus library metadata
 ```
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| Entrypoint | `src/lib.rs`, `src/bin/magi-code.rs`, `src/cli/mod.rs` | Binary enters through `run_from_env()`. |
-| CLI/auth/settings | `src/cli/`, `src/config/`, `src/login.rs`, `src/model_catalog.rs` | Clap/env/settings routing; Codex OAuth, Anthropic API-key auth, and configured custom-provider auth. |
-| Agent turn | `src/agent/` | Prompt assembly, provider stream, tool continuation, session persistence. |
-| Providers | `src/providers/` | OpenAI Codex, Anthropic Messages API, and custom OpenAI-compatible request/auth/stream paths. |
-| Tools/skills/subagents | `src/tools/`, `src/skills/`, `src/subagents/` | Built-in dispatch, cwd/root safety, bounded child runs. |
-| MCP servers | `src/mcp/` | Stdio/HTTP, OAuth PKCE, JSON-RPC, qualified routing. |
-| Rendering/output | `src/output/`, `src/rendering/`, `src/tui/render/` | Events, redaction, transcript projection. |
-| Governance | `docs/prd/`, `docs/adr/`, `docs/rfc/`, `docs/release.md` | Shipped scope and decisions; plans are historical. |
+| Entrypoint and mode routing | `src/lib.rs`, `src/bin/magi-code.rs`, `src/cli/` | Binary is a thin shim; `run_from_env()` owns process entry. |
+| Agent turn | `src/agent/` | Prompt/replay → provider stream → tool lifecycle/continuation. |
+| Provider transport | `src/providers/` | Provider-specific bodies, auth, SSE, retry, timeout, and redacted errors. |
+| Durable state | `src/sessions/`, `src/config/`, `src/persistence.rs` | JSONL/sidecars, settings/auth, locks, atomic writes. |
+| Built-in tools | `src/tools/`, `src/shell/` | Cwd containment, symlink/write safety, caps, process cleanup. |
+| MCP | `src/mcp/` | Stdio and Streamable HTTP POST JSON/SSE plus best-effort GET SSE. |
+| Output and CLI rendering | `src/output/`, `src/rendering/` | Normalized events, redaction, terminal projection. |
+| Mission Control | `src/tui/` | Worker-fed display projection; read its local guide before TUI edits. |
+| Provider-visible inputs | `prompts/`, `src/instructions/`, `src/skills/`, `src/subagents/` | Ordering and redaction affect model behavior. |
+| Governance | `docs/prd/`, `docs/adr/`, `docs/features/`, `docs/rfc/` | Plans are history, not shipped truth. |
 
 ## CODE MAP
-| Symbol | Type | Location | Role |
-|--------|------|----------|------|
-| `run_from_env` | fn | `src/lib.rs` | Public binary entry. |
-| `CliArgs` / `run` | struct/fn | `src/cli/mod.rs` | Mode routing and CLI flags. |
-| `AgentSession` | struct | `src/agent/mod.rs` | Main turn/session boundary. |
-| `OpenAiCodexProvider` / `OpenAiCompatibleProvider` | structs | `src/providers/openai/` | Codex OAuth transport and configured compatible endpoints. |
-| `AnthropicProvider` | struct | `src/providers/anthropic.rs` | Anthropic Messages API-key transport and SSE parser. |
-| `ToolRuntime` | struct | `src/tools/runtime.rs` | Built-in tool runtime state and safety settings. |
-| `McpManager` | struct | `src/mcp/manager.rs` | MCP server registry and qualified tool routing. |
-| `HookRuntime` | struct | `src/hooks/runtime.rs` | Hook execution and redacted lifecycle payloads. |
-| `SessionManager` / `Session` | structs | `src/sessions/manager.rs` | JSONL session lifecycle. |
+| Symbol | Location | Role |
+|--------|----------|------|
+| `run_from_env` | `src/lib.rs` | Public process/library entry. |
+| `CliArgs` / `run` | `src/cli/mod.rs` | Parse flags and route CLI modes. |
+| `AgentSession` | `src/agent/mod.rs` | Turn/session boundary and provider continuation. |
+| `OpenAiCodexProvider` / `OpenAiCompatibleProvider` | `src/providers/openai/` | OAuth Codex and configured compatible transports. |
+| `AnthropicProvider` | `src/providers/anthropic.rs` | API-key Messages API transport and parser. |
+| `ToolRuntime` | `src/tools/runtime.rs` | Tool safety settings, cwd/root, locks, and limits. |
+| `McpManager` | `src/mcp/manager.rs` | Server registry, qualified routes, provider schemas. |
+| `HookRuntime` | `src/hooks/runtime.rs` | Hook execution, redacted payloads, lifecycle records. |
+| `SessionManager` / `Session` | `src/sessions/manager.rs` | JSONL session lifecycle and scope. |
+| `MissionControlApp` / `MissionControlState` | `src/tui/controller/`, `src/tui/state/` | Action/worker controller and display-only projection. |
 
 ## CONVENTIONS
-- User-visible flags, slash commands, auth, output, sessions, prompts, skills, rendering, and limits: update README plus focused tests.
-- Durable writes go through `persistence::atomic_write*`; preserve auth/settings/session locking.
-- Public exports in `src/lib.rs` need integration-test or external-use evidence.
-- Prompt templates are runtime inputs. Treat them as provider-visible code.
-- Provider auth is explicit: `openai-codex` uses OAuth, `anthropic` uses an API key, and custom providers use their configured env var or no-auth mode.
-- `MC_HOME` selection happens before settings reads. `settings.json` is non-secret; `auth.json` is protected.
+- Agent flow is runner → prompt/replay → provider stream → tool lifecycle → continuation. Persist user input before the provider; persist each tool call before its result. Check cancellation at stream, tool, continuation, and completion boundaries.
+- The output sink must accept an assistant delta before internal output/turn/chunk state advances. A rejected delta does not advance session or internal state.
+- Provider retries happen only before semantic progress. Preserve transport read-idle and semantic-progress timeout diagnostics; do not confuse bytes with parsed text, reasoning, tool, usage, or done events.
+- `openai-codex` uses OAuth, `anthropic` uses an API key, and configured OpenAI-compatible providers use their named env var or explicit no-auth mode. Keep request bodies and stream parsers provider-local.
+- `MC_HOME` is selected before settings reads. `settings.json` is non-secret; protected `auth.json`, MCP tokens, and session writes use locks, permissions, redaction, and atomic/durable paths.
+- Sessions are bounded JSONL replay. Metadata is a cache. Preserve explicit event types, provider-visible replay ordering, malformed-line redaction, and partial cancelled/failed assistant text.
+- Tool paths enforce canonical containment, symlink/write safety, mutation locking, bounded output, and process-tree cleanup. Canonical tool names, schemas, aliases, metadata, and order are stable contracts.
+- TUI state is display-only. Workers own execution; the bounded event channel is 1024, critical sends report saturation, previews are best effort, and the UI drain budget is 128 events or 2ms. Controller actions own lifecycle/state effects; render is pure projection.
+- Prompt templates and skill/agent bundles are runtime inputs. Keep provider-visible source unique and ordered; local display metadata, hooks, raw outputs, and TUI state stay local.
 
 ## ANTI-PATTERNS (THIS PROJECT)
-- Do not log, fixture, snapshot, or document credentials, bearer headers, account ids, or auth codes.
-- Do not widen cwd/root access, shell execution, subagent limits, provider loops, hook payloads, or event channels without safety coverage.
-- Do not serialize TUI focus/layout/render state into sessions or provider payloads.
-- Do not bypass MCP route validation or hook payload redaction.
-- Do not add another Cargo binary target.
-- Do not treat `docs/plans` as shipped truth when source, README, decisions, or tests disagree.
+- Do not add a second binary target, casual async runtime, unbounded channel, provider loop, shell/process tree, cwd/root escape, or tool output path.
+- Do not log or fixture credentials, bearer headers, account ids, auth codes, raw session data, or secret provider responses.
+- Do not bypass MCP route validation, OAuth token locking/permissions, hook payload redaction, session append boundaries, or tool containment checks.
+- Do not serialize TUI focus/layout/render state or local display events into sessions or provider payloads.
+- Do not treat `docs/plans` or historical RFC/ADR text as current behavior without source/tests verification.
+- Do not treat Ratatui `TestBackend` as terminal compatibility evidence; TachyonFX was removed under ADR-0040 and is not an active effects architecture.
 
 ## UNIQUE STYLES
-- Project docs use compressed, telegraphic guidance.
-- Runtime stays blocking/synchronous; async requires architecture decision update.
-- JSONL sessions are durable replay format; keep fields explicit and redacted.
-- Hierarchical `AGENTS.md` files are generated; place manual memory in matching `AGENTS_CUSTOM.MD`.
+- Runtime internals remain crate-private unless integration tests or external use prove an export is needed.
+- Errors and diagnostics are bounded and redacted at the boundary that creates them.
+- TUI input/controller boundaries are action, reducer, and worker lifecycle boundaries—not generic direct state mutation.
+- MCP HTTP GET-SSE is best effort: isolate its current-thread Tokio runtime, honor cancellation/shutdown, and DELETE the HTTP session on teardown.
 
 ## COMMANDS
 ```bash
@@ -90,9 +90,12 @@ cargo check
 cargo test --quiet
 cargo clippy -- -D warnings
 cargo run --bin magi-code -- --help
+git diff --check
 ```
 
 ## NOTES
-- Live OAuth/provider/model-catalog smoke tests need credentials and network; default verification stays credential-free.
-- Distribution architecture uses Cargo reinstall; first crates.io publication remains manual and must not be claimed complete here.
-- Regenerate hierarchy with `$generate-agent-docs --create-new --filename=AGENTS.md --create-symlink=false`.
+- `repos/` contains tracked independent reference projects. Their local `AGENTS.md` files override this project's rules for work inside those projects; this hierarchy intentionally excludes them.
+- No guides belong under `tests/`, test subdirectories, `src/test_support`, agent/context/tool test directories, `prompts/tools`, eval data/test directories, `target/`, or any other unlisted path. Generated artifacts under `target/package/` are out of scope.
+- Eval skill-bench acceptance is strict: candidate score must be greater than baseline, never merely equal. The provider-visible bundle must have a unique source; upload is optional and read-only continuation must preserve the local report when project id/key are absent or upload fails.
+- Live OAuth/provider/model-catalog smoke tests need credentials and network; ordinary verification remains credential-free.
+- Regenerate with `$generate-agent-docs --create-new --filename=AGENTS.md --create-symlink=false`.

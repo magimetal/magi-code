@@ -2,38 +2,49 @@
 # docs KNOWLEDGE BASE
 
 ## OVERVIEW
-Governance docs and shipped user docs. PRD=scope, ADR=decision, RFC=design narrative, features=user behavior, plans=history.
+`docs/` records shipped feature contracts, product scope, architecture decisions, release policy, and implementation history for `magi-code`.
 
 ## STRUCTURE
 ```text
 docs/
-├── prd/       # product requirements, statuses, README index
-├── adr/       # architecture decisions, statuses, README index
-├── rfc/       # design narratives and RFC index
-├── features/  # user-facing behavior docs
-└── plans/     # historical sequencing; non-authoritative
+├── prd/          # product scope, acceptance criteria, lifecycle index
+├── adr/          # architecture decisions and supersession history
+├── features/     # current CLI, auth, tools, sessions, TUI, and workflow contracts
+├── plans/        # implementation/audit history; not runtime authority
+├── rfc/          # design notes and historical rationale
+├── release.md    # crates.io release and verification policy
+└── supply-chain/ # dependency/build inventory notes
 ```
 
 ## WHERE TO LOOK
-| Doc type | Directory | Use |
-|----------|-----------|-----|
-| PRD | `prd/` | Product scope, acceptance criteria, lifecycle state. |
-| ADR | `adr/` | Architecture choice, tradeoffs, supersession trail. |
-| RFC | `rfc/` | Longer design narrative before/around implementation. |
-| Feature doc | `features/` | Shipped CLI, auth, settings, TUI, tools, sessions, prompts, limits. |
-| Plan | `plans/` | Execution history only; verify against source, README, tests. |
+| Need | Location | Notes |
+|------|----------|-------|
+| Shipped behavior | `../README.md`, `../src/`, `features/` | Source/tests win when records disagree. |
+| Product scope | `prd/` | Read lifecycle/index rows with the record. |
+| Architecture rationale | `adr/` | Decisions, consequences, and verification. |
+| User/maintainer contracts | `features/` | Bounded examples and troubleshooting. |
+| History | `rfc/`, `plans/` | Context only; plans are never runtime truth. |
+| Release/dependencies | `release.md`, `supply-chain/` | Follow exact scripts and approval gates. |
 
 ## CONVENTIONS
-- Keep PRD README index synchronized with every PRD status change.
-- Keep ADR README index synchronized with every ADR status change.
-- Cross-link PRD and ADR when product scope drives architecture decision.
-- Update README/features when shipped flags, slash commands, settings, auth, TUI, tools, sessions, prompts, or limits change.
-- Prefer current source, root README, and tests over stale design text.
-- Keep examples secret-free. Use placeholders, never live credentials.
+- PRDs and ADRs use numbered filenames plus synchronized README indexes and status history.
+- User-visible behavior changes update the root README and the relevant feature contract together.
+- Preserve historical wording; use supersession/status notes instead of rewriting old decisions into present tense.
+- Keep examples, evidence, and snapshots free of keys, tokens, account ids, auth codes, bearer headers, and raw session/provider data.
+- Check source and tests before copying a historical constraint into current guidance.
 
 ## ANTI-PATTERNS
-- Do not treat `docs/plans` as shipped truth.
-- Do not bury active requirements only in plans.
-- Do not change PRD/ADR/RFC status without matching index update.
-- Do not document flags, settings, auth flows, or tool limits without verifying shipped behavior.
-- Do not include API keys, OAuth tokens, refresh tokens, account ids, auth codes, bearer headers, or credential dumps.
+- Do not treat `docs/plans` or historical `docs/rfc` text as shipped behavior.
+- Do not copy retired `~/.mc`, TachyonFX, LSP-query, or Phase-1-only MCP claims without current source evidence.
+- Do not change a PRD/ADR status without its index update and required status-history entry.
+- Do not silently merge retained duplicate numeric records; use full filenames and index context.
+- Do not put secrets in docs or verification artifacts.
+
+## NOTES
+`~/.magi-code` and `MC_HOME` are current configuration paths; older `~/.mc` wording may be intentional historical record. The four high-volume governance directories have no local generated guide in this hierarchy; this parent is their applicable guidance.
+
+## COMMANDS
+```bash
+sh scripts/build-deps-inventory.sh
+git diff --check
+```

@@ -1,48 +1,30 @@
-# Benchmarking
+<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../../../../../AGENTS_CUSTOM.MD`-->
+# vendor/libghostty-vt/src/benchmark KNOWLEDGE BASE
 
-The benchmark tools are split into two roles:
+## OVERVIEW
+`ghostty-gen` creates synthetic corpora; `ghostty-bench` consumes them. Generation stays outside the measured benchmark step.
 
-- `ghostty-gen` generates synthetic input data.
-- `ghostty-bench` consumes existing input data and runs a benchmark.
+## WHERE TO LOOK
+| Need | Location | Notes |
+|------|----------|-------|
+| Build wiring | `src/build/GhosttyBench.zig` | Builds and installs both tools with the benchmark optimization path. |
+| Entry points | `src/main_gen.zig`, `src/main_bench.zig` | Separate corpus generation from measurement. |
+| Benchmark cases | `src/benchmark/` | Width, grapheme, screen clone, terminal parse/stream, symbols, and OSC cases. |
+| CLI/data options | `cli.zig`, `options.zig` | Input paths, flags, and terminal dimensions. |
 
-## Workflow
+## DATA AND MEASUREMENT
+- Generate data first, then run `ghostty-bench ... --data <path>`; `-` means stdin.
+- An omitted data path is an intentional no-op, not an implicit blocking read.
+- Never pipe generator output directly into the benchmark for comparisons.
+- Reuse the exact corpus, flags, and dimensions across revisions; keep large corpora outside the repository unless required.
+- Setup and teardown stay outside the measured step. Preserve intentional allocation/loop behavior.
 
-- For timing comparisons, generate data first and benchmark it later.
-- Do not pipe `ghostty-gen` directly into `ghostty-bench` when comparing
-  performance. That mixes generation cost into the measurement and makes
-  branch-to-branch comparisons noisy.
-- Reuse the exact same generated files when comparing revisions.
-- Prefer deterministic generation inputs such as fixed seeds when the
-  generator supports them.
-- Keep large generated benchmark corpora outside the repository unless the
-  change explicitly requires checked-in test data.
+## WORKFLOW
+- Build with `zig build -Demit-bench -Doptimize=ReleaseFast`.
+- Use `hyperfine` warmups and repeated runs; compare medians, not one sample.
+- Do not run benchmark processes concurrently on the same machine.
+- For branch comparisons, build and rename each branch's binary before identical runs.
 
-## Running Benchmarks
-
-- Prefer `hyperfine` to compare benchmark timings.
-- Benchmark the `ghostty-bench` command line, not the generator.
-- Use `ghostty-bench ... --data <path>` with pre-generated files.
-- Run multiple warmups and repeated measurements so branch comparisons are
-  based on medians instead of single runs.
-- When comparing branches, keep all benchmark inputs and CLI flags the same,
-  including terminal dimensions.
-- Never run multiple benchmarks in parallel on the same machine, as they will
-  interfere with each other and produce unreliable results.
-
-## Building
-
-- Build benchmark tools with `zig build -Demit-bench -Doptimize=ReleaseFast`.
-- On macOS, add `-Demit-macos-app=false` to avoid building the macOS app.
-- Make sure you specify `-Doptimize=ReleaseFast` when building benchmarks,
-  otherwise the debug build will be very slow and not representative of real
-  performance.
-
-## Comparing Branches
-
-- When comparing branches, switch to that branch, build the binary, then
-  rename it e.g. `zig-out/bin/ghostty-bench` to `zig-out/bin/ghostty-bench-branch1`.
-  Replace branch1 with something better.
-- Then switch to the other branch, build it, and rename it to
-  `zig-out/bin/ghostty-bench-branch2`. Replace branch2 with something better.
-- Then run all the benchmarks with `hyperfine` comparing the N binaries
-  we want to.
+## ANTI-PATTERNS (THIS PROJECT)
+- Do not change corpus, dimensions, flags, or setup timing while claiming a performance comparison.
+- Do not simplify a measured case without understanding the metric it isolates.
