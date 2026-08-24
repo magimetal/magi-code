@@ -7,6 +7,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ## [Unreleased]
 ### Fixed
 
+- Fixed bounded recovery for explicit tool-execution requests and procedural promises when configured, advertised tools produce zero protocol activity; structured activity and steering take precedence, with one canonical correction persisted safely for replay.
+- Fixed automatic session titles with automatic compaction by starting title generation after the first durable user input, preserving title attempts when the primary provider fails, and preventing stale Mission Control startup data from hiding newer titles.
 - Fixed dangling tool intent when a model explicitly promises or announces an immediate available tool invocation but emits no call by performing one bounded corrective continuation, recording the diagnostic for resume, and avoiding loops.
 
 ### Changed
@@ -18,6 +20,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added simultaneous percentage and fixed-token auto-compaction thresholds (PRD-0078; ADR-0057); either condition can trigger first, and diagnostics retain both configured values.
+- Added an `Alt-A` toggle to hide or show the entire Mission Control Activity column; hidden mode expands Transcript to full width, while contextual title and help hints keep restoration discoverable.
 - Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.
 - Added `tui.subagent_card_rows` to configure Mission Control subagent-card activity rows (default `5`, valid range `1` through `50`).
 - Mission Control transcript cards now show stable, right-aligned local timestamps, and restored sessions retain original event times.

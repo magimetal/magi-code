@@ -956,11 +956,7 @@ fn run_provider_once_streaming_inner(
             cwd: options.cwd,
             output_sink: reborrow_output_sink(&mut options.output_sink),
             cancellation: cancellation.clone(),
-            session_title_job: if auto_eligible {
-                None
-            } else {
-                title_job.take()
-            },
+            session_title_job: title_job.take(),
             semantic_progress_timeout: Some(settings.provider_stream.semantic_progress_timeout()),
             invocation_mode: options.invocation_mode,
             agent_id: options
@@ -1055,19 +1051,6 @@ fn run_provider_once_streaming_inner(
             }
             Err(error) => return Err(error),
         };
-        if auto_eligible
-            && let Some(mut job) = title_job.take()
-            && let Some(session) = options.session
-            && let Ok(metadata) =
-                crate::sessions::titles::should_start_title_generation_metadata(session)
-            && metadata.latest_title.is_none()
-            && metadata.user_input_count == 1
-        {
-            if let Some(first_prompt) = metadata.first_user_input_text {
-                job.first_prompt = first_prompt;
-            }
-            let _ = crate::sessions::titles::spawn_background(job).join();
-        }
         let persistence_degraded = output.persistence_degraded;
         let recovered_incomplete_stream = output.recovered_incomplete_stream;
         let auto_compaction_blocked_by_recovery = output.auto_compaction_blocked_by_recovery;
@@ -2128,6 +2111,73 @@ mod primary_agent_tests {
             &crate::skills::SkillDiscovery::default(),
             options,
         )
+    }
+    #[test]
+    fn auto_compaction_forwards_title_job_before_primary_provider_error() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(
+            vec![Err("primary provider failed"), Err("title provider failed")],
+            true,
+        );
+        let (config, mut settings, _) = prepare_auto_compact_fixture(&temp, &base_url, 400_000);
+        let provider = config.provider_id().to_string();
+        settings.session_titles = crate::config::SessionTitleSettings {
+            enabled: true,
+            provider: Some(provider),
+            model: Some("test-model".to_string()),
+        };
+        crate::config::write_settings(&config.paths, &settings).unwrap();
+        let session = crate::sessions::SessionManager::new(config.paths.sessions.clone())
+            .create()
+            .unwrap();
+        let mut sink = AutoCompactSink::default();
+
+        let error =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap_err()
+                .to_string();
+
+        assert!(error.contains("status 400"), "{error}");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let events = loop {
+            let events = session.read_events().unwrap();
+            if events.iter().any(|event| {
+                event.event_type == "diagnostic"
+                    && event.payload["category"] == "session_title_generation"
+                    && event.payload["reason"] == "failed"
+            }) {
+                break events;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "title generation did not start: {events:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+
+        assert!(events.iter().any(|event| event.event_type == "user_input"));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| {
+                    event.event_type == "diagnostic"
+                        && event.payload["category"] == "session_title_generation"
+                })
+                .count(),
+            1
+        );
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| {
+                    String::from_utf8_lossy(request)
+                        .contains("Infer a title from this initial user request")
+                })
+                .count(),
+            1
+        );
     }
 
     #[test]
