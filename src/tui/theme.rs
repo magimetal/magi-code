@@ -46,6 +46,16 @@ pub(crate) const MATRIX_GREEN: MissionControlTheme = MissionControlTheme {
     lavender_cool: Color::Rgb(0xd6, 0xcc, 0xff),
 };
 
+pub(crate) const FAST_MODE_RAINBOW_PALETTE: [Color; 7] = [
+    Color::Rgb(0xff, 0x5f, 0x5f),
+    Color::Rgb(0xff, 0xaf, 0x5f),
+    Color::Rgb(0xff, 0xff, 0x5f),
+    Color::Rgb(0x5f, 0xff, 0x7f),
+    Color::Rgb(0x5f, 0xff, 0xff),
+    Color::Rgb(0x5f, 0x9f, 0xff),
+    Color::Rgb(0xdf, 0x7f, 0xff),
+];
+
 impl MissionControlTheme {
     pub(crate) const fn app(self) -> Style {
         Style::new().fg(self.text).bg(self.background)

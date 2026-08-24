@@ -764,6 +764,10 @@
     "OpenAiCodexSettings": {
       "type": "object",
       "properties": {
+        "fast_mode": {
+          "type": "boolean",
+          "default": false
+        },
         "text_verbosity": {
           "$ref": "#/$defs/TextVerbosity",
           "default": "low"

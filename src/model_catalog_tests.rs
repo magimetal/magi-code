@@ -1613,6 +1613,103 @@ fn cached_model_context_window_reads_selected_catalog_entry() {
 }
 
 #[test]
+fn codex_fast_service_tier_resolution_honors_metadata_and_version_boundaries() {
+    let mut explicit = ModelCatalogEntry::new_codex("gpt-5.3");
+    explicit.service_tiers = Some(vec![ModelCatalogServiceTier {
+        id: "priority".to_string(),
+        name: "FaSt".to_string(),
+        description: None,
+    }]);
+    assert_eq!(
+        resolve_codex_fast_service_tier(providers::OPENAI_CODEX_PROVIDER, "gpt-5.3", &explicit),
+        Some("priority".to_string())
+    );
+
+    let mut explicit_empty = ModelCatalogEntry::new_codex("gpt-5.6");
+    explicit_empty.service_tiers = Some(Vec::new());
+    assert_eq!(
+        resolve_codex_fast_service_tier(
+            providers::OPENAI_CODEX_PROVIDER,
+            "gpt-5.6",
+            &explicit_empty,
+        ),
+        None
+    );
+
+    for (model, expected) in [
+        ("gpt-5.3", None),
+        ("gpt-5.4", Some("fast")),
+        ("gpt-5.4-preview", Some("fast")),
+        ("gpt-6.0-future", Some("fast")),
+        ("sol", Some("fast")),
+        ("terra", Some("fast")),
+        ("luna", Some("fast")),
+        ("gpt-5.6", Some("fast")),
+        ("gpt-5", None),
+        ("not-gpt-5.5", None),
+        ("gpt-5.4x", None),
+    ] {
+        let entry = ModelCatalogEntry::new_codex(model);
+        assert_eq!(
+            resolve_codex_fast_service_tier(providers::OPENAI_CODEX_PROVIDER, model, &entry),
+            expected.map(str::to_string),
+            "model={model}"
+        );
+    }
+    let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
+    assert_eq!(
+        resolve_codex_fast_service_tier("openai", "gpt-5.5", &entry),
+        None
+    );
+}
+
+#[test]
+fn cached_codex_fast_service_tier_resolves_alias_from_catalog() {
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    write_catalog_cache(
+        &paths,
+        providers::OPENAI_CODEX_PROVIDER,
+        &[ModelCatalogEntry::new_codex("gpt-5.6-sol")],
+    )
+    .unwrap();
+
+    assert_eq!(
+        cached_codex_fast_service_tier(&paths, "sol"),
+        Some("fast".to_string())
+    );
+    assert_eq!(cached_codex_fast_service_tier(&paths, "gpt-5.3"), None);
+}
+
+#[test]
+fn cached_codex_fast_service_tier_falls_back_without_cache_or_matching_entry() {
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+
+    assert_eq!(
+        cached_codex_fast_service_tier(&paths, "gpt-5.4"),
+        Some("fast".to_string())
+    );
+    assert_eq!(cached_codex_fast_service_tier(&paths, "gpt-5.3"), None);
+
+    write_catalog_cache(
+        &paths,
+        providers::OPENAI_CODEX_PROVIDER,
+        &[ModelCatalogEntry::new_codex("gpt-5.3")],
+    )
+    .unwrap();
+    assert_eq!(
+        cached_codex_fast_service_tier(&paths, "gpt-5.4"),
+        Some("fast".to_string())
+    );
+
+    let mut explicit_empty = ModelCatalogEntry::new_codex("gpt-5.4");
+    explicit_empty.service_tiers = Some(Vec::new());
+    write_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER, &[explicit_empty]).unwrap();
+    assert_eq!(cached_codex_fast_service_tier(&paths, "gpt-5.4"), None);
+}
+
+#[test]
 fn cached_model_max_output_tokens_reads_selected_catalog_entry() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
@@ -2085,6 +2182,7 @@ fn custom_provider_missing_env_is_not_selectable_from_stale_cache() {
             input_cost: None,
             output_cost: None,
             modalities: None,
+            service_tiers: None,
         }],
     )
     .unwrap();

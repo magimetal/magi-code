@@ -1,7 +1,10 @@
 #![allow(deprecated)]
 use crate::{
     config::custom_provider_config::validate_custom_provider_settings,
-    persistence::{CrossProcessFileLock, atomic_write, in_process_file_lock},
+    persistence::{
+        CrossProcessFileLock, LOCK_WAIT_TIMEOUT, atomic_write, in_process_file_lock,
+        lock_mutex_until,
+    },
     subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH},
     thinking::ThinkingLevel,
 };
@@ -14,7 +17,7 @@ use std::{
     fs, io,
     net::IpAddr,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::{
@@ -87,6 +90,9 @@ impl OpenAiResponsesSettings {
 pub struct OpenAiCodexSettings {
     #[serde(default)]
     pub text_verbosity: TextVerbosity,
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schemars(!skip_serializing_if, default)]
+    pub fast_mode: bool,
 }
 
 impl OpenAiCodexSettings {
@@ -1708,49 +1714,47 @@ pub(crate) fn ensure_settings_schema_files(paths: &McPaths) -> anyhow::Result<()
         serde_json::to_string_pretty(&schema)?.as_bytes(),
     )?;
 
-    let settings_lock = settings_file_lock(&paths.settings_file)?;
-    let _settings_guard = settings_lock
-        .lock()
-        .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
-    let _file_guard = CrossProcessFileLock::acquire(&paths.settings_file)?;
-    let original = match fs::read_to_string(&paths.settings_file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let mut raw = serde_json::json!({});
-            insert_default_schema_ref_if_absent(&mut raw);
+    let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
+    with_settings_file_lock(&paths.settings_file, deadline, || {
+        let original = match fs::read_to_string(&paths.settings_file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let mut raw = serde_json::json!({});
+                insert_default_schema_ref_if_absent(&mut raw);
+                atomic_write(
+                    &paths.settings_file,
+                    serde_json::to_string_pretty(&raw)?.as_bytes(),
+                )?;
+                return Ok(());
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to read {}", paths.settings_file.display()));
+            }
+        };
+
+        let mut raw: serde_json::Value = match serde_json::from_str(&original) {
+            Ok(value) => value,
+            Err(_) => return Ok(()),
+        };
+        if !raw.is_object() {
+            return Ok(());
+        }
+        let settings: Settings = match serde_json::from_value(raw.clone()) {
+            Ok(settings) => settings,
+            Err(_) => return Ok(()),
+        };
+        if validate_settings(&settings).is_err() {
+            return Ok(());
+        }
+        if insert_default_schema_ref_if_absent(&mut raw) {
             atomic_write(
                 &paths.settings_file,
                 serde_json::to_string_pretty(&raw)?.as_bytes(),
             )?;
-            return Ok(());
         }
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("failed to read {}", paths.settings_file.display()));
-        }
-    };
-
-    let mut raw: serde_json::Value = match serde_json::from_str(&original) {
-        Ok(value) => value,
-        Err(_) => return Ok(()),
-    };
-    if !raw.is_object() {
-        return Ok(());
-    }
-    let settings: Settings = match serde_json::from_value(raw.clone()) {
-        Ok(settings) => settings,
-        Err(_) => return Ok(()),
-    };
-    if validate_settings(&settings).is_err() {
-        return Ok(());
-    }
-    if insert_default_schema_ref_if_absent(&mut raw) {
-        atomic_write(
-            &paths.settings_file,
-            serde_json::to_string_pretty(&raw)?.as_bytes(),
-        )?;
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn write_file_if_changed(path: &Path, bytes: &[u8]) -> anyhow::Result<bool> {
@@ -1835,6 +1839,34 @@ pub(crate) fn load_config_with_settings(
     let (settings, session_settings) = read_settings_with_session_settings(&paths)?;
     let config = super::EffectiveConfig::from_loaded_settings(paths, cli, settings.clone())?;
     Ok((config, settings, session_settings))
+}
+
+pub(crate) fn fast_mode_enabled(paths: &McPaths) -> anyhow::Result<bool> {
+    Ok(read_settings_for_scope(paths, SettingsScope::Global)?
+        .openai_codex
+        .fast_mode)
+}
+
+pub(crate) fn set_fast_mode(paths: &McPaths, enabled: bool) -> anyhow::Result<bool> {
+    update_settings_for_scope_preserving_unknown_top_level_fields(
+        paths,
+        SettingsScope::Global,
+        |settings| settings.openai_codex.fast_mode = enabled,
+    )?;
+    Ok(enabled)
+}
+
+pub(crate) fn toggle_fast_mode(paths: &McPaths) -> anyhow::Result<bool> {
+    let mut enabled = false;
+    update_settings_for_scope_preserving_unknown_top_level_fields(
+        paths,
+        SettingsScope::Global,
+        |settings| {
+            enabled = !settings.openai_codex.fast_mode;
+            settings.openai_codex.fast_mode = enabled;
+        },
+    )?;
+    Ok(enabled)
 }
 
 pub(crate) fn set_thinking_level(
@@ -2036,22 +2068,20 @@ pub(crate) fn update_settings_for_scope_preserving_unknown_top_level_fields(
 ) -> anyhow::Result<()> {
     prepare_settings_scope_dir(paths, scope)?;
     let target = settings_path_for_scope(paths, scope);
-    let settings_lock = settings_file_lock(&target)?;
-    let _settings_guard = settings_lock
-        .lock()
-        .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
-    let _file_guard = CrossProcessFileLock::acquire(&target)?;
-    let original = read_settings_text_or_empty(&target)?;
-    let mut raw: serde_json::Value = serde_json::from_str(&original)?;
-    if !raw.is_object() {
-        raw = serde_json::json!({});
-    }
-    let mut settings: Settings = serde_json::from_value(raw.clone())?;
-    mutate(&mut settings);
-    validate_settings(&settings)?;
-    update_raw_from_settings(&mut raw, &settings, scope)?;
-    atomic_write(&target, serde_json::to_string_pretty(&raw)?.as_bytes())?;
-    Ok(())
+    let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
+    with_settings_file_lock(&target, deadline, || {
+        let original = read_settings_text_or_empty(&target)?;
+        let mut raw: serde_json::Value = serde_json::from_str(&original)?;
+        if !raw.is_object() {
+            raw = serde_json::json!({});
+        }
+        let mut settings: Settings = serde_json::from_value(raw.clone())?;
+        mutate(&mut settings);
+        validate_settings(&settings)?;
+        update_raw_from_settings(&mut raw, &settings, scope)?;
+        atomic_write(&target, serde_json::to_string_pretty(&raw)?.as_bytes())?;
+        Ok(())
+    })
 }
 
 fn settings_path_for_scope(paths: &McPaths, scope: SettingsScope) -> PathBuf {
@@ -2119,7 +2149,12 @@ fn update_raw_from_settings(
     settings: &Settings,
     scope: SettingsScope,
 ) -> anyhow::Result<()> {
-    let openai_codex = serde_json::to_value(&settings.openai_codex)?;
+    let openai_codex = group_value_preserving_unknowns_except(
+        raw,
+        "openai_codex",
+        &settings.openai_codex,
+        KNOWN_OPENAI_CODEX_KEYS,
+    )?;
     let selected_model = serde_json::to_value(&settings.selected_model)?;
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let mcp_servers = serde_json::to_value(&settings.mcp_servers)?;
@@ -2139,6 +2174,8 @@ fn update_raw_from_settings(
     let provider_stream = serde_json::to_value(&settings.provider_stream)?;
     let ttsr = serde_json::to_value(&settings.ttsr)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
+    let preserve_openai_codex =
+        raw_group_has_unknown_fields(raw, "openai_codex", KNOWN_OPENAI_CODEX_KEYS);
     let preserve_tools = raw_group_has_unknown_fields(raw, "tools", KNOWN_TOOL_KEYS);
     let preserve_subagents = raw_group_has_unknown_fields(raw, "subagents", KNOWN_SUBAGENTS_KEYS);
     let preserve_models = raw_group_has_unknown_fields(raw, "models", KNOWN_MODELS_KEYS);
@@ -2157,7 +2194,7 @@ fn update_raw_from_settings(
     } else {
         object.insert("selected_model".to_string(), selected_model);
     }
-    if settings.openai_codex.is_default() {
+    if settings.openai_codex.is_default() && !preserve_openai_codex {
         object.remove("openai_codex");
     } else {
         object.insert("openai_codex".to_string(), openai_codex);
@@ -2276,6 +2313,13 @@ fn read_settings_with_session_settings(
     paths: &McPaths,
 ) -> anyhow::Result<(Settings, SessionSettings)> {
     let mut raw = read_settings_json_or_empty(&paths.settings_file)?;
+    let global_fast_mode = raw
+        .get("openai_codex")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|openai_codex| openai_codex.get("fast_mode"))
+        .map(|value| serde_json::from_value::<bool>(value.clone()))
+        .transpose()?
+        .unwrap_or(false);
     let local_path = paths
         .local_settings_file
         .as_ref()
@@ -2291,7 +2335,8 @@ fn read_settings_with_session_settings(
         .map(serde_json::from_value)
         .transpose()?
         .unwrap_or_default();
-    let settings: Settings = serde_json::from_value(raw)?;
+    let mut settings: Settings = serde_json::from_value(raw)?;
+    settings.openai_codex.fast_mode = global_fast_mode;
     validate_settings(&settings)?;
     Ok((settings, session_settings))
 }
@@ -2300,18 +2345,16 @@ fn read_settings_with_session_settings(
 pub(crate) fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
     validate_settings(settings)?;
     fs::create_dir_all(&paths.root)?;
-    let settings_lock = settings_file_lock(&paths.settings_file)?;
-    let _settings_guard = settings_lock
-        .lock()
-        .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
-    let _file_guard = CrossProcessFileLock::acquire(&paths.settings_file)?;
-    let mut raw = serde_json::to_value(settings)?;
-    insert_default_schema_ref_if_absent(&mut raw);
-    atomic_write(
-        &paths.settings_file,
-        serde_json::to_string_pretty(&raw)?.as_bytes(),
-    )?;
-    Ok(())
+    let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
+    with_settings_file_lock(&paths.settings_file, deadline, || {
+        let mut raw = serde_json::to_value(settings)?;
+        insert_default_schema_ref_if_absent(&mut raw);
+        atomic_write(
+            &paths.settings_file,
+            serde_json::to_string_pretty(&raw)?.as_bytes(),
+        )?;
+        Ok(())
+    })
 }
 
 fn preserve_explicit_empty_disabled_list(
@@ -2320,36 +2363,35 @@ fn preserve_explicit_empty_disabled_list(
     kind: SettingsListKind,
 ) -> anyhow::Result<()> {
     let target = settings_path_for_scope(paths, scope);
-    let settings_lock = settings_file_lock(&target)?;
-    let _settings_guard = settings_lock
-        .lock()
-        .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
-    let _file_guard = CrossProcessFileLock::acquire(&target)?;
-    let mut raw = read_settings_json_or_empty(&target)?;
-    if !raw.is_object() {
-        raw = serde_json::json!({});
-    }
-    let (group, key) = match kind {
-        SettingsListKind::Skills => ("skills", "disabled"),
-        SettingsListKind::Tools => ("tools", "disabled"),
-        SettingsListKind::Subagents => ("subagents", "disabled"),
-        SettingsListKind::Models => ("models", "disabled"),
-    };
-    let object = raw.as_object_mut().expect("settings raw object");
-    let group_value = object
-        .entry(group.to_string())
-        .or_insert_with(|| serde_json::json!({}));
-    if !group_value.is_object() {
-        *group_value = serde_json::json!({});
-    }
-    group_value
-        .as_object_mut()
-        .expect("settings group object")
-        .insert(key.to_string(), serde_json::Value::Array(Vec::new()));
-    atomic_write(&target, serde_json::to_string_pretty(&raw)?.as_bytes())?;
-    Ok(())
+    let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
+    with_settings_file_lock(&target, deadline, || {
+        let mut raw = read_settings_json_or_empty(&target)?;
+        if !raw.is_object() {
+            raw = serde_json::json!({});
+        }
+        let (group, key) = match kind {
+            SettingsListKind::Skills => ("skills", "disabled"),
+            SettingsListKind::Tools => ("tools", "disabled"),
+            SettingsListKind::Subagents => ("subagents", "disabled"),
+            SettingsListKind::Models => ("models", "disabled"),
+        };
+        let object = raw.as_object_mut().expect("settings raw object");
+        let group_value = object
+            .entry(group.to_string())
+            .or_insert_with(|| serde_json::json!({}));
+        if !group_value.is_object() {
+            *group_value = serde_json::json!({});
+        }
+        group_value
+            .as_object_mut()
+            .expect("settings group object")
+            .insert(key.to_string(), serde_json::Value::Array(Vec::new()));
+        atomic_write(&target, serde_json::to_string_pretty(&raw)?.as_bytes())?;
+        Ok(())
+    })
 }
 
+const KNOWN_OPENAI_CODEX_KEYS: &[&str] = &["text_verbosity", "fast_mode"];
 const KNOWN_TOOL_KEYS: &[&str] = &[
     "read",
     "view_image",
@@ -2362,6 +2404,7 @@ const KNOWN_TOOL_KEYS: &[&str] = &[
     "list_files",
     "repo_map",
     "ast_grep",
+    "web_extract",
     "bash",
     "subagents",
     "parallel_subagents",
@@ -2383,6 +2426,15 @@ fn group_value_preserving_unknowns<T: Serialize>(
     group: &str,
     value: &T,
 ) -> anyhow::Result<serde_json::Value> {
+    group_value_preserving_unknowns_except(raw, group, value, &[])
+}
+
+fn group_value_preserving_unknowns_except<T: Serialize>(
+    raw: &serde_json::Value,
+    group: &str,
+    value: &T,
+    excluded_keys: &[&str],
+) -> anyhow::Result<serde_json::Value> {
     let mut next_value = serde_json::to_value(value)?;
     let Some(original) = raw.get(group).and_then(serde_json::Value::as_object) else {
         return Ok(next_value);
@@ -2391,7 +2443,9 @@ fn group_value_preserving_unknowns<T: Serialize>(
         return Ok(next_value);
     };
     for (key, value) in original {
-        next.entry(key.clone()).or_insert_with(|| value.clone());
+        if !excluded_keys.contains(&key.as_str()) {
+            next.entry(key.clone()).or_insert_with(|| value.clone());
+        }
     }
     Ok(next_value)
 }
@@ -2479,11 +2533,47 @@ fn settings_file_lock(path: &Path) -> anyhow::Result<std::sync::Arc<std::sync::M
     in_process_file_lock(path, "settings")
 }
 
+fn with_settings_file_lock<T>(
+    target: &Path,
+    deadline: Instant,
+    operation: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let settings_lock = settings_file_lock(target)?;
+    let lock_label = format!("settings lock for {}", target.display());
+    let _settings_guard = lock_mutex_until(&settings_lock, deadline, &lock_label)?;
+    let _file_guard = CrossProcessFileLock::acquire_until(target, deadline)?;
+    operation()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     use std::path::PathBuf;
+
+    #[test]
+    fn settings_lock_timeout_does_not_invoke_operation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let settings_lock = settings_file_lock(&paths.settings_file).unwrap();
+        let _guard = settings_lock.lock().unwrap();
+        let mut invoked = false;
+
+        let error = with_settings_file_lock(&paths.settings_file, Instant::now(), || {
+            invoked = true;
+            fs::write(&paths.settings_file, b"unexpected")?;
+            Ok(())
+        })
+        .expect_err("held settings lock should time out");
+
+        assert!(
+            error
+                .to_string()
+                .contains("timed out waiting for settings lock")
+        );
+        assert!(!invoked);
+        assert!(!paths.settings_file.exists());
+    }
 
     fn read_settings_value(paths: &McPaths) -> serde_json::Value {
         serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap()
@@ -2730,6 +2820,18 @@ mod tests {
     }
 
     #[test]
+    fn checked_in_settings_schema_matches_generated_settings_schema() {
+        let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("state")
+            .join("settings.schema.json");
+        let checked_in: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(schema_path).unwrap()).unwrap();
+        let generated = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+
+        assert_eq!(checked_in, generated);
+    }
+
+    #[test]
     fn web_extract_ax_path_rejects_blank_and_accepts_relative_paths() {
         for path in ["", "   ", "\t\n"] {
             let raw = json!({
@@ -2757,10 +2859,12 @@ mod tests {
             Some(&json!(r"\S"))
         );
     }
+
     #[test]
     fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
         let absent: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(absent.openai_codex.text_verbosity, TextVerbosity::Low);
+        assert!(!absent.openai_codex.fast_mode);
         assert!(
             serde_json::to_value(&absent)
                 .unwrap()
@@ -2768,12 +2872,19 @@ mod tests {
                 .is_none()
         );
 
-        let medium: Settings =
-            serde_json::from_str(r#"{"openai_codex":{"text_verbosity":"medium"}}"#).unwrap();
+        let medium: Settings = serde_json::from_str(
+            r#"{"openai_codex":{"text_verbosity":"medium","fast_mode":true}}"#,
+        )
+        .unwrap();
         assert_eq!(medium.openai_codex.text_verbosity, TextVerbosity::Medium);
+        assert!(medium.openai_codex.fast_mode);
         assert_eq!(
             serde_json::to_value(&medium).unwrap()["openai_codex"]["text_verbosity"],
             "medium"
+        );
+        assert_eq!(
+            serde_json::to_value(&medium).unwrap()["openai_codex"]["fast_mode"],
+            true
         );
 
         let error =
@@ -2782,10 +2893,98 @@ mod tests {
                 .to_string();
         assert!(error.contains("expected one of"), "{error}");
 
-        let schema = serde_json::to_string(&schemars::schema_for!(Settings)).unwrap();
-        for value in ["openai_codex", "text_verbosity", "low", "medium", "high"] {
-            assert!(schema.contains(value), "schema missing {value}: {schema}");
+        let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+        let schema_text = schema.to_string();
+        for value in [
+            "openai_codex",
+            "text_verbosity",
+            "fast_mode",
+            "low",
+            "medium",
+            "high",
+        ] {
+            assert!(
+                schema_text.contains(value),
+                "schema missing {value}: {schema_text}"
+            );
         }
+    }
+
+    #[test]
+    fn checked_in_settings_schema_contains_fast_mode_boolean_default() {
+        let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("state")
+            .join("settings.schema.json");
+        let schema: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(schema_path).unwrap()).unwrap();
+        let fast_mode = schema
+            .pointer("/$defs/OpenAiCodexSettings/properties/fast_mode")
+            .expect("checked-in schema missing OpenAI Codex fast_mode");
+        assert_eq!(fast_mode["type"], "boolean");
+        assert_eq!(fast_mode["default"], false);
+    }
+
+    #[test]
+    fn fast_mode_helpers_use_global_scope_and_preserve_unknown_fields() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        paths.project_settings_file = temp.path().join("repo/.magi-code/settings.json");
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"future_setting":{"keep":true},"openai_codex":{"future_field":{"keep":true},"fast_mode":false}}"#,
+        )
+        .unwrap();
+        fs::write(
+            &paths.project_settings_file,
+            r#"{"openai_codex":{"fast_mode":true}}"#,
+        )
+        .unwrap();
+
+        assert!(!fast_mode_enabled(&paths).unwrap());
+        assert!(!read_settings(&paths).unwrap().openai_codex.fast_mode);
+        assert!(set_fast_mode(&paths, true).unwrap());
+        assert!(fast_mode_enabled(&paths).unwrap());
+
+        let global: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(global["future_setting"]["keep"], true);
+        assert_eq!(global["openai_codex"]["future_field"]["keep"], true);
+        assert_eq!(global["openai_codex"]["fast_mode"], true);
+
+        fs::write(
+            &paths.project_settings_file,
+            r#"{"openai_codex":{"fast_mode":false}}"#,
+        )
+        .unwrap();
+        assert!(read_settings(&paths).unwrap().openai_codex.fast_mode);
+    }
+
+    #[test]
+    fn fast_mode_false_update_does_not_restore_stale_known_value() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"openai_codex":{"fast_mode":true,"future":{"keep":true}}}"#,
+        )
+        .unwrap();
+
+        assert!(fast_mode_enabled(&paths).unwrap());
+        assert!(!set_fast_mode(&paths, false).unwrap());
+        let persisted = read_settings_value(&paths);
+        assert!(persisted["openai_codex"].get("fast_mode").is_none());
+        assert_eq!(persisted["openai_codex"]["future"]["keep"], true);
+        assert!(!read_settings(&paths).unwrap().openai_codex.fast_mode);
+
+        assert!(set_fast_mode(&paths, true).unwrap());
+        assert!(!toggle_fast_mode(&paths).unwrap());
+        let reloaded = read_settings(&paths).unwrap();
+        assert!(!reloaded.openai_codex.fast_mode);
+        let persisted = read_settings_value(&paths);
+        assert_eq!(persisted["openai_codex"]["future"]["keep"], true);
     }
 
     #[test]
@@ -3464,6 +3663,37 @@ mod tests {
         let settings = read_settings(&paths).unwrap();
 
         assert_eq!(settings.no_color, Some(false));
+    }
+
+    #[test]
+    fn read_settings_local_fast_mode_uses_global_value_but_other_codex_fields_override() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        fs::write(
+            &paths.settings_file,
+            r#"{"openai_codex":{"fast_mode":false,"text_verbosity":"low","future_global":true}}"#,
+        )
+        .unwrap();
+        fs::write(
+            &local_settings,
+            r#"{"openai_codex":{"fast_mode":true,"text_verbosity":"high","future_project":true}}"#,
+        )
+        .unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+        assert!(!settings.openai_codex.fast_mode);
+        assert_eq!(settings.openai_codex.text_verbosity, TextVerbosity::High);
+
+        fs::write(
+            &paths.settings_file,
+            r#"{"openai_codex":{"fast_mode":true,"text_verbosity":"low"}}"#,
+        )
+        .unwrap();
+        fs::write(&local_settings, r#"{"openai_codex":{"fast_mode":false}}"#).unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+        assert!(settings.openai_codex.fast_mode);
+        assert_eq!(settings.openai_codex.text_verbosity, TextVerbosity::Low);
     }
 
     #[test]

@@ -9,11 +9,19 @@ use std::{
 static COMPACTION_ACTIVITY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 impl MissionControlApp {
+    pub(crate) fn compaction_settings_snapshot(&self) -> crate::config::Settings {
+        self.settings.clone()
+    }
+
     pub(crate) fn start_compaction(
         &mut self,
         custom_instructions: Option<String>,
         ui_state: &mut state::MissionControlState,
     ) {
+        if self.pending_fast_mode.is_some() {
+            ui_state.status = "fast mode persistence pending; action blocked".to_string();
+            return;
+        }
         let Some(session) = self.state.current_session.clone() else {
             let message =
                 "/compact requires an active persisted session; start without --no-session or run /new"
@@ -27,13 +35,7 @@ impl MissionControlApp {
             .clone()
             .unwrap_or_else(|| self.config.clone());
         active_config.model = Some(self.state.model.clone());
-        let settings = match crate::config::read_settings(&active_config.paths) {
-            Ok(settings) => settings,
-            Err(error) => {
-                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
-                return;
-            }
-        };
+        let settings = self.compaction_settings_snapshot();
         let refreshed_auth =
             match crate::compaction::refresh_active_auth_for_compaction_if_inherited(
                 &mut active_config,

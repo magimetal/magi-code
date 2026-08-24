@@ -8,11 +8,25 @@ use super::read::validate_session_id;
 pub(crate) const SESSION_ROOT_MODE: u32 = 0o700;
 pub(crate) const SESSION_FILE_MODE: u32 = 0o600;
 
+fn create_session_root(root: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true).mode(SESSION_ROOT_MODE);
+        builder.create(root)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(root)
+    }
+}
+
 pub(crate) fn prepare_session_root(root: &Path) -> anyhow::Result<()> {
     match fs::symlink_metadata(root) {
         Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir_all(root)?;
+            create_session_root(root)?;
             set_mode(root, SESSION_ROOT_MODE)?;
         }
         Err(error) => return Err(error.into()),
@@ -928,6 +942,84 @@ mod tests {
         let error = prepare_session_root(&root).unwrap_err().to_string();
         assert!(error.contains("magi-code sessions repair-permissions"));
         assert!(!error.contains("chmod"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_preparation_of_new_nested_root_is_owner_private() {
+        use std::{
+            os::unix::fs::MetadataExt,
+            sync::{Arc, Barrier},
+            thread,
+        };
+
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions").join("subagents");
+        let worker_count = 8;
+        let barrier = Arc::new(Barrier::new(worker_count));
+        let handles = (0..worker_count)
+            .map(|_| {
+                let barrier = Arc::clone(&barrier);
+                let root = root.clone();
+                thread::spawn(move || {
+                    barrier.wait();
+                    prepare_session_root(&root)
+                })
+            })
+            .collect::<Vec<_>>();
+
+        for handle in handles {
+            handle.join().unwrap().unwrap();
+        }
+
+        for path in [root.as_path(), root.parent().unwrap()] {
+            assert_eq!(
+                fs::symlink_metadata(path).unwrap().mode() & 0o777,
+                SESSION_ROOT_MODE
+            );
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn create_session_root_is_private_under_broad_umask() {
+        use std::{env, os::unix::fs::MetadataExt, process::Command};
+
+        const CHILD_ENV: &str = "MAGI_CODE_CREATE_SESSION_ROOT_CHILD";
+        const ROOT_ENV: &str = "MAGI_CODE_CREATE_SESSION_ROOT_PATH";
+
+        if env::var_os(CHILD_ENV).is_some() {
+            let root = PathBuf::from(env::var_os(ROOT_ENV).expect("child root path"));
+            // The child exits after this test, so its process-local umask needs no restoration.
+            unsafe { libc::umask(0o022) };
+            create_session_root(&root).unwrap();
+
+            for path in [root.parent().unwrap(), root.as_path()] {
+                assert_eq!(
+                    fs::symlink_metadata(path).unwrap().mode() & 0o777,
+                    SESSION_ROOT_MODE,
+                    "new session directory was not owner-private: {}",
+                    path.display()
+                );
+            }
+            return;
+        }
+
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions").join("subagents");
+        let test_name = "sessions::store::tests::create_session_root_is_private_under_broad_umask";
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env(CHILD_ENV, "1")
+            .env(ROOT_ENV, root.as_os_str())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "isolated child test failed with status {:?}\nstdout:\n{}\nstderr:\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[cfg(unix)]

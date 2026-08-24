@@ -943,3 +943,50 @@ fn empty_tool_activity_detail_has_explicit_empty_output() {
     let detail = state.selected_activity_text();
     assert!(detail.contains("Sanitized Output:"), "{detail}");
 }
+
+#[test]
+fn refresh_fast_mode_state_stores_controller_effectiveness() {
+    let mut state = MissionControlState::default();
+
+    state.refresh_fast_mode_state(true, false);
+    assert!(state.fast_mode_enabled);
+    assert!(!state.fast_mode_effective);
+
+    state.refresh_fast_mode_state(true, true);
+    assert!(state.fast_mode_enabled);
+    assert!(state.fast_mode_effective);
+
+    state.refresh_fast_mode_state(false, true);
+    assert!(!state.fast_mode_enabled);
+    assert!(!state.fast_mode_effective);
+}
+
+#[test]
+fn fast_mode_rainbow_gate_wraps_phase_and_preserves_it_when_ineligible() {
+    let mut state = MissionControlState {
+        provider: "openai-codex".to_string(),
+        model: "gpt-5.5".to_string(),
+        provider_ready: true,
+        color_enabled: true,
+        fast_mode_rainbow_phase: 6,
+        ..Default::default()
+    };
+    state.refresh_fast_mode_state(true, true);
+
+    assert!(state.fast_mode_rainbow_active());
+    assert!(state.advance_fast_mode_rainbow_phase());
+    assert_eq!(state.fast_mode_rainbow_phase, 0);
+
+    state.color_enabled = false;
+    assert!(!state.fast_mode_rainbow_active());
+    assert!(!state.advance_fast_mode_rainbow_phase());
+    assert_eq!(state.fast_mode_rainbow_phase, 0);
+
+    state.color_enabled = true;
+    state.provider_ready = false;
+    assert!(!state.fast_mode_rainbow_active());
+    state.provider_ready = true;
+    state.provider.clear();
+    state.model.clear();
+    assert!(!state.fast_mode_rainbow_active());
+}

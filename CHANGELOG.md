@@ -5,17 +5,20 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+
 ### Fixed
 
 - Fixed bounded recovery for explicit tool-execution requests and procedural promises when configured, advertised tools produce zero protocol activity; structured activity and steering take precedence, with one canonical correction persisted safely for replay.
 - Fixed automatic session titles with automatic compaction by starting title generation after the first durable user input, preserving title attempts when the primary provider fails, and preventing stale Mission Control startup data from hiding newer titles.
 - Fixed dangling tool intent when a model explicitly promises or announces an immediate available tool invocation but emits no call by performing one bounded corrective continuation, recording the diagnostic for resume, and avoiding loops.
+- Fixed automatic startup session pruning on Windows by removing expired sessions without attempting to open the sessions directory as a regular file.
 
 ### Changed
 
 - Updated agent tool guidance to favor bounded, focused discovery and reads while avoiding large batched or repeated output.
 - Mission Control now paints an interactive first frame while critical startup readiness loads and accepts one immutable startup prompt with deterministic draft, cancel, and slash-command behavior.
 - Mission Control uses a strict all-enabled-MCP readiness gate with terminal-first fatal cleanup, while other interfaces remain best effort; bounded input, drain, and fence behavior has a strict controlled TestBackend `<50 ms>` edit-receipt-to-completed-draw gate.
+- Simplified Mission Control Activity Tree tool labels by removing the redundant `tool •` prefix; selected detail and transcript labels remain unchanged.
 
 ### Removed
 
@@ -23,6 +26,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added global OpenAI Codex Fast mode via `/fast`, with catalog-advertised service tiers, a strict GPT-5.4+ fallback only when service-tier metadata or the catalog model entry is missing, snapshot propagation across eligible requests, and Mission Control async persistence with right-to-left rainbow feedback.
 - Added simultaneous percentage and fixed-token auto-compaction thresholds (PRD-0078; ADR-0057); either condition can trigger first, and diagnostics retain both configured values.
 - Added an `Alt-A` toggle to hide or show the entire Mission Control Activity column; hidden mode expands Transcript to full width, while contextual title and help hints keep restoration discoverable.
 - Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.
@@ -30,13 +34,6 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Mission Control transcript cards now show stable, right-aligned local timestamps, and restored sessions retain original event times.
 - Expanded optional, disabled-by-default local HERDR reporting with HERDR protocol state values (`idle`, `working`, and `blocked`), app-lifetime lifecycle messages/outcomes (`ready`, `thinking`, `running`, `done`, `cancelled`, and `needs attention`), a separate final `release` operation, selected-session ID-only and bounded/sanitized title metadata, and safe canonical/generic provider-tool labels plus direct `bash` progress; subagents remain excluded, reporting failures remain non-fatal, and native HERDR session recognition/restore is not supported yet (see [GitHub issue #366](https://github.com/magimetal/magi-code/issues/366)).
 - Added conditional `web_extract` for static public HTML through a separately installed compatible external `ax`, with bounded protected fetching and `tools.web_extract.ax_path` configuration.
-
-### Fixed
-
-- Fixed automatic startup session pruning on Windows by removing expired sessions without attempting to open the sessions directory as a regular file.
-### Changed
-
-- Simplified Mission Control Activity Tree tool labels by removing the redundant `tool •` prefix; selected detail and transcript labels remain unchanged.
 
 ## [0.67.0] - 2026-08-22
 

@@ -1,5 +1,5 @@
 use super::super::*;
-use super::{MissionControlApp, actions};
+use super::{MissionControlApp, RetainedFastModePersistenceFailure, actions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingStartupPrompt {
@@ -212,6 +212,11 @@ fn load_startup_decorative_data(
     let context_max_tokens = crate::config::load_context_budget(&config)
         .map(|budget| budget.max_tokens)
         .unwrap_or_else(|_| crate::context::ContextBudget::default().max_tokens);
+    let fast_mode_service_tier = (provider == crate::providers::OPENAI_CODEX_PROVIDER)
+        .then(|| crate::model_catalog::cached_codex_fast_service_tier(&config.paths, &model))
+        .flatten();
+    let fast_mode_provider = provider;
+    let fast_mode_model = model;
     let footer_git_branch = crate::tui::sessions::commands::current_git_branch(&cwd);
     TuiStartupDecorative {
         active_session_id,
@@ -222,6 +227,9 @@ fn load_startup_decorative_data(
         thinking_levels,
         context_max_tokens,
         footer_git_branch,
+        fast_mode_provider,
+        fast_mode_model,
+        fast_mode_service_tier,
         warning,
     }
 }
@@ -308,6 +316,8 @@ impl MissionControlApp {
         // Request every cancellation before waiting on any worker so a slow
         // critical worker cannot delay cancellation of the provider worker.
         self.startup_cancel.store(true, Ordering::SeqCst);
+        self.fast_mode_persistence_shutdown
+            .store(true, Ordering::SeqCst);
         if let Some(worker) = self.worker.as_ref() {
             worker.cancel.store(true, Ordering::SeqCst);
             worker.steering.clear();
@@ -316,7 +326,52 @@ impl MissionControlApp {
         let critical_worker = self.startup_critical_worker.take();
         let decorative_worker = self.startup_decorative_worker.take();
         let provider_worker = self.worker.take();
+        let fast_mode_workers = std::mem::take(&mut self.fast_mode_persistence_workers);
+        let pending_fast_mode = self.pending_fast_mode;
+        let retained_failure_request_id = self
+            .retained_fast_mode_persistence_failure
+            .as_ref()
+            .map(|failure| failure.request_id);
+
         let mut errors = Vec::new();
+        if let Some(failure) = self.retained_fast_mode_persistence_failure.as_ref() {
+            errors.push(failure.cleanup_message());
+        }
+
+        for worker in fast_mode_workers {
+            let pending =
+                pending_fast_mode.filter(|pending| pending.request_id == worker.request_id);
+            match worker.handle.join() {
+                Ok(worker_result) => {
+                    if let Some(pending) = pending
+                        && let Some(failure) =
+                            RetainedFastModePersistenceFailure::from_worker_result(
+                                worker.request_id,
+                                pending.enabled,
+                                &worker_result,
+                            )
+                    {
+                        if retained_failure_request_id != Some(failure.request_id) {
+                            errors.push(failure.cleanup_message());
+                        }
+                        self.retained_fast_mode_persistence_failure = Some(failure);
+                    }
+                }
+                Err(_) => {
+                    if let Some(pending) = pending {
+                        let failure = RetainedFastModePersistenceFailure::worker_join_panic(
+                            worker.request_id,
+                            pending.enabled,
+                        );
+                        if retained_failure_request_id != Some(failure.request_id) {
+                            errors.push(failure.cleanup_message());
+                        }
+                        self.retained_fast_mode_persistence_failure = Some(failure);
+                    }
+                }
+            }
+        }
+        self.pending_fast_mode = None;
 
         if let Some(worker) = critical_worker
             && let Some(error) = join_critical_or_provider_worker(worker, "critical startup worker")
@@ -495,6 +550,11 @@ impl MissionControlApp {
             ui_state.footer_cwd = self.state.cwd.display().to_string();
         }
         ui_state.footer_git_branch = loaded.footer_git_branch;
+        if loaded.fast_mode_provider == ui_state.provider
+            && loaded.fast_mode_model == ui_state.model
+        {
+            self.refresh_fast_mode_state(ui_state, loaded.fast_mode_service_tier.as_deref());
+        }
         if let Some(warning) = loaded.warning {
             self.startup_warning = Some(bounded_startup_diagnostic(warning));
         }
@@ -907,6 +967,9 @@ mod tests {
             thinking_levels: vec![crate::thinking::ThinkingLevel::Default],
             context_max_tokens: crate::context::ContextBudget::default().max_tokens,
             footer_git_branch: Some("main".to_string()),
+            fast_mode_provider: "openai-codex".to_string(),
+            fast_mode_model: "gpt-5.5".to_string(),
+            fast_mode_service_tier: Some("priority".to_string()),
             warning: None,
         }
     }
@@ -1103,6 +1166,37 @@ mod tests {
                 .is_some_and(|warning| !warning.contains("sk-secret"))
         );
     }
+    #[test]
+    fn stale_decorative_fast_mode_evidence_keeps_current_model_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.settings.openai_codex.fast_mode = true;
+
+        let mut ui_state = state::MissionControlState {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5.5".to_string(),
+            provider_ready: true,
+            fast_mode_enabled: true,
+            fast_mode_capable: true,
+            fast_mode_effective: true,
+            ..Default::default()
+        };
+        let mut loaded = loaded_decorative(&temp);
+        loaded.fast_mode_model = "gpt-5.4".to_string();
+        loaded.fast_mode_service_tier = None;
+        let mut result = DrainResult::default();
+        result.startup_decorative_loaded.push((1, Ok(loaded)));
+        let mut autocomplete_candidates = Vec::new();
+
+        assert!(
+            app.handle_startup_drain(&mut ui_state, &mut result, &mut autocomplete_candidates,)
+        );
+        assert!(ui_state.fast_mode_enabled);
+        assert!(ui_state.fast_mode_capable);
+        assert!(ui_state.fast_mode_effective);
+    }
+
     #[test]
     fn critical_readiness_allows_queued_prompt_while_decorative_worker_is_blocked() {
         let temp = tempfile::TempDir::new().unwrap();

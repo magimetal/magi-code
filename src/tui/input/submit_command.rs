@@ -1,4 +1,7 @@
-use crate::commands::{BuiltInCommand, CommandRegistry, ParsedSlashCommand, parse_slash_command};
+use crate::commands::{
+    BuiltInCommand, CommandRegistry, FastModeCommand, ParsedSlashCommand, parse_fast_mode_command,
+    parse_slash_command,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tui) enum SubmitDecision {
@@ -26,6 +29,8 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     SystemPrompt,
     New,
     PruneSessions(Option<&'a str>),
+    Fast(FastModeCommand),
+    FastUsage,
     Quit,
     Unsupported(&'a str),
     None,
@@ -49,6 +54,7 @@ impl TuiSubmitCommand<'_> {
                 | Self::Sessions(_)
                 | Self::PruneSessions(_)
                 | Self::New
+                | Self::Fast(FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off)
         )
     }
 
@@ -68,6 +74,10 @@ impl TuiSubmitCommand<'_> {
             Self::Sessions(_) => Some("cannot switch sessions while a prompt is running"),
             Self::PruneSessions(_) => Some("cannot prune sessions while a prompt is running"),
             Self::New => Some("cannot start a new session while a prompt is running"),
+            Self::Fast(FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off) => {
+                Some("cannot change fast mode while a prompt is running")
+            }
+            Self::Fast(FastModeCommand::Status) | Self::FastUsage => None,
             Self::SystemPrompt
             | Self::Changes
             | Self::Help
@@ -90,6 +100,9 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::Login => TuiSubmitCommand::Login(arg),
             BuiltInCommand::Logout => TuiSubmitCommand::Logout(arg),
             BuiltInCommand::Compact => TuiSubmitCommand::Compact(arg),
+            BuiltInCommand::Fast => parse_fast_mode_command(arg)
+                .map(TuiSubmitCommand::Fast)
+                .unwrap_or(TuiSubmitCommand::FastUsage),
             BuiltInCommand::Changes => TuiSubmitCommand::Changes,
             BuiltInCommand::Rewind => TuiSubmitCommand::Rewind(arg),
             BuiltInCommand::New => TuiSubmitCommand::New,
@@ -126,6 +139,7 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::Login => "/login",
             BuiltInCommand::Logout => "/logout",
             BuiltInCommand::Compact => "/compact",
+            BuiltInCommand::Fast => "/fast",
             BuiltInCommand::Changes => "/changes",
             BuiltInCommand::Rewind => "/rewind",
             BuiltInCommand::New => "/new",

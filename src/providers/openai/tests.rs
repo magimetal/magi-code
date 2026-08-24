@@ -932,6 +932,20 @@ fn no_tools_requests_omit_tool_fields_from_provider_bodies() {
 }
 
 #[test]
+fn codex_provider_serializes_exact_resolved_service_tier() {
+    let provider = OpenAiCodexProvider::new(
+        "gpt-5.5",
+        "<TOKEN>",
+        Some("acct".to_string()),
+        NoopTransport,
+    )
+    .with_service_tier(Some("priority".to_string()));
+    let request = ProviderRequest::new("gpt-5.5", vec![ChatMessage::user("hello")]);
+    let body = provider.build_http_request(&request).unwrap().body;
+    assert_eq!(body["service_tier"], "priority");
+}
+
+#[test]
 fn provider_bodies_hide_subagents_when_request_disables_it() {
     let request = ProviderRequest::new("model-a", vec![ChatMessage::user("inspect")])
         .with_subagents_tool_enabled(false);

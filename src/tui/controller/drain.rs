@@ -29,6 +29,7 @@ pub(crate) struct DrainResult {
         Result<crate::model_catalog::CatalogForUi, String>,
         usize,
     )>,
+    pub(crate) fast_mode_persisted: Vec<(u64, bool, Result<(), String>)>,
     pub(crate) usage_loaded: Vec<(u64, crate::tui::usage::UsageLoadResult)>,
     pub(crate) startup_critical_loaded: Vec<(u64, Result<TuiStartupCritical, String>)>,
     pub(crate) startup_decorative_loaded: Vec<(u64, Result<TuiStartupDecorative, String>)>,
@@ -47,6 +48,7 @@ impl PartialEq for DrainResult {
             && self.model_catalog_finished == other.model_catalog_finished
             && self.model_catalog_loaded.len() == other.model_catalog_loaded.len()
             && self.usage_loaded == other.usage_loaded
+            && self.fast_mode_persisted == other.fast_mode_persisted
             && self.startup_critical_loaded.len() == other.startup_critical_loaded.len()
             && self
                 .startup_critical_loaded
@@ -196,6 +198,15 @@ pub(crate) fn apply_control_event_to_state(
             result
                 .model_catalog_loaded
                 .push((request_id, catalog_result, visible_rows));
+        }
+        TuiEvent::FastModePersisted {
+            request_id,
+            enabled,
+            result: persistence_result,
+        } => {
+            result
+                .fast_mode_persisted
+                .push((request_id, enabled, persistence_result));
         }
         TuiEvent::UsageLoaded {
             request_id,

@@ -11,6 +11,9 @@
     }
   ],
   "no_color": false,
+  "openai_codex": {
+    "fast_mode": false
+  },
   "openai_responses": {
     "text_verbosity": "medium"
   },

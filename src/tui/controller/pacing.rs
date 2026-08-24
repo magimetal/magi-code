@@ -1,5 +1,7 @@
 use super::*;
 
+pub(crate) const FAST_MODE_RAINBOW_FRAME_INTERVAL: Duration = Duration::from_millis(83);
+
 pub(crate) fn prompt_cursor_blink_due(
     state: &state::MissionControlState,
     last_blink: Instant,
@@ -13,6 +15,7 @@ pub(crate) fn next_ui_timer_timeout(
     state: &state::MissionControlState,
     last_blink: Instant,
     last_footer_git_branch_refresh: Instant,
+    last_fast_mode_rainbow: Option<Instant>,
     now: Instant,
 ) -> Option<Duration> {
     let mut next_due = last_footer_git_branch_refresh + FOOTER_GIT_BRANCH_REFRESH_INTERVAL;
@@ -22,7 +25,37 @@ pub(crate) fn next_ui_timer_timeout(
     if let Some(toast) = &state.toast {
         next_due = next_due.min(toast.expires_at());
     }
+    if state.fast_mode_rainbow_active() {
+        let next_rainbow_due = last_fast_mode_rainbow
+            .map(|last| last + FAST_MODE_RAINBOW_FRAME_INTERVAL)
+            .unwrap_or_else(|| now + FAST_MODE_RAINBOW_FRAME_INTERVAL);
+        next_due = next_due.min(next_rainbow_due);
+    }
     Some(next_due.saturating_duration_since(now))
+}
+
+pub(crate) fn tick_fast_mode_rainbow(
+    state: &mut state::MissionControlState,
+    last_fast_mode_rainbow: &mut Option<Instant>,
+    now: Instant,
+) -> bool {
+    if !state.fast_mode_rainbow_active() {
+        *last_fast_mode_rainbow = None;
+        return false;
+    }
+
+    let Some(last_frame) = *last_fast_mode_rainbow else {
+        *last_fast_mode_rainbow = Some(now);
+        return false;
+    };
+    if now.saturating_duration_since(last_frame) < FAST_MODE_RAINBOW_FRAME_INTERVAL {
+        return false;
+    }
+
+    // Re-anchor to the observed tick time so a delayed frame advances once,
+    // rather than catching up with a burst of phase changes.
+    *last_fast_mode_rainbow = Some(now);
+    state.advance_fast_mode_rainbow_phase()
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -100,6 +133,7 @@ impl DrainResult {
             .extend(other.run_finished_worker_ids);
         self.model_catalog_finished |= other.model_catalog_finished;
         self.model_catalog_loaded.extend(other.model_catalog_loaded);
+        self.fast_mode_persisted.extend(other.fast_mode_persisted);
         self.startup_critical_loaded
             .extend(other.startup_critical_loaded);
         self.startup_decorative_loaded
@@ -110,5 +144,158 @@ impl DrainResult {
             .extend(other.session_switch_loaded);
         self.footer_git_branch_loaded
             .extend(other.footer_git_branch_loaded);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rainbow_state() -> state::MissionControlState {
+        state::MissionControlState {
+            provider: "openai-codex".to_string(),
+            model: "gpt-5.5".to_string(),
+            provider_ready: true,
+            color_enabled: true,
+            fast_mode_enabled: true,
+            fast_mode_effective: true,
+            focus_pane: state::TuiFocusPane::ActivityTree,
+            ..Default::default()
+        }
+    }
+
+    fn timeout(state: &state::MissionControlState, now: Instant) -> Duration {
+        next_ui_timer_timeout(state, now, now, Some(now), now).unwrap()
+    }
+
+    #[test]
+    fn fast_mode_rainbow_timer_is_83ms_only_when_active_and_visible() {
+        let now = Instant::now();
+        let mut state = rainbow_state();
+        assert_eq!(timeout(&state, now), FAST_MODE_RAINBOW_FRAME_INTERVAL);
+
+        for disable in [
+            |state: &mut state::MissionControlState| state.fast_mode_enabled = false,
+            |state: &mut state::MissionControlState| state.fast_mode_effective = false,
+            |state: &mut state::MissionControlState| state.color_enabled = false,
+            |state: &mut state::MissionControlState| state.provider_ready = false,
+            |state: &mut state::MissionControlState| {
+                state.provider_ready = true;
+                state.provider.clear();
+                state.model.clear();
+            },
+        ] {
+            state = rainbow_state();
+            disable(&mut state);
+            assert_eq!(timeout(&state, now), FOOTER_GIT_BRANCH_REFRESH_INTERVAL);
+        }
+    }
+    #[test]
+    fn running_prompt_hides_alt_m_but_keeps_fast_rainbow_timer_active() {
+        let now = Instant::now();
+        let mut state = rainbow_state();
+        state.start_running_prompt("inspect".to_string());
+        assert_eq!(timeout(&state, now), FAST_MODE_RAINBOW_FRAME_INTERVAL);
+        let mut anchor = Some(now);
+        assert!(tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            now + FAST_MODE_RAINBOW_FRAME_INTERVAL,
+        ));
+    }
+
+    #[test]
+    fn fast_mode_rainbow_tick_advances_once_and_reanchors_after_delay() {
+        let start = Instant::now();
+        let mut state = rainbow_state();
+        let mut anchor = Some(start);
+
+        assert!(!tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            start + FAST_MODE_RAINBOW_FRAME_INTERVAL - Duration::from_millis(1),
+        ));
+        assert!(tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            start + FAST_MODE_RAINBOW_FRAME_INTERVAL,
+        ));
+        assert_eq!(state.fast_mode_rainbow_phase, 1);
+
+        let delayed = start + Duration::from_secs(1);
+        assert!(tick_fast_mode_rainbow(&mut state, &mut anchor, delayed));
+        assert_eq!(state.fast_mode_rainbow_phase, 2);
+        assert_eq!(anchor, Some(delayed));
+        assert!(!tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            delayed + FAST_MODE_RAINBOW_FRAME_INTERVAL - Duration::from_millis(1),
+        ));
+        assert!(tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            delayed + FAST_MODE_RAINBOW_FRAME_INTERVAL,
+        ));
+        assert_eq!(state.fast_mode_rainbow_phase, 3);
+    }
+
+    #[test]
+    fn fast_mode_rainbow_rearms_without_resetting_phase_or_catching_up() {
+        let start = Instant::now();
+        let mut state = rainbow_state();
+        state.fast_mode_rainbow_phase = 6;
+        let mut anchor = Some(start);
+
+        assert!(tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            start + FAST_MODE_RAINBOW_FRAME_INTERVAL,
+        ));
+        assert_eq!(state.fast_mode_rainbow_phase, 0);
+
+        state.fast_mode_effective = false;
+        let disabled_at = start + Duration::from_secs(10);
+        assert!(!tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            disabled_at,
+        ));
+        assert_eq!(state.fast_mode_rainbow_phase, 0);
+        assert_eq!(anchor, None);
+
+        state.fast_mode_effective = true;
+        let reenabled_at = start + Duration::from_secs(20);
+        assert!(!tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            reenabled_at,
+        ));
+        assert_eq!(anchor, Some(reenabled_at));
+        assert!(tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            reenabled_at + FAST_MODE_RAINBOW_FRAME_INTERVAL,
+        ));
+        assert_eq!(state.fast_mode_rainbow_phase, 1);
+    }
+
+    #[test]
+    fn disabled_fast_mode_rainbow_tick_cannot_request_redraw() {
+        let now = Instant::now();
+        let mut state = rainbow_state();
+        state.fast_mode_effective = false;
+        let mut anchor = Some(now);
+        let mut redraw = RedrawIntent::None;
+
+        if tick_fast_mode_rainbow(
+            &mut state,
+            &mut anchor,
+            now + FAST_MODE_RAINBOW_FRAME_INTERVAL,
+        ) {
+            redraw.request_immediate();
+        }
+
+        assert_eq!(redraw, RedrawIntent::None);
+        assert_eq!(state.fast_mode_rainbow_phase, 0);
     }
 }

@@ -6,7 +6,7 @@ use crate::tui::{
     PADDED_INLINE_SEPARATOR,
     layout::TuiPane,
     state::{MAX_AUTOCOMPLETE_VISIBLE_ROWS, MissionControlState, PROMPT_CURSOR_GLYPH},
-    theme::MATRIX_GREEN,
+    theme::{FAST_MODE_RAINBOW_PALETTE, MATRIX_GREEN},
 };
 use ratatui::{
     Frame,
@@ -15,6 +15,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph, Wrap},
 };
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -265,10 +266,22 @@ fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
             spans.push(hotkey_span("[Alt-M]"));
             spans.push(Span::styled(" ", muted));
         }
-        spans.push(Span::styled(
-            format!("{model_metadata} ({})", state.thinking_label()),
-            muted,
-        ));
+        if state.fast_mode_rainbow_active() {
+            spans.extend(fast_mode_rainbow_spans(
+                &model_metadata,
+                state.fast_mode_rainbow_phase,
+                muted,
+            ));
+            spans.push(Span::styled(
+                format!(" ({})", state.thinking_label()),
+                muted,
+            ));
+        } else {
+            spans.push(Span::styled(
+                format!("{model_metadata} ({})", state.thinking_label()),
+                muted,
+            ));
+        }
         spans.push(Span::styled(" ", muted));
         spans.push(hotkey_span("[Alt-T]"));
     }
@@ -282,6 +295,18 @@ fn context_usage_label(current_tokens: usize, max_tokens: usize) -> String {
         .checked_div(max_tokens)
         .map_or("--".to_string(), |percent| percent.to_string());
     format!("Ctx {:>3}%/{}", percent, compact_context_limit(max_tokens))
+}
+
+fn fast_mode_rainbow_spans(label: &str, phase: usize, muted: Style) -> Vec<Span<'static>> {
+    let palette_len = FAST_MODE_RAINBOW_PALETTE.len();
+    label
+        .graphemes(true)
+        .enumerate()
+        .map(|(index, grapheme)| {
+            let color = FAST_MODE_RAINBOW_PALETTE[phase.wrapping_add(index) % palette_len];
+            Span::styled(grapheme.to_string(), muted.fg(color))
+        })
+        .collect()
 }
 
 fn compact_context_limit(tokens: usize) -> String {
@@ -455,6 +480,31 @@ mod tests {
         }
     }
 
+    fn rainbow_state(phase: usize) -> MissionControlState {
+        MissionControlState {
+            provider: "openai-codex".to_string(),
+            model: "gpt-5.5".to_string(),
+            provider_ready: true,
+            color_enabled: true,
+            fast_mode_enabled: true,
+            fast_mode_effective: true,
+            fast_mode_rainbow_phase: phase,
+            ..Default::default()
+        }
+    }
+
+    fn rainbow_colors(title: &Line<'static>) -> Vec<ratatui::style::Color> {
+        title
+            .spans
+            .iter()
+            .filter_map(|span| {
+                span.style
+                    .fg
+                    .filter(|color| FAST_MODE_RAINBOW_PALETTE.contains(color))
+            })
+            .collect()
+    }
+
     #[test]
     fn prompt_bash_mode_border_turns_yellow_for_bang_input() {
         let state = MissionControlState {
@@ -520,17 +570,13 @@ mod tests {
 
     #[test]
     fn prompt_metadata_suppresses_alt_m_while_running() {
-        let mut state = MissionControlState {
-            provider: "zai".to_string(),
-            model: "glm-5.2".to_string(),
-            provider_ready: true,
-            ..Default::default()
-        };
+        let mut state = rainbow_state(0);
         state.start_running_prompt("inspect".to_string());
 
         let text = metadata_text(&state);
         assert!(!text.contains("[Alt-M]"));
-        assert!(text.contains("zai/glm-5.2 (default) [Alt-T]"));
+        assert!(text.contains("openai-codex/gpt-5.5 (default) [Alt-T]"));
+        assert!(state.fast_mode_rainbow_active());
     }
 
     #[test]
@@ -574,5 +620,133 @@ mod tests {
         assert_eq!(context_usage_label(100_000, 100_000), "Ctx 100%/100k");
         assert_eq!(context_usage_label(0, 0), "Ctx  --%/0");
         assert_eq!(context_usage_label(5_000, 272_600), "Ctx   1%/273k");
+    }
+
+    #[test]
+    fn fast_mode_rainbow_phase_shifts_label_left_without_changing_text() {
+        let phase_zero = rainbow_state(0);
+        let phase_one = rainbow_state(1);
+        let title_zero = prompt_metadata_title(&phase_zero);
+        let title_one = prompt_metadata_title(&phase_one);
+        let colors_zero = rainbow_colors(&title_zero);
+        let colors_one = rainbow_colors(&title_one);
+        assert_eq!(
+            &colors_one[..colors_one.len().saturating_sub(1)],
+            &colors_zero[1..],
+        );
+        assert_eq!(metadata_text(&phase_zero), metadata_text(&phase_one));
+        assert_eq!(
+            colors_zero.len(),
+            "openai-codex/gpt-5.5".graphemes(true).count()
+        );
+    }
+
+    #[test]
+    fn fast_mode_rainbow_preserves_unicode_graphemes_and_surrounding_metadata() {
+        let mut state = rainbow_state(2);
+        state.provider = "e\u{301}".to_string();
+        state.model = "👩‍💻".to_string();
+        state.context_usage = Some(context_usage(3_000, 100_000));
+        let title = prompt_metadata_title(&state);
+        let label = "e\u{301}/👩‍💻";
+        let rainbow = title
+            .spans
+            .iter()
+            .filter(|span| {
+                span.style
+                    .fg
+                    .is_some_and(|color| FAST_MODE_RAINBOW_PALETTE.contains(&color))
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(rainbow.len(), label.graphemes(true).count());
+        assert_eq!(
+            rainbow
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>(),
+            label
+        );
+        assert_eq!(
+            metadata_text(&state),
+            " Ctx   3%/100k • [Alt-M] e\u{301}/👩‍💻 (default) [Alt-T] "
+        );
+        let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
+        assert_eq!(
+            title
+                .spans
+                .iter()
+                .find(|span| span.content.as_ref() == PADDED_INLINE_SEPARATOR)
+                .expect("metadata separator")
+                .style,
+            muted
+        );
+    }
+
+    #[test]
+    fn fast_mode_rainbow_render_is_deterministic_for_same_state_and_phase() {
+        let state = rainbow_state(3);
+        assert_eq!(prompt_metadata_title(&state), prompt_metadata_title(&state));
+        assert_eq!(
+            rendered_prompt_buffer(&state),
+            rendered_prompt_buffer(&state)
+        );
+    }
+
+    #[test]
+    fn fast_mode_rainbow_colors_only_provider_model_label() {
+        let mut state = rainbow_state(0);
+        state.context_usage = Some(context_usage(3_000, 100_000));
+        let title = prompt_metadata_title(&state);
+        let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
+        for content in ["Ctx   3%/100k", PADDED_INLINE_SEPARATOR, " (default)"] {
+            assert_eq!(
+                title
+                    .spans
+                    .iter()
+                    .find(|span| span.content.as_ref() == content)
+                    .expect("muted metadata span")
+                    .style,
+                muted
+            );
+        }
+
+        for hotkey in ["[Alt-M]", "[Alt-T]"] {
+            assert_eq!(
+                title
+                    .spans
+                    .iter()
+                    .find(|span| span.content.as_ref() == hotkey)
+                    .expect("hotkey")
+                    .style,
+                crate::tui::render::hotkey_style()
+            );
+        }
+        assert!(
+            title
+                .spans
+                .iter()
+                .filter(|span| span.content.as_ref() == " ")
+                .all(|span| span.style == muted)
+        );
+    }
+
+    #[test]
+    fn inactive_or_no_color_fast_mode_keeps_muted_label_span() {
+        let mut state = rainbow_state(0);
+        state.color_enabled = false;
+        let title = prompt_metadata_title(&state);
+        let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
+        let label = title
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == "openai-codex/gpt-5.5 (default)")
+            .expect("ordinary provider/model label");
+
+        assert_eq!(label.style, muted);
+        assert_eq!(
+            metadata_text(&state),
+            " [Alt-M] openai-codex/gpt-5.5 (default) [Alt-T] "
+        );
     }
 }

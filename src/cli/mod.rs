@@ -162,7 +162,7 @@ fn prepare_session_for_launch(
     name = "magi-code",
     about = "Local CLI coding agent MVP foundation",
     version,
-    after_long_help = "Slash commands (interactive shell / Mission Control): /help, /login, /logout, /setmodel, /models, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /prune-sessions, /sessions, /skills, /tools, /subagents, /mcp, /system-prompt, /quit"
+    after_long_help = "Slash commands (interactive shell / Mission Control): /help, /login, /logout, /setmodel, /models, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /prune-sessions, /sessions, /skills, /tools, /subagents, /mcp, /system-prompt, /quit"
 )]
 pub struct CliArgs {
     #[arg(long, help = "Run a single prompt and print the assistant response")]

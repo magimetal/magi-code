@@ -61,6 +61,7 @@ Interactive slash commands:
 | `/logout anthropic` | Remove only the provider-keyed local `anthropic` auth record after confirmation. It cannot unset or override `ANTHROPIC_API_KEY`, which has highest precedence. |
 | `/logout <custom-provider-id>` | Remove local custom provider metadata from settings after confirmation. |
 | `/compact [custom instructions]` | Run manual session compaction for the active persisted session. Older turns stay in JSONL history; future provider requests use the generated summary boundary plus later turns. Fails locally with no checkpoint when sessions are disabled, no active session exists, provider/auth/config fails, or the compaction request exceeds context budget. Mission Control rejects it while another provider run is active. |
+| `/fast [on|off|status]` | Toggle global Fast mode; no argument toggles, `on`/`off` set it, and `status` reports without mutation. Invalid arguments print `usage: /fast [on|off|status]`. |
 | `/new` | Create and switch to a new session. |
 | `/changes` | Show sanitized, read-only file changes from this session that can be rewound. Lists write/hash_edit tool snapshots by user turn and marks excluded, oversized, missing-blob, secret-path, and other non-rewindable entries without file bytes or diffs. Bash side effects are non-rewindable and not snapshotted. |
 | `/rewind [--to <turn>] [--dry-run]` | Preview or apply filesystem restore from the latest rewindable turn back through `<turn>`. No-arg interactive shell prompts for a turn; Mission Control opens a picker modal across rewindable target turns. Mutation requires confirmation: shell defaults `y/N` to No, TUI requires Enter in the preview modal. `--dry-run` never mutates. Secret paths, denied paths, oversized files, missing blobs, and hash conflicts are skipped/reported as non-rewindable or unavailable. |
@@ -76,6 +77,12 @@ Interactive slash commands:
 | `/mcp` | Open the Mission Control MCP server enable/disable modal; classic shell reports that it is TUI-only. Changes persist to settings and take effect on the next magi-code launch, not after an in-process `/new`. |
 | `/system-prompt` | Open a read-only Mission Control modal showing the computed system prompt. |
 | `/quit` | Exit the shell or TUI. |
+
+### Fast mode behavior
+
+`/fast` is available in classic shell and Mission Control. It writes non-secret `openai_codex.fast_mode` in global settings; `status` never writes. In Mission Control, mutations are idle-only. `/fast status` and invalid usage remain available during an active run. Persistence runs off the UI loop and the in-memory value changes only after disk success. While a write is pending, a second Fast mutation and a new prompt or compaction launch are blocked and their input is restored; status, help, and quit remain usable. Accepted persistence is settled during cleanup; cleanup waits for accepted Fast persistence workers without a fixed total bound if filesystem work after lock acquisition stalls.
+
+A run keeps the settings snapshot captured at start. In Mission Control, the startup snapshot is authoritative; after a successful `/fast` write, later work uses the updated snapshot. See [Configuration](configuration.md) and [Mission Control TUI](mission-control-tui.md) for scope and display behavior.
 
 `/compact` is maintenance command, not chat input. It uses the active provider/model unless `settings.json` contains both non-blank `compaction.provider` and `compaction.model`, loads summary instructions from bundled `prompts/compact.md` or `~/.magi-code/prompts/compact.md`, runs without tools/tool definitions, and preserves historical tool call/result replay inside the compaction request. `/new` starts a fresh session; `/compact` keeps current session file and appends one checkpoint event.
 

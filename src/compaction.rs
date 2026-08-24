@@ -54,8 +54,12 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
         .map_err(|message| anyhow::anyhow!(crate::output::redact_sensitive_text(&message)))?;
     let provider_config = compaction_effective_config(&job.active_config, &compaction_config)?;
     let selection = ProviderSelection::from_config(&provider_config)?;
-    let provider =
-        crate::agent::runner::provider_from_selection(&provider_config, &selection, &job.cwd)?;
+    let provider = crate::agent::runner::provider_from_selection_with_settings(
+        &provider_config,
+        &selection,
+        &job.cwd,
+        &job.settings,
+    )?;
     let budget = compaction_context_budget(
         &job.settings,
         &provider_config.paths,

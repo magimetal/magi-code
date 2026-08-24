@@ -2,9 +2,7 @@ use crate::{
     agent::cancellation::{AgentCancellation, is_run_canceled},
     agent::steering::AgentSteering,
     agent::{AgentSession, AgentSessionConfig},
-    config::{
-        AnthropicCacheTtl, CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings,
-    },
+    config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
     context::ContextBudget,
     output::{HookContextMetadata, InvocationMode, OutputEvent, ToolDispatchContext},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
@@ -224,22 +222,19 @@ fn custom_provider_from_config<T>(
     )
 }
 
-pub(crate) fn provider_from_selection(
-    config: &EffectiveConfig,
-    selection: &ProviderSelection,
-    cwd: &Path,
-) -> Result<Arc<dyn Provider>> {
-    let cache_ttl = crate::config::read_settings(&config.paths)?.anthropic_cache_ttl;
-    provider_from_selection_with_anthropic_cache_ttl(config, selection, cwd, cache_ttl)
-}
-
-fn provider_from_selection_with_anthropic_cache_ttl(
+pub(crate) fn provider_from_selection_with_settings(
     config: &EffectiveConfig,
     selection: &ProviderSelection,
     _cwd: &Path,
-    anthropic_cache_ttl: Option<AnthropicCacheTtl>,
+    settings: &Settings,
 ) -> Result<Arc<dyn Provider>> {
     let selected_custom_provider = supported_custom_provider(config, selection)?;
+    let codex_service_tier =
+        if selection.provider == OPENAI_CODEX_PROVIDER && settings.openai_codex.fast_mode {
+            crate::model_catalog::cached_codex_fast_service_tier(&config.paths, &selection.model)
+        } else {
+            None
+        };
     let auth = config.require_auth()?;
     match (selection.provider.as_str(), auth) {
         (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => {
@@ -251,6 +246,7 @@ fn provider_from_selection_with_anthropic_cache_ttl(
                     account_id,
                     ReqwestHttpTransport,
                 )
+                .with_service_tier(codex_service_tier)
                 .with_auth_refresh(move |cancellation| {
                     cancellation.check()?;
                     let ProviderCredential::OAuth { access, account_id } =
@@ -294,7 +290,7 @@ fn provider_from_selection_with_anthropic_cache_ttl(
             );
             Ok(Arc::new(
                 AnthropicProvider::new(selection.model.clone(), key, ReqwestHttpTransport)
-                    .with_cache_ttl(anthropic_cache_ttl)
+                    .with_cache_ttl(settings.anthropic_cache_ttl)
                     .with_max_output_tokens(max_output_tokens)
                     .with_thinking_level(thinking_level),
             ))
@@ -704,12 +700,8 @@ fn run_provider_once_streaming_inner(
             cwd: options.cwd.to_path_buf(),
         })?;
     }
-    let provider = provider_from_selection_with_anthropic_cache_ttl(
-        config,
-        &selection,
-        options.cwd,
-        settings.anthropic_cache_ttl,
-    )?;
+    let provider =
+        provider_from_selection_with_settings(config, &selection, options.cwd, &settings)?;
     let title_job = match settings.session_titles.eligible_config() {
         Ok(Some(title_config)) => {
             options
@@ -720,6 +712,7 @@ fn run_provider_once_streaming_inner(
                     session,
                     cwd: options.cwd.to_path_buf(),
                     config: title_config,
+                    settings: settings.clone(),
                     first_prompt: options.prompt.to_string(),
                     cancellation: cancellation.clone(),
                     notifier: options.session_title_notifier.clone(),
@@ -775,7 +768,12 @@ fn run_provider_once_streaming_inner(
                     &selection.model,
                 )?;
                 let provider_selection = ProviderSelection::from_config(&provider_config)?;
-                let provider = provider_from_selection(&provider_config, &provider_selection, cwd)?;
+                let provider = provider_from_selection_with_settings(
+                    &provider_config,
+                    &provider_selection,
+                    cwd,
+                    &settings,
+                )?;
                 let scope = crate::thinking::capability_scope_for_provider(
                     &provider_config.custom_providers,
                     &provider_selection.provider,
@@ -1372,7 +1370,12 @@ mod primary_agent_tests {
             model: "claude-test".to_string(),
         };
 
-        let error = match provider_from_selection(&config, &selection, temp.path()) {
+        let error = match provider_from_selection_with_settings(
+            &config,
+            &selection,
+            temp.path(),
+            &Settings::default(),
+        ) {
             Ok(_) => panic!("retired provider dispatched through custom config"),
             Err(error) => error.to_string(),
         };
@@ -1612,6 +1615,56 @@ mod primary_agent_tests {
     }
 
     #[test]
+    fn provider_from_selection_uses_supplied_fast_mode_snapshot() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut entry = ModelCatalogEntry::new_codex("gpt-5.5");
+        entry.service_tiers = Some(vec![crate::model_catalog::ModelCatalogServiceTier {
+            id: "priority".to_string(),
+            name: "fast".to_string(),
+            description: None,
+        }]);
+        crate::model_catalog::write_catalog_cache(&paths, OPENAI_CODEX_PROVIDER, &[entry]).unwrap();
+        crate::config::set_fast_mode(&paths, false).unwrap();
+        let config = base_config(paths.clone(), OPENAI_CODEX_PROVIDER, "gpt-5.5");
+        let selection = ProviderSelection {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5.5".to_string(),
+        };
+
+        let mut settings = Settings::default();
+        settings.openai_codex.fast_mode = true;
+        let provider =
+            provider_from_selection_with_settings(&config, &selection, temp.path(), &settings)
+                .unwrap();
+        assert_eq!(provider.service_tier_for_test(), Some("priority"));
+
+        crate::config::set_fast_mode(&paths, true).unwrap();
+        settings.openai_codex.fast_mode = false;
+        let provider =
+            provider_from_selection_with_settings(&config, &selection, temp.path(), &settings)
+                .unwrap();
+        assert_eq!(provider.service_tier_for_test(), None);
+
+        let unsupported = ModelCatalogEntry::new_codex("gpt-5.3");
+        crate::model_catalog::write_catalog_cache(&paths, OPENAI_CODEX_PROVIDER, &[unsupported])
+            .unwrap();
+        let unsupported_selection = ProviderSelection {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5.3".to_string(),
+        };
+        settings.openai_codex.fast_mode = true;
+        let provider = provider_from_selection_with_settings(
+            &config,
+            &unsupported_selection,
+            temp.path(),
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(provider.service_tier_for_test(), None);
+    }
+
+    #[test]
     fn provider_from_selection_constructs_anthropic_provider() {
         let temp = tempfile::TempDir::new().unwrap();
         let config = EffectiveConfig {
@@ -1629,7 +1682,13 @@ mod primary_agent_tests {
         };
         let selection = ProviderSelection::from_config(&config).unwrap();
 
-        let _provider = provider_from_selection(&config, &selection, temp.path()).unwrap();
+        let _provider = provider_from_selection_with_settings(
+            &config,
+            &selection,
+            temp.path(),
+            &Settings::default(),
+        )
+        .unwrap();
     }
 
     #[test]
