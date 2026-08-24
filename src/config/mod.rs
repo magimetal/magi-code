@@ -43,7 +43,7 @@ pub use settings::{
     SelectedModelSettings, SessionSettings, SessionTitleSettings, Settings, SettingsListKind,
     SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
     ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
-    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
+    ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, ensure_settings_schema_files,
@@ -127,8 +127,6 @@ impl EffectiveConfig {
         cli: CliConfigOverrides,
         settings: Settings,
     ) -> anyhow::Result<Self> {
-        let auth_file = read_auth(&paths)?;
-
         let (color_enabled, _) = resolve_output_style(&settings, cli.color);
         let provider = cli
             .provider
@@ -141,6 +139,8 @@ impl EffectiveConfig {
         let provider_id = provider
             .as_deref()
             .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER);
+        reject_retired_provider_selection(provider_id, model.as_deref().unwrap_or(""))?;
+        let auth_file = read_auth(&paths)?;
         let auth = resolve_provider_credential(
             provider_id,
             &auth_file,
@@ -210,11 +210,26 @@ impl EffectiveConfig {
     }
 }
 
+pub(crate) fn reject_retired_provider_selection(provider: &str, model: &str) -> anyhow::Result<()> {
+    if provider != "claude-code" {
+        return Ok(());
+    }
+    let model = if model.trim().is_empty() {
+        "<model>"
+    } else {
+        model
+    };
+    anyhow::bail!(
+        "stale provider selection 'claude-code/{model}': the Claude Code provider was removed; select 'anthropic/{model}' instead, then set ANTHROPIC_API_KEY or configure a provider-keyed 'anthropic' API key; Claude Code OAuth/subscription credentials are not reused"
+    );
+}
+
 pub fn load_effective_provider_selection(
     paths: &McPaths,
     provider: &str,
     model: &str,
 ) -> anyhow::Result<EffectiveConfig> {
+    reject_retired_provider_selection(provider, model)?;
     let settings = read_settings(paths)?;
     let auth_file = read_auth(paths)?;
     let auth = resolve_provider_credential(provider, &auth_file, None, &settings.custom_providers)?;
@@ -270,13 +285,9 @@ fn missing_auth_error(
         format!(
             "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in {auth_path}"
         )
-    } else if provider == crate::providers::CLAUDE_CODE_PROVIDER {
-        format!(
-            "missing auth: provider 'claude-code' requires Claude Code OAuth credentials from macOS Keychain service 'Claude Code-credentials' or ~/.claude/.credentials.json, or explicit provider-keyed API-key auth in {auth_path}; --api-key, MC_API_KEY, OPENAI_API_KEY, and ambient ANTHROPIC_API_KEY are ignored for claude-code; API-key fallback bills Anthropic API credits"
-        )
     } else if provider == crate::providers::ANTHROPIC_PROVIDER {
         format!(
-            "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in {auth_path}; OPENAI_API_KEY, MC_API_KEY, --api-key, and Claude Code subscription OAuth are not used for Anthropic"
+            "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in {auth_path}; OPENAI_API_KEY, MC_API_KEY, and --api-key are not used for Anthropic"
         )
     } else {
         format!(
@@ -398,9 +409,6 @@ mod tests {
             "MC_HOME",
             "NO_COLOR",
             "ANTHROPIC_API_KEY",
-            "ANTHROPIC_AUTH_TOKEN",
-            "CLAUDE_CODE_OAUTH_TOKEN",
-            "MC_CLAUDE_CODE_CREDENTIALS_PATH",
             "CUSTOM_PROVIDER_API_KEY",
             "OTHER_PROVIDER_API_KEY",
         ];
@@ -983,6 +991,72 @@ mod tests {
     }
 
     #[test]
+    fn retired_claude_code_selection_fails_before_auth_resolution() {
+        let _env = isolate_env();
+        let env = crate::test_support::env::env_lock();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+
+        fs::write(
+            &paths.settings_file,
+            r#"{"selected_model":{"provider":"claude-code","model":"claude-persisted"}}"#,
+        )
+        .unwrap();
+        write_auth_fixture(&paths.auth_file, "{}");
+        let persisted_error = EffectiveConfig::load(paths.clone(), CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        fs::write(&paths.settings_file, "{}").unwrap();
+        write_auth_fixture(
+            &paths.auth_file,
+            r#"{"claude-code":{"type":"oauth","access":"stale-oauth-access"}}"#,
+        );
+        let cli_error = EffectiveConfig::load(
+            paths.clone(),
+            CliConfigOverrides {
+                provider: Some("claude-code".to_string()),
+                model: Some("claude-cli".to_string()),
+                ..CliConfigOverrides::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+
+        env.set_var("MC_PROVIDER", "claude-code");
+        env.set_var("MC_MODEL", "claude-env");
+        let env_error = EffectiveConfig::load(paths.clone(), CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        let direct_error =
+            load_effective_provider_selection(&paths, "claude-code", "claude-direct")
+                .unwrap_err()
+                .to_string();
+
+        for (error, model) in [
+            (persisted_error, "claude-persisted"),
+            (cli_error, "claude-cli"),
+            (env_error, "claude-env"),
+            (direct_error, "claude-direct"),
+        ] {
+            assert!(
+                error.contains(&format!("stale provider selection 'claude-code/{model}'")),
+                "{error}"
+            );
+            assert!(error.contains(&format!("anthropic/{model}")), "{error}");
+            assert!(error.contains("ANTHROPIC_API_KEY"), "{error}");
+            assert!(
+                error.contains("provider-keyed 'anthropic' API key"),
+                "{error}"
+            );
+            assert!(error.contains("Claude Code OAuth/subscription"), "{error}");
+            assert!(!error.contains("stale-oauth-access"), "{error}");
+        }
+    }
+
+    #[test]
     fn custom_provider_label_rejects_secret_like_values() {
         assert!(
             make_custom_provider_config("sk-secret-looking", "http://localhost:8080/v1", "")
@@ -1244,55 +1318,6 @@ mod tests {
             assert!(error.contains("extra_models"), "{error}");
             assert!(!error.contains("bad model"), "{error}");
         }
-    }
-
-    #[test]
-    fn claude_code_auth_uses_provider_keyed_api_key_and_ignores_global_api_keys() {
-        let _env = isolate_env();
-        let env = crate::test_support::env::env_lock();
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        write_auth(
-            &paths,
-            &Auth {
-                providers: BTreeMap::from([(
-                    crate::providers::CLAUDE_CODE_PROVIDER.to_string(),
-                    AuthProviderRecord::ApiKey {
-                        key: "provider-key".to_string(),
-                    },
-                )]),
-                ..Auth::default()
-            },
-        )
-        .unwrap();
-        env.set_var("ANTHROPIC_API_KEY", "ignored-anthropic");
-        env.set_var("ANTHROPIC_AUTH_TOKEN", "ignored-token");
-        env.set_var("OPENAI_API_KEY", "ignored-openai");
-        env.set_var("MC_API_KEY", "ignored-mc");
-        env.set_var(
-            "MC_CLAUDE_CODE_CREDENTIALS_PATH",
-            temp.path().join("missing-claude-credentials.json"),
-        );
-
-        let config = EffectiveConfig::load(
-            paths,
-            CliConfigOverrides {
-                provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
-                model: None,
-                api_key: Some("ignored-cli".to_string()),
-                ..CliConfigOverrides::default()
-            },
-        )
-        .unwrap();
-
-        assert_eq!(
-            config.auth,
-            Some(ProviderCredential::ApiKey {
-                key: "provider-key".to_string()
-            })
-        );
-        assert!(config.auth_state().is_ready());
-        assert_eq!(config.api_key.as_deref(), Some("provider-key"));
     }
 
     #[test]

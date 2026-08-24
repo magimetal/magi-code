@@ -28,6 +28,11 @@ pub(crate) mod arg_key {
     pub(crate) const MODE: &str = "mode";
     pub(crate) const CONNECT_URL: &str = "connectUrl";
     pub(crate) const IGNORE_HTTPS_ERRORS: &str = "ignoreHttpsErrors";
+    pub(crate) const URL: &str = "url";
+    pub(crate) const OPERATION: &str = "operation";
+    pub(crate) const SELECTOR: &str = "selector";
+    pub(crate) const ATTRIBUTE: &str = "attribute";
+    pub(crate) const FIELDS: &str = "fields";
 }
 
 pub(crate) mod display_label {
@@ -104,6 +109,8 @@ pub(crate) mod metadata_key {
     pub(crate) const STDERR_LIMIT_BYTES: &str = "stderr_limit_bytes";
     pub(crate) const CLEANUP_WARNING: &str = "cleanup_warning";
     pub(crate) const ENGINE: &str = "engine";
+    pub(crate) const ENGINE_VERSION: &str = "engine_version";
+    pub(crate) const OPERATION: &str = "operation";
     pub(crate) const LANGUAGE: &str = "language";
     pub(crate) const REWRITE: &str = "rewrite";
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
@@ -183,6 +190,7 @@ pub(crate) mod tool_name {
     pub(crate) const CODE_SEARCH: &str = "code_search";
     pub(crate) const AST_GREP: &str = "ast_grep";
     pub(crate) const BROWSER: &str = "browser";
+    pub(crate) const WEB_EXTRACT: &str = "web_extract";
 }
 
 pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];

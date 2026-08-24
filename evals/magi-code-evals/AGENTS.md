@@ -16,7 +16,7 @@ Separate Rust eval crate for magi-code prompt-guidance/tool-choice scoring; dist
 - `src/cases.rs` — RON case loading and eval-core case mapping.
 - `src/agent.rs` — magi-code prompt fixture + tool schema agent wrapper.
 - `src/fixture.rs` — prompt fixture extraction/loading.
-- `src/providers/` — provider adapters; Anthropic, Claude Code, OpenAI Codex, OpenAI-compatible.
+- `src/providers/` — Anthropic API-key, OpenAI Codex, and OpenAI-compatible/custom endpoint adapters.
 - `src/mock_exa.rs` — local mock for Exa-shaped responses.
 - `cases/` — tool-specific `.ron` eval cases.
 - `tests/` — parser, fixture, adapter, and case coverage tests.

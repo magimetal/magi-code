@@ -57,13 +57,15 @@ fn activity_tree_text_area(area: Rect) -> Rect {
 pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let activity_focused = state.is_activity_tree_focused();
     let visible = state.cached_visible_nodes();
+    let title = if area.width >= 29 {
+        " Activity Tree [Alt-A] hide [Alt-1] "
+    } else {
+        " [Alt-A] hide Activity Tree "
+    };
     let block = bordered_block()
         .border_style(MATRIX_GREEN.border(activity_focused))
         .style(MATRIX_GREEN.app())
-        .title(hotkey_line(
-            " Activity Tree [Alt-1] ",
-            MATRIX_GREEN.title(activity_focused),
-        ));
+        .title(hotkey_line(title, MATRIX_GREEN.title(activity_focused)));
     frame.render_widget(block, area);
     let text_area = activity_tree_text_area(area);
     let visible_rows = text_area.height;
@@ -288,7 +290,7 @@ mod tests {
     fn activity_tree_header_omits_border_count_and_dims_hotkey() {
         let state = state_with_activity(2);
         let buffer = rendered_tree_buffer(&state);
-        let title = find_text(&buffer, "Activity Tree [Alt-1]").expect("left title");
+        let title = find_text(&buffer, "Activity Tree [Alt-A] hide").expect("left title");
         let hotkey = find_text(&buffer, "[Alt-1]").expect("hotkey");
 
         assert_eq!(title.1, 0);

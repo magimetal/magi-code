@@ -7,17 +7,6 @@ impl MissionControlApp {
         model_id: &str,
         ui_state: &mut state::MissionControlState,
     ) {
-        let disabled = match crate::config::read_settings(&self.config.paths) {
-            Ok(settings) => crate::config::disabled_model_ids_from_settings(&settings),
-            Err(error) => {
-                ui_state.status = format!("failed to read model settings: {error}");
-                return;
-            }
-        };
-        if disabled.contains(model_id) {
-            ui_state.status = format!("cannot select disabled model: {model_id}");
-            return;
-        }
         self.select_model(model_id, ui_state);
     }
 

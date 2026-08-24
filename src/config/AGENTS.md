@@ -25,12 +25,12 @@
 - Settings read-modify-write path uses in-process mutex + `CrossProcessFileLock` + `atomic_write`.
 - Auth read-modify-write path uses in-process mutex + `CrossProcessFileLock` + `atomic_write_with_permissions(0600)`.
 - `EffectiveConfig` precedence: CLI provider/model, then `MC_PROVIDER`/`MC_MODEL`, then selected model.
-- Provider auth readiness is provider-specific: Codex OAuth, Anthropic API key, Claude Code OAuth/API-key, custom API-key/no-auth.
-- Custom provider API key source is named env var only; blank env var means missing auth.
+- Provider auth readiness is provider-specific: `openai-codex` OAuth, `anthropic` API key, configured custom provider env-var, or configured custom no-auth mode.
+- Custom provider API key source is its named env var only; blank env var means missing auth.
 - Hook config validates here; hook execution remains outside this module and may observe/block depending phase.
 
 ## ANTI-PATTERNS
-- Do not route `OPENAI_API_KEY`, `MC_API_KEY`, or `--api-key` into `openai-codex`, `anthropic`, or `claude-code` incorrectly.
+- Do not route `OPENAI_API_KEY`, `MC_API_KEY`, or `--api-key` into `openai-codex` or `anthropic`; custom providers use their configured env var.
 - Do not deserialize credential-looking fields from `settings.json` into active auth.
 - Do not bypass `update_settings_preserving_unknown_top_level_fields` for partial settings mutations.
 - Do not write auth with plain `fs::write`, broad permissions, symlink targets, or without locks.

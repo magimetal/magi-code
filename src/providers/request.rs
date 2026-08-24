@@ -1,8 +1,7 @@
 use crate::{
     config::{ConfigError, EffectiveConfig, TextVerbosity},
     providers::{
-        ANTHROPIC_PROVIDER, CLAUDE_CODE_PROVIDER, DEFAULT_ANTHROPIC_MODEL,
-        DEFAULT_CLAUDE_CODE_MODEL, DEFAULT_CODEX_MODEL, OPENAI_CODEX_PROVIDER,
+        ANTHROPIC_PROVIDER, DEFAULT_ANTHROPIC_MODEL, DEFAULT_CODEX_MODEL, OPENAI_CODEX_PROVIDER,
         openai_stream::PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
     },
     thinking::ThinkingLevel,
@@ -40,7 +39,6 @@ impl ProviderSelection {
 pub(crate) fn default_model_for_provider(provider: &str) -> &'static str {
     match provider {
         ANTHROPIC_PROVIDER => DEFAULT_ANTHROPIC_MODEL,
-        CLAUDE_CODE_PROVIDER => DEFAULT_CLAUDE_CODE_MODEL,
         OPENAI_CODEX_PROVIDER => DEFAULT_CODEX_MODEL,
         _ => DEFAULT_CODEX_MODEL,
     }
@@ -754,32 +752,6 @@ mod tests {
             ProviderSelection {
                 provider: crate::providers::ANTHROPIC_PROVIDER.to_string(),
                 model: crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string(),
-            }
-        );
-    }
-
-    #[test]
-    fn claude_code_provider_selection_defaults_to_sonnet() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let config = EffectiveConfig {
-            provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
-            model: None,
-            no_color: false,
-            file_autocomplete_respects_gitignore: true,
-            custom_providers: std::collections::BTreeMap::new(),
-            thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
-            auth: Some(ProviderCredential::ApiKey {
-                key: "sk-ant-api-test".to_string(),
-            }),
-            paths: McPaths::from_root(temp.path().join("mc")),
-        };
-
-        assert_eq!(
-            ProviderSelection::from_config(&config).unwrap(),
-            ProviderSelection {
-                provider: crate::providers::CLAUDE_CODE_PROVIDER.to_string(),
-                model: crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string(),
             }
         );
     }

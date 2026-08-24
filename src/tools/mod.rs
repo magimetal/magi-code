@@ -7,6 +7,8 @@ pub(crate) use crate::config::{ToolOutputCompressionSettings, ToolSettings};
 
 mod args;
 mod ast_grep;
+#[allow(dead_code)]
+pub(crate) mod ax;
 mod bash;
 mod browser;
 mod capability;
@@ -30,6 +32,8 @@ mod runtime;
 mod skill;
 pub(crate) mod url_fetch;
 mod view_image;
+#[allow(dead_code)]
+pub(crate) mod web_extract;
 mod workspace;
 
 pub(crate) use browser::browser_command_summary;

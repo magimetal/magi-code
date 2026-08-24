@@ -480,6 +480,7 @@ impl std::fmt::Debug for McpHttpServerConfig {
 
 pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_custom_provider_settings(settings)?;
+    validate_tool_settings(&settings.tools)?;
     validate_context_model_overrides(settings.context.as_ref())?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
     validate_lsp_settings(&settings.lsp)?;
@@ -488,6 +489,15 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     settings.subagents.validate()?;
     settings.tui.validate()?;
     settings.ttsr.validate()?;
+    Ok(())
+}
+
+fn validate_tool_settings(settings: &ToolSettings) -> anyhow::Result<()> {
+    if let Some(ax_path) = settings.web_extract.ax_path.as_ref()
+        && ax_path.to_string_lossy().trim().is_empty()
+    {
+        anyhow::bail!("tools.web_extract.ax_path must not be blank");
+    }
     Ok(())
 }
 
@@ -852,6 +862,7 @@ pub struct ToolSettings {
     pub list_files: ListFilesToolSettings,
     pub repo_map: RepoMapToolSettings,
     pub ast_grep: AstGrepToolSettings,
+    pub web_extract: WebExtractToolSettings,
     pub bash: BashToolSettings,
     pub subagents: SubagentsToolSettings,
     pub output_compression: ToolOutputCompressionSettings,
@@ -883,6 +894,19 @@ impl ToolSettings {
         note = "provider references tools were removed; retained only for source compatibility"
     )]
     pub fn set_references(&mut self, _settings: ReferencesToolSettings) {}
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct WebExtractToolSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = r"\S"))]
+    pub ax_path: Option<PathBuf>,
+}
+
+impl WebExtractToolSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 #[allow(deprecated)]
@@ -965,6 +989,8 @@ struct ToolSettingsWire {
     repo_map: RepoMapToolSettings,
     #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
     ast_grep: AstGrepToolSettings,
+    #[serde(default, skip_serializing_if = "WebExtractToolSettings::is_default")]
+    web_extract: WebExtractToolSettings,
     #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
     bash: BashToolSettings,
     #[serde(
@@ -994,6 +1020,7 @@ impl From<ToolSettingsWire> for ToolSettings {
             list_files: wire.list_files,
             repo_map: wire.repo_map,
             ast_grep: wire.ast_grep,
+            web_extract: wire.web_extract,
             bash: wire.bash,
             subagents: wire.subagents,
             output_compression: wire.output_compression,
@@ -1014,6 +1041,7 @@ impl From<&ToolSettings> for ToolSettingsWire {
             list_files: settings.list_files.clone(),
             repo_map: settings.repo_map.clone(),
             ast_grep: settings.ast_grep.clone(),
+            web_extract: settings.web_extract.clone(),
             bash: settings.bash.clone(),
             subagents: settings.subagents.clone(),
             output_compression: settings.output_compression.clone(),
@@ -1504,29 +1532,26 @@ impl AutoCompactionSettings {
         if !self.enabled {
             return false;
         }
-        match (self.threshold_percent, self.threshold_tokens) {
-            (Some(percent), None) => {
-                u128::from(projected_tokens) * 100
-                    >= u128::from(model_max_tokens) * u128::from(percent)
-            }
-            (None, Some(threshold)) => projected_tokens >= threshold,
-            _ => false,
-        }
+        self.threshold_percent.is_some_and(|percent| {
+            u128::from(projected_tokens) * 100 >= u128::from(model_max_tokens) * u128::from(percent)
+        }) || self
+            .threshold_tokens
+            .is_some_and(|threshold| projected_tokens >= threshold)
     }
 
     pub fn threshold_display(&self) -> Option<String> {
-        self.threshold_percent
-            .map(|percent| format!("{percent}%"))
-            .or_else(|| {
-                self.threshold_tokens
-                    .map(|tokens| format!("{tokens} tokens"))
-            })
+        match (self.threshold_percent, self.threshold_tokens) {
+            (Some(percent), Some(tokens)) => Some(format!("{percent}% or {tokens} tokens")),
+            (Some(percent), None) => Some(format!("{percent}%")),
+            (None, Some(tokens)) => Some(format!("{tokens} tokens")),
+            (None, None) => None,
+        }
     }
 
     fn validate(&self) -> anyhow::Result<()> {
-        if self.threshold_percent.is_some() && self.threshold_tokens.is_some() {
+        if self.enabled && self.threshold_percent.is_none() && self.threshold_tokens.is_none() {
             anyhow::bail!(
-                "compaction.auto must set exactly one of threshold_percent or threshold_tokens"
+                "compaction.auto.enabled requires at least one of threshold_percent or threshold_tokens"
             );
         }
         if let Some(percent) = self.threshold_percent
@@ -1538,11 +1563,6 @@ impl AutoCompactionSettings {
             && tokens == 0
         {
             anyhow::bail!("compaction.auto.threshold_tokens must be greater than 0");
-        }
-        if self.enabled && self.threshold_percent.is_none() && self.threshold_tokens.is_none() {
-            anyhow::bail!(
-                "compaction.auto.enabled requires exactly one of threshold_percent or threshold_tokens"
-            );
         }
         Ok(())
     }
@@ -2690,12 +2710,53 @@ mod tests {
             assert!(schema_text.contains(key), "schema missing {key}");
         }
         assert_eq!(
+            schema
+                .pointer("/$defs/CompactionSettings/properties/auto/$ref")
+                .and_then(serde_json::Value::as_str),
+            Some("#/$defs/AutoCompactionSettings")
+        );
+        for field in ["enabled", "threshold_percent", "threshold_tokens"] {
+            let pointer = format!("/$defs/AutoCompactionSettings/properties/{field}");
+            assert!(
+                schema.pointer(&pointer).is_some(),
+                "schema missing {pointer}"
+            );
+        }
+        assert_eq!(
             read_settings_value(&paths)["$schema"],
             SETTINGS_SCHEMA_RELATIVE_REF
         );
         assert_eq!(read_settings(&paths).unwrap(), Settings::default());
     }
 
+    #[test]
+    fn web_extract_ax_path_rejects_blank_and_accepts_relative_paths() {
+        for path in ["", "   ", "\t\n"] {
+            let raw = json!({
+                "tools": {"web_extract": {"ax_path": path}}
+            });
+            let error = parse_validated_settings(&raw.to_string())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("tools.web_extract.ax_path"), "{error}");
+        }
+
+        for path in ["ax", "./bin/ax", "../bin/ax"] {
+            let raw = json!({
+                "tools": {"web_extract": {"ax_path": path}}
+            });
+            assert!(
+                parse_validated_settings(&raw.to_string()).is_ok(),
+                "{path:?}"
+            );
+        }
+
+        let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+        assert_eq!(
+            schema.pointer("/$defs/WebExtractToolSettings/properties/ax_path/pattern"),
+            Some(&json!(r"\S"))
+        );
+    }
     #[test]
     fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
         let absent: Settings = serde_json::from_str("{}").unwrap();
@@ -4025,41 +4086,88 @@ mod tests {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.compaction.auto, AutoCompactionSettings::default());
         let settings: Settings = serde_json::from_str(
-            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50}}}"#,
+            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10}}}"#,
         )
         .unwrap();
         assert!(settings.compaction.auto.is_enabled());
         assert_eq!(
             settings.compaction.auto.threshold_display().as_deref(),
-            Some("50%")
+            Some("50% or 10 tokens")
         );
         let json = serde_json::to_value(&settings).unwrap();
         assert_eq!(json["compaction"]["auto"]["threshold_percent"], 50);
-        assert!(json["compaction"]["auto"].get("threshold_tokens").is_none());
+        assert_eq!(json["compaction"]["auto"]["threshold_tokens"], 10);
+        let round_trip: Settings = serde_json::from_value(json).unwrap();
+        validate_settings(&round_trip).unwrap();
+        assert_eq!(round_trip, settings);
     }
 
     #[test]
-    fn auto_compaction_validation_requires_one_valid_threshold() {
+    fn auto_compaction_validation_requires_at_least_one_valid_threshold() {
         for raw in [
             r#"{"compaction":{"auto":{"enabled":true}}}"#,
-            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10}}}"#,
             r#"{"compaction":{"auto":{"threshold_percent":0}}}"#,
             r#"{"compaction":{"auto":{"threshold_percent":101}}}"#,
             r#"{"compaction":{"auto":{"threshold_tokens":0}}}"#,
+            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":0,"threshold_tokens":10}}}"#,
+            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":0}}}"#,
         ] {
             assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
         assert!(
-            parse_validated_settings(r#"{"compaction":{"auto":{"threshold_percent":100}}}"#)
-                .is_ok()
+            parse_validated_settings(
+                r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10}}}"#
+            )
+            .is_ok()
+        );
+        assert!(parse_validated_settings(r#"{"compaction":{"auto":{"enabled":false}}}"#).is_ok());
+        assert!(
+            parse_validated_settings(
+                r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":100}}}"#
+            )
+            .is_ok()
         );
         assert!(
-            parse_validated_settings(r#"{"compaction":{"auto":{"threshold_tokens":1}}}"#).is_ok()
+            parse_validated_settings(
+                r#"{"compaction":{"auto":{"enabled":true,"threshold_tokens":1}}}"#
+            )
+            .is_ok()
         );
     }
 
     #[test]
     fn auto_compaction_trigger_uses_safe_percentage_math_and_boundaries() {
+        let percent_first = AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(900),
+        };
+        assert!(!percent_first.triggered(499, 1_000));
+        assert!(percent_first.triggered(500, 1_000));
+
+        let token_first = AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(80),
+            threshold_tokens: Some(300),
+        };
+        assert!(!token_first.triggered(299, 1_000));
+        assert!(token_first.triggered(300, 1_000));
+
+        let tie = AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(500),
+        };
+        assert!(!tie.triggered(499, 1_000));
+        assert!(tie.triggered(500, 1_000));
+
+        let disabled = AutoCompactionSettings {
+            enabled: false,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(300),
+        };
+        assert!(!disabled.triggered(u64::MAX, u64::MAX));
+
         let percent = AutoCompactionSettings {
             enabled: true,
             threshold_percent: Some(50),
@@ -4068,13 +4176,6 @@ mod tests {
         assert!(!percent.triggered(49, 100));
         assert!(percent.triggered(50, 100));
         assert!(percent.triggered(u64::MAX, u64::MAX));
-        assert!(
-            !AutoCompactionSettings {
-                enabled: false,
-                ..percent
-            }
-            .triggered(u64::MAX, u64::MAX)
-        );
 
         let tokens = AutoCompactionSettings {
             enabled: true,

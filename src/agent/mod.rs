@@ -19,12 +19,18 @@ mod util;
 #[cfg(test)]
 use self::util::AssistantOnlySink;
 use self::{
-    prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents_and_disabled},
+    prompt::{
+        build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents_and_disabled,
+        build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available,
+    },
     provider_stream::{
         ProviderEventCollector, ProviderStreamFailure, ProviderStreamResult,
         collect_provider_events,
     },
-    recovery::{DANGLING_TOOL_INTENT_PROMPT, DANGLING_TOOL_INTENT_REASON, is_dangling_tool_intent},
+    recovery::{
+        DANGLING_TOOL_INTENT_PROMPT, DANGLING_TOOL_INTENT_REASON, ToolExecutionExpectation,
+        completion_needs_tool_recovery_for_expectation,
+    },
     session_persistence::{SessionPersistence, emit_replay_diagnostics},
     steering::{AgentSteering, SteeringBatch},
     subdir_instructions::SubdirInstructionState,
@@ -641,10 +647,7 @@ impl RequestTokenProjectionCache {
     }
 
     fn calibrate_anthropic_input_tokens(&mut self, turn_item_count: usize, input_tokens: usize) {
-        if !matches!(
-            self.provider_id.as_str(),
-            crate::providers::ANTHROPIC_PROVIDER | crate::providers::CLAUDE_CODE_PROVIDER
-        ) {
+        if self.provider_id != crate::providers::ANTHROPIC_PROVIDER {
             return;
         }
         self.calibrated_turn_items = Some(turn_item_count);
@@ -734,7 +737,6 @@ fn tool_request_configuration(tools: Option<&ToolRuntime>) -> ToolRequestConfigu
 fn advertised_tool_names_for_request(tools: Option<&ToolRuntime>) -> HashSet<String> {
     tool_request_configuration(tools).advertised_tool_names
 }
-
 impl AgentSession {
     #[cfg(test)]
     pub fn new(
@@ -811,6 +813,30 @@ impl AgentSession {
                 )?
             }
         };
+        Ok(Self::from_system_prompt(
+            system_prompt,
+            AgentSessionConfig::for_model(model),
+        ))
+    }
+
+    pub(crate) fn new_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+        model: impl Into<String>,
+        prompt_dir: Option<&Path>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+        subagents_section: Option<&str>,
+        disabled_tools: &std::collections::HashSet<String>,
+        web_extract_available: bool,
+    ) -> anyhow::Result<Self> {
+        let system_prompt =
+            build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+                prompt_dir,
+                instructions,
+                skills,
+                subagents_section,
+                disabled_tools,
+                web_extract_available,
+            )?;
         Ok(Self::from_system_prompt(
             system_prompt,
             AgentSessionConfig::for_model(model),
@@ -1117,10 +1143,16 @@ impl AgentSession {
         let request_tools = tool_request_configuration(run.tools);
         let mut prepared = self.prepare_initial_run(&run, request_tools)?;
         self.record_initial_user_input_and_cache(&mut prepared, &mut run)?;
-        if matches!(run.prompt_origin, crate::output::UserPromptOrigin::Steering)
-            && let Some(steering) = steering.as_ref()
-        {
-            steering.acknowledge_collapsed(run.prompt);
+        let mut tool_execution_expectation = ToolExecutionExpectation::from_request(
+            run.prompt,
+            run.tools.is_some(),
+            &prepared.tool_request_configuration.advertised_tool_names,
+        );
+        if matches!(run.prompt_origin, crate::output::UserPromptOrigin::Steering) {
+            tool_execution_expectation.invalidate();
+            if let Some(steering) = steering.as_ref() {
+                steering.acknowledge_collapsed(run.prompt);
+            }
         }
         let title_guard = self.start_title_generation_guard(&mut run, cancellation.clone());
         let replay_diagnostics = prepared
@@ -1130,6 +1162,7 @@ impl AgentSession {
         let mut state = self.start_print_turn_state(prepared, &run, title_guard);
         let mut ttsr_retry_count = 0_u8;
         let mut auto_continue_used = false;
+        let mut staged_dangling_tool_recovery = false;
         macro_rules! terminal_try {
             ($expression:expr) => {
                 match $expression {
@@ -1147,6 +1180,45 @@ impl AgentSession {
         );
         loop {
             terminal_try!(cancellation.check());
+            if staged_dangling_tool_recovery {
+                // Resolve staged recovery immediately before the continuation request is built;
+                // steering queued after this observation is not promised to preempt that request.
+                let boundary_steering =
+                    steering.as_ref().and_then(AgentSteering::observe_collapsed);
+                if let Some(batch) = boundary_steering {
+                    staged_dangling_tool_recovery = false;
+                    if defer_final_steering {
+                        if let Err(error) = state.assistant_chunk_batch.flush() {
+                            state
+                                .session_persistence
+                                .warn_once(&mut run.output_sink, &error)?;
+                        }
+                        break;
+                    }
+                    terminal_try!(self.complete_assistant_turn_without_tools(
+                        &mut state,
+                        &mut run,
+                        &cancellation,
+                    ));
+                    terminal_try!(cancellation.check());
+                    state.turn_state.finish_text_action_for_continuation();
+                    terminal_try!(inject_steering_update_at_continuation_boundary(
+                        steering.as_ref(),
+                        Some(batch),
+                        &mut state.turn_state,
+                        &state.session_persistence,
+                        &mut run.output_sink,
+                    ));
+                    tool_execution_expectation.invalidate();
+                    continue;
+                }
+
+                staged_dangling_tool_recovery = false;
+                terminal_try!(self.auto_continue_after_dangling_tool_intent(&mut state, &mut run));
+                state.output.auto_compaction_blocked_by_recovery = true;
+                auto_continue_used = true;
+                terminal_try!(cancellation.check());
+            }
             let (request, request_sequence, request_input_tokens, request_turn_item_count) =
                 match self.build_turn_request_and_emit_context_usage(&mut state, &mut run) {
                     Ok(request) => request,
@@ -1261,31 +1333,69 @@ impl AgentSession {
                     .request_projection_cache
                     .calibrate_anthropic_input_tokens(request_turn_item_count, input_tokens);
             }
-            if stream_result.tool_calls.is_empty()
+            let steering_batch = steering.as_ref().and_then(AgentSteering::observe_collapsed);
+            let reasoning_only = stream_result.tool_calls.is_empty()
                 && state.turn_state.assistant_segment().trim().is_empty()
-                && !stream_result.reasoning_summaries.is_empty()
-                && !auto_continue_used
-            {
-                terminal_try!(self.auto_continue_after_reasoning_only_turn(&mut state, &mut run));
-                state.output.auto_compaction_blocked_by_recovery = true;
-                auto_continue_used = true;
-                continue;
+                && !stream_result.reasoning_summaries.is_empty();
+            if reasoning_only {
+                if let Some(batch) = steering_batch.clone()
+                    && !defer_final_steering
+                {
+                    terminal_try!(cancellation.check());
+                    state.turn_state.finish_text_action_for_continuation();
+                    terminal_try!(inject_steering_update_at_continuation_boundary(
+                        steering.as_ref(),
+                        Some(batch),
+                        &mut state.turn_state,
+                        &state.session_persistence,
+                        &mut run.output_sink,
+                    ));
+                    tool_execution_expectation.invalidate();
+                    continue;
+                }
+                if steering_batch.is_none() && !auto_continue_used {
+                    terminal_try!(
+                        self.auto_continue_after_reasoning_only_turn(&mut state, &mut run)
+                    );
+                    state.output.auto_compaction_blocked_by_recovery = true;
+                    auto_continue_used = true;
+                    continue;
+                }
             }
             if stream_result.tool_calls.is_empty()
                 && !auto_continue_used
-                && is_dangling_tool_intent(
+                && !state.turn_state.has_tool_protocol_activity()
+                && completion_needs_tool_recovery_for_expectation(
+                    &tool_execution_expectation,
                     state.turn_state.assistant_segment(),
                     &state.tool_request_configuration.advertised_tool_names,
                 )
             {
                 terminal_try!(cancellation.check());
-                terminal_try!(self.auto_continue_after_dangling_tool_intent(&mut state, &mut run));
-                state.output.auto_compaction_blocked_by_recovery = true;
-                auto_continue_used = true;
+                staged_dangling_tool_recovery = true;
                 continue;
             }
 
             if stream_result.tool_calls.is_empty() {
+                if state.turn_state.assistant_segment().trim().is_empty()
+                    && let Some(batch) = steering_batch
+                {
+                    if defer_final_steering {
+                        break;
+                    }
+                    terminal_try!(cancellation.check());
+                    state.turn_state.finish_text_action_for_continuation();
+                    terminal_try!(inject_steering_update_at_continuation_boundary(
+                        steering.as_ref(),
+                        Some(batch),
+                        &mut state.turn_state,
+                        &state.session_persistence,
+                        &mut run.output_sink,
+                    ));
+                    tool_execution_expectation.invalidate();
+                    continue;
+                }
+
                 terminal_try!(self.complete_assistant_turn_without_tools(
                     &mut state,
                     &mut run,
@@ -1297,13 +1407,16 @@ impl AgentSession {
                         steering.as_ref().and_then(AgentSteering::observe_collapsed);
                     if steering_batch.is_some() {
                         state.turn_state.finish_text_action_for_continuation();
-                        if terminal_try!(inject_steering_update_at_continuation_boundary(
-                            steering.as_ref(),
-                            steering_batch,
-                            &mut state.turn_state,
-                            &state.session_persistence,
-                            &mut run.output_sink,
-                        )) {
+                        let steering_was_injected =
+                            terminal_try!(inject_steering_update_at_continuation_boundary(
+                                steering.as_ref(),
+                                steering_batch,
+                                &mut state.turn_state,
+                                &state.session_persistence,
+                                &mut run.output_sink,
+                            ));
+                        if steering_was_injected {
+                            tool_execution_expectation.invalidate();
                             continue;
                         }
                     }
@@ -1361,13 +1474,15 @@ impl AgentSession {
                     .into());
                 }
             }
-            terminal_try!(inject_steering_update_at_continuation_boundary(
+            if terminal_try!(inject_steering_update_at_continuation_boundary(
                 steering.as_ref(),
                 steering_batch,
                 &mut state.turn_state,
                 &state.session_persistence,
                 &mut run.output_sink,
-            ));
+            )) {
+                tool_execution_expectation.invalidate();
+            }
         }
         state.title_guard.finish();
         state.output.persistence_degraded = state.session_persistence.is_degraded();
@@ -2288,5 +2403,28 @@ impl AgentSession {
             payload["error"] = json!(error);
         }
         try_record_session_event(session, cwd, SessionEventKind::ContextCache, payload).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod web_extract_request_tests {
+    use super::*;
+
+    #[test]
+    fn advertised_tool_names_follow_injected_web_extract_availability_and_disable_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_web_extract_executable(crate::tools::ax::AxExecutable {
+                path: temp.path().join("ax-snapshot"),
+                version: "0.1.25".to_string(),
+            });
+
+        let advertised = advertised_tool_names_for_request(Some(&runtime));
+        assert!(advertised.contains("web_extract"), "{advertised:?}");
+
+        runtime.set_tool_enabled("web_extract", false).unwrap();
+        let advertised = advertised_tool_names_for_request(Some(&runtime));
+        assert!(!advertised.contains("web_extract"), "{advertised:?}");
     }
 }

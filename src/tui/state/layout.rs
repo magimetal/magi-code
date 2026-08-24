@@ -2,7 +2,27 @@ use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl MissionControlState {
+    pub(crate) fn activity_column_visible(&self) -> bool {
+        !self.activity_column_hidden
+    }
+
+    pub(crate) fn show_activity_column(&mut self) {
+        self.activity_column_hidden = false;
+    }
+
+    pub(crate) fn toggle_activity_column(&mut self) {
+        if self.activity_column_visible() {
+            self.activity_column_hidden = true;
+            if self.is_activity_tree_focused() || self.is_activity_detail_focused() {
+                self.focus_transcript();
+            }
+        } else {
+            self.show_activity_column();
+        }
+    }
+
     pub(crate) fn focus_activity_layout(&mut self) {
+        self.show_activity_column();
         self.layout_mode = TuiLayoutMode::ActivityFocused;
     }
 
@@ -31,12 +51,19 @@ impl MissionControlState {
         self.prompt_cursor_visible = true;
     }
 
+    pub(crate) fn focus_transcript(&mut self) {
+        self.focus_pane = TuiFocusPane::Transcript;
+        self.prompt_cursor_visible = false;
+    }
+
     pub(crate) fn focus_activity_tree(&mut self) {
+        self.show_activity_column();
         self.focus_pane = TuiFocusPane::ActivityTree;
         self.prompt_cursor_visible = false;
     }
 
     pub(crate) fn focus_activity_detail(&mut self) {
+        self.show_activity_column();
         self.focus_pane = TuiFocusPane::ActivityDetail;
         self.prompt_cursor_visible = false;
     }

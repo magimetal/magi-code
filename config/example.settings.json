@@ -8,10 +8,6 @@
     {
       "provider": "anthropic",
       "model": "claude-sonnet-4-5-20250929"
-    },
-    {
-      "provider": "claude-code",
-      "model": "sonnet"
     }
   ],
   "no_color": false,
@@ -38,7 +34,12 @@
   },
   "compaction": {
     "provider": "openai-codex",
-    "model": "gpt-5.5"
+    "model": "gpt-5.5",
+    "auto": {
+      "enabled": true,
+      "threshold_percent": 80,
+      "threshold_tokens": 100000
+    }
   },
   "skills": {
     "additional_paths": ["/Users/example/Dev/magi-skills/skills"],
@@ -87,6 +88,7 @@
     "repo_map": { "absolute_paths": true },
     "ast_grep": { "absolute_paths": true },
     "bash": { "absolute_paths": true },
+    "web_extract": {},
     "subagents": { "absolute_paths": true },
     "output_compression": { "enabled": false }
   },

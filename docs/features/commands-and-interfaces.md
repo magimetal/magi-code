@@ -17,7 +17,7 @@ magi-code --continue              # continue the most recent session, or create 
 magi-code --resume <SESSION_ID>   # resume a specific session
 magi-code --provider local-provider # override provider
 magi-code --model gpt-5.5         # override model
-magi-code --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
+magi-code --api-key <KEY>         # process-local API-key override where supported; ignored for openai-codex and anthropic
 magi-code --version               # print the installed magi-code version and exit
 magi-code --color <auto|always|never> # ANSI color: flag > settings.no_color > NO_COLOR > auto TTY
 magi-code --print "Prompt"        # one-shot prompt with plain streamed output
@@ -40,7 +40,7 @@ Use `magi-code --print "Prompt"` or `magi-code "Prompt"` for scripts, logs, pipe
 
 Session maintenance: `magi-code sessions repair-permissions` repairs only recognized existing legacy session objects. Default mode prompts on TTY; `--yes` applies non-interactively; `--dry-run` previews count without mutation. `--yes` and `--dry-run` conflict. `MC_HOME` is resolved before inspection; unsafe layouts fail closed.
 
-Provider-callable built-in tools include `read`, `write`, `hash_edit`, `grep`, `find`, `list_files`, `repo_map`, `bash`/`shell`, `browser`, `view_image`, `subagents`, `web_search`, `code_search`. `grep` and `find` also accept the dispatch aliases `ffgrep` and `fffind`; `parallel_subagents` is only a legacy settings-key alias, not a callable tool. LSP support is opt-in and adds post-edit diagnostics injection to successful `write` and `hash_edit` results; see [LSP diagnostics](lsp-diagnostics.md).
+Provider-callable built-in tools include `read`, `write`, `hash_edit`, `grep`, `find`, `list_files`, `repo_map`, `bash`/`shell`, `browser`, `view_image`, `subagents`, `web_search`, `code_search`, and `ast_grep`. `web_extract` is added only when compatibility probes accept a compatible external `ax` for the current provider-run invocation and the tool is not disabled. Detection runs once per provider-run invocation; its resolved path/version result is cached for that invocation and inherited by subagents. If no compatible `ax` is available or the tool is disabled, `web_extract` and its routing guidance are not advertised. `grep` and `find` also accept the dispatch aliases `ffgrep` and `fffind`; `parallel_subagents` is only a legacy settings-key alias, not a callable tool. LSP support is opt-in and adds post-edit diagnostics injection to successful `write` and `hash_edit` results; see [LSP diagnostics](lsp-diagnostics.md).
 
 Top-level prompt context tags expand after submission in `--print`, classic shell, and Mission Control before provider request construction and context-budget checks. Supported tags are exact standalone `#tree` for bounded `tree` output and `#git-status` for bounded `git status` output. Commands run from the active working directory through the existing guarded bash execution path; failures such as missing `tree` or a non-Git directory are included as bounded context blocks. Unknown tags, issue references such as `#40`, Markdown headings, and embedded forms such as `abc#tree` remain ordinary prompt text.
 
@@ -58,6 +58,7 @@ Interactive slash commands:
 | `/login custom-provider` | Configure a custom OpenAI-compatible provider. |
 | `/logout` | List logout-capable providers in classic shell; open a logout provider modal in Mission Control. |
 | `/logout openai-codex` | Remove local OpenAI Codex auth after confirmation/cancel handling. |
+| `/logout anthropic` | Remove only the provider-keyed local `anthropic` auth record after confirmation. It cannot unset or override `ANTHROPIC_API_KEY`, which has highest precedence. |
 | `/logout <custom-provider-id>` | Remove local custom provider metadata from settings after confirmation. |
 | `/compact [custom instructions]` | Run manual session compaction for the active persisted session. Older turns stay in JSONL history; future provider requests use the generated summary boundary plus later turns. Fails locally with no checkpoint when sessions are disabled, no active session exists, provider/auth/config fails, or the compaction request exceeds context budget. Mission Control rejects it while another provider run is active. |
 | `/new` | Create and switch to a new session. |

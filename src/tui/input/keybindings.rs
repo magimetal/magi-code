@@ -13,6 +13,7 @@ pub(crate) enum TuiAction {
     CyclePrimaryAgent,
     CycleThinkingLevel,
     ToggleHelp,
+    ToggleActivityColumn,
     MoveSelectionUp,
     MoveSelectionDown,
     CollapseSelected,
@@ -75,6 +76,13 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         key: KeyPattern::new(KeyCode::F(1), KeyModifiers::NONE),
         label: "F1",
         description: "toggle help",
+    },
+    KeyBinding {
+        action: TuiAction::ToggleActivityColumn,
+        context: KeyContext::Global,
+        key: KeyPattern::new(KeyCode::Char('a'), KeyModifiers::ALT),
+        label: "Alt-A",
+        description: "toggle Activity column",
     },
     KeyBinding {
         action: TuiAction::Exit,
@@ -404,7 +412,7 @@ fn build_help_text() -> String {
         "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
         "Long prompt: mouse wheel over Prompt scrolls the editor.".to_string(),
         "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Compatibility aliases: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles thinking level; [Alt-M] opens the model picker when no prompt is running.".to_string(),
-        "Layout: [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them.".to_string(),
+        "Layout: [Alt-A] hide/show Activity column; [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them.".to_string(),
         "Help: [F1] toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
         "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; [Up]/[Down] navigate; [Tab]/[Enter] accept only when suggestions are visible; [Esc] dismiss.".to_string(),
         "System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll.".to_string(),
@@ -457,6 +465,7 @@ mod tests {
         for label in [
             "[Alt-1]",
             "[Alt-2]",
+            "[Alt-A]",
             "[Shift-Enter]",
             "[Alt-C]",
             "[Ctrl-Shift-Right]",
@@ -468,11 +477,36 @@ mod tests {
             assert!(help.contains(label), "missing {label}");
         }
         assert!(help.contains("[Alt-P] Prompt"));
+        assert!(help.contains("Layout: [Alt-A] hide/show Activity column;"));
         assert!(!help.contains("[Ctrl-P] Prompt"));
         assert!(!help.contains("[Ctrl Ctrl] Prompt"));
         assert!(!help.contains("[Alt-3]"));
         assert!(!help.contains("focus transcript pane"));
         assert!(help.contains("  [Enter]"));
+    }
+
+    #[test]
+    fn activity_column_binding_is_global_and_unique() {
+        let key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT);
+        assert_eq!(
+            default_keybindings()
+                .iter()
+                .filter(|binding| binding.action == TuiAction::ToggleActivityColumn)
+                .count(),
+            1
+        );
+        for context in [
+            KeyContext::Global,
+            KeyContext::Prompt,
+            KeyContext::Transcript,
+            KeyContext::ActivityTree,
+            KeyContext::ActivityDetail,
+        ] {
+            assert_eq!(
+                action_for_key(key, context),
+                Some(TuiAction::ToggleActivityColumn)
+            );
+        }
     }
 
     #[test]

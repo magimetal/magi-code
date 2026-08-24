@@ -1,0 +1,2 @@
+**Tool Name**: `read`
+Read ordered local, URL, or internal text resources. For public unauthenticated URLs where text, Markdown, or JSON is enough, use `read`; it does not run JavaScript or support interaction. For static HTML DOM/selectors, rows, or tables, use `web_extract`; use `browser` for JavaScript or interaction. Local files return current-session `[PATH#TAG]` and 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. For `hash_edit`, use only anchors returned by the latest non-raw read. Follow truncation and omission notices.

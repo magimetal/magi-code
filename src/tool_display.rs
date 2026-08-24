@@ -775,6 +775,7 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 push_meta_value(lines, label::TOTAL_TOKENS, summary, meta::TOTAL_TOKENS);
             }
         }
+        Some(ToolCapability::WebExtract) => {}
         Some(ToolCapability::WebSearch) => {
             push_arg_or_meta_string_array(
                 lines,
@@ -1084,6 +1085,9 @@ fn tool_label(call: &ToolCall) -> String {
         }
         Some(ToolCapability::CodeSearch) => string_arg(&call.arguments, arg_key::QUERY)
             .map(|query| format!("{} {query}", call.name))
+            .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::WebExtract) => string_arg(&call.arguments, arg_key::URL)
+            .map(|url| format!("{} {}", call.name, redact_sensitive_text(&url)))
             .unwrap_or_else(|| call.name.clone()),
         None => call.name.clone(),
     }
@@ -1476,6 +1480,7 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 meta::TRUNCATED,
             );
         }
+        Some(ToolCapability::WebExtract) => {}
         None => {}
     }
     metadata

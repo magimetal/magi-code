@@ -733,6 +733,14 @@ impl Provider for ParentSubagentHookFailureProvider {
 
 struct SessionBreakingProvider {
     session_path: std::path::PathBuf,
+    response: String,
+    requests: RecordedRequests,
+}
+
+impl SessionBreakingProvider {
+    fn requests(&self) -> Vec<ProviderRequest> {
+        self.requests.snapshot()
+    }
 }
 
 impl Provider for SessionBreakingProvider {
@@ -742,12 +750,12 @@ impl Provider for SessionBreakingProvider {
         _cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        let _ = request;
+        self.requests.push(&request);
         if self.session_path.exists() {
             std::fs::remove_file(&self.session_path)?;
         }
         std::fs::create_dir(&self.session_path)?;
-        on_event(text("still runs"))?;
+        on_event(text(self.response.clone()))?;
         on_event(done())?;
         Ok(())
     }
