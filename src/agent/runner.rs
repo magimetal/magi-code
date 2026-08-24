@@ -405,19 +405,21 @@ pub(crate) fn run_bash_mode_once(
 
     let hook_settings = settings.hooks.clone();
     let tool_settings = settings.tools.clone();
-    let tools = crate::tools::ToolRuntime::new_with_full_settings_and_mcp(
-        options.cwd,
-        config.paths.clone(),
-        settings.clone(),
-        options.mcp.clone(),
-    )?
-    .with_disabled_tools(options.disabled_tools.clone().unwrap_or_else(|| {
+    let disabled_tools = options.disabled_tools.clone().unwrap_or_else(|| {
         Arc::new(Mutex::new(
             crate::config::disabled_tool_names_from_settings(&settings)
                 .into_iter()
                 .collect(),
         ))
-    }))
+    });
+    let tools = crate::tools::ToolRuntime::new_with_full_settings_and_mcp_with_disabled_tools(
+        options.cwd,
+        config.paths.clone(),
+        settings.clone(),
+        options.mcp.clone(),
+        disabled_tools,
+        false,
+    )?
     .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
         options.cwd,
@@ -550,6 +552,16 @@ fn run_provider_once_streaming_inner(
         .lock()
         .map(|disabled| disabled.clone())
         .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
+    let base_tools = crate::tools::ToolRuntime::new_with_full_settings_and_mcp_with_disabled_tools(
+        options.cwd,
+        config.paths.clone(),
+        settings.clone(),
+        options.mcp.clone(),
+        Arc::clone(&disabled_tools),
+        true,
+    )?
+    .with_skills(skills);
+    let web_extract_available = base_tools.web_extract_available();
     let herdr_reporter = crate::herdr::HerdrReporter::from_env(&settings.integrations.herdr);
     let context_budget = context_budget_for_selection(config, &settings, &selection);
     let model = selection.model.clone();
@@ -660,24 +672,28 @@ fn run_provider_once_streaming_inner(
         .with_default_reasoning_summary(send_default_reasoning_summary)
         .with_context_budget(context_budget.clone())
         .with_context_cache_dir(config.paths.cache.clone());
-    let agent = AgentSession::new_with_prompt_dir_and_subagents_and_disabled(
-        model.clone(),
-        Some(&config.paths.prompts),
-        instructions,
-        skills,
-        None,
-        &disabled_tool_names,
-    )?
-    .with_config(agent_config.clone());
-    let parent_agent_for_provider = AgentSession::new_with_prompt_dir_and_subagents_and_disabled(
-        model.clone(),
-        Some(&config.paths.prompts),
-        instructions,
-        skills,
-        subagent_profiles_prompt.as_deref(),
-        &disabled_tool_names,
-    )?
-    .with_config(agent_config);
+    let agent =
+        AgentSession::new_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+            model.clone(),
+            Some(&config.paths.prompts),
+            instructions,
+            skills,
+            None,
+            &disabled_tool_names,
+            web_extract_available,
+        )?
+        .with_config(agent_config.clone());
+    let parent_agent_for_provider =
+        AgentSession::new_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+            model.clone(),
+            Some(&config.paths.prompts),
+            instructions,
+            skills,
+            subagent_profiles_prompt.as_deref(),
+            &disabled_tool_names,
+            web_extract_available,
+        )?
+        .with_config(agent_config);
     let parent_agent_for_provider = append_primary_agent_to_main_prompt(
         parent_agent_for_provider,
         options.selected_primary_agent.as_ref(),
@@ -738,14 +754,6 @@ fn run_provider_once_streaming_inner(
     };
     let hook_settings = settings.hooks.clone();
     let tool_settings = settings.tools.clone();
-    let base_tools = crate::tools::ToolRuntime::new_with_full_settings_and_mcp(
-        options.cwd,
-        config.paths.clone(),
-        settings.clone(),
-        options.mcp.clone(),
-    )?
-    .with_disabled_tools(Arc::clone(&disabled_tools))
-    .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
         options.cwd,
         hook_settings,
@@ -2510,6 +2518,111 @@ mod primary_agent_tests {
             ),
         }
     }
+    #[cfg(unix)]
+    fn write_ax_probe_marker(temp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let executable = temp.path().join("marker-ax");
+        let marker = temp.path().join("ax-probed");
+        let marker_literal = marker.to_string_lossy().replace('\'', "'\\''");
+        fs::write(
+            &executable,
+            format!("#!/bin/sh\nprintf probe >> '{marker_literal}'\nexit 1\n"),
+        )
+        .unwrap();
+        let mut permissions = fs::metadata(&executable).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&executable, permissions).unwrap();
+        (executable, marker)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disabled_web_extract_does_not_probe_configured_ax_in_provider_runner() {
+        for use_shared_override in [false, true] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let (ax_path, marker) = write_ax_probe_marker(&temp);
+            let (base_url, server) = start_auto_compact_server(vec![Ok("done")], false);
+            let (config, mut settings, session) =
+                prepare_auto_compact_fixture(&temp, &base_url, 400_000);
+            settings.tools.web_extract.ax_path = Some(ax_path);
+            let disabled_tools = if use_shared_override {
+                settings.tools.disabled.clear();
+                Some(Arc::new(Mutex::new(HashSet::from([
+                    "web_extract".to_string()
+                ]))))
+            } else {
+                settings.tools.disabled = vec!["web_extract".to_string()];
+                None
+            };
+            let mut sink = AutoCompactSink::default();
+
+            let output = run_provider_once_streaming(
+                &config,
+                &[],
+                &SkillDiscovery::default(),
+                ProviderRunOptions {
+                    settings: Some(settings),
+                    prompt: "finish current task",
+                    session: Some(&session),
+                    cwd: temp.path(),
+                    output_sink: Some(&mut sink),
+                    selected_primary_agent: None,
+                    cancellation: None,
+                    session_title_notifier: None,
+                    invocation_mode: InvocationMode::Print,
+                    disabled_tools,
+                    disabled_subagent_profiles: None,
+                    subagent_profile_discovery: None,
+                    mcp: None,
+                },
+            )
+            .unwrap();
+
+            assert_eq!(output.text, "done");
+            assert!(!marker.exists(), "disabled web_extract probed ax");
+            assert_eq!(server.join().unwrap().unwrap().len(), 1);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bash_mode_does_not_probe_web_extract_ax() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (ax_path, marker) = write_ax_probe_marker(&temp);
+        let mut settings = Settings::default();
+        settings.tools.web_extract.ax_path = Some(ax_path);
+        let config = base_config(
+            McPaths::from_root(temp.path().join("mc")),
+            "test-provider",
+            "test-model",
+        );
+        let mut sink = AutoCompactSink::default();
+
+        run_bash_mode_once(
+            &config,
+            &SkillDiscovery::default(),
+            ProviderRunOptions {
+                settings: Some(settings),
+                prompt: "!printf ok",
+                session: None,
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                selected_primary_agent: None,
+                cancellation: None,
+                session_title_notifier: None,
+                invocation_mode: InvocationMode::Shell,
+                disabled_tools: None,
+                disabled_subagent_profiles: None,
+                subagent_profile_discovery: None,
+                mcp: None,
+            },
+        )
+        .unwrap();
+
+        assert!(!marker.exists(), "bash mode probed ax without web_extract");
+    }
+
     #[test]
     fn auto_compaction_rotates_then_persists_and_sends_labeled_continue() {
         let temp = tempfile::TempDir::new().unwrap();

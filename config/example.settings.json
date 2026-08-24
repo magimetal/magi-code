@@ -87,6 +87,7 @@
     "repo_map": { "absolute_paths": true },
     "ast_grep": { "absolute_paths": true },
     "bash": { "absolute_paths": true },
+    "web_extract": {},
     "subagents": { "absolute_paths": true },
     "output_compression": { "enabled": false }
   },
