@@ -3,6 +3,16 @@
   "title": "Settings",
   "type": "object",
   "properties": {
+    "anthropic_cache_ttl": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AnthropicCacheTtl"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "compaction": {
       "$ref": "#/$defs/CompactionSettings"
     },
@@ -34,17 +44,32 @@
     "integrations": {
       "$ref": "#/$defs/IntegrationsSettings"
     },
+    "lsp": {
+      "$ref": "#/$defs/LspSettings"
+    },
     "mcp_servers": {
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/McpServerConfig"
       }
     },
+    "models": {
+      "$ref": "#/$defs/ModelsSettings"
+    },
     "no_color": {
       "type": [
         "boolean",
         "null"
       ]
+    },
+    "openai_codex": {
+      "$ref": "#/$defs/OpenAiCodexSettings"
+    },
+    "openai_responses": {
+      "$ref": "#/$defs/OpenAiResponsesSettings"
+    },
+    "provider_stream": {
+      "$ref": "#/$defs/ProviderStreamSettings"
     },
     "selected_model": {
       "$ref": "#/$defs/SelectedModelSettings"
@@ -64,20 +89,58 @@
     "skills": {
       "$ref": "#/$defs/SkillsSettings"
     },
+    "subagents": {
+      "$ref": "#/$defs/SubagentsSettings"
+    },
     "tools": {
       "$ref": "#/$defs/ToolSettings"
+    },
+    "ttsr": {
+      "$ref": "#/$defs/TtsrSettings"
     },
     "tui": {
       "$ref": "#/$defs/TuiSettings"
     }
   },
   "$defs": {
+    "AnthropicCacheTtl": {
+      "type": "string",
+      "enum": [
+        "5m",
+        "1h"
+      ]
+    },
     "AstGrepToolSettings": {
       "type": "object",
       "properties": {
         "absolute_paths": {
           "type": "boolean",
           "default": true
+        }
+      }
+    },
+    "AutoCompactionSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "threshold_percent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "threshold_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       }
     },
@@ -97,6 +160,9 @@
     "CompactionSettings": {
       "type": "object",
       "properties": {
+        "auto": {
+          "$ref": "#/$defs/AutoCompactionSettings"
+        },
         "model": {
           "type": [
             "string",
@@ -200,6 +266,12 @@
             "null"
           ]
         },
+        "reasoning_protocol": {
+          "$ref": "#/$defs/CustomReasoningProtocol"
+        },
+        "supports_text_verbosity": {
+          "type": "boolean"
+        },
         "use_responses_endpoint": {
           "type": "boolean"
         }
@@ -209,14 +281,12 @@
         "base_url"
       ]
     },
-    "EditToolSettings": {
-      "type": "object",
-      "properties": {
-        "absolute_paths": {
-          "type": "boolean",
-          "default": true
-        }
-      }
+    "CustomReasoningProtocol": {
+      "type": "string",
+      "enum": [
+        "gpt-like",
+        "anthropic-like"
+      ]
     },
     "FindToolSettings": {
       "type": "object",
@@ -228,6 +298,15 @@
       }
     },
     "GrepToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "HashEditToolSettings": {
       "type": "object",
       "properties": {
         "absolute_paths": {
@@ -491,6 +570,58 @@
         }
       }
     },
+    "LspServerConfig": {
+      "type": "object",
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "command": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
+    "LspSettings": {
+      "type": "object",
+      "properties": {
+        "diagnostics_wait_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 2000,
+          "minimum": 0
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "idle_shutdown_minutes": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 10,
+          "minimum": 0
+        },
+        "inject_diagnostics_on_edit": {
+          "type": "boolean",
+          "default": true
+        },
+        "servers": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/LspServerConfig"
+          }
+        }
+      }
+    },
     "McpHttpServerConfig": {
       "type": "object",
       "properties": {
@@ -618,6 +749,67 @@
         "command"
       ]
     },
+    "ModelsSettings": {
+      "type": "object",
+      "properties": {
+        "disabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "OpenAiCodexSettings": {
+      "type": "object",
+      "properties": {
+        "fast_mode": {
+          "type": "boolean",
+          "default": false
+        },
+        "text_verbosity": {
+          "$ref": "#/$defs/TextVerbosity",
+          "default": "low"
+        }
+      }
+    },
+    "OpenAiResponsesSettings": {
+      "type": "object",
+      "properties": {
+        "text_verbosity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextVerbosity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "ProviderStreamSettings": {
+      "type": "object",
+      "properties": {
+        "semantic_progress_timeout_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "subagent_semantic_progress_timeout_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      }
+    },
     "ReadToolSettings": {
       "type": "object",
       "properties": {
@@ -714,6 +906,26 @@
       },
       "additionalProperties": true
     },
+    "SubagentsSettings": {
+      "type": "object",
+      "properties": {
+        "disabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "schema_validation_max_retries": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
     "SubagentsToolSettings": {
       "type": "object",
       "properties": {
@@ -728,6 +940,14 @@
           "minimum": 0
         }
       }
+    },
+    "TextVerbosity": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
     },
     "ThinkingLevel": {
       "type": "string",
@@ -753,84 +973,94 @@
       "type": "object",
       "properties": {
         "ast_grep": {
-          "$ref": "#/$defs/AstGrepToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
+          "$ref": "#/$defs/AstGrepToolSettings"
         },
         "bash": {
-          "$ref": "#/$defs/BashToolSettings",
-          "default": {
-            "absolute_paths": true,
-            "shell_expansion": true
-          }
+          "$ref": "#/$defs/BashToolSettings"
         },
-        "edit": {
-          "$ref": "#/$defs/EditToolSettings",
-          "default": {
-            "absolute_paths": true
+        "disabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         },
         "find": {
-          "$ref": "#/$defs/FindToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
+          "$ref": "#/$defs/FindToolSettings"
         },
         "grep": {
-          "$ref": "#/$defs/GrepToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
+          "$ref": "#/$defs/GrepToolSettings"
+        },
+        "hash_edit": {
+          "$ref": "#/$defs/HashEditToolSettings"
         },
         "list_files": {
-          "$ref": "#/$defs/ListFilesToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
+          "$ref": "#/$defs/ListFilesToolSettings"
         },
         "output_compression": {
-          "$ref": "#/$defs/ToolOutputCompressionSettings",
-          "default": {
-            "enabled": false
-          }
+          "$ref": "#/$defs/ToolOutputCompressionSettings"
         },
         "read": {
-          "$ref": "#/$defs/ReadToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
+          "$ref": "#/$defs/ReadToolSettings"
         },
         "repo_map": {
-          "$ref": "#/$defs/RepoMapToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
+          "$ref": "#/$defs/RepoMapToolSettings"
         },
         "subagents": {
-          "$ref": "#/$defs/SubagentsToolSettings",
-          "default": {
-            "absolute_paths": true,
-            "max_depth": 2
-          }
+          "$ref": "#/$defs/SubagentsToolSettings"
         },
         "view_image": {
-          "$ref": "#/$defs/ViewImageToolSettings",
-          "default": {
-            "absolute_paths": true,
-            "max_image_bytes": 5242880
-          }
+          "$ref": "#/$defs/ViewImageToolSettings"
+        },
+        "web_extract": {
+          "$ref": "#/$defs/WebExtractToolSettings"
         },
         "write": {
-          "$ref": "#/$defs/WriteToolSettings",
-          "default": {
-            "absolute_paths": true
+          "$ref": "#/$defs/WriteToolSettings"
+        }
+      }
+    },
+    "TtsrRuleSetting": {
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "type": "string"
+        },
+        "reminder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern",
+        "reminder"
+      ]
+    },
+    "TtsrSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TtsrRuleSetting"
           }
         }
       }
     },
     "TuiSettings": {
       "type": "object",
+      "properties": {
+        "subagent_card_rows": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "maximum": 50,
+          "minimum": 1
+        }
+      },
       "additionalProperties": true
     },
     "ViewImageToolSettings": {
@@ -872,6 +1102,18 @@
         "provider",
         "model"
       ]
+    },
+    "WebExtractToolSettings": {
+      "type": "object",
+      "properties": {
+        "ax_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "\\S"
+        }
+      }
     },
     "WriteToolSettings": {
       "type": "object",

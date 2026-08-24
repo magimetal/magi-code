@@ -168,8 +168,8 @@ fn builtin_rules() -> anyhow::Result<Vec<TtsrRule>> {
         ),
         (
             TtsrRuleSource::Builtin,
-            r"(?i)\b(?:OPENAI_API_KEY|MC_API_KEY|--api-key)\b.*\b(?:openai-codex|anthropic|claude-code)\b|\b(?:openai-codex|anthropic|claude-code)\b.*\b(?:OPENAI_API_KEY|MC_API_KEY|--api-key)\b",
-            "Credential routing reminder: do not route OPENAI_API_KEY, MC_API_KEY, or --api-key into openai-codex, anthropic, or claude-code providers.",
+            r"(?i)\b(?:OPENAI_API_KEY|MC_API_KEY|--api-key)\b.*\b(?:openai-codex|anthropic)\b|\b(?:openai-codex|anthropic)\b.*\b(?:OPENAI_API_KEY|MC_API_KEY|--api-key)\b",
+            "Credential routing reminder: do not route OPENAI_API_KEY, MC_API_KEY, or --api-key into openai-codex or anthropic providers.",
         ),
         (
             TtsrRuleSource::Builtin,

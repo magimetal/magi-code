@@ -417,6 +417,41 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
 }
 
 #[test]
+fn hidden_activity_column_routes_former_right_side_to_transcript() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut state = state::MissionControlState::default();
+    for line in 0..40 {
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: format!("line {line}"),
+        });
+    }
+    state.toggle_activity_column();
+
+    let layout = render::layout_for(area, &state);
+    assert_eq!(layout.pane_at(90, 4), Some(render::TuiPane::Transcript));
+    assert_eq!(layout.pane_area(render::TuiPane::ActivityTree), None);
+    assert_eq!(layout.pane_area(render::TuiPane::Detail), None);
+    assert_eq!(
+        mouse_scroll_batch(
+            mouse(crossterm::event::MouseEventKind::ScrollUp, 90, 4,),
+            area,
+            &state
+        )
+        .map(|batch| batch.target),
+        Some(MouseScrollTarget::Transcript)
+    );
+
+    assert!(handle_mouse_event(
+        mouse(crossterm::event::MouseEventKind::ScrollUp, 90, 4,),
+        area,
+        &mut state,
+    ));
+    assert_eq!(
+        state.transcript_scroll_offset(),
+        usize::from(state::MOUSE_WHEEL_SCROLL_ROWS)
+    );
+}
+#[test]
 fn mouse_activity_tree_click_selects_and_second_click_toggles() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state::MissionControlState {

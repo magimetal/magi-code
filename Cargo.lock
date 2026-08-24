@@ -1790,6 +1790,7 @@ dependencies = [
  "crossterm",
  "dirs",
  "dom_smoothie",
+ "encoding_rs",
  "fast_html2md",
  "grep-matcher",
  "grep-regex",

@@ -349,9 +349,84 @@ enum FastModePersistenceDelivery {
     Shutdown,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RetainedFastModePersistenceFailureKind {
+    Persistence(String),
+    EventDeliveryDisconnected,
+    WorkerJoinPanic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RetainedFastModePersistenceFailure {
+    request_id: u64,
+    enabled: bool,
+    kind: RetainedFastModePersistenceFailureKind,
+}
+
+impl RetainedFastModePersistenceFailure {
+    fn from_worker_result(
+        request_id: u64,
+        enabled: bool,
+        worker_result: &FastModePersistenceWorkerResult,
+    ) -> Option<Self> {
+        match (&worker_result.persistence_result, worker_result.delivery) {
+            (Err(error), _) => Some(Self {
+                request_id,
+                enabled,
+                kind: RetainedFastModePersistenceFailureKind::Persistence(error.clone()),
+            }),
+            (Ok(()), FastModePersistenceDelivery::Delivered)
+            | (Ok(()), FastModePersistenceDelivery::Shutdown) => None,
+            (Ok(()), FastModePersistenceDelivery::ReceiverDisconnected) => Some(Self {
+                request_id,
+                enabled,
+                kind: RetainedFastModePersistenceFailureKind::EventDeliveryDisconnected,
+            }),
+        }
+    }
+
+    fn worker_join_panic(request_id: u64, enabled: bool) -> Self {
+        Self {
+            request_id,
+            enabled,
+            kind: RetainedFastModePersistenceFailureKind::WorkerJoinPanic,
+        }
+    }
+
+    fn cleanup_message(&self) -> String {
+        match &self.kind {
+            RetainedFastModePersistenceFailureKind::Persistence(error) => format!(
+                "fast mode persistence request {} failed: {error}",
+                self.request_id
+            ),
+            RetainedFastModePersistenceFailureKind::EventDeliveryDisconnected => format!(
+                "fast mode persistence request {} failed: TUI event channel closed",
+                self.request_id
+            ),
+            RetainedFastModePersistenceFailureKind::WorkerJoinPanic => {
+                format!("fast mode persistence worker {} panicked", self.request_id)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+enum FastModePersistenceTestInjection {
+    PersistenceError(String),
+    Panic,
+}
+const FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS: &str =
+    "fast mode persistence failed; restart Mission Control before retrying.";
+
 struct FastModePersistenceWorker {
     request_id: u64,
-    handle: JoinHandle<FastModePersistenceDelivery>,
+    handle: JoinHandle<FastModePersistenceWorkerResult>,
+}
+
+struct FastModePersistenceWorkerResult {
+    persistence_result: Result<(), String>,
+    delivery: FastModePersistenceDelivery,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -420,6 +495,10 @@ pub(crate) struct MissionControlApp {
     pending_fast_mode: Option<PendingFastModePersistence>,
     fast_mode_persistence_shutdown: Arc<AtomicBool>,
     fast_mode_persistence_workers: Vec<FastModePersistenceWorker>,
+    retained_fast_mode_persistence_failure: Option<RetainedFastModePersistenceFailure>,
+
+    #[cfg(test)]
+    fast_mode_persistence_test_injection: Option<FastModePersistenceTestInjection>,
     startup_prompt_launch_in_progress: bool,
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
@@ -505,6 +584,10 @@ impl MissionControlApp {
             pending_fast_mode: None,
             fast_mode_persistence_shutdown: Arc::new(AtomicBool::new(false)),
             fast_mode_persistence_workers: Vec::new(),
+            retained_fast_mode_persistence_failure: None,
+
+            #[cfg(test)]
+            fast_mode_persistence_test_injection: None,
             startup_prompt_launch_in_progress: false,
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
@@ -1083,28 +1166,41 @@ impl MissionControlApp {
                 continue;
             }
 
+            let pending = self
+                .pending_fast_mode
+                .filter(|pending| pending.request_id == worker.request_id);
             match worker.handle.join() {
-                Ok(FastModePersistenceDelivery::Delivered) => {}
-                Ok(FastModePersistenceDelivery::ReceiverDisconnected)
-                | Ok(FastModePersistenceDelivery::Shutdown)
-                    if self
-                        .pending_fast_mode
-                        .as_ref()
-                        .is_some_and(|pending| pending.request_id == worker.request_id) =>
-                {
-                    self.pending_fast_mode = None;
-                    ui_state.status =
-                        "failed to save fast mode: TUI event channel closed".to_string();
-                    changed = true;
+                Ok(worker_result) => {
+                    if let Some(pending) = pending {
+                        if let Some(failure) =
+                            RetainedFastModePersistenceFailure::from_worker_result(
+                                worker.request_id,
+                                pending.enabled,
+                                &worker_result,
+                            )
+                        {
+                            self.retained_fast_mode_persistence_failure = Some(failure);
+                        }
+                        match worker_result.delivery {
+                            FastModePersistenceDelivery::Delivered => {}
+                            FastModePersistenceDelivery::ReceiverDisconnected
+                            | FastModePersistenceDelivery::Shutdown => {
+                                self.pending_fast_mode = None;
+                                ui_state.status =
+                                    "failed to save fast mode: TUI event channel closed"
+                                        .to_string();
+                                changed = true;
+                            }
+                        }
+                    }
                 }
-                Ok(FastModePersistenceDelivery::ReceiverDisconnected)
-                | Ok(FastModePersistenceDelivery::Shutdown)
-                | Err(_) => {
-                    if self
-                        .pending_fast_mode
-                        .as_ref()
-                        .is_some_and(|pending| pending.request_id == worker.request_id)
-                    {
+                Err(_) => {
+                    if let Some(pending) = pending {
+                        self.retained_fast_mode_persistence_failure =
+                            Some(RetainedFastModePersistenceFailure::worker_join_panic(
+                                worker.request_id,
+                                pending.enabled,
+                            ));
                         self.pending_fast_mode = None;
                         ui_state.status =
                             "failed to save fast mode: fast mode persistence worker panicked"
@@ -1125,10 +1221,22 @@ impl MissionControlApp {
     ) -> bool {
         let mut changed = false;
         for (request_id, enabled, result) in &drain_result.fast_mode_persisted {
-            let Some(pending) = self.pending_fast_mode else {
-                continue;
-            };
-            if pending.request_id != *request_id || pending.enabled != *enabled {
+            let pending_matches = self.pending_fast_mode.as_ref().is_some_and(|pending| {
+                pending.request_id == *request_id && pending.enabled == *enabled
+            });
+            let pending_is_other_request = self.pending_fast_mode.as_ref().is_some_and(|pending| {
+                pending.request_id != *request_id || pending.enabled != *enabled
+            });
+            let retained_failure_matches = self
+                .retained_fast_mode_persistence_failure
+                .as_ref()
+                .is_some_and(|failure| {
+                    failure.request_id == *request_id && failure.enabled == *enabled
+                });
+            if retained_failure_matches && !pending_is_other_request {
+                self.retained_fast_mode_persistence_failure = None;
+            }
+            if !pending_matches {
                 continue;
             }
             self.pending_fast_mode = None;
@@ -2321,6 +2429,203 @@ pub(super) mod tests {
         assert!(cancel.load(Ordering::SeqCst));
         assert!(!app.active_run);
         assert!(app.worker.is_none());
+    }
+
+    #[test]
+    fn cleanup_after_run_reports_fast_mode_persistence_error() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.fast_mode_persistence_test_injection =
+            Some(FastModePersistenceTestInjection::PersistenceError(
+                "injected persistence failure".to_string(),
+            ));
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(!app.submit(
+            "/fast on".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area()
+        ));
+        drop(receiver);
+
+        let error = app.cleanup_after_run().unwrap_err().to_string();
+        assert!(error.contains("injected persistence failure"), "{error}");
+        assert!(!app.settings.openai_codex.fast_mode);
+        assert!(app.pending_fast_mode.is_none());
+    }
+
+    #[test]
+    fn cleanup_after_run_reports_caught_fast_mode_persistence_panic() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.fast_mode_persistence_test_injection = Some(FastModePersistenceTestInjection::Panic);
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(!app.submit(
+            "/fast on".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area()
+        ));
+        drop(receiver);
+
+        let error = app.cleanup_after_run().unwrap_err().to_string();
+        assert!(
+            error.contains("fast mode persistence worker panicked"),
+            "{error}"
+        );
+        assert!(!app.settings.openai_codex.fast_mode);
+        assert!(app.pending_fast_mode.is_none());
+    }
+
+    #[test]
+    fn true_fast_mode_worker_join_panic_blocks_retry_and_cleanup_reports_first_failure() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+
+        let request_id = 1;
+        app.pending_fast_mode = Some(PendingFastModePersistence {
+            request_id,
+            enabled: true,
+        });
+        let handle = thread::spawn(|| -> FastModePersistenceWorkerResult {
+            panic!("true fast mode persistence worker panic");
+        });
+        while !handle.is_finished() {
+            thread::yield_now();
+        }
+        app.fast_mode_persistence_workers
+            .push(FastModePersistenceWorker { request_id, handle });
+
+        assert!(app.reap_fast_mode_persistence_workers(&mut ui_state));
+        assert!(app.fast_mode_persistence_workers.is_empty());
+        assert!(app.pending_fast_mode.is_none());
+        assert!(matches!(
+            app.retained_fast_mode_persistence_failure
+                .as_ref()
+                .map(|failure| &failure.kind),
+            Some(RetainedFastModePersistenceFailureKind::WorkerJoinPanic)
+        ));
+
+        app.fast_mode_persistence_test_injection =
+            Some(FastModePersistenceTestInjection::PersistenceError(
+                "second persistence failure".to_string(),
+            ));
+        assert!(!app.submit(
+            "/fast on".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area()
+        ));
+        assert_eq!(ui_state.status, FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS);
+        assert!(app.fast_mode_persistence_workers.is_empty());
+        assert!(matches!(
+            app.fast_mode_persistence_test_injection.as_ref(),
+            Some(FastModePersistenceTestInjection::PersistenceError(error))
+                if error == "second persistence failure"
+        ));
+
+        app.submit(
+            "/fast invalid".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
+        assert_eq!(ui_state.status, crate::commands::FAST_MODE_USAGE);
+        app.submit("/help".to_string(), &mut ui_state, &receiver, test_area());
+        assert!(ui_state.show_help);
+        assert!(!app.submit("/quit".to_string(), &mut ui_state, &receiver, test_area()));
+
+        app.submit(
+            "/fast status".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
+        assert_eq!(ui_state.status, FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS);
+
+        let error = app.cleanup_after_run().unwrap_err().to_string();
+        assert!(
+            error.contains("fast mode persistence worker 1 panicked"),
+            "{error}"
+        );
+        assert!(!error.contains("second persistence failure"), "{error}");
+    }
+
+    fn wait_for_fast_mode_persistence_delivery(
+        app: &MissionControlApp,
+        receiver: &Receiver<TuiEvent>,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            let event_delivered = receiver.len() == 1;
+            let worker_finished = app
+                .fast_mode_persistence_workers
+                .iter()
+                .all(|worker| worker.handle.is_finished());
+            if event_delivered && worker_finished {
+                return;
+            }
+            thread::yield_now();
+        }
+        panic!(
+            "fast mode persistence did not deliver and finish: events={}, workers={}",
+            receiver.len(),
+            app.fast_mode_persistence_workers.len()
+        );
+    }
+
+    #[test]
+    fn normal_reaping_retains_fast_mode_failure_until_cleanup() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.fast_mode_persistence_test_injection =
+            Some(FastModePersistenceTestInjection::PersistenceError(
+                "injected persistence failure".to_string(),
+            ));
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(!app.submit("/fast".to_string(), &mut ui_state, &receiver, test_area()));
+        wait_for_fast_mode_persistence_delivery(&app, &receiver);
+        assert_eq!(receiver.len(), 1);
+
+        assert!(!app.reap_fast_mode_persistence_workers(&mut ui_state));
+        assert!(app.fast_mode_persistence_workers.is_empty());
+        assert!(app.retained_fast_mode_persistence_failure.is_some());
+
+        let error = app.cleanup_after_run().unwrap_err().to_string();
+        assert!(error.contains("injected persistence failure"), "{error}");
+    }
+
+    #[test]
+    fn handled_fast_mode_failure_is_not_re_reported_by_cleanup() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.fast_mode_persistence_test_injection =
+            Some(FastModePersistenceTestInjection::PersistenceError(
+                "injected persistence failure".to_string(),
+            ));
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(!app.submit("/fast".to_string(), &mut ui_state, &receiver, test_area()));
+        wait_for_fast_mode_persistence_delivery(&app, &receiver);
+        assert!(!app.reap_fast_mode_persistence_workers(&mut ui_state));
+
+        let event = receiver.try_recv().unwrap();
+        let mut drain_result = DrainResult::default();
+        apply_control_event_to_state(&mut ui_state, event, &mut drain_result);
+        assert!(app.handle_fast_mode_persistence_drain(&mut ui_state, &drain_result));
+        assert!(app.retained_fast_mode_persistence_failure.is_none());
+        assert!(app.pending_fast_mode.is_none());
+
+        assert!(app.cleanup_after_run().is_ok());
     }
 
     #[test]

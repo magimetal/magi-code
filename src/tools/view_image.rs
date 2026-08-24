@@ -10,13 +10,8 @@ use crate::{
     login::OPENAI_CODEX_RELOGIN_GUIDANCE,
     output::redact_sensitive_text,
     providers::{
-        ANTHROPIC_PROVIDER, CLAUDE_CODE_PROVIDER, CODEX_RESPONSES_URL, OPENAI_CODEX_PROVIDER,
-        ProviderEvent, StreamParser,
-        claude_code::{
-            auth::ClaudeCodeAuth,
-            body::{CLAUDE_CODE_BILLING_HEADER, CLAUDE_CODE_SYSTEM_PREFIX, messages_url},
-        },
-        codex_account_id_for, codex_sse_headers,
+        ANTHROPIC_PROVIDER, CODEX_RESPONSES_URL, OPENAI_CODEX_PROVIDER, ProviderEvent,
+        StreamParser, codex_account_id_for, codex_sse_headers,
     },
 };
 use anyhow::Context;
@@ -66,9 +61,6 @@ enum VisionProvider {
         responses_url: String,
         api_key: String,
     },
-    ClaudeCode {
-        auth: ClaudeCodeAuth,
-    },
     Anthropic {
         api_key: String,
     },
@@ -104,7 +96,7 @@ impl ToolRuntime {
             &args.path,
             ExistingPathPolicy::view_image(self.view_image_absolute_paths),
         )?;
-        let config = self.resolve_vision_config(cancellation)?;
+        let config = self.resolve_vision_config()?;
         let image_format = image_format_for_path(&path)?;
         let media_type = image_format.media_type();
         let bytes = read_bounded_image_bytes(&path, max_image_bytes)?;
@@ -136,7 +128,7 @@ impl ToolRuntime {
                 let value = serde_json::from_str(&text)?;
                 parse_responses_response(&value)?
             }
-            VisionProvider::ClaudeCode { .. } | VisionProvider::Anthropic { .. } => {
+            VisionProvider::Anthropic { .. } => {
                 let value = serde_json::from_str(&text)?;
                 parse_anthropic_response(&value)?
             }
@@ -160,10 +152,7 @@ impl ToolRuntime {
         })
     }
 
-    fn resolve_vision_config(
-        &self,
-        cancellation: &AgentCancellation,
-    ) -> anyhow::Result<VisionConfig> {
+    fn resolve_vision_config(&self) -> anyhow::Result<VisionConfig> {
         let ViewImageVisionModelSettings { provider, model } =
             self.view_image_vision_model.clone().ok_or_else(|| {
                 anyhow::anyhow!("missing tools.view_image.vision_model configuration")
@@ -229,21 +218,6 @@ impl ToolRuntime {
                     api_key,
                 },
                 text_verbosity: self.view_image_text_verbosity,
-            });
-        }
-        if provider == CLAUDE_CODE_PROVIDER {
-            let paths = self
-                .view_image_paths
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("view_image auth paths are not configured"))?;
-            let auth = crate::config::read_auth(paths)?;
-            let mut auth = ClaudeCodeAuth::resolve_with_api_key_fallback(&auth)?;
-            refresh_claude_code_view_image_auth(&mut auth, cancellation)?;
-            return Ok(VisionConfig {
-                provider,
-                model,
-                provider_kind: VisionProvider::ClaudeCode { auth },
-                text_verbosity: None,
             });
         }
         let Some(custom) = self.view_image_custom_providers.get(&provider) else {
@@ -362,15 +336,6 @@ fn resolve_openai_codex_view_image_credential_with_exchange(
     })
 }
 
-fn refresh_claude_code_view_image_auth(
-    auth: &mut ClaudeCodeAuth,
-    cancellation: &AgentCancellation,
-) -> anyhow::Result<()> {
-    auth.refresh_if_needed(cancellation).map_err(|error| {
-        anyhow::anyhow!("view_image provider 'claude-code' OAuth refresh failed: {error}")
-    })
-}
-
 fn build_vision_request(
     config: &VisionConfig,
     system_prompt: &str,
@@ -445,29 +410,6 @@ fn build_vision_request(
                     media_type,
                     base64,
                     config.text_verbosity,
-                ),
-            }
-        }
-        VisionProvider::ClaudeCode { auth } => {
-            let mut headers =
-                crate::providers::claude_code::headers::claude_code_headers(auth.access_mode());
-            headers.insert("accept".to_string(), "application/json".to_string());
-            let system = if auth.access_mode().is_oauth() {
-                format!(
-                    "{CLAUDE_CODE_BILLING_HEADER}\n\n{CLAUDE_CODE_SYSTEM_PREFIX}\n\n{system_prompt}"
-                )
-            } else {
-                format!("{CLAUDE_CODE_SYSTEM_PREFIX}\n\n{system_prompt}")
-            };
-            VisionHttpRequest {
-                url: messages_url(),
-                headers,
-                body: anthropic_view_image_body(
-                    &crate::model_catalog::resolve_claude_code_model_alias(&config.model),
-                    Some(&system),
-                    prompt,
-                    media_type,
-                    base64,
                 ),
             }
         }
@@ -1653,236 +1595,6 @@ mod tests {
         assert!(requests[0].headers["authorization"].contains("openai-secret"));
         env.remove_var("MC_API_KEY");
         env.remove_var("OPENAI_API_KEY");
-    }
-
-    #[test]
-    fn claude_code_request_body_and_oauth_headers_match_anthropic_messages_api() {
-        let config = VisionConfig {
-            provider: CLAUDE_CODE_PROVIDER.to_string(),
-            model: "sonnet".to_string(),
-            provider_kind: VisionProvider::ClaudeCode {
-                auth: ClaudeCodeAuth::OAuth(crate::providers::claude_code::auth::ClaudeOAuthCredential {
-                    access_token: "cc-access-token".to_string(),
-                    refresh_token: "cc-refresh-token".to_string(),
-                    expires_at_ms: Some(4102444800000),
-                    source: crate::providers::claude_code::auth::ClaudeCredentialSource::Keychain,
-                    store: std::sync::Arc::new(
-                        crate::providers::claude_code::auth::ClaudeCodeCredentialStore::with_credentials_path(
-                            PathBuf::from("/tmp/unused"),
-                        ),
-                    ),
-                }),
-            },
-            text_verbosity: None,
-        };
-        let request = build_vision_request(
-            &config,
-            "system prompt",
-            "user prompt",
-            "image/png",
-            "QUJD".to_string(),
-        );
-        let body = request_body_json(&request);
-
-        assert_eq!(
-            request.url,
-            crate::providers::claude_code::body::messages_url()
-        );
-        assert!(request.url.ends_with("?beta=true"));
-        assert_eq!(request.headers["accept"], "application/json");
-        assert_eq!(request.headers["authorization"], "Bearer cc-access-token");
-        assert_eq!(request.headers["x-app"], "cli");
-        let beta = &request.headers["anthropic-beta"];
-        assert!(beta.contains("claude-code-20250219"));
-        assert!(beta.contains("oauth-2025-04-20"));
-        assert!(!request.headers.contains_key("x-api-key"));
-        assert_eq!(body["model"], "claude-sonnet-4-6");
-        assert!(
-            body["system"]
-                .as_str()
-                .unwrap()
-                .starts_with(CLAUDE_CODE_BILLING_HEADER)
-        );
-        assert!(
-            body["system"]
-                .as_str()
-                .unwrap()
-                .contains(CLAUDE_CODE_SYSTEM_PREFIX)
-        );
-        assert!(body["system"].as_str().unwrap().contains("system prompt"));
-        assert_eq!(body["stream"], false);
-        assert_eq!(body["max_tokens"], 4096);
-        assert_eq!(body["messages"][0]["content"][0]["type"], "image");
-        assert_eq!(body["messages"][0]["content"][0]["source"]["data"], "QUJD");
-        assert_eq!(body["messages"][0]["content"][1]["text"], "user prompt");
-    }
-
-    #[test]
-    fn claude_code_api_key_fallback_headers_use_x_api_key() {
-        let config = VisionConfig {
-            provider: CLAUDE_CODE_PROVIDER.to_string(),
-            model: "claude-vision".to_string(),
-            provider_kind: VisionProvider::ClaudeCode {
-                auth: ClaudeCodeAuth::ApiKey {
-                    key: "sk-ant-api-key".to_string(),
-                },
-            },
-            text_verbosity: None,
-        };
-        let request = build_vision_request(
-            &config,
-            "system",
-            "prompt",
-            "image/jpeg",
-            "QUJD".to_string(),
-        );
-        let body = request_body_json(&request);
-
-        assert_eq!(
-            request.url,
-            crate::providers::claude_code::body::messages_url()
-        );
-        assert!(request.url.ends_with("?beta=true"));
-        assert!(
-            !body["system"]
-                .as_str()
-                .unwrap()
-                .contains(CLAUDE_CODE_BILLING_HEADER)
-        );
-        assert!(
-            body["system"]
-                .as_str()
-                .unwrap()
-                .starts_with(CLAUDE_CODE_SYSTEM_PREFIX)
-        );
-        assert_eq!(request.headers["x-api-key"], "sk-ant-api-key");
-        assert!(!request.headers.contains_key("authorization"));
-        assert!(!request.headers.contains_key("x-app"));
-        assert!(!request.headers["anthropic-beta"].contains("oauth-2025-04-20"));
-    }
-
-    #[test]
-    fn claude_code_provider_resolves_auth_and_parses_anthropic_response() {
-        let env = crate::test_support::env::env_lock();
-        env.remove_var("MC_API_KEY");
-        env.remove_var("OPENAI_API_KEY");
-        env.set_var(
-            "MC_CLAUDE_CODE_CREDENTIALS_PATH",
-            "missing-claude-code-vision-credentials.json",
-        );
-        let temp = tempfile::TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        crate::config::write_auth(
-            &paths,
-            &crate::config::Auth {
-                providers: BTreeMap::from([(
-                    CLAUDE_CODE_PROVIDER.to_string(),
-                    crate::config::AuthProviderRecord::ApiKey {
-                        key: "claude-code-api-key".to_string(),
-                    },
-                )]),
-                ..crate::config::Auth::default()
-            },
-        )
-        .unwrap();
-        let image = write_image(&temp, "image.png", PNG_BYTES);
-        let mut runtime = runtime(&temp, CLAUDE_CODE_PROVIDER, 1024);
-        runtime.view_image_paths = Some(paths);
-        let fake = FakeVisionHttpClient::with_response(
-            json!({"content":[{"type":"text","text":"cc ok"}]}),
-        );
-
-        let result = runtime
-            .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
-            .unwrap();
-        let requests = fake.requests.borrow();
-
-        assert_eq!(result.content, "cc ok");
-        assert_eq!(
-            requests[0].url,
-            crate::providers::claude_code::body::messages_url()
-        );
-        assert_eq!(requests[0].headers["x-api-key"], "claude-code-api-key");
-        let body = request_body_json(&requests[0]);
-        assert_eq!(body["messages"][0]["content"][0]["type"], "image");
-        env.remove_var("MC_CLAUDE_CODE_CREDENTIALS_PATH");
-    }
-
-    #[test]
-    fn claude_code_view_image_refreshes_expired_oauth_before_request_build() {
-        use crate::providers::claude_code::auth::{
-            ClaudeCodeAuth, ClaudeCodeCredentialStore, RefreshedClaudeToken,
-            test_support::{ScriptedRefreshTransport, StaticKeychainReader},
-        };
-
-        let temp = tempfile::TempDir::new().unwrap();
-        let path = temp.path().join(".credentials.json");
-        fs::write(
-            &path,
-            r#"{"claudeAiOauth":{"accessToken":"cc-old","refreshToken":"cc-refresh","expiresAt":1}}"#,
-        )
-        .unwrap();
-        let calls = Arc::new(Mutex::new(0));
-        let store = ClaudeCodeCredentialStore::with_readers(
-            path,
-            Arc::new(StaticKeychainReader(None)),
-            Arc::new(ScriptedRefreshTransport {
-                calls: Arc::clone(&calls),
-                response: RefreshedClaudeToken {
-                    access_token: "cc-new".to_string(),
-                    refresh_token: None,
-                    expires_at_ms: Some(4102444800000),
-                },
-            }),
-        );
-        let mut auth = ClaudeCodeAuth::OAuth(store.read_oauth_credential().unwrap().unwrap());
-
-        refresh_claude_code_view_image_auth(&mut auth, &AgentCancellation::default()).unwrap();
-        let config = VisionConfig {
-            provider: CLAUDE_CODE_PROVIDER.to_string(),
-            model: "sonnet".to_string(),
-            provider_kind: VisionProvider::ClaudeCode { auth },
-            text_verbosity: None,
-        };
-        let request =
-            build_vision_request(&config, "system", "prompt", "image/png", "QUJD".to_string());
-
-        assert_eq!(*calls.lock().unwrap(), 1);
-        assert_eq!(request.headers["authorization"], "Bearer cc-new");
-    }
-
-    #[test]
-    fn claude_code_view_image_fresh_oauth_skips_refresh() {
-        use crate::providers::claude_code::auth::{
-            ClaudeCodeAuth, ClaudeCodeCredentialStore, RefreshedClaudeToken,
-            test_support::{ScriptedRefreshTransport, StaticKeychainReader},
-        };
-
-        let temp = tempfile::TempDir::new().unwrap();
-        let path = temp.path().join(".credentials.json");
-        fs::write(
-            &path,
-            r#"{"claudeAiOauth":{"accessToken":"cc-fresh","refreshToken":"cc-refresh","expiresAt":4102444800000}}"#,
-        )
-        .unwrap();
-        let calls = Arc::new(Mutex::new(0));
-        let store = ClaudeCodeCredentialStore::with_readers(
-            path,
-            Arc::new(StaticKeychainReader(None)),
-            Arc::new(ScriptedRefreshTransport {
-                calls: Arc::clone(&calls),
-                response: RefreshedClaudeToken {
-                    access_token: "cc-new".to_string(),
-                    refresh_token: None,
-                    expires_at_ms: None,
-                },
-            }),
-        );
-        let mut auth = ClaudeCodeAuth::OAuth(store.read_oauth_credential().unwrap().unwrap());
-
-        refresh_claude_code_view_image_auth(&mut auth, &AgentCancellation::default()).unwrap();
-
-        assert_eq!(*calls.lock().unwrap(), 0);
     }
 
     #[test]

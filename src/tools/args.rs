@@ -1,6 +1,6 @@
 use crate::subagents::{SubagentTask, profiles::validate_subagent_identity_id};
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::{collections::BTreeSet, path::PathBuf};
 
 pub(crate) const WEB_SEARCH_MAX_QUERIES: usize = 5;
 pub(crate) const WEB_SEARCH_DEFAULT_INCLUDE_CONTENT: bool = false;
@@ -12,6 +12,269 @@ pub(crate) const WEB_SEARCH_MAX_DOMAINS: usize = 20;
 pub(crate) const CODE_SEARCH_DEFAULT_MAX_TOKENS: u64 = 5_000;
 pub(crate) const CODE_SEARCH_MIN_MAX_TOKENS: u64 = 1_000;
 pub(crate) const CODE_SEARCH_MAX_MAX_TOKENS: u64 = 10_000;
+pub(crate) const WEB_EXTRACT_MAX_URL_CHARS: usize = 2_048;
+pub(crate) const WEB_EXTRACT_MAX_QUERY_CHARS: usize = 512;
+pub(crate) const WEB_EXTRACT_MAX_SELECTOR_CHARS: usize = 512;
+pub(crate) const WEB_EXTRACT_MAX_ATTRIBUTE_CHARS: usize = 128;
+pub(crate) const WEB_EXTRACT_MAX_FIELD_NAME_CHARS: usize = 64;
+pub(crate) const WEB_EXTRACT_MAX_FIELDS: usize = 16;
+pub(crate) const WEB_EXTRACT_MAX_LIMIT: usize = 200;
+pub(crate) const WEB_EXTRACT_MAX_OFFSET: usize = 1_000_000;
+pub(crate) const WEB_EXTRACT_MAX_INPUT_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const WEB_EXTRACT_STDOUT_MAX_BYTES: usize = 64 * 1024;
+pub(crate) const WEB_EXTRACT_STDERR_MAX_BYTES: usize = 16 * 1024;
+pub(crate) const WEB_EXTRACT_TIMEOUT_SECS: u64 = 30;
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WebExtractOperation {
+    Outline,
+    Locate,
+    Text,
+    Attribute,
+    Count,
+    Rows,
+    Table,
+}
+
+impl WebExtractOperation {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Outline => "outline",
+            Self::Locate => "locate",
+            Self::Text => "text",
+            Self::Attribute => "attribute",
+            Self::Count => "count",
+            Self::Rows => "rows",
+            Self::Table => "table",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WebExtractField {
+    pub(crate) name: String,
+    pub(crate) selector: String,
+    pub(crate) attribute: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WebExtractArgs {
+    pub(crate) url: String,
+    pub(crate) operation: WebExtractOperation,
+    pub(crate) query: Option<String>,
+    pub(crate) selector: Option<String>,
+    pub(crate) attribute: Option<String>,
+    pub(crate) fields: Option<Vec<WebExtractField>>,
+    pub(crate) limit: Option<usize>,
+    pub(crate) offset: Option<usize>,
+}
+
+impl WebExtractArgs {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        self.url = self.url.trim().to_string();
+        validate_text(&self.url, "url", WEB_EXTRACT_MAX_URL_CHARS, false)?;
+        let parsed = reqwest::Url::parse(&self.url)
+            .map_err(|_| anyhow::anyhow!("url must be an http(s) URL with a host"))?;
+        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+            anyhow::bail!("url must be an http(s) URL with a host");
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            anyhow::bail!("url must not include credentials");
+        }
+
+        if let Some(query) = self.query.as_mut() {
+            *query = query.trim().to_string();
+            validate_text(query, "query", WEB_EXTRACT_MAX_QUERY_CHARS, false)?;
+        }
+        if let Some(selector) = self.selector.as_mut() {
+            *selector = selector.trim().to_string();
+            validate_text(selector, "selector", WEB_EXTRACT_MAX_SELECTOR_CHARS, false)?;
+        }
+        if let Some(attribute) = self.attribute.as_mut() {
+            *attribute = attribute.trim().to_string();
+            validate_text(
+                attribute,
+                "attribute",
+                WEB_EXTRACT_MAX_ATTRIBUTE_CHARS,
+                false,
+            )?;
+            reject_row_grammar_delimiters(attribute, "attribute")?;
+        }
+        if let Some(fields) = self.fields.as_mut() {
+            if fields.len() > WEB_EXTRACT_MAX_FIELDS {
+                anyhow::bail!("fields must contain at most {WEB_EXTRACT_MAX_FIELDS} items");
+            }
+            let mut field_names = BTreeSet::new();
+            for (index, field) in fields.iter_mut().enumerate() {
+                field.name = field.name.trim().to_string();
+                validate_field_name(&field.name)?;
+                if !field_names.insert(field.name.clone()) {
+                    anyhow::bail!(
+                        "fields[{index}].name must be unique; duplicate name {:?}",
+                        field.name
+                    );
+                }
+
+                field.selector = field.selector.trim().to_string();
+                validate_text(
+                    &field.selector,
+                    "field selector",
+                    WEB_EXTRACT_MAX_SELECTOR_CHARS,
+                    true,
+                )?;
+                reject_row_grammar_delimiters(&field.selector, "field selector")?;
+
+                if let Some(attribute) = field.attribute.as_mut() {
+                    *attribute = attribute.trim().to_string();
+                    validate_text(
+                        attribute,
+                        "field attribute",
+                        WEB_EXTRACT_MAX_ATTRIBUTE_CHARS,
+                        false,
+                    )?;
+                    reject_row_grammar_delimiters(attribute, "field attribute")?;
+                }
+            }
+        }
+        if let Some(limit) = self.limit {
+            if limit == 0 {
+                anyhow::bail!("limit must be at least 1");
+            }
+            if limit > WEB_EXTRACT_MAX_LIMIT {
+                anyhow::bail!("limit must be at most {WEB_EXTRACT_MAX_LIMIT}");
+            }
+        }
+        if let Some(offset) = self.offset
+            && offset > WEB_EXTRACT_MAX_OFFSET
+        {
+            anyhow::bail!("offset must be at most {WEB_EXTRACT_MAX_OFFSET}");
+        }
+
+        match self.operation {
+            WebExtractOperation::Outline => {
+                reject_present(self.query.is_some(), "outline", "query")?;
+                reject_present(self.selector.is_some(), "outline", "selector")?;
+                reject_present(self.attribute.is_some(), "outline", "attribute")?;
+                reject_present(self.fields.is_some(), "outline", "fields")?;
+            }
+            WebExtractOperation::Locate => {
+                require_present(self.query.is_some(), "locate", "query")?;
+                reject_present(self.selector.is_some(), "locate", "selector")?;
+                reject_present(self.attribute.is_some(), "locate", "attribute")?;
+                reject_present(self.fields.is_some(), "locate", "fields")?;
+            }
+            WebExtractOperation::Text => {
+                require_present(self.selector.is_some(), "text", "selector")?;
+                reject_present(self.query.is_some(), "text", "query")?;
+                reject_present(self.attribute.is_some(), "text", "attribute")?;
+                reject_present(self.fields.is_some(), "text", "fields")?;
+            }
+            WebExtractOperation::Attribute => {
+                require_present(self.selector.is_some(), "attribute", "selector")?;
+                require_present(self.attribute.is_some(), "attribute", "attribute")?;
+                reject_present(self.query.is_some(), "attribute", "query")?;
+                reject_present(self.fields.is_some(), "attribute", "fields")?;
+            }
+            WebExtractOperation::Count => {
+                require_present(self.selector.is_some(), "count", "selector")?;
+                reject_present(self.query.is_some(), "count", "query")?;
+                reject_present(self.attribute.is_some(), "count", "attribute")?;
+                reject_present(self.fields.is_some(), "count", "fields")?;
+                if self.limit.is_some() || self.offset.is_some() {
+                    anyhow::bail!("count does not support limit or offset");
+                }
+            }
+            WebExtractOperation::Rows => {
+                require_present(self.selector.is_some(), "rows", "selector")?;
+                require_present(
+                    self.fields
+                        .as_ref()
+                        .is_some_and(|fields| !fields.is_empty()),
+                    "rows",
+                    "at least one field",
+                )?;
+                reject_present(self.query.is_some(), "rows", "query")?;
+                reject_present(self.attribute.is_some(), "rows", "attribute")?;
+            }
+            WebExtractOperation::Table => {
+                require_present(self.selector.is_some(), "table", "selector")?;
+                reject_present(self.query.is_some(), "table", "query")?;
+                reject_present(self.attribute.is_some(), "table", "attribute")?;
+                reject_present(self.fields.is_some(), "table", "fields")?;
+            }
+        }
+        Ok(self)
+    }
+}
+
+fn validate_text(
+    value: &str,
+    field: &str,
+    max_chars: usize,
+    allow_empty: bool,
+) -> anyhow::Result<()> {
+    if !allow_empty && value.is_empty() {
+        anyhow::bail!("{field} must not be empty");
+    }
+    if value.chars().count() > max_chars {
+        anyhow::bail!("{field} must be at most {max_chars} characters");
+    }
+    if value.chars().any(char::is_control) {
+        anyhow::bail!("{field} must not contain control characters");
+    }
+    Ok(())
+}
+
+fn validate_field_name(name: &str) -> anyhow::Result<()> {
+    if name.is_empty() {
+        anyhow::bail!("field name must not be empty");
+    }
+    if name.chars().count() > WEB_EXTRACT_MAX_FIELD_NAME_CHARS {
+        anyhow::bail!("field name must be at most {WEB_EXTRACT_MAX_FIELD_NAME_CHARS} characters");
+    }
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        anyhow::bail!("field name must not be empty");
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_')
+        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        anyhow::bail!("field name must be an ASCII identifier");
+    }
+    Ok(())
+}
+
+fn reject_row_grammar_delimiters(value: &str, field: &str) -> anyhow::Result<()> {
+    for (delimiter, description) in [
+        (',', "commas"),
+        ('=', "equals signs"),
+        ('@', "at signs"),
+        ('\n', "newlines"),
+        ('\r', "carriage returns"),
+    ] {
+        if value.contains(delimiter) {
+            anyhow::bail!("{field} must not contain {description} used by ax row syntax");
+        }
+    }
+    Ok(())
+}
+
+fn require_present(present: bool, operation: &str, field: &str) -> anyhow::Result<()> {
+    if !present {
+        anyhow::bail!("{operation} requires {field}");
+    }
+    Ok(())
+}
+
+fn reject_present(present: bool, operation: &str, field: &str) -> anyhow::Result<()> {
+    if present {
+        anyhow::bail!("{operation} does not accept {field}");
+    }
+    Ok(())
+}
 
 pub(crate) const BROWSER_TIMEOUT_SECS: u64 = 60;
 pub(crate) const BROWSER_STDOUT_MAX_BYTES: usize = 64 * 1024;
@@ -677,6 +940,24 @@ mod lsp_arg_tests {
                 .validate()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn web_extract_rows_reject_duplicate_field_names_after_normalization() {
+        let args = serde_json::from_value::<WebExtractArgs>(json!({
+            "url": "https://example.test/article",
+            "operation": "rows",
+            "selector": ".item",
+            "fields": [
+                {"name": " title ", "selector": "h2"},
+                {"name": "title", "selector": "h3"}
+            ]
+        }))
+        .unwrap();
+
+        let error = args.validate().unwrap_err().to_string();
+        assert!(error.contains("fields[1].name"), "{error}");
+        assert!(error.contains("title"), "{error}");
     }
 
     #[test]

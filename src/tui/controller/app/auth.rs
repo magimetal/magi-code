@@ -11,26 +11,14 @@ impl MissionControlApp {
         let entries = crate::login::providers()
             .into_iter()
             .map(|provider| {
-                let status = if provider.id == crate::login::CUSTOM_PROVIDER_LOGIN_ID {
-                    "configure with prompts".to_string()
-                } else if provider.id == crate::providers::CLAUDE_CODE_PROVIDER {
-                    match crate::login::claude_code_provider_status(&self.config.paths) {
-                        Ok(crate::login::LoginProviderStatus::Configured) => {
-                            "ready via Claude Code auth".to_string()
-                        }
-                        Ok(_) => crate::login::CLAUDE_CODE_LOGIN_STATUS.to_string(),
-                        Err(error) => {
-                            auth_error.get_or_insert_with(|| error.to_string());
-                            "auth store error".to_string()
-                        }
-                    }
-                } else {
-                    match crate::login::provider_status(&self.config.paths, provider.id) {
-                        Ok(status) => status.label().to_string(),
-                        Err(error) => {
-                            auth_error.get_or_insert_with(|| error.to_string());
-                            "auth store error".to_string()
-                        }
+                let status = match crate::login::login_provider_status_label(
+                    &self.config.paths,
+                    provider.id,
+                ) {
+                    Ok(status) => status.to_string(),
+                    Err(error) => {
+                        auth_error.get_or_insert_with(|| error.to_string());
+                        "auth store error".to_string()
                     }
                 };
                 state::LoginProviderEntry {
@@ -147,17 +135,9 @@ impl MissionControlApp {
         match crate::commands::runtime::remove_logout_target(&self.config.paths, provider_id) {
             Ok(removal) => {
                 if removal.removed() {
-                    crate::commands::runtime::clear_runtime_auth_for_provider(
+                    crate::commands::runtime::reconcile_runtime_after_logout(
                         &mut self.state,
-                        removal.provider_id(),
-                    );
-                    if let Some(config) = &mut self.state.config {
-                        crate::commands::runtime::sync_effective_config_after_logout(
-                            config, &removal,
-                        );
-                    }
-                    crate::commands::runtime::sync_effective_config_after_logout(
-                        &mut self.config,
+                        Some(&mut self.config),
                         &removal,
                     );
                     ui_state.provider_ready = self.state.auth_state.is_ready();
@@ -187,21 +167,12 @@ impl MissionControlApp {
             ui_state.status = "custom provider setup: enter provider label".to_string();
             return;
         }
-        if provider_id == crate::providers::CLAUDE_CODE_PROVIDER {
-            if self.active_run || self.worker.is_some() {
-                let _ = send_critical(
-                    &self.events,
-                    TuiEvent::Error("cannot start login while a prompt is running".to_string()),
-                );
-                return;
-            }
-            ui_state.status = crate::login::claude_code_login_instructions().to_string();
+        if provider_id == crate::providers::ANTHROPIC_PROVIDER {
+            ui_state.status = crate::login::anthropic_api_key_setup_guidance().to_string();
             return;
         }
         if provider_id != crate::providers::OPENAI_CODEX_PROVIDER {
-            let message = format!(
-                "unsupported login provider '{provider_id}'; supported providers: openai-codex, claude-code, custom-provider"
-            );
+            let message = crate::login::unsupported_login_provider_message(provider_id);
             let _ = send_critical(&self.events, TuiEvent::Error(message));
             return;
         }

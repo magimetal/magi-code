@@ -324,13 +324,11 @@ pub fn handle_builtin(
             if provider == crate::login::CUSTOM_PROVIDER_LOGIN_ID || provider == "custom" {
                 anyhow::bail!("/login custom-provider requires interactive shell prompts")
             }
-            if provider == crate::providers::CLAUDE_CODE_PROVIDER {
-                return Ok(crate::login::claude_code_login_instructions().to_string());
+            if provider == crate::providers::ANTHROPIC_PROVIDER {
+                return Ok(crate::login::anthropic_api_key_setup_guidance().to_string());
             }
             if provider != crate::providers::OPENAI_CODEX_PROVIDER {
-                anyhow::bail!(
-                    "unsupported login provider '{provider}'; supported providers: openai-codex, claude-code, custom-provider"
-                );
+                anyhow::bail!(crate::login::unsupported_login_provider_message(provider));
             }
             let result = crate::login::login_openai_codex(&config.paths)?;
             refresh_codex_auth_state(state);
@@ -346,15 +344,7 @@ pub fn handle_builtin(
             };
             let removal =
                 crate::commands::runtime::remove_logout_target(&config.paths, provider_id)?;
-            if removal.removed() {
-                crate::commands::runtime::clear_runtime_auth_for_provider(
-                    state,
-                    removal.provider_id(),
-                );
-                if let Some(config) = &mut state.config {
-                    crate::commands::runtime::sync_effective_config_after_logout(config, &removal);
-                }
-            }
+            crate::commands::runtime::reconcile_runtime_after_logout(state, None, &removal);
             Ok(removal.message())
         }
         BuiltInCommand::Model => {
@@ -748,6 +738,23 @@ mod tests {
         test_state(temp).with_config(config)
     }
 
+    fn ready_anthropic_state(temp: &TempDir, paths: &crate::config::McPaths) -> ShellState {
+        let config = crate::config::EffectiveConfig {
+            provider: Some(crate::providers::ANTHROPIC_PROVIDER.to_string()),
+            model: Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: Some("stored-test-key".to_string()),
+            auth: Some(crate::config::ProviderCredential::ApiKey {
+                key: "stored-test-key".to_string(),
+            }),
+            paths: paths.clone(),
+        };
+        test_state(temp).with_config(config)
+    }
+
     fn assert_no_secret_path(text: &str) {
         assert!(!text.contains("auth.json"), "leaked auth.json: {text}");
         assert!(!text.contains(".env"), "leaked .env: {text}");
@@ -1123,6 +1130,223 @@ mod tests {
     }
 
     #[test]
+    fn login_anthropic_returns_same_setup_guidance_without_prompting() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let config = crate::config::EffectiveConfig {
+            provider: Some(crate::providers::ANTHROPIC_PROVIDER.to_string()),
+            model: Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: None,
+            paths,
+        };
+        let mut state = test_state(&temp).with_config(config);
+        let mut reader = ScriptedLineReader::new(vec![LineRead::Line("unexpected".into())]);
+        let mut writer = Vec::new();
+
+        let interactive = handle_login_builtin_interactive(
+            Some(crate::providers::ANTHROPIC_PROVIDER),
+            &mut state,
+            &mut reader,
+            &mut writer,
+        )
+        .unwrap();
+        let noninteractive = handle_builtin(
+            BuiltInCommand::Login,
+            Some(crate::providers::ANTHROPIC_PROVIDER),
+            &mut state,
+        )
+        .unwrap();
+
+        assert_eq!(
+            interactive,
+            crate::login::anthropic_api_key_setup_guidance()
+        );
+        assert_eq!(noninteractive, interactive);
+        assert_eq!(reader.lines.len(), 1);
+        assert!(writer.is_empty());
+        assert!(!interactive.contains("OAuth"));
+    }
+    #[test]
+    fn login_unknown_provider_lists_anthropic_as_supported() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let config = missing_codex_config(paths);
+        let mut state = test_state(&temp).with_config(config);
+
+        let error = handle_builtin(BuiltInCommand::Login, Some("unknown-provider"), &mut state)
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("supported providers: openai-codex, anthropic, custom-provider"),
+            "{error}"
+        );
+        assert!(!error.contains("stored-test-key"), "{error}");
+    }
+
+    #[test]
+    fn noninteractive_logout_anthropic_keeps_environment_auth_ready() {
+        let env = crate::test_support::env::env_lock();
+        let _saved_key = env.save("ANTHROPIC_API_KEY");
+        env.set_var("ANTHROPIC_API_KEY", "environment-test-key");
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            crate::providers::ANTHROPIC_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::ApiKey {
+                key: "stored-test-key".to_string(),
+            },
+        );
+        crate::config::write_auth(&paths, &auth).unwrap();
+        let mut state = ready_anthropic_state(&temp, &paths);
+
+        let message = handle_builtin(
+            BuiltInCommand::Logout,
+            Some(crate::providers::ANTHROPIC_PROVIDER),
+            &mut state,
+        )
+        .unwrap();
+
+        assert!(message.contains("removed local auth"), "{message}");
+        assert!(!message.contains("stored-test-key"), "{message}");
+        assert!(state.auth_state.is_ready());
+        assert!(matches!(
+            state.auth_state,
+            AuthState::Ready {
+                provider,
+                credential: crate::config::ProviderCredential::ApiKey { key }
+            } if provider == crate::providers::ANTHROPIC_PROVIDER && key == "environment-test-key"
+        ));
+        let config = state.config.as_ref().unwrap();
+        assert_eq!(config.api_key.as_deref(), Some("environment-test-key"));
+        assert!(matches!(
+            config.auth,
+            Some(crate::config::ProviderCredential::ApiKey { ref key })
+                if key == "environment-test-key"
+        ));
+    }
+
+    #[test]
+    fn logout_codex_preserves_legacy_api_key_surface() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        write_codex_auth(&paths);
+        let mut state = ready_codex_state(&temp, &paths);
+        state.config.as_mut().unwrap().api_key = Some("legacy-test-key".to_string());
+
+        handle_builtin(
+            BuiltInCommand::Logout,
+            Some(crate::providers::OPENAI_CODEX_PROVIDER),
+            &mut state,
+        )
+        .unwrap();
+
+        let config = state.config.as_ref().unwrap();
+        assert!(config.auth.is_none());
+        assert_eq!(config.api_key.as_deref(), Some("legacy-test-key"));
+    }
+
+    #[test]
+    fn logout_anthropic_keeps_environment_auth_and_removes_only_local_record() {
+        let env = crate::test_support::env::env_lock();
+        let _saved_key = env.save("ANTHROPIC_API_KEY");
+        env.set_var("ANTHROPIC_API_KEY", "environment-test-key");
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            crate::providers::ANTHROPIC_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::ApiKey {
+                key: "stored-test-key".to_string(),
+            },
+        );
+        auth.providers.insert(
+            "other-provider".to_string(),
+            crate::config::AuthProviderRecord::ApiKey {
+                key: "other-test-key".to_string(),
+            },
+        );
+        crate::config::write_auth(&paths, &auth).unwrap();
+        let mut state = ready_anthropic_state(&temp, &paths);
+        let mut reader = ScriptedLineReader::new(vec![LineRead::Line("yes".into())]);
+        let mut output = Vec::new();
+
+        let message = handle_logout_builtin_interactive(
+            Some(crate::providers::ANTHROPIC_PROVIDER),
+            &mut state,
+            &mut reader,
+            &mut output,
+        )
+        .unwrap();
+
+        let saved = crate::config::read_auth(&paths).unwrap();
+        assert!(
+            !saved
+                .providers
+                .contains_key(crate::providers::ANTHROPIC_PROVIDER)
+        );
+        assert!(saved.providers.contains_key("other-provider"));
+        assert_eq!(
+            std::env::var("ANTHROPIC_API_KEY").as_deref(),
+            Ok("environment-test-key")
+        );
+        assert!(state.auth_state.is_ready());
+        assert!(matches!(
+            state.auth_state,
+            AuthState::Ready {
+                provider,
+                credential: crate::config::ProviderCredential::ApiKey { key }
+            } if provider == crate::providers::ANTHROPIC_PROVIDER && key == "environment-test-key"
+        ));
+        let config = state.config.as_ref().unwrap();
+        assert_eq!(config.api_key.as_deref(), Some("environment-test-key"));
+        assert!(matches!(
+            config.auth,
+            Some(crate::config::ProviderCredential::ApiKey { ref key }) if key == "environment-test-key"
+        ));
+        assert!(!message.contains("stored-test-key"));
+    }
+
+    #[test]
+    fn logout_anthropic_without_environment_auth_becomes_missing() {
+        let env = crate::test_support::env::env_lock();
+        let _saved_key = env.save("ANTHROPIC_API_KEY");
+        env.remove_var("ANTHROPIC_API_KEY");
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            crate::providers::ANTHROPIC_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::ApiKey {
+                key: "stored-test-key".to_string(),
+            },
+        );
+        crate::config::write_auth(&paths, &auth).unwrap();
+        let mut state = ready_anthropic_state(&temp, &paths);
+        let mut reader = ScriptedLineReader::new(vec![LineRead::Line("yes".into())]);
+        let mut output = Vec::new();
+
+        handle_logout_builtin_interactive(
+            Some(crate::providers::ANTHROPIC_PROVIDER),
+            &mut state,
+            &mut reader,
+            &mut output,
+        )
+        .unwrap();
+
+        assert!(!state.auth_state.is_ready());
+        let config = state.config.as_ref().unwrap();
+        assert!(config.auth.is_none());
+        assert!(config.api_key.is_none());
+    }
+
+    #[test]
     fn logout_cancel_preserves_auth_and_state() {
         for cancellation in [
             LineRead::Line(String::new()),
@@ -1155,47 +1379,6 @@ mod tests {
             assert!(state.auth_state.is_ready());
             assert!(state.config.as_ref().unwrap().auth.is_some());
         }
-    }
-
-    #[test]
-    fn non_interactive_login_claude_code_returns_setup_instructions() {
-        let temp = TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        let mut state = test_state(&temp).with_config(missing_codex_config(paths));
-
-        let output = handle_builtin(
-            BuiltInCommand::Login,
-            Some(crate::providers::CLAUDE_CODE_PROVIDER),
-            &mut state,
-        )
-        .unwrap();
-
-        assert!(output.contains("claude auth login"), "{output}");
-        assert!(output.contains("Claude Code-credentials"), "{output}");
-        assert!(output.contains("~/.claude/.credentials.json"), "{output}");
-        assert!(output.contains("provider-keyed API key"), "{output}");
-        assert!(output.contains("Anthropic API credits"), "{output}");
-    }
-
-    #[test]
-    fn interactive_login_claude_code_returns_setup_instructions_without_oauth_prompt() {
-        let temp = TempDir::new().unwrap();
-        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        let mut state = test_state(&temp).with_config(missing_codex_config(paths));
-        let mut reader = ScriptedLineReader::new(vec![LineRead::Line("unexpected".into())]);
-        let mut writer = Vec::new();
-
-        let output = handle_login_builtin_interactive(
-            Some(crate::providers::CLAUDE_CODE_PROVIDER),
-            &mut state,
-            &mut reader,
-            &mut writer,
-        )
-        .unwrap();
-
-        assert!(output.contains("claude auth login"), "{output}");
-        assert!(output.contains("provider-keyed API key"), "{output}");
-        assert!(String::from_utf8(writer).unwrap().is_empty());
     }
 
     #[test]

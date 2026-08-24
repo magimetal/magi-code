@@ -699,6 +699,7 @@ fn apply_action(
                 state.set_scroll_offset(&state.scroll_views.help, 0);
             }
         }
+        TuiAction::ToggleActivityColumn => state.toggle_activity_column(),
         TuiAction::OpenSetModel => return InputAction::OpenSetModel,
         TuiAction::FocusTranscriptLayout => state.focus_transcript_layout(),
         TuiAction::FocusActivityLayout => state.focus_activity_layout(),

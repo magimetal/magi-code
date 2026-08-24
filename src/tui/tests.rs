@@ -418,6 +418,23 @@ fn apply_fast_mode_completion(
     assert!(app.handle_fast_mode_persistence_drain(ui_state, &result));
 }
 
+fn ready_anthropic_app(temp: &tempfile::TempDir, sender: Sender<TuiEvent>) -> MissionControlApp {
+    let mut app = test_app(temp, sender);
+    let credential = crate::config::ProviderCredential::ApiKey {
+        key: "stored-test-key".to_string(),
+    };
+    app.config.provider = Some(crate::providers::ANTHROPIC_PROVIDER.to_string());
+    app.config.model = Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string());
+    app.config.api_key = Some("stored-test-key".to_string());
+    app.config.auth = Some(credential.clone());
+    app.state.config = Some(app.config.clone());
+    app.state.auth_state = crate::config::AuthState::Ready {
+        provider: crate::providers::ANTHROPIC_PROVIDER.to_string(),
+        credential,
+    };
+    app
+}
+
 #[test]
 fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -960,6 +977,195 @@ fn auth_error_preserves_fast_capability_and_login_restores_rainbow() {
     assert!(state.fast_mode_capable);
     assert!(state.fast_mode_effective);
     assert!(state.fast_mode_rainbow_active());
+}
+
+#[test]
+fn login_picker_uses_provider_specific_status_labels() {
+    let env = crate::test_support::env::env_lock();
+    let _saved_key = env.save("ANTHROPIC_API_KEY");
+    env.remove_var("ANTHROPIC_API_KEY");
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let mut auth = crate::config::Auth::default();
+    auth.providers.insert(
+        crate::providers::ANTHROPIC_PROVIDER.to_string(),
+        crate::config::AuthProviderRecord::ApiKey {
+            key: "anthropic-key".to_string(),
+        },
+    );
+    crate::config::write_auth(&app.config.paths, &auth).unwrap();
+    let mut ui_state = state::MissionControlState::default();
+
+    app.open_login_picker(&mut ui_state, test_area());
+    {
+        let picker = ui_state.modals.login_picker.as_ref().unwrap();
+        assert_eq!(
+            picker
+                .entries
+                .iter()
+                .find(|entry| entry.id == crate::providers::ANTHROPIC_PROVIDER)
+                .map(|entry| entry.status.as_str()),
+            Some("ready via Anthropic API key")
+        );
+        assert_eq!(
+            picker
+                .entries
+                .iter()
+                .find(|entry| entry.id == crate::providers::OPENAI_CODEX_PROVIDER)
+                .map(|entry| entry.status.as_str()),
+            Some("missing")
+        );
+        assert_eq!(
+            picker
+                .entries
+                .iter()
+                .find(|entry| entry.id == crate::login::CUSTOM_PROVIDER_LOGIN_ID)
+                .map(|entry| entry.status.as_str()),
+            Some("configure with prompts")
+        );
+    }
+
+    crate::config::write_auth(&app.config.paths, &crate::config::Auth::default()).unwrap();
+    app.open_login_picker(&mut ui_state, test_area());
+    let picker = ui_state.modals.login_picker.as_ref().unwrap();
+    assert_eq!(
+        picker
+            .entries
+            .iter()
+            .find(|entry| entry.id == crate::providers::ANTHROPIC_PROVIDER)
+            .map(|entry| entry.status.as_str()),
+        Some("needs API key")
+    );
+}
+
+#[test]
+fn anthropic_login_shows_setup_guidance_without_starting_worker() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let mut ui_state = state::MissionControlState::default();
+
+    app.start_login(crate::providers::ANTHROPIC_PROVIDER, &mut ui_state);
+
+    assert_eq!(
+        ui_state.status,
+        crate::login::anthropic_api_key_setup_guidance()
+    );
+    assert!(app.worker.is_none());
+    assert!(!app.active_run);
+    assert!(ui_state.modals.active_login.is_none());
+    assert!(receiver.try_recv().is_err());
+}
+#[test]
+fn unknown_login_provider_lists_anthropic_as_supported() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let mut ui_state = state::MissionControlState::default();
+
+    app.start_login("unknown-provider", &mut ui_state);
+
+    assert!(app.worker.is_none());
+    assert!(!app.active_run);
+    assert!(matches!(
+        receiver.try_recv().unwrap(),
+        TuiEvent::Error(message)
+            if message.contains("supported providers: openai-codex, anthropic, custom-provider")
+    ));
+}
+
+#[test]
+fn logout_anthropic_keeps_environment_auth_in_all_tui_configs() {
+    let env = crate::test_support::env::env_lock();
+    let _saved_key = env.save("ANTHROPIC_API_KEY");
+    env.set_var("ANTHROPIC_API_KEY", "environment-test-key");
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = ready_anthropic_app(&temp, sender);
+    let mut auth = crate::config::Auth::default();
+    auth.providers.insert(
+        crate::providers::ANTHROPIC_PROVIDER.to_string(),
+        crate::config::AuthProviderRecord::ApiKey {
+            key: "stored-test-key".to_string(),
+        },
+    );
+    crate::config::write_auth(&app.config.paths, &auth).unwrap();
+    let mut ui_state = state::MissionControlState {
+        provider: crate::providers::ANTHROPIC_PROVIDER.to_string(),
+        provider_ready: true,
+        ..Default::default()
+    };
+
+    app.remove_logout_provider(crate::providers::ANTHROPIC_PROVIDER, &mut ui_state);
+
+    let saved = crate::config::read_auth(&app.config.paths).unwrap();
+    assert!(
+        !saved
+            .providers
+            .contains_key(crate::providers::ANTHROPIC_PROVIDER)
+    );
+    assert_eq!(
+        std::env::var("ANTHROPIC_API_KEY").as_deref(),
+        Ok("environment-test-key")
+    );
+    assert!(ui_state.provider_ready);
+    assert!(matches!(
+        app.state.auth_state,
+        crate::config::AuthState::Ready {
+            provider,
+            credential: crate::config::ProviderCredential::ApiKey { key }
+        } if provider == crate::providers::ANTHROPIC_PROVIDER && key == "environment-test-key"
+    ));
+    assert!(matches!(
+        app.config.auth,
+        Some(crate::config::ProviderCredential::ApiKey { ref key })
+            if key == "environment-test-key"
+    ));
+    assert_eq!(app.config.api_key.as_deref(), Some("environment-test-key"));
+    let state_config = app.state.config.as_ref().unwrap();
+    assert!(matches!(
+        state_config.auth,
+        Some(crate::config::ProviderCredential::ApiKey { ref key })
+            if key == "environment-test-key"
+    ));
+    assert_eq!(
+        state_config.api_key.as_deref(),
+        Some("environment-test-key")
+    );
+}
+
+#[test]
+fn logout_anthropic_without_environment_auth_marks_all_tui_state_missing() {
+    let env = crate::test_support::env::env_lock();
+    let _saved_key = env.save("ANTHROPIC_API_KEY");
+    env.remove_var("ANTHROPIC_API_KEY");
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = ready_anthropic_app(&temp, sender);
+    let mut auth = crate::config::Auth::default();
+    auth.providers.insert(
+        crate::providers::ANTHROPIC_PROVIDER.to_string(),
+        crate::config::AuthProviderRecord::ApiKey {
+            key: "stored-test-key".to_string(),
+        },
+    );
+    crate::config::write_auth(&app.config.paths, &auth).unwrap();
+    let mut ui_state = state::MissionControlState {
+        provider: crate::providers::ANTHROPIC_PROVIDER.to_string(),
+        provider_ready: true,
+        ..Default::default()
+    };
+
+    app.remove_logout_provider(crate::providers::ANTHROPIC_PROVIDER, &mut ui_state);
+
+    assert!(!ui_state.provider_ready);
+    assert!(!app.state.auth_state.is_ready());
+    assert!(app.config.auth.is_none());
+    assert!(app.config.api_key.is_none());
+    let state_config = app.state.config.as_ref().unwrap();
+    assert!(state_config.auth.is_none());
+    assert!(state_config.api_key.is_none());
 }
 
 #[test]
@@ -2135,54 +2341,6 @@ fn submit_model_picker_rejects_fresh_codex_cache_when_active_provider_is_openai(
 }
 
 #[test]
-fn tui_claude_code_login_shows_setup_instructions_without_worker() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (sender, receiver) = bounded::<TuiEvent>(4);
-    let mut app = test_app(&temp, sender);
-    let mut ui_state = state::MissionControlState::default();
-
-    app.start_login(crate::providers::CLAUDE_CODE_PROVIDER, &mut ui_state);
-
-    assert!(
-        ui_state.status.contains("claude auth login"),
-        "{}",
-        ui_state.status
-    );
-    assert!(
-        ui_state.status.contains("Claude Code-credentials"),
-        "{}",
-        ui_state.status
-    );
-    assert!(
-        ui_state.status.contains("provider-keyed API key"),
-        "{}",
-        ui_state.status
-    );
-    assert!(app.worker.is_none());
-    assert!(!app.active_run);
-    assert!(receiver.try_recv().is_err());
-}
-
-#[test]
-fn tui_login_picker_claude_code_uses_setup_status_without_oauth_error() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
-    let mut app = test_app(&temp, sender);
-    let mut ui_state = state::MissionControlState::default();
-
-    app.open_login_picker(&mut ui_state, test_area());
-
-    let picker = ui_state.modals.login_picker.as_ref().unwrap();
-    let claude = picker
-        .entries
-        .iter()
-        .find(|entry| entry.id == crate::providers::CLAUDE_CODE_PROVIDER)
-        .unwrap();
-    assert_eq!(claude.status, crate::login::CLAUDE_CODE_LOGIN_STATUS);
-    assert_eq!(ui_state.status, "select login provider");
-}
-
-#[test]
 fn tui_custom_provider_login_setup_persists_metadata_without_worker() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
@@ -2627,10 +2785,10 @@ fn tui_direct_setmodel_rejects_disabled_model_without_changing_selection() {
         test_area(),
     );
 
-    assert_eq!(
-        ui_state.status,
-        "cannot select disabled model: openai-codex/gpt-next"
-    );
+    assert!(matches!(
+        receiver.try_recv().unwrap(),
+        TuiEvent::Error(message) if message == "cannot select disabled model: openai-codex/gpt-next"
+    ));
     assert_eq!(ui_state.model, "gpt-old");
     assert_ne!(app.state.model, "gpt-next");
 }

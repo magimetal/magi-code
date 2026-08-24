@@ -222,7 +222,7 @@ Options:
   --skillopt-bridge      Stage SkillOpt bridge artifacts and run candidate gate
   --skillopt-repo <DIR>  SkillOpt checkout path for bridge subprocess/probe
   --skillopt-candidate-path <PATH> Candidate SKILL.md artifact to stage for SkillOpt bridge
-  --provider <PROVIDER>  Provider adapter to use: anthropic, claude-code, openai-codex, openai-compatible, framework, zai (default: anthropic)
+  --provider <PROVIDER>  Provider adapter to use: anthropic, openai-codex, openai-compatible, framework, zai (default: anthropic)
   --model <MODEL>        Model id (default: claude-sonnet-4-20250514)
   --cases <DIR>          Directory containing *.ron eval cases (default: cases/read)
   --report <PATH>        Text report output path (default: reports/read.txt)

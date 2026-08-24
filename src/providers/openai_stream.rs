@@ -820,33 +820,55 @@ mod tests {
             cancellation.check()?;
             let original_deadline = semantic_deadline.load(Ordering::SeqCst);
             assert!(original_deadline > 0);
-            std::thread::sleep(Duration::from_millis(2));
+
+            let expired_deadline = expired_semantic_deadline();
+            assert_expired_semantic_deadline(expired_deadline);
+            semantic_deadline.store(expired_deadline, Ordering::SeqCst);
             on_chunk("first")?;
             let refreshed_deadline = semantic_deadline.load(Ordering::SeqCst);
-            assert!(refreshed_deadline > original_deadline);
-            while super::super::transport::provider_stream_deadline_after(Duration::ZERO)
-                <= original_deadline
-            {
-                std::thread::yield_now();
-            }
             assert!(
-                super::super::transport::provider_stream_deadline_after(Duration::ZERO)
-                    < refreshed_deadline,
-                "deadline reset did not allow progress after original deadline"
+                refreshed_deadline > expired_deadline,
+                "semantic progress did not reset an expired deadline"
             );
+
             cancellation.check()?;
+            let expired_deadline = expired_semantic_deadline();
+            assert_expired_semantic_deadline(expired_deadline);
+            semantic_deadline.store(expired_deadline, Ordering::SeqCst);
             on_chunk("second")?;
             let second_deadline = semantic_deadline.load(Ordering::SeqCst);
-            assert!(second_deadline > refreshed_deadline);
-            while super::super::transport::provider_stream_deadline_after(Duration::ZERO)
-                <= second_deadline
-            {
-                std::thread::yield_now();
-            }
-            std::thread::sleep(Duration::from_millis(5));
+            assert!(
+                second_deadline > expired_deadline,
+                "second semantic progress did not reset an expired deadline"
+            );
+
+            let expired_deadline = expired_semantic_deadline();
+            assert_expired_semantic_deadline(expired_deadline);
+            semantic_deadline.store(expired_deadline, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(35));
             cancellation.check()?;
             on_chunk("third")
         }
+    }
+
+    fn expired_semantic_deadline() -> u64 {
+        loop {
+            let now = super::super::transport::provider_stream_deadline_after(Duration::ZERO);
+            if now > 1 {
+                let deadline = now - 1;
+                assert_expired_semantic_deadline(deadline);
+                return deadline;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    fn assert_expired_semantic_deadline(deadline: u64) {
+        assert!(deadline > 0, "synthetic deadline must be positive");
+        assert!(
+            deadline < super::super::transport::provider_stream_deadline_after(Duration::ZERO),
+            "synthetic deadline must already be expired"
+        );
     }
 
     #[derive(Default)]

@@ -7,9 +7,8 @@ use crate::{
     output::{HookContextMetadata, InvocationMode, OutputEvent, ToolDispatchContext},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
     providers::{
-        AnthropicProvider, CLAUDE_CODE_PROVIDER, ClaudeCodeProvider, CodexRefreshedAuth,
-        OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider, Provider,
-        ProviderSelection, ReqwestHttpTransport, ToolCall, claude_code::auth::ClaudeCodeAuth,
+        AnthropicProvider, CodexRefreshedAuth, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider,
+        OpenAiCompatibleProvider, Provider, ProviderSelection, ReqwestHttpTransport, ToolCall,
     },
     sessions::Session,
 };
@@ -57,13 +56,17 @@ pub(crate) fn auto_compaction_policy(
     if !auto.is_enabled() {
         return None;
     }
-    let threshold = match (auto.threshold_percent, auto.threshold_tokens) {
-        (Some(percent), None) => {
-            let numerator = (model_max_tokens as u128).saturating_mul(u128::from(percent));
-            usize::try_from(numerator.div_ceil(100)).unwrap_or(usize::MAX)
-        }
-        (None, Some(tokens)) => usize::try_from(tokens).unwrap_or(usize::MAX),
-        _ => return None,
+    let percent_threshold = auto.threshold_percent.map(|percent| {
+        let numerator = (model_max_tokens as u128).saturating_mul(u128::from(percent));
+        usize::try_from(numerator.div_ceil(100)).unwrap_or(usize::MAX)
+    });
+    let token_threshold = auto
+        .threshold_tokens
+        .map(|tokens| usize::try_from(tokens).unwrap_or(usize::MAX));
+    let threshold = match (percent_threshold, token_threshold) {
+        (Some(percent), Some(tokens)) => percent.min(tokens),
+        (Some(threshold), None) | (None, Some(threshold)) => threshold,
+        (None, None) => return None,
     };
     Some((threshold, auto.threshold_display()?))
 }
@@ -140,18 +143,17 @@ fn supported_custom_provider<'a>(
     config: &'a EffectiveConfig,
     selection: &ProviderSelection,
 ) -> Result<Option<&'a CustomProviderConfig>> {
+    crate::config::reject_retired_provider_selection(&selection.provider, &selection.model)?;
     let selected_custom_provider = config.custom_providers.get(&selection.provider);
     if selection.provider.as_str() != OPENAI_CODEX_PROVIDER
         && selection.provider.as_str() != crate::providers::ANTHROPIC_PROVIDER
-        && selection.provider.as_str() != CLAUDE_CODE_PROVIDER
         && selected_custom_provider.is_none()
     {
         anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}', '{}', '{}' and configured custom providers",
+            "unsupported provider '{}'; supported providers: '{}', '{}' and configured custom providers",
             selection.provider,
             OPENAI_CODEX_PROVIDER,
-            crate::providers::ANTHROPIC_PROVIDER,
-            CLAUDE_CODE_PROVIDER
+            crate::providers::ANTHROPIC_PROVIDER
         );
     }
     Ok(selected_custom_provider)
@@ -165,7 +167,6 @@ fn apply_cached_context_window_if_eligible(
 ) {
     if selection.provider != OPENAI_CODEX_PROVIDER
         && selection.provider != crate::providers::ANTHROPIC_PROVIDER
-        && selection.provider != CLAUDE_CODE_PROVIDER
         && selected_custom_provider.is_none()
     {
         return;
@@ -298,38 +299,6 @@ pub(crate) fn provider_from_selection_with_settings(
         (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'anthropic' requires Anthropic API-key auth; refusing no-auth configuration"
         ),
-        (CLAUDE_CODE_PROVIDER, ProviderCredential::OAuth { .. }) => {
-            let max_output_tokens = crate::model_catalog::cached_model_max_output_tokens(
-                &config.paths,
-                &selection.provider,
-                &selection.model,
-            );
-            Ok(Arc::new(
-                ClaudeCodeProvider::new(
-                    selection.model.clone(),
-                    ClaudeCodeAuth::resolve_oauth()?,
-                    ReqwestHttpTransport,
-                )
-                .with_cache_ttl(settings.anthropic_cache_ttl)
-                .with_max_output_tokens(max_output_tokens),
-            ))
-        }
-        (CLAUDE_CODE_PROVIDER, ProviderCredential::ApiKey { key }) => {
-            let max_output_tokens = crate::model_catalog::cached_model_max_output_tokens(
-                &config.paths,
-                &selection.provider,
-                &selection.model,
-            );
-            Ok(Arc::new(
-                ClaudeCodeProvider::new(
-                    selection.model.clone(),
-                    ClaudeCodeAuth::ApiKey { key },
-                    ReqwestHttpTransport,
-                )
-                .with_cache_ttl(settings.anthropic_cache_ttl)
-                .with_max_output_tokens(max_output_tokens),
-            ))
-        }
         (provider_id, ProviderCredential::ApiKey { key }) => {
             let Some(custom) = selected_custom_provider else {
                 unreachable!("provider support checked above")
@@ -401,19 +370,21 @@ pub(crate) fn run_bash_mode_once(
 
     let hook_settings = settings.hooks.clone();
     let tool_settings = settings.tools.clone();
-    let tools = crate::tools::ToolRuntime::new_with_full_settings_and_mcp(
-        options.cwd,
-        config.paths.clone(),
-        settings.clone(),
-        options.mcp.clone(),
-    )?
-    .with_disabled_tools(options.disabled_tools.clone().unwrap_or_else(|| {
+    let disabled_tools = options.disabled_tools.clone().unwrap_or_else(|| {
         Arc::new(Mutex::new(
             crate::config::disabled_tool_names_from_settings(&settings)
                 .into_iter()
                 .collect(),
         ))
-    }))
+    });
+    let tools = crate::tools::ToolRuntime::new_with_full_settings_and_mcp_with_disabled_tools(
+        options.cwd,
+        config.paths.clone(),
+        settings.clone(),
+        options.mcp.clone(),
+        disabled_tools,
+        false,
+    )?
     .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
         options.cwd,
@@ -546,6 +517,16 @@ fn run_provider_once_streaming_inner(
         .lock()
         .map(|disabled| disabled.clone())
         .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
+    let base_tools = crate::tools::ToolRuntime::new_with_full_settings_and_mcp_with_disabled_tools(
+        options.cwd,
+        config.paths.clone(),
+        settings.clone(),
+        options.mcp.clone(),
+        Arc::clone(&disabled_tools),
+        true,
+    )?
+    .with_skills(skills);
+    let web_extract_available = base_tools.web_extract_available();
     let herdr_reporter = crate::herdr::HerdrReporter::from_env(&settings.integrations.herdr);
     let context_budget = context_budget_for_selection(config, &settings, &selection);
     let model = selection.model.clone();
@@ -656,24 +637,28 @@ fn run_provider_once_streaming_inner(
         .with_default_reasoning_summary(send_default_reasoning_summary)
         .with_context_budget(context_budget.clone())
         .with_context_cache_dir(config.paths.cache.clone());
-    let agent = AgentSession::new_with_prompt_dir_and_subagents_and_disabled(
-        model.clone(),
-        Some(&config.paths.prompts),
-        instructions,
-        skills,
-        None,
-        &disabled_tool_names,
-    )?
-    .with_config(agent_config.clone());
-    let parent_agent_for_provider = AgentSession::new_with_prompt_dir_and_subagents_and_disabled(
-        model.clone(),
-        Some(&config.paths.prompts),
-        instructions,
-        skills,
-        subagent_profiles_prompt.as_deref(),
-        &disabled_tool_names,
-    )?
-    .with_config(agent_config);
+    let agent =
+        AgentSession::new_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+            model.clone(),
+            Some(&config.paths.prompts),
+            instructions,
+            skills,
+            None,
+            &disabled_tool_names,
+            web_extract_available,
+        )?
+        .with_config(agent_config.clone());
+    let parent_agent_for_provider =
+        AgentSession::new_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+            model.clone(),
+            Some(&config.paths.prompts),
+            instructions,
+            skills,
+            subagent_profiles_prompt.as_deref(),
+            &disabled_tool_names,
+            web_extract_available,
+        )?
+        .with_config(agent_config);
     let parent_agent_for_provider = append_primary_agent_to_main_prompt(
         parent_agent_for_provider,
         options.selected_primary_agent.as_ref(),
@@ -731,14 +716,6 @@ fn run_provider_once_streaming_inner(
     };
     let hook_settings = settings.hooks.clone();
     let tool_settings = settings.tools.clone();
-    let base_tools = crate::tools::ToolRuntime::new_with_full_settings_and_mcp(
-        options.cwd,
-        config.paths.clone(),
-        settings.clone(),
-        options.mcp.clone(),
-    )?
-    .with_disabled_tools(Arc::clone(&disabled_tools))
-    .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
         options.cwd,
         hook_settings,
@@ -950,11 +927,7 @@ fn run_provider_once_streaming_inner(
             cwd: options.cwd,
             output_sink: reborrow_output_sink(&mut options.output_sink),
             cancellation: cancellation.clone(),
-            session_title_job: if auto_eligible {
-                None
-            } else {
-                title_job.take()
-            },
+            session_title_job: title_job.take(),
             semantic_progress_timeout: Some(settings.provider_stream.semantic_progress_timeout()),
             invocation_mode: options.invocation_mode,
             agent_id: options
@@ -1049,19 +1022,6 @@ fn run_provider_once_streaming_inner(
             }
             Err(error) => return Err(error),
         };
-        if auto_eligible
-            && let Some(mut job) = title_job.take()
-            && let Some(session) = options.session
-            && let Ok(metadata) =
-                crate::sessions::titles::should_start_title_generation_metadata(session)
-            && metadata.latest_title.is_none()
-            && metadata.user_input_count == 1
-        {
-            if let Some(first_prompt) = metadata.first_user_input_text {
-                job.first_prompt = first_prompt;
-            }
-            let _ = crate::sessions::titles::spawn_background(job).join();
-        }
         let persistence_degraded = output.persistence_degraded;
         let recovered_incomplete_stream = output.recovered_incomplete_stream;
         let auto_compaction_blocked_by_recovery = output.auto_compaction_blocked_by_recovery;
@@ -1346,8 +1306,50 @@ mod primary_agent_tests {
 
         assert_eq!(
             error,
-            "unsupported provider 'unsupported'; supported providers: 'openai-codex', 'anthropic', 'claude-code' and configured custom providers"
+            "unsupported provider 'unsupported'; supported providers: 'openai-codex', 'anthropic' and configured custom providers"
         );
+    }
+
+    #[test]
+    fn retired_provider_cannot_dispatch_matching_custom_config() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut config = base_config(
+            McPaths::from_root(temp.path().join("mc")),
+            "claude-code",
+            "claude-test",
+        );
+        config.auth = Some(ProviderCredential::NoAuth);
+        config.custom_providers.insert(
+            "claude-code".to_string(),
+            crate::config::make_custom_provider_config(
+                "Retired Claude Code",
+                "https://provider.example/v1",
+                "",
+            )
+            .unwrap(),
+        );
+        let selection = ProviderSelection {
+            provider: "claude-code".to_string(),
+            model: "claude-test".to_string(),
+        };
+
+        let error = match provider_from_selection_with_settings(
+            &config,
+            &selection,
+            temp.path(),
+            &Settings::default(),
+        ) {
+            Ok(_) => panic!("retired provider dispatched through custom config"),
+            Err(error) => error.to_string(),
+        };
+
+        assert!(
+            error.contains("stale provider selection 'claude-code/claude-test'"),
+            "{error}"
+        );
+        assert!(error.contains("anthropic/claude-test"), "{error}");
+        assert!(error.contains("ANTHROPIC_API_KEY"), "{error}");
+        assert!(error.contains("Claude Code OAuth/subscription"), "{error}");
     }
 
     #[test]
@@ -1653,100 +1655,6 @@ mod primary_agent_tests {
     }
 
     #[test]
-    fn provider_from_selection_constructs_claude_code_provider_with_api_key() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let config = EffectiveConfig {
-            provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
-            model: Some(crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string()),
-            no_color: false,
-            file_autocomplete_respects_gitignore: true,
-            custom_providers: BTreeMap::new(),
-            thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
-            auth: Some(ProviderCredential::ApiKey {
-                key: "api-key".to_string(),
-            }),
-            paths: McPaths::from_root(temp.path().join("mc")),
-        };
-        let selection = ProviderSelection::from_config(&config).unwrap();
-
-        let _provider = provider_from_selection_with_settings(
-            &config,
-            &selection,
-            temp.path(),
-            &Settings::default(),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn provider_selection_threads_anthropic_cache_ttl_into_claude_code_provider() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let config = EffectiveConfig {
-            provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
-            model: Some(crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string()),
-            no_color: false,
-            file_autocomplete_respects_gitignore: true,
-            custom_providers: BTreeMap::new(),
-            thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
-            auth: Some(ProviderCredential::ApiKey {
-                key: "api-key".to_string(),
-            }),
-            paths: McPaths::from_root(temp.path().join("mc")),
-        };
-        let selection = ProviderSelection::from_config(&config).unwrap();
-
-        let settings = Settings {
-            anthropic_cache_ttl: Some(crate::config::AnthropicCacheTtl::OneHour),
-            ..Settings::default()
-        };
-        let provider =
-            provider_from_selection_with_settings(&config, &selection, temp.path(), &settings)
-                .unwrap();
-
-        assert_eq!(
-            provider.anthropic_cache_ttl_for_test(),
-            Some(crate::config::AnthropicCacheTtl::OneHour)
-        );
-    }
-
-    #[test]
-    fn claude_code_rejects_no_auth_credential() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let config = EffectiveConfig {
-            provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
-            model: Some(crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string()),
-            no_color: false,
-            file_autocomplete_respects_gitignore: true,
-            custom_providers: BTreeMap::new(),
-            thinking_level: crate::thinking::ThinkingLevel::Default,
-            api_key: None,
-            auth: Some(ProviderCredential::NoAuth),
-            paths: McPaths::from_root(temp.path().join("mc")),
-        };
-        let selection = ProviderSelection {
-            provider: crate::providers::CLAUDE_CODE_PROVIDER.to_string(),
-            model: crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string(),
-        };
-
-        let error = match provider_from_selection_with_settings(
-            &config,
-            &selection,
-            temp.path(),
-            &Settings::default(),
-        ) {
-            Ok(_) => panic!("claude-code accepted no-auth credential"),
-            Err(error) => error.to_string(),
-        };
-
-        assert!(
-            error.contains("requires Claude Code OAuth credentials"),
-            "{error}"
-        );
-    }
-
-    #[test]
     fn primary_agent_none_preserves_main_prompt() {
         let agent = base_agent();
         let before = agent.system_prompt().to_string();
@@ -1764,6 +1672,85 @@ mod primary_agent_tests {
                 .contains("Primary agent profile (TARS):")
         );
         assert!(after.system_prompt().contains("PRIMARY BODY"));
+    }
+
+    #[test]
+    fn auto_compaction_policy_uses_ceil_minimum_and_safe_large_values() {
+        let percent_first = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(900),
+        };
+        assert_eq!(
+            auto_compaction_policy(&percent_first, 1_001),
+            Some((501, "50% or 900 tokens".to_string()))
+        );
+
+        let token_first = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(80),
+            threshold_tokens: Some(300),
+        };
+        assert_eq!(
+            auto_compaction_policy(&token_first, 1_000),
+            Some((300, "80% or 300 tokens".to_string()))
+        );
+
+        let tie = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(500),
+        };
+        assert_eq!(
+            auto_compaction_policy(&tie, 1_000),
+            Some((500, "50% or 500 tokens".to_string()))
+        );
+
+        let percent_only = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(1),
+            threshold_tokens: None,
+        };
+        assert_eq!(
+            auto_compaction_policy(&percent_only, 101),
+            Some((2, "1%".to_string()))
+        );
+        let token_only = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: None,
+            threshold_tokens: Some(300),
+        };
+        assert_eq!(
+            auto_compaction_policy(&token_only, 1_000),
+            Some((300, "300 tokens".to_string()))
+        );
+
+        let disabled = crate::config::AutoCompactionSettings {
+            enabled: false,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(300),
+        };
+        assert_eq!(auto_compaction_policy(&disabled, 1_000), None);
+
+        let enabled_without_thresholds = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: None,
+            threshold_tokens: None,
+        };
+        assert_eq!(
+            auto_compaction_policy(&enabled_without_thresholds, 1_000),
+            None
+        );
+
+        let large = crate::config::AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(100),
+            threshold_tokens: Some(u64::MAX),
+        };
+        assert_eq!(
+            auto_compaction_policy(&large, 1_000_001),
+            Some((1_000_001, format!("100% or {} tokens", u64::MAX)))
+        );
     }
 
     #[test]
@@ -2111,6 +2098,73 @@ mod primary_agent_tests {
             options,
         )
     }
+    #[test]
+    fn auto_compaction_forwards_title_job_before_primary_provider_error() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (base_url, server) = start_auto_compact_server(
+            vec![Err("primary provider failed"), Err("title provider failed")],
+            true,
+        );
+        let (config, mut settings, _) = prepare_auto_compact_fixture(&temp, &base_url, 400_000);
+        let provider = config.provider_id().to_string();
+        settings.session_titles = crate::config::SessionTitleSettings {
+            enabled: true,
+            provider: Some(provider),
+            model: Some("test-model".to_string()),
+        };
+        crate::config::write_settings(&config.paths, &settings).unwrap();
+        let session = crate::sessions::SessionManager::new(config.paths.sessions.clone())
+            .create()
+            .unwrap();
+        let mut sink = AutoCompactSink::default();
+
+        let error =
+            run_auto_compact_fixture(&temp, &config, settings, &session, &mut sink, None, None)
+                .unwrap_err()
+                .to_string();
+
+        assert!(error.contains("status 400"), "{error}");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let events = loop {
+            let events = session.read_events().unwrap();
+            if events.iter().any(|event| {
+                event.event_type == "diagnostic"
+                    && event.payload["category"] == "session_title_generation"
+                    && event.payload["reason"] == "failed"
+            }) {
+                break events;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "title generation did not start: {events:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+
+        assert!(events.iter().any(|event| event.event_type == "user_input"));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| {
+                    event.event_type == "diagnostic"
+                        && event.payload["category"] == "session_title_generation"
+                })
+                .count(),
+            1
+        );
+        let requests = server.join().unwrap().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| {
+                    String::from_utf8_lossy(request)
+                        .contains("Infer a title from this initial user request")
+                })
+                .count(),
+            1
+        );
+    }
 
     #[test]
     fn auto_compaction_preflights_oversized_current_input_without_continuation() {
@@ -2351,7 +2405,7 @@ mod primary_agent_tests {
     }
 
     #[test]
-    fn auto_compaction_triggers_at_soft_threshold_inside_tool_continuation() {
+    fn auto_compaction_triggers_at_soft_threshold_inside_tool_continuation_with_both_triggers() {
         let temp = tempfile::TempDir::new().unwrap();
         write_large_context_fixture(&temp);
         let (base_url, server) = start_auto_compact_server(
@@ -2365,7 +2419,7 @@ mod primary_agent_tests {
         );
         let (config, settings, session) =
             prepare_auto_compact_fixture_with_history(&temp, &base_url, 70_000, 100);
-        let settings = Settings {
+        let mut settings = Settings {
             context: Some(crate::context::ContextBudget {
                 max_tokens: 300_000,
                 reserve_tokens: 0,
@@ -2373,6 +2427,7 @@ mod primary_agent_tests {
             }),
             ..settings
         };
+        settings.compaction.auto.threshold_percent = Some(25);
         let mut sink = AutoCompactSink::default();
 
         let output =
@@ -2392,7 +2447,9 @@ mod primary_agent_tests {
                 current_tokens,
                 threshold,
                 ..
-            } if *current_tokens >= 70_000 && *current_tokens < 300_000 && threshold == "70000 tokens"
+            } if *current_tokens >= 70_000
+                && *current_tokens < 300_000
+                && threshold == "25% or 70000 tokens"
         )));
         assert!(sink.events.iter().any(|event| matches!(
             event,
@@ -2575,6 +2632,111 @@ mod primary_agent_tests {
             ),
         }
     }
+    #[cfg(unix)]
+    fn write_ax_probe_marker(temp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let executable = temp.path().join("marker-ax");
+        let marker = temp.path().join("ax-probed");
+        let marker_literal = marker.to_string_lossy().replace('\'', "'\\''");
+        fs::write(
+            &executable,
+            format!("#!/bin/sh\nprintf probe >> '{marker_literal}'\nexit 1\n"),
+        )
+        .unwrap();
+        let mut permissions = fs::metadata(&executable).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&executable, permissions).unwrap();
+        (executable, marker)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disabled_web_extract_does_not_probe_configured_ax_in_provider_runner() {
+        for use_shared_override in [false, true] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let (ax_path, marker) = write_ax_probe_marker(&temp);
+            let (base_url, server) = start_auto_compact_server(vec![Ok("done")], false);
+            let (config, mut settings, session) =
+                prepare_auto_compact_fixture(&temp, &base_url, 400_000);
+            settings.tools.web_extract.ax_path = Some(ax_path);
+            let disabled_tools = if use_shared_override {
+                settings.tools.disabled.clear();
+                Some(Arc::new(Mutex::new(HashSet::from([
+                    "web_extract".to_string()
+                ]))))
+            } else {
+                settings.tools.disabled = vec!["web_extract".to_string()];
+                None
+            };
+            let mut sink = AutoCompactSink::default();
+
+            let output = run_provider_once_streaming(
+                &config,
+                &[],
+                &SkillDiscovery::default(),
+                ProviderRunOptions {
+                    settings: Some(settings),
+                    prompt: "finish current task",
+                    session: Some(&session),
+                    cwd: temp.path(),
+                    output_sink: Some(&mut sink),
+                    selected_primary_agent: None,
+                    cancellation: None,
+                    session_title_notifier: None,
+                    invocation_mode: InvocationMode::Print,
+                    disabled_tools,
+                    disabled_subagent_profiles: None,
+                    subagent_profile_discovery: None,
+                    mcp: None,
+                },
+            )
+            .unwrap();
+
+            assert_eq!(output.text, "done");
+            assert!(!marker.exists(), "disabled web_extract probed ax");
+            assert_eq!(server.join().unwrap().unwrap().len(), 1);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bash_mode_does_not_probe_web_extract_ax() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (ax_path, marker) = write_ax_probe_marker(&temp);
+        let mut settings = Settings::default();
+        settings.tools.web_extract.ax_path = Some(ax_path);
+        let config = base_config(
+            McPaths::from_root(temp.path().join("mc")),
+            "test-provider",
+            "test-model",
+        );
+        let mut sink = AutoCompactSink::default();
+
+        run_bash_mode_once(
+            &config,
+            &SkillDiscovery::default(),
+            ProviderRunOptions {
+                settings: Some(settings),
+                prompt: "!printf ok",
+                session: None,
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                selected_primary_agent: None,
+                cancellation: None,
+                session_title_notifier: None,
+                invocation_mode: InvocationMode::Shell,
+                disabled_tools: None,
+                disabled_subagent_profiles: None,
+                subagent_profile_discovery: None,
+                mcp: None,
+            },
+        )
+        .unwrap();
+
+        assert!(!marker.exists(), "bash mode probed ax without web_extract");
+    }
+
     #[test]
     fn auto_compaction_rotates_then_persists_and_sends_labeled_continue() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -2587,7 +2749,9 @@ mod primary_agent_tests {
             ],
             true,
         );
-        let (config, settings, session) = prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        let (config, mut settings, session) =
+            prepare_auto_compact_fixture(&temp, &base_url, 30_000);
+        settings.compaction.auto.threshold_percent = Some(90);
         let mut sink = AutoCompactSink::default();
 
         let output =
@@ -2598,11 +2762,14 @@ mod primary_agent_tests {
         assert_eq!(requests.len(), 3);
         assert!(output.text.contains("first done"));
         assert!(output.text.contains("continued done"));
-        assert!(
-            sink.events
-                .iter()
-                .any(|event| matches!(event, OutputEvent::CompactionTriggered { .. }))
-        );
+        assert!(sink.events.iter().any(|event| matches!(
+            event,
+            OutputEvent::CompactionTriggered {
+                current_tokens,
+                threshold,
+                ..
+            } if *current_tokens >= 30_000 && threshold == "90% or 30000 tokens"
+        )));
         assert!(sink.events.iter().any(|event| matches!(
             event,
             OutputEvent::AutomaticUserPrompt { text } if text == "continue"

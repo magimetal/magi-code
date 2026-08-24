@@ -1,5 +1,5 @@
 use super::super::*;
-use super::{MissionControlApp, actions};
+use super::{MissionControlApp, RetainedFastModePersistenceFailure, actions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingStartupPrompt {
@@ -178,15 +178,16 @@ fn load_startup_critical_data(
 fn load_startup_decorative_data(
     config: EffectiveConfig,
     manager: SessionManager,
-    active_session_id: Option<String>,
+    session_snapshot: (Option<String>, u64),
     cwd: PathBuf,
     skills: SkillDiscovery,
     model: String,
     provider: String,
 ) -> TuiStartupDecorative {
+    let (active_session_id, session_generation) = session_snapshot;
     let mut warning = None;
-    let active_latest_title =
-        active_session_id.and_then(|active_id| match manager.list_metadata_summaries() {
+    let active_latest_title = active_session_id.as_deref().and_then(|active_id| {
+        match manager.list_metadata_summaries() {
             Ok(summaries) => summaries
                 .into_iter()
                 .find(|summary| summary.session.id() == active_id)
@@ -197,7 +198,8 @@ fn load_startup_decorative_data(
                 )));
                 None
             }
-        });
+        }
+    });
     let file_autocomplete_candidates =
         tui_file_autocomplete_candidates(&cwd, config.file_autocomplete_respects_gitignore);
     let skill_autocomplete_candidates = tui_skill_autocomplete_candidates(&skills);
@@ -217,6 +219,8 @@ fn load_startup_decorative_data(
     let fast_mode_model = model;
     let footer_git_branch = crate::tui::sessions::commands::current_git_branch(&cwd);
     TuiStartupDecorative {
+        active_session_id,
+        session_generation,
         active_latest_title,
         file_autocomplete_candidates,
         skill_autocomplete_candidates,
@@ -272,6 +276,7 @@ impl MissionControlApp {
         let decorative_config = self.config.clone();
         let decorative_manager = self.state.session_manager.clone();
         let decorative_active_session_id = self.state.active_session_id().map(ToOwned::to_owned);
+        let decorative_session_generation = self.session_generation;
         let decorative_cwd = self.state.cwd.clone();
         let decorative_skills = self.skills.clone();
         let decorative_model = self.state.model.clone();
@@ -285,7 +290,7 @@ impl MissionControlApp {
                 load_startup_decorative_data(
                     decorative_config,
                     decorative_manager,
-                    decorative_active_session_id,
+                    (decorative_active_session_id, decorative_session_generation),
                     decorative_cwd,
                     decorative_skills,
                     decorative_model,
@@ -322,15 +327,48 @@ impl MissionControlApp {
         let decorative_worker = self.startup_decorative_worker.take();
         let provider_worker = self.worker.take();
         let fast_mode_workers = std::mem::take(&mut self.fast_mode_persistence_workers);
+        let pending_fast_mode = self.pending_fast_mode;
+        let retained_failure_request_id = self
+            .retained_fast_mode_persistence_failure
+            .as_ref()
+            .map(|failure| failure.request_id);
 
         let mut errors = Vec::new();
+        if let Some(failure) = self.retained_fast_mode_persistence_failure.as_ref() {
+            errors.push(failure.cleanup_message());
+        }
 
         for worker in fast_mode_workers {
-            if worker.handle.join().is_err() {
-                errors.push(format!(
-                    "fast mode persistence worker {} panicked",
-                    worker.request_id
-                ));
+            let pending =
+                pending_fast_mode.filter(|pending| pending.request_id == worker.request_id);
+            match worker.handle.join() {
+                Ok(worker_result) => {
+                    if let Some(pending) = pending
+                        && let Some(failure) =
+                            RetainedFastModePersistenceFailure::from_worker_result(
+                                worker.request_id,
+                                pending.enabled,
+                                &worker_result,
+                            )
+                    {
+                        if retained_failure_request_id != Some(failure.request_id) {
+                            errors.push(failure.cleanup_message());
+                        }
+                        self.retained_fast_mode_persistence_failure = Some(failure);
+                    }
+                }
+                Err(_) => {
+                    if let Some(pending) = pending {
+                        let failure = RetainedFastModePersistenceFailure::worker_join_panic(
+                            worker.request_id,
+                            pending.enabled,
+                        );
+                        if retained_failure_request_id != Some(failure.request_id) {
+                            errors.push(failure.cleanup_message());
+                        }
+                        self.retained_fast_mode_persistence_failure = Some(failure);
+                    }
+                }
             }
         }
         self.pending_fast_mode = None;
@@ -487,12 +525,30 @@ impl MissionControlApp {
         autocomplete_candidates.extend(loaded.skill_autocomplete_candidates);
         ui_state.refresh_thinking_levels(self.config.thinking_level, loaded.thinking_levels);
         ui_state.update_context_window(loaded.context_max_tokens);
-        apply_footer_context(
-            ui_state,
-            self.state.current_session.as_ref(),
-            loaded.active_latest_title.as_deref(),
-            &self.state.cwd,
-        );
+
+        let active_session_id = self.state.active_session_id();
+        let startup_title_is_current = loaded.session_generation == self.session_generation
+            && loaded.active_session_id.as_deref() == active_session_id
+            && ui_state.footer_session_id.as_deref() == active_session_id
+            && match active_session_id {
+                Some(session_id) => {
+                    let short_id = crate::tui::sessions::commands::short_session_id(session_id);
+                    ui_state.footer_session == short_id || ui_state.footer_session == session_id
+                }
+                None => ui_state.footer_session == "<disabled>",
+            };
+        if startup_title_is_current {
+            apply_footer_context(
+                ui_state,
+                self.state.current_session.as_ref(),
+                loaded.active_latest_title.as_deref(),
+                &self.state.cwd,
+            );
+        } else {
+            // Keep decorative startup from replacing a live title, while still
+            // applying its unrelated cwd data.
+            ui_state.footer_cwd = self.state.cwd.display().to_string();
+        }
         ui_state.footer_git_branch = loaded.footer_git_branch;
         if loaded.fast_mode_provider == ui_state.provider
             && loaded.fast_mode_model == ui_state.model
@@ -899,6 +955,8 @@ mod tests {
 
     fn loaded_decorative(_temp: &tempfile::TempDir) -> TuiStartupDecorative {
         TuiStartupDecorative {
+            active_session_id: None,
+            session_generation: 0,
             active_latest_title: Some("Loaded title".to_string()),
             file_autocomplete_candidates: vec![state::AutocompleteCandidate::file_tag(
                 "src/lib.rs",
@@ -972,6 +1030,101 @@ mod tests {
             autocomplete_candidates
                 .iter()
                 .any(|candidate| candidate.name == "src/lib.rs")
+        );
+    }
+
+    #[test]
+    fn decorative_title_does_not_replace_live_title_update() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.create().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.state.session_manager = manager;
+        app.state.current_session = Some(active.clone());
+
+        let mut ui_state = state::MissionControlState {
+            footer_session: crate::tui::sessions::commands::short_session_id(active.id()),
+            footer_session_id: Some(active.id().to_string()),
+            pending_startup_decorative_request_id: Some(1),
+            ..Default::default()
+        };
+        let mut result = DrainResult::default();
+        apply_control_event_to_state(
+            &mut ui_state,
+            TuiEvent::SessionTitleUpdated {
+                session_id: active.id().to_string(),
+                title: "Live title".to_string(),
+            },
+            &mut result,
+        );
+        let mut loaded = loaded_decorative(&temp);
+        loaded.active_session_id = Some(active.id().to_string());
+        loaded.session_generation = app.session_generation;
+        loaded.active_latest_title = Some("Stale startup title".to_string());
+        apply_control_event_to_state(
+            &mut ui_state,
+            TuiEvent::StartupDecorativeLoaded {
+                request_id: 1,
+                result: Box::new(Ok(loaded)),
+            },
+            &mut result,
+        );
+
+        let mut autocomplete_candidates = Vec::new();
+        assert!(
+            app.handle_startup_drain(&mut ui_state, &mut result, &mut autocomplete_candidates,)
+        );
+        assert_eq!(
+            ui_state.footer_session,
+            format!(
+                "Live title  [{}]",
+                crate::tui::sessions::commands::short_session_id(active.id())
+            )
+        );
+    }
+
+    #[test]
+    fn decorative_title_from_previous_session_generation_is_ignored() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let initial = manager.create().unwrap();
+        let target = manager.create().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.state.session_manager = manager;
+        app.state.current_session = Some(initial.clone());
+
+        let mut loaded = loaded_decorative(&temp);
+        loaded.active_session_id = Some(initial.id().to_string());
+        loaded.session_generation = app.session_generation;
+        loaded.active_latest_title = Some("Old session title".to_string());
+
+        app.state.current_session = Some(target.clone());
+        app.session_generation = app.session_generation.saturating_add(1);
+        let mut ui_state = state::MissionControlState {
+            footer_session: crate::tui::sessions::commands::short_session_id(target.id()),
+            footer_session_id: Some(target.id().to_string()),
+            pending_startup_decorative_request_id: Some(1),
+            ..Default::default()
+        };
+        let mut result = DrainResult::default();
+        apply_control_event_to_state(
+            &mut ui_state,
+            TuiEvent::StartupDecorativeLoaded {
+                request_id: 1,
+                result: Box::new(Ok(loaded)),
+            },
+            &mut result,
+        );
+
+        let mut autocomplete_candidates = Vec::new();
+        assert!(
+            app.handle_startup_drain(&mut ui_state, &mut result, &mut autocomplete_candidates,)
+        );
+        assert_eq!(
+            ui_state.footer_session,
+            crate::tui::sessions::commands::short_session_id(target.id())
         );
     }
 

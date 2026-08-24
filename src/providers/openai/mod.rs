@@ -38,11 +38,6 @@ pub(crate) const CODEX_MODEL_CATALOG_CLIENT_VERSION: &str = "0.144.0";
 
 pub trait Provider: Send + Sync {
     #[cfg(test)]
-    fn anthropic_cache_ttl_for_test(&self) -> Option<crate::config::AnthropicCacheTtl> {
-        None
-    }
-
-    #[cfg(test)]
     fn service_tier_for_test(&self) -> Option<&str> {
         None
     }

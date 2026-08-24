@@ -10,7 +10,7 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | --- | --- |
 | [Installation and updates](installation-and-updates.md) | Requirements, quick start, Cargo/source installs, GitHub tags, manual versioned updates, aliases. |
 | [Configuration](configuration.md) | `MC_HOME`, `settings.json`, precedence, context settings, session titles, autocomplete, env/auth boundaries. |
-| [Provider authentication](provider-authentication.md) | Custom OpenAI-compatible providers and OpenAI Codex OAuth login/logout. |
+| [Provider authentication](provider-authentication.md) | Anthropic Messages API-key auth, custom OpenAI-compatible providers, and OpenAI Codex OAuth login/logout. |
 | [Prompt-cache audit scripts](prompt-cache-audit-scripts.md) | Maintainer static audit and opt-in live cold/warm checker for provider prompt-cache readiness. |
 | [CPU hotspot profiling](cpu-hotspot-profiling.md) | Maintainer credential-free CPU profiling workflow, baseline tables, hotspot reports, and before/after comparison method. |
 | [Memory usage profiling](memory-usage-profiling.md) | Maintainer credential-free peak RSS profiling workflow reusing CPU harness scenarios, artifact layout, and comparison method. |

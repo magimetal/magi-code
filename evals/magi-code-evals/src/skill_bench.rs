@@ -12,8 +12,8 @@ use serde_json::json;
 use crate::fixture::PromptFixture;
 use crate::providers::transcript::provider_transcript;
 use crate::providers::{
-    AnthropicConfig, AnthropicProvider, ClaudeCodeConfig, ClaudeCodeProvider, OpenAiCodexConfig,
-    OpenAiCodexProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+    AnthropicConfig, AnthropicProvider, OpenAiCodexConfig, OpenAiCodexProvider,
+    OpenAiCompatibleConfig, OpenAiCompatibleProvider,
 };
 
 #[derive(Clone, Debug)]
@@ -854,7 +854,6 @@ pub struct SkillBenchAgent {
 #[derive(Debug)]
 enum SkillBenchProvider {
     Anthropic(AnthropicProvider),
-    ClaudeCode(ClaudeCodeProvider),
     OpenAiCodex(OpenAiCodexProvider),
     OpenAiCompatible(OpenAiCompatibleProvider),
 }
@@ -878,9 +877,6 @@ impl SkillBenchAgent {
                     model, api_key,
                 )))
             }
-            "claude-code" => SkillBenchProvider::ClaudeCode(ClaudeCodeProvider::new(
-                ClaudeCodeConfig::from_env_or_auth_store(model).map_err(EvalError::agent)?,
-            )),
             "openai-codex" => SkillBenchProvider::OpenAiCodex(OpenAiCodexProvider::new(
                 OpenAiCodexConfig::from_env_or_auth_store(model).map_err(EvalError::agent)?,
             )),
@@ -900,7 +896,7 @@ impl SkillBenchAgent {
             }
             provider => {
                 return Err(EvalError::agent(format!(
-                    "unsupported provider `{provider}`; supported providers: `anthropic`, `claude-code`, `openai-codex`, `openai-compatible`, `zai`"
+                    "unsupported provider `{provider}`; supported providers: `anthropic`, `openai-codex`, `openai-compatible`, `zai`"
                 )));
             }
         };
@@ -912,7 +908,6 @@ impl Agent for SkillBenchAgent {
     fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
         let result = match &self.provider {
             SkillBenchProvider::Anthropic(provider) => provider.run(&self.fixture, instruction),
-            SkillBenchProvider::ClaudeCode(provider) => provider.run(&self.fixture, instruction),
             SkillBenchProvider::OpenAiCodex(provider) => provider.run(&self.fixture, instruction),
             SkillBenchProvider::OpenAiCompatible(provider) => {
                 provider.run(&self.fixture, instruction)

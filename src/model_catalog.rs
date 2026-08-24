@@ -367,36 +367,6 @@ pub fn load_aggregated_catalog(
     load_aggregated_catalog_with_models_dev(paths, preference, &mut models_dev)
 }
 
-pub(crate) fn resolve_claude_code_model_alias(model: &str) -> String {
-    match model.strip_prefix("claude-code/").unwrap_or(model) {
-        "sonnet" => "claude-sonnet-4-6".to_string(),
-        "opus" => "claude-opus-4-8".to_string(),
-        "fable" => "claude-fable-5".to_string(),
-        other => other.to_string(),
-    }
-}
-
-pub(crate) fn claude_code_static_catalog() -> Vec<ModelCatalogEntry> {
-    [
-        ("sonnet", 64_000),
-        ("opus", 128_000),
-        ("fable", 128_000),
-    ]
-    .into_iter()
-    .map(|(model, max_output_tokens)| {
-        let mut entry = ModelCatalogEntry::new(providers::CLAUDE_CODE_PROVIDER, model);
-        entry.display_name = Some(format!("Claude Code {model}"));
-        entry.context_window = Some(1_000_000);
-        entry.max_output_tokens = Some(max_output_tokens);
-        let resolved = resolve_claude_code_model_alias(model);
-        entry.description = Some(format!(
-            "Claude Code direct Anthropic Messages alias; sends model id {resolved}. OAuth uses Claude Code subscription credentials; API-key fallback bills Anthropic API credits"
-        ));
-        entry
-    })
-    .collect()
-}
-
 fn load_aggregated_catalog_with_models_dev(
     paths: &McPaths,
     preference: CachePreference,
@@ -405,7 +375,6 @@ fn load_aggregated_catalog_with_models_dev(
     let mut entries = Vec::new();
     let mut notices = Vec::new();
     let mut stale = false;
-    entries.extend(claude_code_static_catalog());
     let settings = match read_settings(paths) {
         Ok(settings) => settings,
         Err(error) => {
@@ -1265,15 +1234,6 @@ pub(crate) fn cached_model_thinking_metadata(
     provider: &str,
     model: &str,
 ) -> Option<crate::thinking::CatalogThinkingMetadata> {
-    if provider == providers::CLAUDE_CODE_PROVIDER {
-        return claude_code_static_catalog()
-            .into_iter()
-            .find(|entry| entry.model == model)
-            .map(|entry| crate::thinking::CatalogThinkingMetadata {
-                reasoning_efforts: entry.reasoning_efforts,
-                supports_reasoning: entry.supports_reasoning,
-            });
-    }
     let cache = read_catalog_cache_for_configured_provider(paths, provider)?;
     if cache.expires_at <= Utc::now() {
         return None;
@@ -1462,13 +1422,13 @@ fn switch_model_internal(
     model_id: &str,
 ) -> anyhow::Result<(ModelId, CatalogLoadResult)> {
     let model_id = normalize_switch_model_id(ModelId::parse(model_id)?)?;
+    crate::config::reject_retired_provider_selection(model_id.provider(), model_id.model())?;
+    let normalized_model_id = model_id.to_string();
     let settings = read_settings(paths)?;
-    let catalog = if model_id.provider() == providers::CLAUDE_CODE_PROVIDER {
-        CatalogLoadResult {
-            entries: claude_code_static_catalog(),
-            source: CatalogSource::FreshCache,
-        }
-    } else {
+    if crate::config::disabled_model_ids_from_settings(&settings).contains(&normalized_model_id) {
+        anyhow::bail!("cannot select disabled model: {normalized_model_id}");
+    }
+    let catalog = {
         let auth = crate::config::read_auth(paths)?;
         let target_credential = crate::config::resolve_provider_credential(
             model_id.provider(),
@@ -1529,7 +1489,7 @@ fn switch_model_internal(
 }
 
 pub fn model_usage() -> &'static str {
-    "usage: /setmodel <provider>/<model-name> (examples: /setmodel openai-codex/<model-name>, /setmodel anthropic/<model-name>, /setmodel claude-code/sonnet, /setmodel custom-local/<model-name>)"
+    "usage: /setmodel <provider>/<model-name> (examples: /setmodel openai-codex/<model-name>, /setmodel anthropic/<model-name>, /setmodel custom-local/<model-name>)"
 }
 
 pub fn catalog_cache_path(paths: &McPaths, provider: &str) -> Option<PathBuf> {
@@ -1584,11 +1544,7 @@ fn metadata_entries_for_provider(
     paths: &McPaths,
     provider: &str,
 ) -> Option<Vec<ModelCatalogEntry>> {
-    if provider == providers::CLAUDE_CODE_PROVIDER {
-        Some(claude_code_static_catalog())
-    } else {
-        read_catalog_cache_for_configured_provider(paths, provider).map(|cache| cache.entries)
-    }
+    read_catalog_cache_for_configured_provider(paths, provider).map(|cache| cache.entries)
 }
 
 fn read_catalog_cache_with_fingerprint(

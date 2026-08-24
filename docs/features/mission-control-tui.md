@@ -54,6 +54,7 @@ When tool-call hooks are enabled and `hooks.show_in_tui` is `true`, matching bef
 | `Ctrl-D` | Exit. |
 | `Alt-1` | Focus Activity Tree. Plain `Up` / `Down` move active activity selection. |
 | `Alt-2` | Focus Selected Activity Detail. Plain `Up` / `Down` scroll activity detail. |
+| `Alt-A` | Hide or show the entire Activity column. Hiding moves Activity focus to Transcript; showing does not change the current focus. This display-only choice is not persisted. |
 | `Alt-P` | Focus Prompt and close help. Subsequent typing edits the prompt. |
 | `Esc` | Focus prompt, close help/modal, or cancel active modal action. |
 | `Tab` | Accept autocomplete suggestions when visible. In the `/sessions` modal, move focus between session list and preview. |

@@ -223,8 +223,12 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     let layout = layout_for(frame.area(), state);
     frame.render_widget(Block::default().style(MATRIX_GREEN.app()), frame.area());
     transcript::draw_transcript(frame, layout.transcript, state);
-    activity::draw_tree(frame, layout.activity_tree, state);
-    activity::draw_detail(frame, layout.detail, state);
+    if let Some(area) = layout.activity_tree {
+        activity::draw_tree(frame, area, state);
+    }
+    if let Some(area) = layout.detail {
+        activity::draw_detail(frame, area, state);
+    }
 
     prompt::draw_prompt(frame, layout.prompt, state);
     prompt::draw_autocomplete(frame, frame.area(), layout.prompt, state);

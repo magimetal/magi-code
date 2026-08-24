@@ -3,7 +3,7 @@
 - **Status:** Completed
 - **Date:** 2026-06-20
 - **Author:** Magi Metal
-- **Related:** [ADR-0042](../adr/0042-view-image-tool-uses-tool-internal-vision-http-requests.md)
+- **Related:** [ADR-0044](../adr/0044-view-image-tool-uses-tool-internal-vision-http-requests.md)
 - **Supersedes:** N/A
 
 ## Problem Statement
@@ -70,7 +70,7 @@ Note: Live provider smoke testing with real credentials and a real image was not
 - **Prompt assets (`prompts/*` or source constant):** Define controlled system markdown prompt for image analysis.
 - **Sessions/hooks/display (`src/sessions/*`, `src/hooks/*`, `src/tool_display.rs`, `src/output.rs`, `src/tui/*`):** Persist only text results and sanitized metadata; prevent image bytes or secret-bearing provider diagnostics from leaking into logs, hooks, or UI.
 - **Documentation/tests (`README.md`, focused module tests, integration tests as appropriate):** Document behavior and verify safety boundaries.
-- **Related ADRs:** [ADR-0042](../adr/0042-view-image-tool-uses-tool-internal-vision-http-requests.md) (tool-internal vision HTTP requests, `tools.view_image` settings, provider support, image byte boundary).
+- **Related ADR:** [ADR-0044](../adr/0044-view-image-tool-uses-tool-internal-vision-http-requests.md) (tool-internal vision HTTP requests, `tools.view_image` settings, provider support, image byte boundary).
 
 ## UX Notes
 
@@ -86,7 +86,7 @@ Errors should be actionable: missing configuration, invalid path, unsupported im
 
 ## Open Questions
 
-Resolved by accepted implementation plan and [ADR-0042](../adr/0042-view-image-tool-uses-tool-internal-vision-http-requests.md):
+Resolved by accepted implementation plan and [ADR-0044](../adr/0044-view-image-tool-uses-tool-internal-vision-http-requests.md):
 
 - Settings keys: `tools.view_image.vision_model.provider`, `tools.view_image.vision_model.model`, `tools.view_image.absolute_paths`, and `tools.view_image.max_image_bytes`.
 - Supported v1 formats: `.png`, `.jpg`, `.jpeg`, `.gif`, and `.webp` inferred by extension.
@@ -96,6 +96,7 @@ Resolved by accepted implementation plan and [ADR-0042](../adr/0042-view-image-t
 
 ## Revision History
 
+- 2026-08-23: Claude Code-specific `view_image` provider and OAuth scope described by [ADR-0044](../adr/0044-view-image-tool-uses-tool-internal-vision-http-requests.md) is superseded by [ADR-0057](../adr/0057-remove-claude-code-subscription-provider.md); historical requirements remain retained, and current `view_image` routing excludes Claude Code.
 - 2026-08-13: Aligned the completed path-policy contract with the normalized per-tool behavior: `absolute_paths = false` keeps absolute image paths cwd-bounded instead of disabling path input.
 
 - 2026-06-20: Marked PRD Completed after implementation finished, execution review passed, and standard verification passed (`cargo fmt --check`, `cargo check`, `cargo test --quiet` with 1702 passed/0 failed/10 ignored, `cargo clippy -- -D warnings`, and `cargo run --bin magi-code -- --help`); live provider smoke test requiring real credentials and image was not exercised.

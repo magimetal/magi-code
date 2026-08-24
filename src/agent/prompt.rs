@@ -1,7 +1,7 @@
 use crate::{
     instructions::InstructionFile,
     skills::SkillDiscovery,
-    tools::{MVP_TOOL_CAPABILITIES, process::terminate_child_tree_and_wait},
+    tools::{MVP_TOOL_CAPABILITIES, ToolCapability, process::terminate_child_tree_and_wait},
 };
 use anyhow::Context;
 use std::{
@@ -64,14 +64,35 @@ pub(super) fn build_system_prompt_with_prompt_dir_and_subagents_and_disabled(
     subagents_section: Option<&str>,
     disabled_tools: &HashSet<String>,
 ) -> anyhow::Result<String> {
+    build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+        prompt_dir,
+        instructions,
+        skills,
+        subagents_section,
+        disabled_tools,
+        false,
+    )
+}
+
+pub(super) fn build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+    prompt_dir: Option<&Path>,
+    instructions: &[InstructionFile],
+    skills: &SkillDiscovery,
+    subagents_section: Option<&str>,
+    disabled_tools: &HashSet<String>,
+    web_extract_available: bool,
+) -> anyhow::Result<String> {
+    let web_extract_available = web_extract_available
+        && !disabled_tools.contains(ToolCapability::WebExtract.canonical_name());
     let defaults = PromptTemplateDefaults::bundled();
-    build_system_prompt_from_templates(
+    build_system_prompt_from_templates_with_web_extract_available(
         prompt_dir,
         &defaults,
         instructions,
         skills,
         subagents_section,
         disabled_tools,
+        web_extract_available,
     )
 }
 
@@ -96,6 +117,36 @@ fn build_system_prompt_from_templates(
     disabled_tools: &HashSet<String>,
 ) -> anyhow::Result<String> {
     let values = TemplateValues::from_skills(skills, disabled_tools);
+    build_system_prompt_from_templates_with_values(
+        prompt_dir,
+        defaults,
+        instructions,
+        subagents_section,
+        &values,
+    )
+}
+
+fn build_system_prompt_from_templates_with_web_extract_available(
+    prompt_dir: Option<&Path>,
+    defaults: &PromptTemplateDefaults<'_>,
+    instructions: &[InstructionFile],
+    skills: &SkillDiscovery,
+    subagents_section: Option<&str>,
+    disabled_tools: &HashSet<String>,
+    web_extract_available: bool,
+) -> anyhow::Result<String> {
+    if !web_extract_available {
+        return build_system_prompt_from_templates(
+            prompt_dir,
+            defaults,
+            instructions,
+            skills,
+            subagents_section,
+            disabled_tools,
+        );
+    }
+    let values =
+        TemplateValues::from_skills_with_web_extract_available(skills, disabled_tools, true);
     build_system_prompt_from_templates_with_values(
         prompt_dir,
         defaults,
@@ -263,12 +314,32 @@ fn join_prompt_sections(sections: impl IntoIterator<Item = String>) -> String {
 }
 
 fn render_tools_list(disabled_tools: &HashSet<String>) -> String {
-    MVP_TOOL_CAPABILITIES
+    render_tools_list_with_web_extract_available(disabled_tools, false)
+}
+
+fn render_tools_list_with_web_extract_available(
+    disabled_tools: &HashSet<String>,
+    web_extract_available: bool,
+) -> String {
+    let mut tools = MVP_TOOL_CAPABILITIES
         .iter()
         .filter(|tool| !disabled_tools.contains(tool.canonical_name()))
-        .map(|tool| format!("\n{}", tool.description()))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .map(|tool| {
+            format!(
+                "\n{}",
+                tool.description_with_web_extract_available(web_extract_available)
+            )
+        })
+        .collect::<Vec<_>>();
+    if web_extract_available
+        && !disabled_tools.contains(ToolCapability::WebExtract.canonical_name())
+    {
+        tools.push(format!(
+            "\n{}",
+            ToolCapability::WebExtract.description_with_web_extract_available(true)
+        ));
+    }
+    tools.join("\n")
 }
 
 fn render_skills_list(skills: &SkillDiscovery) -> String {
@@ -440,6 +511,21 @@ impl TemplateValues {
     fn from_skills(skills: &SkillDiscovery, disabled_tools: &HashSet<String>) -> Self {
         Self {
             tools_list: render_tools_list(disabled_tools),
+            skills_list: render_skills_list(skills),
+            runtime_facts: RuntimePromptFacts::detect(),
+        }
+    }
+
+    fn from_skills_with_web_extract_available(
+        skills: &SkillDiscovery,
+        disabled_tools: &HashSet<String>,
+        web_extract_available: bool,
+    ) -> Self {
+        Self {
+            tools_list: render_tools_list_with_web_extract_available(
+                disabled_tools,
+                web_extract_available,
+            ),
             skills_list: render_skills_list(skills),
             runtime_facts: RuntimePromptFacts::detect(),
         }
@@ -809,10 +895,10 @@ mod tests {
         assert!(!tools.contains("ffgrep"), "{tools}");
         assert!(tools.contains("**Tool Name**: `bash`"), "{tools}");
         assert!(
-            tools.contains("Prefer dedicated tools when available"),
+            tools.contains("prefer dedicated tools when available"),
             "{tools}"
         );
-        assert!(tools.contains("instead of shell-based editing"), "{tools}");
+        assert!(tools.contains("For HTTP"), "{tools}");
     }
 
     #[test]
@@ -1025,5 +1111,71 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("No AGENTS.md instruction files were discovered."));
+    }
+    #[test]
+    fn web_extract_prompt_is_conditional_and_routes_static_html() {
+        let unavailable =
+            build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+                None,
+                &[],
+                &SkillDiscovery::default(),
+                None,
+                &HashSet::new(),
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            unavailable.matches("**Tool Name**: `web_extract`").count(),
+            0,
+            "{unavailable}"
+        );
+        assert!(!unavailable.contains("web_extract"), "{unavailable}");
+
+        let available =
+            build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+                None,
+                &[],
+                &SkillDiscovery::default(),
+                None,
+                &HashSet::new(),
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            available.matches("**Tool Name**: `web_extract`").count(),
+            1,
+            "{available}"
+        );
+        assert!(
+            available.contains(
+                "Do not use `bash` for static HTML extraction; use `web_extract` instead"
+            ),
+            "{available}"
+        );
+        assert!(
+            available
+                .contains("for static HTML DOM/selectors, rows, or tables, prefer `web_extract`"),
+            "{available}"
+        );
+        assert!(
+            available.contains("For static HTML DOM/selectors, rows, or tables, use `web_extract`"),
+            "{available}"
+        );
+
+        let disabled = HashSet::from(["web_extract".to_string()]);
+        let disabled_prompt =
+            build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+                None,
+                &[],
+                &SkillDiscovery::default(),
+                None,
+                &disabled,
+                true,
+            )
+            .unwrap();
+        assert!(
+            !disabled_prompt.contains("web_extract"),
+            "{disabled_prompt}"
+        );
     }
 }

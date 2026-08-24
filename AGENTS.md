@@ -4,9 +4,9 @@
 
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-07-08T00:00:00Z
-**Commit:** 321376533
-**Branch:** worktree/lucky-stone-1174
+**Generated:** 2026-08-23T20:59:58Z
+**Commit:** 847e5bfd0
+**Branch:** worktree/quiet-field-1915
 
 ## OVERVIEW
 Rust 2024 local CLI coding-agent crate. Ships `magi-code` binary and `magi_code::run_from_env()` library entry.
@@ -19,7 +19,7 @@ magi-code/
 ├── src/          # runtime code; read src/AGENTS.md before source edits
 │   ├── agent/                 # provider turn loop, tool lifecycle, replay, hooks, cancellation
 │   ├── tools/                 # built-in tool runtime, schemas, safety, bounded external bridges
-│   ├── providers/             # OpenAI Codex, Anthropic, Claude Code, OpenAI-compatible transports
+│   ├── providers/             # OpenAI Codex, Anthropic Messages API, custom OpenAI-compatible transports
 │   ├── sessions/              # JSONL sessions, metadata sidecars, titles, pruning, compaction
 │   ├── output/                # normalized output events, redaction, CLI transcript renderers
 │   ├── tui/                   # Mission Control TUI display/input/controller/state/render
@@ -28,7 +28,7 @@ magi-code/
 │   ├── config/                # settings/auth paths, schemas, provider auth readiness
 │   └── herdr.rs               # herd/coordination reporting helpers
 ├── prompts/      # provider-visible prompt/tool templates; read prompts/AGENTS.md before prompt edits
-├── docs/         # feature docs, PRDs, ADRs, RFCs; read docs/AGENTS.md before governance/user docs
+├── docs/         # feature, PRD, ADR, RFC, and historical plan docs; read docs/AGENTS.md before governance/user docs
 ├── tests/        # integration/public API checks
 ├── scripts/      # profiling/cache-audit helpers
 ├── config/       # example non-secret settings
@@ -40,11 +40,11 @@ magi-code/
 | Task | Location | Notes |
 |------|----------|-------|
 | Entrypoint | `src/lib.rs`, `src/bin/magi-code.rs`, `src/cli/mod.rs` | Binary enters through `run_from_env()`. |
-| CLI/auth/settings | `src/cli/`, `src/config/`, `src/login.rs`, `src/model_catalog.rs` | Clap/env/settings auth/session routing. |
+| CLI/auth/settings | `src/cli/`, `src/config/`, `src/login.rs`, `src/model_catalog.rs` | Clap/env/settings routing; Codex OAuth, Anthropic API-key auth, and configured custom-provider auth. |
 | Agent turn | `src/agent/` | Prompt assembly, provider stream, tool continuation, session persistence. |
-| Providers | `src/providers/` | Provider-specific auth, body shape, stream parsing, retries. |
+| Providers | `src/providers/` | OpenAI Codex, Anthropic Messages API, and custom OpenAI-compatible request/auth/stream paths. |
 | Tools/skills/subagents | `src/tools/`, `src/skills/`, `src/subagents/` | Built-in dispatch, cwd/root safety, bounded child runs. |
-| MCP servers | `src/mcp/` | Stdio/HTTP client, OAuth PKCE, JSON-RPC, qualified routing. |
+| MCP servers | `src/mcp/` | Stdio/HTTP, OAuth PKCE, JSON-RPC, qualified routing. |
 | Rendering/output | `src/output/`, `src/rendering/`, `src/tui/render/` | Events, redaction, transcript projection. |
 | Governance | `docs/prd/`, `docs/adr/`, `docs/rfc/`, `docs/release.md` | Shipped scope and decisions; plans are historical. |
 
@@ -54,6 +54,8 @@ magi-code/
 | `run_from_env` | fn | `src/lib.rs` | Public binary entry. |
 | `CliArgs` / `run` | struct/fn | `src/cli/mod.rs` | Mode routing and CLI flags. |
 | `AgentSession` | struct | `src/agent/mod.rs` | Main turn/session boundary. |
+| `OpenAiCodexProvider` / `OpenAiCompatibleProvider` | structs | `src/providers/openai/` | Codex OAuth transport and configured compatible endpoints. |
+| `AnthropicProvider` | struct | `src/providers/anthropic.rs` | Anthropic Messages API-key transport and SSE parser. |
 | `ToolRuntime` | struct | `src/tools/runtime.rs` | Built-in tool runtime state and safety settings. |
 | `McpManager` | struct | `src/mcp/manager.rs` | MCP server registry and qualified tool routing. |
 | `HookRuntime` | struct | `src/hooks/runtime.rs` | Hook execution and redacted lifecycle payloads. |
@@ -64,6 +66,7 @@ magi-code/
 - Durable writes go through `persistence::atomic_write*`; preserve auth/settings/session locking.
 - Public exports in `src/lib.rs` need integration-test or external-use evidence.
 - Prompt templates are runtime inputs. Treat them as provider-visible code.
+- Provider auth is explicit: `openai-codex` uses OAuth, `anthropic` uses an API key, and custom providers use their configured env var or no-auth mode.
 - `MC_HOME` selection happens before settings reads. `settings.json` is non-secret; `auth.json` is protected.
 
 ## ANTI-PATTERNS (THIS PROJECT)
