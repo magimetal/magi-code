@@ -1504,29 +1504,26 @@ impl AutoCompactionSettings {
         if !self.enabled {
             return false;
         }
-        match (self.threshold_percent, self.threshold_tokens) {
-            (Some(percent), None) => {
-                u128::from(projected_tokens) * 100
-                    >= u128::from(model_max_tokens) * u128::from(percent)
-            }
-            (None, Some(threshold)) => projected_tokens >= threshold,
-            _ => false,
-        }
+        self.threshold_percent.is_some_and(|percent| {
+            u128::from(projected_tokens) * 100 >= u128::from(model_max_tokens) * u128::from(percent)
+        }) || self
+            .threshold_tokens
+            .is_some_and(|threshold| projected_tokens >= threshold)
     }
 
     pub fn threshold_display(&self) -> Option<String> {
-        self.threshold_percent
-            .map(|percent| format!("{percent}%"))
-            .or_else(|| {
-                self.threshold_tokens
-                    .map(|tokens| format!("{tokens} tokens"))
-            })
+        match (self.threshold_percent, self.threshold_tokens) {
+            (Some(percent), Some(tokens)) => Some(format!("{percent}% or {tokens} tokens")),
+            (Some(percent), None) => Some(format!("{percent}%")),
+            (None, Some(tokens)) => Some(format!("{tokens} tokens")),
+            (None, None) => None,
+        }
     }
 
     fn validate(&self) -> anyhow::Result<()> {
-        if self.threshold_percent.is_some() && self.threshold_tokens.is_some() {
+        if self.enabled && self.threshold_percent.is_none() && self.threshold_tokens.is_none() {
             anyhow::bail!(
-                "compaction.auto must set exactly one of threshold_percent or threshold_tokens"
+                "compaction.auto.enabled requires at least one of threshold_percent or threshold_tokens"
             );
         }
         if let Some(percent) = self.threshold_percent
@@ -1538,11 +1535,6 @@ impl AutoCompactionSettings {
             && tokens == 0
         {
             anyhow::bail!("compaction.auto.threshold_tokens must be greater than 0");
-        }
-        if self.enabled && self.threshold_percent.is_none() && self.threshold_tokens.is_none() {
-            anyhow::bail!(
-                "compaction.auto.enabled requires exactly one of threshold_percent or threshold_tokens"
-            );
         }
         Ok(())
     }
@@ -2688,6 +2680,19 @@ mod tests {
             "ttsr",
         ] {
             assert!(schema_text.contains(key), "schema missing {key}");
+        }
+        assert_eq!(
+            schema
+                .pointer("/$defs/CompactionSettings/properties/auto/$ref")
+                .and_then(serde_json::Value::as_str),
+            Some("#/$defs/AutoCompactionSettings")
+        );
+        for field in ["enabled", "threshold_percent", "threshold_tokens"] {
+            let pointer = format!("/$defs/AutoCompactionSettings/properties/{field}");
+            assert!(
+                schema.pointer(&pointer).is_some(),
+                "schema missing {pointer}"
+            );
         }
         assert_eq!(
             read_settings_value(&paths)["$schema"],
@@ -4025,41 +4030,88 @@ mod tests {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.compaction.auto, AutoCompactionSettings::default());
         let settings: Settings = serde_json::from_str(
-            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50}}}"#,
+            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10}}}"#,
         )
         .unwrap();
         assert!(settings.compaction.auto.is_enabled());
         assert_eq!(
             settings.compaction.auto.threshold_display().as_deref(),
-            Some("50%")
+            Some("50% or 10 tokens")
         );
         let json = serde_json::to_value(&settings).unwrap();
         assert_eq!(json["compaction"]["auto"]["threshold_percent"], 50);
-        assert!(json["compaction"]["auto"].get("threshold_tokens").is_none());
+        assert_eq!(json["compaction"]["auto"]["threshold_tokens"], 10);
+        let round_trip: Settings = serde_json::from_value(json).unwrap();
+        validate_settings(&round_trip).unwrap();
+        assert_eq!(round_trip, settings);
     }
 
     #[test]
-    fn auto_compaction_validation_requires_one_valid_threshold() {
+    fn auto_compaction_validation_requires_at_least_one_valid_threshold() {
         for raw in [
             r#"{"compaction":{"auto":{"enabled":true}}}"#,
-            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10}}}"#,
             r#"{"compaction":{"auto":{"threshold_percent":0}}}"#,
             r#"{"compaction":{"auto":{"threshold_percent":101}}}"#,
             r#"{"compaction":{"auto":{"threshold_tokens":0}}}"#,
+            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":0,"threshold_tokens":10}}}"#,
+            r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":0}}}"#,
         ] {
             assert!(parse_validated_settings(raw).is_err(), "accepted {raw}");
         }
         assert!(
-            parse_validated_settings(r#"{"compaction":{"auto":{"threshold_percent":100}}}"#)
-                .is_ok()
+            parse_validated_settings(
+                r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":50,"threshold_tokens":10}}}"#
+            )
+            .is_ok()
+        );
+        assert!(parse_validated_settings(r#"{"compaction":{"auto":{"enabled":false}}}"#).is_ok());
+        assert!(
+            parse_validated_settings(
+                r#"{"compaction":{"auto":{"enabled":true,"threshold_percent":100}}}"#
+            )
+            .is_ok()
         );
         assert!(
-            parse_validated_settings(r#"{"compaction":{"auto":{"threshold_tokens":1}}}"#).is_ok()
+            parse_validated_settings(
+                r#"{"compaction":{"auto":{"enabled":true,"threshold_tokens":1}}}"#
+            )
+            .is_ok()
         );
     }
 
     #[test]
     fn auto_compaction_trigger_uses_safe_percentage_math_and_boundaries() {
+        let percent_first = AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(900),
+        };
+        assert!(!percent_first.triggered(499, 1_000));
+        assert!(percent_first.triggered(500, 1_000));
+
+        let token_first = AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(80),
+            threshold_tokens: Some(300),
+        };
+        assert!(!token_first.triggered(299, 1_000));
+        assert!(token_first.triggered(300, 1_000));
+
+        let tie = AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(500),
+        };
+        assert!(!tie.triggered(499, 1_000));
+        assert!(tie.triggered(500, 1_000));
+
+        let disabled = AutoCompactionSettings {
+            enabled: false,
+            threshold_percent: Some(50),
+            threshold_tokens: Some(300),
+        };
+        assert!(!disabled.triggered(u64::MAX, u64::MAX));
+
         let percent = AutoCompactionSettings {
             enabled: true,
             threshold_percent: Some(50),
@@ -4068,13 +4120,6 @@ mod tests {
         assert!(!percent.triggered(49, 100));
         assert!(percent.triggered(50, 100));
         assert!(percent.triggered(u64::MAX, u64::MAX));
-        assert!(
-            !AutoCompactionSettings {
-                enabled: false,
-                ..percent
-            }
-            .triggered(u64::MAX, u64::MAX)
-        );
 
         let tokens = AutoCompactionSettings {
             enabled: true,

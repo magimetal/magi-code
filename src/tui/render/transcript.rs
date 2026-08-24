@@ -1,7 +1,9 @@
 use super::{
     hotkey_line, render_scroll_view_persistent_with_metrics, transcript_scroll_view_content_width,
 };
-use crate::tui::{layout::TuiPane, state::MissionControlState, theme::MATRIX_GREEN};
+use crate::tui::{
+    PADDED_INLINE_SEPARATOR, layout::TuiPane, state::MissionControlState, theme::MATRIX_GREEN,
+};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -54,10 +56,15 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     );
 }
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
-    hotkey_line(
-        format!(" Session: {} ", state.footer_session),
-        MATRIX_GREEN.title(state.is_transcript_focused()),
-    )
+    let text = if state.activity_column_visible() {
+        format!(" Session: {} ", state.footer_session)
+    } else {
+        format!(
+            " [Alt-A] show Activity{PADDED_INLINE_SEPARATOR}Session: {} ",
+            state.footer_session
+        )
+    };
+    hotkey_line(text, MATRIX_GREEN.title(state.is_transcript_focused()))
 }
 
 #[cfg(test)]
@@ -809,6 +816,34 @@ mod tests {
         assert_eq!(text, " Session:  ");
         assert!(!text.contains("inspect repo"));
         assert!(!text.contains("[Alt-C] to cancel"));
+    }
+
+    #[test]
+    fn hidden_transcript_title_prioritizes_activity_toggle() {
+        let session_id = "01234567-89ab-cdef-0123-456789abcdef";
+        let mut state = MissionControlState {
+            footer_session: session_id.to_string(),
+            ..Default::default()
+        };
+        state.toggle_activity_column();
+
+        let title = transcript_title(&state);
+        let text = title
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+
+        assert_eq!(
+            text,
+            format!(" [Alt-A] show Activity • Session: {session_id} ")
+        );
+        let hotkey = title
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == "[Alt-A]")
+            .expect("Activity toggle hotkey");
+        assert_eq!(hotkey.style.fg, Some(MATRIX_GREEN.green_dim));
     }
 
     #[test]

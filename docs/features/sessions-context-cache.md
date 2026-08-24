@@ -35,20 +35,21 @@ Session storage trust boundary: configured session root must be a non-symlink, o
 
 Compaction uses the active provider/model by default. To override, set both non-blank `compaction.provider` and `compaction.model` in `settings.json`; partial or blank override fails without writing a checkpoint. Use `/new` when you want a clean session instead of a summarized continuation boundary.
 
-Automatic compaction is disabled when `compaction.auto` is missing or `compaction.auto.enabled` is false. Enable it with exactly one trigger:
+Automatic compaction is disabled when `compaction.auto` is missing or `compaction.auto.enabled` is false. Enable it with one or both triggers:
 
 ```json
 {
   "compaction": {
     "auto": {
       "enabled": true,
-      "threshold_percent": 80
+      "threshold_percent": 80,
+      "threshold_tokens": 100000
     }
   }
 }
 ```
 
-`threshold_percent` accepts `1` through `100`; `threshold_tokens` accepts any value greater than `0`. Use one, never both. Enabling without either trigger is invalid, and both triggers are invalid. Percentage mode triggers when projected next-request tokens divided by active model maximum reaches configured percentage. Token mode triggers when projection reaches fixed count. This trigger is independent of `context.max_tokens - context.reserve_tokens`, though automatic scheduling still requires context budgeting enabled.
+`threshold_percent` accepts `1` through `100`; `threshold_tokens` accepts any value greater than `0`. Enabling without either trigger is invalid, while both triggers are valid. With both set, the first reached condition triggers compaction; the effective continuation cutoff is the lower of the percentage-derived ceiling (`ceil(max_tokens * percent / 100)`) and fixed token value. Percentage mode compares projected next-request tokens with active model maximum, and token mode compares projection with fixed count. This trigger is independent of `context.max_tokens - context.reserve_tokens`, though automatic scheduling still requires context budgeting enabled.
 
 Automatic scheduling runs for normal persisted primary sessions and persisted child-agent sessions at clean successful boundaries: completed turns or settled tool continuations after required session writes and cancellation checks. It does not run while tools are active or during incomplete-stream, reasoning-only, TTSR, cancelled, failed, partial, or unsafe-tool-progress recovery. It also excludes `--no-session`, title/vision/tool-internal provider jobs, and compaction requests. Child compaction is strictly scoped to that child's JSONL under `sessions/subagents/`; it never rotates the parent session.
 
@@ -56,7 +57,7 @@ At an eligible settled tool boundary, magi-code projects the pending provider co
 
 After successful automatic compaction, pending Mission Control steering replaces fallback for primary runs and is submitted in existing collapsed order. Without steering—including every child run—the runtime durably appends and submits literal `continue`; persisted `user_input` payload has `origin: "automatic_compaction"`, while CLI and Mission Control render it as `you [automatic]: continue`. Manual `/compact` never adds this continuation solely because auto mode is enabled.
 
-Failure stops automatic continuation. Before checkpoint commit, old primary remains authoritative. After checkpoint commit but before continuation append, new checkpoint primary remains authoritative. No provider request is sent without durable continuation input; pending steering is acknowledged only after its append succeeds. Diagnostics are bounded and sanitized. Recovery remains explicit: retry normal input, run `/compact`, fix compaction provider/auth/settings, or start `/new`.
+Failure stops automatic continuation. Before checkpoint commit, the existing active file for the affected primary or child session remains authoritative. After checkpoint commit but before continuation append, the new checkpoint for that same session remains authoritative. No provider request is sent without durable continuation input; pending steering is acknowledged only after its append succeeds. Diagnostics are bounded and sanitized. Recovery remains explicit: after fixing the reported provider, auth, settings, or persistence issue, retry the affected primary input or child task. `/compact` and `/new` are primary-session recovery options, not child commands.
 
 Incomplete provider streams in primary and child agent loops receive one ephemeral automatic continuation when recoverable partial assistant text or parser-only partial tool-call progress exists and no completed tool call or provider function-response item entered agent state. This includes transport/body failures: incomplete tool arguments are abandoned and never executed or reconstructed. Recovery appends available partial assistant text plus `Continue` only to in-memory provider replay, emits `AutomaticUserPrompt`, and does not persist synthetic `user_input`; completed tool/protocol items, cancellation, and a second failure remain terminal.
 
