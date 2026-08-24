@@ -31,4 +31,3 @@ src/tui/sessions/
 - Do not write JSONL, trust stale sidecars as truth, or embed full session content in UI state.
 - Do not render malformed line text, credentials, raw provider data, or unbounded previews.
 - Do not let history projection execute commands or let a picker bypass action routing.
-
