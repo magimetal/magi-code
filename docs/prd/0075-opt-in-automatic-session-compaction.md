@@ -1,6 +1,6 @@
 # PRD-0075: Opt-in Automatic Session Compaction
 
-- **Status:** Completed
+- **Status:** Superseded by PRD-0078
 - **Date:** 2026-08-09
 - **Author:** Magi Metal
 - **Related:** [PRD-0050](0050-session-compaction-slash-command.md); [PRD-0062](0062-real-time-message-steering-mission-control-tui.md); [ADR-0055](../adr/0055-opt-in-post-turn-session-auto-compaction.md)
@@ -89,3 +89,4 @@ When steering exists, user sees normal steering label/content and no fallback `c
 - 2026-08-09: Active requirements created for implementation; linked accepted ADR-0055.
 - 2026-08-09: Corrected approved configuration to `compaction.auto` with exclusive percentage/token triggers and aligned literal continuation persistence versus automatic UI labeling.
 - 2026-08-09: Completed implementation and verification; exact request projection includes enabled tool schemas, and post-checkpoint normal context overflow stops before continuation.
+- 2026-08-23: Superseded by PRD-0078, which expands the eligible persisted scope to child sessions and defines dual percentage/token first-hit behavior.
