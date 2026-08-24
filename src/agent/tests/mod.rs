@@ -903,19 +903,16 @@ fn read_call(id: &str) -> ProviderEvent {
     tool_call(id, "read", json!({"path":"file.txt:raw"}))
 }
 
-fn herdr_statuses(lines: &Arc<Mutex<Vec<String>>>) -> Vec<(String, String, String)> {
+fn herdr_statuses(lines: &Arc<Mutex<Vec<String>>>) -> Vec<(String, String)> {
     lines
         .lock()
         .unwrap()
         .iter()
         .map(|line| {
             let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert!(value["params"].get("custom_status").is_none());
             (
                 value["params"]["state"].as_str().unwrap().to_string(),
-                value["params"]["custom_status"]
-                    .as_str()
-                    .unwrap()
-                    .to_string(),
                 value["params"]["message"].as_str().unwrap().to_string(),
             )
         })

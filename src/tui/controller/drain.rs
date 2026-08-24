@@ -34,6 +34,8 @@ pub(crate) struct DrainResult {
     pub(crate) startup_decorative_loaded: Vec<(u64, Result<TuiStartupDecorative, String>)>,
     pub(crate) session_preview_loaded: Vec<(u64, String, state::SessionPreviewState)>,
     pub(crate) session_switch_loaded: Vec<(u64, String, Result<SessionSwitchLoad, String>)>,
+    pub(crate) session_title_updated: Vec<(String, String)>,
+
     pub(crate) footer_git_branch_loaded: Vec<(u64, Option<String>)>,
 }
 
@@ -62,6 +64,7 @@ impl PartialEq for DrainResult {
                     left.0 == right.0 && left.1 == right.1 && left.2.is_ok() == right.2.is_ok()
                 })
             && self.footer_git_branch_loaded == other.footer_git_branch_loaded
+            && self.session_title_updated == other.session_title_updated
     }
 }
 
@@ -280,6 +283,7 @@ pub(crate) fn apply_control_event_to_state(
         }
         TuiEvent::SessionTitleUpdated { session_id, title } => {
             state.apply_session_title_update(&session_id, &title);
+            result.session_title_updated.push((session_id, title));
         }
         TuiEvent::StartupCriticalLoaded {
             request_id,

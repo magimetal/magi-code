@@ -275,6 +275,53 @@ pub struct AgentRunOutput {
     pub(crate) auto_compaction_blocked_by_recovery: bool,
 }
 
+pub(crate) fn filtered_herdr_reporter(
+    invocation_mode: InvocationMode,
+    reporter: Option<HerdrReporter>,
+) -> Option<HerdrReporter> {
+    (!matches!(invocation_mode, InvocationMode::Subagent))
+        .then_some(reporter)
+        .flatten()
+}
+
+pub(crate) fn run_with_herdr_turn<T>(
+    invocation_mode: InvocationMode,
+    reporter: Option<HerdrReporter>,
+    body: impl FnOnce(Option<HerdrReporter>) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let reporter = filtered_herdr_reporter(invocation_mode, reporter);
+    let mut turn = HerdrTurnReporter::start(reporter.clone());
+    let result = body(reporter);
+    turn.finish_result(&result);
+    result
+}
+pub(crate) fn report_preflight_blocked(
+    invocation_mode: InvocationMode,
+    reporter: Option<HerdrReporter>,
+) {
+    report_preflight_outcome(invocation_mode, reporter, false);
+}
+
+pub(crate) fn report_preflight_cancelled(
+    invocation_mode: InvocationMode,
+    reporter: Option<HerdrReporter>,
+) {
+    report_preflight_outcome(invocation_mode, reporter, true);
+}
+
+fn report_preflight_outcome(
+    invocation_mode: InvocationMode,
+    reporter: Option<HerdrReporter>,
+    cancelled: bool,
+) {
+    let mut turn = HerdrTurnReporter::start(filtered_herdr_reporter(invocation_mode, reporter));
+    if cancelled {
+        turn.finish_cancelled();
+    } else {
+        turn.finish_blocked();
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct RequiredUserInputPersistenceError {
     message: String,
@@ -395,7 +442,7 @@ struct PrintTurnState<'run> {
     request_projection_cache: RequestTokenProjectionCache,
     request_sequence: u64,
     hook_context: HookContextMetadata,
-    herdr_turn: HerdrTurnReporter,
+    herdr_reporter: Option<HerdrReporter>,
     title_guard: TitleGenerationGuard,
 }
 
@@ -950,9 +997,16 @@ impl AgentSession {
         provider: &P,
         request: AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools_streaming_output_inner(provider, request, None, false)
+        let invocation_mode = request.invocation_mode;
+        let reporter = request.herdr_reporter.clone();
+        run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
+            let mut request = request;
+            request.herdr_reporter = herdr_reporter;
+            self.run_print_with_tools_streaming_output_inner(provider, request, None, false)
+        })
     }
 
+    #[allow(dead_code)]
     pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_steering<
         P: Provider + ?Sized,
     >(
@@ -961,9 +1015,21 @@ impl AgentSession {
         request: AgentRunRequest<'_, '_>,
         steering: AgentSteering,
     ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools_streaming_output_inner(provider, request, Some(steering), false)
+        let invocation_mode = request.invocation_mode;
+        let reporter = request.herdr_reporter.clone();
+        run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
+            let mut request = request;
+            request.herdr_reporter = herdr_reporter;
+            self.run_print_with_tools_streaming_output_inner(
+                provider,
+                request,
+                Some(steering),
+                false,
+            )
+        })
     }
 
+    #[allow(dead_code)]
     pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_deferred_steering<
         P: Provider + ?Sized,
     >(
@@ -972,7 +1038,33 @@ impl AgentSession {
         request: AgentRunRequest<'_, '_>,
         steering: AgentSteering,
     ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools_streaming_output_inner(provider, request, Some(steering), true)
+        let invocation_mode = request.invocation_mode;
+        let reporter = request.herdr_reporter.clone();
+        run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
+            let mut request = request;
+            request.herdr_reporter = herdr_reporter;
+            self.run_print_with_tools_streaming_output_inner(
+                provider,
+                request,
+                Some(steering),
+                true,
+            )
+        })
+    }
+
+    fn run_print_with_tools_streaming_output_cancellable_untracked<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        request: AgentRunRequest<'_, '_>,
+        steering: Option<AgentSteering>,
+        defer_final_steering: bool,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_print_with_tools_streaming_output_inner(
+            provider,
+            request,
+            steering,
+            defer_final_steering,
+        )
     }
 
     #[cfg(test)]
@@ -1217,7 +1309,6 @@ impl AgentSession {
                     }
                 }
 
-                state.herdr_turn.done();
                 break;
             }
 
@@ -1487,10 +1578,9 @@ impl AgentSession {
             request_projection_cache: prepared.request_projection_cache,
             request_sequence: 0,
             hook_context: self.build_hook_context(run),
-            herdr_turn: HerdrTurnReporter::start(
-                (!matches!(run.invocation_mode, InvocationMode::Subagent))
-                    .then(|| run.herdr_reporter.clone())
-                    .flatten(),
+            herdr_reporter: filtered_herdr_reporter(
+                run.invocation_mode,
+                run.herdr_reporter.clone(),
             ),
             title_guard,
         }
@@ -1967,7 +2057,7 @@ impl AgentSession {
             tool_calls,
             tools: run.tools,
             hooks: run.hooks,
-            herdr_reporter: state.herdr_turn.reporter(),
+            herdr_reporter: state.herdr_reporter.as_ref(),
             output_sink: &mut run.output_sink,
             cancellation,
             turn_state: &mut state.turn_state,

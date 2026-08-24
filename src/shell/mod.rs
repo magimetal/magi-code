@@ -16,15 +16,19 @@ use crate::{
     },
     commands::{BuiltInCommand, CommandRegistry, ParsedSlashCommand, parse_slash_command},
     config::{AuthState, EffectiveConfig},
+    herdr::{HerdrReporter, HerdrSessionStartSource},
     sessions::{
         Session, SessionEventKind, SessionManager, parse_prune_sessions_days, record_session_event,
+        titles::{SessionTitleNotifier, SessionTitleUpdate},
     },
 };
+
 use rustyline::{Config, DefaultEditor, error::ReadlineError};
 use serde_json::json;
 use std::{
     io::{BufRead, Write},
     path::PathBuf,
+    sync::{Arc, Mutex},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +43,58 @@ pub enum ShellAction {
     UnknownCommand(String),
 }
 
+#[derive(Clone, Debug)]
+struct HerdrSessionTracker {
+    reporter: HerdrReporter,
+    current_session_id: Arc<Mutex<Option<String>>>,
+}
+
+impl HerdrSessionTracker {
+    fn new(reporter: HerdrReporter, current_session: Option<&Session>) -> Self {
+        Self {
+            reporter,
+            current_session_id: Arc::new(Mutex::new(
+                current_session.map(|session| session.id().to_string()),
+            )),
+        }
+    }
+
+    fn notifier(&self) -> Option<SessionTitleNotifier> {
+        let current_session_id = self
+            .current_session_id
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if current_session_id.is_none() {
+            return None;
+        }
+        let tracker = self.clone();
+        Some(Arc::new(move |update| {
+            tracker.report_title_if_current(update)
+        }))
+    }
+
+    fn report_title_if_current(&self, update: SessionTitleUpdate) {
+        let current_session_id = self
+            .current_session_id
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if current_session_id.as_deref() == Some(update.session_id.as_str()) {
+            self.reporter.report_title(Some(&update.title));
+        }
+    }
+
+    fn commit_new_session(&self, session_id: &str) {
+        let mut current_session_id = self
+            .current_session_id
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *current_session_id = Some(session_id.to_string());
+        self.reporter
+            .report_agent_session_with_source(session_id, HerdrSessionStartSource::New);
+        self.reporter.report_title(None);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ShellState {
     pub session_manager: SessionManager,
@@ -47,8 +103,9 @@ pub struct ShellState {
     pub model: String,
     pub auth_state: AuthState,
     pub config: Option<EffectiveConfig>,
+    pub(crate) herdr_reporter: Option<HerdrReporter>,
+    herdr_session_tracker: Option<HerdrSessionTracker>,
 }
-
 impl ShellState {
     pub fn new(
         session_manager: SessionManager,
@@ -64,7 +121,17 @@ impl ShellState {
             model,
             auth_state,
             config: None,
+            herdr_reporter: None,
+            herdr_session_tracker: None,
         }
+    }
+
+    pub(crate) fn with_herdr_reporter(mut self, herdr_reporter: Option<HerdrReporter>) -> Self {
+        self.herdr_session_tracker = herdr_reporter
+            .clone()
+            .map(|reporter| HerdrSessionTracker::new(reporter, self.current_session.as_ref()));
+        self.herdr_reporter = herdr_reporter;
+        self
     }
 
     pub fn with_config(mut self, config: EffectiveConfig) -> Self {
@@ -75,6 +142,11 @@ impl ShellState {
 
     pub fn active_session_id(&self) -> Option<&str> {
         self.current_session.as_ref().map(|session| session.id())
+    }
+    pub(crate) fn session_title_notifier(&self) -> Option<SessionTitleNotifier> {
+        self.herdr_session_tracker
+            .as_ref()
+            .and_then(HerdrSessionTracker::notifier)
     }
 }
 
@@ -303,7 +375,11 @@ pub fn handle_builtin(
         BuiltInCommand::Rewind => handle_rewind_builtin_noninteractive(arg, state),
         BuiltInCommand::New => {
             let session = state.session_manager.create()?.activate()?;
+            let session_id = session.id().to_string();
             state.current_session = Some(session);
+            if let Some(tracker) = state.herdr_session_tracker.as_ref() {
+                tracker.commit_new_session(&session_id);
+            }
             Ok(format!(
                 "new session: {}",
                 state.active_session_id().unwrap_or("<disabled>")
@@ -892,6 +968,28 @@ mod tests {
             handle_line("hello", &commands),
             ShellAction::Prompt("hello".to_string())
         );
+    }
+    #[test]
+    fn new_session_reports_new_transition_and_clears_title_after_commit() {
+        let temp = TempDir::new().unwrap();
+        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+        let mut state = test_state(&temp).with_herdr_reporter(Some(owner.reporter()));
+
+        let status = handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
+        assert!(status.starts_with("new session: "));
+        let session_id = state.active_session_id().unwrap().to_string();
+
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 2);
+        let session_report: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(session_report["method"], "pane.report_agent_session");
+        assert_eq!(session_report["params"]["agent_session_id"], session_id);
+        assert_eq!(session_report["params"]["session_start_source"], "new");
+
+        let title_report: serde_json::Value = serde_json::from_str(&lines[1]).unwrap();
+        assert_eq!(title_report["method"], "pane.report_metadata");
+        assert_eq!(title_report["params"]["clear_title"], true);
+        assert!(title_report["params"].get("tokens").is_none());
     }
 
     #[test]
@@ -1623,5 +1721,89 @@ mod tests {
         assert!(text.contains("model id must use provider/model-name format"));
         assert!(text.contains("unknown command: /skill:review"));
         assert!(prompts.is_empty());
+    }
+    #[test]
+    fn shell_title_updates_are_serialized_with_new_session_transition() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let old_session = manager.create().unwrap();
+        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+        let mut state = ShellState::new(
+            manager,
+            Some(old_session.clone()),
+            temp.path().to_path_buf(),
+            "model".to_string(),
+            AuthState::Missing {
+                provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            },
+        )
+        .with_herdr_reporter(Some(owner.reporter()));
+        let notifier = state.session_title_notifier().unwrap();
+
+        notifier(crate::sessions::titles::SessionTitleUpdate {
+            session_id: old_session.id().to_string(),
+            title: "old title".to_string(),
+        });
+        handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
+        notifier(crate::sessions::titles::SessionTitleUpdate {
+            session_id: old_session.id().to_string(),
+            title: "late old title".to_string(),
+        });
+
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 3);
+        let reports = lines
+            .iter()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(reports[0]["method"], "pane.report_metadata");
+        assert_eq!(reports[0]["params"]["title"], "old title");
+        assert_eq!(reports[1]["method"], "pane.report_agent_session");
+        assert_eq!(reports[1]["params"]["session_start_source"], "new");
+        assert_eq!(reports[2]["method"], "pane.report_metadata");
+        assert_eq!(reports[2]["params"]["clear_title"], true);
+    }
+
+    #[test]
+    fn shell_new_session_wins_when_old_title_callback_arrives_after_commit() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let old_session = manager.create().unwrap();
+        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+        let mut state = ShellState::new(
+            manager,
+            Some(old_session.clone()),
+            temp.path().to_path_buf(),
+            "model".to_string(),
+            AuthState::Missing {
+                provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            },
+        )
+        .with_herdr_reporter(Some(owner.reporter()));
+        let notifier = state.session_title_notifier().unwrap();
+
+        handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
+        notifier(crate::sessions::titles::SessionTitleUpdate {
+            session_id: old_session.id().to_string(),
+            title: "late old title".to_string(),
+        });
+
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 2);
+        let reports = lines
+            .iter()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(reports[0]["method"], "pane.report_agent_session");
+        assert_eq!(reports[1]["params"]["clear_title"], true);
+    }
+
+    #[test]
+    fn shell_no_session_does_not_create_a_title_notifier() {
+        let temp = TempDir::new().unwrap();
+        let (owner, _lines) = crate::herdr::HerdrOwner::new_for_test();
+        let state = test_state(&temp).with_herdr_reporter(Some(owner.reporter()));
+
+        assert!(state.session_title_notifier().is_none());
     }
 }

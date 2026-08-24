@@ -23,7 +23,7 @@ use crate::{
     providers::{ChatMessage, ProviderConversationItem, ProviderToolResult, ToolCall},
     sessions::SessionEventKind,
     tools::{
-        ToolResult, ToolResultDisplay, ToolRuntime,
+        ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
         contract::tool_name,
         dispatch::{ToolDispatchOutcome, TouchedPath, TouchedPathKind},
     },
@@ -857,6 +857,14 @@ pub(super) struct ToolLifecycleRun<'a, 'sink, 'session, 'run> {
         Option<&'a mut super::subdir_instructions::SubdirInstructionState>,
 }
 
+const HERDR_UNKNOWN_TOOL_NAME: &str = "tool";
+
+fn herdr_tool_name(provider_name: &str) -> &'static str {
+    ToolCapability::from_dispatch_name(provider_name)
+        .map(ToolCapability::canonical_name)
+        .unwrap_or(HERDR_UNKNOWN_TOOL_NAME)
+}
+
 pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> anyhow::Result<()> {
     for (tool_index, call) in run.tool_calls.into_iter().enumerate() {
         run.cancellation.check()?;
@@ -875,7 +883,7 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
             &call,
         )?;
         if let Some(reporter) = run.herdr_reporter {
-            reporter.report_tool(&call.name);
+            reporter.report_tool(herdr_tool_name(&call.name));
         }
         let turn_id = format!("turn-{}", run.turn_state.iteration());
         let message_id = format!("tool-{}", activity.activity_id.as_str());
@@ -962,6 +970,20 @@ mod tests {
             name: name.to_string(),
             arguments: json!({}),
         }
+    }
+
+    #[test]
+    fn herdr_tool_labels_are_static_canonical_or_generic() {
+        assert_eq!(herdr_tool_name("shell"), tool_name::BASH);
+        assert_eq!(herdr_tool_name("ffgrep"), tool_name::GREP);
+        assert_eq!(
+            herdr_tool_name("mcp__server__tool"),
+            HERDR_UNKNOWN_TOOL_NAME
+        );
+        assert_eq!(
+            herdr_tool_name("private_marker_123"),
+            HERDR_UNKNOWN_TOOL_NAME
+        );
     }
     fn fake_lsp_server_script(mode: &str) -> String {
         format!(

@@ -4,6 +4,20 @@ use crate::output::ActivityStatus;
 fn test_area() -> ratatui::layout::Rect {
     ratatui::layout::Rect::new(0, 0, 100, 30)
 }
+fn herdr_statuses(lines: &std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> Vec<(String, String)> {
+    lines
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            (
+                value["params"]["state"].as_str().unwrap().to_string(),
+                value["params"]["message"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
 
 #[test]
 fn best_effort_sends_leave_queue_reserve_for_critical_events() {
@@ -362,6 +376,7 @@ fn test_app_with_active_session(
             manager: SessionManager::new(temp.path().join("sessions")),
             active_session,
             cwd: temp.path().to_path_buf(),
+            herdr_reporter: None,
         },
         sender,
     );
@@ -911,6 +926,8 @@ fn provider_refresh_failure_starts_worker_and_finishes_as_worker_error() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
+    let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+    app.state.herdr_reporter = Some(owner.reporter());
     app.state.auth_state = crate::config::AuthState::Ready {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
         credential: crate::config::ProviderCredential::OAuth {
@@ -946,6 +963,90 @@ fn provider_refresh_failure_starts_worker_and_finishes_as_worker_error() {
         ui_state
             .status
             .starts_with("openai-codex credential refresh failed:")
+    );
+    assert_eq!(
+        herdr_statuses(&lines),
+        vec![
+            ("working".to_string(), "thinking".to_string()),
+            ("blocked".to_string(), "needs attention".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn missing_auth_reports_one_blocked_provider_attempt() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+    app.state.herdr_reporter = Some(owner.reporter());
+    app.state.auth_state = crate::config::AuthState::Missing {
+        provider: "openai".to_string(),
+    };
+    let mut ui_state = state::MissionControlState {
+        provider: "openai".to_string(),
+        model: "test-model".to_string(),
+        ..Default::default()
+    };
+
+    assert!(app.submit("hello".to_string(), &mut ui_state, &receiver, test_area()));
+    while app
+        .worker
+        .as_ref()
+        .is_some_and(|worker| !worker.handle.is_finished())
+    {
+        std::thread::yield_now();
+    }
+    let result = drain_tui_events(&receiver, &mut ui_state);
+    assert!(result.run_finished);
+    assert!(app.finish_worker_if_ready(&mut ui_state));
+    assert_eq!(ui_state.status, "provider not configured for 'openai'");
+    assert_eq!(
+        herdr_statuses(&lines),
+        vec![
+            ("working".to_string(), "thinking".to_string()),
+            ("blocked".to_string(), "needs attention".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn pre_run_cancellation_reaches_tracked_provider_lifecycle_once() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+    app.state.herdr_reporter = Some(owner.reporter());
+    app.state.auth_state = crate::config::AuthState::Missing {
+        provider: "openai".to_string(),
+    };
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    app.worker_start_gate = Some(gate.clone());
+    let mut ui_state = state::MissionControlState {
+        provider: "openai".to_string(),
+        model: "test-model".to_string(),
+        ..Default::default()
+    };
+
+    assert!(app.submit("hello".to_string(), &mut ui_state, &receiver, test_area()));
+    assert!(app.cancel_active_worker(&mut ui_state).is_some());
+    gate.wait();
+    while app
+        .worker
+        .as_ref()
+        .is_some_and(|worker| !worker.handle.is_finished())
+    {
+        std::thread::yield_now();
+    }
+    let result = drain_tui_events(&receiver, &mut ui_state);
+    assert!(result.run_finished);
+    assert!(app.finish_worker_if_ready(&mut ui_state));
+    assert_eq!(
+        herdr_statuses(&lines),
+        vec![
+            ("working".to_string(), "thinking".to_string()),
+            ("idle".to_string(), "cancelled".to_string()),
+        ]
     );
 }
 
@@ -2817,6 +2918,7 @@ fn worker_handle_is_joined_after_run_finished() {
             manager: SessionManager::new(temp.path().join("sessions")),
             active_session: None,
             cwd: temp.path().to_path_buf(),
+            herdr_reporter: None,
         },
         sender,
     );
