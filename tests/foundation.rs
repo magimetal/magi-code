@@ -36,6 +36,7 @@ fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
         list_files: Default::default(),
         repo_map: Default::default(),
         ast_grep: Default::default(),
+        web_extract: Default::default(),
         bash: Default::default(),
         subagents: Default::default(),
         output_compression: Default::default(),

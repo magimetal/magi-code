@@ -43,7 +43,7 @@ pub use settings::{
     SelectedModelSettings, SessionSettings, SessionTitleSettings, Settings, SettingsListKind,
     SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
     ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
-    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
+    ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, ensure_settings_schema_files,

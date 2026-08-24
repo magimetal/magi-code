@@ -3,7 +3,10 @@ use crate::{
     output::ToolDispatchContext,
     sessions::SessionManager,
     skills::SkillDiscovery,
-    tools::{ToolResult, browser, find, fs_cache, hash_edit::HashlineSnapshotStore, workspace},
+    tools::{
+        ToolCapability, ToolResult, ax, browser, find, fs_cache, hash_edit::HashlineSnapshotStore,
+        workspace,
+    },
 };
 use serde_json::Value;
 use std::{
@@ -31,8 +34,9 @@ pub struct ToolRuntime {
     pub(super) grep_absolute_paths: bool,
     pub(super) find_absolute_paths: bool,
     pub(super) list_files_absolute_paths: bool,
-    pub(super) repo_map_absolute_paths: bool,
     pub(super) ast_grep_absolute_paths: bool,
+    pub(super) repo_map_absolute_paths: bool,
+    pub(super) web_extract: Option<Arc<ax::AxExecutable>>,
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
     pub(super) subagents_absolute_paths: bool,
@@ -87,6 +91,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("list_files_absolute_paths", &self.list_files_absolute_paths)
             .field("repo_map_absolute_paths", &self.repo_map_absolute_paths)
             .field("ast_grep_absolute_paths", &self.ast_grep_absolute_paths)
+            .field("web_extract_available", &self.web_extract_available())
             .field("bash_absolute_paths", &self.bash_absolute_paths)
             .field("bash_shell_expansion", &self.bash_shell_expansion)
             .field("subagents_absolute_paths", &self.subagents_absolute_paths)
@@ -119,10 +124,41 @@ impl ToolRuntime {
         Self::new_with_settings(cwd, crate::config::ToolSettings::default())
     }
 
+    #[allow(dead_code)]
     pub fn new_with_settings(
         cwd: impl Into<PathBuf>,
         settings: crate::config::ToolSettings,
     ) -> anyhow::Result<Self> {
+        let disabled_tools = Arc::new(Mutex::new(Self::settings_disabled_tool_names(&settings)));
+        Self::new_with_settings_and_disabled_tools(cwd, settings, disabled_tools, true)
+    }
+
+    #[allow(dead_code)]
+    fn settings_disabled_tool_names(settings: &crate::config::ToolSettings) -> HashSet<String> {
+        settings
+            .disabled
+            .iter()
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty())
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    fn new_with_settings_and_disabled_tools(
+        cwd: impl Into<PathBuf>,
+        settings: crate::config::ToolSettings,
+        disabled_tools: Arc<Mutex<HashSet<String>>>,
+        detect_web_extract: bool,
+    ) -> anyhow::Result<Self> {
+        let web_extract_disabled = disabled_tools
+            .lock()
+            .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?
+            .contains(crate::tools::contract::tool_name::WEB_EXTRACT);
+        let web_extract = if detect_web_extract && !web_extract_disabled {
+            ax::detect_ax_executable(settings.web_extract.ax_path.as_deref()).map(Arc::new)
+        } else {
+            None
+        };
         let cwd = cwd.into();
         let cwd_canonical = cwd.canonicalize()?;
         Ok(Self {
@@ -147,6 +183,7 @@ impl ToolRuntime {
             list_files_absolute_paths: settings.list_files.absolute_paths,
             repo_map_absolute_paths: settings.repo_map.absolute_paths,
             ast_grep_absolute_paths: settings.ast_grep.absolute_paths,
+            web_extract,
             bash_absolute_paths: settings.bash.absolute_paths,
             bash_shell_expansion: settings.bash.shell_expansion,
             subagents_absolute_paths: settings.subagents.absolute_paths,
@@ -166,16 +203,40 @@ impl ToolRuntime {
             browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
             browser_operation_lock: Arc::new(Mutex::new(())),
             mcp: None,
-            disabled_tools: Arc::new(Mutex::new(HashSet::new())),
+            disabled_tools,
             lsp_manager: None,
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code)]
     pub(crate) fn new_with_full_settings_and_mcp(
         cwd: impl Into<PathBuf>,
         paths: crate::config::McPaths,
         settings: crate::config::Settings,
         mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
+    ) -> anyhow::Result<Self> {
+        let disabled_tools = Arc::new(Mutex::new(Self::settings_disabled_tool_names(
+            &settings.tools,
+        )));
+        Self::new_with_full_settings_and_mcp_with_disabled_tools(
+            cwd,
+            paths,
+            settings,
+            mcp,
+            disabled_tools,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_with_full_settings_and_mcp_with_disabled_tools(
+        cwd: impl Into<PathBuf>,
+        paths: crate::config::McPaths,
+        settings: crate::config::Settings,
+        mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
+        disabled_tools: Arc<Mutex<HashSet<String>>>,
+        detect_web_extract: bool,
     ) -> anyhow::Result<Self> {
         let mcp_servers = settings.mcp_servers.clone();
         let custom_providers = settings.custom_providers.clone();
@@ -184,7 +245,12 @@ impl ToolRuntime {
         let codex_text_verbosity = settings
             .text_verbosity_for(crate::providers::OPENAI_CODEX_PROVIDER)
             .expect("Codex text verbosity always resolves");
-        let mut runtime = Self::new_with_settings(cwd, settings.tools)?;
+        let mut runtime = Self::new_with_settings_and_disabled_tools(
+            cwd,
+            settings.tools,
+            disabled_tools,
+            detect_web_extract,
+        )?;
         runtime.view_image_text_verbosity = shared_text_verbosity;
         runtime.view_image_codex_text_verbosity = codex_text_verbosity;
         if lsp_settings.enabled {
@@ -229,12 +295,24 @@ impl ToolRuntime {
         self
     }
 
+    #[allow(dead_code)]
     pub(crate) fn with_disabled_tools(
         mut self,
         disabled_tools: Arc<Mutex<HashSet<String>>>,
     ) -> Self {
         self.disabled_tools = disabled_tools;
         self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_web_extract_executable(mut self, executable: ax::AxExecutable) -> Self {
+        self.web_extract = Some(Arc::new(executable));
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn web_extract_executable(&self) -> Option<&ax::AxExecutable> {
+        self.web_extract.as_deref()
     }
 
     pub(crate) fn canonical_disabled_key(name: &str) -> anyhow::Result<String> {
@@ -310,6 +388,7 @@ impl ToolRuntime {
             list_files_absolute_paths: self.list_files_absolute_paths,
             repo_map_absolute_paths: self.repo_map_absolute_paths,
             ast_grep_absolute_paths: self.ast_grep_absolute_paths,
+            web_extract: self.web_extract.clone(),
             bash_absolute_paths: self.bash_absolute_paths,
             bash_shell_expansion: self.bash_shell_expansion,
             subagents_absolute_paths: self.subagents_absolute_paths,
@@ -396,8 +475,19 @@ impl ToolRuntime {
         self.lsp_manager.as_deref()
     }
 
+    pub(crate) fn web_extract_available(&self) -> bool {
+        self.web_extract.is_some()
+            && !self.is_tool_disabled(crate::tools::contract::tool_name::WEB_EXTRACT)
+    }
+
     pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {
         let mut definitions = Vec::new();
+        if self.web_extract_available() {
+            definitions.push(
+                ToolCapability::WebExtract
+                    .provider_definition_json_with_web_extract_available(true),
+            );
+        }
         definitions.extend(
             self.mcp
                 .as_ref()
@@ -514,20 +604,24 @@ mod disabled_tool_tests {
     fn dynamic_provider_tools_are_empty_without_mcp() {
         let temp = tempfile::TempDir::new().unwrap();
         let paths = crate::config::McPaths::from_root(temp.path().join("mc-home"));
+        let missing_ax = temp.path().join("missing-ax");
 
+        let mut disabled_settings = crate::config::Settings::default();
+        disabled_settings.tools.web_extract.ax_path = Some(missing_ax.clone());
         let disabled = ToolRuntime::new_with_full_settings_and_mcp(
             temp.path(),
             paths.clone(),
-            crate::config::Settings::default(),
+            disabled_settings,
             None,
         )
         .unwrap();
         assert!(disabled.dynamic_provider_tool_definitions().is_empty());
 
-        let mut settings = crate::config::Settings::default();
-        settings.lsp.enabled = true;
+        let mut enabled_settings = crate::config::Settings::default();
+        enabled_settings.tools.web_extract.ax_path = Some(missing_ax);
+        enabled_settings.lsp.enabled = true;
         let enabled =
-            ToolRuntime::new_with_full_settings_and_mcp(temp.path(), paths, settings, None)
+            ToolRuntime::new_with_full_settings_and_mcp(temp.path(), paths, enabled_settings, None)
                 .unwrap();
         let names = enabled
             .dynamic_provider_tool_definitions()
@@ -610,5 +704,42 @@ mod disabled_tool_tests {
             ToolRuntime::canonical_disabled_key("mcp__mock__echo").unwrap(),
             "mcp__mock__echo"
         );
+    }
+    #[test]
+    fn injected_web_extract_snapshot_is_available_and_cloned_without_path_redetection() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let executable = ax::AxExecutable {
+            path: temp.path().join("ax-snapshot"),
+            version: "0.1.25".to_string(),
+        };
+        let runtime = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_web_extract_executable(executable.clone());
+
+        assert!(runtime.web_extract_available());
+        assert_eq!(runtime.web_extract_executable(), Some(&executable));
+        assert_eq!(
+            runtime
+                .dynamic_provider_tool_definitions()
+                .iter()
+                .filter_map(|definition| definition["name"].as_str())
+                .collect::<Vec<_>>(),
+            vec!["web_extract"]
+        );
+
+        let cloned = runtime
+            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
+            .unwrap();
+        assert!(cloned.web_extract_available());
+        assert_eq!(cloned.web_extract_executable(), Some(&executable));
+        assert_eq!(
+            cloned.web_extract_executable(),
+            runtime.web_extract_executable()
+        );
+
+        runtime.set_tool_enabled("web_extract", false).unwrap();
+        assert!(!runtime.web_extract_available());
+        assert!(!cloned.web_extract_available());
+        assert!(runtime.dynamic_provider_tool_definitions().is_empty());
     }
 }

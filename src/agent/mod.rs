@@ -19,7 +19,10 @@ mod util;
 #[cfg(test)]
 use self::util::AssistantOnlySink;
 use self::{
-    prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents_and_disabled},
+    prompt::{
+        build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents_and_disabled,
+        build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available,
+    },
     provider_stream::{
         ProviderEventCollector, ProviderStreamFailure, ProviderStreamResult,
         collect_provider_events,
@@ -687,7 +690,6 @@ fn tool_request_configuration(tools: Option<&ToolRuntime>) -> ToolRequestConfigu
 fn advertised_tool_names_for_request(tools: Option<&ToolRuntime>) -> HashSet<String> {
     tool_request_configuration(tools).advertised_tool_names
 }
-
 impl AgentSession {
     #[cfg(test)]
     pub fn new(
@@ -764,6 +766,30 @@ impl AgentSession {
                 )?
             }
         };
+        Ok(Self::from_system_prompt(
+            system_prompt,
+            AgentSessionConfig::for_model(model),
+        ))
+    }
+
+    pub(crate) fn new_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+        model: impl Into<String>,
+        prompt_dir: Option<&Path>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+        subagents_section: Option<&str>,
+        disabled_tools: &std::collections::HashSet<String>,
+        web_extract_available: bool,
+    ) -> anyhow::Result<Self> {
+        let system_prompt =
+            build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available(
+                prompt_dir,
+                instructions,
+                skills,
+                subagents_section,
+                disabled_tools,
+                web_extract_available,
+            )?;
         Ok(Self::from_system_prompt(
             system_prompt,
             AgentSessionConfig::for_model(model),
@@ -2289,5 +2315,28 @@ impl AgentSession {
             payload["error"] = json!(error);
         }
         try_record_session_event(session, cwd, SessionEventKind::ContextCache, payload).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod web_extract_request_tests {
+    use super::*;
+
+    #[test]
+    fn advertised_tool_names_follow_injected_web_extract_availability_and_disable_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_web_extract_executable(crate::tools::ax::AxExecutable {
+                path: temp.path().join("ax-snapshot"),
+                version: "0.1.25".to_string(),
+            });
+
+        let advertised = advertised_tool_names_for_request(Some(&runtime));
+        assert!(advertised.contains("web_extract"), "{advertised:?}");
+
+        runtime.set_tool_enabled("web_extract", false).unwrap();
+        let advertised = advertised_tool_names_for_request(Some(&runtime));
+        assert!(!advertised.contains("web_extract"), "{advertised:?}");
     }
 }

@@ -480,6 +480,7 @@ impl std::fmt::Debug for McpHttpServerConfig {
 
 pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_custom_provider_settings(settings)?;
+    validate_tool_settings(&settings.tools)?;
     validate_context_model_overrides(settings.context.as_ref())?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
     validate_lsp_settings(&settings.lsp)?;
@@ -488,6 +489,15 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     settings.subagents.validate()?;
     settings.tui.validate()?;
     settings.ttsr.validate()?;
+    Ok(())
+}
+
+fn validate_tool_settings(settings: &ToolSettings) -> anyhow::Result<()> {
+    if let Some(ax_path) = settings.web_extract.ax_path.as_ref()
+        && ax_path.to_string_lossy().trim().is_empty()
+    {
+        anyhow::bail!("tools.web_extract.ax_path must not be blank");
+    }
     Ok(())
 }
 
@@ -852,6 +862,7 @@ pub struct ToolSettings {
     pub list_files: ListFilesToolSettings,
     pub repo_map: RepoMapToolSettings,
     pub ast_grep: AstGrepToolSettings,
+    pub web_extract: WebExtractToolSettings,
     pub bash: BashToolSettings,
     pub subagents: SubagentsToolSettings,
     pub output_compression: ToolOutputCompressionSettings,
@@ -883,6 +894,19 @@ impl ToolSettings {
         note = "provider references tools were removed; retained only for source compatibility"
     )]
     pub fn set_references(&mut self, _settings: ReferencesToolSettings) {}
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct WebExtractToolSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = r"\S"))]
+    pub ax_path: Option<PathBuf>,
+}
+
+impl WebExtractToolSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 #[allow(deprecated)]
@@ -965,6 +989,8 @@ struct ToolSettingsWire {
     repo_map: RepoMapToolSettings,
     #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
     ast_grep: AstGrepToolSettings,
+    #[serde(default, skip_serializing_if = "WebExtractToolSettings::is_default")]
+    web_extract: WebExtractToolSettings,
     #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
     bash: BashToolSettings,
     #[serde(
@@ -994,6 +1020,7 @@ impl From<ToolSettingsWire> for ToolSettings {
             list_files: wire.list_files,
             repo_map: wire.repo_map,
             ast_grep: wire.ast_grep,
+            web_extract: wire.web_extract,
             bash: wire.bash,
             subagents: wire.subagents,
             output_compression: wire.output_compression,
@@ -1014,6 +1041,7 @@ impl From<&ToolSettings> for ToolSettingsWire {
             list_files: settings.list_files.clone(),
             repo_map: settings.repo_map.clone(),
             ast_grep: settings.ast_grep.clone(),
+            web_extract: settings.web_extract.clone(),
             bash: settings.bash.clone(),
             subagents: settings.subagents.clone(),
             output_compression: settings.output_compression.clone(),
@@ -2701,6 +2729,34 @@ mod tests {
         assert_eq!(read_settings(&paths).unwrap(), Settings::default());
     }
 
+    #[test]
+    fn web_extract_ax_path_rejects_blank_and_accepts_relative_paths() {
+        for path in ["", "   ", "\t\n"] {
+            let raw = json!({
+                "tools": {"web_extract": {"ax_path": path}}
+            });
+            let error = parse_validated_settings(&raw.to_string())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("tools.web_extract.ax_path"), "{error}");
+        }
+
+        for path in ["ax", "./bin/ax", "../bin/ax"] {
+            let raw = json!({
+                "tools": {"web_extract": {"ax_path": path}}
+            });
+            assert!(
+                parse_validated_settings(&raw.to_string()).is_ok(),
+                "{path:?}"
+            );
+        }
+
+        let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+        assert_eq!(
+            schema.pointer("/$defs/WebExtractToolSettings/properties/ax_path/pattern"),
+            Some(&json!(r"\S"))
+        );
+    }
     #[test]
     fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
         let absent: Settings = serde_json::from_str("{}").unwrap();
