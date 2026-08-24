@@ -9,6 +9,7 @@ pub enum BuiltInCommand {
     Login,
     Logout,
     Compact,
+    Fast,
     New,
     Changes,
     Rewind,
@@ -25,12 +26,33 @@ pub enum BuiltInCommand {
     Quit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FastModeCommand {
+    Toggle,
+    On,
+    Off,
+    Status,
+}
+
+pub(crate) const FAST_MODE_USAGE: &str = "usage: /fast [on|off|status]";
+
+pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeCommand, &'static str> {
+    match arg.map(str::trim).filter(|arg| !arg.is_empty()) {
+        None => Ok(FastModeCommand::Toggle),
+        Some("on") => Ok(FastModeCommand::On),
+        Some("off") => Ok(FastModeCommand::Off),
+        Some("status") => Ok(FastModeCommand::Status),
+        Some(_) => Err(FAST_MODE_USAGE),
+    }
+}
+
 impl BuiltInCommand {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Help,
         Self::Login,
         Self::Logout,
         Self::Compact,
+        Self::Fast,
         Self::New,
         Self::Changes,
         Self::Rewind,
@@ -53,6 +75,7 @@ impl BuiltInCommand {
             Self::Login => "login",
             Self::Logout => "logout",
             Self::Compact => "compact",
+            Self::Fast => "fast",
             Self::New => "new",
             Self::Changes => "changes",
             Self::Rewind => "rewind",
@@ -77,6 +100,7 @@ impl BuiltInCommand {
             Self::Logout => "remove provider auth or custom provider metadata",
             Self::Compact => "summarize earlier session turns into a replay boundary",
             Self::New => "start a new session",
+            Self::Fast => "toggle global Fast mode",
             Self::Changes => "show rewindable local filesystem changes for this session",
             Self::Rewind => "preview or restore local filesystem changes from prior turns",
             Self::Model => "select a provider-qualified model",
@@ -213,6 +237,17 @@ mod tests {
                 arg: Some("keep file paths")
             }
         );
+        assert_eq!(parse_fast_mode_command(None), Ok(FastModeCommand::Toggle));
+        assert_eq!(parse_fast_mode_command(Some("on")), Ok(FastModeCommand::On));
+        assert_eq!(
+            parse_fast_mode_command(Some("off")),
+            Ok(FastModeCommand::Off)
+        );
+        assert_eq!(
+            parse_fast_mode_command(Some("status")),
+            Ok(FastModeCommand::Status)
+        );
+        assert_eq!(parse_fast_mode_command(Some("later")), Err(FAST_MODE_USAGE));
         assert_eq!(
             parse_slash_command("/new\ntext", &registry),
             ParsedSlashCommand::BuiltIn {
@@ -283,6 +318,7 @@ mod tests {
             vec![
                 "changes",
                 "compact",
+                "fast",
                 "help",
                 "login",
                 "logout",
@@ -316,6 +352,10 @@ mod tests {
         assert_eq!(
             registry.get("/compact").map(|command| command.command),
             Some(BuiltInCommand::Compact)
+        );
+        assert_eq!(
+            registry.get("/fast").map(|command| command.command),
+            Some(BuiltInCommand::Fast)
         );
         assert_eq!(
             registry.get("/new").map(|command| command.command),

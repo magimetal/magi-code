@@ -48,6 +48,7 @@ pub(crate) struct SessionTitleJob {
     pub(crate) session: Session,
     pub(crate) cwd: PathBuf,
     pub(crate) config: SessionTitleConfig,
+    pub(crate) settings: crate::config::Settings,
     pub(crate) first_prompt: String,
     pub(crate) cancellation: AgentCancellation,
     pub(crate) notifier: Option<SessionTitleNotifier>,
@@ -95,16 +96,20 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
         job.config.provider.as_str(),
         job.config.model.as_str(),
     )?;
-    let settings = crate::config::read_settings(&job.paths)?;
     let selection = ProviderSelection::from_config(&config)?;
-    let provider = crate::agent::runner::provider_from_selection(&config, &selection, &job.cwd)?;
+    let provider = crate::agent::runner::provider_from_selection_with_settings(
+        &config,
+        &selection,
+        &job.cwd,
+        &job.settings,
+    )?;
     job.cancellation.check()?;
     let Some(title) = generate_title_cancellable_with_verbosity(
         provider.as_ref(),
         &selection.provider,
         &selection.model,
         title_context(&job),
-        settings.text_verbosity_for(&selection.provider),
+        job.settings.text_verbosity_for(&selection.provider),
         &job.cancellation,
     )?
     else {
@@ -310,6 +315,7 @@ mod tests {
                 provider: "title-provider".to_string(),
                 model: "title-model".to_string(),
             },
+            settings: crate::config::Settings::default(),
             first_prompt: first_prompt.to_string(),
             cancellation: AgentCancellation::default(),
             notifier: None,

@@ -14,7 +14,10 @@ use crate::{
         ChangeClassification, ChangesReadModel, CheckpointStore, ParsedRewindTarget, RestorePlan,
         RestoreStatus, parse_rewind_target, redacted_path_for_display, rewind_event_payload,
     },
-    commands::{BuiltInCommand, CommandRegistry, ParsedSlashCommand, parse_slash_command},
+    commands::{
+        BuiltInCommand, CommandRegistry, FastModeCommand, ParsedSlashCommand,
+        parse_fast_mode_command, parse_slash_command,
+    },
     config::{AuthState, EffectiveConfig},
     sessions::{
         Session, SessionEventKind, SessionManager, parse_prune_sessions_days, record_session_event,
@@ -298,6 +301,7 @@ pub fn handle_builtin(
     state: &mut ShellState,
 ) -> anyhow::Result<String> {
     match command {
+        BuiltInCommand::Fast => handle_fast_mode_builtin(arg, state),
         BuiltInCommand::Compact => handle_compact_builtin(arg, state),
         BuiltInCommand::Changes => handle_changes_builtin(state),
         BuiltInCommand::Rewind => handle_rewind_builtin_noninteractive(arg, state),
@@ -399,6 +403,30 @@ pub fn handle_builtin(
         }
         BuiltInCommand::Quit => Ok("bye".to_string()),
     }
+}
+fn handle_fast_mode_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow::Result<String> {
+    let command = parse_fast_mode_command(arg).map_err(anyhow::Error::msg)?;
+    let config = state
+        .config
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("/fast requires loaded runtime config"))?;
+    let enabled = match command {
+        FastModeCommand::Toggle => crate::config::toggle_fast_mode(&config.paths)?,
+        FastModeCommand::On => crate::config::set_fast_mode(&config.paths, true)?,
+        FastModeCommand::Off => crate::config::set_fast_mode(&config.paths, false)?,
+        FastModeCommand::Status => crate::config::fast_mode_enabled(&config.paths)?,
+    };
+    let provider = config.provider_id();
+    let effective = enabled
+        && provider == crate::providers::OPENAI_CODEX_PROVIDER
+        && crate::model_catalog::cached_codex_fast_service_tier(&config.paths, &state.model)
+            .is_some();
+    Ok(crate::commands::runtime::fast_mode_status(
+        enabled,
+        provider,
+        &state.model,
+        effective,
+    ))
 }
 
 fn handle_changes_builtin(state: &ShellState) -> anyhow::Result<String> {
@@ -1623,5 +1651,80 @@ mod tests {
         assert!(text.contains("model id must use provider/model-name format"));
         assert!(text.contains("unknown command: /skill:review"));
         assert!(prompts.is_empty());
+    }
+
+    #[test]
+    fn fast_mode_shell_builtin_supports_toggle_on_off_status_and_invalid_usage() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let mut entry = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5.4");
+        entry.service_tiers = Some(vec![crate::model_catalog::ModelCatalogServiceTier {
+            id: "priority".to_string(),
+            name: "fast".to_string(),
+            description: None,
+        }]);
+        crate::model_catalog::write_catalog_cache(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[entry],
+        )
+        .unwrap();
+
+        let mut config = missing_codex_config(paths.clone());
+        config.model = Some("gpt-5.4".to_string());
+        let mut state = test_state(&temp).with_config(config);
+        state.model = "gpt-5.4".to_string();
+
+        assert_eq!(
+            handle_builtin(BuiltInCommand::Fast, Some("status"), &mut state).unwrap(),
+            "Fast mode is off."
+        );
+        assert_eq!(
+            handle_builtin(BuiltInCommand::Fast, Some("on"), &mut state).unwrap(),
+            "Fast mode is on: openai-codex/gpt-5.4 uses Fast."
+        );
+        assert_eq!(
+            handle_builtin(BuiltInCommand::Fast, Some("status"), &mut state).unwrap(),
+            "Fast mode is on: openai-codex/gpt-5.4 uses Fast."
+        );
+        assert_eq!(
+            handle_builtin(BuiltInCommand::Fast, None, &mut state).unwrap(),
+            "Fast mode is off."
+        );
+        assert_eq!(
+            handle_builtin(BuiltInCommand::Fast, Some("off"), &mut state).unwrap(),
+            "Fast mode is off."
+        );
+
+        let error = handle_builtin(BuiltInCommand::Fast, Some("later"), &mut state)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, crate::commands::FAST_MODE_USAGE);
+        assert!(!crate::config::fast_mode_enabled(&paths).unwrap());
+    }
+
+    #[test]
+    fn fast_mode_shell_status_uses_standard_for_non_codex_provider() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        crate::model_catalog::write_catalog_cache(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[crate::model_catalog::ModelCatalogEntry::new_codex(
+                "gpt-5.4",
+            )],
+        )
+        .unwrap();
+
+        let mut config = missing_codex_config(paths);
+        config.provider = Some(crate::providers::ANTHROPIC_PROVIDER.to_string());
+        config.model = Some("gpt-5.4".to_string());
+        let mut state = test_state(&temp).with_config(config);
+        state.model = "gpt-5.4".to_string();
+
+        assert_eq!(
+            handle_builtin(BuiltInCommand::Fast, Some("on"), &mut state).unwrap(),
+            "Fast mode is on, but anthropic/gpt-5.4 uses Standard."
+        );
     }
 }

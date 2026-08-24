@@ -149,6 +149,14 @@ Live smoke after authentication:
 magi-code --provider openai-codex --model gpt-5.5 --print "Reply with only: ok"
 ```
 
+#### Codex Fast mode
+
+Set non-secret `openai_codex.fast_mode` in global settings or use `/fast`. When enabled, eligible `openai-codex` Responses requests include `service_tier` with the exact catalog-advertised Fast service-tier ID. Codex catalog discovery reads current `service_tiers` and legacy `additional_speed_tiers`; the Fast display/name match is case-insensitive, and the matched tier ID is sent unchanged.
+
+If explicit service-tier metadata is present but has no Fast entry, the request stays Standard. With missing service-tier metadata or no matching catalog entry, the compatibility fallback applies only to strictly normalized Codex GPT versions `>=5.4` and uses `fast`. Unsupported providers or models silently stay Standard without adding a Fast service tier.
+
+Fast selection is not an entitlement check. Do not infer subscription access from a GPT version alone: the provider controls tier availability, actual speed, and credit/billing behavior.
+
 ---
 
 [Back to feature docs](README.md) · [Back to repository README](../../README.md)

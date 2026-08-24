@@ -237,6 +237,11 @@ pub(crate) struct MissionControlState {
     pub(crate) footer_git_branch: Option<String>,
     pub(crate) provider: String,
     pub(crate) model: String,
+    pub(crate) fast_mode_enabled: bool,
+    pub(crate) fast_mode_capable: bool,
+    pub(crate) fast_mode_effective: bool,
+    pub(crate) color_enabled: bool,
+    pub(crate) fast_mode_rainbow_phase: usize,
     pub(crate) last_session_header: Option<LastSessionHeader>,
     pub(crate) provider_ready: bool,
     pub(crate) thinking_level: crate::thinking::ThinkingLevel,
@@ -396,6 +401,37 @@ impl MissionControlState {
         self.thinking_levels = crate::thinking::normalize_thinking_levels(&available);
         self.effective_thinking_level =
             crate::thinking::resolve_thinking_level(&self.thinking_levels, selected);
+    }
+
+    pub(crate) fn refresh_fast_mode_state(&mut self, enabled: bool, capable: bool) {
+        self.fast_mode_enabled = enabled;
+        self.fast_mode_capable = capable;
+        self.fast_mode_effective = enabled && capable;
+    }
+
+    pub(crate) fn set_fast_mode_enabled(&mut self, enabled: bool) {
+        self.fast_mode_enabled = enabled;
+        self.fast_mode_effective = enabled && self.fast_mode_capable;
+    }
+
+    pub(crate) fn fast_mode_rainbow_active(&self) -> bool {
+        self.fast_mode_enabled
+            && self.fast_mode_effective
+            && self.color_enabled
+            && self.provider_ready
+            && (!self.provider.trim().is_empty() || !self.model.trim().is_empty())
+    }
+
+    pub(crate) fn advance_fast_mode_rainbow_phase(&mut self) -> bool {
+        if !self.fast_mode_rainbow_active() {
+            return false;
+        }
+        let palette_len = crate::tui::theme::FAST_MODE_RAINBOW_PALETTE.len();
+        if palette_len == 0 {
+            return false;
+        }
+        self.fast_mode_rainbow_phase = self.fast_mode_rainbow_phase.wrapping_add(1) % palette_len;
+        true
     }
 
     pub(crate) fn next_thinking_level(&self) -> Option<crate::thinking::ThinkingLevel> {

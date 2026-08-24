@@ -235,6 +235,7 @@ mod tests {
             vec![
                 "changes",
                 "compact",
+                "fast",
                 "help",
                 "login",
                 "logout",

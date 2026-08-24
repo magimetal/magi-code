@@ -42,6 +42,10 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    #[cfg(test)]
+    fn service_tier_for_test(&self) -> Option<&str> {
+        None
+    }
     #[allow(dead_code)]
     fn stream(
         &self,

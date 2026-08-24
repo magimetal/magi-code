@@ -191,6 +191,12 @@ impl MissionControlApp {
         context: PostDrainContext<'_>,
     ) -> Result<PostDrainProcessing> {
         let mut redraw_requested = false;
+        if self.reap_fast_mode_persistence_workers(ui_state) {
+            redraw_requested = true;
+        }
+        if self.handle_fast_mode_persistence_drain(ui_state, &drain_outcome.result) {
+            redraw_requested = true;
+        }
         if self.handle_model_catalog_drain(ui_state, &drain_outcome.result) {
             redraw_requested = true;
         }
@@ -330,6 +336,23 @@ impl MissionControlApp {
         })
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingFastModePersistence {
+    request_id: u64,
+    enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FastModePersistenceDelivery {
+    Delivered,
+    ReceiverDisconnected,
+    Shutdown,
+}
+
+struct FastModePersistenceWorker {
+    request_id: u64,
+    handle: JoinHandle<FastModePersistenceDelivery>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingSessionPreview {
@@ -393,6 +416,10 @@ pub(crate) struct MissionControlApp {
     queued_session_preview: Option<String>,
     next_session_switch_request_id: u64,
     pending_session_switch: Option<PendingSessionSwitch>,
+    next_fast_mode_request_id: u64,
+    pending_fast_mode: Option<PendingFastModePersistence>,
+    fast_mode_persistence_shutdown: Arc<AtomicBool>,
+    fast_mode_persistence_workers: Vec<FastModePersistenceWorker>,
     startup_prompt_launch_in_progress: bool,
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
@@ -413,6 +440,7 @@ use startup::{PendingStartupPrompt, draw_initial_frame, initial_prompt_text_and_
 
 impl MissionControlApp {
     pub(crate) fn new(config: TuiSessionConfig, events: Sender<TuiEvent>) -> Self {
+        let config = config;
         let initial_prompt = config.initial_prompt.clone();
         let model = config
             .config
@@ -473,6 +501,10 @@ impl MissionControlApp {
             queued_session_preview: None,
             next_session_switch_request_id: 0,
             pending_session_switch: None,
+            next_fast_mode_request_id: 0,
+            pending_fast_mode: None,
+            fast_mode_persistence_shutdown: Arc::new(AtomicBool::new(false)),
+            fast_mode_persistence_workers: Vec::new(),
             startup_prompt_launch_in_progress: false,
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
@@ -629,6 +661,10 @@ impl MissionControlApp {
             provider,
             model,
             provider_ready: self.state.auth_state.is_ready(),
+            color_enabled: !self.config.no_color,
+            fast_mode_enabled: self.settings.openai_codex.fast_mode,
+            fast_mode_capable: false,
+            fast_mode_effective: false,
             thinking_level: self.config.thinking_level,
             thinking_levels: thinking_levels.clone(),
             focus_pane: state::TuiFocusPane::Prompt,
@@ -657,6 +693,8 @@ impl MissionControlApp {
         }
         state.refresh_thinking_levels(self.config.thinking_level, thinking_levels);
         state.update_context_window(crate::context::ContextBudget::default().max_tokens);
+        // The first frame must not touch the Fast catalog. The decorative
+        // startup worker supplies capability evidence after this frame.
         let mut autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
         let mut last_area = draw_initial_frame(&mut terminal, &mut state)?;
         self.initialize_startup_prompt_queue(true);
@@ -667,6 +705,11 @@ impl MissionControlApp {
         let mut pending_input_events: VecDeque<TerminalInputEvent> = VecDeque::new();
         let mut last_prompt_cursor_blink = Instant::now();
         let mut last_footer_git_branch_refresh = Instant::now();
+        let mut last_fast_mode_rainbow = if state.fast_mode_rainbow_active() {
+            Some(Instant::now())
+        } else {
+            None
+        };
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut drain_budget_state = DrainLoopBudgetState::default();
         let mut input_priority_turn = false;
@@ -742,10 +785,15 @@ impl MissionControlApp {
             if post_drain.flow == PostDrainFlow::Exit {
                 break;
             }
-            if post_drain.skip_loop {
+            let now = Instant::now();
+            let rainbow_advanced =
+                tick_fast_mode_rainbow(&mut state, &mut last_fast_mode_rainbow, now);
+            if rainbow_advanced {
+                redraw_intent.request_immediate();
+            }
+            if post_drain.skip_loop && !rainbow_advanced {
                 continue;
             }
-            let now = Instant::now();
             if now.duration_since(last_footer_git_branch_refresh)
                 >= FOOTER_GIT_BRANCH_REFRESH_INTERVAL
             {
@@ -788,6 +836,7 @@ impl MissionControlApp {
                     &state,
                     last_prompt_cursor_blink,
                     last_footer_git_branch_refresh,
+                    last_fast_mode_rainbow,
                     now,
                 );
                 crossbeam_channel::select_biased! {
@@ -1021,6 +1070,96 @@ impl MissionControlApp {
         }
         self.last_steering_pending_count = pending;
         changed
+    }
+    fn reap_fast_mode_persistence_workers(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+    ) -> bool {
+        let mut changed = false;
+        let mut active_workers = Vec::with_capacity(self.fast_mode_persistence_workers.len());
+        for worker in std::mem::take(&mut self.fast_mode_persistence_workers) {
+            if !worker.handle.is_finished() {
+                active_workers.push(worker);
+                continue;
+            }
+
+            match worker.handle.join() {
+                Ok(FastModePersistenceDelivery::Delivered) => {}
+                Ok(FastModePersistenceDelivery::ReceiverDisconnected)
+                | Ok(FastModePersistenceDelivery::Shutdown)
+                    if self
+                        .pending_fast_mode
+                        .as_ref()
+                        .is_some_and(|pending| pending.request_id == worker.request_id) =>
+                {
+                    self.pending_fast_mode = None;
+                    ui_state.status =
+                        "failed to save fast mode: TUI event channel closed".to_string();
+                    changed = true;
+                }
+                Ok(FastModePersistenceDelivery::ReceiverDisconnected)
+                | Ok(FastModePersistenceDelivery::Shutdown)
+                | Err(_) => {
+                    if self
+                        .pending_fast_mode
+                        .as_ref()
+                        .is_some_and(|pending| pending.request_id == worker.request_id)
+                    {
+                        self.pending_fast_mode = None;
+                        ui_state.status =
+                            "failed to save fast mode: fast mode persistence worker panicked"
+                                .to_string();
+                        changed = true;
+                    }
+                }
+            }
+        }
+        self.fast_mode_persistence_workers = active_workers;
+        changed
+    }
+
+    pub(crate) fn handle_fast_mode_persistence_drain(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+    ) -> bool {
+        let mut changed = false;
+        for (request_id, enabled, result) in &drain_result.fast_mode_persisted {
+            let Some(pending) = self.pending_fast_mode else {
+                continue;
+            };
+            if pending.request_id != *request_id || pending.enabled != *enabled {
+                continue;
+            }
+            self.pending_fast_mode = None;
+            match result {
+                Ok(()) => {
+                    self.settings.openai_codex.fast_mode = *enabled;
+                    ui_state.set_fast_mode_enabled(*enabled);
+                    ui_state.status = crate::commands::runtime::fast_mode_status(
+                        ui_state.fast_mode_enabled,
+                        &ui_state.provider,
+                        &ui_state.model,
+                        ui_state.fast_mode_effective,
+                    );
+                }
+                Err(error) => {
+                    ui_state.status = format!("failed to save fast mode: {error}");
+                }
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    pub(crate) fn refresh_fast_mode_state(
+        &self,
+        ui_state: &mut state::MissionControlState,
+        service_tier: Option<&str>,
+    ) {
+        let capable =
+            ui_state.provider == crate::providers::OPENAI_CODEX_PROVIDER && service_tier.is_some();
+        ui_state.refresh_fast_mode_state(self.settings.openai_codex.fast_mode, capable);
     }
 }
 

@@ -7,14 +7,14 @@ use std::{
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock, Weak,
+        Arc, Mutex, MutexGuard, OnceLock, TryLockError, Weak,
         atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const STALE_LOCK_MAX_AGE: Duration = Duration::from_secs(5);
 /// How often a live lock holder refreshes its lease by touching the lock file mtime. A holder that
@@ -35,19 +35,29 @@ pub(crate) struct CrossProcessFileLock {
 
 impl CrossProcessFileLock {
     pub(crate) fn acquire(target: &Path) -> anyhow::Result<Self> {
-        let start = Instant::now();
+        Self::acquire_until(target, Instant::now() + LOCK_WAIT_TIMEOUT)
+    }
+
+    pub(crate) fn acquire_until(target: &Path, deadline: Instant) -> anyhow::Result<Self> {
         loop {
-            if let Some(lock) = Self::try_acquire(target)? {
-                return Ok(lock);
-            }
-            if start.elapsed() >= LOCK_WAIT_TIMEOUT {
+            if Instant::now() >= deadline {
                 anyhow::bail!(
                     "timed out waiting for file lock {} for {}",
                     lock_path(target).display(),
                     target.display()
                 );
             }
-            thread::sleep(LOCK_POLL_INTERVAL);
+
+            if let Some(lock) = Self::try_acquire(target)? {
+                return Ok(lock);
+            }
+            if !sleep_until(deadline) {
+                anyhow::bail!(
+                    "timed out waiting for file lock {} for {}",
+                    lock_path(target).display(),
+                    target.display()
+                );
+            }
         }
     }
 
@@ -91,6 +101,35 @@ impl CrossProcessFileLock {
     }
 }
 
+fn sleep_until(deadline: Instant) -> bool {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return false;
+    }
+    thread::sleep(LOCK_POLL_INTERVAL.min(remaining));
+    true
+}
+
+pub(crate) fn lock_mutex_until<'a, T>(
+    mutex: &'a Mutex<T>,
+    deadline: Instant,
+    label: &str,
+) -> anyhow::Result<MutexGuard<'a, T>> {
+    loop {
+        if Instant::now() >= deadline {
+            anyhow::bail!("timed out waiting for {label}");
+        }
+
+        match mutex.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(_)) => anyhow::bail!("{label} was poisoned"),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        if !sleep_until(deadline) {
+            anyhow::bail!("timed out waiting for {label}");
+        }
+    }
+}
 #[cfg(unix)]
 fn recover_stale_lock(path: &Path) -> anyhow::Result<bool> {
     let Some(observed) = LockSnapshot::read(path)? else {
@@ -860,6 +899,86 @@ mod tests {
             fs::read_to_string(&lock).expect("replacement remains"),
             "pid=999999\ntoken=replacement\n"
         );
+    }
+
+    #[test]
+    fn mutex_lock_until_times_out_immediately_when_free() {
+        let mutex = Mutex::new(0);
+        let deadline = Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .expect("expired deadline");
+
+        let error = match lock_mutex_until(&mutex, deadline, "test mutex") {
+            Ok(_) => panic!("expired deadline should not acquire free mutex"),
+            Err(error) => error,
+        };
+
+        assert!(
+            error
+                .to_string()
+                .contains("timed out waiting for test mutex")
+        );
+        let guard = mutex.try_lock().expect("mutex should remain unacquired");
+        assert_eq!(*guard, 0, "mutex value should remain unchanged");
+    }
+
+    #[test]
+    fn cross_process_lock_acquire_until_times_out_immediately_when_free() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("state.json");
+        let lock = lock_path(&target);
+        let deadline = Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .expect("expired deadline");
+
+        let error = match CrossProcessFileLock::acquire_until(&target, deadline) {
+            Ok(_) => panic!("expired deadline should not acquire free file lock"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("timed out waiting for file lock")
+        );
+        assert!(
+            !lock.exists(),
+            "expired acquisition must not create lock file"
+        );
+    }
+
+    #[test]
+    fn mutex_lock_until_times_out_immediately_when_held() {
+        let mutex = Mutex::new(());
+        let _guard = mutex.lock().expect("lock mutex");
+
+        let error = lock_mutex_until(&mutex, Instant::now(), "test mutex")
+            .expect_err("held mutex should time out");
+
+        assert!(
+            error
+                .to_string()
+                .contains("timed out waiting for test mutex")
+        );
+    }
+
+    #[test]
+    fn cross_process_lock_acquire_until_times_out_immediately_when_held() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("state.json");
+        let held = CrossProcessFileLock::acquire(&target).expect("acquire lock");
+
+        let error = match CrossProcessFileLock::acquire_until(&target, Instant::now()) {
+            Ok(_) => panic!("held file lock should time out"),
+            Err(error) => error,
+        };
+
+        assert!(
+            error
+                .to_string()
+                .contains("timed out waiting for file lock")
+        );
+        drop(held);
+        assert!(!lock_path(&target).exists());
     }
 
     #[test]

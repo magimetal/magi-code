@@ -24,8 +24,8 @@ const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 // models.dev currently exceeds shared 2 MiB cap; 8 MiB adds bounded headroom without widening unrelated callers.
 const MODELS_DEV_BODY_MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
-// Cache schema 7 invalidates catalogs built before current models.dev reasoning metadata.
-const CACHE_SCHEMA_VERSION: u32 = 7;
+// Cache schema 8 invalidates catalogs built before Codex service-tier metadata.
+const CACHE_SCHEMA_VERSION: u32 = 8;
 const ENRICHMENT_VERSION: u32 = 2;
 const CATALOG_TTL_HOURS: i64 = 24;
 const MAX_CUSTOM_PROVIDER_CATALOG_WORKERS: usize = 4;
@@ -81,6 +81,14 @@ pub enum ModelIdError {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelCatalogServiceTier {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ModelCatalogEntry {
     pub provider: String,
     pub model: String,
@@ -107,6 +115,8 @@ pub struct ModelCatalogEntry {
     pub output_cost: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modalities: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tiers: Option<Vec<ModelCatalogServiceTier>>,
 }
 
 impl ModelCatalogEntry {
@@ -131,6 +141,7 @@ impl ModelCatalogEntry {
             input_cost: None,
             output_cost: None,
             modalities: None,
+            service_tiers: None,
         }
     }
 
@@ -1294,6 +1305,96 @@ pub fn persist_selected_model(paths: &McPaths, provider: &str, model: &str) -> a
     set_selected_model(paths, provider, model)
 }
 
+pub(crate) fn resolve_codex_fast_service_tier(
+    provider: &str,
+    model: &str,
+    entry: &ModelCatalogEntry,
+) -> Option<String> {
+    if provider != providers::OPENAI_CODEX_PROVIDER
+        || entry.provider != providers::OPENAI_CODEX_PROVIDER
+    {
+        return None;
+    }
+    if let Some(service_tiers) = &entry.service_tiers {
+        return service_tiers.iter().find_map(|tier| {
+            (tier.name.trim().eq_ignore_ascii_case("fast") && !tier.id.trim().is_empty())
+                .then(|| tier.id.clone())
+        });
+    }
+    codex_model_supports_fast(model).then(|| "fast".to_string())
+}
+
+pub(crate) fn resolve_codex_fast_service_tier_from_entries(
+    provider: &str,
+    model: &str,
+    entries: Option<&[ModelCatalogEntry]>,
+) -> Option<String> {
+    if provider != providers::OPENAI_CODEX_PROVIDER {
+        return None;
+    }
+    let Some(entries) = entries else {
+        return codex_model_supports_fast(model).then(|| "fast".to_string());
+    };
+    let normalized = providers::normalize_codex_model(model);
+    let Some(entry) = entries.iter().find(|entry| {
+        entry.provider == providers::OPENAI_CODEX_PROVIDER
+            && (entry.model == model
+                || entry.model == normalized
+                || providers::normalize_codex_model(&entry.model) == normalized)
+    }) else {
+        return codex_model_supports_fast(model).then(|| "fast".to_string());
+    };
+    resolve_codex_fast_service_tier(provider, model, entry)
+}
+
+pub(crate) fn resolve_codex_fast_service_tier_from_catalog_entries(
+    provider: &str,
+    model: &str,
+    entries: &[ModelCatalogEntry],
+) -> Option<String> {
+    resolve_codex_fast_service_tier_from_entries(provider, model, Some(entries))
+}
+
+pub(crate) fn cached_codex_fast_service_tier(paths: &McPaths, model: &str) -> Option<String> {
+    let cached = metadata_entries_for_provider(paths, providers::OPENAI_CODEX_PROVIDER);
+    resolve_codex_fast_service_tier_from_entries(
+        providers::OPENAI_CODEX_PROVIDER,
+        model,
+        cached.as_deref(),
+    )
+}
+
+fn codex_model_supports_fast(model: &str) -> bool {
+    let model = providers::normalize_codex_model(model);
+    let Some((major, minor_and_variant)) = model
+        .strip_prefix("gpt-")
+        .and_then(|model| model.split_once('.'))
+    else {
+        return false;
+    };
+    let Some(major) = (!major.is_empty())
+        .then(|| major.parse::<u64>().ok())
+        .flatten()
+    else {
+        return false;
+    };
+    let minor_end = minor_and_variant
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(minor_and_variant.len());
+    let minor_text = &minor_and_variant[..minor_end];
+    let Some(minor) = (!minor_text.is_empty())
+        .then(|| minor_text.parse::<u64>().ok())
+        .flatten()
+    else {
+        return false;
+    };
+    let variant = &minor_and_variant[minor_end..];
+    if !variant.is_empty() && !matches!(variant.as_bytes().first(), Some(b'.' | b'-' | b'_')) {
+        return false;
+    }
+    major > 5 || (major == 5 && minor >= 4)
+}
+
 pub fn cached_model_context_window(paths: &McPaths, provider: &str, model: &str) -> Option<usize> {
     let cached = metadata_entries_for_provider(paths, provider)?;
     let context_window = cached
@@ -1323,9 +1424,43 @@ fn normalize_switch_model_id(model_id: ModelId) -> Result<ModelId, ModelIdError>
 
 pub fn switch_model(
     paths: &McPaths,
-    _auth_state: &AuthState,
+    auth_state: &AuthState,
     model_id: &str,
 ) -> anyhow::Result<(String, String, Option<String>)> {
+    let (model_id, catalog) = switch_model_internal(paths, auth_state, model_id)?;
+    let notice = catalog.source.notice();
+    Ok((
+        model_id.provider().to_string(),
+        model_id.model().to_string(),
+        notice,
+    ))
+}
+
+pub(crate) fn switch_model_with_fast_service_tier(
+    paths: &McPaths,
+    auth_state: &AuthState,
+    model_id: &str,
+) -> anyhow::Result<(String, String, Option<String>, Option<String>)> {
+    let (model_id, catalog) = switch_model_internal(paths, auth_state, model_id)?;
+    let service_tier = resolve_codex_fast_service_tier_from_catalog_entries(
+        model_id.provider(),
+        model_id.model(),
+        &catalog.entries,
+    );
+    let notice = catalog.source.notice();
+    Ok((
+        model_id.provider().to_string(),
+        model_id.model().to_string(),
+        notice,
+        service_tier,
+    ))
+}
+
+fn switch_model_internal(
+    paths: &McPaths,
+    _auth_state: &AuthState,
+    model_id: &str,
+) -> anyhow::Result<(ModelId, CatalogLoadResult)> {
     let model_id = normalize_switch_model_id(ModelId::parse(model_id)?)?;
     let settings = read_settings(paths)?;
     let catalog = if model_id.provider() == providers::CLAUDE_CODE_PROVIDER {
@@ -1390,12 +1525,7 @@ pub fn switch_model(
         anyhow::bail!("model '{model_id}' is not available in the discovered provider catalog");
     }
     persist_selected_model(paths, model_id.provider(), model_id.model())?;
-    let notice = catalog.source.notice();
-    Ok((
-        model_id.provider().to_string(),
-        model_id.model().to_string(),
-        notice,
-    ))
+    Ok((model_id, catalog))
 }
 
 pub fn model_usage() -> &'static str {

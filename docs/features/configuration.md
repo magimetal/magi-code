@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Configure local runtime state, settings precedence, non-secret options, selected-model defaults, session retention, manual and opt-in automatic compaction, context limits, autocomplete, session titles, skill discovery roots, token-triggered streaming reminder rules, and auth-record boundaries.
+Configure local runtime state, settings precedence, global-only Codex Fast mode, non-secret options, selected-model defaults, session retention, manual and opt-in automatic compaction, context limits, autocomplete, session titles, skill discovery roots, token-triggered streaming reminder rules, and auth-record boundaries.
 
 ## Details
 
@@ -18,8 +18,8 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.magi-code/settings.json` | Non-secret selected-model, output, retention, compaction, context, TUI autocomplete, Herdr opt-in, tool, model availability, MCP stdio/HTTP server, session-title, TTSR, custom-provider, instruction discovery, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
-| `.magi-code/settings.json` | Cwd-local project settings. Same schema as global `settings.json`; overrides global settings for current cwd only. Hand-edit or commit per project. |
+| `~/.magi-code/settings.json` | Non-secret selected-model, output, retention, compaction, context, TUI autocomplete, Herdr opt-in, tool, model availability, MCP stdio/HTTP server, session-title, TTSR, custom-provider, instruction discovery, skill discovery/disabled-skill, selected-primary-agent, and OpenAI Codex Fast-mode settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
+| `.magi-code/settings.json` | Cwd-local project settings. Same schema as global `settings.json`; overrides global settings for current cwd only, except global-only `openai_codex.fast_mode`. Hand-edit or commit per project. |
 | `~/.magi-code/state/settings.schema.json` | Generated JSON Schema for `settings.json`, produced from Rust settings structs during startup. Non-secret and safe to regenerate. |
 | `~/.magi-code/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.magi-code/AGENTS.md` | User-level instructions. |
@@ -32,11 +32,19 @@ Important paths:
 | `~/.magi-code/sessions` | JSONL session artifacts. |
 | `~/.magi-code/state` | Runtime state, including generated `settings.schema.json`. |
 
+### Global-only Codex Fast mode
+
+`openai_codex.fast_mode` is a non-secret boolean and defaults to `false`. It is **global-only**: it is read from and written to `$MC_HOME/settings.json` (or `~/.magi-code/settings.json`), and a cwd project `.magi-code/settings.json` value cannot override it in either direction. This is the exception to normal scalar project precedence; other `openai_codex` fields still merge normally.
+
+`/fast` writes only the global Fast setting and preserves unrelated and unknown settings fields. When enabled, it propagates to eligible primary turns, subagents, manual and automatic compaction, session-title requests, and internal Codex provider work. Each run keeps the Settings snapshot captured at start. Mission Control's startup snapshot is authoritative; a successful `/fast` write updates it for later work.
+
+Settings mutations use one absolute 30 s deadline shared across the per-file in-process mutex and cross-process file-lock acquisition; it covers lock acquisition only, not filesystem work after both locks are acquired.
+
 Configuration precedence:
 
 1. CLI flags: `--provider`, `--model`, `--api-key`, `--color`.
 2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `NO_COLOR`, `MC_API_KEY`.
-3. Local `.magi-code/settings.json` in cwd for project-scoped non-secret overrides.
+3. Local `.magi-code/settings.json` in cwd for project-scoped non-secret overrides, except global-only `openai_codex.fast_mode`.
 4. Global `$MC_HOME/settings.json` or `~/.magi-code/settings.json` for non-secret settings and provider-keyed `$MC_HOME/auth.json` or `~/.magi-code/auth.json` for credentials.
 5. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, color auto by stdout TTY, and `file_autocomplete_respects_gitignore: true`.
 
@@ -48,7 +56,7 @@ Project-scoped settings:
 - Creation: not auto-created at startup. Mission Control `/skills`, `/tools`, `/subagents`, and `/models` create it on first Project-scope mutation.
 - Writes: most CLI/settings writes remain global-only. Mission Control `/skills`, `/tools`, `/subagents`, and `/models` use `[Tab]` to choose Global or Project scope and write only selected scope.
 - Invalid JSON: startup fails and names the local file path.
-- Merge: defaults load first, then global, then local, then env/CLI. Objects deep-merge recursively; arrays replace entirely; scalars replace.
+- Merge: defaults load first, then global, then local, then env/CLI. Objects deep-merge recursively; arrays replace entirely; scalars replace, except `openai_codex.fast_mode`, which is restored from the global value and cannot be overridden by local settings.
 - Maps: `mcp_servers` and `custom_providers` union by key; same key uses local value.
 
 Global plus local merge example:
@@ -58,6 +66,7 @@ Global `~/.magi-code/settings.json`:
 ```json
 {
   "selected_model": { "provider": "openai-codex", "model": "gpt-5.5" },
+  "openai_codex": { "fast_mode": true, "text_verbosity": "low" },
   "tools": { "bash": { "absolute_paths": true, "shell_expansion": true }, "disabled": ["write"] },
   "mcp_servers": { "global_docs": { "type": "stdio", "command": "docs-mcp" } },
   "custom_providers": { "local-ai": { "label": "Local AI", "base_url": "http://localhost:11434/v1" } },
@@ -71,6 +80,7 @@ Local `<cwd>/.magi-code/settings.json`:
 ```json
 {
   "selected_model": { "model": "repo-model" },
+  "openai_codex": { "fast_mode": false, "text_verbosity": "high" },
   "tools": { "bash": { "shell_expansion": false }, "disabled": [] },
   "mcp_servers": { "repo_docs": { "type": "stdio", "command": "repo-mcp" } },
   "custom_providers": { "local-ai": { "label": "Repo Local AI", "base_url": "http://127.0.0.1:11434/v1" } },
@@ -79,7 +89,7 @@ Local `<cwd>/.magi-code/settings.json`:
 }
 ```
 
-Effective settings: `selected_model.provider` stays `openai-codex`; `selected_model.model` becomes `repo-model`; `tools.bash.absolute_paths` stays `true`; `tools.bash.shell_expansion` becomes `false`; `tools.disabled`, `skills.disabled`, and `subagents.disabled` become empty arrays for this cwd; `mcp_servers` contains `global_docs` and `repo_docs`; `custom_providers.local-ai` uses local value.
+Effective settings: `selected_model.provider` stays `openai-codex`; `selected_model.model` becomes `repo-model`; `openai_codex.fast_mode` stays `true` from global settings even though the project sets `false`; `openai_codex.text_verbosity` becomes `high`; `tools.bash.absolute_paths` stays `true`; `tools.bash.shell_expansion` becomes `false`; `tools.disabled`, `skills.disabled`, and `subagents.disabled` become empty arrays for this cwd; `mcp_servers` contains `global_docs` and `repo_docs`; `custom_providers.local-ai` uses local value.
 
 Provider-specific auth exceptions: `openai-codex` ignores API keys and requires provider-keyed OAuth; `anthropic` uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth; `claude-code` reads Claude Code OAuth from Keychain/`~/.claude/.credentials.json` first and uses only explicit provider-keyed `claude-code` API-key fallback, not `--api-key`, `MC_API_KEY`, or ambient `ANTHROPIC_API_KEY`.
 
@@ -95,7 +105,8 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
   },
   "no_color": false,
   "openai_codex": {
-    "text_verbosity": "low"
+    "text_verbosity": "low",
+    "fast_mode": false
   },
   "openai_responses": {
     "text_verbosity": "medium"
@@ -257,6 +268,7 @@ Notes:
 - `no_color` disables ANSI color when `--color` is absent. Color precedence is `--color <auto|always|never>` > `settings.no_color` > `NO_COLOR` > auto stdout TTY detection. `NO_COLOR` is color-only; it does not disable Unicode marks or the line editor.
 - `openai_codex.text_verbosity` is optional and non-secret. Accepted values are `low`, `medium`, and `high`; default is `low`. It applies only to OpenAI Codex Responses API request `text.verbosity` as a provider output-style hint. It does not control reasoning effort, expose chain-of-thought, reveal encrypted reasoning, or guarantee exact output length.
 - `openai_responses.text_verbosity` is optional and accepts `low`, `medium`, or `high`. It overrides legacy `openai_codex.text_verbosity` for Codex; legacy remains Codex fallback with default `low`. Custom Responses providers emit `text.verbosity` only when this shared value exists and `custom_providers.<id>.use_responses_endpoint` plus `supports_text_verbosity` are true. Otherwise field stays omitted. Verbosity affects visible detail, output size, latency, and cost; it does not control reasoning effort, hidden chain-of-thought, tool calls, or hard output-token limits.
+- `openai_codex.fast_mode` is optional, non-secret, and defaults to `false`. It is **global-only**: project values are ignored in both directions. `/fast` toggles the global value, preserves unrelated and unknown settings fields, and affects eligible Codex work only when the catalog/provider makes Fast effective; unsupported providers/models remain Standard.
 - `$schema` is editor metadata ignored by the settings parser. It does not validate `auth.json`, replace runtime validation, or allow credential fields in settings.
 - Legacy flat settings keys `provider`, `model`, `thinking_level`, `herdr`, and `disabled_skills` are still read for existing files. Canonical writes use `selected_model`, `integrations.herdr`, and `skills.disabled` and do not re-emit those legacy flat keys.
 - MCP HTTP settings require HTTPS for remote servers and OAuth endpoints; HTTP is limited to `localhost`, `127.0.0.0/8`, and `[::1]`. MCP and OAuth HTTP clients reject redirects, and URL userinfo is invalid. Keep bearer tokens, API keys, and OAuth credentials in environment references or protected token storage, never settings.
@@ -306,6 +318,7 @@ Notes:
 | `NO_COLOR` | `no_color` | None | Non-secret ANSI color option. Precedence: `--color` > `settings.no_color` > `NO_COLOR` > auto TTY. Does not disable Unicode marks or line editor. |
 | `MC_HOME` | None | None | Bootstrap path selector for config/state location. Must be absolute when set; resolved paths are used in diagnostics. |
 | OpenAI Codex text verbosity | `openai_codex.text_verbosity` (`"low"`, `"medium"`, or `"high"`) | None | Optional non-secret Codex response text verbosity hint. Defaults `low`; does not control reasoning effort or hidden chain-of-thought. |
+| Codex Fast mode | `openai_codex.fast_mode` (`true` or `false`) | None | Optional non-secret **global-only** setting; defaults `false`. `/fast` writes global settings and preserves unrelated/unknown fields; project values cannot override it. |
 | Anthropic prompt-cache TTL | `anthropic_cache_ttl` (`"5m"` or `"1h"`) | None | Optional non-secret request-cache setting for `anthropic` and direct `claude-code` providers only. Claude Code sends no cache control when absent; cache writes can increase cost and savings are not guaranteed. |
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
 | Custom provider metadata namespace | `custom_providers.<id>.models_dev_provider` | `custom_providers.<id>` | Optional non-secret exact `models.dev` provider namespace for catalog enrichment; explicit values override provider-id fallback; never a credential. |

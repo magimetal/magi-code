@@ -376,6 +376,14 @@ fn chat_content_value(content: Option<&Value>) -> Value {
 }
 
 pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Value {
+    codex_responses_body_with_service_tier(model, request, None)
+}
+
+pub(crate) fn codex_responses_body_with_service_tier(
+    model: &str,
+    request: &ProviderRequest,
+    service_tier: Option<&str>,
+) -> Value {
     let instructions = response_instructions(request);
     let mut state = ResponseInputBuildState::default();
     for item in request.conversation_items_iter() {
@@ -403,6 +411,9 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
         request.thinking_level,
         request.send_default_reasoning_summary(),
     );
+    if let Some(service_tier) = service_tier.filter(|tier| !tier.trim().is_empty()) {
+        body["service_tier"] = json!(service_tier);
+    }
     body
 }
 
@@ -707,6 +718,24 @@ mod tests {
         assert!(codex_body.get("tools").is_none());
         assert!(codex_body.get("tool_choice").is_none());
         assert!(codex_body.get("parallel_tool_calls").is_none());
+    }
+
+    #[test]
+    fn codex_body_serializes_only_resolved_service_tier() {
+        let request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")]);
+        let resolved =
+            codex_responses_body_with_service_tier("model-a", &request, Some("priority"));
+        assert_eq!(resolved["service_tier"], json!("priority"));
+        assert!(
+            codex_responses_body_with_service_tier("model-a", &request, None)
+                .get("service_tier")
+                .is_none()
+        );
+        assert!(
+            codex_responses_body_with_service_tier("model-a", &request, Some(" "))
+                .get("service_tier")
+                .is_none()
+        );
     }
 
     #[test]

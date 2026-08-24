@@ -1,7 +1,7 @@
 use crate::{
     agent::cancellation::AgentCancellation,
     http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text},
-    model_catalog::ModelCatalogEntry,
+    model_catalog::{ModelCatalogEntry, ModelCatalogServiceTier},
     providers::{
         HttpRequest,
         transport::{
@@ -195,6 +195,7 @@ pub(crate) fn parse_codex_model_catalog_response(
             continue;
         }
         let mut entry = ModelCatalogEntry::new_codex(slug);
+        entry.service_tiers = parse_codex_service_tiers(model);
         entry.display_name = model
             .get("display_name")
             .and_then(Value::as_str)
@@ -218,6 +219,52 @@ pub(crate) fn parse_codex_model_catalog_response(
     Ok(entries)
 }
 
+fn parse_codex_service_tiers(model: &Value) -> Option<Vec<ModelCatalogServiceTier>> {
+    if let Some(service_tiers) = model.get("service_tiers") {
+        return Some(
+            service_tiers
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(parse_codex_service_tier)
+                .collect(),
+        );
+    }
+    model.get("additional_speed_tiers").map(|tiers| {
+        tiers
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|tier| !tier.trim().is_empty())
+            .map(|tier| ModelCatalogServiceTier {
+                id: tier.to_string(),
+                name: tier.to_string(),
+                description: None,
+            })
+            .collect()
+    })
+}
+
+fn parse_codex_service_tier(value: &Value) -> Option<ModelCatalogServiceTier> {
+    let object = value.as_object()?;
+    let id = object.get("id").and_then(Value::as_str)?;
+    let name = object.get("name").and_then(Value::as_str)?;
+    if id.trim().is_empty() || name.trim().is_empty() {
+        return None;
+    }
+    let description = match object.get("description") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(description)) => Some(description.to_string()),
+        Some(_) => return None,
+    };
+    Some(ModelCatalogServiceTier {
+        id: id.to_string(),
+        name: name.to_string(),
+        description,
+    })
+}
+
 fn is_hidden_visibility(visibility: &str) -> bool {
     let visibility = visibility.trim();
     visibility.eq_ignore_ascii_case("hide") || visibility.eq_ignore_ascii_case("hidden")
@@ -229,8 +276,75 @@ pub fn extract_chatgpt_account_id(access_token: &str) -> anyhow::Result<String> 
 
 #[cfg(test)]
 mod tests {
-    use super::{MODEL_CATALOG_WORKER_LIMIT, reserve_model_catalog_worker_slot};
+    use super::{
+        MODEL_CATALOG_WORKER_LIMIT, parse_codex_model_catalog_response,
+        reserve_model_catalog_worker_slot,
+    };
+    use serde_json::json;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn codex_catalog_parses_current_and_legacy_service_tiers_with_explicit_presence() {
+        let current = parse_codex_model_catalog_response(
+            &json!({
+                "models": [{
+                    "slug": "gpt-5.5",
+                    "service_tiers": [
+                        {"id": "priority", "name": "FAST", "description": "low latency"},
+                        {"id": 7, "name": "fast"},
+                        {"id": "", "name": "fast"},
+                        {"id": "ignored", "name": "fast", "description": false}
+                    ],
+                    "additional_speed_tiers": ["legacy"]
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            current[0].service_tiers,
+            Some(vec![crate::model_catalog::ModelCatalogServiceTier {
+                id: "priority".to_string(),
+                name: "FAST".to_string(),
+                description: Some("low latency".to_string()),
+            }])
+        );
+
+        let explicit_empty = parse_codex_model_catalog_response(
+            &json!({
+                "models": [{
+                    "slug": "gpt-5.5",
+                    "service_tiers": [],
+                    "additional_speed_tiers": ["fast"]
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(explicit_empty[0].service_tiers, Some(Vec::new()));
+
+        let legacy = parse_codex_model_catalog_response(
+            &json!({
+                "models": [{"slug": "gpt-5.5", "additional_speed_tiers": ["fast", "", 4]}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            legacy[0].service_tiers,
+            Some(vec![crate::model_catalog::ModelCatalogServiceTier {
+                id: "fast".to_string(),
+                name: "fast".to_string(),
+                description: None,
+            }])
+        );
+
+        let absent = parse_codex_model_catalog_response(
+            &json!({"models": [{"slug": "gpt-5.5"}]}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(absent[0].service_tiers, None);
+    }
 
     #[test]
     fn model_catalog_worker_slots_are_hard_capped_and_released() {

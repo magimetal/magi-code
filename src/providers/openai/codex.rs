@@ -17,7 +17,7 @@ use std::{fmt, sync::Arc, time::Duration};
 
 use super::{
     CODEX_MODEL_CATALOG_CLIENT_VERSION, Provider,
-    bodies::codex_responses_body,
+    bodies::codex_responses_body_with_service_tier,
     catalog::{
         extract_chatgpt_account_id, fetch_model_catalog_response_text_cancellable,
         parse_codex_model_catalog_response,
@@ -35,6 +35,7 @@ pub struct OpenAiCodexProvider<T> {
     account_id: Option<String>,
     transport: T,
     auth_refresh: Option<Arc<CodexAuthRefresh>>,
+    service_tier: Option<String>,
 }
 
 pub(crate) struct CodexRefreshedAuth {
@@ -52,6 +53,7 @@ impl<T: fmt::Debug> fmt::Debug for OpenAiCodexProvider<T> {
                 "account_id",
                 &self.account_id.as_ref().map(|_| "<redacted>"),
             )
+            .field("service_tier", &self.service_tier)
             .field("auth_refresh", &self.auth_refresh.is_some())
             .field("transport", &self.transport)
             .finish()
@@ -71,8 +73,14 @@ impl<T> OpenAiCodexProvider<T> {
             access_token: access_token.into(),
             account_id,
             transport,
+            service_tier: None,
             auth_refresh: None,
         }
+    }
+
+    pub(crate) fn with_service_tier(mut self, service_tier: Option<String>) -> Self {
+        self.service_tier = service_tier.filter(|tier| !tier.trim().is_empty());
+        self
     }
 
     pub(crate) fn with_auth_refresh(
@@ -101,7 +109,11 @@ impl<T> OpenAiCodexProvider<T> {
             method: "POST".to_string(),
             url: CODEX_RESPONSES_URL.to_string(),
             headers: codex_sse_headers(access_token, &account_id),
-            body: codex_responses_body(&self.model, request),
+            body: codex_responses_body_with_service_tier(
+                &self.model,
+                request,
+                self.service_tier.as_deref(),
+            ),
         })
     }
 
@@ -164,6 +176,10 @@ pub(crate) fn normalize_codex_model(model: &str) -> &str {
 }
 
 impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
+    #[cfg(test)]
+    fn service_tier_for_test(&self) -> Option<&str> {
+        self.service_tier.as_deref()
+    }
     fn stream_cancellable(
         &self,
         request: ProviderRequest,

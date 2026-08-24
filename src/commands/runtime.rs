@@ -24,6 +24,23 @@ pub(crate) fn switch_model_selection(
     })
 }
 
+pub(crate) fn switch_model_selection_with_fast_service_tier(
+    paths: &McPaths,
+    auth_state: &AuthState,
+    model_id: &str,
+) -> anyhow::Result<(ModelSwitchResult, Option<String>)> {
+    let (provider, model, notice, service_tier) =
+        crate::model_catalog::switch_model_with_fast_service_tier(paths, auth_state, model_id)?;
+    Ok((
+        ModelSwitchResult {
+            provider,
+            model,
+            notice,
+        },
+        service_tier,
+    ))
+}
+
 pub(crate) fn switch_shell_model(
     state: &mut ShellState,
     model_id: &str,
@@ -58,6 +75,22 @@ pub(crate) fn refresh_runtime_provider_selection(
     state.auth_state = refreshed.auth_state();
     state.config = Some(refreshed);
     Ok(())
+}
+
+pub(crate) fn fast_mode_status(
+    enabled: bool,
+    provider: &str,
+    model: &str,
+    effective: bool,
+) -> String {
+    if !enabled {
+        return "Fast mode is off.".to_string();
+    }
+    if effective {
+        format!("Fast mode is on: {provider}/{model} uses Fast.")
+    } else {
+        format!("Fast mode is on, but {provider}/{model} uses Standard.")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

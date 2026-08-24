@@ -17,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added global OpenAI Codex Fast mode via `/fast`, with catalog-advertised service tiers, a strict GPT-5.4+ fallback only when service-tier metadata or the catalog model entry is missing, snapshot propagation across eligible requests, and Mission Control async persistence with right-to-left rainbow feedback.
 - Added automatic compaction and continuation parity for persisted subagent sessions: child compaction rotates only the child JSONL history and never rewrites the parent session, while eligible child runs automatically continue after compaction; primary-agent behavior is unchanged.
 - Added `tui.subagent_card_rows` to configure Mission Control subagent-card activity rows (default `5`, valid range `1` through `50`).
 - Mission Control transcript cards now show stable, right-aligned local timestamps, and restored sessions retain original event times.
