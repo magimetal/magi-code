@@ -363,6 +363,8 @@ pub(crate) struct MissionControlApp {
     pub(crate) last_steering_pending_count: usize,
     pub(in crate::tui) worker: Option<WorkerState>,
     startup_cancel: Arc<AtomicBool>,
+    #[cfg(test)]
+    pub(crate) worker_start_gate: Option<Arc<std::sync::Barrier>>,
     startup_critical_event_sent: Arc<AtomicBool>,
     pub(crate) model_catalog_loading: bool,
     pub(crate) next_model_catalog_request_id: u64,
@@ -414,6 +416,7 @@ use startup::{PendingStartupPrompt, draw_initial_frame, initial_prompt_text_and_
 impl MissionControlApp {
     pub(crate) fn new(config: TuiSessionConfig, events: Sender<TuiEvent>) -> Self {
         let initial_prompt = config.initial_prompt.clone();
+        let herdr_reporter = config.herdr_reporter;
         let model = config
             .config
             .model
@@ -426,7 +429,8 @@ impl MissionControlApp {
             model,
             config.config.auth_state(),
         )
-        .with_config(config.config.clone());
+        .with_config(config.config.clone())
+        .with_herdr_reporter(herdr_reporter);
         Self {
             config: config.config,
             settings: config.settings,
@@ -441,6 +445,8 @@ impl MissionControlApp {
             active_run: false,
             last_steering_pending_count: 0,
             worker: None,
+            #[cfg(test)]
+            worker_start_gate: None,
             model_catalog_loading: false,
             next_model_catalog_request_id: 0,
             next_usage_request_id: 0,
@@ -526,18 +532,37 @@ impl MissionControlApp {
         receiver: &Receiver<TuiEvent>,
     ) -> bool {
         let mut changed = self.handle_session_preview_drain(ui_state, drain_result);
-        changed |= self.handle_session_switch_drain(ui_state, drain_result, receiver);
+        let (switch_changed, selected_title) =
+            self.handle_session_switch_drain_with_title(ui_state, drain_result, receiver);
+        changed |= switch_changed;
+        changed |= self.handle_session_title_drain_with_skip(
+            ui_state,
+            drain_result,
+            selected_title.as_ref(),
+        );
         changed |= self.handle_footer_git_branch_drain(ui_state, drain_result);
         changed
     }
 
+    #[cfg(test)]
     fn handle_session_switch_drain(
         &mut self,
         ui_state: &mut state::MissionControlState,
         drain_result: &DrainResult,
         receiver: &Receiver<TuiEvent>,
     ) -> bool {
+        self.handle_session_switch_drain_with_title(ui_state, drain_result, receiver)
+            .0
+    }
+
+    fn handle_session_switch_drain_with_title(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+        receiver: &Receiver<TuiEvent>,
+    ) -> (bool, Option<(String, Option<String>)>) {
         let mut changed = false;
+        let mut selected_title = None;
         for (request_id, session_id, result) in &drain_result.session_switch_loaded {
             let Some(pending) = self.pending_session_switch.clone() else {
                 continue;
@@ -580,6 +605,16 @@ impl MissionControlApp {
                     );
                     ui_state.close_session_picker();
                     ui_state.status = loaded.status.clone();
+                    if let Some(reporter) = self.state.herdr_reporter.as_ref() {
+                        reporter.report_agent_session_with_source(
+                            loaded.session.id(),
+                            crate::herdr::HerdrSessionStartSource::Select,
+                        );
+                        reporter.report_title(loaded.latest_title.as_deref());
+                    }
+                    selected_title =
+                        Some((loaded.session.id().to_string(), loaded.latest_title.clone()));
+
                     changed = true;
                 }
                 Err(error) => {
@@ -588,7 +623,38 @@ impl MissionControlApp {
                 }
             }
         }
-        changed
+        (changed, selected_title)
+    }
+    #[cfg(test)]
+    fn handle_session_title_drain(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+    ) -> bool {
+        self.handle_session_title_drain_with_skip(ui_state, drain_result, None)
+    }
+
+    fn handle_session_title_drain_with_skip(
+        &mut self,
+        _ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+        selected_title: Option<&(String, Option<String>)>,
+    ) -> bool {
+        let Some(reporter) = self.state.herdr_reporter.as_ref() else {
+            return false;
+        };
+        let active_session_id = self.state.active_session_id();
+        for (session_id, title) in &drain_result.session_title_updated {
+            if selected_title.is_some_and(|(selected_id, selected)| {
+                selected_id == session_id && selected.as_deref() == Some(title.as_str())
+            }) {
+                continue;
+            }
+            if active_session_id == Some(session_id.as_str()) {
+                reporter.report_title(Some(title));
+            }
+        }
+        false
     }
 
     fn input_reader_disconnected_error(&self) -> anyhow::Error {
@@ -1095,6 +1161,7 @@ pub(super) mod tests {
                 manager: SessionManager::new(temp.path().join("sessions")),
                 active_session: None,
                 cwd: temp.path().to_path_buf(),
+                herdr_reporter: None,
             },
             sender,
         );
@@ -1674,6 +1741,15 @@ pub(super) mod tests {
                 serde_json::json!({"text":"target prompt"}),
             ))
             .unwrap();
+        crate::sessions::record_session_title(
+            &target,
+            temp.path(),
+            "Target title",
+            "provider",
+            "model",
+        )
+        .unwrap();
+
         let (sender, receiver) = bounded::<TuiEvent>(8);
         let mut app = test_app(&temp, sender.clone());
         app.state.session_manager = manager;
@@ -1683,6 +1759,8 @@ pub(super) mod tests {
             session_id: target.id().to_string(),
             generation: app.session_generation,
         });
+        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+        app.state.herdr_reporter = Some(owner.reporter());
         let loaded = start_session_switch_load(
             &app.state.session_manager,
             app.state.config.as_ref(),
@@ -1715,6 +1793,55 @@ pub(super) mod tests {
                 final_event: None,
             })
         ));
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 2);
+        let session_report: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(session_report["method"], "pane.report_agent_session");
+        assert_eq!(session_report["params"]["agent_session_id"], target.id());
+        assert_eq!(session_report["params"]["session_start_source"], "select");
+        let title_report: serde_json::Value = serde_json::from_str(&lines[1]).unwrap();
+        assert_eq!(title_report["method"], "pane.report_metadata");
+        assert_eq!(title_report["params"]["title"], "Target title");
+    }
+
+    #[test]
+    fn stale_title_update_is_not_reported_for_a_replaced_session() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let active = app.state.session_manager.open("active-session").unwrap();
+        app.state.current_session = Some(active.clone());
+        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+        app.state.herdr_reporter = Some(owner.reporter());
+        let mut ui_state = state::MissionControlState::default();
+
+        let mut stale = DrainResult::default();
+        apply_tui_event_to_state(
+            &mut ui_state,
+            TuiEvent::SessionTitleUpdated {
+                session_id: "stale-session".to_string(),
+                title: "stale title".to_string(),
+            },
+            &mut stale,
+        );
+        app.handle_session_title_drain(&mut ui_state, &stale);
+        assert!(lines.lock().unwrap().is_empty());
+
+        let mut current = DrainResult::default();
+        apply_tui_event_to_state(
+            &mut ui_state,
+            TuiEvent::SessionTitleUpdated {
+                session_id: active.id().to_string(),
+                title: "current title".to_string(),
+            },
+            &mut current,
+        );
+        app.handle_session_title_drain(&mut ui_state, &current);
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 1);
+        let report: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(report["method"], "pane.report_metadata");
+        assert_eq!(report["params"]["title"], "current title");
     }
 
     #[test]
@@ -1735,6 +1862,11 @@ pub(super) mod tests {
         let mut app = test_app(&temp, sender);
         app.state.session_manager = manager;
         app.state.current_session = Some(active.clone());
+        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+        app.state = app
+            .state
+            .clone()
+            .with_herdr_reporter(Some(owner.reporter()));
         app.pending_session_switch = Some(PendingSessionSwitch {
             request_id: 3,
             session_id: target.id().to_string(),
@@ -1759,6 +1891,7 @@ pub(super) mod tests {
         assert!(app.handle_session_switch_drain(&mut ui_state, &result, &receiver));
         assert_eq!(app.state.active_session_id(), Some(active.id()));
         assert_eq!(ui_state.transcript, vec!["keep".to_string()]);
+        assert!(lines.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -2578,5 +2711,124 @@ pub(super) mod tests {
             app.model_catalog_cache.as_ref().unwrap().entries[0].id,
             "openai-codex/gpt-b"
         );
+    }
+
+    #[test]
+    fn selected_session_title_event_in_same_drain_is_not_reported_twice() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "user_input",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"target prompt"}),
+            ))
+            .unwrap();
+        crate::sessions::record_session_title(
+            &target,
+            temp.path(),
+            "Target title",
+            "provider",
+            "model",
+        )
+        .unwrap();
+
+        let (sender, receiver) = bounded::<TuiEvent>(8);
+        let mut app = test_app(&temp, sender);
+        app.state.session_manager = manager;
+        app.state.current_session = Some(active);
+        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+        app.state.herdr_reporter = Some(owner.reporter());
+        app.pending_session_switch = Some(PendingSessionSwitch {
+            request_id: 1,
+            session_id: target.id().to_string(),
+            generation: app.session_generation,
+        });
+        let loaded = start_session_switch_load(
+            &app.state.session_manager,
+            app.state.config.as_ref(),
+            target.id(),
+        )
+        .unwrap();
+        let mut drain = DrainResult::default();
+        drain
+            .session_switch_loaded
+            .push((1, target.id().to_string(), Ok(loaded)));
+        drain
+            .session_title_updated
+            .push((target.id().to_string(), "Target title".to_string()));
+
+        let mut ui_state = state::MissionControlState::default();
+        assert!(app.handle_background_session_drain(&mut ui_state, &drain, &receiver));
+
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&lines[0]).unwrap()["method"],
+            "pane.report_agent_session"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&lines[1]).unwrap()["method"],
+            "pane.report_metadata"
+        );
+    }
+
+    #[test]
+    fn failed_session_switch_emits_no_herdr_writes() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let active = app.state.session_manager.open("active-session").unwrap();
+        app.state.current_session = Some(active);
+        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+        app.state = app
+            .state
+            .clone()
+            .with_herdr_reporter(Some(owner.reporter()));
+        app.pending_session_switch = Some(PendingSessionSwitch {
+            request_id: 9,
+            session_id: "failed-session".to_string(),
+            generation: app.session_generation,
+        });
+        let mut ui_state = state::MissionControlState::default();
+        let mut result = DrainResult::default();
+        result.session_switch_loaded.push((
+            9,
+            "failed-session".to_string(),
+            Err("switch failed".to_string()),
+        ));
+
+        assert!(app.handle_session_switch_drain(&mut ui_state, &result, &receiver));
+        assert_eq!(ui_state.status, "switch failed");
+        assert!(lines.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn tui_new_session_reports_one_transition_and_one_title_clear() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let active = app.state.session_manager.open("active-session").unwrap();
+        app.state.current_session = Some(active);
+        let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
+        app.state = app
+            .state
+            .clone()
+            .with_herdr_reporter(Some(owner.reporter()));
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(!app.submit("/new".to_string(), &mut ui_state, &receiver, test_area()));
+
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 2);
+        let transition = serde_json::from_str::<serde_json::Value>(&lines[0]).unwrap();
+        let clear = serde_json::from_str::<serde_json::Value>(&lines[1]).unwrap();
+        assert_eq!(transition["method"], "pane.report_agent_session");
+        assert_eq!(transition["params"]["session_start_source"], "new");
+        assert_eq!(clear["method"], "pane.report_metadata");
+        assert_eq!(clear["params"]["clear_title"], true);
     }
 }

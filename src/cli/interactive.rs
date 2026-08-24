@@ -5,9 +5,11 @@ use crate::{
     sessions::{Session, SessionManager},
     shell::{ShellState, run_repl, run_tty_repl},
 };
+
 use anyhow::Result;
 use std::io::{self, IsTerminal, Write};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_interactive(
     config: EffectiveConfig,
     instructions: Vec<crate::instructions::InstructionFile>,
@@ -16,6 +18,7 @@ pub(super) fn run_interactive(
     manager: SessionManager,
     active_session: Option<Session>,
     cwd: std::path::PathBuf,
+    herdr_reporter: Option<crate::herdr::HerdrReporter>,
 ) -> Result<()> {
     let stdin = io::stdin();
     let stdin_is_tty = stdin.is_terminal();
@@ -34,7 +37,9 @@ pub(super) fn run_interactive(
         model,
         config.auth_state(),
     )
-    .with_config(config.clone());
+    .with_config(config.clone())
+    .with_herdr_reporter(herdr_reporter);
+
     let mut prompt_context = InteractivePromptContext {
         fallback_config: &config,
         instructions: &instructions,
@@ -85,6 +90,7 @@ impl InteractivePromptContext<'_> {
         config.model = Some(state.model.clone());
         let mut sink = super::CliOutputSink::with_mode(writer, self.mode)
             .suppress_session_header(self.rich_header_rendered);
+        let title_notifier = state.session_title_notifier();
         let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(prompt).is_some();
         let result = if is_bash_mode {
             crate::agent::runner::run_bash_mode_once(
@@ -98,7 +104,9 @@ impl InteractivePromptContext<'_> {
                     output_sink: Some(&mut sink),
                     selected_primary_agent: None,
                     cancellation: None,
-                    session_title_notifier: None,
+                    session_title_notifier: title_notifier.clone(),
+                    herdr_reporter: state.herdr_reporter.clone(),
+
                     invocation_mode: crate::output::InvocationMode::Shell,
                     disabled_tools: None,
                     disabled_subagent_profiles: None,
@@ -108,6 +116,10 @@ impl InteractivePromptContext<'_> {
             )
         } else {
             if !state.auth_state.is_ready() {
+                crate::agent::report_preflight_blocked(
+                    crate::output::InvocationMode::Shell,
+                    state.herdr_reporter.clone(),
+                );
                 let message = format!(
                     "provider not configured for '{}'; run /login openai-codex or configure a custom provider with /login custom-provider",
                     state.auth_state.provider()
@@ -131,7 +143,8 @@ impl InteractivePromptContext<'_> {
                     output_sink: Some(&mut sink),
                     selected_primary_agent: None,
                     cancellation: None,
-                    session_title_notifier: None,
+                    session_title_notifier: title_notifier,
+                    herdr_reporter: state.herdr_reporter.clone(),
                     invocation_mode: crate::output::InvocationMode::Shell,
                     disabled_tools: None,
                     disabled_subagent_profiles: None,
@@ -165,6 +178,7 @@ mod tests {
     use super::*;
     use crate::{
         config::{AuthState, McPaths},
+        herdr::HerdrOwner,
         providers::OPENAI_CODEX_PROVIDER,
     };
 
@@ -185,6 +199,7 @@ mod tests {
             paths: McPaths::from_root(temp.path().join("mc")),
         };
         let skills = crate::skills::SkillDiscovery::default();
+        let (owner, lines) = HerdrOwner::new_for_test();
         let mut state = ShellState::new(
             manager,
             Some(session.clone()),
@@ -194,7 +209,8 @@ mod tests {
                 provider: OPENAI_CODEX_PROVIDER.to_string(),
             },
         )
-        .with_config(config.clone());
+        .with_config(config.clone())
+        .with_herdr_reporter(Some(owner.reporter()));
         let mut context = InteractivePromptContext {
             fallback_config: &config,
             instructions: &[],
@@ -214,6 +230,25 @@ mod tests {
         assert_eq!(events[0].event_type, "diagnostic");
         assert_eq!(events[0].payload["level"], "error");
         assert_eq!(events[0].payload["message"], message);
+        let statuses = lines
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap();
+                (
+                    value["params"]["state"].as_str().unwrap().to_string(),
+                    value["params"]["message"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            statuses,
+            vec![
+                ("working".to_string(), "thinking".to_string()),
+                ("blocked".to_string(), "needs attention".to_string()),
+            ]
+        );
     }
 
     #[test]

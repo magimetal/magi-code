@@ -772,7 +772,7 @@ fn prior_tool_protocol_activity_suppresses_later_completion_recovery() {
         )
         .unwrap();
 
-    assert_eq!(output.text, format!("{RESPONSE}"));
+    assert_eq!(output.text, RESPONSE);
     assert_eq!(provider.requests().len(), 2);
     assert!(!session.read_events().unwrap().iter().any(|event| {
         event.event_type == "user_input"

@@ -111,6 +111,7 @@ pub(crate) struct TuiSessionConfig {
     pub(crate) active_session: Option<Session>,
     pub(crate) cwd: PathBuf,
     pub(crate) initial_prompt: Option<String>,
+    pub(crate) herdr_reporter: Option<crate::herdr::HerdrReporter>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

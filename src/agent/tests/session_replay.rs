@@ -1,5 +1,36 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum BashCancelPoint {
+    ToolStarted,
+    ToolResult,
+}
+
+struct BashCancelSink {
+    cancel: Arc<AtomicBool>,
+    point: BashCancelPoint,
+}
+
+impl AgentOutputSink for BashCancelSink {
+    fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        let should_cancel = match self.point {
+            BashCancelPoint::ToolStarted => matches!(event, OutputEvent::ToolStarted { .. }),
+            BashCancelPoint::ToolResult => matches!(event, OutputEvent::ToolResult { .. }),
+        };
+        if should_cancel {
+            self.cancel.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
 #[test]
 fn provider_response_identity_warning_is_emitted_once_and_persisted() {
     use crate::providers::error::ResponseAttemptIdentity;
@@ -1863,6 +1894,7 @@ fn bash_mode_runner_emits_transient_tool_events_without_auth_or_session_persiste
     let session = manager.create().unwrap();
     let skills = SkillDiscovery::default();
     let mut sink = CapturingOutputSink::default();
+    let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
 
     let output = runner::run_bash_mode_once(
         &config,
@@ -1876,6 +1908,8 @@ fn bash_mode_runner_emits_transient_tool_events_without_auth_or_session_persiste
             selected_primary_agent: None,
             cancellation: None,
             session_title_notifier: None,
+            herdr_reporter: Some(herdr_owner.reporter()),
+
             invocation_mode: crate::output::InvocationMode::Shell,
             disabled_tools: None,
             disabled_subagent_profiles: None,
@@ -1908,6 +1942,13 @@ fn bash_mode_runner_emits_transient_tool_events_without_auth_or_session_persiste
     assert!(sink.outputs.iter().any(|event| matches!(event, OutputEvent::ToolResult { call, result, .. } if call.name == "bash" && result.metadata["stdout"] == "hi")));
     let events = session.read_events().unwrap();
     assert!(events.is_empty(), "events: {events:?}");
+    assert_eq!(
+        herdr_statuses(&herdr_lines),
+        vec![
+            ("working".to_string(), "running bash".to_string()),
+            ("idle".to_string(), "done".to_string()),
+        ]
+    );
 }
 
 #[test]
@@ -1930,6 +1971,7 @@ fn bash_mode_runner_failure_stays_transient_to_session() {
     let session = manager.create().unwrap();
     let skills = SkillDiscovery::default();
     let mut sink = CapturingOutputSink::default();
+    let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
 
     let output = runner::run_bash_mode_once(
         &config,
@@ -1943,6 +1985,8 @@ fn bash_mode_runner_failure_stays_transient_to_session() {
             selected_primary_agent: None,
             cancellation: None,
             session_title_notifier: None,
+            herdr_reporter: Some(herdr_owner.reporter()),
+
             invocation_mode: crate::output::InvocationMode::Shell,
             disabled_tools: None,
             disabled_subagent_profiles: None,
@@ -1958,6 +2002,26 @@ fn bash_mode_runner_failure_stays_transient_to_session() {
     assert!(sink.outputs.iter().any(|event| matches!(event, OutputEvent::ToolResult { call, result, .. } if call.name == "bash" && result.metadata["exit_code"] == 7)));
     let events = session.read_events().unwrap();
     assert!(events.is_empty(), "events: {events:?}");
+    assert_eq!(
+        herdr_statuses(&herdr_lines),
+        vec![
+            ("working".to_string(), "running bash".to_string()),
+            ("blocked".to_string(), "needs attention".to_string()),
+        ]
+    );
+    let herdr_payload = herdr_lines.lock().unwrap().join("\n");
+    for forbidden in [
+        "printf err",
+        "exit 7",
+        "test-model",
+        "openai-codex",
+        "session",
+    ] {
+        assert!(
+            !herdr_payload.contains(forbidden),
+            "HERDR leaked {forbidden}"
+        );
+    }
 }
 
 #[test]
@@ -1970,6 +2034,7 @@ fn bash_mode_hook_diagnostic_stays_transient_to_session() {
             before_tool: vec![crate::config::HookDefinition {
                 label: Some("warn-hook".to_string()),
                 command: "printf hookfail >&2; exit 2".to_string(),
+                failure_policy: Some(crate::config::HookFailurePolicy::Block),
                 ..Default::default()
             }],
             ..Default::default()
@@ -1991,6 +2056,7 @@ fn bash_mode_hook_diagnostic_stays_transient_to_session() {
     let session = manager.create().unwrap();
     let skills = SkillDiscovery::default();
     let mut sink = CapturingOutputSink::default();
+    let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
 
     runner::run_bash_mode_once(
         &config,
@@ -2004,6 +2070,8 @@ fn bash_mode_hook_diagnostic_stays_transient_to_session() {
             selected_primary_agent: None,
             cancellation: None,
             session_title_notifier: None,
+            herdr_reporter: Some(herdr_owner.reporter()),
+
             invocation_mode: crate::output::InvocationMode::Shell,
             disabled_tools: None,
             disabled_subagent_profiles: None,
@@ -2018,6 +2086,205 @@ fn bash_mode_hook_diagnostic_stays_transient_to_session() {
     ));
     let events = session.read_events().unwrap();
     assert!(events.is_empty(), "events: {events:?}");
+    assert_eq!(
+        herdr_statuses(&herdr_lines),
+        vec![
+            ("working".to_string(), "running bash".to_string()),
+            ("blocked".to_string(), "needs attention".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn bash_mode_initial_cancellation_reports_cancelled_without_running() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let config = crate::config::EffectiveConfig {
+        provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+        model: Some("test-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: std::collections::BTreeMap::new(),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: None,
+        paths: crate::config::McPaths::from_root(temp.path().join("mc")),
+    };
+    let cancel = Arc::new(AtomicBool::new(true));
+    let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
+
+    let error = runner::run_bash_mode_once(
+        &config,
+        &SkillDiscovery::default(),
+        runner::ProviderRunOptions {
+            settings: Some(crate::config::Settings::default()),
+            prompt: "!printf hi",
+            session: None,
+            cwd: temp.path(),
+            output_sink: None,
+            selected_primary_agent: None,
+            cancellation: Some(cancel),
+            session_title_notifier: None,
+            herdr_reporter: Some(herdr_owner.reporter()),
+            invocation_mode: crate::output::InvocationMode::Shell,
+            disabled_tools: None,
+            disabled_subagent_profiles: None,
+            subagent_profile_discovery: None,
+            mcp: None,
+        },
+    )
+    .unwrap_err();
+
+    assert!(is_run_canceled(&error));
+    assert_eq!(
+        herdr_statuses(&herdr_lines),
+        vec![("idle".to_string(), "cancelled".to_string())]
+    );
+}
+
+#[test]
+fn bash_mode_cancellation_during_tool_is_cancelled() {
+    for point in [BashCancelPoint::ToolStarted, BashCancelPoint::ToolResult] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = crate::config::EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("test-model".to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: None,
+            paths: crate::config::McPaths::from_root(temp.path().join("mc")),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut sink = BashCancelSink {
+            cancel: Arc::clone(&cancel),
+            point,
+        };
+        let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
+
+        let error = runner::run_bash_mode_once(
+            &config,
+            &SkillDiscovery::default(),
+            runner::ProviderRunOptions {
+                settings: Some(crate::config::Settings::default()),
+                prompt: "!printf hi",
+                session: None,
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                selected_primary_agent: None,
+                cancellation: Some(cancel),
+                session_title_notifier: None,
+                herdr_reporter: Some(herdr_owner.reporter()),
+                invocation_mode: crate::output::InvocationMode::Shell,
+                disabled_tools: None,
+                disabled_subagent_profiles: None,
+                subagent_profile_discovery: None,
+                mcp: None,
+            },
+        )
+        .unwrap_err();
+
+        assert!(is_run_canceled(&error));
+        assert_eq!(
+            herdr_statuses(&herdr_lines),
+            vec![
+                ("working".to_string(), "running bash".to_string()),
+                ("idle".to_string(), "cancelled".to_string()),
+            ]
+        );
+    }
+}
+
+#[test]
+fn bash_mode_parse_failure_reports_blocked_without_running() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let config = crate::config::EffectiveConfig {
+        provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+        model: Some("test-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: std::collections::BTreeMap::new(),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: None,
+        paths: crate::config::McPaths::from_root(temp.path().join("mc")),
+    };
+    let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
+
+    let error = runner::run_bash_mode_once(
+        &config,
+        &SkillDiscovery::default(),
+        runner::ProviderRunOptions {
+            settings: Some(crate::config::Settings::default()),
+            prompt: "not bash",
+            session: None,
+            cwd: temp.path(),
+            output_sink: None,
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            herdr_reporter: Some(herdr_owner.reporter()),
+            invocation_mode: crate::output::InvocationMode::Shell,
+            disabled_tools: None,
+            disabled_subagent_profiles: None,
+            subagent_profile_discovery: None,
+            mcp: None,
+        },
+    )
+    .unwrap_err();
+
+    assert!(error.to_string().contains("bash-mode prompt"));
+    assert_eq!(
+        herdr_statuses(&herdr_lines),
+        vec![("blocked".to_string(), "needs attention".to_string())]
+    );
+}
+
+#[test]
+fn bash_mode_output_setup_failure_reports_blocked_without_running() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let config = crate::config::EffectiveConfig {
+        provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+        model: Some("test-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: std::collections::BTreeMap::new(),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: None,
+        paths: crate::config::McPaths::from_root(temp.path().join("mc")),
+    };
+    let mut sink = FailingOutputSink::new(SinkFailurePoint::ActivityStarted);
+    let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
+
+    let error = runner::run_bash_mode_once(
+        &config,
+        &SkillDiscovery::default(),
+        runner::ProviderRunOptions {
+            settings: Some(crate::config::Settings::default()),
+            prompt: "!printf hi",
+            session: None,
+            cwd: temp.path(),
+            output_sink: Some(&mut sink),
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            herdr_reporter: Some(herdr_owner.reporter()),
+            invocation_mode: crate::output::InvocationMode::Shell,
+            disabled_tools: None,
+            disabled_subagent_profiles: None,
+            subagent_profile_discovery: None,
+            mcp: None,
+        },
+    )
+    .unwrap_err();
+
+    assert_eq!(error.to_string(), "sink activity broke");
+    assert_eq!(
+        herdr_statuses(&herdr_lines),
+        vec![("blocked".to_string(), "needs attention".to_string())]
+    );
 }
 
 #[test]
@@ -2083,4 +2350,125 @@ fn oversized_failed_turn_replays_completed_tool_pairs_and_excludes_unpaired_call
             .iter()
             .any(|diagnostic| diagnostic.contains("skipped_partial_historical_turn"))
     );
+}
+
+#[test]
+fn herdr_unknown_provider_tool_name_is_generic_and_not_leaked() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let marker = "private_prompt_marker_7f3a";
+    let provider = ScriptedProvider::new(vec![
+        vec![tool_call("unknown_call", marker, json!({})), done()],
+        text_done("complete"),
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
+
+    let output = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                tools: Some(&tools),
+                herdr_reporter: Some(herdr_owner.reporter()),
+                ..run_request("prompt", temp.path())
+            },
+        )
+        .unwrap();
+
+    assert!(output.text.contains("complete"));
+    assert_eq!(
+        herdr_statuses(&herdr_lines),
+        vec![
+            ("working".to_string(), "thinking".to_string()),
+            ("working".to_string(), "running tool".to_string()),
+            ("idle".to_string(), "done".to_string()),
+        ]
+    );
+    let herdr_payload = herdr_lines.lock().unwrap().join("\n");
+    assert!(
+        !herdr_payload.contains(marker),
+        "HERDR leaked provider tool name"
+    );
+}
+
+#[test]
+fn herdr_primary_cancellation_after_completed_tool_result_reports_cancelled() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
+    let provider = ScriptedProvider::new(vec![read_done("completed_read")]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut sink = BashCancelSink {
+        cancel: Arc::clone(&cancel),
+        point: BashCancelPoint::ToolResult,
+    };
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
+
+    let error = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                tools: Some(&tools),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::new(cancel),
+                herdr_reporter: Some(herdr_owner.reporter()),
+                ..run_request("read file", temp.path())
+            },
+        )
+        .unwrap_err();
+
+    assert!(is_run_canceled(&error));
+    assert_eq!(provider.requests().len(), 1);
+    assert_eq!(
+        herdr_statuses(&herdr_lines),
+        vec![
+            ("working".to_string(), "thinking".to_string()),
+            ("working".to_string(), "running read".to_string()),
+            ("idle".to_string(), "cancelled".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn bash_mode_subagent_invocation_is_silent_to_herdr() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let config = crate::config::EffectiveConfig {
+        provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+        model: Some("test-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: std::collections::BTreeMap::new(),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: None,
+        paths: crate::config::McPaths::from_root(temp.path().join("mc")),
+    };
+    let (herdr_owner, herdr_lines) = crate::herdr::HerdrOwner::new_for_test();
+
+    let output = runner::run_bash_mode_once(
+        &config,
+        &SkillDiscovery::default(),
+        runner::ProviderRunOptions {
+            settings: Some(crate::config::Settings::default()),
+            prompt: "!printf hi",
+            session: None,
+            cwd: temp.path(),
+            output_sink: None,
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            herdr_reporter: Some(herdr_owner.reporter()),
+            invocation_mode: crate::output::InvocationMode::Subagent,
+            disabled_tools: None,
+            disabled_subagent_profiles: None,
+            subagent_profile_discovery: None,
+            mcp: None,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(output.tool_results.len(), 1);
+    assert!(output.tool_results[0].success);
+    assert!(herdr_lines.lock().unwrap().is_empty());
 }

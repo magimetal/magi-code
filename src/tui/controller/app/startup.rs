@@ -1933,6 +1933,7 @@ mod tests {
                 manager: SessionManager::new(temp.path().join("sessions")),
                 active_session: None,
                 cwd: temp.path().to_path_buf(),
+                herdr_reporter: None,
             },
             sender,
         );
