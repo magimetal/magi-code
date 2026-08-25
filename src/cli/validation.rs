@@ -11,6 +11,11 @@ pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
             "subcommands cannot be combined with --print; use one mode per invocation",
         ));
     }
+    if args.theme.is_some() {
+        return Err(usage_error(
+            "subcommands cannot be combined with --theme; appearance is only used by normal startup",
+        ));
+    }
     if args.tui {
         return Err(usage_error(
             "subcommands cannot be combined with --tui; use one mode per invocation",
@@ -105,6 +110,11 @@ pub(super) fn validate_dump_prompt_launch(args: &CliArgs) -> AppResult<()> {
     if args.no_session {
         return Err(usage_error(
             "--dump-prompt cannot be combined with --no-session; dump mode never creates sessions",
+        ));
+    }
+    if args.theme.is_some() {
+        return Err(usage_error(
+            "--dump-prompt cannot be combined with --theme; dump mode does not render presentation",
         ));
     }
     if args.model.is_some() {

@@ -31,19 +31,21 @@ pub use hooks::{
 pub use paths::McPaths;
 #[cfg(test)]
 pub(crate) use settings::selected_primary_agent;
+pub(crate) use settings::set_appearance_theme;
 pub(crate) use settings::set_selected_model;
 #[allow(deprecated)]
 pub use settings::{
-    AnthropicCacheTtl, AutoCompactionSettings, BashToolSettings, CompactionSettings,
-    DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS, DiagnosticsToolSettings,
-    FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings, InstructionsSettings,
-    IntegrationsSettings, LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig,
-    McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig, OpenAiCodexSettings,
-    ProviderStreamSettings, ReadToolSettings, ReferencesToolSettings, RepoMapToolSettings,
-    SelectedModelSettings, SessionSettings, SessionTitleSettings, Settings, SettingsListKind,
-    SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
-    ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
-    ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
+    AnthropicCacheTtl, AppearanceSettings, AutoCompactionSettings, BashToolSettings,
+    CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS,
+    DiagnosticsToolSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings,
+    HerdrSettings, InstructionsSettings, IntegrationsSettings, LspServerConfig, LspServersSettings,
+    LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,
+    McpStdioServerConfig, OpenAiCodexSettings, ProviderStreamSettings, ReadToolSettings,
+    ReferencesToolSettings, RepoMapToolSettings, SelectedModelSettings, SessionSettings,
+    SessionTitleSettings, Settings, SettingsListKind, SettingsScope, SkillsSettings,
+    SubagentsSettings, SubagentsToolSettings, TextVerbosity, ToolOutputCompressionSettings,
+    ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
+    ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, ensure_settings_schema_files,
@@ -312,17 +314,15 @@ pub(crate) fn resolve_output_style_for_stdout(
     cli_color: Option<ColorChoice>,
     stdout_is_tty: bool,
 ) -> (bool, bool) {
-    let color_enabled = match cli_color {
-        Some(ColorChoice::Always) => true,
-        Some(ColorChoice::Never) => false,
-        Some(ColorChoice::Auto) => stdout_is_tty,
-        None => {
-            !settings.no_color.unwrap_or(false)
-                && env::var_os("NO_COLOR").is_none()
-                && stdout_is_tty
-        }
-    };
-    (color_enabled, stdout_is_tty)
+    let policy = crate::appearance::resolve_color_policy_from_env(
+        settings.no_color,
+        cli_color,
+        stdout_is_tty,
+        env::var_os("NO_COLOR").is_some(),
+        env::var("COLORTERM").ok().as_deref(),
+        env::var("TERM").ok().as_deref(),
+    );
+    (policy.color_enabled, policy.unicode_enabled)
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

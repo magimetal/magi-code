@@ -1,5 +1,39 @@
 use super::*;
 
+#[derive(Debug)]
+struct PendingThemeSave {
+    request_id: u64,
+    theme_id: String,
+    revision: u64,
+}
+
+#[derive(Debug)]
+struct ThemePickerRuntime {
+    opening_appearance: crate::appearance::RuntimeAppearance,
+    opening_revision: u64,
+    catalog: Option<crate::appearance::ThemeCatalog>,
+    preview_appearance: crate::appearance::RuntimeAppearance,
+    preview_revision: u64,
+}
+
+#[derive(Debug)]
+struct ThemeWorker {
+    request_id: u64,
+    kind: ThemeWorkerKind,
+    handle: JoinHandle<ThemeWorkerResult>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThemeWorkerKind {
+    Catalog,
+    Save,
+}
+
+#[derive(Debug)]
+struct ThemeWorkerResult {
+    delivery: Result<(), String>,
+}
+
 #[derive(Debug, Default)]
 struct DrainLoopBudgetState {
     draw_before_next_drain: bool,
@@ -191,6 +225,9 @@ impl MissionControlApp {
         context: PostDrainContext<'_>,
     ) -> Result<PostDrainProcessing> {
         let mut redraw_requested = false;
+        if self.reap_theme_workers(ui_state) {
+            redraw_requested = true;
+        }
         if self.reap_fast_mode_persistence_workers(ui_state) {
             redraw_requested = true;
         }
@@ -199,6 +236,18 @@ impl MissionControlApp {
         }
         if self.handle_model_catalog_drain(ui_state, &drain_outcome.result) {
             redraw_requested = true;
+        }
+        for (request_id, result) in std::mem::take(&mut drain_outcome.result.theme_catalog_loaded) {
+            if self.handle_theme_catalog(ui_state, request_id, result) {
+                redraw_requested = true;
+            }
+        }
+        for (request_id, id, revision, result) in
+            std::mem::take(&mut drain_outcome.result.theme_persisted)
+        {
+            if self.handle_theme_persisted(ui_state, request_id, id, revision, result) {
+                redraw_requested = true;
+            }
         }
 
         // The control receiver is intentionally handled before terminal input
@@ -450,6 +499,8 @@ enum PendingModelCatalogConsumer {
 pub(crate) struct MissionControlApp {
     pub(crate) config: EffectiveConfig,
     pub(crate) settings: crate::config::Settings,
+    pub(crate) appearance: crate::appearance::RuntimeAppearance,
+    pub(crate) theme_cli_override: bool,
     pub(crate) instructions: Vec<InstructionFile>,
     pub(crate) discovered_skills: SkillDiscovery,
     pub(crate) subagent_profile_discovery: crate::subagents::profiles::SubagentProfileDiscovery,
@@ -498,13 +549,19 @@ pub(crate) struct MissionControlApp {
     fast_mode_persistence_shutdown: Arc<AtomicBool>,
     fast_mode_persistence_workers: Vec<FastModePersistenceWorker>,
     retained_fast_mode_persistence_failure: Option<RetainedFastModePersistenceFailure>,
-
-    #[cfg(test)]
-    fast_mode_persistence_test_injection: Option<FastModePersistenceTestInjection>,
+    theme_catalog: Option<crate::appearance::ThemeCatalog>,
+    theme_catalog_request_id: u64,
+    theme_picker_runtime: Option<ThemePickerRuntime>,
+    theme_workers: Vec<ThemeWorker>,
+    pending_theme_save: Option<PendingThemeSave>,
+    next_theme_request_id: u64,
+    theme_revision: u64,
     startup_prompt_launch_in_progress: bool,
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
     #[cfg(any(test, debug_assertions))]
+    #[cfg(test)]
+    fast_mode_persistence_test_injection: Option<FastModePersistenceTestInjection>,
     tui_perf_enabled: bool,
 }
 
@@ -516,12 +573,15 @@ mod modals;
 mod reducer;
 mod startup;
 mod submit;
+mod theme;
 mod workers;
 use startup::{PendingStartupPrompt, draw_initial_frame, initial_prompt_text_and_cursor};
 
 impl MissionControlApp {
     pub(crate) fn new(config: TuiSessionConfig, events: Sender<TuiEvent>) -> Self {
         let config = config;
+        let appearance = config.appearance;
+        let theme_cli_override = config.theme_cli_override;
         let initial_prompt = config.initial_prompt.clone();
         let herdr_reporter = config.herdr_reporter;
         let model = config
@@ -541,8 +601,10 @@ impl MissionControlApp {
         Self {
             config: config.config,
             settings: config.settings,
-            instructions: config.instructions,
+            appearance,
+            theme_cli_override,
             discovered_skills: config.discovered_skills,
+            instructions: config.instructions,
             subagent_profile_discovery:
                 crate::subagents::profiles::SubagentProfileDiscovery::default(),
             skills: config.skills,
@@ -588,13 +650,19 @@ impl MissionControlApp {
             pending_session_switch: None,
             next_fast_mode_request_id: 0,
             pending_fast_mode: None,
+            retained_fast_mode_persistence_failure: None,
             fast_mode_persistence_shutdown: Arc::new(AtomicBool::new(false)),
             fast_mode_persistence_workers: Vec::new(),
-            retained_fast_mode_persistence_failure: None,
-
+            theme_catalog: None,
+            theme_catalog_request_id: 0,
+            theme_picker_runtime: None,
+            theme_workers: Vec::new(),
+            pending_theme_save: None,
+            next_theme_request_id: 0,
+            theme_revision: 0,
+            startup_prompt_launch_in_progress: false,
             #[cfg(test)]
             fast_mode_persistence_test_injection: None,
-            startup_prompt_launch_in_progress: false,
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
             #[cfg(any(test, debug_assertions))]
@@ -810,7 +878,12 @@ impl MissionControlApp {
             provider,
             model,
             provider_ready: self.state.auth_state.is_ready(),
-            color_enabled: !self.config.no_color,
+            color_enabled: self.appearance.policy.color_enabled,
+            reduced_motion: self.appearance.reduced_motion,
+            theme: crate::tui::theme::MissionControlTheme::from_runtime_appearance(
+                &self.appearance,
+                0,
+            ),
             fast_mode_enabled: self.settings.openai_codex.fast_mode,
             fast_mode_capable: false,
             fast_mode_effective: false,
@@ -1163,6 +1236,8 @@ impl MissionControlApp {
                         &input_events.receiver,
                         &mut pending_input_events,
                     );
+                    // Mouse handling is strictly UI-local. Worker ownership is reaped by the
+                    // bounded drain path or terminal cleanup, never from input handling.
                     // Coalesced scroll records were accepted at the same time
                     // as this event and are handled by this one Loading-policy
                     // turn, so retire them from the finite boundary too.
@@ -1400,6 +1475,8 @@ pub(super) mod tests {
                     paths: test_paths(temp.path()),
                 },
                 settings: crate::config::Settings::default(),
+                appearance: crate::appearance::RuntimeAppearance::default(),
+                theme_cli_override: false,
                 initial_prompt: None,
                 instructions: Vec::new(),
                 discovered_skills: SkillDiscovery::default(),
@@ -2564,6 +2641,43 @@ pub(super) mod tests {
         assert!(app.worker.is_none());
     }
 
+    use std::sync::Mutex;
+    #[test]
+    fn cleanup_joins_theme_worker_after_terminal_restoration() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let guard =
+            crate::tui::terminal::test_guard_with_restore_probe(Arc::clone(&calls)).unwrap();
+        let worker_calls = Arc::clone(&calls);
+        app.theme_workers.push(ThemeWorker {
+            request_id: 1,
+            kind: ThemeWorkerKind::Catalog,
+            handle: thread::spawn(move || {
+                while !worker_calls.lock().unwrap().contains(&"terminal restored") {
+                    thread::yield_now();
+                }
+                worker_calls.lock().unwrap().push("theme worker ran");
+                ThemeWorkerResult { delivery: Ok(()) }
+            }),
+        });
+        drop(guard);
+        app.cleanup_after_run().unwrap();
+        let calls = calls.lock().unwrap();
+        let restored = calls
+            .iter()
+            .position(|call| *call == "terminal restored")
+            .unwrap();
+        let worker = calls
+            .iter()
+            .position(|call| *call == "theme worker ran")
+            .unwrap();
+        assert!(
+            worker > restored,
+            "theme worker joined before terminal restoration: {calls:?}"
+        );
+    }
     #[test]
     fn cleanup_after_run_reports_fast_mode_persistence_error() {
         let temp = tempfile::TempDir::new().unwrap();

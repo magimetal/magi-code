@@ -62,6 +62,9 @@ pub(crate) fn mouse_scroll_batch(
     terminal_area: ratatui::layout::Rect,
     state: &state::MissionControlState,
 ) -> Option<MouseScrollBatch> {
+    if state.theme_picker_visible() {
+        return None;
+    }
     use crossterm::event::MouseEventKind;
     if !matches!(
         mouse.kind,
@@ -139,6 +142,9 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
 ) -> MouseHandlingResult {
     use crossterm::event::{MouseButton, MouseEventKind};
 
+    if state.theme_picker_visible() {
+        return MouseHandlingResult::changed(false);
+    }
     if state.session_picker_visible() {
         let changed = match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {

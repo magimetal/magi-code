@@ -1,9 +1,9 @@
 use super::{
-    hotkey_line, render_scroll_view_persistent_with_metrics, transcript_scroll_view_content_width,
+    hotkey_line_with_theme, render_scroll_view_persistent_with_metrics_and_theme,
+    transcript_scroll_view_content_width,
 };
-use crate::tui::{
-    PADDED_INLINE_SEPARATOR, layout::TuiPane, state::MissionControlState, theme::MATRIX_GREEN,
-};
+use crate::tui::theme::MissionControlTheme;
+use crate::tui::{PADDED_INLINE_SEPARATOR, layout::TuiPane, state::MissionControlState};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -13,7 +13,8 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    frame.render_widget(Block::default().style(MATRIX_GREEN.pane()), area);
+    let theme = state.theme;
+    frame.render_widget(Block::default().style(theme.pane()), area);
     let title_area = super::transcript_title_area_for_pane(area);
     let text_area = super::transcript_text_area_for_pane(area);
     let visible_rows = text_area.height;
@@ -21,7 +22,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     let visible = state.visible_transcript_lines(wrap_width, visible_rows);
     if title_area.width > 0 && title_area.height > 0 {
         frame.render_widget(
-            Paragraph::new(transcript_title(state)).style(MATRIX_GREEN.pane()),
+            Paragraph::new(transcript_title(state)).style(theme.pane()),
             title_area,
         );
     }
@@ -35,7 +36,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             0,
             crate::tui::transcript::usize_to_u16_saturating(visible.scroll_offset),
         ));
-    render_scroll_view_persistent_with_metrics(
+    render_scroll_view_persistent_with_metrics_and_theme(
         frame,
         text_area,
         transcript_scroll_view_content_width(text_area),
@@ -50,9 +51,10 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         visible.scrollbar.position,
         visible.scrollbar.viewport_length,
         Paragraph::new(visible.lines)
-            .style(MATRIX_GREEN.pane())
+            .style(theme.pane())
             .wrap(Wrap { trim: false }),
         &state.scroll_views.transcript,
+        theme,
     );
 }
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
@@ -64,7 +66,11 @@ fn transcript_title(state: &MissionControlState) -> Line<'static> {
             state.footer_session
         )
     };
-    hotkey_line(text, MATRIX_GREEN.title(state.is_transcript_focused()))
+    hotkey_line_with_theme(
+        state.theme,
+        text,
+        state.theme.title(state.is_transcript_focused()),
+    )
 }
 
 #[cfg(test)]
@@ -113,8 +119,12 @@ fn selected_transcript_visual_lines(
                 visual_line
             } else {
                 let mut visual_line = visual_line;
-                visual_line.line =
-                    visual_line_with_selection(&visual_line, start - line_start, end - line_start);
+                visual_line.line = visual_line_with_selection(
+                    &visual_line,
+                    start - line_start,
+                    end - line_start,
+                    state.theme,
+                );
                 visual_line
             }
         })
@@ -173,6 +183,7 @@ pub(in crate::tui) fn selected_visible_transcript_lines(
                 line_start_row,
                 rows,
                 width,
+                state.theme,
             );
             line_start_row = line_start_row.saturating_add(rows as isize);
             selected
@@ -192,6 +203,7 @@ fn visual_line_with_active_selection(
     line_start_row: isize,
     line_rows: usize,
     width: u16,
+    theme: MissionControlTheme,
 ) -> Line<'static> {
     if !visual_line.copyable || line_rows == 0 {
         return visual_line.line.clone();
@@ -260,7 +272,7 @@ fn visual_line_with_active_selection(
     if selected_copy_start >= selected_copy_end {
         visual_line.line.clone()
     } else {
-        visual_line_with_selection(visual_line, selected_copy_start, selected_copy_end)
+        visual_line_with_selection(visual_line, selected_copy_start, selected_copy_end, theme)
     }
 }
 
@@ -286,6 +298,7 @@ fn visual_line_with_selection(
     visual_line: &crate::tui::transcript_cards::TranscriptVisualLine,
     copy_start: usize,
     copy_end: usize,
+    theme: MissionControlTheme,
 ) -> Line<'static> {
     let rendered_text = crate::tui::transcript_cards::rendered_line_text(&visual_line.line);
     let copy_start = copy_start.min(visual_line.copy_text.len());
@@ -296,7 +309,7 @@ fn visual_line_with_selection(
         .saturating_add(display_width_for_prefix(&visual_line.copy_text, copy_end));
     let rendered_start = byte_index_for_display_column(&rendered_text, rendered_start_column);
     let rendered_end = byte_index_for_display_column(&rendered_text, rendered_end_column);
-    line_with_rendered_selection(&visual_line.line, rendered_start, rendered_end)
+    line_with_rendered_selection(&visual_line.line, rendered_start, rendered_end, theme)
 }
 
 fn display_width_for_prefix(text: &str, byte_end: usize) -> usize {
@@ -308,6 +321,7 @@ fn line_with_rendered_selection(
     line: &Line<'static>,
     selection_start: usize,
     selection_end: usize,
+    theme: MissionControlTheme,
 ) -> Line<'static> {
     if selection_start >= selection_end {
         return line.clone();
@@ -337,7 +351,7 @@ fn line_with_rendered_selection(
         if start < end {
             spans.push(Span::styled(
                 text[start..end].to_string(),
-                MATRIX_GREEN.selection(),
+                theme.selection(),
             ));
         }
         if end < text.len() {
@@ -423,8 +437,14 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let header = find_text(buffer, "✓ Read").expect("read header");
         let body = find_text(buffer, "src/lib.rs").expect("read body");
-        assert_eq!(buffer[header].bg, MATRIX_GREEN.panel_alt);
-        assert_eq!(buffer[body].bg, MATRIX_GREEN.panel);
+        assert_eq!(
+            buffer[header].bg,
+            MissionControlTheme::default().surface_panel_alt()
+        );
+        assert_eq!(
+            buffer[body].bg,
+            MissionControlTheme::default().surface_panel()
+        );
         assert!(find_text(buffer, "[view-activity]").is_none());
         assert!(find_text(buffer, "┌").is_none());
         assert!(find_text(buffer, "└").is_none());
@@ -632,9 +652,8 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let row_start = find_text(buffer, "entry 499").expect("latest entry visible");
         assert!(
-            (0..5)
-                .any(|offset| buffer[(row_start.0 + offset, row_start.1)].bg
-                    == MATRIX_GREEN.selection),
+            (0..5).any(|offset| buffer[(row_start.0 + offset, row_start.1)].bg
+                == MissionControlTheme::default().surface_selection()),
             "latest entry row should contain selected cells"
         );
     }
@@ -697,7 +716,9 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let selected_cells = (0..buffer.area.height)
             .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
-            .filter(|&(x, y)| buffer[(x, y)].bg == MATRIX_GREEN.selection)
+            .filter(|&(x, y)| {
+                buffer[(x, y)].bg == MissionControlTheme::default().surface_selection()
+            })
             .collect::<Vec<_>>();
         assert!(
             !selected_cells.is_empty(),
@@ -705,9 +726,8 @@ mod tests {
         );
         let row_start = find_text(buffer, "entry 499").expect("latest entry visible");
         assert!(
-            (0..9)
-                .any(|offset| buffer[(row_start.0 + offset, row_start.1)].bg
-                    == MATRIX_GREEN.selection),
+            (0..9).any(|offset| buffer[(row_start.0 + offset, row_start.1)].bg
+                == MissionControlTheme::default().surface_selection()),
             "latest entry row should contain selected cells"
         );
     }
@@ -843,7 +863,10 @@ mod tests {
             .iter()
             .find(|span| span.content.as_ref() == "[Alt-A]")
             .expect("Activity toggle hotkey");
-        assert_eq!(hotkey.style.fg, Some(MATRIX_GREEN.green_dim));
+        assert_eq!(
+            hotkey.style.fg,
+            Some(MissionControlTheme::default().text_dim())
+        );
     }
 
     #[test]
@@ -940,14 +963,26 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         let body = find_text(buffer, "User: hello").expect("body row");
-        assert_eq!(buffer[(body.0 - 1, body.1)].bg, MATRIX_GREEN.panel);
+        assert_eq!(
+            buffer[(body.0 - 1, body.1)].bg,
+            MissionControlTheme::default().surface_panel()
+        );
         for offset in 0..6 {
-            assert_eq!(buffer[(body.0 + offset, body.1)].bg, MATRIX_GREEN.panel);
+            assert_eq!(
+                buffer[(body.0 + offset, body.1)].bg,
+                MissionControlTheme::default().surface_panel()
+            );
         }
         for offset in 6..11 {
-            assert_eq!(buffer[(body.0 + offset, body.1)].bg, MATRIX_GREEN.selection);
+            assert_eq!(
+                buffer[(body.0 + offset, body.1)].bg,
+                MissionControlTheme::default().surface_selection()
+            );
         }
-        assert_eq!(buffer[(body.0 + 11, body.1)].bg, MATRIX_GREEN.panel);
+        assert_eq!(
+            buffer[(body.0 + 11, body.1)].bg,
+            MissionControlTheme::default().surface_panel()
+        );
     }
 
     #[test]
@@ -985,14 +1020,26 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         let body = find_text(buffer, "User: hello").expect("body row");
-        assert_eq!(buffer[(body.0 - 1, body.1)].bg, MATRIX_GREEN.panel);
+        assert_eq!(
+            buffer[(body.0 - 1, body.1)].bg,
+            MissionControlTheme::default().surface_panel()
+        );
         for offset in 0..6 {
-            assert_eq!(buffer[(body.0 + offset, body.1)].bg, MATRIX_GREEN.panel);
+            assert_eq!(
+                buffer[(body.0 + offset, body.1)].bg,
+                MissionControlTheme::default().surface_panel()
+            );
         }
         for offset in 6..11 {
-            assert_eq!(buffer[(body.0 + offset, body.1)].bg, MATRIX_GREEN.selection);
+            assert_eq!(
+                buffer[(body.0 + offset, body.1)].bg,
+                MissionControlTheme::default().surface_selection()
+            );
         }
-        assert_eq!(buffer[(body.0 + 11, body.1)].bg, MATRIX_GREEN.panel);
+        assert_eq!(
+            buffer[(body.0 + 11, body.1)].bg,
+            MissionControlTheme::default().surface_panel()
+        );
     }
     #[test]
     fn compact_assistant_code_gutter_selection_renders_alpha_without_utf8_panic() {
@@ -1049,16 +1096,16 @@ mod tests {
         let row_start = find_text(buffer, "  │ alpha").expect("compact code row");
         assert_ne!(
             buffer[(row_start.0 + 2, row_start.1)].bg,
-            MATRIX_GREEN.selection
+            MissionControlTheme::default().surface_selection()
         );
         assert_ne!(
             buffer[(row_start.0 + 3, row_start.1)].bg,
-            MATRIX_GREEN.selection
+            MissionControlTheme::default().surface_selection()
         );
         for offset in 4..9 {
             assert_eq!(
                 buffer[(row_start.0 + offset, row_start.1)].bg,
-                MATRIX_GREEN.selection
+                MissionControlTheme::default().surface_selection()
             );
         }
     }
@@ -1104,13 +1151,13 @@ mod tests {
         for offset in [0, 2, 3] {
             assert_ne!(
                 buffer[(row_start.0 + offset, row_start.1)].bg,
-                MATRIX_GREEN.selection
+                MissionControlTheme::default().surface_selection()
             );
         }
         for offset in 4..9 {
             assert_eq!(
                 buffer[(row_start.0 + offset, row_start.1)].bg,
-                MATRIX_GREEN.selection
+                MissionControlTheme::default().surface_selection()
             );
         }
     }
@@ -1121,7 +1168,10 @@ mod tests {
         let keyboard = "\u{2328}\u{FE0F}";
         let copy_text = format!("x{family}{keyboard}e\u{0301}z");
         let visual_line = crate::tui::transcript_cards::TranscriptVisualLine {
-            line: Line::from(vec![Span::styled(copy_text.clone(), MATRIX_GREEN.pane())]),
+            line: Line::from(vec![Span::styled(
+                copy_text.clone(),
+                MissionControlTheme::default().pane(),
+            )]),
             copy_text: copy_text.clone(),
             copy_byte_range: None,
             copyable: true,
@@ -1132,11 +1182,12 @@ mod tests {
         let start = "x".len();
         let end = copy_text.len() - "z".len();
 
-        let selected = visual_line_with_selection(&visual_line, start, end);
+        let selected =
+            visual_line_with_selection(&visual_line, start, end, MissionControlTheme::default());
         let selected_spans = selected
             .spans
             .iter()
-            .filter(|span| span.style == MATRIX_GREEN.selection())
+            .filter(|span| span.style == MissionControlTheme::default().selection())
             .map(|span| span.content.as_ref())
             .collect::<Vec<_>>();
 
@@ -1259,7 +1310,7 @@ mod tests {
     fn line_has_selection(line: &Line<'static>) -> bool {
         line.spans
             .iter()
-            .any(|span| span.style == MATRIX_GREEN.selection())
+            .any(|span| span.style == MissionControlTheme::default().selection())
     }
 
     #[test]

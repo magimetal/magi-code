@@ -1,6 +1,10 @@
+#[cfg(test)]
+use super::themed_block;
 use super::{
-    bordered_block, hotkey_line, pane_text_area, render_scroll_view_persistent, themed_block,
+    bordered_block, hotkey_line_with_theme, pane_text_area,
+    render_scroll_view_persistent_with_theme, themed_block_with_theme,
 };
+use crate::tui::theme::MissionControlTheme;
 use crate::{
     output::{ActivityKind, redact_sensitive_text},
     rendering::DisplayLine,
@@ -9,7 +13,6 @@ use crate::{
         activity::disclosure_marker,
         normalize_inline_separators,
         state::{MissionControlState, activity_status_mark, compact_activity_metadata},
-        theme::MATRIX_GREEN,
     },
 };
 use ratatui::{
@@ -51,10 +54,11 @@ pub(crate) fn activity_tree_row_area(
 }
 
 fn activity_tree_text_area(area: Rect) -> Rect {
-    pane_text_area(themed_block("", false).inner(area))
+    pane_text_area(bordered_block().inner(area))
 }
 
 pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let theme = state.theme;
     let activity_focused = state.is_activity_tree_focused();
     let visible = state.cached_visible_nodes();
     let title = if area.width >= 29 {
@@ -63,9 +67,13 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
         " [Alt-A] hide Activity Tree "
     };
     let block = bordered_block()
-        .border_style(MATRIX_GREEN.border(activity_focused))
-        .style(MATRIX_GREEN.app())
-        .title(hotkey_line(title, MATRIX_GREEN.title(activity_focused)));
+        .border_style(theme.border(activity_focused))
+        .style(theme.app())
+        .title(hotkey_line_with_theme(
+            theme,
+            title,
+            theme.title(activity_focused),
+        ));
     frame.render_widget(block, area);
     let text_area = activity_tree_text_area(area);
     let visible_rows = text_area.height;
@@ -82,24 +90,24 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             };
             let prefix = "  ".repeat(*depth);
             let selected = index == state.selected;
-            let base_style = MATRIX_GREEN.label(selected, activity_focused);
+            let base_style = theme.label(selected, activity_focused);
             let metadata = compact_activity_metadata(&node.metadata.fields, 2);
             let mut spans = vec![
                 Span::styled(
                     format!("{} ", node.started_at.format("%H:%M:%S")),
-                    MATRIX_GREEN.dim(activity_focused),
+                    theme.dim(activity_focused),
                 ),
                 Span::styled(prefix, base_style),
                 Span::styled(
                     marker,
-                    MATRIX_GREEN
+                    theme
                         .dim(activity_focused)
-                        .bg(base_style.bg.unwrap_or(MATRIX_GREEN.background)),
+                        .bg(base_style.bg.unwrap_or(theme.surface_background())),
                 ),
                 Span::styled(" ", base_style),
                 Span::styled(
                     activity_status_mark(node.status),
-                    MATRIX_GREEN.status(node.status, selected, activity_focused),
+                    theme.status(node.status, selected, activity_focused),
                 ),
                 Span::styled(" ", base_style),
                 Span::styled(activity_tree_label(node), base_style),
@@ -107,9 +115,9 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             if !metadata.is_empty() {
                 spans.push(Span::styled(
                     PADDED_INLINE_SEPARATOR,
-                    MATRIX_GREEN.dim(activity_focused),
+                    theme.dim(activity_focused),
                 ));
-                spans.push(Span::styled(metadata, MATRIX_GREEN.muted(activity_focused)));
+                spans.push(Span::styled(metadata, theme.muted(activity_focused)));
             }
             lines.push(Line::from(spans));
         }
@@ -117,23 +125,26 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
     if lines.is_empty() && visible.is_empty() {
         lines.push(Line::from(Span::styled(
             "No activity yet. Type a prompt below.",
-            MATRIX_GREEN.dim(activity_focused),
+            theme.dim(activity_focused),
         )));
     }
-    render_scroll_view_persistent(
+    render_scroll_view_persistent_with_theme(
         frame,
         text_area,
         crate::tui::transcript::usize_to_u16_saturating(render_scroll),
         lines.len().try_into().unwrap_or(u16::MAX),
-        Paragraph::new(lines).style(MATRIX_GREEN.pane()),
+        Paragraph::new(lines).style(theme.pane()),
         &state.scroll_views.activity_tree,
+        theme,
     );
 }
 pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let theme = state.theme;
     let active = state.is_activity_detail_focused();
-    let block = themed_block("", active).title(hotkey_line(
+    let block = themed_block_with_theme(theme, "", active).title(hotkey_line_with_theme(
+        theme,
         " Selected Activity Detail [Alt-2] ",
-        MATRIX_GREEN.title(active),
+        theme.title(active),
     ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -148,7 +159,7 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         .saturating_sub(state.detail_body_viewport_rows(text_area.height, wrap_width));
     let summary_lines = summary_display_lines
         .into_iter()
-        .map(display_line_to_tui_line)
+        .map(|line| display_line_to_tui_line_with_theme(theme, line))
         .collect::<Vec<_>>();
     let body_height = text_area.height.saturating_sub(summary_height);
     let chunks = Layout::default()
@@ -157,7 +168,7 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         .split(text_area);
     frame.render_widget(
         Paragraph::new(summary_lines)
-            .style(MATRIX_GREEN.pane())
+            .style(theme.pane())
             .wrap(Wrap { trim: false }),
         chunks[0],
     );
@@ -178,20 +189,21 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
                 line
             }
         })
-        .map(display_line_to_tui_line)
+        .map(|line| display_line_to_tui_line_with_theme(theme, line))
         .collect::<Vec<_>>();
     frame.render_widget(
         Paragraph::new(body_lines)
-            .style(MATRIX_GREEN.pane())
+            .style(theme.pane())
             .wrap(Wrap { trim: false }),
         chunks[1],
     );
-    super::render_scrollbar(
+    super::render_scrollbar_with_theme(
         frame,
         chunks[1],
         content_height,
         body_offset,
         usize::from(body_height),
+        theme,
     );
 }
 
@@ -203,11 +215,19 @@ fn rendered_detail_lines(detail_text: &str) -> Vec<Line<'static>> {
         .collect()
 }
 
+#[cfg(test)]
 pub(in crate::tui::render) fn display_line_to_tui_line(line: DisplayLine) -> Line<'static> {
+    display_line_to_tui_line_with_theme(MissionControlTheme::default(), line)
+}
+
+pub(in crate::tui::render) fn display_line_to_tui_line_with_theme(
+    theme: MissionControlTheme,
+    line: DisplayLine,
+) -> Line<'static> {
     Line::from(
         line.spans
             .into_iter()
-            .map(|span| Span::styled(span.text, MATRIX_GREEN.display_role(span.role)))
+            .map(|span| Span::styled(span.text, theme.display_role(span.role)))
             .collect::<Vec<_>>(),
     )
 }
@@ -295,7 +315,7 @@ mod tests {
 
         assert_eq!(title.1, 0);
         assert!(find_text(&buffer, "2 Activities").is_none());
-        assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
+        assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
         assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
     }
 
@@ -312,7 +332,7 @@ mod tests {
         let hotkey = find_text(buffer, "[Alt-2]").expect("detail hotkey");
 
         assert_eq!(title.1, 0);
-        assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
+        assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
         assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
     }
 
@@ -541,10 +561,10 @@ mod tests {
         let lines = rendered_detail_lines(detail);
 
         assert_eq!(lines[0].spans[0].content.as_ref(), "Status: finished");
-        let file_header = MATRIX_GREEN.display_role(DisplayRole::DiffFileHeader);
-        let hunk_header = MATRIX_GREEN.display_role(DisplayRole::DiffHunkHeader);
-        let removed = MATRIX_GREEN.display_role(DisplayRole::DiffRemoved);
-        let inserted = MATRIX_GREEN.display_role(DisplayRole::DiffInserted);
+        let file_header = MissionControlTheme::default().display_role(DisplayRole::DiffFileHeader);
+        let hunk_header = MissionControlTheme::default().display_role(DisplayRole::DiffHunkHeader);
+        let removed = MissionControlTheme::default().display_role(DisplayRole::DiffRemoved);
+        let inserted = MissionControlTheme::default().display_role(DisplayRole::DiffInserted);
         assert!(lines.iter().any(|line| line.spans[0].content.as_ref()
             == "diff --git a/file.txt b/file.txt"
             && line.spans[0].style == file_header));

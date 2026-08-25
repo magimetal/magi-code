@@ -131,7 +131,7 @@ fn narrow_titles_keep_activity_toggle_affordance_visible() {
                 layout.pane_at(hotkey.0, hotkey.1),
                 Some(TuiPane::ActivityTree)
             );
-            assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
+            assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
         }
 
         state.toggle_activity_column();
@@ -148,7 +148,7 @@ fn narrow_titles_keep_activity_toggle_affordance_visible() {
                 layout.pane_at(hotkey.0, hotkey.1),
                 Some(TuiPane::Transcript)
             );
-            assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
+            assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
             assert!(
                 find_text_in_area(buffer, title_area, "Activity • Session:").is_some(),
                 "hidden title lost separator/session label at width {width}"
@@ -275,32 +275,68 @@ fn render_transcript_tints_non_assistant_body_text_by_role() {
     let buffer = terminal.backend().buffer();
 
     let user_body = find_text(buffer, "user body").unwrap();
-    assert_eq!(buffer[user_body].fg, MATRIX_GREEN.mint);
-    assert_eq!(buffer[user_body].bg, MATRIX_GREEN.panel);
+    assert_eq!(
+        buffer[user_body].fg,
+        MissionControlTheme::default().transcript_user_color()
+    );
+    assert_eq!(
+        buffer[user_body].bg,
+        MissionControlTheme::default().surface_panel()
+    );
     assert!(!buffer[user_body].modifier.contains(Modifier::DIM));
 
     let assistant_body = find_text(buffer, "assistant body").unwrap();
-    assert_eq!(buffer[assistant_body].fg, MATRIX_GREEN.text);
-    assert_eq!(buffer[assistant_body].bg, MATRIX_GREEN.panel);
+    assert_eq!(
+        buffer[assistant_body].fg,
+        MissionControlTheme::default().text_primary()
+    );
+    assert_eq!(
+        buffer[assistant_body].bg,
+        MissionControlTheme::default().surface_panel()
+    );
 
     let tool_body = find_text(buffer, "tool body").unwrap();
-    assert_eq!(buffer[tool_body].fg, MATRIX_GREEN.cyan_mint);
-    assert_eq!(buffer[tool_body].bg, MATRIX_GREEN.panel);
+    assert_eq!(
+        buffer[tool_body].fg,
+        MissionControlTheme::default().transcript_tool_color()
+    );
+    assert_eq!(
+        buffer[tool_body].bg,
+        MissionControlTheme::default().surface_panel()
+    );
     assert!(buffer[tool_body].modifier.contains(Modifier::DIM));
 
     let error_label = find_text(buffer, "Error").unwrap();
-    assert_eq!(buffer[error_label].fg, MATRIX_GREEN.lavender_cool);
-    assert_eq!(buffer[error_label].bg, MATRIX_GREEN.error_bg);
+    assert_eq!(
+        buffer[error_label].fg,
+        MissionControlTheme::default().transcript_error_label_color()
+    );
+    assert_eq!(
+        buffer[error_label].bg,
+        MissionControlTheme::default().surface_error()
+    );
     assert!(buffer[error_label].modifier.contains(Modifier::BOLD));
 
     let error_body = find_text(buffer, "error body").unwrap();
-    assert_eq!(buffer[error_body].fg, MATRIX_GREEN.lavender_cool);
-    assert_eq!(buffer[error_body].bg, MATRIX_GREEN.error_bg);
+    assert_eq!(
+        buffer[error_body].fg,
+        state.theme.transcript_error_body().fg.unwrap()
+    );
+    assert_eq!(
+        buffer[error_body].bg,
+        MissionControlTheme::default().surface_error()
+    );
     assert!(buffer[error_body].modifier.contains(Modifier::DIM));
 
     let session_body = find_text(buffer, "session body").unwrap();
-    assert_eq!(buffer[session_body].fg, MATRIX_GREEN.green_muted);
-    assert_eq!(buffer[session_body].bg, MATRIX_GREEN.panel);
+    assert_eq!(
+        buffer[session_body].fg,
+        MissionControlTheme::default().text_muted()
+    );
+    assert_eq!(
+        buffer[session_body].bg,
+        MissionControlTheme::default().surface_panel()
+    );
     assert!(buffer[session_body].modifier.contains(Modifier::DIM));
 }
 

@@ -24,7 +24,7 @@ pub(crate) use visual_lines::{
 pub(crate) use crate::{
     output::{ActivityId, ActivityStatus},
     rendering::plain_projection,
-    tui::{state::MissionControlState, theme::MATRIX_GREEN},
+    tui::state::MissionControlState,
 };
 #[cfg(test)]
 pub(crate) use ratatui::text::{Line, Span};

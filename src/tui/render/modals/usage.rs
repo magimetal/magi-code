@@ -1,8 +1,7 @@
-use super::super::render_scroll_view_persistent_state;
+use super::super::render_scroll_view_persistent_state_with_theme;
 use super::{ModalHeight, ModalSpec, draw_modal_panel, modal_text_area};
 use crate::tui::{
     state::MissionControlState,
-    theme::MATRIX_GREEN,
     usage::{
         UsageLoadResult, UsageProviderRow, UsageWindowRow, format_percent_basis_points,
         usage_text_content,
@@ -48,7 +47,8 @@ pub(in crate::tui::render) fn draw_usage_modal(
     let Some(modal_state) = &state.modals.usage_modal else {
         return;
     };
-    let Some(text_area) = draw_modal_panel(frame, area, "Usage", USAGE_MODAL) else {
+    let theme = state.theme;
+    let Some(text_area) = draw_modal_panel(frame, area, "Usage", USAGE_MODAL, theme) else {
         return;
     };
     if text_area.height == 0 {
@@ -58,25 +58,27 @@ pub(in crate::tui::render) fn draw_usage_modal(
         return;
     };
     frame.render_widget(
-        Paragraph::new(super::super::hotkey_line(
+        Paragraph::new(super::super::hotkey_line_with_theme(
+            theme,
             "[Esc]/[q] close • [Up]/[Down] scroll • [PgUp]/[PgDn] page",
-            MATRIX_GREEN.muted(false),
+            theme.muted(false),
         ))
-        .style(MATRIX_GREEN.muted(false)),
+        .style(theme.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     if let Some(text) = usage_text_content(modal_state.loading, modal_state.result.as_ref()) {
         let wrap_width = super::super::scroll_view_content_width(body).max(1);
-        render_scroll_view_persistent_state(
+        render_scroll_view_persistent_state_with_theme(
             frame,
             body,
             super::super::usize_to_u16_saturating(
                 crate::tui::transcript::ratatui_wrapped_visual_rows(&text, wrap_width),
             ),
             Paragraph::new(text)
-                .style(MATRIX_GREEN.pane())
+                .style(theme.pane())
                 .wrap(Wrap { trim: false }),
             &state.scroll_views.usage_modal,
+            theme,
         );
         return;
     }
@@ -96,16 +98,16 @@ pub(in crate::tui::render) fn draw_usage_modal(
         );
         match row {
             UsageRenderRow::Text(line) => {
-                view.render_widget(Paragraph::new(line).style(MATRIX_GREEN.pane()), row_area)
+                view.render_widget(Paragraph::new(line).style(theme.pane()), row_area)
             }
             UsageRenderRow::Gauge(gauge) => {
                 let ratio = f64::from(gauge.basis_points.min(10_000)) / 10_000.0;
                 let style = if gauge.basis_points >= 5_000 {
-                    MATRIX_GREEN.pane()
+                    theme.pane()
                 } else if gauge.basis_points >= 2_000 {
-                    MATRIX_GREEN.muted(false)
+                    theme.muted(false)
                 } else {
-                    MATRIX_GREEN.transcript_error_body()
+                    theme.transcript_error_body()
                 };
                 view.render_widget(
                     Gauge::default()

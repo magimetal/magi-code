@@ -3,6 +3,7 @@ use crate::tools::contract::summary_metadata_label as summary_label;
 use super::{
     ASSISTANT_FLUSH_BYTE_THRESHOLD, THINKING_FLUSH_BYTE_THRESHOLD, pending_tool_display_summary,
 };
+use crate::appearance::{self, ColorDepth, ResolvedTheme, RuntimeAppearance};
 use crate::output::{
     OutputEvent, OutputRenderer, RichStyle, StreamingRedactor, ToolDisplaySummary, ToolStatus,
     redact_sensitive_text,
@@ -20,6 +21,8 @@ pub(super) enum RichSection {
 pub(crate) struct RichTranscriptRenderer<'a, W: Write> {
     pub(super) writer: &'a mut W,
     style: RichStyle,
+    theme: Option<std::sync::Arc<ResolvedTheme>>,
+    depth: ColorDepth,
     header_rendered: bool,
     current_section: Option<RichSection>,
     pub(super) at_line_start: bool,
@@ -38,6 +41,8 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         Self {
             writer,
             style,
+            theme: None,
+            depth: ColorDepth::None,
             header_rendered: false,
             current_section: None,
             at_line_start: true,
@@ -51,6 +56,19 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             assistant_unflushed_bytes: 0,
         }
     }
+    fn paint_body(&self, text: &str, section: RichSection) -> String {
+        let Some(theme) = &self.theme else {
+            return text.to_string();
+        };
+        let color = match section {
+            RichSection::User => theme.roles.transcript_user,
+            RichSection::Assistant => theme.roles.transcript_assistant,
+            RichSection::Thinking => theme.roles.transcript_thinking,
+            RichSection::Tool => theme.roles.transcript_tool,
+        };
+        appearance::paint(text, &opaline::OpalineStyle::fg(color), self.depth)
+    }
+
     fn write_assistant_visible(&mut self, text: &str) -> anyhow::Result<()> {
         if text.is_empty() {
             return Ok(());
@@ -65,7 +83,9 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
                 self.writer.write_all(b"  ")?;
                 self.assistant_indent_pending = false;
             }
-            self.writer.write_all(&bytes[start..=offset])?;
+            let segment = std::str::from_utf8(&bytes[start..=offset]).unwrap_or_default();
+            self.writer
+                .write_all(self.paint_body(segment, RichSection::Assistant).as_bytes())?;
             self.at_line_start = true;
             self.assistant_indent_pending = true;
             start = offset + ch.len_utf8();
@@ -75,7 +95,9 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
                 self.writer.write_all(b"  ")?;
                 self.assistant_indent_pending = false;
             }
-            self.writer.write_all(&bytes[start..])?;
+            let segment = std::str::from_utf8(&bytes[start..]).unwrap_or_default();
+            self.writer
+                .write_all(self.paint_body(segment, RichSection::Assistant).as_bytes())?;
             self.at_line_start = false;
         }
         Ok(())
@@ -122,7 +144,9 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
                 self.writer.write_all(b"  ")?;
                 self.thinking_indent_pending = false;
             }
-            self.writer.write_all(&bytes[start..=offset])?;
+            let segment = std::str::from_utf8(&bytes[start..=offset]).unwrap_or_default();
+            self.writer
+                .write_all(self.paint_body(segment, RichSection::Thinking).as_bytes())?;
             self.at_line_start = true;
             self.thinking_indent_pending = true;
             start = offset + ch.len_utf8();
@@ -132,7 +156,9 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
                 self.writer.write_all(b"  ")?;
                 self.thinking_indent_pending = false;
             }
-            self.writer.write_all(&bytes[start..])?;
+            let segment = std::str::from_utf8(&bytes[start..]).unwrap_or_default();
+            self.writer
+                .write_all(self.paint_body(segment, RichSection::Thinking).as_bytes())?;
             self.at_line_start = false;
         }
         self.active_thinking_text.push_str(text);
@@ -150,16 +176,18 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         model: &str,
         cwd: &Path,
     ) -> anyhow::Result<()> {
-        if self.header_rendered {
-            return Ok(());
-        }
-        writeln!(
-            self.writer,
+        let header = format!(
             "magi-code · session {} · model {} · cwd {}",
             session_id.unwrap_or("<disabled>"),
             model,
             cwd.display()
-        )?;
+        );
+        let rendered = self
+            .theme
+            .as_ref()
+            .map(|theme| appearance::paint(&header, &theme.roles.heading_style, self.depth))
+            .unwrap_or(header);
+        writeln!(self.writer, "{rendered}")?;
         self.header_rendered = true;
         self.at_line_start = true;
         Ok(())
@@ -180,7 +208,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         if self.current_section.is_some() || self.header_rendered {
             writeln!(self.writer)?;
         }
-        writeln!(self.writer, "{}", self.title(title))?;
+        writeln!(self.writer, "{}", self.title(section, title))?;
         self.current_section = Some(section);
         self.at_line_start = true;
         self.assistant_indent_pending = matches!(section, RichSection::Assistant);
@@ -188,9 +216,15 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         Ok(())
     }
 
-    fn title(&self, text: &str) -> String {
-        if self.style.color {
-            format!("\x1b[1m{text}\x1b[0m")
+    fn title(&self, section: RichSection, text: &str) -> String {
+        if let Some(theme) = &self.theme {
+            let style = match section {
+                RichSection::User => &theme.roles.user_heading_style,
+                RichSection::Assistant => &theme.roles.assistant_heading_style,
+                RichSection::Thinking => &theme.roles.thinking_heading_style,
+                RichSection::Tool => &theme.roles.tool_heading_style,
+            };
+            appearance::paint(text, style, self.depth)
         } else {
             text.to_string()
         }
@@ -206,19 +240,23 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
 
     fn status_colored(&self, summary: &ToolDisplaySummary) -> String {
         let mark = self.status_mark(summary);
-        if !self.style.color {
-            return mark.to_string();
-        }
-        match summary.status {
-            ToolStatus::Running | ToolStatus::Writing => format!("\x1b[33m{mark}\x1b[0m"),
-            ToolStatus::Success => format!("\x1b[32m{mark}\x1b[0m"),
-            ToolStatus::Failure => format!("\x1b[31m{mark}\x1b[0m"),
+        if let Some(theme) = &self.theme {
+            let style = match summary.status {
+                ToolStatus::Running => &theme.roles.warning_style,
+                ToolStatus::Writing => &theme.roles.warning_style,
+                ToolStatus::Success => &theme.roles.success_style,
+                ToolStatus::Failure => &theme.roles.error_style,
+            };
+            appearance::paint(mark, style, self.depth)
+        } else {
+            mark.to_string()
         }
     }
 
     fn render_indented_block(&mut self, text: &str) -> anyhow::Result<()> {
+        let section = self.current_section.unwrap_or(RichSection::Tool);
         for line in text.lines() {
-            writeln!(self.writer, "  {line}")?;
+            writeln!(self.writer, "  {}", self.paint_body(line, section))?;
         }
         self.at_line_start = true;
         Ok(())
@@ -335,6 +373,17 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         self.at_line_start = true;
         Ok(())
     }
+
+    pub(crate) fn new_with_appearance(
+        writer: &'a mut W,
+        style: RichStyle,
+        appearance: &RuntimeAppearance,
+    ) -> Self {
+        let mut renderer = Self::new(writer, style);
+        renderer.theme = Some(appearance.theme.clone());
+        renderer.depth = appearance.policy.depth;
+        renderer
+    }
 }
 
 impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
@@ -395,7 +444,21 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             OutputEvent::Diagnostic { level, message } => {
                 self.flush_assistant()?;
                 self.begin_section(RichSection::Tool, level)?;
-                writeln!(self.writer, "  {}", redact_sensitive_text(message))?;
+                let message = redact_sensitive_text(message);
+                let rendered = self
+                    .theme
+                    .as_ref()
+                    .map(|theme| {
+                        let style = match level.to_ascii_lowercase().as_str() {
+                            "error" | "failed" => &theme.roles.error_style,
+                            "warning" | "warn" => &theme.roles.warning_style,
+                            "info" | "notice" => &theme.roles.info_style,
+                            _ => &theme.roles.standard_styles.muted,
+                        };
+                        appearance::paint(&message, style, self.depth)
+                    })
+                    .unwrap_or(message);
+                writeln!(self.writer, "  {rendered}")?;
                 self.writer.flush()?;
                 Ok(())
             }
@@ -471,13 +534,8 @@ mod tests {
                 flushes: 0,
             };
             {
-                let mut renderer = RichTranscriptRenderer::new(
-                    &mut output,
-                    RichStyle {
-                        color: false,
-                        unicode: false,
-                    },
-                );
+                let mut renderer =
+                    RichTranscriptRenderer::new(&mut output, RichStyle { unicode: false });
                 for chunk in chunks {
                     renderer
                         .render(&OutputEvent::ThinkingSummaryDelta {
@@ -518,13 +576,8 @@ mod tests {
     fn render(events: &[OutputEvent]) -> String {
         let mut output = Vec::new();
         {
-            let mut renderer = RichTranscriptRenderer::new(
-                &mut output,
-                RichStyle {
-                    color: false,
-                    unicode: false,
-                },
-            );
+            let mut renderer =
+                RichTranscriptRenderer::new(&mut output, RichStyle { unicode: false });
             for event in events {
                 renderer.render(event).unwrap();
             }

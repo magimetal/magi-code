@@ -125,6 +125,7 @@ Maintain in `docs/adr/README.md`:
 | 0056 | Narrow Embedded LSP to Post-Edit Diagnostic Injection | Accepted | 2026-08-21 |
 | 0057 | First-Hit Dual-Threshold Automatic Compaction | Accepted | 2026-08-23 |
 | 0058 | Remove Claude Code Subscription Provider | Accepted | 2026-08-23 |
+| 0059 | App-Owned Runtime Theming with Opaline | Accepted | 2026-08-24 | App-owned Opaline facade, bounded custom themes, depth-aware presentation, and reduced-motion policy; linked PRD-0079 |
 
 ### Historical duplicate identifier
 

@@ -1,7 +1,7 @@
 use super::*;
 use crate::tui::{
     state::{MissionControlState, PrimaryAgentEntry},
-    theme::MATRIX_GREEN,
+    theme::MissionControlTheme,
 };
 use ratatui::{backend::TestBackend, style::Modifier};
 
@@ -58,9 +58,15 @@ fn render_prompt_agent_label_uses_muted_non_bold_style() {
     let prompt = find_text(buffer, "Prompt").unwrap();
     let agent = find_text(buffer, "[Shift-Tab]").unwrap();
 
-    assert_eq!(buffer[prompt].fg, MATRIX_GREEN.green_bright);
+    assert_eq!(
+        buffer[prompt].fg,
+        MissionControlTheme::default().text_accent()
+    );
     assert!(buffer[prompt].modifier.contains(Modifier::BOLD));
-    assert_eq!(buffer[agent].fg, MATRIX_GREEN.green_dim);
-    assert_eq!(buffer[agent].bg, MATRIX_GREEN.background);
+    assert_eq!(buffer[agent].fg, MissionControlTheme::default().text_dim());
+    assert_eq!(
+        buffer[agent].bg,
+        MissionControlTheme::default().surface_background()
+    );
     assert!(!buffer[agent].modifier.contains(Modifier::BOLD));
 }

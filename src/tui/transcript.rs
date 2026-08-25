@@ -21,6 +21,7 @@ pub(crate) struct CachedTranscriptCard {
 #[derive(Debug, Clone)]
 pub(crate) struct CachedTranscriptVisualLines {
     pub(crate) generation: u64,
+    pub(crate) theme_revision: u64,
     pub(crate) active: bool,
     pub(crate) lines: Vec<crate::tui::transcript_cards::TranscriptVisualLine>,
 }

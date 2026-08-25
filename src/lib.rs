@@ -1,4 +1,5 @@
 mod agent;
+mod appearance;
 mod bash_mode;
 mod checkpoints;
 mod cli;

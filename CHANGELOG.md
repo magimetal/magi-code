@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Added
+
+- Added Opaline-backed runtime theming across the rich CLI and Mission Control, with Matrix as the default, bounded custom themes, temporary `--theme`, `/theme` live preview and persistence, and color-depth, no-color, and reduced-motion support.
 
 ## [0.68.0] - 2026-08-24
 

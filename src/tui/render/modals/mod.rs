@@ -1,4 +1,7 @@
-use super::{overlay_block, overlay_text_area, render_overlay_fill};
+use super::super::theme::MissionControlTheme;
+use super::{
+    bordered_block, overlay_block_with_theme, overlay_text_area, render_overlay_fill_with_theme,
+};
 use ratatui::{Frame, layout::Rect, widgets::Clear};
 
 pub(super) mod auth;
@@ -10,6 +13,7 @@ pub(super) mod sessions;
 pub(super) mod skills;
 pub(super) mod subagents;
 pub(super) mod system_prompt;
+pub(super) mod theme;
 pub(super) mod tools;
 pub(super) mod usage;
 
@@ -36,6 +40,8 @@ pub(super) use subagents::draw_subagents_modal;
 pub(crate) use subagents::subagents_modal_list_area;
 pub(super) use system_prompt::draw_system_prompt_modal;
 pub(crate) use system_prompt::system_prompt_text_area;
+pub(super) use theme::draw_theme_picker;
+pub(crate) use theme::theme_picker_list_area;
 pub(super) use tools::draw_tools_modal;
 pub(crate) use tools::tools_modal_list_area;
 pub(super) use usage::draw_usage_modal;
@@ -123,10 +129,9 @@ pub(in crate::tui::render) fn modal_rect(area: Rect, spec: ModalSpec) -> Option<
     ))
 }
 
-pub(super) fn modal_text_area(area: Rect, title: &'static str, spec: ModalSpec) -> Option<Rect> {
+pub(super) fn modal_text_area(area: Rect, _title: &'static str, spec: ModalSpec) -> Option<Rect> {
     let modal = modal_rect(area, spec)?;
-    let block = overlay_block(title);
-    Some(overlay_text_area(block.inner(modal)))
+    Some(overlay_text_area(bordered_block().inner(modal)))
 }
 
 pub(super) fn draw_modal_panel(
@@ -134,13 +139,14 @@ pub(super) fn draw_modal_panel(
     area: Rect,
     title: &'static str,
     spec: ModalSpec,
+    theme: MissionControlTheme,
 ) -> Option<Rect> {
     let modal = modal_rect(area, spec)?;
     frame.render_widget(Clear, modal);
-    let block = overlay_block(title);
+    let block = overlay_block_with_theme(theme, title);
     let inner = block.inner(modal);
     frame.render_widget(block, modal);
-    Some(render_overlay_fill(frame, inner))
+    Some(render_overlay_fill_with_theme(frame, inner, theme))
 }
 
 pub(super) fn block_inner(area: Rect) -> Rect {

@@ -136,6 +136,40 @@ impl SessionSettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct AppearanceSettings {
+    #[serde(
+        default = "default_appearance_theme",
+        skip_serializing_if = "is_default_appearance_theme"
+    )]
+    pub theme: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reduced_motion: bool,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            theme: crate::appearance::DEFAULT_THEME_ID.to_string(),
+            reduced_motion: false,
+        }
+    }
+}
+
+impl AppearanceSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+fn default_appearance_theme() -> String {
+    crate::appearance::DEFAULT_THEME_ID.to_string()
+}
+
+fn is_default_appearance_theme(theme: &String) -> bool {
+    theme == crate::appearance::DEFAULT_THEME_ID
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
@@ -145,6 +179,8 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "OpenAiResponsesSettings::is_default")]
     pub openai_responses: OpenAiResponsesSettings,
     pub no_color: Option<bool>,
+    #[serde(default, skip_serializing_if = "AppearanceSettings::is_default")]
+    pub appearance: AppearanceSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anthropic_cache_ttl: Option<AnthropicCacheTtl>,
     #[serde(
@@ -194,6 +230,7 @@ impl Default for Settings {
             selected_model: SelectedModelSettings::default(),
             openai_codex: OpenAiCodexSettings::default(),
             no_color: None,
+            appearance: AppearanceSettings::default(),
             file_autocomplete_respects_gitignore: true,
             anthropic_cache_ttl: None,
             context: None,
@@ -217,61 +254,62 @@ impl Default for Settings {
     }
 }
 
-// Keep settings-file schema additions independent from the public, struct-literal-constructible
-// `Settings` API. Adding a field to `Settings` is a SemVer-breaking Rust API change even when
-// serde supplies a default for settings files.
-#[allow(dead_code)]
-#[derive(JsonSchema)]
-struct SettingsSchema {
+// Keep schema-only settings-file additions independent from the public, struct-literal-constructible
+// `Settings` API. Appearance is intentionally part of `Settings` because runtime presentation
+// policy consumes it; schema-only compatibility fields remain on `SettingsSchema`.
+#[derive(JsonSchema, serde::Serialize)]
+pub struct SettingsSchema {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
-    selected_model: SelectedModelSettings,
+    pub selected_model: SelectedModelSettings,
     #[serde(default, skip_serializing_if = "OpenAiCodexSettings::is_default")]
-    openai_codex: OpenAiCodexSettings,
+    pub openai_codex: OpenAiCodexSettings,
     #[serde(default, skip_serializing_if = "OpenAiResponsesSettings::is_default")]
-    openai_responses: OpenAiResponsesSettings,
-    no_color: Option<bool>,
+    pub openai_responses: OpenAiResponsesSettings,
+    #[serde(default, skip_serializing_if = "AppearanceSettings::is_default")]
+    pub appearance: AppearanceSettings,
+    pub no_color: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    anthropic_cache_ttl: Option<AnthropicCacheTtl>,
+    pub anthropic_cache_ttl: Option<AnthropicCacheTtl>,
     #[serde(
         default = "default_file_autocomplete_respects_gitignore",
         skip_serializing_if = "is_true"
     )]
-    file_autocomplete_respects_gitignore: bool,
-    context: Option<crate::context::ContextBudget>,
+    pub file_autocomplete_respects_gitignore: bool,
+    pub context: Option<crate::context::ContextBudget>,
     #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
-    session_titles: SessionTitleSettings,
+    pub session_titles: SessionTitleSettings,
     #[serde(default, skip_serializing_if = "SessionSettings::is_default")]
-    sessions: SessionSettings,
+    pub sessions: SessionSettings,
     #[serde(default, skip_serializing_if = "CompactionSettings::is_default")]
-    compaction: CompactionSettings,
+    pub compaction: CompactionSettings,
     #[serde(default, skip_serializing_if = "ToolSettings::is_default")]
-    tools: ToolSettings,
+    pub tools: ToolSettings,
     #[serde(default, skip_serializing_if = "SubagentsSettings::is_default")]
-    subagents: SubagentsSettings,
+    pub subagents: SubagentsSettings,
     #[serde(default, skip_serializing_if = "ModelsSettings::is_default")]
-    models: ModelsSettings,
+    pub models: ModelsSettings,
     #[serde(default, skip_serializing_if = "HookSettings::is_default")]
-    hooks: HookSettings,
+    pub hooks: HookSettings,
     #[serde(default, skip_serializing_if = "InstructionsSettings::is_default")]
-    instructions: InstructionsSettings,
+    pub instructions: InstructionsSettings,
     #[serde(default, skip_serializing_if = "SkillsSettings::is_default")]
-    skills: SkillsSettings,
+    pub skills: SkillsSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    custom_providers: BTreeMap<String, CustomProviderConfig>,
+    pub custom_providers: BTreeMap<String, CustomProviderConfig>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    mcp_servers: McpServersSettings,
+    pub mcp_servers: McpServersSettings,
     #[serde(default, skip_serializing_if = "LspSettings::is_default")]
-    lsp: LspSettings,
+    pub lsp: LspSettings,
     #[serde(default, skip_serializing_if = "IntegrationsSettings::is_default")]
-    integrations: IntegrationsSettings,
+    pub integrations: IntegrationsSettings,
     #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
-    tui: TuiSettings,
+    pub tui: TuiSettings,
     #[serde(default, skip_serializing_if = "ProviderStreamSettings::is_default")]
-    provider_stream: ProviderStreamSettings,
+    pub provider_stream: ProviderStreamSettings,
     #[serde(default, skip_serializing_if = "TtsrSettings::is_default")]
-    ttsr: TtsrSettings,
+    pub ttsr: TtsrSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    selected_primary_agent: Option<String>,
+    pub selected_primary_agent: Option<String>,
 }
 
 impl JsonSchema for Settings {
@@ -285,7 +323,7 @@ impl JsonSchema for Settings {
 }
 
 impl Settings {
-    pub(crate) fn text_verbosity_for(&self, provider: &str) -> Option<TextVerbosity> {
+    pub fn text_verbosity_for(&self, provider: &str) -> Option<TextVerbosity> {
         if provider == crate::providers::OPENAI_CODEX_PROVIDER {
             return Some(
                 self.openai_responses
@@ -390,14 +428,14 @@ impl std::fmt::Debug for McpServerConfig {
 }
 
 impl McpServerConfig {
-    pub(crate) fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         match self {
             Self::Stdio(config) => config.enabled,
             Self::Http(config) => config.enabled,
         }
     }
 
-    pub(crate) fn set_enabled(&mut self, enabled: bool) {
+    pub fn set_enabled(&mut self, enabled: bool) {
         match self {
             Self::Stdio(config) => config.enabled = enabled,
             Self::Http(config) => config.enabled = enabled,
@@ -1323,6 +1361,8 @@ struct SettingsWire {
     #[serde(default)]
     no_color: Option<bool>,
     #[serde(default)]
+    appearance: AppearanceSettings,
+    #[serde(default)]
     anthropic_cache_ttl: Option<AnthropicCacheTtl>,
     #[serde(default = "default_file_autocomplete_respects_gitignore")]
     file_autocomplete_respects_gitignore: bool,
@@ -1398,6 +1438,7 @@ impl<'de> Deserialize<'de> for Settings {
             openai_codex: wire.openai_codex,
             openai_responses: wire.openai_responses,
             no_color: wire.no_color,
+            appearance: wire.appearance,
             anthropic_cache_ttl: wire.anthropic_cache_ttl,
             file_autocomplete_respects_gitignore: wire.file_autocomplete_respects_gitignore,
             context: wire.context,
@@ -2040,6 +2081,15 @@ pub(crate) fn set_selected_model(
     })
 }
 
+pub(crate) fn set_appearance_theme(paths: &McPaths, theme_id: &str) -> anyhow::Result<()> {
+    if theme_id.is_empty() {
+        anyhow::bail!("theme ID must not be empty");
+    }
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        settings.appearance.theme = theme_id.to_string();
+    })
+}
+
 pub(crate) fn update_settings_preserving_unknown_top_level_fields(
     paths: &McPaths,
     mutate: impl FnOnce(&mut Settings),
@@ -2173,12 +2223,15 @@ fn update_raw_from_settings(
     let tui = serde_json::to_value(&settings.tui)?;
     let provider_stream = serde_json::to_value(&settings.provider_stream)?;
     let ttsr = serde_json::to_value(&settings.ttsr)?;
+    let appearance = group_value_preserving_unknowns(raw, "appearance", &settings.appearance)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
     let preserve_openai_codex =
         raw_group_has_unknown_fields(raw, "openai_codex", KNOWN_OPENAI_CODEX_KEYS);
     let preserve_tools = raw_group_has_unknown_fields(raw, "tools", KNOWN_TOOL_KEYS);
     let preserve_subagents = raw_group_has_unknown_fields(raw, "subagents", KNOWN_SUBAGENTS_KEYS);
     let preserve_models = raw_group_has_unknown_fields(raw, "models", KNOWN_MODELS_KEYS);
+    let preserve_appearance =
+        raw_group_has_unknown_fields(raw, "appearance", &["theme", "reduced_motion"]);
     let object = raw.as_object_mut().expect("settings raw object");
     for legacy_key in [
         "provider",
@@ -2203,6 +2256,13 @@ fn update_raw_from_settings(
         object.insert("no_color".to_string(), serde_json::to_value(no_color)?);
     } else {
         object.remove("no_color");
+    }
+    if scope == SettingsScope::Global {
+        if settings.appearance.is_default() && !preserve_appearance {
+            object.remove("appearance");
+        } else {
+            object.insert("appearance".to_string(), appearance);
+        }
     }
     if settings.file_autocomplete_respects_gitignore {
         object.remove("file_autocomplete_respects_gitignore");
@@ -2326,7 +2386,10 @@ fn read_settings_with_session_settings(
         .filter(|path| path.exists())
         .unwrap_or(&paths.project_settings_file);
     if local_path.exists() {
-        let local = read_settings_json_or_empty(local_path)?;
+        let mut local = read_settings_json_or_empty(local_path)?;
+        if let Some(local_object) = local.as_object_mut() {
+            local_object.remove("appearance");
+        }
         deep_merge_json(&mut raw, &local);
     }
     let session_settings = raw
@@ -3651,6 +3714,48 @@ mod tests {
         assert_eq!(base["object"]["replace"], json!({"old": true, "new": true}));
         assert_eq!(base["array"], json!(["b"]));
         assert_eq!(base["scalar"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn appearance_settings_default_and_custom_values_serialize_as_expected() {
+        let defaults: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.appearance, AppearanceSettings::default());
+        assert!(
+            serde_json::to_value(&defaults)
+                .unwrap()
+                .get("appearance")
+                .is_none()
+        );
+
+        let custom: Settings = serde_json::from_str(
+            r#"{"appearance":{"theme":"custom:neon.toml","reduced_motion":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(custom.appearance.theme, "custom:neon.toml");
+        assert!(custom.appearance.reduced_motion);
+        assert_eq!(
+            serde_json::to_value(&custom).unwrap()["appearance"],
+            json!({"theme":"custom:neon.toml","reduced_motion":true})
+        );
+    }
+
+    #[test]
+    fn appearance_settings_are_global_and_project_values_are_ignored() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (paths, local_settings) = paths_with_local_settings(&temp);
+        let mut global = Settings::default();
+        global.appearance.theme = "dark".to_string();
+        global.appearance.reduced_motion = true;
+        write_settings(&paths, &global).unwrap();
+        fs::write(
+            &local_settings,
+            r#"{"appearance":{"theme":"project","reduced_motion":false},"no_color":true}"#,
+        )
+        .unwrap();
+
+        let loaded = read_settings(&paths).unwrap();
+        assert_eq!(loaded.appearance, global.appearance);
+        assert_eq!(loaded.no_color, Some(true));
     }
 
     #[test]

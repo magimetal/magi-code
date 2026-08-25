@@ -11,7 +11,7 @@ use crate::{
     tui::{
         normalize_inline_separators,
         state::{MissionControlState, activity_status_mark},
-        theme::MATRIX_GREEN,
+        theme::MissionControlTheme,
         transcript,
     },
 };
@@ -76,13 +76,18 @@ pub(crate) fn cached_visual_lines_ref(
 ) -> Ref<'_, Vec<TranscriptVisualLine>> {
     let width = width.max(1);
     let generation = state.transcript_visual_generation();
+    let theme_revision = state.theme_revision();
     let active = state.is_transcript_focused();
     let needs_refresh = state
         .transcript_cache
         .borrow()
         .visual_lines
         .get(&width)
-        .is_none_or(|cached| cached.generation != generation || cached.active != active);
+        .is_none_or(|cached| {
+            cached.generation != generation
+                || cached.theme_revision != theme_revision
+                || cached.active != active
+        });
 
     if needs_refresh {
         let lines = visual_lines(state, width);
@@ -90,6 +95,7 @@ pub(crate) fn cached_visual_lines_ref(
             width,
             transcript::CachedTranscriptVisualLines {
                 generation,
+                theme_revision,
                 active,
                 lines,
             },
@@ -456,7 +462,7 @@ fn append_card_visual_lines(
     prepend_blank: bool,
 ) {
     if prepend_blank {
-        lines.push(blank_visual_line(card, width));
+        lines.push(blank_visual_line(card, width, state.theme));
     }
     append_wide_card_lines(state, lines, card, active, width);
 }
@@ -519,10 +525,14 @@ fn transcript_timestamp_text(state: &MissionControlState, card: &TranscriptCard)
         .map(|timestamp| timestamp.format("%H:%M:%S").to_string())
 }
 
-fn timestamp_header_style(role: TranscriptCardRole, active: bool) -> Style {
-    MATRIX_GREEN
+fn timestamp_header_style(
+    role: TranscriptCardRole,
+    active: bool,
+    theme: MissionControlTheme,
+) -> Style {
+    theme
         .muted(active)
-        .bg(card_header_background(role))
+        .bg(card_header_background(role, theme))
         .add_modifier(Modifier::DIM)
 }
 
@@ -532,9 +542,10 @@ fn append_timestamp_header_line(
     width: u16,
     timestamp: Option<&str>,
     active: bool,
+    theme: MissionControlTheme,
 ) {
     let display_width = usize::from(width);
-    let header_style = timestamp_header_style(card.role, active);
+    let header_style = timestamp_header_style(card.role, active, theme);
     let timestamp = timestamp
         .map(|timestamp| truncate_to_display_width(timestamp, display_width))
         .unwrap_or_default();
@@ -568,14 +579,25 @@ fn append_wide_card_lines(
     active: bool,
     width: u16,
 ) {
+    let theme = state.theme;
     let timestamp = transcript_timestamp_text(state, card);
-    let body_style = role_body_style(card.role, active).bg(card_body_background(card.role));
+    let body_style =
+        role_body_style(card.role, active, theme).bg(card_body_background(card.role, theme));
     if card.role == TranscriptCardRole::UserPrompt {
-        append_user_prompt_lines(lines, card, body_style, width, timestamp.as_deref(), active);
+        append_user_prompt_lines(
+            lines,
+            card,
+            body_style,
+            width,
+            timestamp.as_deref(),
+            active,
+            theme,
+        );
         return;
     }
 
-    let label_style = role_label_style(card.role, active).bg(card_header_background(card.role));
+    let label_style =
+        role_label_style(card.role, active, theme).bg(card_header_background(card.role, theme));
     let title = card_header_title(card);
     let status = display_status_mark(card);
     let display_width = usize::from(width);
@@ -591,7 +613,6 @@ fn append_wide_card_lines(
     let prefix_limit = if timestamp_width == 0 {
         display_width
     } else {
-        // Keep one separator cell before the timestamp whenever the width permits.
         timestamp_start.saturating_sub(usize::from(timestamp_start > 0))
     };
     let leading_width = usize::from(prefix_limit > 0);
@@ -606,7 +627,7 @@ fn append_wide_card_lines(
         content_width
     };
     let title_text = truncate_to_display_width(&title, title_width);
-    let header_background = card_header_background(card.role);
+    let header_background = card_header_background(card.role, theme);
     let copy_text = if timestamp_width > 0 {
         let mut copy_text = String::new();
         if status_visible {
@@ -633,7 +654,7 @@ fn append_wide_card_lines(
     if status_visible {
         header_spans.push(Span::styled(
             status.to_string(),
-            status_header_style(card.status).bg(header_background),
+            status_header_style(card.status, theme).bg(header_background),
         ));
         if content_width > status_width {
             header_spans.push(Span::styled(" ", label_style));
@@ -653,7 +674,7 @@ fn append_wide_card_lines(
         }
         header_spans.push(Span::styled(
             timestamp_text.expect("timestamp width implies timestamp text"),
-            timestamp_header_style(card.role, active),
+            timestamp_header_style(card.role, active, theme),
         ));
     } else {
         header_spans = pad_full_width_spans(header_spans, width);
@@ -667,15 +688,20 @@ fn append_wide_card_lines(
         visual_copy_column_offset: display_width_to_u16(leading_width),
         hit_regions: Vec::new(),
     });
-    push_body_blank(lines, card, width);
+    push_body_blank(lines, card, width, theme);
     append_card_body_lines(lines, state, card, active, body_style, width);
-    push_body_blank(lines, card, width);
+    push_body_blank(lines, card, width, theme);
 }
-fn push_body_blank(lines: &mut Vec<TranscriptVisualLine>, card: &TranscriptCard, width: u16) {
+fn push_body_blank(
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    width: u16,
+    theme: MissionControlTheme,
+) {
     lines.push(TranscriptVisualLine {
         line: Line::from(Span::styled(
             " ".repeat(usize::from(width)),
-            Style::default().bg(card_body_background(card.role)),
+            Style::default().bg(card_body_background(card.role, theme)),
         )),
         copy_text: String::new(),
         copy_byte_range: None,
@@ -710,6 +736,7 @@ fn append_card_body_lines(
     body_style: Style,
     width: u16,
 ) {
+    let theme = state.theme;
     if card.role == TranscriptCardRole::SubagentBatch {
         append_subagent_card_body_lines(lines, state, card, active, width, body_style);
         return;
@@ -719,7 +746,7 @@ fn append_card_body_lines(
             lines,
             card,
             format!("  {metadata}"),
-            MATRIX_GREEN.dim(active).bg(card_body_background(card.role)),
+            theme.dim(active).bg(card_body_background(card.role, theme)),
             false,
             width,
             body_style,
@@ -730,15 +757,15 @@ fn append_card_body_lines(
             let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
             spans.push(AssistantVisualSpan::styled(
                 "  ",
-                MATRIX_GREEN.pane().bg(card_body_background(card.role)),
+                theme.pane().bg(card_body_background(card.role, theme)),
                 None,
             ));
             spans.extend(line.spans.iter().cloned().map(|span| {
                 AssistantVisualSpan::styled(
                     span.text,
-                    MATRIX_GREEN
+                    theme
                         .display_role(span.role)
-                        .bg(card_body_background(card.role)),
+                        .bg(card_body_background(card.role, theme)),
                     Some(span.role),
                 )
             }));
@@ -768,9 +795,9 @@ fn append_card_body_lines(
             lines,
             card,
             label,
-            MATRIX_GREEN
+            theme
                 .transcript_tool_body()
-                .bg(card_body_background(card.role)),
+                .bg(card_body_background(card.role, theme)),
             true,
             width,
             body_style,
@@ -785,8 +812,9 @@ fn append_user_prompt_lines(
     width: u16,
     timestamp: Option<&str>,
     active: bool,
+    theme: MissionControlTheme,
 ) {
-    append_timestamp_header_line(lines, card, width, timestamp, active);
+    append_timestamp_header_line(lines, card, width, timestamp, active, theme);
     let mut first = true;
     for body_line in card.body.lines() {
         let text = if first {
@@ -808,7 +836,7 @@ fn append_user_prompt_lines(
             body_style,
         );
     }
-    push_body_blank(lines, card, width);
+    push_body_blank(lines, card, width, theme);
 }
 
 fn append_subagent_card_body_lines(
@@ -825,6 +853,7 @@ fn append_subagent_card_body_lines(
     let Some(batch_id) = subagent_card.batch_id.as_ref() else {
         return;
     };
+    let theme = state.theme;
     let selected_id = subagent_card.selected_task_id.as_deref();
     let ordered = card.children.iter().collect::<Vec<_>>();
     append_subagent_card_roster(
@@ -835,6 +864,7 @@ fn append_subagent_card_body_lines(
         active,
         width,
         body_style,
+        theme,
     );
     push_subagent_card_row(lines, Vec::new(), width, body_style);
 
@@ -859,7 +889,7 @@ fn append_subagent_card_body_lines(
                         .map(|model| format!(" · {model}"))
                         .unwrap_or_default(),
                 ),
-                child_status_style(selected.status),
+                child_status_style(selected.status, theme),
             )],
             width,
             body_style,
@@ -873,9 +903,9 @@ fn append_subagent_card_body_lines(
             lines,
             vec![SubagentCardSegment::plain(
                 intent,
-                MATRIX_GREEN
+                theme
                     .transcript_tool_body()
-                    .bg(card_body_background(card.role)),
+                    .bg(card_body_background(card.role, theme)),
             )],
             width,
             body_style,
@@ -891,7 +921,7 @@ fn append_subagent_card_body_lines(
         .map(|tail| {
             SubagentCardSegment::plain(
                 tail,
-                MATRIX_GREEN.dim(active).bg(card_body_background(card.role)),
+                theme.dim(active).bg(card_body_background(card.role, theme)),
             )
         })
         .collect::<Vec<_>>();
@@ -902,9 +932,9 @@ fn append_subagent_card_body_lines(
     {
         activity_rows.push(SubagentCardSegment::plain(
             format!("✗ {body}"),
-            MATRIX_GREEN
+            theme
                 .transcript_error_body()
-                .bg(card_body_background(card.role)),
+                .bg(card_body_background(card.role, theme)),
         ));
     }
     let activity_row_count = activity_rows.len().min(state.subagent_card_rows());
@@ -923,18 +953,18 @@ fn append_subagent_card_body_lines(
         .saturating_add(1)
         .saturating_add(UnicodeWidthStr::width(open));
     let follow_style = if subagent_card.follow_live {
-        MATRIX_GREEN
+        theme
             .accent(active)
             .add_modifier(Modifier::BOLD | Modifier::REVERSED)
     } else {
-        MATRIX_GREEN.accent(active)
+        theme.accent(active)
     };
     let open_target = selected
         .and_then(|selected| selected.activity_id.clone())
         .map(|task_id| {
             SubagentCardSegment::control(
                 open,
-                MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD),
+                theme.accent(active).add_modifier(Modifier::BOLD),
                 TranscriptHitTarget::OpenTranscript { task_id },
             )
         });
@@ -1008,6 +1038,7 @@ fn subagent_card_chip_text(child: &TranscriptCardChild) -> String {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_subagent_card_roster(
     lines: &mut Vec<TranscriptVisualLine>,
     ordered: &[&super::projection::TranscriptCardChild],
@@ -1016,6 +1047,7 @@ fn append_subagent_card_roster(
     active: bool,
     width: u16,
     body_style: Style,
+    theme: MissionControlTheme,
 ) {
     let available = subagent_card_content_width(width);
     let mut rows: Vec<Vec<&super::projection::TranscriptCardChild>> = vec![Vec::new()];
@@ -1065,8 +1097,11 @@ fn append_subagent_card_roster(
                 segments.push(SubagentCardSegment::plain(" ", body_style));
             }
             let selected = selected_id == Some(child.task_id.as_str());
-            let style = child_status_style(child.status)
-                .bg(card_body_background(TranscriptCardRole::SubagentBatch))
+            let style = child_status_style(child.status, theme)
+                .bg(card_body_background(
+                    TranscriptCardRole::SubagentBatch,
+                    theme,
+                ))
                 .add_modifier(if selected {
                     Modifier::BOLD | Modifier::REVERSED
                 } else {
@@ -1089,7 +1124,10 @@ fn append_subagent_card_roster(
             }
             segments.push(SubagentCardSegment::plain(
                 format!("+{omitted} more"),
-                MATRIX_GREEN.dim(active),
+                theme.dim(active).bg(card_body_background(
+                    TranscriptCardRole::SubagentBatch,
+                    theme,
+                )),
             ));
         }
         push_subagent_card_row(lines, segments, width, body_style);
@@ -1172,13 +1210,13 @@ fn push_subagent_card_row(
     });
 }
 
-fn child_status_style(status: TranscriptCardStatus) -> Style {
+fn child_status_style(status: TranscriptCardStatus, theme: MissionControlTheme) -> Style {
     match status {
-        TranscriptCardStatus::Success => MATRIX_GREEN.accent(false),
-        TranscriptCardStatus::Failed => MATRIX_GREEN.transcript_error_label(),
-        TranscriptCardStatus::Running => MATRIX_GREEN.transcript_tool_body(),
-        TranscriptCardStatus::Canceled => MATRIX_GREEN.muted(false),
-        TranscriptCardStatus::None => MATRIX_GREEN.muted(false),
+        TranscriptCardStatus::Success => theme.accent(false),
+        TranscriptCardStatus::Failed => theme.transcript_error_label(),
+        TranscriptCardStatus::Running => theme.transcript_tool_body(),
+        TranscriptCardStatus::Canceled => theme.muted(false),
+        TranscriptCardStatus::None => theme.muted(false),
     }
 }
 
@@ -1308,7 +1346,9 @@ fn wide_body_line(
     body_style: Style,
 ) -> Line<'static> {
     for span in &mut content_spans {
-        span.style = span.style.bg(body_style.bg.unwrap_or(MATRIX_GREEN.panel));
+        span.style = span
+            .style
+            .bg(body_style.bg.unwrap_or(ratatui::style::Color::Reset));
     }
     let (left, right) = horizontal_padding(width);
     let content_width = spans_display_width(&content_spans);
@@ -1461,11 +1501,15 @@ pub(super) fn spans_display_width(spans: &[Span<'static>]) -> usize {
         .sum()
 }
 
-fn blank_visual_line(_card: &TranscriptCard, width: u16) -> TranscriptVisualLine {
+fn blank_visual_line(
+    _card: &TranscriptCard,
+    width: u16,
+    theme: MissionControlTheme,
+) -> TranscriptVisualLine {
     TranscriptVisualLine {
         line: Line::from(Span::styled(
             " ".repeat(usize::from(width)),
-            MATRIX_GREEN.pane().bg(MATRIX_GREEN.background),
+            theme.pane().bg(theme.surface_background()),
         )),
         copy_text: String::new(),
         copy_byte_range: None,
@@ -1504,39 +1548,44 @@ fn pad_full_width_spans(mut spans: Vec<Span<'static>>, width: u16) -> Vec<Span<'
     spans
 }
 
-fn card_header_background(role: TranscriptCardRole) -> ratatui::style::Color {
+fn card_header_background(
+    role: TranscriptCardRole,
+    theme: MissionControlTheme,
+) -> ratatui::style::Color {
     if role == TranscriptCardRole::Error {
-        MATRIX_GREEN.error_bg
+        theme.surface_error()
     } else {
-        MATRIX_GREEN.panel_alt
+        theme.surface_panel_alt()
     }
 }
 
-fn status_header_style(status: TranscriptCardStatus) -> Style {
+fn status_header_style(status: TranscriptCardStatus, theme: MissionControlTheme) -> Style {
     match status {
         TranscriptCardStatus::Running => Style::new()
-            .fg(MATRIX_GREEN.green_bright)
+            .fg(theme.activity_status_color(ActivityStatus::Running))
             .add_modifier(Modifier::BOLD),
-        TranscriptCardStatus::Success => Style::new().fg(MATRIX_GREEN.green_neon),
+        TranscriptCardStatus::Success => {
+            Style::new().fg(theme.activity_status_color(ActivityStatus::Success))
+        }
         TranscriptCardStatus::Failed => Style::new()
-            .fg(MATRIX_GREEN.lavender_cool)
+            .fg(theme.activity_status_color(ActivityStatus::Failed))
             .add_modifier(Modifier::BOLD),
         TranscriptCardStatus::Canceled => Style::new()
-            .fg(MATRIX_GREEN.green_dim)
+            .fg(theme.activity_status_color(ActivityStatus::Canceled))
             .add_modifier(Modifier::DIM),
-        TranscriptCardStatus::None => MATRIX_GREEN.muted(false),
+        TranscriptCardStatus::None => theme.muted(false),
     }
 }
 
-fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
+fn role_label_style(role: TranscriptCardRole, active: bool, theme: MissionControlTheme) -> Style {
     match role {
-        TranscriptCardRole::Error => MATRIX_GREEN.transcript_error_label(),
+        TranscriptCardRole::Error => theme.transcript_error_label(),
         TranscriptCardRole::Session
         | TranscriptCardRole::Diagnostic
         | TranscriptCardRole::Compaction
-        | TranscriptCardRole::Empty => MATRIX_GREEN.muted(active),
-        TranscriptCardRole::Bash => MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD),
-        TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(active).add_modifier(Modifier::BOLD),
+        | TranscriptCardRole::Empty => theme.muted(active),
+        TranscriptCardRole::Bash => theme.accent(active).add_modifier(Modifier::BOLD),
+        TranscriptCardRole::Reasoning => theme.dim(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Tool
         | TranscriptCardRole::Browser
         | TranscriptCardRole::HashEdit
@@ -1552,15 +1601,13 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
         | TranscriptCardRole::RepoMap
         | TranscriptCardRole::SubagentBatch
         | TranscriptCardRole::UserPrompt
-        | TranscriptCardRole::Assistant => MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD),
+        | TranscriptCardRole::Assistant => theme.accent(active).add_modifier(Modifier::BOLD),
     }
 }
 
-fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
+fn role_body_style(role: TranscriptCardRole, _active: bool, theme: MissionControlTheme) -> Style {
     match role {
-        TranscriptCardRole::UserPrompt | TranscriptCardRole::Bash => {
-            MATRIX_GREEN.transcript_user_body()
-        }
+        TranscriptCardRole::UserPrompt | TranscriptCardRole::Bash => theme.transcript_user_body(),
         TranscriptCardRole::Tool
         | TranscriptCardRole::Browser
         | TranscriptCardRole::HashEdit
@@ -1574,21 +1621,24 @@ fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
         | TranscriptCardRole::RepoMap
-        | TranscriptCardRole::SubagentBatch => MATRIX_GREEN.transcript_tool_body(),
-        TranscriptCardRole::Error => MATRIX_GREEN.transcript_error_body(),
+        | TranscriptCardRole::SubagentBatch => theme.transcript_tool_body(),
+        TranscriptCardRole::Error => theme.transcript_error_body(),
         TranscriptCardRole::Session
         | TranscriptCardRole::Diagnostic
-        | TranscriptCardRole::Compaction => MATRIX_GREEN.transcript_session_body(),
-        TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(false),
-        TranscriptCardRole::Assistant | TranscriptCardRole::Empty => MATRIX_GREEN.pane(),
+        | TranscriptCardRole::Compaction => theme.transcript_session_body(),
+        TranscriptCardRole::Reasoning => theme.dim(false),
+        TranscriptCardRole::Assistant | TranscriptCardRole::Empty => theme.pane(),
     }
 }
 
-fn card_body_background(role: TranscriptCardRole) -> ratatui::style::Color {
+fn card_body_background(
+    role: TranscriptCardRole,
+    theme: MissionControlTheme,
+) -> ratatui::style::Color {
     if role == TranscriptCardRole::Error {
-        MATRIX_GREEN.error_bg
+        theme.surface_error()
     } else {
-        MATRIX_GREEN.panel
+        theme.surface_panel()
     }
 }
 

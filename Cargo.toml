@@ -28,6 +28,8 @@ anyhow = "1.0"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4.5", features = ["derive"] }
+cap-fs-ext = { version = "=4.0.3", default-features = false, features = ["std"] }
+cap-std = { version = "=4.0.3", default-features = false }
 crossbeam-channel = "0.5"
 grep-matcher = "0.1.8"
 grep-regex = "0.1.14"
@@ -53,6 +55,7 @@ sha2 = "0.11"
 pulldown-cmark = "0.13"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "unstable-rendered-line-info"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+opaline = { version = "=0.4.1", default-features = false, features = ["builtin-themes", "gradients"] }
 tui-scrollview = "0.6.7"
 rustyline = { version = "18.0", default-features = false }
 syntect = { version = "5.2", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
@@ -67,6 +70,7 @@ tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
 walkdir = "2.5"
+toml = "0.8"
 xxhash-rust = { version = "0.8", features = ["xxh32"] }
 tiktoken-rs = "0.12"
 tokio = { version = "1.52.3", features = ["macros", "net", "rt", "sync", "time"] }

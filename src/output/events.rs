@@ -406,14 +406,12 @@ pub(crate) enum OutputMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RichStyle {
-    pub color: bool,
-    pub unicode: bool,
+    pub(crate) unicode: bool,
 }
 
 pub(crate) fn output_mode(is_tty: bool, color_enabled: bool, unicode_enabled: bool) -> OutputMode {
     if is_tty || color_enabled {
         OutputMode::Rich(RichStyle {
-            color: color_enabled,
             unicode: unicode_enabled,
         })
     } else {
@@ -430,24 +428,15 @@ mod tests {
         assert_eq!(output_mode(false, false, false), OutputMode::Plain);
         assert_eq!(
             output_mode(false, true, false),
-            OutputMode::Rich(RichStyle {
-                color: true,
-                unicode: false
-            })
+            OutputMode::Rich(RichStyle { unicode: false })
         );
         assert_eq!(
             output_mode(true, true, true),
-            OutputMode::Rich(RichStyle {
-                color: true,
-                unicode: true
-            })
+            OutputMode::Rich(RichStyle { unicode: true })
         );
         assert_eq!(
             output_mode(true, false, true),
-            OutputMode::Rich(RichStyle {
-                color: false,
-                unicode: true
-            })
+            OutputMode::Rich(RichStyle { unicode: true })
         );
     }
 }

@@ -19,20 +19,44 @@ fn render_uses_matrix_green_palette() {
 
     let footer_version =
         find_text(buffer, &format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))).unwrap();
-    assert_eq!(buffer[footer_version].fg, MATRIX_GREEN.green_bright);
-    assert_eq!(buffer[footer_version].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        buffer[footer_version].fg,
+        MissionControlTheme::default().text_accent()
+    );
+    assert_eq!(
+        buffer[footer_version].bg,
+        MissionControlTheme::default().surface_background()
+    );
 
     let transcript_text = find_text(buffer, "hello").unwrap();
-    assert_eq!(buffer[transcript_text].fg, MATRIX_GREEN.text);
-    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
+    assert_eq!(
+        buffer[transcript_text].fg,
+        MissionControlTheme::default().text_primary()
+    );
+    assert_eq!(
+        buffer[transcript_text].bg,
+        MissionControlTheme::default().surface_panel()
+    );
 
     let cursor = find_text(buffer, "█").unwrap();
-    assert_eq!(buffer[cursor].fg, MATRIX_GREEN.green_neon);
-    assert_eq!(buffer[cursor].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        buffer[cursor].fg,
+        MissionControlTheme::default().text_accent()
+    );
+    assert_eq!(
+        buffer[cursor].bg,
+        MissionControlTheme::default().surface_background()
+    );
 
     let status = find_text(buffer, "ready").unwrap();
-    assert_eq!(buffer[status].fg, MATRIX_GREEN.green_bright);
-    assert_eq!(buffer[status].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        buffer[status].fg,
+        MissionControlTheme::default().text_accent()
+    );
+    assert_eq!(
+        buffer[status].bg,
+        MissionControlTheme::default().surface_background()
+    );
 }
 
 #[test]
@@ -43,8 +67,14 @@ fn render_fills_full_frame_with_opaque_background() {
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
 
-    assert_eq!(buffer[(0, 0)].bg, MATRIX_GREEN.background);
-    assert_eq!(buffer[(0, 23)].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        buffer[(0, 0)].bg,
+        MissionControlTheme::default().surface_background()
+    );
+    assert_eq!(
+        buffer[(0, 23)].bg,
+        MissionControlTheme::default().surface_background()
+    );
 }
 
 #[test]
@@ -75,24 +105,42 @@ fn render_focus_group_controls_pane_borders() {
     let prompt_text = find_text(buffer, "ready").unwrap();
     let activity_text = find_text(buffer, "activity-inactive").unwrap();
     let detail_text = find_text(buffer, "id: a1").unwrap();
-    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
-    assert_eq!(buffer[prompt_text].bg, MATRIX_GREEN.background);
-    assert_eq!(buffer[activity_text].bg, MATRIX_GREEN.background);
-    assert_eq!(buffer[detail_text].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        buffer[transcript_text].bg,
+        MissionControlTheme::default().surface_panel()
+    );
+    assert_eq!(
+        buffer[prompt_text].bg,
+        MissionControlTheme::default().surface_background()
+    );
+    assert_eq!(
+        buffer[activity_text].bg,
+        MissionControlTheme::default().surface_background()
+    );
+    assert_eq!(
+        buffer[detail_text].bg,
+        MissionControlTheme::default().surface_background()
+    );
     let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
     let activity_tree = layout.activity_tree.expect("activity tree");
     let detail = layout.detail.expect("detail");
     let transcript_title = find_text(buffer, "Session:").unwrap();
-    assert_eq!(buffer[transcript_title].fg, MATRIX_GREEN.green_muted);
+    assert_eq!(
+        buffer[transcript_title].fg,
+        MissionControlTheme::default().text_muted()
+    );
     assert_eq!(
         buffer[(layout.prompt.x, layout.prompt.y)].fg,
-        MATRIX_GREEN.green_bright
+        MissionControlTheme::default().text_accent()
     );
     assert_eq!(
         buffer[(activity_tree.x, activity_tree.y)].fg,
-        MATRIX_GREEN.border_dark
+        MissionControlTheme::default().border(false).fg.unwrap()
     );
-    assert_eq!(buffer[(detail.x, detail.y)].fg, MATRIX_GREEN.border_dark);
+    assert_eq!(
+        buffer[(detail.x, detail.y)].fg,
+        MissionControlTheme::default().border(false).fg.unwrap()
+    );
 
     state.focus_activity_tree();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -101,24 +149,42 @@ fn render_focus_group_controls_pane_borders() {
     let prompt_text = find_text(buffer, "ready").unwrap();
     let activity_text = find_text(buffer, "activity-inactive").unwrap();
     let detail_text = find_text(buffer, "id: a1").unwrap();
-    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
-    assert_eq!(buffer[prompt_text].bg, MATRIX_GREEN.background);
-    assert_eq!(buffer[activity_text].bg, MATRIX_GREEN.selection);
-    assert_eq!(buffer[detail_text].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        buffer[transcript_text].bg,
+        MissionControlTheme::default().surface_panel()
+    );
+    assert_eq!(
+        buffer[prompt_text].bg,
+        MissionControlTheme::default().surface_background()
+    );
+    assert_eq!(
+        buffer[activity_text].bg,
+        MissionControlTheme::default().surface_panel_alt()
+    );
+    assert_eq!(
+        buffer[detail_text].bg,
+        MissionControlTheme::default().surface_background()
+    );
     let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
     let activity_tree = layout.activity_tree.expect("activity tree");
     let detail = layout.detail.expect("detail");
     let transcript_title = find_text(buffer, "Session:").unwrap();
-    assert_eq!(buffer[transcript_title].fg, MATRIX_GREEN.green_muted);
+    assert_eq!(
+        buffer[transcript_title].fg,
+        MissionControlTheme::default().text_muted()
+    );
     assert_eq!(
         buffer[(layout.prompt.x, layout.prompt.y)].fg,
-        MATRIX_GREEN.border_dark
+        MissionControlTheme::default().border(false).fg.unwrap()
     );
     assert_eq!(
         buffer[(activity_tree.x, activity_tree.y)].fg,
-        MATRIX_GREEN.green_bright
+        MissionControlTheme::default().text_accent()
     );
-    assert_eq!(buffer[(detail.x, detail.y)].fg, MATRIX_GREEN.border_dark);
+    assert_eq!(
+        buffer[(detail.x, detail.y)].fg,
+        MissionControlTheme::default().border(false).fg.unwrap()
+    );
 }
 
 #[test]
@@ -156,14 +222,14 @@ fn active_style_tracks_exact_focused_pane() {
         ] {
             let expected_fg = if pane == TuiPane::Transcript {
                 if pane == expected {
-                    MATRIX_GREEN.green_bright
+                    MissionControlTheme::default().text_accent()
                 } else {
-                    MATRIX_GREEN.green_muted
+                    MissionControlTheme::default().text_muted()
                 }
             } else if pane == expected {
-                MATRIX_GREEN.green_bright
+                MissionControlTheme::default().text_accent()
             } else {
-                MATRIX_GREEN.border_dark
+                MissionControlTheme::default().border(false).fg.unwrap()
             };
             let style_position = if pane == TuiPane::Transcript {
                 find_text(buffer, "Session:").unwrap()
@@ -212,7 +278,10 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     assert!(!prompt.contains(" [Enter] Submit • [Shift-Enter] Newline "));
     let agent_help = find_text_in_area(buffer, layout.prompt, "[Shift-Tab]")
         .expect("prompt agent title rendered");
-    assert_eq!(buffer[agent_help].fg, MATRIX_GREEN.green_dim);
+    assert_eq!(
+        buffer[agent_help].fg,
+        MissionControlTheme::default().text_dim()
+    );
     assert!(!buffer[agent_help].modifier.contains(Modifier::BOLD));
     assert!(prompt.contains(" Recent action/status "));
     assert!(
@@ -238,8 +307,14 @@ fn render_pane_background_stays_base_inside_borders() {
     let prompt_border = (layout.prompt.x, layout.prompt.y);
     let prompt_inner = find_text(buffer, "ready").unwrap();
 
-    assert_eq!(buffer[prompt_border].bg, MATRIX_GREEN.background);
-    assert_eq!(buffer[prompt_inner].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        buffer[prompt_border].bg,
+        MissionControlTheme::default().surface_background()
+    );
+    assert_eq!(
+        buffer[prompt_inner].bg,
+        MissionControlTheme::default().surface_background()
+    );
 }
 
 #[test]
@@ -260,15 +335,15 @@ fn render_pane_background_uses_base_across_inner_area() {
     let card_row = transcript_inner.y;
     assert_eq!(
         buffer[(layout.transcript.x, card_row)].bg,
-        MATRIX_GREEN.background
+        MissionControlTheme::default().surface_background()
     );
     assert_eq!(
         buffer[(layout.transcript.x + layout.transcript.width - 1, card_row)].bg,
-        MATRIX_GREEN.background
+        MissionControlTheme::default().surface_background()
     );
     assert_eq!(
         buffer[(transcript_inner.x, layout.transcript.y)].bg,
-        MATRIX_GREEN.background
+        MissionControlTheme::default().surface_background()
     );
     assert_eq!(
         buffer[(
@@ -276,16 +351,16 @@ fn render_pane_background_uses_base_across_inner_area() {
             layout.transcript.y + layout.transcript.height - 1
         )]
             .bg,
-        MATRIX_GREEN.background
+        MissionControlTheme::default().surface_background()
     );
 
     assert_eq!(
         buffer[(transcript_inner.x, transcript_inner.y)].bg,
-        MATRIX_GREEN.panel_alt
+        MissionControlTheme::default().surface_panel_alt()
     );
     assert_eq!(
         buffer[(transcript_inner.x + 1, transcript_inner.y)].bg,
-        MATRIX_GREEN.panel_alt
+        MissionControlTheme::default().surface_panel_alt()
     );
     assert_eq!(
         buffer[(
@@ -293,7 +368,7 @@ fn render_pane_background_uses_base_across_inner_area() {
             transcript_inner.y
         )]
             .bg,
-        MATRIX_GREEN.background
+        MissionControlTheme::default().surface_background()
     );
     assert_eq!(
         buffer[(
@@ -301,7 +376,7 @@ fn render_pane_background_uses_base_across_inner_area() {
             transcript_inner.y + transcript_inner.height - 1
         )]
             .bg,
-        MATRIX_GREEN.background
+        MissionControlTheme::default().surface_background()
     );
 }
 
@@ -323,5 +398,8 @@ fn render_pane_text_uses_horizontal_padding_and_border_only_vertical() {
 
     assert_eq!(transcript_text.0, text_area.x + 3);
     assert_eq!(transcript_text.1, text_area.y + 2);
-    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
+    assert_eq!(
+        buffer[transcript_text].bg,
+        MissionControlTheme::default().surface_panel()
+    );
 }

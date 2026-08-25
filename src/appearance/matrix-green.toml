@@ -1,0 +1,143 @@
+[meta]
+name = "Matrix Green"
+author = "magi-code"
+variant = "dark"
+version = "1.0"
+description = "The app-owned terminal green theme"
+
+[palette]
+background = "#001a12"
+panel = "#00271b"
+code = "#00150f"
+highlight = "#063b28"
+selection = "#0b5a3c"
+primary = "#d8ffe9"
+secondary = "#8de0ae"
+muted = "#4c9f70"
+dim = "#2f704d"
+accent = "#39ff88"
+accent_secondary = "#20d6a0"
+accent_tertiary = "#b7ff4a"
+accent_deep = "#087f51"
+success = "#39ff88"
+error = "#ff5c7a"
+warning = "#ffd166"
+info = "#57c7ff"
+
+[tokens]
+"text.primary" = "primary"
+"text.secondary" = "secondary"
+"text.muted" = "muted"
+"text.dim" = "dim"
+"bg.base" = "background"
+"bg.panel" = "panel"
+"bg.code" = "code"
+"bg.highlight" = "highlight"
+"bg.selection" = "selection"
+"accent.primary" = "accent"
+"accent.secondary" = "accent_secondary"
+"accent.tertiary" = "accent_tertiary"
+"accent.deep" = "accent_deep"
+success = "success"
+error = "error"
+warning = "warning"
+info = "info"
+"border.focused" = "accent"
+"border.unfocused" = "muted"
+"code.keyword" = "accent"
+"code.function" = "accent_secondary"
+"code.string" = "accent_tertiary"
+"code.number" = "warning"
+"code.comment" = "muted"
+"code.type" = "info"
+"code.line_number" = "dim"
+
+"magi.surface.background" = "background"
+"magi.surface.panel" = "panel"
+"magi.surface.panel_alt" = "highlight"
+"magi.surface.overlay" = "highlight"
+"magi.surface.selection" = "selection"
+"magi.surface.code" = "code"
+"magi.surface.success" = "highlight"
+"magi.surface.pending" = "highlight"
+"magi.surface.error" = "highlight"
+"magi.text.primary" = "primary"
+"magi.text.muted" = "muted"
+"magi.text.dim" = "dim"
+"magi.text.accent" = "accent"
+"magi.text.title" = "accent"
+"magi.text.prompt" = "primary"
+"magi.text.status" = "secondary"
+"magi.text.help" = "secondary"
+"magi.text.metadata" = "muted"
+"magi.text.command" = "accent_secondary"
+"magi.text.command_active" = "accent"
+"magi.border.default" = "muted"
+"magi.border.active" = "accent"
+"magi.border.alternate" = "accent_secondary"
+"magi.border.command" = "muted"
+"magi.border.command_active" = "accent"
+"magi.border.error" = "error"
+"magi.status.queued" = "muted"
+"magi.status.running" = "warning"
+"magi.status.writing" = "warning"
+"magi.status.success" = "success"
+"magi.status.failed" = "error"
+"magi.status.canceled" = "muted"
+"magi.status.tool" = "accent_secondary"
+"magi.status.subagent" = "accent_tertiary"
+"magi.status.assistant" = "accent"
+"magi.status.diagnostic" = "info"
+"magi.transcript.user" = "accent_secondary"
+"magi.transcript.assistant" = "primary"
+"magi.transcript.thinking" = "accent_tertiary"
+"magi.transcript.tool" = "accent_secondary"
+"magi.transcript.session" = "muted"
+"magi.transcript.diagnostic" = "info"
+"magi.transcript.heading" = "accent"
+"magi.transcript.section" = "primary"
+"magi.transcript.error_label" = "error"
+"magi.transcript.error_body" = "primary"
+"magi.diff.inserted" = "success"
+"magi.diff.removed" = "error"
+"magi.diff.changed" = "warning"
+"magi.diff.context" = "primary"
+"magi.diff.hunk_header" = "accent_secondary"
+"magi.diff.file_header" = "accent"
+"magi.diff.metadata" = "muted"
+"magi.syntax.plain" = "primary"
+"magi.syntax.keyword" = "accent"
+"magi.syntax.string" = "accent_tertiary"
+"magi.syntax.comment" = "muted"
+"magi.syntax.number" = "warning"
+"magi.syntax.function" = "accent_secondary"
+"magi.syntax.type" = "info"
+"magi.syntax.operator" = "accent_secondary"
+"magi.syntax.punctuation" = "secondary"
+"magi.syntax.code_fence" = "accent"
+"magi.syntax.language_label" = "accent_secondary"
+"magi.syntax.gutter" = "dim"
+"magi.syntax.fallback" = "secondary"
+
+[styles]
+keyword = { fg = "accent", bold = true }
+line_number = { fg = "dim" }
+selected = { fg = "accent", bg = "selection" }
+active_selected = { fg = "accent_tertiary", bg = "highlight", bold = true }
+focused_border = { fg = "accent" }
+unfocused_border = { fg = "muted" }
+success_style = { fg = "success" }
+error_style = { fg = "error" }
+warning_style = { fg = "warning" }
+info_style = { fg = "info" }
+dimmed = { fg = "dim" }
+muted = { fg = "muted" }
+inline_code = { fg = "accent_tertiary", bg = "code" }
+
+[gradients]
+primary = ["accent", "accent_secondary"]
+warm = ["warning", "accent_tertiary"]
+success_gradient = ["success", "accent_secondary"]
+error_gradient = ["error", "warning"]
+aurora = ["accent", "accent_secondary", "accent_tertiary", "info"]
+"magi.gradient.fast" = ["accent", "accent_secondary", "accent_tertiary"]

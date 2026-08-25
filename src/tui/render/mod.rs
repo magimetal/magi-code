@@ -8,14 +8,16 @@ pub(crate) use super::layout::{TuiPane, layout_for};
 #[cfg(test)]
 use super::state::CustomProviderSetupStep;
 use super::state::MissionControlState;
-use super::theme::MATRIX_GREEN;
+use super::theme::MissionControlTheme;
+#[cfg(test)]
+#[cfg(test)]
 #[cfg(test)]
 pub(in crate::tui::render) use modals::{PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect};
 pub(crate) use modals::{
     auth_picker_list_area, mcp_modal_list_area, model_picker_list_area, models_modal_list_area,
     rewind_modal_text_area, sessions_modal_areas, sessions_modal_list_area,
     sessions_modal_preview_area, skills_modal_list_area, subagents_modal_list_area,
-    system_prompt_text_area, tools_modal_list_area, usage_modal_text_area,
+    system_prompt_text_area, theme_picker_list_area, tools_modal_list_area, usage_modal_text_area,
 };
 use ratatui::{
     Frame,
@@ -41,6 +43,7 @@ pub(super) fn transcript_scroll_view_content_width(area: Rect) -> u16 {
     area.width.saturating_sub(2)
 }
 
+#[cfg(test)]
 pub(super) fn render_scroll_view_persistent<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -48,6 +51,27 @@ pub(super) fn render_scroll_view_persistent<W: Widget>(
     content_height: u16,
     widget: W,
     scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+) {
+    render_scroll_view_persistent_with_theme(
+        frame,
+        area,
+        offset,
+        content_height,
+        widget,
+        scroll_state,
+        MissionControlTheme::default(),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_scroll_view_persistent_with_theme<W: Widget>(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    offset: u16,
+    content_height: u16,
+    widget: W,
+    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+    theme: MissionControlTheme,
 ) {
     render_scroll_view_persistent_impl(
         frame,
@@ -58,10 +82,13 @@ pub(super) fn render_scroll_view_persistent<W: Widget>(
         None,
         widget,
         scroll_state,
+        theme,
     );
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
+#[expect(dead_code)]
 pub(super) fn render_scroll_view_persistent_with_metrics<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -73,6 +100,35 @@ pub(super) fn render_scroll_view_persistent_with_metrics<W: Widget>(
     scrollbar_viewport_length: usize,
     widget: W,
     scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+) {
+    render_scroll_view_persistent_with_metrics_and_theme(
+        frame,
+        area,
+        content_width,
+        offset,
+        content_height,
+        scrollbar_content_length,
+        scrollbar_position,
+        scrollbar_viewport_length,
+        widget,
+        scroll_state,
+        MissionControlTheme::default(),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_scroll_view_persistent_with_metrics_and_theme<W: Widget>(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    content_width: u16,
+    offset: u16,
+    content_height: u16,
+    scrollbar_content_length: usize,
+    scrollbar_position: usize,
+    scrollbar_viewport_length: usize,
+    widget: W,
+    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+    theme: MissionControlTheme,
 ) {
     render_scroll_view_persistent_impl(
         frame,
@@ -87,6 +143,7 @@ pub(super) fn render_scroll_view_persistent_with_metrics<W: Widget>(
         )),
         widget,
         scroll_state,
+        theme,
     );
 }
 
@@ -100,6 +157,7 @@ fn render_scroll_view_persistent_impl<W: Widget>(
     scrollbar_metrics: Option<(usize, usize, usize)>,
     widget: W,
     scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+    theme: MissionControlTheme,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -119,7 +177,7 @@ fn render_scroll_view_persistent_impl<W: Widget>(
     frame.render_stateful_widget(view, area, &mut *scroll_state);
     if content_width < area.width {
         frame.render_widget(
-            Block::default().style(Style::new().bg(MATRIX_GREEN.background)),
+            Block::default().style(Style::new().bg(theme.surface_background())),
             Rect::new(
                 area.x.saturating_add(content_width),
                 area.y,
@@ -147,32 +205,51 @@ fn render_scroll_view_persistent_impl<W: Widget>(
         })
         .thumb_style(
             Style::new()
-                .fg(MATRIX_GREEN.green_bright)
-                .bg(MATRIX_GREEN.background),
+                .fg(theme.border_active())
+                .bg(theme.surface_background()),
         )
         .track_style(
             Style::new()
-                .fg(MATRIX_GREEN.green_dim)
-                .bg(MATRIX_GREEN.background),
+                .fg(theme.text_dim())
+                .bg(theme.surface_background()),
         )
         .begin_style(
             Style::new()
-                .fg(MATRIX_GREEN.green_dim)
-                .bg(MATRIX_GREEN.background),
+                .fg(theme.text_dim())
+                .bg(theme.surface_background()),
         )
         .end_style(
             Style::new()
-                .fg(MATRIX_GREEN.green_dim)
-                .bg(MATRIX_GREEN.background),
+                .fg(theme.text_dim())
+                .bg(theme.surface_background()),
         );
     frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
 }
+#[cfg(test)]
+#[expect(dead_code)]
 pub(super) fn render_scrollbar(
     frame: &mut Frame<'_>,
     area: Rect,
     content_length: usize,
     position: usize,
     viewport_length: usize,
+) {
+    render_scrollbar_with_theme(
+        frame,
+        area,
+        content_length,
+        position,
+        viewport_length,
+        MissionControlTheme::default(),
+    );
+}
+pub(super) fn render_scrollbar_with_theme(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    content_length: usize,
+    position: usize,
+    viewport_length: usize,
+    theme: MissionControlTheme,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -189,26 +266,28 @@ pub(super) fn render_scrollbar(
         })
         .thumb_style(
             Style::new()
-                .fg(MATRIX_GREEN.green_bright)
-                .bg(MATRIX_GREEN.background),
+                .fg(theme.border_active())
+                .bg(theme.surface_background()),
         )
         .track_style(
             Style::new()
-                .fg(MATRIX_GREEN.green_dim)
-                .bg(MATRIX_GREEN.background),
+                .fg(theme.text_dim())
+                .bg(theme.surface_background()),
         )
         .begin_style(
             Style::new()
-                .fg(MATRIX_GREEN.green_dim)
-                .bg(MATRIX_GREEN.background),
+                .fg(theme.text_dim())
+                .bg(theme.surface_background()),
         )
         .end_style(
             Style::new()
-                .fg(MATRIX_GREEN.green_dim)
-                .bg(MATRIX_GREEN.background),
+                .fg(theme.text_dim())
+                .bg(theme.surface_background()),
         );
     frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
 }
+#[cfg(test)]
+#[expect(dead_code)]
 pub(super) fn render_scroll_view_persistent_state<W: Widget>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -216,16 +295,44 @@ pub(super) fn render_scroll_view_persistent_state<W: Widget>(
     widget: W,
     scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
 ) {
-    render_scroll_view_persistent(frame, area, 0, content_height, widget, scroll_state);
+    render_scroll_view_persistent_state_with_theme(
+        frame,
+        area,
+        content_height,
+        widget,
+        scroll_state,
+        MissionControlTheme::default(),
+    );
+}
+
+pub(super) fn render_scroll_view_persistent_state_with_theme<W: Widget>(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    content_height: u16,
+    widget: W,
+    scroll_state: &std::cell::RefCell<tui_scrollview::ScrollViewState>,
+    theme: MissionControlTheme,
+) {
+    render_scroll_view_persistent_with_theme(
+        frame,
+        area,
+        0,
+        content_height,
+        widget,
+        scroll_state,
+        theme,
+    );
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     let layout = layout_for(frame.area(), state);
-    frame.render_widget(Block::default().style(MATRIX_GREEN.app()), frame.area());
+    let theme = state.theme;
+    frame.render_widget(Block::default().style(theme.app()), frame.area());
     transcript::draw_transcript(frame, layout.transcript, state);
     if let Some(area) = layout.activity_tree {
         activity::draw_tree(frame, area, state);
     }
+
     if let Some(area) = layout.detail {
         activity::draw_detail(frame, area, state);
     }
@@ -247,6 +354,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     modals::draw_models_modal(frame, frame.area(), state);
     modals::draw_usage_modal(frame, frame.area(), state);
     modals::draw_model_picker(frame, frame.area(), state);
+    modals::draw_theme_picker(frame, frame.area(), state);
     modals::draw_login_picker(frame, frame.area(), state);
     modals::draw_logout_confirmation(frame, frame.area(), state);
     modals::draw_custom_provider_setup(frame, frame.area(), state);
@@ -269,9 +377,10 @@ fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let x = area.x + area.width.saturating_sub(width) / 2;
     let y = area.y + area.height.saturating_sub(height + 1);
     let toast_area = Rect::new(x, y, width, height);
+    let theme = state.theme;
     let style = match toast.severity {
-        super::toast::ToastSeverity::Success => MATRIX_GREEN.selection(),
-        super::toast::ToastSeverity::Error => MATRIX_GREEN.transcript_error_body(),
+        super::toast::ToastSeverity::Success => theme.selection(),
+        super::toast::ToastSeverity::Error => theme.transcript_error_body(),
     };
     frame.render_widget(Clear, toast_area);
     let block = bordered_block().border_style(style).style(style);
@@ -285,18 +394,42 @@ fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     );
 }
 
+#[cfg(test)]
 pub(super) fn hotkey_style() -> Style {
+    hotkey_style_with_theme(MissionControlTheme::default())
+}
+
+pub(super) fn hotkey_style_with_theme(theme: MissionControlTheme) -> Style {
     Style::new()
-        .fg(MATRIX_GREEN.green_dim)
-        .bg(MATRIX_GREEN.background)
+        .fg(theme.text_dim())
+        .bg(theme.surface_background())
         .remove_modifier(Modifier::BOLD)
 }
 
+#[cfg(test)]
+#[expect(dead_code)]
 pub(super) fn hotkey_span(text: impl Into<String>) -> Span<'static> {
-    Span::styled(text.into(), hotkey_style())
+    hotkey_span_with_theme(MissionControlTheme::default(), text)
 }
 
+pub(super) fn hotkey_span_with_theme(
+    theme: MissionControlTheme,
+    text: impl Into<String>,
+) -> Span<'static> {
+    Span::styled(text.into(), hotkey_style_with_theme(theme))
+}
+
+#[cfg(test)]
+#[expect(dead_code)]
 pub(super) fn hotkey_line(text: impl Into<String>, base_style: Style) -> Line<'static> {
+    hotkey_line_with_theme(MissionControlTheme::default(), text, base_style)
+}
+
+pub(super) fn hotkey_line_with_theme(
+    theme: MissionControlTheme,
+    text: impl Into<String>,
+    base_style: Style,
+) -> Line<'static> {
     let text = text.into();
     let mut spans = Vec::new();
     let mut rest = text.as_str();
@@ -307,7 +440,7 @@ pub(super) fn hotkey_line(text: impl Into<String>, base_style: Style) -> Line<'s
         }
         if let Some(end) = after_start.find(']') {
             let (hotkey, after_end) = after_start.split_at(end + 1);
-            spans.push(hotkey_span(hotkey.to_string()));
+            spans.push(hotkey_span_with_theme(theme, hotkey.to_string()));
             rest = after_end;
         } else {
             spans.push(Span::styled(after_start.to_string(), base_style));
@@ -335,18 +468,36 @@ pub(super) fn padded_title_text(text: impl Into<String>, style: Style) -> Line<'
     };
     Line::styled(padded, style)
 }
+#[cfg(test)]
 pub(super) fn themed_block(title: impl Into<String>, active: bool) -> Block<'static> {
-    bordered_block()
-        .border_style(MATRIX_GREEN.border(active))
-        .title(padded_title_text(title, MATRIX_GREEN.title(active)))
-        .style(MATRIX_GREEN.app())
+    themed_block_with_theme(MissionControlTheme::default(), title, active)
 }
 
-pub(super) fn overlay_block(title: &'static str) -> Block<'static> {
+pub(super) fn themed_block_with_theme(
+    theme: MissionControlTheme,
+    title: impl Into<String>,
+    active: bool,
+) -> Block<'static> {
     bordered_block()
-        .border_style(MATRIX_GREEN.border_alt().fg(MATRIX_GREEN.green))
-        .title(padded_title_text(title, MATRIX_GREEN.title_alt()))
-        .style(MATRIX_GREEN.overlay_panel())
+        .border_style(theme.border(active))
+        .title(padded_title_text(title, theme.title(active)))
+        .style(theme.app())
+}
+
+#[cfg(test)]
+#[expect(dead_code)]
+pub(super) fn overlay_block(title: &'static str) -> Block<'static> {
+    overlay_block_with_theme(MissionControlTheme::default(), title)
+}
+
+pub(super) fn overlay_block_with_theme(
+    theme: MissionControlTheme,
+    title: &'static str,
+) -> Block<'static> {
+    bordered_block()
+        .border_style(theme.border_alt().fg(theme.border_alternate()))
+        .title(padded_title_text(title, theme.title_alt()))
+        .style(theme.overlay_panel())
 }
 
 pub(super) fn pane_text_area(block_inner: Rect) -> Rect {
@@ -378,19 +529,33 @@ fn inset_when_space_allows(area: Rect, horizontal: u16, vertical: u16) -> Rect {
     })
 }
 
+#[cfg(test)]
+#[expect(dead_code)]
 pub(super) fn render_overlay_fill(frame: &mut Frame<'_>, block_inner: Rect) -> Rect {
-    frame.render_widget(
-        Block::default().style(MATRIX_GREEN.panel_alt()),
-        block_inner,
-    );
+    render_overlay_fill_with_theme(frame, block_inner, MissionControlTheme::default())
+}
+
+pub(super) fn render_overlay_fill_with_theme(
+    frame: &mut Frame<'_>,
+    block_inner: Rect,
+    theme: MissionControlTheme,
+) -> Rect {
+    frame.render_widget(Block::default().style(theme.panel_alt()), block_inner);
     overlay_text_area(block_inner)
 }
 
+#[cfg(test)]
+#[expect(dead_code)]
 pub(super) fn render_overlay_fill_horizontal(frame: &mut Frame<'_>, block_inner: Rect) -> Rect {
-    frame.render_widget(
-        Block::default().style(MATRIX_GREEN.panel_alt()),
-        block_inner,
-    );
+    render_overlay_fill_horizontal_with_theme(frame, block_inner, MissionControlTheme::default())
+}
+
+pub(super) fn render_overlay_fill_horizontal_with_theme(
+    frame: &mut Frame<'_>,
+    block_inner: Rect,
+    theme: MissionControlTheme,
+) -> Rect {
+    frame.render_widget(Block::default().style(theme.panel_alt()), block_inner);
     pane_text_area(block_inner)
 }
 

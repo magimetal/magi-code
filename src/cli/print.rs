@@ -1,4 +1,5 @@
 use crate::{
+    appearance::RuntimeAppearance,
     config::{EffectiveConfig, Settings},
     herdr::HerdrReporter,
     output::{OutputMode, output_mode},
@@ -37,6 +38,7 @@ pub(super) fn run_print_mode(
     prompt: &[String],
     session: Option<&Session>,
     cwd: &Path,
+    appearance: Option<&RuntimeAppearance>,
     herdr_reporter: Option<HerdrReporter>,
 ) -> Result<()> {
     let prompt = prompt.join(" ");
@@ -54,31 +56,42 @@ pub(super) fn run_print_mode(
     }
     let stdout = io::stdout();
     let mut writer = stdout.lock();
-    let mode = output_mode(false, !config.no_color, false);
+    let mut sink_mode = appearance.map(RuntimeAppearance::output_mode);
     let title_notifier = session_title_notifier(session, herdr_reporter.clone());
-    run_print_mode_streaming_with_mode(&mut writer, mode, session, cwd, |session, cwd, sink| {
-        crate::agent::runner::run_provider_once_streaming(
-            config,
-            instructions,
-            skills,
-            crate::agent::runner::ProviderRunOptions {
-                settings: Some(settings.clone()),
-                prompt: &prompt,
-                session,
-                cwd,
-                output_sink: Some(sink),
-                selected_primary_agent: None,
-                cancellation: None,
-                session_title_notifier: title_notifier.clone(),
-                herdr_reporter: herdr_reporter.clone(),
-                invocation_mode: crate::output::InvocationMode::Print,
-                disabled_tools: None,
-                disabled_subagent_profiles: None,
-                subagent_profile_discovery: None,
-                mcp: None,
-            },
-        )
-    })
+    if sink_mode.is_none() {
+        sink_mode = Some(output_mode(false, !config.no_color, false));
+    }
+    let mode = sink_mode.expect("print output mode");
+    run_print_mode_streaming_with_mode_and_appearance(
+        &mut writer,
+        mode,
+        appearance,
+        session,
+        cwd,
+        |session, cwd, sink| {
+            crate::agent::runner::run_provider_once_streaming(
+                config,
+                instructions,
+                skills,
+                crate::agent::runner::ProviderRunOptions {
+                    settings: Some(settings.clone()),
+                    prompt: &prompt,
+                    session,
+                    cwd,
+                    output_sink: Some(sink),
+                    selected_primary_agent: None,
+                    cancellation: None,
+                    session_title_notifier: title_notifier.clone(),
+                    herdr_reporter: herdr_reporter.clone(),
+                    invocation_mode: crate::output::InvocationMode::Print,
+                    disabled_tools: None,
+                    disabled_subagent_profiles: None,
+                    subagent_profile_discovery: None,
+                    mcp: None,
+                },
+            )
+        },
+    )
     .map(|_| ())
 }
 
@@ -96,6 +109,7 @@ pub(super) fn run_print_mode_streaming_with_runner<W: Write>(
     run_print_mode_streaming_with_mode(writer, OutputMode::Plain, session, cwd, runner)
 }
 
+#[cfg(test)]
 pub(super) fn run_print_mode_streaming_with_mode<W: Write>(
     writer: &mut W,
     mode: OutputMode,
@@ -107,7 +121,25 @@ pub(super) fn run_print_mode_streaming_with_mode<W: Write>(
         &mut dyn crate::agent::AgentOutputSink,
     ) -> Result<crate::agent::AgentRunOutput>,
 ) -> Result<crate::agent::AgentRunOutput> {
-    let mut sink = super::CliOutputSink::with_mode(writer, mode);
+    run_print_mode_streaming_with_mode_and_appearance(writer, mode, None, session, cwd, runner)
+}
+
+fn run_print_mode_streaming_with_mode_and_appearance<W: Write>(
+    writer: &mut W,
+    mode: OutputMode,
+    appearance: Option<&RuntimeAppearance>,
+    session: Option<&Session>,
+    cwd: &Path,
+    runner: impl FnOnce(
+        Option<&Session>,
+        &Path,
+        &mut dyn crate::agent::AgentOutputSink,
+    ) -> Result<crate::agent::AgentRunOutput>,
+) -> Result<crate::agent::AgentRunOutput> {
+    let mut sink = match appearance {
+        Some(appearance) => super::CliOutputSink::with_appearance(writer, appearance),
+        None => super::CliOutputSink::with_mode(writer, mode),
+    };
     let result =
         run_print_mode_with_runner(session, cwd, |session, cwd| runner(session, cwd, &mut sink));
     sink.finish_line()?;

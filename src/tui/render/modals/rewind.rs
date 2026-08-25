@@ -1,6 +1,6 @@
-use super::super::render_scroll_view_persistent_state;
+use super::super::render_scroll_view_persistent_state_with_theme;
 use super::{SYSTEM_PROMPT_MODAL, draw_modal_panel, modal_text_area};
-use crate::tui::{state::MissionControlState, theme::MATRIX_GREEN};
+use crate::tui::state::MissionControlState;
 use ratatui::{
     Frame,
     layout::Rect,
@@ -19,7 +19,9 @@ pub(in crate::tui::render) fn draw_rewind_modal(
     let Some(modal) = &state.modals.rewind_modal else {
         return;
     };
-    let Some(text_area) = draw_modal_panel(frame, area, "Rewind", SYSTEM_PROMPT_MODAL) else {
+    let theme = state.theme;
+    let Some(text_area) = draw_modal_panel(frame, area, "Rewind", SYSTEM_PROMPT_MODAL, theme)
+    else {
         return;
     };
     let help = if modal.plan.is_some() || !modal.plans.is_empty() {
@@ -39,15 +41,16 @@ pub(in crate::tui::render) fn draw_rewind_modal(
     };
     let content = format!("{help}\n\n{prefix}{}", modal.content);
     let wrap_width = super::super::scroll_view_content_width(text_area).max(1);
-    render_scroll_view_persistent_state(
+    render_scroll_view_persistent_state_with_theme(
         frame,
         text_area,
         super::super::usize_to_u16_saturating(crate::tui::transcript::ratatui_wrapped_visual_rows(
             &content, wrap_width,
         )),
         Paragraph::new(content)
-            .style(MATRIX_GREEN.pane())
+            .style(theme.pane())
             .wrap(Wrap { trim: false }),
         &state.scroll_views.rewind_modal,
+        theme,
     );
 }

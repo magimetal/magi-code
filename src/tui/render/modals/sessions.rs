@@ -1,6 +1,6 @@
-use super::super::render_scroll_view_persistent_state;
+use super::super::render_scroll_view_persistent_state_with_theme;
 use super::{SESSIONS_MODAL, block_inner, draw_modal_panel, modal_text_area};
-use crate::tui::{state::MissionControlState, theme::MATRIX_GREEN};
+use crate::tui::state::MissionControlState;
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect, Size},
@@ -72,7 +72,9 @@ pub(in crate::tui::render) fn draw_sessions_modal(
     let Some(picker) = &state.modals.session_picker else {
         return;
     };
-    let Some(text_area) = draw_modal_panel(frame, area, "Sessions • Preview", SESSIONS_MODAL)
+    let theme = state.theme;
+    let Some(text_area) =
+        draw_modal_panel(frame, area, "Sessions • Preview", SESSIONS_MODAL, theme)
     else {
         return;
     };
@@ -80,11 +82,12 @@ pub(in crate::tui::render) fn draw_sessions_modal(
         return;
     };
     frame.render_widget(
-        Paragraph::new(super::super::hotkey_line(
+        Paragraph::new(super::super::hotkey_line_with_theme(
+            theme,
             "[Tab] focus • [Up]/[Down] move/scroll • Mouse wheel scroll • [Enter] switch • [Esc] close",
-            MATRIX_GREEN.muted(false),
+            theme.muted(false),
         ))
-        .style(MATRIX_GREEN.muted(false)),
+        .style(theme.muted(false)),
         areas.help,
     );
     let content_area = Rect::new(
@@ -109,8 +112,8 @@ pub(in crate::tui::render) fn draw_sessions_modal(
         Block::default()
             .title("Sessions")
             .borders(Borders::ALL)
-            .border_style(MATRIX_GREEN.border(list_focused))
-            .style(MATRIX_GREEN.pane()),
+            .border_style(theme.border(list_focused))
+            .style(theme.pane()),
         list_block_area,
     );
     draw_session_list(frame, areas.list, state);
@@ -126,8 +129,8 @@ pub(in crate::tui::render) fn draw_sessions_modal(
             Block::default()
                 .title("Preview")
                 .borders(Borders::ALL)
-                .border_style(MATRIX_GREEN.border(preview_focused))
-                .style(MATRIX_GREEN.pane()),
+                .border_style(theme.border(preview_focused))
+                .style(theme.pane()),
             preview_block_area,
         );
         if preview_area.height > 0 && preview_area.width > 0 {
@@ -136,14 +139,15 @@ pub(in crate::tui::render) fn draw_sessions_modal(
             let content_height = super::super::usize_to_u16_saturating(
                 crate::tui::transcript::ratatui_wrapped_visual_rows(&preview_text, content_width),
             );
-            render_scroll_view_persistent_state(
+            render_scroll_view_persistent_state_with_theme(
                 frame,
                 preview_area,
                 content_height,
                 Paragraph::new(preview_text)
-                    .style(MATRIX_GREEN.pane())
+                    .style(theme.pane())
                     .wrap(ratatui::widgets::Wrap { trim: false }),
                 &state.scroll_views.session_preview,
+                theme,
             );
         }
     }
@@ -155,9 +159,10 @@ fn draw_session_list(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
     let Some(picker) = &state.modals.session_picker else {
         return;
     };
+    let theme = state.theme;
     if picker.rows.is_empty() {
         frame.render_widget(
-            Paragraph::new("No saved sessions found").style(MATRIX_GREEN.pane()),
+            Paragraph::new("No saved sessions found").style(theme.pane()),
             area,
         );
         return;
@@ -186,8 +191,8 @@ fn draw_session_list(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
     let mut list_state = ListState::default().with_selected(Some(picker.selected));
     view.render_stateful_widget(
         List::new(items)
-            .style(MATRIX_GREEN.pane())
-            .highlight_style(MATRIX_GREEN.selection())
+            .style(theme.pane())
+            .highlight_style(theme.selection())
             .highlight_symbol("> "),
         Rect::new(0, 0, content_width, content_height),
         &mut list_state,

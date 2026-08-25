@@ -250,6 +250,7 @@ mod tests {
                 "skills",
                 "subagents",
                 "system-prompt",
+                "theme",
                 "tools",
                 "usage",
                 "tree",

@@ -19,6 +19,19 @@ impl<'a, W: Write> CliOutputSink<'a, W> {
             suppress_session_header: false,
         }
     }
+    pub(super) fn with_appearance(
+        writer: &'a mut W,
+        appearance: &crate::appearance::RuntimeAppearance,
+    ) -> Self {
+        Self {
+            renderer: CliRenderer::new_with_appearance(
+                writer,
+                appearance.output_mode(),
+                appearance,
+            ),
+            suppress_session_header: false,
+        }
+    }
 
     pub(super) fn suppress_session_header(mut self, suppress: bool) -> Self {
         self.suppress_session_header = suppress;

@@ -11,7 +11,7 @@ use crate::{
 
 use anyhow::{Error, Result};
 use clap::{Parser, Subcommand};
-use std::{env, io, path::Path};
+use std::{env, io, io::IsTerminal, path::Path};
 
 mod diagnostics;
 mod dump_prompt;
@@ -206,6 +206,12 @@ pub struct CliArgs {
         help = "Control ANSI color: auto, always, or never"
     )]
     pub color: Option<ColorChoice>,
+    #[arg(
+        long,
+        value_name = "THEME",
+        help = "Select a built-in or custom appearance theme for this run"
+    )]
+    pub theme: Option<String>,
 
     #[arg(long, help = "Do not create or attach to a session")]
     pub no_session: bool,
@@ -305,6 +311,27 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             color: args.color,
         },
     ))?;
+    let appearance_resolution = crate::appearance::resolve_startup(
+        &paths,
+        &settings,
+        args.theme.as_deref(),
+        args.color,
+        io::stdout().is_terminal(),
+    )
+    .map_err(|error| {
+        if error
+            .downcast_ref::<crate::appearance::InvalidExplicitTheme>()
+            .is_some()
+        {
+            AppError::usage(error)
+        } else {
+            AppError::runtime(error)
+        }
+    })?;
+    for diagnostic in &appearance_resolution.diagnostics {
+        eprintln!("warning: {diagnostic}");
+    }
+    let appearance = appearance_resolution.appearance;
     let instructions = runtime(discover_agents_with_additional_markdown(
         &paths.user_agents,
         &cwd,
@@ -375,6 +402,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
                 &args.prompt,
                 active_session.as_ref(),
                 &cwd,
+                Some(&appearance),
                 herdr_reporter.clone(),
             )
         } else if args.tui {
@@ -382,6 +410,8 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             let tui_config = TuiSessionConfig {
                 config,
                 settings,
+                appearance,
+                theme_cli_override: args.theme.is_some(),
                 instructions,
                 initial_prompt: args.initial_prompt.clone(),
                 discovered_skills: discovered_skills_for_tui,
@@ -412,6 +442,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
                 active_session,
                 cwd,
                 herdr_reporter,
+                Some(&appearance),
             )
         }
     });
@@ -955,10 +986,7 @@ mod tests {
             |state, prompt, writer| {
                 let mut sink = CliOutputSink::with_mode(
                     writer,
-                    crate::output::OutputMode::Rich(crate::output::RichStyle {
-                        color: false,
-                        unicode: false,
-                    }),
+                    crate::output::OutputMode::Rich(crate::output::RichStyle { unicode: false }),
                 )
                 .suppress_session_header(header_rendered);
                 crate::agent::AgentOutputSink::output_event(
@@ -1022,6 +1050,7 @@ mod tests {
             &["hello".to_string()],
             Some(&session),
             temp.path(),
+            None,
             Some(owner.reporter()),
         )
         .unwrap_err()

@@ -103,6 +103,8 @@ impl TranscriptDequeExt for VecDeque<String> {
 pub(crate) struct TuiSessionConfig {
     pub(crate) config: EffectiveConfig,
     pub(crate) settings: crate::config::Settings,
+    pub(crate) appearance: crate::appearance::RuntimeAppearance,
+    pub(crate) theme_cli_override: bool,
     pub(crate) instructions: Vec<InstructionFile>,
     pub(crate) discovered_skills: SkillDiscovery,
     pub(crate) skills: SkillDiscovery,
@@ -158,6 +160,16 @@ pub(crate) enum TuiEvent {
         request_id: u64,
         result: Result<crate::model_catalog::CatalogForUi, String>,
         visible_rows: usize,
+    },
+    ThemeCatalogLoaded {
+        request_id: u64,
+        result: Result<crate::appearance::ThemeCatalog, String>,
+    },
+    ThemePersisted {
+        request_id: u64,
+        theme_id: String,
+        revision: u64,
+        result: Result<(), String>,
     },
     FastModePersisted {
         request_id: u64,

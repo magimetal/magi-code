@@ -283,11 +283,20 @@ fn render_prompt_preserves_explicit_newlines_with_cursor_styling() {
     assert_eq!(cursor.1, be.1);
     assert_eq!(ta.1, be.1);
     assert!(be.0 < cursor.0 && cursor.0 < ta.0);
-    assert_eq!(buffer[cursor].fg, MATRIX_GREEN.green_neon);
-    assert_eq!(buffer[cursor].bg, MATRIX_GREEN.background);
-    assert_eq!(buffer[alpha].fg, MATRIX_GREEN.text);
-    assert_eq!(buffer[be].fg, MATRIX_GREEN.text);
-    assert_eq!(buffer[ta].fg, MATRIX_GREEN.text);
+    assert_eq!(
+        buffer[cursor].fg,
+        MissionControlTheme::default().text_accent()
+    );
+    assert_eq!(
+        buffer[cursor].bg,
+        MissionControlTheme::default().surface_background()
+    );
+    assert_eq!(
+        buffer[alpha].fg,
+        MissionControlTheme::default().text_primary()
+    );
+    assert_eq!(buffer[be].fg, MissionControlTheme::default().text_primary());
+    assert_eq!(buffer[ta].fg, MissionControlTheme::default().text_primary());
 }
 
 #[test]
@@ -376,20 +385,38 @@ fn render_autocomplete_popup_uses_themed_background_and_selection() {
     let buffer = terminal.backend().buffer();
 
     let title = find_text(buffer, "Slash commands").unwrap();
-    assert_eq!(buffer[title].fg, MATRIX_GREEN.green_neon);
-    assert_eq!(buffer[title].bg, MATRIX_GREEN.panel_alt);
+    assert_eq!(
+        buffer[title].fg,
+        MissionControlTheme::default().text_accent()
+    );
+    assert_eq!(
+        buffer[title].bg,
+        MissionControlTheme::default().surface_panel_alt()
+    );
 
     let selected = find_text(buffer, "/new").unwrap();
-    assert_eq!(buffer[selected].fg, MATRIX_GREEN.text);
-    assert_eq!(buffer[selected].bg, MATRIX_GREEN.selection);
+    assert_eq!(buffer[selected].fg, state.theme.text_accent());
+    assert_eq!(
+        buffer[selected].bg,
+        MissionControlTheme::default().surface_selection()
+    );
 
     let description = find_text(buffer, "start a new session").unwrap();
-    assert_eq!(buffer[description].fg, MATRIX_GREEN.text);
-    assert_eq!(buffer[description].bg, MATRIX_GREEN.selection);
+    assert_eq!(buffer[description].fg, state.theme.text_accent());
+    assert_eq!(
+        buffer[description].bg,
+        MissionControlTheme::default().surface_selection()
+    );
 
     let unselected = find_text(buffer, "/quit").unwrap();
-    assert_eq!(buffer[unselected].fg, MATRIX_GREEN.green_bright);
-    assert_eq!(buffer[unselected].bg, MATRIX_GREEN.panel_alt);
+    assert_eq!(
+        buffer[unselected].fg,
+        MissionControlTheme::default().text_accent()
+    );
+    assert_eq!(
+        buffer[unselected].bg,
+        MissionControlTheme::default().surface_panel_alt()
+    );
 }
 
 #[test]

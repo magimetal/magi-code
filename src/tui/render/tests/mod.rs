@@ -80,11 +80,23 @@ fn production_scroll_view_keeps_invariant_gutter_with_always_vertical_bar() {
     let with_overflow = render(4);
 
     assert_eq!(without_overflow[(5, 1)].symbol(), "┃");
-    assert_eq!(without_overflow[(5, 1)].fg, MATRIX_GREEN.green_bright);
-    assert_eq!(without_overflow[(5, 1)].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        without_overflow[(5, 1)].fg,
+        MissionControlTheme::default().text_accent()
+    );
+    assert_eq!(
+        without_overflow[(5, 1)].bg,
+        MissionControlTheme::default().surface_background()
+    );
     assert_eq!(with_overflow[(5, 1)].symbol(), "┃");
-    assert_eq!(with_overflow[(5, 1)].fg, MATRIX_GREEN.green_bright);
-    assert_eq!(with_overflow[(5, 1)].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        with_overflow[(5, 1)].fg,
+        MissionControlTheme::default().text_accent()
+    );
+    assert_eq!(
+        with_overflow[(5, 1)].bg,
+        MissionControlTheme::default().surface_background()
+    );
     assert_eq!(with_overflow[(2, 2)].symbol(), "r");
 }
 #[test]

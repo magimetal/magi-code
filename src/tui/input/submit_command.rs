@@ -26,6 +26,7 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Subagents(Option<&'a str>),
     Skills,
     Sessions(Option<&'a str>),
+    Theme(Option<&'a str>),
     SystemPrompt,
     New,
     PruneSessions(Option<&'a str>),
@@ -52,6 +53,7 @@ impl TuiSubmitCommand<'_> {
                 | Self::Subagents(_)
                 | Self::Skills
                 | Self::Sessions(_)
+                | Self::Theme(_)
                 | Self::PruneSessions(_)
                 | Self::New
                 | Self::Fast(FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off)
@@ -72,6 +74,7 @@ impl TuiSubmitCommand<'_> {
             Self::Subagents(_) => Some("cannot manage subagents while a prompt is running"),
             Self::Skills => Some("cannot manage skills while a prompt is running"),
             Self::Sessions(_) => Some("cannot switch sessions while a prompt is running"),
+            Self::Theme(_) => Some("cannot change theme while a prompt is running"),
             Self::PruneSessions(_) => Some("cannot prune sessions while a prompt is running"),
             Self::New => Some("cannot start a new session while a prompt is running"),
             Self::Fast(FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off) => {
@@ -103,6 +106,7 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::Fast => parse_fast_mode_command(arg)
                 .map(TuiSubmitCommand::Fast)
                 .unwrap_or(TuiSubmitCommand::FastUsage),
+            BuiltInCommand::Theme => TuiSubmitCommand::Theme(arg),
             BuiltInCommand::Changes => TuiSubmitCommand::Changes,
             BuiltInCommand::Rewind => TuiSubmitCommand::Rewind(arg),
             BuiltInCommand::New => TuiSubmitCommand::New,
@@ -140,6 +144,7 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::Logout => "/logout",
             BuiltInCommand::Compact => "/compact",
             BuiltInCommand::Fast => "/fast",
+            BuiltInCommand::Theme => "/theme",
             BuiltInCommand::Changes => "/changes",
             BuiltInCommand::Rewind => "/rewind",
             BuiltInCommand::New => "/new",

@@ -5,7 +5,6 @@ use super::{
 use crate::tui::{
     PADDED_INLINE_SEPARATOR,
     state::{AuthPickerMode, CustomProviderSetupStep, MissionControlState},
-    theme::MATRIX_GREEN,
 };
 use ratatui::{
     Frame,
@@ -28,12 +27,13 @@ pub(in crate::tui::render) fn draw_login_picker(
     let Some(picker) = &state.modals.login_picker else {
         return;
     };
+    let theme = state.theme;
     let title = if picker.mode == AuthPickerMode::Logout {
         "Logout Providers"
     } else {
         "Login Providers"
     };
-    let Some(text_area) = draw_modal_panel(frame, area, title, PICKER_MODAL) else {
+    let Some(text_area) = draw_modal_panel(frame, area, title, PICKER_MODAL, theme) else {
         return;
     };
     if text_area.height == 0 {
@@ -45,8 +45,12 @@ pub(in crate::tui::render) fn draw_login_picker(
         "[Enter] connect  [Esc] cancel"
     };
     frame.render_widget(
-        Paragraph::new(super::super::hotkey_line(help, MATRIX_GREEN.muted(false)))
-            .style(MATRIX_GREEN.muted(false)),
+        Paragraph::new(super::super::hotkey_line_with_theme(
+            theme,
+            help,
+            theme.muted(false),
+        ))
+        .style(theme.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     let mut list_y = text_area.y.saturating_add(1);
@@ -54,7 +58,7 @@ pub(in crate::tui::render) fn draw_login_picker(
         && list_y < text_area.y.saturating_add(text_area.height)
     {
         frame.render_widget(
-            Paragraph::new(notice.clone()).style(MATRIX_GREEN.muted(false)),
+            Paragraph::new(notice.clone()).style(theme.muted(false)),
             Rect::new(text_area.x, list_y, text_area.width, 1),
         );
         list_y = list_y.saturating_add(1);
@@ -86,8 +90,8 @@ pub(in crate::tui::render) fn draw_login_picker(
     let mut list_state = ListState::default().with_selected(Some(picker.selected));
     view.render_stateful_widget(
         List::new(items)
-            .style(MATRIX_GREEN.pane())
-            .highlight_style(MATRIX_GREEN.selection())
+            .style(theme.pane())
+            .highlight_style(theme.selection())
             .highlight_symbol("> "),
         Rect::new(0, 0, content_width, content_height),
         &mut list_state,
@@ -107,7 +111,9 @@ pub(in crate::tui::render) fn draw_logout_confirmation(
     let Some(confirmation) = &state.modals.logout_confirmation else {
         return;
     };
-    let Some(text_area) = draw_modal_panel(frame, area, "Confirm Logout", CONFIRMATION_MODAL)
+    let theme = state.theme;
+    let Some(text_area) =
+        draw_modal_panel(frame, area, "Confirm Logout", CONFIRMATION_MODAL, theme)
     else {
         return;
     };
@@ -117,14 +123,15 @@ pub(in crate::tui::render) fn draw_logout_confirmation(
             confirmation.label, confirmation.provider_id
         ))),
         Line::from(Span::raw("")),
-        super::super::hotkey_line(
+        super::super::hotkey_line_with_theme(
+            theme,
             "[Enter] remove local auth   [Esc] cancel",
-            MATRIX_GREEN.pane(),
+            theme.pane(),
         ),
     ];
     frame.render_widget(
         Paragraph::new(lines)
-            .style(MATRIX_GREEN.pane())
+            .style(theme.pane())
             .wrap(Wrap { trim: false }),
         text_area,
     );
@@ -138,11 +145,13 @@ pub(in crate::tui::render) fn draw_custom_provider_replacement_confirmation(
     let Some(confirmation) = &state.modals.custom_provider_replacement_confirmation else {
         return;
     };
+    let theme = state.theme;
     let Some(text_area) = draw_modal_panel(
         frame,
         area,
         "Replace Custom Provider",
         CUSTOM_PROVIDER_REPLACEMENT_MODAL,
+        theme,
     ) else {
         return;
     };
@@ -165,11 +174,11 @@ pub(in crate::tui::render) fn draw_custom_provider_replacement_confirmation(
                 .unwrap_or("not required")
         ))),
         Line::from(Span::raw("")),
-        super::super::hotkey_line("[Enter] replace   [Esc] cancel", MATRIX_GREEN.pane()),
+        super::super::hotkey_line_with_theme(theme, "[Enter] replace   [Esc] cancel", theme.pane()),
     ];
     frame.render_widget(
         Paragraph::new(lines)
-            .style(MATRIX_GREEN.pane())
+            .style(theme.pane())
             .wrap(Wrap { trim: false }),
         text_area,
     );
@@ -183,11 +192,13 @@ pub(in crate::tui::render) fn draw_custom_provider_setup(
     let Some(setup) = &state.modals.custom_provider_setup else {
         return;
     };
+    let theme = state.theme;
     let Some(text_area) = draw_modal_panel(
         frame,
         area,
         "Set up custom provider",
         CUSTOM_PROVIDER_SETUP_MODAL,
+        theme,
     ) else {
         return;
     };
@@ -245,14 +256,18 @@ pub(in crate::tui::render) fn draw_custom_provider_setup(
     }
     lines.extend([
         Line::from(Span::raw("")),
-        super::super::hotkey_line("[Enter] continue/save   [Esc] cancel", MATRIX_GREEN.pane()),
+        super::super::hotkey_line_with_theme(
+            theme,
+            "[Enter] continue/save   [Esc] cancel",
+            theme.pane(),
+        ),
         Line::from(Span::raw(
             "Saved config stores metadata only; never enter an API-key value.",
         )),
     ]);
     frame.render_widget(
         Paragraph::new(lines)
-            .style(MATRIX_GREEN.pane())
+            .style(theme.pane())
             .wrap(Wrap { trim: false }),
         text_area,
     );
@@ -266,7 +281,9 @@ pub(in crate::tui::render) fn draw_active_login(
     let Some(login) = &state.modals.active_login else {
         return;
     };
-    let Some(text_area) = draw_modal_panel(frame, area, "OpenAI Codex Login", ACTIVE_LOGIN_MODAL)
+    let theme = state.theme;
+    let Some(text_area) =
+        draw_modal_panel(frame, area, "OpenAI Codex Login", ACTIVE_LOGIN_MODAL, theme)
     else {
         return;
     };
@@ -278,9 +295,10 @@ pub(in crate::tui::render) fn draw_active_login(
     } else {
         "<redacted input staged; press [Enter] to submit>".to_string()
     };
-    let mut lines = vec![super::super::hotkey_line(
+    let mut lines = vec![super::super::hotkey_line_with_theme(
+        theme,
         "[Ctrl-Y] copy URL  [Ctrl-O] open browser  [Esc] cancel",
-        MATRIX_GREEN.pane(),
+        theme.pane(),
     )];
     if login.url.is_empty() {
         lines.extend(
@@ -291,9 +309,10 @@ pub(in crate::tui::render) fn draw_active_login(
         );
     } else {
         lines.extend([
-            super::super::hotkey_line(
+            super::super::hotkey_line_with_theme(
+                theme,
                 "Open this URL in your browser, or use [Ctrl-O].",
-                MATRIX_GREEN.pane(),
+                theme.pane(),
             ),
             Line::from(Span::raw(
                 "If needed, paste the redirect URL or authorization code below.",
@@ -311,15 +330,16 @@ pub(in crate::tui::render) fn draw_active_login(
         Line::from(Span::raw(
             "Manual fallback input is transient and redacted.",
         )),
-        super::super::hotkey_line(fallback_mask, MATRIX_GREEN.pane()),
-        super::super::hotkey_line(
+        super::super::hotkey_line_with_theme(theme, fallback_mask, theme.pane()),
+        super::super::hotkey_line_with_theme(
+            theme,
             "[Enter] submit fallback  [Esc] cancel without writing credentials",
-            MATRIX_GREEN.pane(),
+            theme.pane(),
         ),
     ]);
     frame.render_widget(
         Paragraph::new(lines)
-            .style(MATRIX_GREEN.pane())
+            .style(theme.pane())
             .wrap(Wrap { trim: false }),
         text_area,
     );

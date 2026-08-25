@@ -30,8 +30,10 @@ pub(crate) struct DrainResult {
         usize,
     )>,
     pub(crate) fast_mode_persisted: Vec<(u64, bool, Result<(), String>)>,
-    pub(crate) usage_loaded: Vec<(u64, crate::tui::usage::UsageLoadResult)>,
+    pub(crate) theme_catalog_loaded: Vec<(u64, Result<crate::appearance::ThemeCatalog, String>)>,
+    pub(crate) theme_persisted: Vec<(u64, String, u64, Result<(), String>)>,
     pub(crate) startup_critical_loaded: Vec<(u64, Result<TuiStartupCritical, String>)>,
+    pub(crate) usage_loaded: Vec<(u64, crate::tui::usage::UsageLoadResult)>,
     pub(crate) startup_decorative_loaded: Vec<(u64, Result<TuiStartupDecorative, String>)>,
     pub(crate) session_preview_loaded: Vec<(u64, String, state::SessionPreviewState)>,
     pub(crate) session_switch_loaded: Vec<(u64, String, Result<SessionSwitchLoad, String>)>,
@@ -350,6 +352,24 @@ pub(crate) fn apply_control_event_to_state(
         }
         TuiEvent::FooterGitBranchLoaded { request_id, branch } => {
             result.footer_git_branch_loaded.push((request_id, branch));
+        }
+        TuiEvent::ThemeCatalogLoaded {
+            request_id,
+            result: catalog_result,
+        } => {
+            result
+                .theme_catalog_loaded
+                .push((request_id, catalog_result));
+        }
+        TuiEvent::ThemePersisted {
+            request_id,
+            theme_id,
+            revision,
+            result: persistence_result,
+        } => {
+            result
+                .theme_persisted
+                .push((request_id, theme_id, revision, persistence_result));
         }
         TuiEvent::Output(_) | TuiEvent::Activity(_) => {}
     }
