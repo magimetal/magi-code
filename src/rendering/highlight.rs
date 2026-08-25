@@ -1,9 +1,9 @@
 use super::{DisplayLine, DisplayRole, DisplaySpan};
-use std::sync::OnceLock;
+use std::{str::FromStr, sync::OnceLock};
 use syntect::{
-    easy::HighlightLines,
-    highlighting::{Style as SyntectStyle, Theme, ThemeSet},
-    parsing::{SyntaxReference, SyntaxSet},
+    easy::ScopeRegionIterator,
+    highlighting::ScopeSelectors,
+    parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet},
 };
 
 const MAX_HIGHLIGHT_LINES: usize = 400;
@@ -11,13 +11,20 @@ const MAX_HIGHLIGHT_BYTES: usize = 64 * 1024;
 
 struct HighlightAssets {
     syntaxes: SyntaxSet,
-    theme: Theme,
 }
 
 static ASSETS: OnceLock<HighlightAssets> = OnceLock::new();
 
-/// Eagerly initialize syntect highlighting assets to avoid cold-start latency
-/// on the first highlighted code block during TUI rendering.
+#[derive(Debug)]
+struct SemanticScopeRule {
+    role: DisplayRole,
+    selectors: ScopeSelectors,
+}
+
+static SEMANTIC_SCOPE_RULES: OnceLock<Vec<SemanticScopeRule>> = OnceLock::new();
+
+/// Eagerly initialize syntect syntax assets to avoid cold-start latency on the
+/// first highlighted code block during TUI rendering.
 #[cfg(test)]
 pub(crate) fn prewarm() {
     ASSETS.get_or_init(load_assets);
@@ -40,23 +47,18 @@ pub(crate) fn highlight_code(input: &str, language: Option<&str>) -> Vec<Display
         return fallback_code(input);
     };
 
-    let mut highlighter = HighlightLines::new(syntax, &assets.theme);
+    let mut parse_state = ParseState::new(syntax);
+    let mut scope_stack = ScopeStack::new();
     input
         .split('\n')
-        .map(|line| highlight_line(line, &mut highlighter, &assets.syntaxes))
+        .map(|line| highlight_line(line, &mut parse_state, &mut scope_stack, &assets.syntaxes))
         .collect()
 }
 
 fn load_assets() -> HighlightAssets {
-    let syntaxes = SyntaxSet::load_defaults_newlines();
-    let themes = ThemeSet::load_defaults();
-    let theme = themes
-        .themes
-        .get("InspiredGitHub")
-        .or_else(|| themes.themes.values().next())
-        .cloned()
-        .unwrap_or_default();
-    HighlightAssets { syntaxes, theme }
+    HighlightAssets {
+        syntaxes: SyntaxSet::load_defaults_newlines(),
+    }
 }
 
 fn find_syntax<'a>(syntaxes: &'a SyntaxSet, language: &str) -> Option<&'a SyntaxReference> {
@@ -69,54 +71,81 @@ fn find_syntax<'a>(syntaxes: &'a SyntaxSet, language: &str) -> Option<&'a Syntax
 
 fn highlight_line(
     line: &str,
-    highlighter: &mut HighlightLines<'_>,
+    parse_state: &mut ParseState,
+    scope_stack: &mut ScopeStack,
     syntaxes: &SyntaxSet,
 ) -> DisplayLine {
-    let highlighted = highlighter.highlight_line(line, syntaxes);
-    match highlighted {
-        Ok(ranges) => {
-            let spans = ranges
-                .into_iter()
-                .filter(|(_, text)| !text.is_empty())
-                .map(|(style, text)| DisplaySpan::new(text, role_for_style(style)))
-                .collect::<Vec<_>>();
-            if spans.is_empty() {
-                DisplayLine::from_span("", DisplayRole::FallbackCode)
-            } else {
-                DisplayLine { spans }
-            }
+    let Ok(operations) = parse_state.parse_line(line, syntaxes) else {
+        return DisplayLine::from_span(line, DisplayRole::FallbackCode);
+    };
+
+    let mut spans = Vec::new();
+    for (text, operation) in ScopeRegionIterator::new(&operations, line) {
+        if scope_stack.apply(operation).is_err() {
+            return DisplayLine::from_span(line, DisplayRole::FallbackCode);
         }
-        Err(_) => DisplayLine::from_span(line, DisplayRole::FallbackCode),
+        if text.is_empty() {
+            continue;
+        }
+        spans.push(DisplaySpan::new(
+            text,
+            role_for_scopes(scope_stack.as_slice()),
+        ));
+    }
+
+    if spans.is_empty() {
+        DisplayLine::from_span("", DisplayRole::FallbackCode)
+    } else {
+        DisplayLine { spans }
     }
 }
 
-/// Maps syntect `Style` foreground RGB values to display color buckets.
+fn semantic_scope_rules() -> &'static [SemanticScopeRule] {
+    SEMANTIC_SCOPE_RULES
+        .get_or_init(|| {
+            [
+                (DisplayRole::Comment, "comment"),
+                (DisplayRole::String, "string, constant.character"),
+                (DisplayRole::Number, "constant.numeric"),
+                (DisplayRole::Keyword, "keyword, storage.type.function"),
+                (
+                    DisplayRole::Function,
+                    "entity.name.function, support.function",
+                ),
+                (
+                    DisplayRole::Type,
+                    "entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, storage.type, support.type",
+                ),
+                (DisplayRole::Operator, "keyword.operator"),
+                (DisplayRole::Punctuation, "punctuation"),
+            ]
+            .into_iter()
+            .map(|(role, selector)| SemanticScopeRule {
+                role,
+                selectors: ScopeSelectors::from_str(selector)
+                    .expect("built-in semantic syntax selector must be valid"),
+            })
+            .collect()
+        })
+        .as_slice()
+}
+
+/// Maps syntax-definition scopes to app-owned semantic display roles.
 ///
-/// This is not syntax-scope mapping: `HighlightLines::highlight_line` returns theme
-/// colors, not the token `ScopeStack`. Buckets are calibrated for the
-/// `InspiredGitHub` theme selected in `load_assets()`, so role names here are
-/// rendering hints and may not match Rust token semantics.
-fn role_for_style(style: SyntectStyle) -> DisplayRole {
-    let fg = style.foreground;
-    if fg.r > 150 && fg.g < 120 && fg.b < 120 {
-        DisplayRole::String
-    } else if fg.r < 120 && fg.g < 140 && fg.b < 160 {
-        DisplayRole::Comment
-    } else if fg.b > 150 && fg.r < 120 {
-        DisplayRole::Keyword
-    } else if fg.b > 150 && fg.r < 170 {
-        DisplayRole::Function
-    } else if fg.r > 130 && fg.b > 130 && fg.g < 150 {
-        DisplayRole::Type
-    } else if fg.r > 130 && fg.g > 100 && fg.b < 120 {
-        DisplayRole::Number
-    } else if fg.r == fg.g && fg.g == fg.b {
-        DisplayRole::Punctuation
-    } else if fg.g > fg.r && fg.g > fg.b {
-        DisplayRole::Operator
-    } else {
-        DisplayRole::FallbackCode
-    }
+/// Syntax definitions identify what a token is; the active TUI theme decides
+/// how that role is rendered. Keeping this mapping independent of syntect's
+/// optional color themes prevents a fixed RGB palette from changing semantics.
+fn role_for_scopes(scopes: &[syntect::parsing::Scope]) -> DisplayRole {
+    semantic_scope_rules()
+        .iter()
+        .filter_map(|rule| {
+            rule.selectors
+                .does_match(scopes)
+                .map(|power| (power, rule.role))
+        })
+        .max_by_key(|(power, _)| *power)
+        .map(|(_, role)| role)
+        .unwrap_or(DisplayRole::FallbackCode)
 }
 
 fn fallback_code(input: &str) -> Vec<DisplayLine> {
@@ -138,6 +167,7 @@ fn roles_for(input: &str, language: Option<&str>) -> Vec<DisplayRole> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn prewarm_initializes_assets() {
         prewarm();
@@ -148,46 +178,52 @@ mod tests {
     }
 
     #[test]
-    fn rust_keyword_uses_a_non_fallback_color_bucket() {
-        let roles = roles_for("fn", Some("rust"));
+    fn rust_keyword_maps_to_keyword_role() {
         assert!(
-            roles.iter().any(|role| *role != DisplayRole::FallbackCode),
-            "recognized Rust keyword should receive some theme color bucket"
+            roles_for("fn", Some("rust")).contains(&DisplayRole::Keyword),
+            "recognized Rust keyword should use the semantic keyword role"
         );
     }
 
     #[test]
-    fn rust_string_literal_uses_a_non_fallback_color_bucket() {
-        let roles = roles_for("\"hello\"", Some("rust"));
+    fn rust_string_literal_maps_to_string_role() {
         assert!(
-            roles.iter().any(|role| *role != DisplayRole::FallbackCode),
-            "recognized Rust string literal should receive some theme color bucket"
+            roles_for("\"hello\"", Some("rust")).contains(&DisplayRole::String),
+            "recognized Rust string literal should use the semantic string role"
         );
     }
 
     #[test]
-    fn rust_comment_uses_a_non_fallback_color_bucket() {
-        let roles = roles_for("// comment", Some("rust"));
+    fn rust_comment_maps_to_comment_role() {
         assert!(
-            roles.iter().any(|role| *role != DisplayRole::FallbackCode),
-            "recognized Rust comment should receive some theme color bucket"
+            roles_for("// comment", Some("rust")).contains(&DisplayRole::Comment),
+            "recognized Rust comment should use the semantic comment role"
         );
     }
 
     #[test]
-    fn highlight_role_mapping_is_theme_color_bucket_not_semantic_scope() {
-        assert!(
-            roles_for("fn", Some("rust")).contains(&DisplayRole::String),
-            "InspiredGitHub colors currently bucket `fn` as String; this is not a semantic keyword assertion"
-        );
-        assert!(
-            roles_for("\"hello\"", Some("rust")).contains(&DisplayRole::Comment),
-            "InspiredGitHub colors currently bucket string literals as Comment; this is not a semantic string assertion"
-        );
-        assert!(
-            roles_for("// comment", Some("rust")).contains(&DisplayRole::Operator),
-            "InspiredGitHub colors currently bucket comments as Operator; this is not a semantic comment assertion"
-        );
+    fn rust_function_name_maps_to_function_role() {
+        assert!(roles_for("fn main", Some("rust")).contains(&DisplayRole::Function));
+    }
+
+    #[test]
+    fn rust_type_name_maps_to_type_role() {
+        assert!(roles_for("struct Widget", Some("rust")).contains(&DisplayRole::Type));
+    }
+
+    #[test]
+    fn rust_number_maps_to_number_role() {
+        assert!(roles_for("let count = 42;", Some("rust")).contains(&DisplayRole::Number));
+    }
+
+    #[test]
+    fn rust_operator_maps_to_operator_role() {
+        assert!(roles_for("left + right", Some("rust")).contains(&DisplayRole::Operator));
+    }
+
+    #[test]
+    fn rust_punctuation_maps_to_punctuation_role() {
+        assert!(roles_for("let value = 1;", Some("rust")).contains(&DisplayRole::Punctuation));
     }
 
     #[test]

@@ -25,6 +25,12 @@ allow = [
   "Unicode-3.0",
   "Zlib",
 ]
+# cap-std 4.0.3 uses this exact Windows-only license in the cap dependency
+# subtree. Owner: Magi Metal. Revisit: 2026-10-08 — recheck whether a newer
+# cap release removes this exception or publishes a compatible license expression.
+exceptions = [
+  { crate = "winx@0.36.4", allow = ["Apache-2.0 WITH LLVM-exception"] },
+]
 confidence-threshold = 0.8
 
 [licenses.private]
@@ -61,7 +67,11 @@ skip = [
   { name = "selectors", version = "=0.37.0" }, # lol_html carries selectors 0.37 alongside dom_query's 0.38.
   { name = "wit-bindgen", version = "=0.51.0" }, # getrandom 0.4's WASI support carries both wasip2 and wasip3 lines.
 ]
-skip-tree = []
+# cap-std and cap-fs-ext 4.0.3 share this exact transitive root. Keep the
+# skip-tree at the common root so the cap-owned duplicate set is not global.
+skip-tree = [
+  { crate = "cap-primitives@4.0.3", depth = 5, reason = "cap 4.0.3 owns this exact transitive duplicate set; recheck on cap upgrade." },
+]
 
 [sources]
 unknown-registry = "deny"

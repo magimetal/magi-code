@@ -468,6 +468,9 @@ pub fn handle_builtin(
             anyhow::bail!("/sessions is only available in Mission Control TUI")
         }
         BuiltInCommand::Quit => Ok("bye".to_string()),
+        BuiltInCommand::Theme => {
+            anyhow::bail!("/theme is only available in Mission Control TUI")
+        }
     }
 }
 fn handle_fast_mode_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow::Result<String> {

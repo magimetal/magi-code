@@ -92,6 +92,144 @@ fn version_flag_prints_package_version() {
 }
 
 #[test]
+fn unknown_explicit_theme_exits_with_usage_before_provider_dispatch() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args([
+            "--theme",
+            "missing-theme",
+            "--print",
+            "--no-session",
+            "hello",
+        ])
+        .output()
+        .expect("run unknown explicit theme");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).expect("stderr utf8");
+    assert!(stderr.contains("invalid theme 'missing-theme'"), "{stderr}");
+}
+
+#[test]
+fn theme_with_subcommand_exits_with_usage_before_subcommand_work() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args([
+            "--color",
+            "always",
+            "--theme",
+            "missing-theme",
+            "mcp",
+            "list",
+        ])
+        .output()
+        .expect("run themed subcommand");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(!mc_home.exists(), "validation must precede MC_HOME access");
+    let stderr = String::from_utf8(output.stderr).expect("stderr utf8");
+    assert!(
+        stderr.contains("subcommands cannot be combined with --theme"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn theme_with_dump_prompt_exits_with_usage_before_dump_work() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args([
+            "--color",
+            "always",
+            "--provider",
+            "anthropic",
+            "--theme",
+            "missing-theme",
+            "--dump-prompt",
+        ])
+        .output()
+        .expect("run themed dump prompt");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(!mc_home.exists(), "validation must precede MC_HOME access");
+    let stderr = String::from_utf8(output.stderr).expect("stderr utf8");
+    assert!(
+        stderr.contains("--dump-prompt cannot be combined with --theme"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn always_color_dump_prompt_is_json_and_ansi_free() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args([
+            "--color",
+            "always",
+            "--provider",
+            "anthropic",
+            "--dump-prompt",
+        ])
+        .output()
+        .expect("run dump prompt");
+
+    assert!(output.status.success(), "status: {}", output.status);
+    assert!(output.stderr.is_empty(), "stderr: {:?}", output.stderr);
+    assert!(
+        !output.stdout.contains(&0x1b),
+        "stdout contains ANSI escape"
+    );
+    assert!(
+        !output.stderr.contains(&0x1b),
+        "stderr contains ANSI escape"
+    );
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("dump prompt should be JSON");
+    assert!(value.get("system_prompt").is_some());
+    assert!(value.get("tools").is_some());
+}
+
+#[test]
+fn always_color_subcommand_output_is_ansi_free() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    fs::create_dir_all(&mc_home).expect("create mc home");
+    fs::write(mc_home.join("settings.json"), "{}").expect("write settings");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["--color", "always", "mcp", "list"])
+        .output()
+        .expect("run mcp list");
+
+    assert!(output.status.success(), "status: {}", output.status);
+    assert!(
+        !output.stdout.contains(&0x1b),
+        "stdout contains ANSI escape"
+    );
+    assert!(
+        !output.stderr.contains(&0x1b),
+        "stderr contains ANSI escape"
+    );
+    assert!(output.stdout.starts_with(b"MCP servers\n"));
+}
+
+#[test]
 fn resume_validation_and_missing_session_fail_before_provider_dispatch() {
     let temp = tempfile::TempDir::new().expect("tempdir");
     let mc_home = temp.path().join("mc-home");

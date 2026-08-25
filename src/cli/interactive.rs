@@ -1,11 +1,11 @@
 use crate::{
+    appearance::RuntimeAppearance,
     commands::CommandRegistry,
     config::EffectiveConfig,
     output::{OutputMode, output_mode},
     sessions::{Session, SessionManager},
     shell::{ShellState, run_repl, run_tty_repl},
 };
-
 use anyhow::Result;
 use std::io::{self, IsTerminal, Write};
 
@@ -19,13 +19,16 @@ pub(super) fn run_interactive(
     active_session: Option<Session>,
     cwd: std::path::PathBuf,
     herdr_reporter: Option<crate::herdr::HerdrReporter>,
+    appearance: Option<&RuntimeAppearance>,
 ) -> Result<()> {
     let stdin = io::stdin();
     let stdin_is_tty = stdin.is_terminal();
     let stdout = io::stdout();
     let stdout_is_tty = stdout.is_terminal();
     let use_line_editor = stdin_is_tty && stdout_is_tty;
-    let mode = output_mode(stdout_is_tty, !config.no_color, stdout_is_tty);
+    let mode = appearance
+        .map(RuntimeAppearance::output_mode)
+        .unwrap_or_else(|| output_mode(stdout_is_tty, !config.no_color, stdout_is_tty));
     let model = config
         .model
         .clone()
@@ -45,6 +48,7 @@ pub(super) fn run_interactive(
         instructions: &instructions,
         skills: &skills,
         mode,
+        appearance,
         rich_header_rendered: false,
     };
     if use_line_editor {
@@ -73,6 +77,7 @@ struct InteractivePromptContext<'a> {
     instructions: &'a [crate::instructions::InstructionFile],
     skills: &'a crate::skills::SkillDiscovery,
     mode: OutputMode,
+    appearance: Option<&'a RuntimeAppearance>,
     rich_header_rendered: bool,
 }
 
@@ -88,8 +93,11 @@ impl InteractivePromptContext<'_> {
             .clone()
             .unwrap_or_else(|| self.fallback_config.clone());
         config.model = Some(state.model.clone());
-        let mut sink = super::CliOutputSink::with_mode(writer, self.mode)
-            .suppress_session_header(self.rich_header_rendered);
+        let mut sink = match self.appearance {
+            Some(appearance) => super::CliOutputSink::with_appearance(writer, appearance),
+            None => super::CliOutputSink::with_mode(writer, self.mode),
+        }
+        .suppress_session_header(self.rich_header_rendered);
         let title_notifier = state.session_title_notifier();
         let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(prompt).is_some();
         let result = if is_bash_mode {
@@ -216,6 +224,7 @@ mod tests {
             instructions: &[],
             skills: &skills,
             mode: OutputMode::Plain,
+            appearance: None,
             rich_header_rendered: false,
         };
         let mut output = Vec::new();
@@ -283,6 +292,7 @@ mod tests {
             instructions: &[],
             skills: &skills,
             mode: OutputMode::Plain,
+            appearance: None,
             rich_header_rendered: false,
         };
         let mut output = Vec::new();

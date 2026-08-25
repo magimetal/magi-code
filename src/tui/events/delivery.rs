@@ -58,6 +58,8 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         TuiEvent::Error(_)
         | TuiEvent::WorkerCompletionDeliveryFailed { .. }
         | TuiEvent::ModelCatalog { .. }
+        | TuiEvent::ThemeCatalogLoaded { .. }
+        | TuiEvent::ThemePersisted { .. }
         | TuiEvent::FastModePersisted { .. }
         | TuiEvent::LoginInstructions(_)
         | TuiEvent::LoginFinished { .. }

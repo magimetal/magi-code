@@ -160,6 +160,9 @@ pub(crate) enum InputAction {
     Submit(String),
     SelectModel(String),
     SelectSession(String),
+    PreviewTheme(String),
+    ConfirmTheme,
+    CancelTheme,
     SetSkillEnabled { name: String, enabled: bool },
     ToggleSkillsSettingsScope,
     SetMcpServerEnabled { name: String, enabled: bool },
@@ -226,6 +229,7 @@ pub(crate) struct KeyViewports {
     pub(crate) model_picker: Option<PickerViewport>,
     pub(crate) sessions_modal: Option<SessionPickerViewport>,
     pub(crate) models_modal: Option<PickerViewport>,
+    pub(crate) theme_picker: Option<PickerViewport>,
 }
 
 pub(crate) fn handle_key_with_all_viewports(
@@ -317,6 +321,7 @@ pub(crate) fn prompt_accepts_paste(state: &MissionControlState) -> bool {
         && !state.tools_modal_visible()
         && !state.subagents_modal_visible()
         && !state.models_modal_visible()
+        && !state.theme_picker_visible()
         && !state.system_prompt_modal_visible()
         && !state.usage_modal_visible()
         && !state.rewind_modal_visible()
@@ -377,12 +382,16 @@ fn handle_key_inner_at(
         .model_picker
         .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
+    let models_modal_viewport = viewports
+        .models_modal
+        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
+        .safe();
     let sessions_modal_viewport = viewports
         .sessions_modal
         .unwrap_or(DEFAULT_SESSION_PICKER_VIEWPORT)
         .safe();
-    let models_modal_viewport = viewports
-        .models_modal
+    let theme_picker_viewport = viewports
+        .theme_picker
         .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
     let modal_viewports = modal::ModalKeyViewports {
@@ -393,6 +402,7 @@ fn handle_key_inner_at(
         model_picker: model_picker_viewport,
         sessions_modal: sessions_modal_viewport,
         models_modal: models_modal_viewport,
+        theme_picker: theme_picker_viewport,
     };
     let is_alt_c = key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::ALT;
     if is_alt_c {

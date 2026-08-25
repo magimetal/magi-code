@@ -1,5 +1,6 @@
 use crate::config::SettingsScope;
 
+use unicode_segmentation::UnicodeSegmentation;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoginProviderEntry {
     pub(crate) id: String,
@@ -87,6 +88,160 @@ impl ModelPickerState {
         } else {
             self.selected = self.selected.min(self.entries.len() - 1);
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum ThemeSaveState {
+    #[default]
+    Idle,
+    Pending,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ThemePickerState {
+    pub(crate) entries: Vec<crate::appearance::ThemeCatalogEntry>,
+    pub(crate) filtered_indices: Vec<usize>,
+    pub(crate) query: String,
+    pub(crate) query_cursor: usize,
+    pub(crate) selected: usize,
+    pub(crate) preview_theme_id: String,
+    pub(crate) opening_revision: u64,
+    pub(crate) loading: bool,
+    pub(crate) notice: Option<String>,
+    pub(crate) error: Option<String>,
+    pub(crate) catalog_request_id: Option<u64>,
+    pub(crate) save_state: ThemeSaveState,
+}
+
+impl ThemePickerState {
+    fn new(
+        preview_theme_id: String,
+        opening_revision: u64,
+        loading: bool,
+        catalog_request_id: Option<u64>,
+    ) -> Self {
+        Self {
+            entries: Vec::new(),
+            filtered_indices: Vec::new(),
+            query: String::new(),
+            query_cursor: 0,
+            selected: 0,
+            preview_theme_id,
+            opening_revision,
+            loading,
+            notice: None,
+            error: None,
+            catalog_request_id,
+            save_state: ThemeSaveState::Idle,
+        }
+    }
+
+    fn selected_entry(&self) -> Option<&crate::appearance::ThemeCatalogEntry> {
+        self.filtered_indices
+            .get(self.selected)
+            .and_then(|index| self.entries.get(*index))
+    }
+
+    fn selected_id(&self) -> Option<String> {
+        self.selected_entry().map(|entry| entry.id.clone())
+    }
+
+    fn clamp(&mut self) {
+        if self.filtered_indices.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.filtered_indices.len() - 1);
+        }
+    }
+
+    fn refilter(&mut self) {
+        let selected_id = self.selected_id();
+        let needle = self.query.to_lowercase();
+        self.filtered_indices = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                needle.is_empty()
+                    || entry.id.to_lowercase().contains(&needle)
+                    || entry.display_name.to_lowercase().contains(&needle)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        self.selected = selected_id
+            .and_then(|id| {
+                self.filtered_indices
+                    .iter()
+                    .position(|index| self.entries.get(*index).is_some_and(|entry| entry.id == id))
+            })
+            .unwrap_or(0);
+        self.clamp();
+    }
+
+    fn set_catalog(
+        &mut self,
+        entries: Vec<crate::appearance::ThemeCatalogEntry>,
+        notice: Option<String>,
+    ) {
+        self.entries = entries;
+        self.loading = false;
+        self.error = None;
+        self.notice = notice;
+        self.catalog_request_id = None;
+        self.refilter();
+        if let Some(index) = self.filtered_indices.iter().position(|index| {
+            self.entries
+                .get(*index)
+                .is_some_and(|entry| entry.id == self.preview_theme_id)
+        }) {
+            self.selected = index;
+        }
+    }
+
+    fn set_error(&mut self, error: String) {
+        self.loading = false;
+        self.catalog_request_id = None;
+        self.error = Some(error);
+    }
+
+    fn edit_query(&mut self, edit: impl FnOnce(&mut String, &mut usize)) -> Option<String> {
+        if self.loading
+            || !matches!(
+                self.save_state,
+                ThemeSaveState::Idle | ThemeSaveState::Failed(_)
+            )
+        {
+            return None;
+        }
+        edit(&mut self.query, &mut self.query_cursor);
+        self.refilter();
+        self.selected_id()
+    }
+
+    fn move_selection(&mut self, amount: usize, down: bool, visible_rows: usize) -> Option<String> {
+        if self.loading
+            || !matches!(
+                self.save_state,
+                ThemeSaveState::Idle | ThemeSaveState::Failed(_)
+            )
+        {
+            return None;
+        }
+        if !self.filtered_indices.is_empty() {
+            if down {
+                self.selected = self
+                    .selected
+                    .saturating_add(amount)
+                    .min(self.filtered_indices.len() - 1);
+            } else {
+                self.selected = self.selected.saturating_sub(amount);
+            }
+        }
+        self.clamp();
+        let _ = visible_rows;
+        self.selected_id()
     }
 }
 
@@ -309,6 +464,7 @@ pub(crate) struct ModalState {
     pub(crate) subagents_modal: Option<SubagentsModalState>,
     pub(crate) models_modal: Option<ModelsModalState>,
     pub(crate) session_picker: Option<SessionPickerState>,
+    pub(crate) theme_picker: Option<ThemePickerState>,
 }
 
 use super::MissionControlState;
@@ -351,6 +507,238 @@ fn format_ready_session_preview(preview: &SessionPreview) -> String {
 
 fn format_preview_message(message: &PreviewMessage) -> String {
     format!("{}: {}", message.role, message.text)
+}
+
+impl MissionControlState {
+    pub(crate) fn theme_picker_preview_id(&self) -> Option<&str> {
+        self.modals
+            .theme_picker
+            .as_ref()
+            .map(|picker| picker.preview_theme_id.as_str())
+    }
+    pub(crate) fn open_theme_picker(
+        &mut self,
+        current_theme_id: String,
+        opening_revision: u64,
+        loading: bool,
+        catalog_request_id: Option<u64>,
+        entries: Vec<crate::appearance::ThemeCatalogEntry>,
+        notice: Option<String>,
+    ) {
+        let mut picker = ThemePickerState::new(
+            current_theme_id,
+            opening_revision,
+            loading,
+            catalog_request_id,
+        );
+        if !loading {
+            picker.set_catalog(entries, notice);
+        }
+        self.modals.theme_picker = Some(picker);
+        self.set_scroll_offset(&self.scroll_views.theme_modal, 0);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_theme_picker(&mut self) -> bool {
+        self.modals.theme_picker.take().is_some()
+    }
+
+    pub(crate) fn theme_picker_visible(&self) -> bool {
+        self.modals.theme_picker.is_some()
+    }
+
+    pub(crate) fn theme_picker_selected_id(&self) -> Option<String> {
+        self.modals
+            .theme_picker
+            .as_ref()
+            .and_then(ThemePickerState::selected_id)
+    }
+
+    pub(crate) fn theme_picker_up(&mut self, visible_rows: usize) -> Option<String> {
+        self.theme_picker_move(1, false, visible_rows)
+    }
+
+    pub(crate) fn theme_picker_down(&mut self, visible_rows: usize) -> Option<String> {
+        self.theme_picker_move(1, true, visible_rows)
+    }
+
+    pub(crate) fn theme_picker_page_up(&mut self, visible_rows: usize) -> Option<String> {
+        self.theme_picker_move(visible_rows.max(1), false, visible_rows)
+    }
+
+    pub(crate) fn theme_picker_page_down(&mut self, visible_rows: usize) -> Option<String> {
+        self.theme_picker_move(visible_rows.max(1), true, visible_rows)
+    }
+
+    fn theme_picker_move(
+        &mut self,
+        amount: usize,
+        down: bool,
+        visible_rows: usize,
+    ) -> Option<String> {
+        let selected =
+            self.modals
+                .theme_picker
+                .as_mut()?
+                .move_selection(amount, down, visible_rows);
+        self.clamp_theme_picker_scroll(visible_rows);
+        selected
+    }
+
+    pub(crate) fn theme_picker_insert_char(&mut self, ch: char) -> Option<String> {
+        if ch.is_control() {
+            return None;
+        }
+        let selected = self
+            .modals
+            .theme_picker
+            .as_mut()?
+            .edit_query(|query, cursor| {
+                query.insert(*cursor, ch);
+                *cursor += ch.len_utf8();
+            });
+        self.clamp_theme_picker_scroll(1);
+        selected
+    }
+
+    pub(crate) fn theme_picker_backspace(&mut self) -> Option<String> {
+        let selected = self
+            .modals
+            .theme_picker
+            .as_mut()?
+            .edit_query(|query, cursor| {
+                if let Some((previous, _)) = query[..*cursor].grapheme_indices(true).next_back() {
+                    query.drain(previous..*cursor);
+                    *cursor = previous;
+                }
+            });
+        self.clamp_theme_picker_scroll(1);
+        selected
+    }
+
+    pub(crate) fn theme_picker_delete(&mut self) -> Option<String> {
+        let selected = self
+            .modals
+            .theme_picker
+            .as_mut()?
+            .edit_query(|query, cursor| {
+                if let Some(grapheme) = query[*cursor..].graphemes(true).next() {
+                    query.drain(*cursor..*cursor + grapheme.len());
+                }
+            });
+        self.clamp_theme_picker_scroll(1);
+        selected
+    }
+
+    pub(crate) fn theme_picker_cursor_left(&mut self) {
+        if self.theme_picker_save_pending() {
+            return;
+        }
+        if let Some(picker) = self.modals.theme_picker.as_mut()
+            && picker.query_cursor > 0
+        {
+            picker.query_cursor = picker.query[..picker.query_cursor]
+                .grapheme_indices(true)
+                .next_back()
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+        }
+    }
+    pub(crate) fn theme_picker_cursor_right(&mut self) {
+        if self.theme_picker_save_pending() {
+            return;
+        }
+        if let Some(picker) = self.modals.theme_picker.as_mut()
+            && let Some(grapheme) = picker.query[picker.query_cursor..].graphemes(true).next()
+        {
+            picker.query_cursor += grapheme.len();
+        }
+    }
+    pub(crate) fn theme_picker_cursor_home(&mut self) {
+        if self.theme_picker_save_pending() {
+            return;
+        }
+        if let Some(picker) = self.modals.theme_picker.as_mut() {
+            picker.query_cursor = 0;
+        }
+    }
+    pub(crate) fn theme_picker_cursor_end(&mut self) {
+        if self.theme_picker_save_pending() {
+            return;
+        }
+        if let Some(picker) = self.modals.theme_picker.as_mut() {
+            picker.query_cursor = picker.query.len();
+        }
+    }
+
+    pub(crate) fn set_theme_picker_catalog(
+        &mut self,
+        entries: Vec<crate::appearance::ThemeCatalogEntry>,
+        notice: Option<String>,
+        visible_rows: usize,
+    ) -> bool {
+        let Some(picker) = self.modals.theme_picker.as_mut() else {
+            return false;
+        };
+        picker.set_catalog(entries, notice);
+        self.clamp_theme_picker_scroll(visible_rows);
+        true
+    }
+
+    pub(crate) fn set_theme_picker_error(&mut self, error: String) -> bool {
+        let Some(picker) = self.modals.theme_picker.as_mut() else {
+            return false;
+        };
+        picker.set_error(error);
+        true
+    }
+
+    pub(crate) fn set_theme_picker_save_pending(&mut self) -> bool {
+        let Some(picker) = self.modals.theme_picker.as_mut() else {
+            return false;
+        };
+        picker.save_state = ThemeSaveState::Pending;
+        true
+    }
+
+    pub(crate) fn set_theme_picker_save_failed(&mut self, error: String) -> bool {
+        let Some(picker) = self.modals.theme_picker.as_mut() else {
+            return false;
+        };
+        picker.save_state = ThemeSaveState::Failed(error);
+        true
+    }
+
+    pub(crate) fn theme_picker_save_pending(&self) -> bool {
+        self.modals
+            .theme_picker
+            .as_ref()
+            .is_some_and(|picker| matches!(picker.save_state, ThemeSaveState::Pending))
+    }
+
+    pub(crate) fn theme_picker_catalog_request_id(&self) -> Option<u64> {
+        self.modals
+            .theme_picker
+            .as_ref()
+            .and_then(|picker| picker.catalog_request_id)
+    }
+
+    fn clamp_theme_picker_scroll(&self, visible_rows: usize) {
+        let Some(picker) = &self.modals.theme_picker else {
+            return;
+        };
+        let visible_rows = visible_rows.max(1);
+        let max_offset = picker.filtered_indices.len().saturating_sub(visible_rows);
+        let mut offset = self
+            .scroll_offset(&self.scroll_views.theme_modal)
+            .min(max_offset);
+        if picker.selected < offset {
+            offset = picker.selected;
+        } else if picker.selected >= offset.saturating_add(visible_rows) {
+            offset = picker.selected + 1 - visible_rows;
+        }
+        self.set_scroll_offset(&self.scroll_views.theme_modal, offset.min(max_offset));
+    }
 }
 
 impl MissionControlState {
@@ -1823,4 +2211,31 @@ mod tests {
         assert_eq!(state.scroll_offset(&state.scroll_views.models_modal), 0);
         assert!(!modal.loading);
     }
+}
+
+#[test]
+fn theme_picker_lifecycle_blocks_pending_edits() {
+    let mut state = MissionControlState::default();
+    state.open_theme_picker("builtin:default".into(), 1, false, None, Vec::new(), None);
+    assert!(state.set_theme_picker_save_pending());
+    assert!(state.theme_picker_up(5).is_none());
+    assert!(state.theme_picker_insert_char('x').is_none());
+    assert_eq!(state.theme_picker_preview_id(), Some("builtin:default"));
+}
+
+#[test]
+fn theme_picker_failure_allows_retry() {
+    let mut state = MissionControlState::default();
+    state.open_theme_picker("builtin:default".into(), 1, false, None, Vec::new(), None);
+    state.set_theme_picker_save_failed("disk full".into());
+    assert!(!state.theme_picker_save_pending());
+    assert!(state.theme_picker_insert_char('x').is_none());
+}
+
+#[test]
+fn theme_picker_empty_catalog_is_safe() {
+    let mut state = MissionControlState::default();
+    state.open_theme_picker("missing-custom".into(), 1, false, None, Vec::new(), None);
+    assert!(state.theme_picker_selected_id().is_none());
+    assert!(state.theme_picker_down(0).is_none());
 }

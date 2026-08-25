@@ -248,7 +248,7 @@ fn active_login_modal_wraps_long_oauth_url_and_shows_keyboard_actions() {
         .expect("fallback placeholder [Enter] rendered");
     assert_eq!(
         terminal.backend().buffer()[fallback_submit].fg,
-        MATRIX_GREEN.green_dim
+        MissionControlTheme::default().text_dim()
     );
     assert!(rendered.contains("originator=pi"));
     assert_eq!(rendered.matches("https://auth.openai.com").count(), 1);

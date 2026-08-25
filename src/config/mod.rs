@@ -45,6 +45,7 @@ pub use settings::{
     ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
     ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
 };
+pub(crate) use settings::{AppearanceSettings, set_appearance_theme};
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, ensure_settings_schema_files,
     validate_mcp_http_url_field, validate_mcp_server_name, validate_view_image_identifier,
@@ -120,7 +121,7 @@ impl fmt::Debug for EffectiveConfig {
 
 impl EffectiveConfig {
     pub fn load(paths: McPaths, cli: CliConfigOverrides) -> anyhow::Result<Self> {
-        let (config, _, _) = load_config_with_settings(paths, cli)?;
+        let (config, _, _, _) = load_config_with_settings(paths, cli)?;
         Ok(config)
     }
 
@@ -312,17 +313,15 @@ pub(crate) fn resolve_output_style_for_stdout(
     cli_color: Option<ColorChoice>,
     stdout_is_tty: bool,
 ) -> (bool, bool) {
-    let color_enabled = match cli_color {
-        Some(ColorChoice::Always) => true,
-        Some(ColorChoice::Never) => false,
-        Some(ColorChoice::Auto) => stdout_is_tty,
-        None => {
-            !settings.no_color.unwrap_or(false)
-                && env::var_os("NO_COLOR").is_none()
-                && stdout_is_tty
-        }
-    };
-    (color_enabled, stdout_is_tty)
+    let policy = crate::appearance::resolve_color_policy_from_env(
+        settings.no_color,
+        cli_color,
+        stdout_is_tty,
+        env::var_os("NO_COLOR").is_some(),
+        env::var("COLORTERM").ok().as_deref(),
+        env::var("TERM").ok().as_deref(),
+    );
+    (policy.color_enabled, policy.unicode_enabled)
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

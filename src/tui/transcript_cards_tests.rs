@@ -1,5 +1,6 @@
 use super::*;
 use crate::output::{ActivityEvent, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent};
+use crate::tui::theme::MissionControlTheme;
 use ratatui::style::Modifier;
 
 fn roles(state: &MissionControlState) -> Vec<TranscriptCardRole> {
@@ -2906,7 +2907,7 @@ fn long_subagent_card_intent_is_single_row_with_body_background() {
             .line
             .spans
             .iter()
-            .all(|span| span.style.bg == Some(MATRIX_GREEN.panel))
+            .all(|span| span.style.bg == Some(MissionControlTheme::default().surface_panel()))
     );
     assert!(intent_lines[0].hit_regions.is_empty());
     let chip = lines
@@ -3269,14 +3270,14 @@ fn card_bands_fill_width_and_wrap_body_rows() {
     }
     assert_eq!(
         lines[0].line.spans[0].style.bg,
-        Some(MATRIX_GREEN.panel_alt)
+        Some(MissionControlTheme::default().surface_panel_alt())
     );
     assert!(
         lines[0]
             .line
             .spans
             .iter()
-            .all(|span| span.style.bg == Some(MATRIX_GREEN.panel_alt))
+            .all(|span| span.style.bg == Some(MissionControlTheme::default().surface_panel_alt()))
     );
 }
 
@@ -3504,7 +3505,7 @@ fn card_shell_is_consistent_across_widths() {
             body.line
                 .spans
                 .iter()
-                .all(|span| span.style.bg == Some(MATRIX_GREEN.panel))
+                .all(|span| span.style.bg == Some(MissionControlTheme::default().surface_panel()))
         );
     }
 }
@@ -4927,6 +4928,7 @@ fn subagent_card_stage_reserves_five_activity_rows_and_spacer_before_controls() 
 
 #[test]
 fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators() {
+    let theme = crate::tui::theme::MissionControlTheme::default();
     let states = [
         (
             bash_card_state(
@@ -4938,7 +4940,8 @@ fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators()
                 "",
             ),
             "● Bash",
-            MATRIX_GREEN.green_bright,
+            crate::tui::theme::MissionControlTheme::default()
+                .activity_status_color(ActivityStatus::Running),
             Modifier::BOLD,
         ),
         (
@@ -4951,7 +4954,7 @@ fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators()
                 "ok",
             ),
             "✓ Bash • exit 0",
-            MATRIX_GREEN.green_neon,
+            theme.activity_status_color(ActivityStatus::Success),
             Modifier::empty(),
         ),
         (
@@ -4964,7 +4967,7 @@ fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators()
                 "failed",
             ),
             "✗ Bash • exit 1",
-            MATRIX_GREEN.lavender_cool,
+            theme.activity_status_color(ActivityStatus::Failed),
             Modifier::BOLD,
         ),
         (
@@ -4977,7 +4980,8 @@ fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators()
                 "canceled",
             ),
             "⊘ Bash • canceled",
-            MATRIX_GREEN.green_dim,
+            crate::tui::theme::MissionControlTheme::default()
+                .activity_status_color(ActivityStatus::Canceled),
             Modifier::DIM,
         ),
     ];
@@ -5000,14 +5004,14 @@ fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators()
             .iter()
             .find(|span| span.content.contains("Bash"))
             .expect("Bash title span");
-        assert_eq!(title.style.fg, Some(MATRIX_GREEN.green_bright));
+        assert_eq!(title.style.fg, Some(theme.text_accent()));
         assert!(title.style.add_modifier.contains(Modifier::BOLD));
         assert!(
             header
                 .line
                 .spans
                 .iter()
-                .all(|span| span.style.bg == Some(MATRIX_GREEN.panel_alt))
+                .all(|span| span.style.bg == Some(theme.surface_panel_alt()))
         );
     }
 
@@ -5027,7 +5031,7 @@ fn card_headers_have_one_padding_consistent_status_marks_and_bullet_separators()
         .iter()
         .find(|span| span.content.contains("Tool"))
         .expect("generic tool title span");
-    assert_eq!(generic_title.style.fg, Some(MATRIX_GREEN.green_bright));
+    assert_eq!(generic_title.style.fg, Some(theme.text_accent()));
     assert!(generic_title.style.add_modifier.contains(Modifier::BOLD));
 
     let mut subagent_card = MissionControlState::default();
@@ -5112,7 +5116,7 @@ fn error_and_markless_semantic_headers_keep_their_exceptions() {
             .line
             .spans
             .iter()
-            .all(|span| span.style.bg == Some(MATRIX_GREEN.error_bg))
+            .all(|span| span.style.bg == Some(MissionControlTheme::default().surface_error()))
     );
 
     for entry in ["assistant: answer", "thinking: summary"] {
@@ -5337,14 +5341,14 @@ fn transcript_timestamps_render_in_headers_and_stay_out_of_copy() {
             .line
             .spans
             .iter()
-            .all(|span| span.style.bg == Some(MATRIX_GREEN.panel_alt))
+            .all(|span| span.style.bg == Some(MissionControlTheme::default().surface_panel_alt()))
     );
     assert!(
         user_lines[0]
             .line
             .spans
             .iter()
-            .all(|span| span.style.fg == Some(MATRIX_GREEN.green_muted))
+            .all(|span| span.style.fg == Some(MissionControlTheme::default().text_muted()))
     );
     let start = text_position_for_visual_cell(&user, 0, 0, 24).expect("user timestamp start");
     let end = text_position_for_visual_cell(&user, 0, 24, 24).expect("user timestamp end");

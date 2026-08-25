@@ -1,5 +1,8 @@
-use super::{overlay_block, render_overlay_fill, render_scroll_view_persistent};
-use crate::tui::{PADDED_INLINE_SEPARATOR, input, state::MissionControlState, theme::MATRIX_GREEN};
+use super::{
+    overlay_block_with_theme, render_overlay_fill_with_theme,
+    render_scroll_view_persistent_with_theme,
+};
+use crate::tui::{PADDED_INLINE_SEPARATOR, input, state::MissionControlState};
 use ratatui::{
     Frame,
     layout::{Alignment, Rect},
@@ -8,17 +11,18 @@ use ratatui::{
 };
 
 pub(super) fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let theme = state.theme;
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
             footer_left_text(state),
-            MATRIX_GREEN.status_line(),
+            theme.status_line(),
         )))
-        .style(MATRIX_GREEN.status_line()),
+        .style(theme.status_line()),
         area,
     );
     frame.render_widget(
         Paragraph::new(footer_right_line(state))
-            .style(MATRIX_GREEN.status_line())
+            .style(theme.status_line())
             .alignment(Alignment::Right),
         area,
     );
@@ -51,19 +55,20 @@ fn footer_right_text(_state: &MissionControlState) -> String {
 
 fn footer_right_line(state: &MissionControlState) -> Line<'static> {
     let text = footer_right_text(state);
-    Line::from(Span::styled(text, MATRIX_GREEN.accent(false)))
+    Line::from(Span::styled(text, state.theme.accent(false)))
 }
 
 pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let theme = state.theme;
     frame.render_widget(Clear, area);
-    let block = overlay_block("Help");
+    let block = overlay_block_with_theme(theme, "Help");
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let text_area = render_overlay_fill(frame, inner);
+    let text_area = render_overlay_fill_with_theme(frame, inner, theme);
     let help_text = input::help_text();
     let wrap_width = super::scroll_view_content_width(text_area).max(1);
     let scroll = state.help_render_offset(text_area.height, wrap_width, help_text);
-    render_scroll_view_persistent(
+    render_scroll_view_persistent_with_theme(
         frame,
         text_area,
         super::usize_to_u16_saturating(scroll),
@@ -71,9 +76,10 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             help_text, wrap_width,
         )),
         Paragraph::new(help_text)
-            .style(MATRIX_GREEN.panel_alt())
+            .style(theme.panel_alt())
             .wrap(Wrap { trim: false }),
         &state.scroll_views.help,
+        theme,
     );
 }
 

@@ -24,7 +24,10 @@ use crate::output::{
 use crate::rendering::DisplayLine;
 #[cfg(test)]
 use crate::rendering::plain_projection;
-use crate::tui::{PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators};
+use crate::tui::{
+    PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators,
+    theme::MissionControlTheme,
+};
 use chrono::{DateTime, Local};
 use ratatui::layout::Position;
 #[cfg(test)]
@@ -66,7 +69,7 @@ pub(crate) use modal::{
     AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, McpServerToggleRow,
     ModelToggleRow, PreviewMessage, SessionPickerFocus, SessionPickerRow, SessionPreview,
     SessionPreviewPartial, SessionPreviewState, SkillToggleRow, SubagentProfileToggleRow,
-    ToolToggleRow,
+    ThemeSaveState, ToolToggleRow,
 };
 pub(crate) use primary_agent_state::PrimaryAgentEntry;
 pub(crate) use prompt_state::RunningPromptState;
@@ -160,6 +163,7 @@ pub(crate) struct ScrollViewStates {
     pub(crate) models_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) rewind_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) usage_modal: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) theme_modal: RefCell<tui_scrollview::ScrollViewState>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -196,6 +200,8 @@ pub(crate) struct MissionControlState {
     pub(super) final_assistant_rich_refresh_entries: RefCell<HashSet<usize>>,
     pub(super) final_assistant_plain_first_enabled: Cell<bool>,
     pub(super) transcript_visual_generation: Cell<u64>,
+    pub(crate) theme: MissionControlTheme,
+    pub(crate) reduced_motion: bool,
     #[cfg(any(test, debug_assertions))]
     pub(crate) perf: super::perf::TuiPerfCounters,
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
@@ -400,6 +406,23 @@ impl MissionControlState {
             crate::thinking::resolve_thinking_level(&self.thinking_levels, selected);
     }
 
+    pub(crate) fn set_theme(&mut self, theme: MissionControlTheme, reduced_motion: bool) -> bool {
+        let presentation_changed = !self.theme.presentation_eq(theme);
+        let newer_revision = theme.revision() > self.theme.revision();
+        let motion_changed = self.reduced_motion != reduced_motion;
+        if !presentation_changed && !newer_revision && !motion_changed {
+            return false;
+        }
+        self.theme = theme;
+        self.reduced_motion = reduced_motion;
+        self.fast_mode_rainbow_phase = 0;
+        self.invalidate_transcript_cache();
+        true
+    }
+
+    pub(crate) fn theme_revision(&self) -> u64 {
+        self.theme.revision()
+    }
     pub(crate) fn refresh_fast_mode_state(&mut self, enabled: bool, capable: bool) {
         self.fast_mode_enabled = enabled;
         self.fast_mode_capable = capable;
@@ -415,15 +438,15 @@ impl MissionControlState {
         self.fast_mode_enabled
             && self.fast_mode_effective
             && self.color_enabled
+            && !self.reduced_motion
             && self.provider_ready
             && (!self.provider.trim().is_empty() || !self.model.trim().is_empty())
     }
-
     pub(crate) fn advance_fast_mode_rainbow_phase(&mut self) -> bool {
         if !self.fast_mode_rainbow_active() {
             return false;
         }
-        let palette_len = crate::tui::theme::FAST_MODE_RAINBOW_PALETTE.len();
+        let palette_len = self.theme.fast_mode_rainbow_len();
         if palette_len == 0 {
             return false;
         }
@@ -464,7 +487,7 @@ impl MissionControlState {
     pub(crate) fn transcript_timestamp(&self, local_index: usize) -> Option<DateTime<Local>> {
         self.transcript_absolute_index(local_index)
             .and_then(|absolute_index| self.transcript_timestamps.get(&absolute_index))
-            .cloned()
+            .copied()
     }
 
     #[cfg(test)]

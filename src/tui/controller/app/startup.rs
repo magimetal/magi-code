@@ -323,6 +323,10 @@ impl MissionControlApp {
             worker.steering.clear();
         }
 
+        let theme_worker_errors = self.join_theme_workers_for_cleanup();
+        // Theme workers are joined only after TerminalGuard has restored the
+        // terminal. Preserve delivery/panic failures for the normal cleanup
+        // reporting path rather than silently discarding them.
         let critical_worker = self.startup_critical_worker.take();
         let decorative_worker = self.startup_decorative_worker.take();
         let provider_worker = self.worker.take();
@@ -333,7 +337,7 @@ impl MissionControlApp {
             .as_ref()
             .map(|failure| failure.request_id);
 
-        let mut errors = Vec::new();
+        let mut errors = theme_worker_errors;
         if let Some(failure) = self.retained_fast_mode_persistence_failure.as_ref() {
             errors.push(failure.cleanup_message());
         }
@@ -2129,6 +2133,8 @@ mod tests {
                     paths: test_paths(temp.path()),
                 },
                 settings: crate::config::Settings::default(),
+                appearance: crate::appearance::RuntimeAppearance::default(),
+                theme_cli_override: false,
                 instructions: Vec::new(),
                 initial_prompt: None,
                 discovered_skills: SkillDiscovery::default(),

@@ -13,6 +13,9 @@
         }
       ]
     },
+    "appearance": {
+      "$ref": "#/$defs/AppearanceSettings"
+    },
     "compaction": {
       "$ref": "#/$defs/CompactionSettings"
     },
@@ -109,6 +112,17 @@
         "5m",
         "1h"
       ]
+    },
+    "AppearanceSettings": {
+      "type": "object",
+      "properties": {
+        "reduced_motion": {
+          "type": "boolean"
+        },
+        "theme": {
+          "type": "string"
+        }
+      }
     },
     "AstGrepToolSettings": {
       "type": "object",

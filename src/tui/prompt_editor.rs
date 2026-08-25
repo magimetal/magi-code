@@ -490,12 +490,22 @@ impl PromptEditor {
         self.textarea.borrow().rendered_cursor_position()
     }
 
-    pub(crate) fn render_with_focus(&self, frame: &mut Frame<'_>, area: Rect, focused: bool) {
+    pub(crate) fn render_with_focus(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        focused: bool,
+        theme: crate::tui::theme::MissionControlTheme,
+    ) {
         if area.is_empty() {
             return;
         }
         let cursor_position = {
-            let textarea = self.textarea.borrow();
+            let mut textarea = self.textarea.borrow_mut();
+            textarea.set_style(theme.pane());
+            textarea.set_selection_style(theme.selection());
+            textarea.set_cursor_line_style(Style::default());
+            textarea.set_cursor_render_mode(CursorRenderMode::Hidden);
             frame.render_widget(&*textarea, area);
             textarea.rendered_cursor_position()
         };
@@ -663,12 +673,9 @@ fn configured_textarea() -> TextArea<'static> {
     // Keep tui-textarea's default undo coalescing disabled: cursor fallback movement
     // must not merge with adjacent edit runs, and PromptEditor does not mirror history.
     let mut textarea = TextArea::default();
-    textarea.set_style(crate::tui::theme::MATRIX_GREEN.pane());
-    textarea.set_selection_style(
-        Style::new()
-            .fg(crate::tui::theme::MATRIX_GREEN.text)
-            .bg(crate::tui::theme::MATRIX_GREEN.selection),
-    );
+    let theme = crate::tui::theme::MissionControlTheme::default();
+    textarea.set_style(theme.pane());
+    textarea.set_selection_style(theme.selection());
     textarea.set_cursor_line_style(Style::default());
     textarea.set_cursor_render_mode(CursorRenderMode::Hidden);
     textarea.set_wrap_mode(WrapMode::WordOrGlyph);

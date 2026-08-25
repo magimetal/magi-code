@@ -1,10 +1,11 @@
 use super::{
-    bordered_block, hotkey_span, overlay_block, pane_text_area, render_overlay_fill_horizontal,
+    bordered_block, hotkey_span_with_theme, overlay_block_with_theme, pane_text_area,
+    render_overlay_fill_horizontal_with_theme,
 };
+use crate::tui::theme::MissionControlTheme;
 use crate::tui::{
     PADDED_INLINE_SEPARATOR,
     state::{MAX_AUTOCOMPLETE_VISIBLE_ROWS, MissionControlState},
-    theme::{FAST_MODE_RAINBOW_PALETTE, MATRIX_GREEN},
 };
 use ratatui::{
     Frame,
@@ -15,39 +16,48 @@ use ratatui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let theme = state.theme;
     let is_bash_mode = state.prompt_starts_with_bang();
-    let block = prompt_block(state.is_prompt_focused(), is_bash_mode)
-        .title(prompt_status_title(state, is_bash_mode))
-        .title_bottom(prompt_agent_title(state, is_bash_mode))
-        .title_bottom(prompt_metadata_title(state).alignment(Alignment::Right));
+    let block = prompt_block(theme, state.is_prompt_focused(), is_bash_mode)
+        .title(prompt_status_title(state, is_bash_mode, theme))
+        .title_bottom(prompt_agent_title(state, is_bash_mode, theme))
+        .title_bottom(prompt_metadata_title_with_theme(state, theme).alignment(Alignment::Right));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    state
-        .prompt_editor
-        .render_with_focus(frame, pane_text_area(inner), state.is_prompt_focused());
+    state.prompt_editor.render_with_focus(
+        frame,
+        pane_text_area(inner),
+        state.is_prompt_focused(),
+        theme,
+    );
 }
 
-fn prompt_block(active: bool, is_bash_mode: bool) -> Block<'static> {
+fn prompt_block(theme: MissionControlTheme, active: bool, is_bash_mode: bool) -> Block<'static> {
     bordered_block()
         .border_style(if is_bash_mode {
-            MATRIX_GREEN.bash_border(active)
+            theme.bash_border(active)
         } else {
-            MATRIX_GREEN.border(active)
+            theme.border(active)
         })
-        .style(MATRIX_GREEN.app())
+        .style(theme.app())
 }
 
-fn prompt_agent_title(state: &MissionControlState, is_bash_mode: bool) -> Line<'static> {
+fn prompt_agent_title(
+    state: &MissionControlState,
+    is_bash_mode: bool,
+    theme: MissionControlTheme,
+) -> Line<'static> {
     let title_style = if is_bash_mode {
-        MATRIX_GREEN.bash_title(state.is_prompt_focused())
+        theme.bash_title(state.is_prompt_focused())
     } else {
-        MATRIX_GREEN.title(state.is_prompt_focused())
+        theme.title(state.is_prompt_focused())
     };
     let accent_style = if is_bash_mode {
-        MATRIX_GREEN.bash_accent(state.is_prompt_focused())
+        theme.bash_accent(state.is_prompt_focused())
     } else {
-        MATRIX_GREEN.muted(state.is_prompt_focused())
+        theme.muted(state.is_prompt_focused())
     };
     let prompt_label = if is_bash_mode {
         "Bash Mode "
@@ -57,18 +67,22 @@ fn prompt_agent_title(state: &MissionControlState, is_bash_mode: bool) -> Line<'
     Line::from(vec![
         Span::styled(" ", title_style),
         Span::styled(prompt_label, title_style),
-        hotkey_span("[Alt-P]"),
+        hotkey_span_with_theme(theme, "[Alt-P]"),
         Span::styled(PADDED_INLINE_SEPARATOR, accent_style),
-        hotkey_span("[Shift-Tab]"),
+        hotkey_span_with_theme(theme, "[Shift-Tab]"),
         Span::styled(
             format!(" Agent: {}", state.selected_primary_agent_name()),
-            MATRIX_GREEN.muted(state.is_prompt_focused()),
+            theme.muted(state.is_prompt_focused()),
         ),
-        Span::styled(" ", MATRIX_GREEN.muted(state.is_prompt_focused())),
+        Span::styled(" ", theme.muted(state.is_prompt_focused())),
     ])
 }
 
-fn prompt_status_title(state: &MissionControlState, is_bash_mode: bool) -> Line<'static> {
+fn prompt_status_title(
+    state: &MissionControlState,
+    is_bash_mode: bool,
+    theme: MissionControlTheme,
+) -> Line<'static> {
     if state.status.is_empty()
         && !state.running_prompt_cancelable()
         && state.pending_steering_count == 0
@@ -77,16 +91,16 @@ fn prompt_status_title(state: &MissionControlState, is_bash_mode: bool) -> Line<
     }
 
     let title_style = if is_bash_mode {
-        MATRIX_GREEN.bash_title(state.is_prompt_focused())
+        theme.bash_title(state.is_prompt_focused())
     } else {
-        MATRIX_GREEN.title(state.is_prompt_focused())
+        theme.title(state.is_prompt_focused())
     };
     let mut spans = Vec::new();
     spans.push(Span::styled(" ", title_style));
     if state.pending_steering_count > 0 {
         spans.push(Span::styled(
             format!("{} steering queued", state.pending_steering_count),
-            MATRIX_GREEN.muted(state.is_prompt_focused()),
+            theme.muted(state.is_prompt_focused()),
         ));
         if !state.status.is_empty() || state.running_prompt_cancelable() {
             spans.push(Span::styled(PADDED_INLINE_SEPARATOR, title_style));
@@ -97,15 +111,23 @@ fn prompt_status_title(state: &MissionControlState, is_bash_mode: bool) -> Line<
     }
     if state.running_prompt_cancelable() {
         spans.push(Span::styled(" ", title_style));
-        spans.push(hotkey_span("[Alt-C]"));
+        spans.push(hotkey_span_with_theme(theme, "[Alt-C]"));
         spans.push(Span::styled(" to cancel", title_style));
     }
     spans.push(Span::styled(" ", title_style));
     Line::from(spans)
 }
 
+#[cfg(test)]
 fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
-    let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
+    prompt_metadata_title_with_theme(state, state.theme)
+}
+
+fn prompt_metadata_title_with_theme(
+    state: &MissionControlState,
+    theme: MissionControlTheme,
+) -> Line<'static> {
+    let muted = theme.muted(state.is_prompt_focused());
     let context = state
         .context_usage
         .map(|usage| context_usage_label(usage.current_tokens, usage.max_tokens));
@@ -140,7 +162,7 @@ fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
             spans.push(Span::styled(PADDED_INLINE_SEPARATOR, muted));
         }
         if state.running_prompt.is_none() {
-            spans.push(hotkey_span("[Alt-M]"));
+            spans.push(hotkey_span_with_theme(theme, "[Alt-M]"));
             spans.push(Span::styled(" ", muted));
         }
         if state.fast_mode_rainbow_active() {
@@ -148,19 +170,26 @@ fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
                 &model_metadata,
                 state.fast_mode_rainbow_phase,
                 muted,
+                theme,
             ));
             spans.push(Span::styled(
                 format!(" ({})", state.thinking_label()),
                 muted,
             ));
         } else {
+            let model_style = if state.fast_mode_effective {
+                theme.fast_mode_label(state.color_enabled)
+            } else {
+                muted
+            };
+            spans.push(Span::styled(model_metadata, model_style));
             spans.push(Span::styled(
-                format!("{model_metadata} ({})", state.thinking_label()),
+                format!(" ({})", state.thinking_label()),
                 muted,
             ));
         }
         spans.push(Span::styled(" ", muted));
-        spans.push(hotkey_span("[Alt-T]"));
+        spans.push(hotkey_span_with_theme(theme, "[Alt-T]"));
     }
     spans.push(Span::styled(" ", muted));
     Line::from(spans)
@@ -174,13 +203,18 @@ fn context_usage_label(current_tokens: usize, max_tokens: usize) -> String {
     format!("Ctx {:>3}%/{}", percent, compact_context_limit(max_tokens))
 }
 
-fn fast_mode_rainbow_spans(label: &str, phase: usize, muted: Style) -> Vec<Span<'static>> {
-    let palette_len = FAST_MODE_RAINBOW_PALETTE.len();
+fn fast_mode_rainbow_spans(
+    label: &str,
+    phase: usize,
+    muted: Style,
+    theme: MissionControlTheme,
+) -> Vec<Span<'static>> {
+    let palette_len = theme.fast_mode_rainbow_len().max(1);
     label
         .graphemes(true)
         .enumerate()
         .map(|(index, grapheme)| {
-            let color = FAST_MODE_RAINBOW_PALETTE[phase.wrapping_add(index) % palette_len];
+            let color = theme.fast_mode_rainbow_color(phase.wrapping_add(index) % palette_len);
             Span::styled(grapheme.to_string(), muted.fg(color))
         })
         .collect()
@@ -205,6 +239,7 @@ pub(super) fn draw_autocomplete(
     if autocomplete.candidates.is_empty() || terminal_area.width == 0 || terminal_area.height == 0 {
         return;
     }
+    let theme = state.theme;
 
     let visible_count = autocomplete
         .candidates
@@ -262,24 +297,24 @@ pub(super) fn draw_autocomplete(
         .map(|(index, candidate)| {
             let selected_style = index == selected;
             let base = if selected_style {
-                MATRIX_GREEN.selection()
+                theme.selection()
             } else {
-                MATRIX_GREEN.panel_alt()
+                theme.panel_alt()
             };
             let name_style = if selected_style {
-                MATRIX_GREEN.selection().add_modifier(Modifier::BOLD)
+                theme.selection().add_modifier(Modifier::BOLD)
             } else {
                 Style::new()
-                    .fg(MATRIX_GREEN.green_bright)
-                    .bg(MATRIX_GREEN.panel_alt)
+                    .fg(theme.text_accent())
+                    .bg(theme.surface_panel_alt())
                     .add_modifier(Modifier::BOLD)
             };
             let description_style = if selected_style {
-                MATRIX_GREEN.selection()
+                theme.selection()
             } else {
                 Style::new()
-                    .fg(MATRIX_GREEN.green_muted)
-                    .bg(MATRIX_GREEN.panel_alt)
+                    .fg(theme.text_muted())
+                    .bg(theme.surface_panel_alt())
             };
             Line::from(vec![
                 Span::styled(
@@ -303,14 +338,11 @@ pub(super) fn draw_autocomplete(
         Some(crate::tui::state::AutocompleteKind::ContextInjection) => "Context tags",
         _ => "Slash commands",
     };
-    let block = overlay_block(title);
+    let block = overlay_block_with_theme(theme, title);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let text_area = render_overlay_fill_horizontal(frame, inner);
-    frame.render_widget(
-        Paragraph::new(lines).style(MATRIX_GREEN.panel_alt()),
-        text_area,
-    );
+    let text_area = render_overlay_fill_horizontal_with_theme(frame, inner, theme);
+    frame.render_widget(Paragraph::new(lines).style(theme.panel_alt()), text_area);
 }
 
 #[cfg(test)]
@@ -375,9 +407,11 @@ mod tests {
             .spans
             .iter()
             .filter_map(|span| {
-                span.style
-                    .fg
-                    .filter(|color| FAST_MODE_RAINBOW_PALETTE.contains(color))
+                span.style.fg.filter(|color| {
+                    (0..MissionControlTheme::default().fast_mode_rainbow_len()).any(|index| {
+                        MissionControlTheme::default().fast_mode_rainbow_color(index) == *color
+                    })
+                })
             })
             .collect()
     }
@@ -392,7 +426,10 @@ mod tests {
 
         let buffer = rendered_prompt_buffer(&state);
 
-        assert_eq!(buffer[(0, 0)].fg, MATRIX_GREEN.bash_yellow);
+        assert_eq!(
+            buffer[(0, 0)].fg,
+            MissionControlTheme::default().text_accent()
+        );
         assert!(contains_text(&buffer, "Bash Mode"));
     }
 
@@ -406,7 +443,10 @@ mod tests {
 
         let buffer = rendered_prompt_buffer(&state);
 
-        assert_eq!(buffer[(0, 0)].fg, MATRIX_GREEN.green_bright);
+        assert_eq!(
+            buffer[(0, 0)].fg,
+            MissionControlTheme::default().text_accent()
+        );
         assert!(contains_text(&buffer, "Prompt"));
         assert!(!contains_text(&buffer, "Bash Mode"));
     }
@@ -466,7 +506,7 @@ mod tests {
             ..Default::default()
         };
         let title = prompt_metadata_title(&state);
-        let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
+        let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
 
         for hotkey in ["[Alt-M]", "[Alt-T]"] {
             let span = title
@@ -530,9 +570,11 @@ mod tests {
             .spans
             .iter()
             .filter(|span| {
-                span.style
-                    .fg
-                    .is_some_and(|color| FAST_MODE_RAINBOW_PALETTE.contains(&color))
+                span.style.fg.is_some_and(|color| {
+                    (0..MissionControlTheme::default().fast_mode_rainbow_len()).any(|index| {
+                        MissionControlTheme::default().fast_mode_rainbow_color(index) == color
+                    })
+                })
             })
             .collect::<Vec<_>>();
 
@@ -548,7 +590,7 @@ mod tests {
             metadata_text(&state),
             " Ctx   3%/100k • [Alt-M] e\u{301}/👩‍💻 (default) [Alt-T] "
         );
-        let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
+        let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
         assert_eq!(
             title
                 .spans
@@ -575,7 +617,7 @@ mod tests {
         let mut state = rainbow_state(0);
         state.context_usage = Some(context_usage(3_000, 100_000));
         let title = prompt_metadata_title(&state);
-        let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
+        let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
         for content in ["Ctx   3%/100k", PADDED_INLINE_SEPARATOR, " (default)"] {
             assert_eq!(
                 title
@@ -609,18 +651,20 @@ mod tests {
     }
 
     #[test]
-    fn inactive_or_no_color_fast_mode_keeps_muted_label_span() {
+    fn no_color_fast_mode_uses_accent_label_with_modifier_cue() {
         let mut state = rainbow_state(0);
         state.color_enabled = false;
         let title = prompt_metadata_title(&state);
-        let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
         let label = title
             .spans
             .iter()
-            .find(|span| span.content.as_ref() == "openai-codex/gpt-5.5 (default)")
-            .expect("ordinary provider/model label");
+            .find(|span| span.content.as_ref() == "openai-codex/gpt-5.5")
+            .expect("provider/model label");
 
-        assert_eq!(label.style, muted);
+        assert_eq!(label.style, state.theme.fast_mode_label(false));
+        assert_eq!(label.style.fg, Some(state.theme.text_accent()));
+        assert!(label.style.add_modifier.contains(Modifier::BOLD));
+        assert!(label.style.add_modifier.contains(Modifier::UNDERLINED));
         assert_eq!(
             metadata_text(&state),
             " [Alt-M] openai-codex/gpt-5.5 (default) [Alt-T] "

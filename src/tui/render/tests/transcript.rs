@@ -193,14 +193,12 @@ fn render_transcript_markdown_code_and_boundaries() {
     assert!(rendered.contains("language: rust"));
     assert!(rendered.contains("│ fn main"));
     let code = find_text(buffer, "fn main").unwrap();
-    assert_eq!(buffer[code].bg, MATRIX_GREEN.panel);
-    let heading = find_text(buffer, "# Plan").unwrap();
     assert_eq!(
-        buffer[heading].style().fg,
-        MATRIX_GREEN
-            .display_role(crate::rendering::DisplayRole::Heading)
-            .fg
+        buffer[code].bg,
+        MissionControlTheme::default().surface_panel()
     );
+    let heading = find_text(buffer, "# Plan").unwrap();
+    assert_eq!(buffer[heading].style().fg, state.theme.heading_style().fg);
 }
 
 #[test]
@@ -218,11 +216,23 @@ fn render_transcript_assistant_diff_fence_uses_diff_styles() {
 
     assert!(find_text(buffer, "language: diff").is_some());
     let removed = find_text(buffer, "-old").unwrap();
-    assert_eq!(buffer[removed].fg, MATRIX_GREEN.lavender_cool);
-    assert_eq!(buffer[removed].bg, MATRIX_GREEN.panel);
+    assert_eq!(
+        buffer[removed].fg,
+        MissionControlTheme::default().transcript_error_label_color()
+    );
+    assert_eq!(
+        buffer[removed].bg,
+        MissionControlTheme::default().surface_panel()
+    );
     let inserted = find_text(buffer, "+new").unwrap();
-    assert_eq!(buffer[inserted].fg, MATRIX_GREEN.green_neon);
-    assert_eq!(buffer[inserted].bg, MATRIX_GREEN.panel);
+    assert_eq!(
+        buffer[inserted].fg,
+        MissionControlTheme::default().text_accent()
+    );
+    assert_eq!(
+        buffer[inserted].bg,
+        MissionControlTheme::default().surface_panel()
+    );
 }
 
 #[test]
@@ -279,17 +289,23 @@ fn assert_transcript_scrollbar_gutter(
     assert_eq!(
         buffer[(gutter_x, adjacent_row)].fg,
         if scrollbar_symbol == "┃" {
-            MATRIX_GREEN.green_bright
+            MissionControlTheme::default().text_accent()
         } else {
-            MATRIX_GREEN.green_dim
+            MissionControlTheme::default().text_dim()
         }
     );
-    assert_eq!(buffer[(gutter_x, adjacent_row)].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        buffer[(gutter_x, adjacent_row)].bg,
+        MissionControlTheme::default().surface_background()
+    );
     assert_eq!(buffer[(gap_x, adjacent_row)].symbol(), " ");
-    assert_eq!(buffer[(gap_x, adjacent_row)].bg, MATRIX_GREEN.background);
+    assert_eq!(
+        buffer[(gap_x, adjacent_row)].bg,
+        MissionControlTheme::default().surface_background()
+    );
     assert_eq!(
         buffer[(card_padding_x, adjacent_row)].bg,
-        MATRIX_GREEN.panel
+        MissionControlTheme::default().surface_panel()
     );
     assert_eq!(
         buffer[(adjacent_x, adjacent_row)].symbol(),

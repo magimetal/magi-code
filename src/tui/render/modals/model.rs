@@ -1,5 +1,5 @@
 use super::{PICKER_MODAL, draw_modal_panel, picker_modal_list_area};
-use crate::tui::{state::MissionControlState, theme::MATRIX_GREEN};
+use crate::tui::state::MissionControlState;
 use ratatui::{
     Frame,
     layout::{Rect, Size},
@@ -21,7 +21,8 @@ pub(in crate::tui::render) fn draw_model_picker(
     let Some(picker) = &state.modals.model_picker else {
         return;
     };
-    let Some(text_area) = draw_modal_panel(frame, area, "Model Picker", PICKER_MODAL) else {
+    let theme = state.theme;
+    let Some(text_area) = draw_modal_panel(frame, area, "Model Picker", PICKER_MODAL, theme) else {
         return;
     };
     if text_area.height == 0 {
@@ -29,7 +30,7 @@ pub(in crate::tui::render) fn draw_model_picker(
     }
     let header = format!("current: {}", picker.current_model_id);
     frame.render_widget(
-        Paragraph::new(header).style(MATRIX_GREEN.pane()),
+        Paragraph::new(header).style(theme.pane()),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     let mut list_y = text_area.y.saturating_add(1);
@@ -37,7 +38,7 @@ pub(in crate::tui::render) fn draw_model_picker(
         && list_y < text_area.y.saturating_add(text_area.height)
     {
         frame.render_widget(
-            Paragraph::new(notice.clone()).style(MATRIX_GREEN.muted(false)),
+            Paragraph::new(notice.clone()).style(theme.muted(false)),
             Rect::new(text_area.x, list_y, text_area.width, 1),
         );
         list_y = list_y.saturating_add(1);
@@ -78,8 +79,8 @@ pub(in crate::tui::render) fn draw_model_picker(
     let mut list_state = ListState::default().with_selected(Some(picker.selected));
     view.render_stateful_widget(
         List::new(items)
-            .style(MATRIX_GREEN.pane())
-            .highlight_style(MATRIX_GREEN.selection())
+            .style(theme.pane())
+            .highlight_style(theme.selection())
             .highlight_symbol("> "),
         Rect::new(0, 0, content_width, content_height),
         &mut list_state,

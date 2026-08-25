@@ -564,6 +564,10 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::Quit => return false,
+            TuiSubmitCommand::Theme(_) => {
+                self.open_theme_picker(ui_state);
+                return false;
+            }
             TuiSubmitCommand::None => {}
         }
 

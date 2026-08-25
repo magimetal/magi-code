@@ -10,6 +10,7 @@ pub enum BuiltInCommand {
     Logout,
     Compact,
     Fast,
+    Theme,
     New,
     Changes,
     Rewind,
@@ -47,12 +48,13 @@ pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeComma
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Help,
         Self::Login,
         Self::Logout,
         Self::Compact,
         Self::Fast,
+        Self::Theme,
         Self::New,
         Self::Changes,
         Self::Rewind,
@@ -76,6 +78,7 @@ impl BuiltInCommand {
             Self::Logout => "logout",
             Self::Compact => "compact",
             Self::Fast => "fast",
+            Self::Theme => "theme",
             Self::New => "new",
             Self::Changes => "changes",
             Self::Rewind => "rewind",
@@ -101,6 +104,7 @@ impl BuiltInCommand {
             Self::Compact => "summarize earlier session turns into a replay boundary",
             Self::New => "start a new session",
             Self::Fast => "toggle global Fast mode",
+            Self::Theme => "preview and save the Mission Control theme",
             Self::Changes => "show rewindable local filesystem changes for this session",
             Self::Rewind => "preview or restore local filesystem changes from prior turns",
             Self::Model => "select a provider-qualified model",
@@ -333,6 +337,7 @@ mod tests {
                 "skills",
                 "subagents",
                 "system-prompt",
+                "theme",
                 "tools",
                 "usage"
             ]

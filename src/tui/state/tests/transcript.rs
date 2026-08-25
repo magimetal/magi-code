@@ -711,6 +711,80 @@ fn cached_transcript_lines_reuses_width_cache() {
 }
 
 #[test]
+fn newer_equal_presentation_theme_revision_rebuilds_visual_cache() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "cached answer".to_string(),
+    });
+    let _ = state.cached_transcript_lines(80);
+    assert_eq!(
+        state
+            .transcript_cache
+            .borrow()
+            .visual_lines
+            .get(&80)
+            .map(|cached| cached.theme_revision),
+        Some(0)
+    );
+
+    let newer = MissionControlTheme::from_runtime_appearance(
+        &crate::appearance::RuntimeAppearance::default(),
+        1,
+    );
+    assert!(state.theme.presentation_eq(newer));
+    reset_project_entry_count_for_test();
+    assert!(state.set_theme(newer, false));
+    assert!(state.transcript_cache.borrow().visual_lines.is_empty());
+
+    let _ = state.cached_transcript_lines(80);
+    assert!(project_entry_count_for_test() > 0);
+    assert_eq!(
+        state
+            .transcript_cache
+            .borrow()
+            .visual_lines
+            .get(&80)
+            .map(|cached| cached.theme_revision),
+        Some(1)
+    );
+}
+
+#[test]
+fn set_theme_restore_and_commit_rebuild_visual_cache() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "cached answer".to_string(),
+    });
+
+    let mut preview_appearance = crate::appearance::RuntimeAppearance::default();
+    preview_appearance.policy.depth = crate::appearance::ColorDepth::Ansi256;
+    let preview = MissionControlTheme::from_runtime_appearance(&preview_appearance, 1);
+    assert!(state.set_theme(preview, false));
+    let _ = state.cached_transcript_lines(80);
+
+    let restore = MissionControlTheme::from_runtime_appearance(
+        &crate::appearance::RuntimeAppearance::default(),
+        0,
+    );
+    reset_project_entry_count_for_test();
+    assert!(state.set_theme(restore, false));
+    assert!(state.transcript_cache.borrow().visual_lines.is_empty());
+    let _ = state.cached_transcript_lines(80);
+    assert!(project_entry_count_for_test() > 0);
+
+    let committed = MissionControlTheme::from_runtime_appearance(
+        &crate::appearance::RuntimeAppearance::default(),
+        2,
+    );
+    reset_project_entry_count_for_test();
+    assert!(state.set_theme(committed, false));
+    assert!(state.transcript_cache.borrow().visual_lines.is_empty());
+    let _ = state.cached_transcript_lines(80);
+    assert!(project_entry_count_for_test() > 0);
+    assert_eq!(state.theme_revision(), 2);
+}
+
+#[test]
 fn cached_visual_line_lookup_uses_generation_cache_key() {
     let mut state = MissionControlState::default();
     for index in 0..50 {

@@ -53,6 +53,7 @@ pub(crate) fn key_viewports(
             picker.notice.is_some(),
         ))
     });
+    let session_picker_viewport_value = session_picker_viewport(terminal_area);
     input::KeyViewports {
         prompt: prompt_viewport,
         transcript: transcript_viewport,
@@ -73,8 +74,9 @@ pub(crate) fn key_viewports(
         }),
         login_picker: login_picker_viewport,
         model_picker: model_picker_viewport,
-        sessions_modal: session_picker_viewport(terminal_area),
+        sessions_modal: session_picker_viewport_value,
         models_modal: picker_viewport(render::models_modal_list_area(terminal_area)),
+        theme_picker: picker_viewport(render::theme_picker_list_area(terminal_area)),
     }
 }
 

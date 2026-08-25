@@ -27,6 +27,7 @@
 - [What it does](#what-it-does)
 - [Quick start](#quick-start)
 - [Feature documentation](#feature-documentation)
+- [Runtime theming](docs/features/runtime-theming.md)
 - [Configuration essentials](#configuration-essentials)
 - [Security essentials](#security-essentials)
 - [Repository layout](#repository-layout)
@@ -130,7 +131,7 @@ Update installed binary by reinstalling desired crates.io version:
 cargo install magi-code --version X.Y.Z --locked --force
 ```
 
-Common slash commands: `/help`, `/login`, `/logout`, `/setmodel`, `/models`, `/usage`, `/new`, `/changes`, `/rewind [--to <turn>] [--dry-run]`, `/compact`, `/fast [on|off|status]`, `/prune-sessions`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, Mission Control modal keys, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
+Common slash commands: `/help`, `/login`, `/logout`, `/setmodel`, `/models`, `/usage`, `/new`, `/changes`, `/rewind [--to <turn>] [--dry-run]`, `/compact`, `/fast [on|off|status]`, `/theme`, `/prune-sessions`, `/sessions`, `/skills`, `/tools`, `/subagents`, `/mcp`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, Mission Control modal keys, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
 
 Repair broad legacy session permissions without shell commands:
 

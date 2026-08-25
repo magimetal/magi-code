@@ -14,6 +14,7 @@ pub(super) struct ModalKeyViewports {
     pub(super) model_picker: PickerViewport,
     pub(super) sessions_modal: SessionPickerViewport,
     pub(super) models_modal: PickerViewport,
+    pub(super) theme_picker: PickerViewport,
 }
 
 pub(super) fn handle_modal_key(
@@ -92,8 +93,65 @@ pub(super) fn handle_modal_key(
     if state.modals.model_picker.is_some() {
         return Some(handle_model_picker_key(key, state, viewports.model_picker));
     }
+    if state.theme_picker_visible() {
+        return Some(handle_theme_picker_key(key, state, viewports.theme_picker));
+    }
 
     None
+}
+
+fn handle_theme_picker_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewport: PickerViewport,
+) -> InputAction {
+    if state.theme_picker_save_pending() {
+        return InputAction::None;
+    }
+    let preview = |id: Option<String>| {
+        id.map(InputAction::PreviewTheme)
+            .unwrap_or(InputAction::None)
+    };
+    match (key.code, key.modifiers) {
+        (KeyCode::Up, KeyModifiers::NONE) => {
+            preview(state.theme_picker_up(viewport.visible_rows as usize))
+        }
+        (KeyCode::Down, KeyModifiers::NONE) => {
+            preview(state.theme_picker_down(viewport.visible_rows as usize))
+        }
+        (KeyCode::PageUp, KeyModifiers::NONE) => {
+            preview(state.theme_picker_page_up(viewport.visible_rows as usize))
+        }
+        (KeyCode::PageDown, KeyModifiers::NONE) => {
+            preview(state.theme_picker_page_down(viewport.visible_rows as usize))
+        }
+        (KeyCode::Enter, KeyModifiers::NONE) => InputAction::ConfirmTheme,
+        (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelTheme,
+        (KeyCode::Backspace, KeyModifiers::NONE) => preview(state.theme_picker_backspace()),
+        (KeyCode::Delete, KeyModifiers::NONE) => preview(state.theme_picker_delete()),
+        (KeyCode::Left, KeyModifiers::NONE) => {
+            state.theme_picker_cursor_left();
+            InputAction::None
+        }
+        (KeyCode::Right, KeyModifiers::NONE) => {
+            state.theme_picker_cursor_right();
+            InputAction::None
+        }
+        (KeyCode::Home, KeyModifiers::NONE) => {
+            state.theme_picker_cursor_home();
+            InputAction::None
+        }
+        (KeyCode::End, KeyModifiers::NONE) => {
+            state.theme_picker_cursor_end();
+            InputAction::None
+        }
+        (KeyCode::Char(ch), modifiers)
+            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+        {
+            preview(state.theme_picker_insert_char(ch))
+        }
+        _ => InputAction::None,
+    }
 }
 
 fn handle_session_picker_key(

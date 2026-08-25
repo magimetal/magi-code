@@ -10,6 +10,7 @@ use crate::{
 };
 
 use super::{ascii_mark, rich::RichSection, unicode_mark};
+use crate::appearance::RuntimeAppearance;
 use crate::output::{
     ActivityStatus, OutputEvent, OutputMode, OutputRenderer, PlainOutputRenderer,
     RichTranscriptRenderer, ToolDisplaySummary, ToolStatus, redact_sensitive_text,
@@ -26,6 +27,19 @@ impl<'a, W: Write> CliRenderer<'a, W> {
         match mode {
             OutputMode::Plain => Self::Plain(PlainOutputRenderer::new(writer)),
             OutputMode::Rich(style) => Self::Rich(RichTranscriptRenderer::new(writer, style)),
+        }
+    }
+
+    pub(crate) fn new_with_appearance(
+        writer: &'a mut W,
+        mode: OutputMode,
+        appearance: &RuntimeAppearance,
+    ) -> Self {
+        match mode {
+            OutputMode::Plain => Self::Plain(PlainOutputRenderer::new(writer)),
+            OutputMode::Rich(style) => Self::Rich(RichTranscriptRenderer::new_with_appearance(
+                writer, style, appearance,
+            )),
         }
     }
 
@@ -163,7 +177,12 @@ fn automatic_prompt_and_compaction_statuses_are_visible() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{output::*, providers::ToolCall, tools::ToolResult};
+    use crate::{
+        appearance::{ColorDepth, RuntimeAppearance},
+        output::*,
+        providers::ToolCall,
+        tools::ToolResult,
+    };
     use serde_json::{Value, json};
     use std::path::PathBuf;
 
@@ -242,6 +261,7 @@ mod tests {
         assert!(text.contains("Bearer <redacted>"), "{text}");
         assert!(!text.contains(assistant_secret), "{text}");
         assert!(!text.contains(thinking_secret), "{text}");
+        assert!(!text.contains("\x1b["), "{text}");
     }
 
     #[test]
@@ -250,13 +270,7 @@ mod tests {
         let assistant_secret = "sentinelAssistantBearer123";
         let thinking_secret = "sentinelRichThinking123";
         let mut output = Vec::new();
-        let mut renderer = RichTranscriptRenderer::new(
-            &mut output,
-            RichStyle {
-                color: false,
-                unicode: false,
-            },
-        );
+        let mut renderer = RichTranscriptRenderer::new(&mut output, RichStyle { unicode: false });
 
         renderer
             .render(&OutputEvent::UserPrompt {
@@ -303,24 +317,15 @@ mod tests {
         assert_eq!(output_mode(false, false, false), OutputMode::Plain);
         assert_eq!(
             output_mode(false, true, false),
-            OutputMode::Rich(RichStyle {
-                color: true,
-                unicode: false,
-            })
+            OutputMode::Rich(RichStyle { unicode: false })
         );
         assert_eq!(
             output_mode(true, true, true),
-            OutputMode::Rich(RichStyle {
-                color: true,
-                unicode: true,
-            })
+            OutputMode::Rich(RichStyle { unicode: true })
         );
         assert_eq!(
             output_mode(true, false, true),
-            OutputMode::Rich(RichStyle {
-                color: false,
-                unicode: true,
-            })
+            OutputMode::Rich(RichStyle { unicode: true })
         );
     }
 
@@ -330,13 +335,7 @@ mod tests {
         let result = result("bash", false, "error\n", json!({"exit_code":101}));
         let summary = tool_display_summary(&call, &result);
         let mut output = Vec::new();
-        let mut renderer = RichTranscriptRenderer::new(
-            &mut output,
-            RichStyle {
-                color: false,
-                unicode: false,
-            },
-        );
+        let mut renderer = RichTranscriptRenderer::new(&mut output, RichStyle { unicode: false });
 
         renderer
             .render(&OutputEvent::SessionHeader {
@@ -385,17 +384,17 @@ mod tests {
     }
 
     #[test]
-    fn rich_renderer_can_emit_color_and_unicode_for_tty_policy() {
+    fn rich_renderer_uses_runtime_theme_and_truecolor_depth() {
         let call = call("read", json!({"path":"src/main.rs"}));
         let result = result("read", true, "hello", json!({}));
         let summary = tool_display_summary(&call, &result);
+        let mut appearance = RuntimeAppearance::default();
+        appearance.policy.depth = ColorDepth::TrueColor;
         let mut output = Vec::new();
-        let mut renderer = RichTranscriptRenderer::new(
+        let mut renderer = RichTranscriptRenderer::new_with_appearance(
             &mut output,
-            RichStyle {
-                color: true,
-                unicode: true,
-            },
+            RichStyle { unicode: true },
+            &appearance,
         );
         renderer
             .render(&OutputEvent::SessionHeader {
@@ -418,10 +417,43 @@ mod tests {
             .unwrap();
         renderer.finish().unwrap();
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("\x1b[1mAssistant\x1b[0m"));
-        assert!(text.contains("\x1b[1mTool · read\x1b[0m"));
-        assert!(text.contains("\x1b[32m✓\x1b[0m read src/main.rs"));
+
+        assert!(
+            text.contains("\x1b[1;38;2;87;199;255mAssistant\x1b[0m"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\x1b[1;38;2;87;199;255mTool · read\x1b[0m"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\x1b[38;2;57;255;136m✓\x1b[0m read src/main.rs"),
+            "{text}"
+        );
         assert!(!text.contains("OK read src/main.rs"));
+    }
+
+    #[test]
+    fn rich_renderer_no_color_depth_keeps_modifiers_without_colors() {
+        let mut appearance = RuntimeAppearance::default();
+        appearance.policy.depth = ColorDepth::None;
+        let mut output = Vec::new();
+        let mut renderer = RichTranscriptRenderer::new_with_appearance(
+            &mut output,
+            RichStyle { unicode: true },
+            &appearance,
+        );
+        renderer
+            .render(&OutputEvent::UserPrompt {
+                text: "hello".to_string(),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("\x1b[1mYou\x1b[0m"), "{text}");
+        assert!(!text.contains("38;"), "{text}");
+        assert!(!text.contains("48;"), "{text}");
     }
 
     #[test]
@@ -430,13 +462,7 @@ mod tests {
         let result = result("read", true, "hello", json!({}));
         let summary = tool_display_summary(&call, &result);
         let mut output = Vec::new();
-        let mut renderer = RichTranscriptRenderer::new(
-            &mut output,
-            RichStyle {
-                color: false,
-                unicode: false,
-            },
-        );
+        let mut renderer = RichTranscriptRenderer::new(&mut output, RichStyle { unicode: false });
 
         renderer
             .render(&OutputEvent::ToolResult {
@@ -768,13 +794,7 @@ mod tests {
     #[test]
     fn rich_renderer_outputs_distinct_thinking_summary_section() {
         let mut output = Vec::new();
-        let mut renderer = RichTranscriptRenderer::new(
-            &mut output,
-            RichStyle {
-                color: false,
-                unicode: false,
-            },
-        );
+        let mut renderer = RichTranscriptRenderer::new(&mut output, RichStyle { unicode: false });
 
         renderer
             .render(&OutputEvent::ThinkingSummaryComplete {
@@ -1052,13 +1072,7 @@ mod tests {
             json!({"path":"file.txt","content":"secret payload"}),
         );
         let mut output = Vec::new();
-        let mut renderer = RichTranscriptRenderer::new(
-            &mut output,
-            RichStyle {
-                color: false,
-                unicode: false,
-            },
-        );
+        let mut renderer = RichTranscriptRenderer::new(&mut output, RichStyle { unicode: false });
 
         renderer
             .render(&OutputEvent::ToolStarted {
