@@ -15,6 +15,19 @@ Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during m
 
 
 
+## Release `v0.69.0`
+
+`v0.69.0` is a minor release adding Opaline-backed runtime theming across the rich CLI and Mission Control, with Matrix as the default, bounded custom themes, temporary `--theme`, `/theme` live preview and persistence, and color-depth, no-color, and reduced-motion support; it also migrates the Mission Control prompt editor for richer movement, selection, and undo/redo, with explicit safe paste and Windows burst handling, mouse selection with OSC52 selected-copy, and a 1 MiB atomic prompt cap.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.69.0`, changelog section is dated `2026-08-25`, and README exact install guidance matches.
+2. Confirm runtime theming and Mission Control prompt-editor behavior match the changelog, including Matrix default, bounded custom themes, temporary `--theme`, `/theme` preview and persistence, color-depth/no-color/reduced-motion support, safe paste, Windows burst handling, mouse selection, OSC52 selected-copy, and the 1 MiB atomic prompt cap.
+3. Run locked verification, inspect package/archive contents for required files and no credentials/private fixtures, and run `cargo publish --dry-run --locked`.
+4. After explicit approval, publish exact `magi-code 0.69.0`; verify crates.io and isolated exact-version installation before creating immutable `v0.69.0` and reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 ## Release `v0.68.0`
 
 `v0.68.0` is a minor release adding global OpenAI Codex Fast mode, dual automatic-compaction thresholds, Mission Control startup and activity/transcript controls, persisted subagent compaction parity, optional HERDR reporting, and conditional static HTML extraction; it also removes Claude Code subscription support and includes bounded tool guidance and recovery, session-title, and Windows startup-pruning fixes.
