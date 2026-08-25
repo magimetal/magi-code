@@ -1,5 +1,5 @@
 use crate::{
-    config::{ColorChoice, McPaths, Settings},
+    config::{AppearanceSettings, ColorChoice, McPaths, Settings},
     output::{OutputMode, RichStyle},
 };
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
@@ -1007,11 +1007,12 @@ fn fast_gradient(theme: &Theme, fallback: Gradient) -> Gradient {
 pub(crate) fn resolve_startup(
     paths: &McPaths,
     settings: &Settings,
+    appearance: &AppearanceSettings,
     cli_theme: Option<&str>,
     cli_color: Option<ColorChoice>,
     stdout_is_tty: bool,
 ) -> anyhow::Result<AppearanceResolution> {
-    let selected_id = cli_theme.unwrap_or(settings.appearance.theme.as_str());
+    let selected_id = cli_theme.unwrap_or(appearance.theme.as_str());
     let mut diagnostics = Vec::new();
     let resolved = match load_selected_theme(&paths.root, selected_id) {
         Ok(Some(theme)) => ResolvedTheme::from_theme(selected_id, &theme),
@@ -1048,7 +1049,7 @@ pub(crate) fn resolve_startup(
         appearance: RuntimeAppearance {
             theme: Arc::new(resolved),
             policy,
-            reduced_motion: settings.appearance.reduced_motion,
+            reduced_motion: appearance.reduced_motion,
         },
         diagnostics: bounded_diagnostics(diagnostics),
     })
@@ -1590,7 +1591,12 @@ mod tests {
                 .iter()
                 .all(|diagnostic| !diagnostic.chars().any(char::is_control))
         );
-        assert!(!catalog.ids().any(|id| id.contains("nonutf8")));
+        assert!(
+            catalog
+                .entries()
+                .iter()
+                .all(|entry| !entry.id.contains("nonutf8"))
+        );
     }
 
     #[test]
@@ -1672,10 +1678,13 @@ mod tests {
     #[test]
     fn saved_theme_falls_back_without_changing_settings() {
         let temp = TempDir::new().unwrap();
-        let mut settings = Settings::default();
-        settings.appearance.theme = "missing-theme".to_string();
+        let settings = Settings::default();
+        let appearance = AppearanceSettings {
+            theme: "missing-theme".to_string(),
+            ..AppearanceSettings::default()
+        };
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let resolution = resolve_startup(&paths, &settings, None, None, true).unwrap();
+        let resolution = resolve_startup(&paths, &settings, &appearance, None, None, true).unwrap();
         assert_eq!(resolution.appearance.theme.id, DEFAULT_THEME_ID);
         assert!(
             resolution
@@ -1683,7 +1692,7 @@ mod tests {
                 .iter()
                 .any(|diagnostic| diagnostic.contains("missing-theme"))
         );
-        assert_eq!(settings.appearance.theme, "missing-theme");
+        assert_eq!(appearance.theme, "missing-theme");
     }
 
     #[test]
@@ -1696,10 +1705,13 @@ mod tests {
         let settings_source = r#"{"appearance":{"theme":"custom:broken.toml"}}"#;
         fs::write(&paths.settings_file, settings_source).unwrap();
 
-        let mut settings = Settings::default();
-        settings.appearance.theme = "custom:broken.toml".to_string();
+        let settings = Settings::default();
+        let appearance = AppearanceSettings {
+            theme: "custom:broken.toml".to_string(),
+            ..AppearanceSettings::default()
+        };
         let before = fs::read(&paths.settings_file).unwrap();
-        let resolution = resolve_startup(&paths, &settings, None, None, true).unwrap();
+        let resolution = resolve_startup(&paths, &settings, &appearance, None, None, true).unwrap();
 
         assert_eq!(resolution.appearance.theme.id, DEFAULT_THEME_ID);
         assert!(
@@ -1708,7 +1720,7 @@ mod tests {
                 .iter()
                 .any(|diagnostic| { diagnostic.contains("saved theme 'custom:broken.toml'") })
         );
-        assert_eq!(settings.appearance.theme, "custom:broken.toml");
+        assert_eq!(appearance.theme, "custom:broken.toml");
         assert_eq!(fs::read(&paths.settings_file).unwrap(), before);
     }
 
@@ -1724,11 +1736,14 @@ mod tests {
             )
             .unwrap();
         }
-        let mut settings = Settings::default();
-        settings.appearance.theme = "missing-theme".to_string();
+        let settings = Settings::default();
+        let appearance = AppearanceSettings {
+            theme: "missing-theme".to_string(),
+            ..AppearanceSettings::default()
+        };
         let paths = McPaths::from_root(temp.path().join("mc"));
 
-        let resolution = resolve_startup(&paths, &settings, None, None, true).unwrap();
+        let resolution = resolve_startup(&paths, &settings, &appearance, None, None, true).unwrap();
         assert!(resolution.diagnostics.len() <= MAX_THEME_DIAGNOSTICS);
         assert!(
             resolution
@@ -1742,8 +1757,10 @@ mod tests {
     fn explicit_unknown_theme_is_an_error() {
         let temp = TempDir::new().unwrap();
         let settings = Settings::default();
+        let appearance = AppearanceSettings::default();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let error = resolve_startup(&paths, &settings, Some("missing"), None, true).unwrap_err();
+        let error = resolve_startup(&paths, &settings, &appearance, Some("missing"), None, true)
+            .unwrap_err();
         assert!(error.to_string().contains("invalid theme 'missing'"));
     }
 

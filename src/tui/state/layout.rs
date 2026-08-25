@@ -48,24 +48,24 @@ impl MissionControlState {
 
     pub(crate) fn focus_prompt(&mut self) {
         self.focus_pane = TuiFocusPane::Prompt;
-        self.prompt_cursor_visible = true;
+        self.prompt_editor.set_cursor_visible(true);
     }
 
     pub(crate) fn focus_transcript(&mut self) {
         self.focus_pane = TuiFocusPane::Transcript;
-        self.prompt_cursor_visible = false;
+        self.prompt_editor.set_cursor_visible(false);
     }
 
     pub(crate) fn focus_activity_tree(&mut self) {
         self.show_activity_column();
         self.focus_pane = TuiFocusPane::ActivityTree;
-        self.prompt_cursor_visible = false;
+        self.prompt_editor.set_cursor_visible(false);
     }
 
     pub(crate) fn focus_activity_detail(&mut self) {
         self.show_activity_column();
         self.focus_pane = TuiFocusPane::ActivityDetail;
-        self.prompt_cursor_visible = false;
+        self.prompt_editor.set_cursor_visible(false);
     }
     pub(crate) fn clear_pending_standalone_ctrl(&mut self) {
         self.last_standalone_ctrl = None;
@@ -603,11 +603,9 @@ impl MissionControlState {
 
     pub(crate) fn toggle_prompt_cursor(&mut self) {
         if !self.is_prompt_focused() {
-            self.prompt_cursor_visible = false;
-        } else if self.input.is_empty() {
-            self.prompt_cursor_visible = !self.prompt_cursor_visible;
+            self.prompt_editor.set_cursor_visible(false);
         } else {
-            self.prompt_cursor_visible = true;
+            self.prompt_editor.toggle_cursor();
         }
     }
 

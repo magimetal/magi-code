@@ -401,11 +401,32 @@ impl MissionControlApp {
         }
     }
 
+    fn status_with_initial_prompt_rejection(&self, status: String) -> String {
+        if self.initial_prompt_rejected {
+            if status == "Mission Control ready" {
+                state::PROMPT_TOO_LARGE_STATUS.to_string()
+            } else {
+                format!("{status}; {}", state::PROMPT_TOO_LARGE_STATUS)
+            }
+        } else {
+            status
+        }
+    }
+
+    pub(super) fn startup_initial_status(&self) -> String {
+        if self.initial_prompt_rejected {
+            state::PROMPT_TOO_LARGE_STATUS.to_string()
+        } else {
+            "starting Mission Control…".to_string()
+        }
+    }
+
     fn set_ready_status(&self, ui_state: &mut state::MissionControlState) {
-        ui_state.status = match &self.startup_warning {
+        let status = match &self.startup_warning {
             Some(warning) => format!("Mission Control ready; startup warning: {warning}"),
             None => "Mission Control ready".to_string(),
         };
+        ui_state.status = self.status_with_initial_prompt_rejection(status);
     }
 
     fn fail_startup(
@@ -421,7 +442,7 @@ impl MissionControlApp {
         self.startup_failure = Some(message.clone());
         self.clear_pending_startup_prompt();
         ui_state.clear_prompt_input();
-        ui_state.status = message;
+        ui_state.status = self.status_with_initial_prompt_rejection(message);
         ui_state.startup_prompt_queued = false;
     }
 
@@ -565,7 +586,9 @@ impl MissionControlApp {
         if self.startup_readiness == StartupReadiness::Ready {
             self.set_ready_status(ui_state);
         } else if let Some(warning) = &self.startup_warning {
-            ui_state.status = format!("startup details warning: {warning}");
+            ui_state.status = self.status_with_initial_prompt_rejection(format!(
+                "startup details warning: {warning}"
+            ));
         }
     }
 
@@ -603,10 +626,10 @@ impl MissionControlApp {
                     if self.startup_readiness == StartupReadiness::Ready {
                         self.set_ready_status(ui_state);
                     } else {
-                        ui_state.status = format!(
+                        ui_state.status = self.status_with_initial_prompt_rejection(format!(
                             "startup details warning: {}",
                             self.startup_warning.as_deref().unwrap_or("unavailable")
-                        );
+                        ));
                     }
                 }
             }
@@ -786,7 +809,10 @@ impl MissionControlApp {
             if !pending_input_events.is_empty() || !input_receiver.is_empty() {
                 return Ok(None);
             }
-            if ui_state.input != pending.prompt {
+            // A canonical editor starts at revision zero. Any accepted content
+            // edit invalidates the untouched startup candidate, even if the
+            // text later happens to match again.
+            if ui_state.prompt_content_revision() != 0 {
                 self.cancel_initial_startup_prompt();
                 self.sync_startup_prompt_signal(ui_state);
                 return Ok(None);
@@ -857,7 +883,7 @@ impl MissionControlApp {
         if !pending_input_events.is_empty() {
             return Ok(None);
         }
-        if pending.initial_candidate && ui_state.input != pending.prompt {
+        if pending.initial_candidate && ui_state.prompt_content_revision() != 0 {
             self.cancel_initial_startup_prompt();
             self.sync_startup_prompt_signal(ui_state);
             return Ok(None);
@@ -909,7 +935,7 @@ impl MissionControlApp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{test_app, test_area, test_paths};
+    use super::super::tests::{test_app, test_app_with_initial_prompt, test_area, test_paths};
     use super::*;
 
     #[test]
@@ -941,6 +967,76 @@ mod tests {
         assert!(!fatal.contains('\r'), "{fatal:?}");
         assert!(!fatal.contains(secret), "{fatal:?}");
         assert!(!fatal.contains('\n'), "{fatal:?}");
+    }
+
+    #[test]
+    fn initial_prompt_is_normalized_once_before_editor_and_startup_queue() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+
+        let raw = "a\r\nb\rc\0\x1b\x7f\t\né";
+        let expected = "a\nb\nc\t\né";
+        let mut app = test_app_with_initial_prompt(&temp, sender.clone(), Some(raw.to_string()));
+        assert_eq!(app.pending_initial_prompt.as_deref(), Some(expected));
+        app.initialize_startup_prompt_queue(true);
+        assert_eq!(
+            app.pending_startup_prompt
+                .as_ref()
+                .map(|pending| pending.prompt.as_str()),
+            Some(expected)
+        );
+        let (text, cursor) = initial_prompt_text_and_cursor(app.pending_initial_prompt.as_deref());
+        let editor = state::PromptEditor::from_canonical(&text, cursor);
+        assert_eq!(editor.text(), expected);
+        assert_eq!(editor.cursor(), expected.len());
+
+        let exact = "x".repeat(state::MAX_PROMPT_BYTES);
+        let mut exact_app = test_app_with_initial_prompt(&temp, sender, Some(exact.clone()));
+        assert_eq!(
+            exact_app.pending_initial_prompt.as_deref(),
+            Some(exact.as_str())
+        );
+        exact_app.initialize_startup_prompt_queue(true);
+        assert_eq!(
+            exact_app
+                .pending_startup_prompt
+                .as_ref()
+                .map(|pending| pending.prompt.len()),
+            Some(state::MAX_PROMPT_BYTES)
+        );
+    }
+
+    #[test]
+    fn oversized_initial_prompt_is_empty_unqueued_and_reported_without_hiding_startup_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app_with_initial_prompt(
+            &temp,
+            sender,
+            Some("x".repeat(state::MAX_PROMPT_BYTES + 1)),
+        );
+
+        assert!(app.pending_initial_prompt.is_none());
+        assert!(app.initial_prompt_rejected);
+        app.initialize_startup_prompt_queue(true);
+        assert!(app.pending_startup_prompt.is_none());
+        let editor = state::PromptEditor::from_canonical("", 0);
+        assert!(editor.is_empty());
+        assert_eq!(app.startup_initial_status(), state::PROMPT_TOO_LARGE_STATUS);
+
+        let mut ui_state = state::MissionControlState::default();
+        app.set_ready_status(&mut ui_state);
+        assert_eq!(ui_state.status, state::PROMPT_TOO_LARGE_STATUS);
+
+        app.startup_warning = Some("decorative startup warning".to_string());
+        app.set_ready_status(&mut ui_state);
+        assert!(ui_state.status.contains(state::PROMPT_TOO_LARGE_STATUS));
+        assert!(ui_state.status.contains("decorative startup warning"));
+
+        app.startup_readiness = StartupReadiness::Loading;
+        app.fail_startup(&mut ui_state, "critical startup failure");
+        assert!(ui_state.status.contains("Mission Control startup failed"));
+        assert!(ui_state.status.contains(state::PROMPT_TOO_LARGE_STATUS));
     }
 
     fn loaded_critical(_temp: &tempfile::TempDir) -> TuiStartupCritical {
@@ -1391,8 +1487,7 @@ mod tests {
         let mut app = test_app(&temp, sender);
         let mut ui_state = state::MissionControlState {
             pending_startup_critical_request_id: Some(1),
-            input: "typed before load".to_string(),
-            prompt_cursor: 5,
+            prompt_editor: state::PromptEditor::new("typed before load", 5),
             focus_pane: state::TuiFocusPane::ActivityTree,
             ..Default::default()
         };
@@ -1410,8 +1505,8 @@ mod tests {
         );
         app.handle_startup_drain(&mut ui_state, &mut result, &mut autocomplete_candidates);
 
-        assert_eq!(ui_state.input, "typed before load");
-        assert_eq!(ui_state.prompt_cursor, 5);
+        assert_eq!(ui_state.prompt_plain_text(), "typed before load");
+        assert_eq!(ui_state.prompt_cursor(), 5);
         assert_eq!(ui_state.focus_pane, state::TuiFocusPane::ActivityTree);
         assert!(ui_state.modals.custom_provider_setup.is_some());
         assert!(ui_state.running_prompt.is_none());
@@ -1456,7 +1551,7 @@ mod tests {
         app.startup_readiness = StartupReadiness::Loading;
         app.pending_initial_prompt = Some("initial".to_string());
         let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
+            prompt_editor: state::PromptEditor::new("initial", "initial".len()),
             ..Default::default()
         };
 
@@ -1471,7 +1566,7 @@ mod tests {
             .unwrap(),
             Some(actions::AppControlFlow::Continue)
         ));
-        assert!(ui_state.input.is_empty());
+        assert!(ui_state.prompt_plain_text().is_empty());
         assert_eq!(app.pending_initial_prompt, None);
         assert!(app.pending_startup_prompt.as_ref().is_some_and(|pending| {
             pending.prompt == "initial" && !pending.initial_candidate && !pending.painted
@@ -1479,7 +1574,7 @@ mod tests {
 
         app.startup_readiness = StartupReadiness::Ready;
         complete_initial_prompt_flush(&mut app);
-        ui_state.input = "edited".to_string();
+        ui_state.set_prompt_text("edited", "edited".len());
         assert!(
             app.submit_initial_prompt_if_ready(
                 &mut ui_state,
@@ -1505,13 +1600,12 @@ mod tests {
         assert!(input.is_char_boundary(cursor));
 
         let state = state::MissionControlState {
-            input,
-            prompt_cursor: cursor,
-            prompt_cursor_visible: true,
+            prompt_editor: state::PromptEditor::new_with_visibility(&input, cursor, true),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
-        assert_eq!(state.prompt_text(), format!("{prompt}█"));
+        assert_eq!(state.prompt_plain_text(), prompt);
+        assert_eq!(state.prompt_cursor(), cursor);
     }
 
     #[test]
@@ -1524,9 +1618,7 @@ mod tests {
         app.startup_readiness = StartupReadiness::Loading;
         app.pending_initial_prompt = Some("/help".to_string());
         let mut ui_state = state::MissionControlState {
-            input: "/help".to_string(),
-            prompt_cursor: "/help".len(),
-            prompt_cursor_visible: true,
+            prompt_editor: state::PromptEditor::new_with_visibility("/help", "/help".len(), true),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
@@ -1542,8 +1634,8 @@ mod tests {
             .unwrap(),
             Some(actions::AppControlFlow::Continue)
         ));
-        assert_eq!(ui_state.input, "");
-        assert_eq!(ui_state.prompt_cursor, 0);
+        assert_eq!(ui_state.prompt_plain_text(), "");
+        assert_eq!(ui_state.prompt_cursor(), 0);
         assert!(ui_state.show_help);
         assert!(app.pending_initial_prompt.is_none());
 
@@ -1558,7 +1650,7 @@ mod tests {
             .unwrap()
             .is_none()
         );
-        assert_eq!(ui_state.input, "");
+        assert_eq!(ui_state.prompt_plain_text(), "");
         assert!(ui_state.show_help);
     }
 
@@ -1572,9 +1664,7 @@ mod tests {
         app.startup_readiness = StartupReadiness::Loading;
         app.pending_initial_prompt = Some("/quit".to_string());
         let mut ui_state = state::MissionControlState {
-            input: "/quit".to_string(),
-            prompt_cursor: "/quit".len(),
-            prompt_cursor_visible: true,
+            prompt_editor: state::PromptEditor::new_with_visibility("/quit", "/quit".len(), true),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
@@ -1590,7 +1680,7 @@ mod tests {
             .unwrap(),
             Some(actions::AppControlFlow::Exit)
         ));
-        assert!(ui_state.input.is_empty());
+        assert!(ui_state.prompt_plain_text().is_empty());
         assert!(app.worker.is_none());
     }
 
@@ -1604,8 +1694,7 @@ mod tests {
         app.startup_readiness = StartupReadiness::Loading;
         app.pending_initial_prompt = Some("/login".to_string());
         let mut ui_state = state::MissionControlState {
-            input: "/login".to_string(),
-            prompt_cursor: "/login".len(),
+            prompt_editor: state::PromptEditor::new("/login", "/login".len()),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
@@ -1621,7 +1710,7 @@ mod tests {
             .unwrap(),
             Some(actions::AppControlFlow::Continue)
         ));
-        assert_eq!(ui_state.input, "/login");
+        assert_eq!(ui_state.prompt_plain_text(), "/login");
         assert_eq!(app.pending_initial_prompt, None);
         assert!(app.pending_startup_prompt.is_none());
         assert_eq!(
@@ -1648,8 +1737,7 @@ mod tests {
         drop(ack_sender);
         app.initial_prompt_flush_ack = Some(ack_receiver);
         let mut ui_state = state::MissionControlState {
-            input: "draft".to_string(),
-            prompt_cursor: 5,
+            prompt_editor: state::PromptEditor::new("draft", 5),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
@@ -1672,7 +1760,7 @@ mod tests {
         assert!(app.pending_startup_prompt.as_ref().is_some_and(|pending| {
             pending.prompt == "queued" && pending.painted && !pending.initial_candidate
         }));
-        assert_eq!(ui_state.input, "draft");
+        assert_eq!(ui_state.prompt_plain_text(), "draft");
         assert!(!app.active_run);
         assert!(app.worker.is_none());
     }
@@ -1698,9 +1786,11 @@ mod tests {
         .unwrap_err()
         .to_string();
         let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: "initial".len(),
-            prompt_cursor_visible: true,
+            prompt_editor: state::PromptEditor::new_with_visibility(
+                "initial",
+                "initial".len(),
+                true,
+            ),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
@@ -1714,7 +1804,7 @@ mod tests {
             &mut autocomplete_candidates,
         ));
         assert_eq!(app.startup_readiness, StartupReadiness::Failed);
-        assert!(ui_state.input.is_empty());
+        assert!(ui_state.prompt_plain_text().is_empty());
         assert!(app.pending_initial_prompt.is_none());
         assert!(
             app.submit_initial_prompt_if_ready(
@@ -1727,7 +1817,7 @@ mod tests {
             .unwrap()
             .is_none()
         );
-        assert!(ui_state.input.is_empty());
+        assert!(ui_state.prompt_plain_text().is_empty());
         assert!(ui_state.running_prompt.is_none());
     }
 
@@ -1740,13 +1830,15 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.pending_initial_prompt = Some("initial".to_string());
         let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: "initial".len(),
-            prompt_cursor_visible: true,
+            prompt_editor: state::PromptEditor::new_with_visibility(
+                "initial",
+                "initial".len(),
+                true,
+            ),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
-        let input_before = ui_state.input.clone();
+        let prompt_revision_before = ui_state.prompt_content_revision();
         let action = input::handle_key(
             crossterm::event::KeyEvent::new(
                 crossterm::event::KeyCode::Char('!'),
@@ -1754,9 +1846,13 @@ mod tests {
             ),
             &mut ui_state,
         );
-        app.mark_initial_prompt_input(ui_state.input != input_before, Some(&action), &mut ui_state);
+        app.mark_initial_prompt_input(
+            ui_state.prompt_content_revision() != prompt_revision_before,
+            Some(&action),
+            &mut ui_state,
+        );
 
-        assert_eq!(ui_state.input, "initial!");
+        assert_eq!(ui_state.prompt_plain_text(), "initial!");
         assert!(
             app.submit_initial_prompt_if_ready(
                 &mut ui_state,
@@ -1769,7 +1865,7 @@ mod tests {
             .is_none()
         );
         assert!(app.pending_initial_prompt.is_none());
-        assert_eq!(ui_state.input, "initial!");
+        assert_eq!(ui_state.prompt_plain_text(), "initial!");
         assert!(ui_state.running_prompt.is_none());
     }
 
@@ -1782,13 +1878,15 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.pending_initial_prompt = Some("initial".to_string());
         let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: "initial".len(),
-            prompt_cursor_visible: true,
+            prompt_editor: state::PromptEditor::new_with_visibility(
+                "initial",
+                "initial".len(),
+                true,
+            ),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
-        let input_before = ui_state.input.clone();
+        let prompt_revision_before = ui_state.prompt_content_revision();
         let action = input::handle_key(
             crossterm::event::KeyEvent::new(
                 crossterm::event::KeyCode::Char('c'),
@@ -1796,9 +1894,13 @@ mod tests {
             ),
             &mut ui_state,
         );
-        app.mark_initial_prompt_input(ui_state.input != input_before, Some(&action), &mut ui_state);
+        app.mark_initial_prompt_input(
+            ui_state.prompt_content_revision() != prompt_revision_before,
+            Some(&action),
+            &mut ui_state,
+        );
 
-        assert!(ui_state.input.is_empty());
+        assert!(ui_state.prompt_plain_text().is_empty());
         assert!(
             app.submit_initial_prompt_if_ready(
                 &mut ui_state,
@@ -1811,7 +1913,7 @@ mod tests {
             .is_none()
         );
         assert!(app.pending_initial_prompt.is_none());
-        assert!(ui_state.input.is_empty());
+        assert!(ui_state.prompt_plain_text().is_empty());
         assert!(ui_state.running_prompt.is_none());
     }
 
@@ -1824,9 +1926,11 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.pending_initial_prompt = Some("initial".to_string());
         let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: "initial".len(),
-            prompt_cursor_visible: true,
+            prompt_editor: state::PromptEditor::new_with_visibility(
+                "initial",
+                "initial".len(),
+                true,
+            ),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
@@ -1857,11 +1961,15 @@ mod tests {
         else {
             panic!("expected queued key event");
         };
-        let input_before = ui_state.input.clone();
+        let prompt_revision_before = ui_state.prompt_content_revision();
         let action = input::handle_key(key, &mut ui_state);
-        app.mark_initial_prompt_input(ui_state.input != input_before, Some(&action), &mut ui_state);
+        app.mark_initial_prompt_input(
+            ui_state.prompt_content_revision() != prompt_revision_before,
+            Some(&action),
+            &mut ui_state,
+        );
 
-        assert_eq!(ui_state.input, "initialx");
+        assert_eq!(ui_state.prompt_plain_text(), "initialx");
         assert!(
             app.submit_initial_prompt_if_ready(
                 &mut ui_state,
@@ -1887,9 +1995,11 @@ mod tests {
         app.startup_readiness = StartupReadiness::Loading;
         app.pending_initial_prompt = Some("initial".to_string());
         let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: "initial".len(),
-            prompt_cursor_visible: true,
+            prompt_editor: state::PromptEditor::new_with_visibility(
+                "initial",
+                "initial".len(),
+                true,
+            ),
             focus_pane: state::TuiFocusPane::Prompt,
             pending_startup_critical_request_id: Some(1),
             ..Default::default()
@@ -2041,7 +2151,7 @@ mod tests {
 
         assert!(!app.submit("hello".to_string(), &mut ui_state, &receiver, test_area()));
 
-        assert!(ui_state.input.is_empty());
+        assert!(ui_state.prompt_plain_text().is_empty());
         assert_eq!(
             app.pending_startup_prompt
                 .as_ref()
@@ -2059,16 +2169,14 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.startup_readiness = StartupReadiness::Loading;
         let mut ui_state = state::MissionControlState {
-            input: "first".to_string(),
-            prompt_cursor: 5,
+            prompt_editor: state::PromptEditor::new("first", 5),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
 
         app.submit("first".to_string(), &mut ui_state, &receiver, test_area());
         app.mark_pending_startup_prompt_painted();
-        ui_state.input = "draft".to_string();
-        ui_state.prompt_cursor = 2;
+        ui_state.set_prompt_text("draft", 2);
 
         let action = input::handle_key(
             crossterm::event::KeyEvent::new(
@@ -2093,7 +2201,7 @@ mod tests {
                 .map(|pending| pending.prompt.as_str()),
             Some("first")
         );
-        assert_eq!(ui_state.prompt_cursor, 2);
+        assert_eq!(ui_state.prompt_cursor(), 2);
         assert_eq!(ui_state.status, "startup prompt already queued");
     }
 
@@ -2104,14 +2212,13 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.startup_readiness = StartupReadiness::Loading;
         let mut ui_state = state::MissionControlState {
-            input: "draft".to_string(),
-            prompt_cursor: 5,
+            prompt_editor: state::PromptEditor::new("draft", 5),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         app.submit("queued".to_string(), &mut ui_state, &receiver, test_area());
         app.mark_pending_startup_prompt_painted();
-        ui_state.input = "draft".to_string();
+        ui_state.set_prompt_text("draft", "draft".len());
 
         let mut autocomplete_candidates = Vec::new();
         let mut clipboard = input::clipboard::Osc52Clipboard;
@@ -2127,7 +2234,7 @@ mod tests {
         );
 
         assert!(app.pending_startup_prompt.is_none());
-        assert_eq!(ui_state.input, "draft");
+        assert_eq!(ui_state.prompt_plain_text(), "draft");
         assert_eq!(ui_state.status, "startup prompt cancelled");
         assert!(ui_state.transcript.is_empty());
     }
@@ -2139,8 +2246,7 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.startup_readiness = StartupReadiness::Loading;
         let mut ui_state = state::MissionControlState {
-            input: "/login".to_string(),
-            prompt_cursor: 6,
+            prompt_editor: state::PromptEditor::new("/login", 6),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
@@ -2148,7 +2254,7 @@ mod tests {
         app.submit("/login".to_string(), &mut ui_state, &receiver, test_area());
 
         assert!(app.pending_startup_prompt.is_none());
-        assert_eq!(ui_state.input, "/login");
+        assert_eq!(ui_state.prompt_plain_text(), "/login");
         assert_eq!(
             ui_state.status,
             "startup policy still loading; prompt execution disabled"
@@ -2165,8 +2271,7 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.startup_readiness = StartupReadiness::Loading;
         let mut ui_state = state::MissionControlState {
-            input: "queued".to_string(),
-            prompt_cursor: 6,
+            prompt_editor: state::PromptEditor::new("queued", 6),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
@@ -2235,15 +2340,13 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.startup_readiness = StartupReadiness::Loading;
         let mut ui_state = state::MissionControlState {
-            input: "queued".to_string(),
-            prompt_cursor: 6,
+            prompt_editor: state::PromptEditor::new("queued", 6),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         app.submit("queued".to_string(), &mut ui_state, &receiver, test_area());
         app.mark_pending_startup_prompt_painted();
-        ui_state.input = "new draft".to_string();
-        ui_state.prompt_cursor = ui_state.input.len();
+        ui_state.set_prompt_text("new draft", "new draft".len());
         app.startup_readiness = StartupReadiness::Ready;
         complete_initial_prompt_flush(&mut app);
 
@@ -2269,7 +2372,7 @@ mod tests {
         }
         assert!(drain_tui_events(&receiver, &mut ui_state).run_finished);
         assert!(app.finish_worker_if_ready(&mut ui_state));
-        assert_eq!(ui_state.input, "new draft");
+        assert_eq!(ui_state.prompt_plain_text(), "new draft");
         assert!(ui_state.running_prompt.is_none());
     }
 
@@ -2283,8 +2386,7 @@ mod tests {
         app.pending_initial_prompt = Some("initial".to_string());
         app.startup_readiness = StartupReadiness::Loading;
         let mut ui_state = state::MissionControlState {
-            input: "initial".to_string(),
-            prompt_cursor: 7,
+            prompt_editor: state::PromptEditor::new("initial", 7),
             focus_pane: state::TuiFocusPane::Prompt,
             ..Default::default()
         };
@@ -2547,7 +2649,7 @@ mod tests {
         let run_lifecycle = std::sync::Arc::clone(&lifecycle);
         let cleanup_lifecycle = std::sync::Arc::clone(&lifecycle);
         let mut ui_state = state::MissionControlState {
-            input: "queued prompt".to_string(),
+            prompt_editor: state::PromptEditor::new("queued prompt", "queued prompt".len()),
             startup_prompt_queued: true,
             pending_startup_critical_request_id: Some(1),
             ..Default::default()

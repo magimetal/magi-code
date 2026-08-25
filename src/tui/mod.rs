@@ -3,7 +3,7 @@ mod events;
 mod input;
 mod layout;
 mod perf;
-mod prompt;
+mod prompt_editor;
 pub(crate) mod render;
 mod screens;
 mod sessions;

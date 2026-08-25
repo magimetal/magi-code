@@ -189,7 +189,6 @@ impl MissionControlApp {
         self.pending_theme_save = None;
         match result {
             Ok(()) => {
-                self.settings.appearance.theme = id;
                 self.theme_cli_override = false;
                 ui_state.close_theme_picker();
                 self.theme_picker_runtime = None;

@@ -1,12 +1,17 @@
 #[cfg(test)]
 pub(crate) use super::TranscriptDequeExt;
+#[cfg(test)]
+pub(crate) use super::prompt_editor::MAX_PROMPT_BYTES;
+pub(crate) use super::prompt_editor::{
+    PROMPT_MOVEMENT_FAILED_STATUS, PROMPT_TOO_LARGE_STATUS, PromptEditResult, PromptEditor,
+    PromptMovementOutcome, PromptTextNormalizer, normalize_prompt_text_bounded,
+};
 use super::{
     activity::{self, ActivityNode},
     input::{
         autocomplete,
         selection::{ActiveSelection, TextPosition},
     },
-    prompt,
     toast::{COPIED_TO_CLIPBOARD, ToastSeverity, ToastState},
     transcript,
 };
@@ -41,8 +46,7 @@ pub(crate) use super::input::autocomplete::{
     AutocompleteCandidate, AutocompleteKind, AutocompleteState,
 };
 #[cfg(test)]
-pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = prompt::MAX_PROMPT_VISIBLE_ROWS;
-pub(crate) const PROMPT_CURSOR_GLYPH: char = prompt::PROMPT_CURSOR_GLYPH;
+pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = super::prompt_editor::MAX_VISIBLE_ROWS;
 
 mod activity_state;
 mod layout;
@@ -147,7 +151,6 @@ pub(crate) struct ScrollViewStates {
     pub(crate) activity_tree: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) detail: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) help: RefCell<tui_scrollview::ScrollViewState>,
-    pub(crate) prompt: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) system_prompt: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) session_list: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) session_preview: RefCell<tui_scrollview::ScrollViewState>,
@@ -215,25 +218,20 @@ pub(crate) struct MissionControlState {
     pub(crate) active_assistant_transcript_index: Option<usize>,
     pub(crate) pending_assistant_completion_index: Option<usize>,
     pub(crate) active_thinking_text: String,
+    pub(crate) thinking_transcript_identities: HashMap<ThinkingTranscriptIdentity, usize>,
     #[cfg(test)]
     pub(crate) thinking_append_work_bytes: usize,
     pub(crate) active_thinking_redactor: StreamingRedactor,
     pub(crate) active_thinking_control_sanitizer: transcript::StreamingControlSanitizer,
     pub(crate) active_thinking_transcript_index: Option<usize>,
-    pub(crate) thinking_transcript_identities: HashMap<ThinkingTranscriptIdentity, usize>,
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) selected: usize,
-    pub(crate) input: String,
-    pub(crate) prompt_submit_cursor: Option<usize>,
-    pub(crate) prompt_submit_scroll: Option<usize>,
-    pub(crate) prompt_submit_target_column: Option<usize>,
-    // focus, cursor, and viewport state
+    pub(crate) prompt_editor: PromptEditor,
+
+    // focus and layout state
     pub(crate) focus_pane: TuiFocusPane,
     pub(crate) last_standalone_ctrl: Option<Instant>,
     pub(crate) ignore_next_standalone_ctrl_release: bool,
-    pub(crate) prompt_cursor_visible: bool,
-    pub(crate) prompt_cursor: usize,
-    pub(crate) prompt_target_column: Option<usize>,
     pub(crate) activity_follow_tail: bool,
 
     // footer/status and provider display state
@@ -375,9 +373,6 @@ impl MissionControlState {
             .set_offset(Position::new(0, offset as u16));
     }
 
-    pub(crate) fn prompt_offset(&self) -> usize {
-        self.scroll_offset(&self.scroll_views.prompt)
-    }
     pub(crate) fn transcript_scroll_offset(&self) -> usize {
         self.transcript_tail_distance.get()
     }
@@ -385,15 +380,16 @@ impl MissionControlState {
     pub(crate) fn activity_scroll_offset(&self) -> usize {
         self.scroll_offset(&self.scroll_views.activity_tree)
     }
+
     pub(crate) fn detail_offset(&self) -> usize {
         self.detail_scroll_offset.get()
     }
+
     pub(crate) fn help_offset(&self) -> usize {
         self.scroll_offset(&self.scroll_views.help)
     }
 
-    pub(crate) fn reset_core_scroll_views(&self) {
-        self.set_scroll_offset(&self.scroll_views.prompt, 0);
+    pub(crate) fn reset_core_scroll_views(&mut self) {
         self.set_scroll_offset(&self.scroll_views.transcript, 0);
         self.set_scroll_offset(&self.scroll_views.activity_tree, 0);
         self.detail_scroll_offset.set(0);
@@ -917,21 +913,51 @@ impl MissionControlState {
         Some(start..end)
     }
 
+    pub(crate) fn start_prompt_selection_at(&mut self, byte: usize) {
+        self.selection = None;
+        if self.prompt_editor.start_selection_at(byte) == PromptMovementOutcome::Failed {
+            self.status = PROMPT_MOVEMENT_FAILED_STATUS.to_string();
+        }
+    }
+
+    pub(crate) fn update_prompt_selection_at(&mut self, byte: usize) -> bool {
+        let outcome = self.prompt_editor.update_selection_at(byte);
+        if outcome == PromptMovementOutcome::Failed {
+            self.status = PROMPT_MOVEMENT_FAILED_STATUS.to_string();
+        }
+        !matches!(outcome, PromptMovementOutcome::Unchanged)
+    }
+
     pub(crate) fn start_selection(&mut self, pane: TuiPane, position: TextPosition) {
-        self.selection = Some(ActiveSelection::new(pane, position));
+        match pane {
+            TuiPane::Prompt => self.start_prompt_selection_at(position.byte),
+            TuiPane::Transcript => {
+                self.prompt_editor.cancel_selection();
+                self.selection = Some(ActiveSelection::new(pane, position));
+            }
+            _ => {
+                self.clear_selection();
+            }
+        }
     }
 
     pub(crate) fn update_selection(&mut self, pane: TuiPane, position: TextPosition) -> bool {
-        let Some(selection) = &mut self.selection else {
-            return false;
-        };
-        if selection.pane != pane {
-            self.selection = None;
-            return true;
+        match pane {
+            TuiPane::Prompt => self.update_prompt_selection_at(position.byte),
+            TuiPane::Transcript => {
+                let Some(selection) = &mut self.selection else {
+                    return false;
+                };
+                if selection.pane != pane {
+                    self.selection = None;
+                    return true;
+                }
+                let before = selection.current;
+                selection.set_current(position);
+                before != position
+            }
+            _ => false,
         }
-        let before = selection.current;
-        selection.set_current(position);
-        before != position
     }
 
     pub(crate) fn finish_selection(
@@ -939,25 +965,25 @@ impl MissionControlState {
         pane: TuiPane,
         transcript_wrap_width: u16,
     ) -> Option<String> {
-        let selection = self.selection.take()?;
-        if selection.pane != pane {
-            return None;
-        }
-        let (start, end) = selection.byte_range()?;
         match pane {
-            TuiPane::Prompt => self.input.get(start..end).map(ToOwned::to_owned),
+            TuiPane::Prompt => self.prompt_editor.finish_selection(),
             TuiPane::Transcript => {
+                let selection = self.selection.take()?;
+                if selection.pane != pane {
+                    return None;
+                }
+                let (start, end) = selection.byte_range()?;
                 super::transcript_cards::visual_text_for_width(self, transcript_wrap_width.max(1))
                     .get(start..end)
                     .map(ToOwned::to_owned)
+                    .filter(|text| !text.is_empty())
             }
             _ => None,
         }
-        .filter(|text| !text.is_empty())
     }
 
     pub(crate) fn clear_selection(&mut self) -> bool {
-        self.selection.take().is_some()
+        self.prompt_editor.cancel_selection() || self.selection.take().is_some()
     }
 
     pub(crate) fn transcript_text_position_for_cell(

@@ -266,36 +266,25 @@ fn reset_for_new_session_clears_previous_session_display_state() {
 #[test]
 fn prompt_up_down_move_between_wrapped_rows_and_clamp_column() {
     let mut state = MissionControlState {
-        input: "abcdefghijkl".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: PromptEditor::new("abcdefghijkl", 2),
         ..Default::default()
     };
+    let area = ratatui::layout::Rect::new(0, 0, 9, 20);
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height))
+            .unwrap();
+    terminal
+        .draw(|frame| crate::tui::render::draw(frame, &state))
+        .unwrap();
 
     state.move_prompt_cursor_down(2, 4);
-    assert_eq!(state.prompt_cursor, 6);
+    assert_eq!(state.prompt_cursor(), 6);
     state.move_prompt_cursor_down(2, 4);
-    assert_eq!(state.prompt_cursor, 10);
+    assert_eq!(state.prompt_cursor(), 10);
     state.move_prompt_cursor_down(2, 4);
-    assert_eq!(state.prompt_cursor, 10);
+    assert_eq!(state.prompt_cursor(), 10);
     state.move_prompt_cursor_up(2, 4);
-    assert_eq!(state.prompt_cursor, 6);
-}
-
-#[test]
-fn prompt_manual_scroll_clamps_without_changing_cursor_or_input() {
-    let mut state = MissionControlState {
-        input: "x".repeat(20),
-        prompt_cursor: 2,
-        ..Default::default()
-    };
-
-    assert!(state.scroll_prompt_down_by(10, 2, 4));
-    assert_eq!(state.prompt_offset(), 3);
-    assert_eq!(state.prompt_cursor, 2);
-    assert_eq!(state.input, "x".repeat(20));
-    assert!(!state.scroll_prompt_down_by(10, 2, 4));
-    assert!(state.scroll_prompt_up_by(10, 2, 4));
-    assert_eq!(state.prompt_offset(), 0);
+    assert_eq!(state.prompt_cursor(), 6);
 }
 
 #[test]
@@ -400,16 +389,14 @@ fn keyboard_detail_keeps_five_row_step_and_render_clamps() {
 fn autocomplete_selection_clamps_or_resets_after_filtering_changes() {
     let candidates = autocomplete_candidates();
     let mut state = MissionControlState {
-        input: "/q".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: PromptEditor::new("/q", 2),
         ..Default::default()
     };
     state.recompute_autocomplete(&candidates);
     state.move_autocomplete_selection_down();
     assert_eq!(state.autocomplete.as_ref().unwrap().selected, 0);
 
-    state.input = "/n".to_string();
-    state.prompt_cursor = 2;
+    state.set_prompt_text("/n", 2);
     state.recompute_autocomplete(&candidates);
     let autocomplete = state.autocomplete.as_ref().unwrap();
     assert_eq!(autocomplete.candidates.len(), 1);

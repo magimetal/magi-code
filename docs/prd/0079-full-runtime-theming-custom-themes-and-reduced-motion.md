@@ -3,7 +3,7 @@
 - **Status:** Active
 - **Date:** 2026-08-24
 - **Author:** Magi Metal
-- **Related:** [PRD-0009](0009-mission-control-tui-matrix-theme.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md), [ADR-0009](../adr/0009-reusable-terminal-markdown-and-syntax-highlighting.md), [ADR-0040](../adr/0040-remove-tachyonfx-from-mission-control.md), [ADR-0059](../adr/0059-app-owned-runtime-theming-with-opaline.md)
+- **Related:** [PRD-0009](0009-mission-control-tui-matrix-theme.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md), [ADR-0009](../adr/0009-reusable-terminal-markdown-and-syntax-highlighting.md), [ADR-0040](../adr/0040-remove-tachyonfx-from-mission-control.md), [ADR-0060](../adr/0060-app-owned-runtime-theming-with-opaline.md)
 - **Supersedes:** None
 
 ## Problem Statement
@@ -12,7 +12,7 @@ Mission Control currently has a static Matrix-green palette, while the rich huma
 
 This feature makes theming a runtime presentation concern shared by Mission Control and every existing classic/rich colored human output. It adds a global theme preference, temporary CLI selection, searchable live preview, bounded `$MC_HOME/themes` discovery, terminal-depth adaptation, and a reduced-motion preference. Plain and machine output remain unstyled. The runtime must keep theme state out of sessions, provider payloads, and execution state.
 
-The feature also closes the architecture gap identified by [PRD-0009](0009-mission-control-tui-matrix-theme.md): runtime theme loading requires an explicit architecture decision. [ADR-0059](../adr/0059-app-owned-runtime-theming-with-opaline.md) governs ownership, the pinned Opaline dependency, validation, and presentation policy.
+The feature also closes the architecture gap identified by [PRD-0009](0009-mission-control-tui-matrix-theme.md): runtime theme loading requires an explicit architecture decision. [ADR-0060](../adr/0060-app-owned-runtime-theming-with-opaline.md) governs ownership, the pinned Opaline dependency, validation, and presentation policy.
 
 ## User Stories
 
@@ -133,7 +133,7 @@ The feature also closes the architecture gap identified by [PRD-0009](0009-missi
 - **Classic/rich output:** `src/output/events.rs` and `src/output/renderers/rich.rs` replace boolean/fixed SGR styling with the same semantic presentation policy without styling plain or machine modes.
 - **Markdown, syntax, and diff rendering:** `src/rendering/` consumes semantic roles and keeps syntax definitions separate from the active theme, extending [ADR-0009](../adr/0009-reusable-terminal-markdown-and-syntax-highlighting.md).
 - **Persistence boundary:** Theme names, custom paths, color values, revisions, picker state, and motion state remain outside JSONL sessions and provider/tool payloads.
-- **Related ADRs:** [ADR-0059](../adr/0059-app-owned-runtime-theming-with-opaline.md) is the governing architecture decision; [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md), [ADR-0009](../adr/0009-reusable-terminal-markdown-and-syntax-highlighting.md), and [ADR-0040](../adr/0040-remove-tachyonfx-from-mission-control.md) remain applicable.
+- **Related ADRs:** [ADR-0060](../adr/0060-app-owned-runtime-theming-with-opaline.md) is the governing architecture decision; [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md), [ADR-0009](../adr/0009-reusable-terminal-markdown-and-syntax-highlighting.md), and [ADR-0040](../adr/0040-remove-tachyonfx-from-mission-control.md) remain applicable.
 
 ## UX Notes
 

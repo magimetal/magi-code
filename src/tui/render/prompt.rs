@@ -1,162 +1,37 @@
 use super::{
     bordered_block, hotkey_span_with_theme, overlay_block_with_theme, pane_text_area,
-    render_overlay_fill_horizontal_with_theme, render_scroll_view_persistent_with_theme,
+    render_overlay_fill_horizontal_with_theme,
 };
 use crate::tui::theme::MissionControlTheme;
 use crate::tui::{
     PADDED_INLINE_SEPARATOR,
-    layout::TuiPane,
-    state::{MAX_AUTOCOMPLETE_VISIBLE_ROWS, MissionControlState, PROMPT_CURSOR_GLYPH},
+    state::{MAX_AUTOCOMPLETE_VISIBLE_ROWS, MissionControlState},
 };
 use ratatui::{
     Frame,
     layout::{Alignment, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Clear, Paragraph, Wrap},
+    widgets::{Block, Clear, Paragraph},
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
-    let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&state.input).is_some();
+    let is_bash_mode = state.prompt_starts_with_bang();
     let block = prompt_block(theme, state.is_prompt_focused(), is_bash_mode)
         .title(prompt_status_title(state, is_bash_mode, theme))
         .title_bottom(prompt_agent_title(state, is_bash_mode, theme))
         .title_bottom(prompt_metadata_title_with_theme(state, theme).alignment(Alignment::Right));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let text_area = pane_text_area(inner);
-    let wrap_width = super::scroll_view_content_width(text_area).max(1);
-    let content_height =
-        crate::tui::transcript::ratatui_wrapped_visual_rows(&state.input, wrap_width);
-    render_scroll_view_persistent_with_theme(
+    state.prompt_editor.render_with_focus(
         frame,
-        text_area,
-        super::usize_to_u16_saturating(if state.prompt_cursor >= state.input.len() {
-            content_height.saturating_sub(usize::from(text_area.height))
-        } else {
-            state.prompt_offset()
-        }),
-        super::usize_to_u16_saturating(content_height),
-        Paragraph::new(prompt_lines(state))
-            .style(theme.pane())
-            .wrap(Wrap { trim: false }),
-        &state.scroll_views.prompt,
-        theme,
-    );
-}
-
-fn prompt_lines(state: &MissionControlState) -> Vec<Line<'static>> {
-    let theme = state.theme;
-    let prompt_style = theme.pane();
-    let selection = state
-        .selection
-        .as_ref()
-        .filter(|selection| selection.pane == TuiPane::Prompt)
-        .and_then(|selection| selection.byte_range());
-    let cursor =
-        (state.is_prompt_focused() && state.prompt_cursor_visible).then_some(state.prompt_cursor);
-    lines_with_selection_and_cursor(
-        &state.input,
-        selection,
-        cursor,
-        prompt_style,
+        pane_text_area(inner),
         state.is_prompt_focused(),
         theme,
-    )
-}
-
-fn lines_with_selection_and_cursor(
-    text: &str,
-    selection: Option<(usize, usize)>,
-    cursor: Option<usize>,
-    base_style: Style,
-    prompt_focused: bool,
-    theme: MissionControlTheme,
-) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    let mut line_start = 0usize;
-    for segment in text.split_inclusive('\n') {
-        let line = segment.strip_suffix('\n').unwrap_or(segment);
-        lines.push(line_with_selection_and_cursor(
-            line,
-            line_start,
-            selection,
-            cursor,
-            base_style,
-            prompt_focused,
-            theme,
-        ));
-        line_start += segment.len();
-    }
-    if text.is_empty() || text.ends_with('\n') {
-        lines.push(line_with_selection_and_cursor(
-            "",
-            text.len(),
-            selection,
-            cursor,
-            base_style,
-            prompt_focused,
-            theme,
-        ));
-    }
-    lines
-}
-
-fn line_with_selection_and_cursor(
-    line: &str,
-    line_start: usize,
-    selection: Option<(usize, usize)>,
-    cursor: Option<usize>,
-    base_style: Style,
-    prompt_focused: bool,
-    theme: MissionControlTheme,
-) -> Line<'static> {
-    let line_end = line_start + line.len();
-    let mut points = vec![line_start, line_end];
-    if let Some((start, end)) = selection {
-        points.push(start.clamp(line_start, line_end));
-        points.push(end.clamp(line_start, line_end));
-    }
-    if let Some(cursor) = cursor {
-        points.push(cursor.clamp(line_start, line_end));
-    }
-    points.sort_unstable();
-    points.dedup();
-
-    let mut spans = Vec::new();
-    for window in points.windows(2) {
-        let start = window[0];
-        let end = window[1];
-        if let Some(cursor) = cursor.filter(|cursor| *cursor == start) {
-            let _ = cursor;
-            spans.push(Span::styled(
-                PROMPT_CURSOR_GLYPH.to_string(),
-                theme.cursor(prompt_focused),
-            ));
-        }
-        if start < end {
-            let selected =
-                selection.is_some_and(|(sel_start, sel_end)| start >= sel_start && end <= sel_end);
-            spans.push(Span::styled(
-                line[start - line_start..end - line_start].to_string(),
-                if selected {
-                    theme.selection()
-                } else {
-                    base_style
-                },
-            ));
-        }
-    }
-    if cursor == Some(line_end) {
-        spans.push(Span::styled(
-            PROMPT_CURSOR_GLYPH.to_string(),
-            theme.cursor(prompt_focused),
-        ));
-    }
-    Line::from(spans)
+    );
 }
 
 fn prompt_block(theme: MissionControlTheme, active: bool, is_bash_mode: bool) -> Block<'static> {
@@ -544,7 +419,7 @@ mod tests {
     #[test]
     fn prompt_bash_mode_border_turns_yellow_for_bang_input() {
         let state = MissionControlState {
-            input: "!git status".to_string(),
+            prompt_editor: crate::tui::state::PromptEditor::new("!git status", "!git status".len()),
             provider_ready: true,
             ..MissionControlState::default()
         };
@@ -561,7 +436,7 @@ mod tests {
     #[test]
     fn prompt_normal_border_stays_green_without_bang_input() {
         let state = MissionControlState {
-            input: "git status".to_string(),
+            prompt_editor: crate::tui::state::PromptEditor::new("git status", "git status".len()),
             provider_ready: true,
             ..MissionControlState::default()
         };

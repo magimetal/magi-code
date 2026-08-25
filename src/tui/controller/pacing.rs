@@ -7,7 +7,7 @@ pub(crate) fn prompt_cursor_blink_due(
     last_blink: Instant,
 ) -> bool {
     state.is_prompt_focused()
-        && state.input.is_empty()
+        && state.prompt_is_empty()
         && last_blink.elapsed() >= PROMPT_CURSOR_BLINK_INTERVAL
 }
 
@@ -19,7 +19,7 @@ pub(crate) fn next_ui_timer_timeout(
     now: Instant,
 ) -> Option<Duration> {
     let mut next_due = last_footer_git_branch_refresh + FOOTER_GIT_BRANCH_REFRESH_INTERVAL;
-    if state.is_prompt_focused() && state.input.is_empty() {
+    if state.is_prompt_focused() && state.prompt_is_empty() {
         next_due = next_due.min(last_blink + PROMPT_CURSOR_BLINK_INTERVAL);
     }
     if let Some(toast) = &state.toast {

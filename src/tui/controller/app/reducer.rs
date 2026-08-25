@@ -126,6 +126,9 @@ impl MissionControlApp {
                     apply_copy_request(&url, ui_state, context.clipboard, Instant::now());
                 }
             }
+            input::InputAction::CopySelectedPrompt(text) => {
+                apply_copy_request(&text, ui_state, context.clipboard, Instant::now());
+            }
             input::InputAction::OpenLoginUrl => {
                 ui_state.status = match ui_state
                     .modals

@@ -32,6 +32,17 @@ pub(crate) enum TuiAction {
     MovePromptCursorRight,
     MovePromptCursorUp,
     MovePromptCursorDown,
+    UndoPrompt,
+    RedoPrompt,
+    MovePromptWordLeft,
+    MovePromptWordRight,
+    DeletePromptWord,
+    DeletePromptNextWord,
+    ExtendPromptSelectionLeft,
+    ExtendPromptSelectionRight,
+    ExtendPromptSelectionUp,
+    ExtendPromptSelectionDown,
+    SelectAllPrompt,
     OpenSetModel,
 }
 
@@ -96,7 +107,7 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
         label: "Ctrl-C",
-        description: "clear prompt, or exit when empty",
+        description: "copy selected text; otherwise clear prompt, or exit when empty",
     },
     KeyBinding {
         action: TuiAction::FocusActivityTree,
@@ -229,6 +240,83 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         key: KeyPattern::new(KeyCode::Down, KeyModifiers::NONE),
         label: "Down",
         description: "move prompt cursor down",
+    },
+    KeyBinding {
+        action: TuiAction::UndoPrompt,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Char('z'), KeyModifiers::CONTROL),
+        label: "Ctrl-Z",
+        description: "undo prompt edit",
+    },
+    KeyBinding {
+        action: TuiAction::RedoPrompt,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Char('y'), KeyModifiers::CONTROL),
+        label: "Ctrl-Y",
+        description: "redo prompt edit",
+    },
+    KeyBinding {
+        action: TuiAction::MovePromptWordLeft,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Left, KeyModifiers::CONTROL),
+        label: "Ctrl-Left",
+        description: "move prompt cursor left by word",
+    },
+    KeyBinding {
+        action: TuiAction::MovePromptWordRight,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Right, KeyModifiers::CONTROL),
+        label: "Ctrl-Right",
+        description: "move prompt cursor right by word",
+    },
+    KeyBinding {
+        action: TuiAction::DeletePromptWord,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Backspace, KeyModifiers::CONTROL),
+        label: "Ctrl-Backspace",
+        description: "delete previous prompt word",
+    },
+    KeyBinding {
+        action: TuiAction::DeletePromptNextWord,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Delete, KeyModifiers::CONTROL),
+        label: "Ctrl-Delete",
+        description: "delete next prompt word",
+    },
+    KeyBinding {
+        action: TuiAction::ExtendPromptSelectionLeft,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Left, KeyModifiers::SHIFT),
+        label: "Shift-Left",
+        description: "extend prompt selection left",
+    },
+    KeyBinding {
+        action: TuiAction::ExtendPromptSelectionRight,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Right, KeyModifiers::SHIFT),
+        label: "Shift-Right",
+        description: "extend prompt selection right",
+    },
+    KeyBinding {
+        action: TuiAction::ExtendPromptSelectionUp,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Up, KeyModifiers::SHIFT),
+        label: "Shift-Up",
+        description: "extend prompt selection up",
+    },
+    KeyBinding {
+        action: TuiAction::ExtendPromptSelectionDown,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Down, KeyModifiers::SHIFT),
+        label: "Shift-Down",
+        description: "extend prompt selection down",
+    },
+    KeyBinding {
+        action: TuiAction::SelectAllPrompt,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Char('a'), KeyModifiers::CONTROL),
+        label: "Ctrl-A",
+        description: "select all prompt text",
     },
     KeyBinding {
         action: TuiAction::ScrollTranscriptUp,
@@ -406,11 +494,11 @@ fn build_help_text() -> String {
         "Mission Control Help".to_string(),
         "".to_string(),
         "Focus: [Alt-1] Activity Tree, [Alt-2] Selected Activity Detail, [Alt-P] Prompt.".to_string(),
-        "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor.".to_string(),
+        "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
         "Activity Tree: with Activity Tree focused, [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
         "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
-        "Long prompt: mouse wheel over Prompt scrolls the editor.".to_string(),
+        "Long prompt: use cursor keys to navigate; the prompt does not scroll with the mouse wheel.".to_string(),
         "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Compatibility aliases: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles thinking level; [Alt-M] opens the model picker when no prompt is running.".to_string(),
         "Layout: [Alt-A] hide/show Activity column; [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them.".to_string(),
         "Help: [F1] toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
@@ -418,7 +506,7 @@ fn build_help_text() -> String {
         "System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll.".to_string(),
         "Sessions modal: two columns when space permits; [Tab]/[Shift-Tab] focus list or preview; [Up]/[Down] moves list or scrolls preview; mouse wheel scrolls hovered column; [Enter] switches; [Esc] closes. [Shift-Tab] depends on terminal delivery.".to_string(),
         "TUI slash commands: /help opens this overlay; /theme opens the runtime theme picker; /login openai-codex authenticates; /logout openai-codex removes local auth; /setmodel selects models; /system-prompt opens read-only prompt inspection; /skills manages skills; /sessions opens the preview session switcher; /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
-        "Mouse: wheel follows the hovered scrollable pane; click activity items to select, click selected parents to expand/collapse.".to_string(),
+        "Mouse: wheel follows the hovered scrollable pane; the Prompt editor is not mouse-scrollable; click activity items to select, click selected parents to expand/collapse.".to_string(),
         "".to_string(),
     ];
     for context in [
@@ -460,7 +548,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     #[test]
-    fn help_text_brackets_visible_key_labels() {
+    fn help_text_includes_bindings() {
         let help = help_text();
         for label in [
             "[Alt-1]",

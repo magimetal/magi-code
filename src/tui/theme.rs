@@ -696,13 +696,6 @@ impl MissionControlTheme {
         self.styles.selected
     }
 
-    pub(crate) fn cursor(self, _active: bool) -> Style {
-        Style::new()
-            .fg(self.text_accent())
-            .bg(self.surface_background())
-            .add_modifier(Modifier::BOLD)
-    }
-
     pub(crate) fn status_line(self) -> Style {
         Style::new()
             .fg(self.text_status())

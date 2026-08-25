@@ -31,22 +31,21 @@ pub use hooks::{
 pub use paths::McPaths;
 #[cfg(test)]
 pub(crate) use settings::selected_primary_agent;
-pub(crate) use settings::set_appearance_theme;
 pub(crate) use settings::set_selected_model;
 #[allow(deprecated)]
 pub use settings::{
-    AnthropicCacheTtl, AppearanceSettings, AutoCompactionSettings, BashToolSettings,
-    CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS,
-    DiagnosticsToolSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings,
-    HerdrSettings, InstructionsSettings, IntegrationsSettings, LspServerConfig, LspServersSettings,
-    LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,
-    McpStdioServerConfig, OpenAiCodexSettings, ProviderStreamSettings, ReadToolSettings,
-    ReferencesToolSettings, RepoMapToolSettings, SelectedModelSettings, SessionSettings,
-    SessionTitleSettings, Settings, SettingsListKind, SettingsScope, SkillsSettings,
-    SubagentsSettings, SubagentsToolSettings, TextVerbosity, ToolOutputCompressionSettings,
-    ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings, ViewImageToolSettings,
-    ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
+    AnthropicCacheTtl, AutoCompactionSettings, BashToolSettings, CompactionSettings,
+    DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS, DiagnosticsToolSettings,
+    FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings, InstructionsSettings,
+    IntegrationsSettings, LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig,
+    McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig, OpenAiCodexSettings,
+    ProviderStreamSettings, ReadToolSettings, ReferencesToolSettings, RepoMapToolSettings,
+    SelectedModelSettings, SessionSettings, SessionTitleSettings, Settings, SettingsListKind,
+    SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
+    ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
+    ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
 };
+pub(crate) use settings::{AppearanceSettings, set_appearance_theme};
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, ensure_settings_schema_files,
     validate_mcp_http_url_field, validate_mcp_server_name, validate_view_image_identifier,
@@ -122,7 +121,7 @@ impl fmt::Debug for EffectiveConfig {
 
 impl EffectiveConfig {
     pub fn load(paths: McPaths, cli: CliConfigOverrides) -> anyhow::Result<Self> {
-        let (config, _, _) = load_config_with_settings(paths, cli)?;
+        let (config, _, _, _) = load_config_with_settings(paths, cli)?;
         Ok(config)
     }
 

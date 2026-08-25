@@ -302,18 +302,20 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     let paths = runtime(McPaths::resolve())?;
     runtime(paths.ensure_runtime_dirs())?;
     runtime(crate::config::ensure_settings_schema_files(&paths))?;
-    let (config, settings, session_settings) = runtime(crate::config::load_config_with_settings(
-        paths.clone(),
-        CliConfigOverrides {
-            provider: args.provider.clone(),
-            model: args.model.clone(),
-            api_key: args.api_key.clone(),
-            color: args.color,
-        },
-    ))?;
+    let (config, settings, appearance_settings, session_settings) =
+        runtime(crate::config::load_config_with_settings(
+            paths.clone(),
+            CliConfigOverrides {
+                provider: args.provider.clone(),
+                model: args.model.clone(),
+                api_key: args.api_key.clone(),
+                color: args.color,
+            },
+        ))?;
     let appearance_resolution = crate::appearance::resolve_startup(
         &paths,
         &settings,
+        &appearance_settings,
         args.theme.as_deref(),
         args.color,
         io::stdout().is_terminal(),

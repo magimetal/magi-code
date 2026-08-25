@@ -1,4 +1,4 @@
-# ADR-0059: App-Owned Runtime Theming with Opaline
+# ADR-0060: App-Owned Runtime Theming with Opaline
 
 - **Status:** Accepted
 - **Date:** 2026-08-24

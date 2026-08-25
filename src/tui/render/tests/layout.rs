@@ -343,15 +343,17 @@ fn render_transcript_tints_non_assistant_body_text_by_role() {
 #[test]
 fn layout_grows_prompt_to_five_wrapped_rows() {
     let mut state = MissionControlState {
-        input: "x".repeat(28),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility(
+            &"x".repeat(28),
+            0,
+            true,
+        ),
         ..Default::default()
     };
     let layout = layout_for(Rect::new(0, 0, 20, 30), &state);
     assert_eq!(layout.prompt.height, 4);
 
-    state.input = "x".repeat(100);
+    state.set_prompt_text(&"x".repeat(100), 0);
     let capped_layout = layout_for(Rect::new(0, 0, 20, 30), &state);
     assert_eq!(capped_layout.prompt.height, 7);
 }

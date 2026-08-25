@@ -124,18 +124,7 @@ impl MissionControlApp {
     }
 
     fn restore_prompt_input(ui_state: &mut state::MissionControlState, prompt: String) {
-        let cursor = ui_state
-            .prompt_submit_cursor
-            .take()
-            .filter(|cursor| *cursor <= prompt.len() && prompt.is_char_boundary(*cursor))
-            .unwrap_or(prompt.len());
-        let scroll = ui_state.prompt_submit_scroll.take().unwrap_or(0);
-        let target_column = ui_state.prompt_submit_target_column.take();
-        ui_state.input = prompt;
-        ui_state.prompt_cursor = cursor;
-        ui_state.set_scroll_offset(&ui_state.scroll_views.prompt, scroll);
-        ui_state.prompt_target_column = target_column;
-        ui_state.focus_prompt();
+        ui_state.restore_rejected_prompt(prompt);
     }
     fn queue_startup_prompt(
         &mut self,
@@ -153,6 +142,7 @@ impl MissionControlApp {
                 ui_state.focus_prompt();
                 ui_state.startup_prompt_queued = true;
                 ui_state.status = "Prompt queued — waiting for startup".to_string();
+                ui_state.commit_prompt_submission();
                 return false;
             }
             if pending.initial_candidate {
@@ -175,6 +165,7 @@ impl MissionControlApp {
         ui_state.focus_prompt();
         ui_state.startup_prompt_queued = true;
         ui_state.status = "Prompt queued — waiting for startup".to_string();
+        ui_state.commit_prompt_submission();
         false
     }
 
@@ -270,8 +261,8 @@ impl MissionControlApp {
                     ui_state.startup_prompt_queued = false;
                 }
                 TuiSubmitCommand::None if prompt.trim().is_empty() => {
+                    Self::restore_prompt_input(ui_state, prompt);
                     if self.pending_startup_prompt.is_some() {
-                        Self::restore_prompt_input(ui_state, prompt);
                         ui_state.status = "startup prompt already queued".to_string();
                     }
                     return false;
@@ -289,10 +280,15 @@ impl MissionControlApp {
         }
 
         if command.requires_idle() && (self.active_run || self.worker.is_some()) {
-            if let Some(message) = command.active_run_error() {
+            let active_run_error = command.active_run_error();
+            Self::restore_prompt_input(ui_state, prompt);
+            if let Some(message) = active_run_error {
                 let _ = send_critical(&self.events, TuiEvent::Error(message.to_string()));
             }
             return false;
+        }
+        if !matches!(&command, TuiSubmitCommand::None) {
+            ui_state.commit_prompt_submission();
         }
         match command {
             TuiSubmitCommand::Fast(command) => {
@@ -577,18 +573,17 @@ impl MissionControlApp {
 
         match submit_decision(self.active_run, &prompt) {
             SubmitDecision::Accept => {}
-            SubmitDecision::IgnoreEmpty => return false,
+            SubmitDecision::IgnoreEmpty => {
+                ui_state.commit_prompt_submission();
+                return false;
+            }
             SubmitDecision::QueueSteering => {
                 let Some(worker) = self
                     .worker
                     .as_ref()
                     .filter(|worker| worker.accepts_steering)
                 else {
-                    ui_state.input = prompt;
-                    ui_state.prompt_cursor = ui_state.input.len();
-                    ui_state.set_scroll_offset(&ui_state.scroll_views.prompt, 0);
-                    ui_state.prompt_target_column = None;
-                    ui_state.focus_prompt();
+                    Self::restore_prompt_input(ui_state, prompt);
                     ui_state.status =
                         "active run cannot accept steering; wait for it to finish".to_string();
                     return false;
@@ -599,20 +594,20 @@ impl MissionControlApp {
                         ui_state.set_pending_steering_count(queued.pending_count);
                         self.last_steering_pending_count = queued.pending_count;
                         ui_state.status = "Steering queued".to_string();
+                        ui_state.commit_prompt_submission();
                         return false;
                     }
                     Err(SteeringRejected::Full { capacity }) => {
                         let message = format!("Steering queue full ({capacity} max)");
-                        ui_state.input = prompt;
-                        ui_state.prompt_cursor = ui_state.input.len();
-                        ui_state.set_scroll_offset(&ui_state.scroll_views.prompt, 0);
-                        ui_state.prompt_target_column = None;
-                        ui_state.focus_prompt();
+                        Self::restore_prompt_input(ui_state, prompt);
                         ui_state.status = message.clone();
                         let _ = send_critical(&self.events, TuiEvent::Error(message));
                         return false;
                     }
-                    Err(SteeringRejected::Empty) => return false,
+                    Err(SteeringRejected::Empty) => {
+                        Self::restore_prompt_input(ui_state, prompt);
+                        return false;
+                    }
                 }
             }
         }
@@ -659,6 +654,7 @@ impl MissionControlApp {
         self.clear_pending_startup_prompt();
         ui_state.startup_prompt_queued = false;
         ui_state.start_running_prompt(prompt.clone());
+        ui_state.commit_prompt_submission();
         ui_state.status = if is_bash_mode {
             "bash-mode: running command…".to_string()
         } else {
