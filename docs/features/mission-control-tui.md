@@ -22,6 +22,23 @@ During readiness, one normal prompt can be accepted. The accepted prompt is immu
 
 If an execution-critical startup item fails, Mission Control restores the terminal, exits nonzero, and never runs the queued prompt. The one-item startup queue is separate from active-run steering. For non-interactive use, pipes, or automation, use `--print`.
 
+### Prompt editing and paste
+
+Mission Control uses one `PromptEditor` backed by a canonical `tui-textarea-2` `TextArea`. The dependency is pinned as:
+
+```toml
+tui-textarea = { package = "tui-textarea-2", version = "=0.13.2", default-features = false, features = ["no-backend", "search"] }
+```
+
+The `TextArea` owns prompt text, cursor, selection, private viewport/screen mapping, and undo history. Mission Control retains application-owned Crossterm event/action routing and precedence; it never calls `TextArea::input`. `Enter` still submits, `Shift-Enter` inserts a newline, and autocomplete/modal handling takes precedence before prompt editing. The startup queue and paint fence, active-run steering, and rejected-submit restoration remain application-level behavior. The existing OSC52 clipboard path copies non-empty selected prompt text. Prompt rendering preserves focus/blink behavior and grows dynamically from 1 to 5 visual rows. Mouse prompt selection and hit-testing use the mapping from the rendered textarea; mouse-wheel events over Prompt are ignored, so use cursor keys to navigate long prompts.
+The pinned `TextArea` keeps its native bounded default of 50 history entries. Replacing a non-empty selection with non-empty text may use two native undo/redo steps; the crate exposes no public transaction API, so Mission Control accepts that behavior instead of maintaining a second mirrored history index.
+
+The pinned release has an upstream viewport-size limitation: logical prompt text, cursor, selection, and history remain lossless, but measured screen rows and private viewport coordinates are stored as `u16`. The `search` feature is an internal fallback only for logical zero-width scalar positions; its temporary pattern is cleared after movement. It does not provide grapheme safety or remove the viewport limitation. If the rendered cursor row exceeds `u16::MAX`, the visible window, native cursor, or mouse hit-testing may be wrong. A reviewed upstream release with a lossless viewport-row fix is required before the ignored real-render diagnostic is enabled; the exact dependency pin remains in force until then. Prompt wheel input is intentionally ignored because the public textarea scroll API changes cursor/selection state and no independent private viewport API is exposed; use cursor keys for long prompts.
+
+Terminal paste is routed explicitly from `Crossterm Event::Paste`; the Windows text-burst fallback remains explicit as well. Input and paste normalize CRLF and lone CR to `\n`, preserve tabs and newlines, and strip other C0 controls, `ESC`, and `DEL`. The complete normalized prompt is capped at 1 MiB UTF-8 bytes. An edit that would exceed the resulting total is rejected atomically rather than truncated, with visible status `Prompt is limited to 1 MiB; edit rejected`.
+
+The editor adds undo/redo, word movement/deletion, and selection controls listed below. Movement follows the selected crate's character-based model; Mission Control does not claim grapheme-cluster-safe movement.
+
 ### Fast mode
 
 `/fast`, `/fast on`, `/fast off`, and `/fast status` are available in Mission Control. Mutations (`/fast`, `/fast on`, and `/fast off`) are idle-only; `/fast status` and invalid usage remain usable while a provider run is active. Persistence runs off the UI loop, and Mission Control changes its in-memory setting only after disk write succeeds. While persistence is pending, a second Fast mutation and a new prompt or compaction launch are blocked and input is restored; status, help, and quit remain usable. Accepted persistence is settled during cleanup. The startup settings snapshot is authoritative; a successful `/fast` write updates it for later work.
@@ -50,7 +67,15 @@ When tool-call hooks are enabled and `hooks.show_in_tui` is `true`, matching bef
 | --- | --- |
 | `Enter` | Submit prompt when Prompt is focused. During startup, accept one normal prompt into the startup queue. Accept autocomplete when suggestions are visible. |
 | `Shift-Enter` | Insert newline in prompt. |
-| `Ctrl-C` | Clear input, or exit when input is empty. |
+| `Left` / `Right` | Move the prompt cursor by character when Prompt is focused. |
+| `Up` / `Down` | Route by focused pane or active modal/autocomplete: in Prompt, move the cursor vertically; elsewhere, scroll or move the focused selection. |
+| `Mouse wheel over Prompt` | No-op; the prompt editor is navigated with cursor keys. |
+| `Ctrl-Z` / `Ctrl-Y` | Undo or redo a prompt edit when Prompt is focused. Higher-priority modal bindings retain precedence. |
+| `Ctrl-Left` / `Ctrl-Right` | Move the prompt cursor by word. |
+| `Ctrl-Backspace` / `Ctrl-Delete` | Delete the previous or next prompt word. |
+| `Shift-Arrow` | Extend the prompt selection with the arrow direction. |
+| `Ctrl-A` | Select all prompt text. |
+| `Ctrl-C` | Copy a non-empty selected prompt range through OSC52. With no non-empty selection, clear input, or exit when input is empty. |
 | `Ctrl-D` | Exit. |
 | `Alt-1` | Focus Activity Tree. Plain `Up` / `Down` move active activity selection. |
 | `Alt-2` | Focus Selected Activity Detail. Plain `Up` / `Down` scroll activity detail. |
@@ -63,10 +88,10 @@ When tool-call hooks are enabled and `hooks.show_in_tui` is `true`, matching bef
 | `Ctrl-T` | Compatibility alias: focus Activity Tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Switch to activity-focused columns, or restore transcript-focused columns. `Alt-Right` / `Alt-Left` remain secondary aliases where terminals deliver them. |
 | `F1` or `/help` | Toggle/open help overlay. |
-| `Up` / `Down` | Route by focused pane or active modal/autocomplete: prompt cursor, transcript scroll, Activity selection, selected activity detail scroll, suggestions, or picker rows. |
 | `Alt-E` / `Alt-C` | Expand or collapse all activities. While a prompt is running, `Alt-C` requests cancellation of that active prompt; during startup, it cancels the queued prompt and preserves the current draft. Neither action submits editor text. |
 | `Alt-F` / `Alt-R` | Select the first failed or running activity. |
-| Left click | Select transcript text, expand/collapse Activity Detail metadata, or activate subagent card task, Follow live, and Open transcript controls. |
+| Left click / drag | In Prompt, place the cursor or select prompt text using textarea hit-testing; elsewhere select transcript text, expand/collapse Activity Detail metadata, or activate subagent card task, Follow live, and Open transcript controls. |
+| Terminal paste | Route explicit `Crossterm Event::Paste` input, or the Windows text-burst fallback, through the prompt normalization and limit policy above. |
 
 During a running prompt, the prompt upper-left border shows `[Alt-C] to cancel` next to the activity/status label while cancellation is still actionable. Cancellation stops at the next safe runtime boundary; an already-started blocking provider request or tool may finish its current blocking call before Mission Control reports the run as settled and accepts the next prompt.
 

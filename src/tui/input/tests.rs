@@ -76,12 +76,12 @@ fn typed_chars_enter_prompt_by_default_and_enter_submits() {
         handle_key(key(KeyCode::Char('h')), &mut state),
         InputAction::None
     ));
-    assert_eq!(state.input, "h");
+    assert_eq!(state.prompt_plain_text(), "h");
     assert!(matches!(
         handle_key(key(KeyCode::Char('f')), &mut state),
         InputAction::None
     ));
-    assert_eq!(state.input, "hf");
+    assert_eq!(state.prompt_plain_text(), "hf");
     match handle_key(key(KeyCode::Enter), &mut state) {
         InputAction::Submit(prompt) => assert_eq!(prompt, "hf"),
         _ => panic!("expected submit"),
@@ -92,8 +92,7 @@ fn typed_chars_enter_prompt_by_default_and_enter_submits() {
 fn key_release_events_do_not_edit_prompt() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        input: "ab".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: crate::tui::state::PromptEditor::new("ab", 2),
         ..Default::default()
     };
 
@@ -104,8 +103,8 @@ fn key_release_events_do_not_edit_prompt() {
         ),
         InputAction::None
     ));
-    assert_eq!(state.input, "ab");
-    assert_eq!(state.prompt_cursor, 2);
+    assert_eq!(state.prompt_plain_text(), "ab");
+    assert_eq!(state.prompt_cursor(), 2);
 
     assert!(matches!(
         handle_key(
@@ -114,8 +113,71 @@ fn key_release_events_do_not_edit_prompt() {
         ),
         InputAction::None
     ));
-    assert_eq!(state.input, "ab");
-    assert_eq!(state.prompt_cursor, 2);
+    assert_eq!(state.prompt_plain_text(), "ab");
+    assert_eq!(state.prompt_cursor(), 2);
+}
+
+#[test]
+fn selected_prompt_ctrl_c_returns_clipboard_action_without_editing() {
+    let mut state = MissionControlState {
+        prompt_editor: crate::tui::state::PromptEditor::new("hello", 5),
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+
+    assert_eq!(
+        handle_key(modified_key(KeyCode::Left, KeyModifiers::SHIFT), &mut state,),
+        InputAction::None
+    );
+    assert_eq!(
+        handle_key(modified_key(KeyCode::Left, KeyModifiers::SHIFT), &mut state,),
+        InputAction::None
+    );
+    assert_eq!(state.prompt_selection_text().as_deref(), Some("lo"));
+
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            &mut state,
+        ),
+        InputAction::CopySelectedPrompt("lo".to_string())
+    );
+    assert_eq!(state.prompt_plain_text(), "hello");
+    assert_eq!(state.prompt_selection_text().as_deref(), Some("lo"));
+}
+
+#[test]
+fn selected_prompt_ctrl_c_copies_after_focus_moves_away_from_prompt() {
+    let mut state = MissionControlState {
+        prompt_editor: crate::tui::state::PromptEditor::new("hello", 5),
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+
+    assert_eq!(
+        handle_key(modified_key(KeyCode::Left, KeyModifiers::SHIFT), &mut state,),
+        InputAction::None
+    );
+    assert_eq!(
+        handle_key(modified_key(KeyCode::Left, KeyModifiers::SHIFT), &mut state,),
+        InputAction::None
+    );
+    let before_text = state.prompt_plain_text();
+    let before_cursor = state.prompt_cursor();
+    let before_selection = state.prompt_selection_text();
+
+    state.focus_transcript();
+
+    assert_eq!(
+        handle_key(
+            modified_key(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            &mut state,
+        ),
+        InputAction::CopySelectedPrompt("lo".to_string())
+    );
+    assert_eq!(state.prompt_plain_text(), before_text);
+    assert_eq!(state.prompt_cursor(), before_cursor);
+    assert_eq!(state.prompt_selection_text(), before_selection);
 }
 
 #[test]
@@ -128,7 +190,7 @@ fn question_mark_is_prompt_text_not_help() {
         handle_key(key(KeyCode::Char('?')), &mut state),
         InputAction::None
     ));
-    assert_eq!(state.input, "?");
+    assert_eq!(state.prompt_plain_text(), "?");
     assert!(!state.show_help);
 }
 
@@ -229,9 +291,11 @@ fn shifted_printable_prompt_characters_insert_shifted_text() {
             ),
             InputAction::None
         );
-        assert_eq!(state.input.pop(), Some(expected));
+        let prompt = state.prompt_plain_text();
+        assert!(prompt.ends_with(expected));
+        state.backspace_prompt_char(1, 80);
     }
-    assert!(state.input.is_empty());
+    assert!(state.prompt_plain_text().is_empty());
 }
 
 #[test]
@@ -258,7 +322,7 @@ fn shift_alt_and_shift_control_printable_keys_do_not_insert_prompt_text() {
         ),
         InputAction::None
     );
-    assert!(state.input.is_empty());
+    assert!(state.prompt_plain_text().is_empty());
 }
 
 #[test]
@@ -271,7 +335,7 @@ fn unmodified_command_letters_are_prompt_text_not_actions() {
             InputAction::None
         ));
     }
-    assert_eq!(state.input, "hlecfr?");
+    assert_eq!(state.prompt_plain_text(), "hlecfr?");
     assert_eq!(state.selected, 0);
     assert!(!state.show_help);
 }
@@ -289,7 +353,7 @@ fn f1_toggles_help_and_quit_submit_still_exits() {
     assert_eq!(state.help_offset(), 0);
 
     let mut state = MissionControlState {
-        input: "/quit".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("/quit", 0),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -304,8 +368,7 @@ fn alt_a_toggles_activity_column_without_editing_or_losing_state() {
     let mut state = state_with_activity();
     state.focus_activity_detail();
     state.focus_activity_layout();
-    state.input = "draft".to_string();
-    state.prompt_cursor = 3;
+    state.set_prompt_text("draft", 3);
     state.selected = 1;
     state.expanded.insert(ActivityId::new("running"));
     state.set_scroll_offset(&state.scroll_views.transcript, 4);
@@ -313,8 +376,8 @@ fn alt_a_toggles_activity_column_without_editing_or_losing_state() {
     state.set_scroll_offset(&state.scroll_views.detail, 6);
     let before = (
         state.layout_mode,
-        state.input.clone(),
-        state.prompt_cursor,
+        state.prompt_plain_text(),
+        state.prompt_cursor(),
         state.selected,
         state.expanded.clone(),
         state.transcript_scroll_offset(),
@@ -331,12 +394,12 @@ fn alt_a_toggles_activity_column_without_editing_or_losing_state() {
     );
     assert!(!state.activity_column_visible());
     assert!(state.is_transcript_focused());
-    assert!(!state.prompt_cursor_visible);
+    assert!(!state.prompt_cursor_visible());
     assert_eq!(
         (
             state.layout_mode,
-            state.input.clone(),
-            state.prompt_cursor,
+            state.prompt_plain_text(),
+            state.prompt_cursor(),
             state.selected,
             state.expanded.clone(),
             state.transcript_scroll_offset(),
@@ -355,7 +418,7 @@ fn alt_a_toggles_activity_column_without_editing_or_losing_state() {
     );
     assert!(state.activity_column_visible());
     assert!(state.is_transcript_focused());
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
 
     state.focus_prompt();
     state.toggle_activity_column();
@@ -367,7 +430,7 @@ fn alt_a_toggles_activity_column_without_editing_or_losing_state() {
     );
     assert!(state.activity_column_visible());
     assert!(state.is_prompt_focused());
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
 }
 
 #[test]
@@ -578,8 +641,7 @@ fn modifier_bindings_trigger_activity_actions() {
 fn alt_number_focuses_panes_without_side_effects() {
     let mut state = state_with_activity();
     state.focus_prompt();
-    state.input = "draft".to_string();
-    state.prompt_cursor = 3;
+    state.set_prompt_text("draft", 3);
     state.set_scroll_offset(&state.scroll_views.transcript, 4);
     state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
     state.set_scroll_offset(&state.scroll_views.detail, 6);
@@ -593,8 +655,8 @@ fn alt_number_focuses_panes_without_side_effects() {
         InputAction::None
     );
     assert!(state.is_activity_tree_focused());
-    assert_eq!(state.input, "draft");
-    assert_eq!(state.prompt_cursor, 3);
+    assert_eq!(state.prompt_plain_text(), "draft");
+    assert_eq!(state.prompt_cursor(), 3);
     assert_eq!(state.selected, selected);
     assert_eq!(state.transcript_scroll_offset(), 4);
     assert_eq!(state.detail_offset(), 6);
@@ -618,7 +680,7 @@ fn alt_number_focuses_panes_without_side_effects() {
         InputAction::None
     );
     assert!(state.is_activity_detail_focused());
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
 }
 
 #[test]
@@ -755,7 +817,7 @@ fn alt_p_focuses_prompt_clears_help_and_then_accepts_typing() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
         show_help: true,
-        prompt_cursor_visible: false,
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("", 0, false),
         ..Default::default()
     };
     let alt_p = modified_key(KeyCode::Char('p'), KeyModifiers::ALT);
@@ -764,14 +826,14 @@ fn alt_p_focuses_prompt_clears_help_and_then_accepts_typing() {
 
     assert!(state.is_prompt_focused());
     assert!(!state.show_help);
-    assert!(state.prompt_cursor_visible);
+    assert!(state.prompt_cursor_visible());
     assert!(state.last_standalone_ctrl.is_none());
 
     assert_eq!(
         handle_key(key(KeyCode::Char('x')), &mut state),
         InputAction::None
     );
-    assert_eq!(state.input, "x");
+    assert_eq!(state.prompt_plain_text(), "x");
 }
 
 #[test]
@@ -779,7 +841,7 @@ fn ctrl_p_does_not_focus_prompt() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
         show_help: true,
-        prompt_cursor_visible: false,
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("", 0, false),
         ..Default::default()
     };
     let ctrl_p = modified_key(KeyCode::Char('p'), KeyModifiers::CONTROL);
@@ -788,7 +850,7 @@ fn ctrl_p_does_not_focus_prompt() {
 
     assert!(state.is_activity_tree_focused());
     assert!(state.show_help);
-    assert!(!state.prompt_cursor_visible);
+    assert!(!state.prompt_cursor_visible());
     assert!(state.last_standalone_ctrl.is_none());
 }
 
@@ -840,7 +902,7 @@ fn double_ctrl_focuses_prompt_within_timing_window() {
         ),
         InputAction::None
     );
-    assert_eq!(state.input, "x");
+    assert_eq!(state.prompt_plain_text(), "x");
 }
 
 #[test]
@@ -917,7 +979,7 @@ fn single_ctrl_press_release_does_not_focus_prompt() {
 #[test]
 fn ctrl_shortcut_release_does_not_arm_double_ctrl() {
     let mut state = MissionControlState {
-        input: "abc".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("abc", 0),
         ..Default::default()
     };
     let first = Instant::now();
@@ -936,7 +998,7 @@ fn ctrl_shortcut_release_does_not_arm_double_ctrl() {
         handle_key_at(ctrl_c, &mut state, KeyViewports::default(), &[], first),
         InputAction::None
     );
-    assert!(state.input.is_empty());
+    assert!(state.prompt_plain_text().is_empty());
 
     assert_eq!(
         handle_key_at(
@@ -1057,12 +1119,12 @@ fn focus_bindings_do_not_require_printable_hotkeys() {
 #[test]
 fn ctrl_c_clears_input_then_exits_when_empty() {
     let mut state = MissionControlState {
-        input: "abc".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("abc", 0),
         ..Default::default()
     };
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert!(matches!(handle_key(ctrl_c, &mut state), InputAction::None));
-    assert!(state.input.is_empty());
+    assert!(state.prompt_plain_text().is_empty());
     assert!(matches!(handle_key(ctrl_c, &mut state), InputAction::Exit));
 }
 
@@ -1110,7 +1172,7 @@ fn active_login_plain_characters_still_stage_manual_fallback() {
 #[test]
 fn shifted_printable_modal_text_entry_inserts_shifted_text() {
     let mut custom = MissionControlState {
-        input: "draft".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
         ..Default::default()
     };
     custom.start_custom_provider_setup();
@@ -1132,7 +1194,7 @@ fn shifted_printable_modal_text_entry_inserts_shifted_text() {
         custom.modals.custom_provider_setup.as_ref().unwrap().label,
         "A!"
     );
-    assert_eq!(custom.input, "draft");
+    assert_eq!(custom.prompt_plain_text(), "draft");
 
     let mut login = MissionControlState::default();
     login.start_active_login("openai-codex".to_string());
@@ -1317,14 +1379,11 @@ fn alt_left_right_keybindings_remain_global_layout_aliases() {
 }
 
 #[test]
-fn ctrl_shift_left_right_switch_layout_without_changing_prompt_activity_or_scroll_state() {
+fn ctrl_shift_left_right_switch_layout_without_changing_prompt_or_scroll_state() {
     let candidates = autocomplete_candidates();
     let mut state = state_with_activity();
     state.focus_prompt();
-    state.input = "/q".to_string();
-    state.prompt_cursor = 2;
-    state.set_scroll_offset(&state.scroll_views.prompt, 3);
-    state.prompt_target_column = Some(9);
+    state.set_prompt_text("/q", 2);
     state.set_scroll_offset(&state.scroll_views.transcript, 4);
     state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
     state.set_scroll_offset(&state.scroll_views.detail, 6);
@@ -1353,10 +1412,8 @@ fn ctrl_shift_left_right_switch_layout_without_changing_prompt_activity_or_scrol
         state.layout_mode,
         super::super::state::TuiLayoutMode::TranscriptFocused
     );
-    assert_eq!(state.input, "/q");
-    assert_eq!(state.prompt_cursor, 2);
-    assert_eq!(state.prompt_offset(), 3);
-    assert_eq!(state.prompt_target_column, Some(9));
+    assert_eq!(state.prompt_plain_text(), "/q");
+    assert_eq!(state.prompt_cursor(), 2);
     assert_eq!(state.transcript_scroll_offset(), 4);
     assert_eq!(state.activity_scroll_offset(), 5);
     assert_eq!(state.detail_offset(), 6);
@@ -1641,8 +1698,7 @@ fn changing_activity_selection_resets_detail() {
 fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
-        input: "draft stays".to_string(),
-        prompt_cursor: "draft stays".len(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft stays", "draft stays".len()),
         transcript: vec!["you: existing".to_string()].into(),
         ..Default::default()
     };
@@ -1679,8 +1735,8 @@ fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
     ));
 
     assert_eq!(state.visible_nodes().len(), 1);
-    assert_eq!(state.input, "draft stays");
-    assert_eq!(state.prompt_cursor, "draft stays".len());
+    assert_eq!(state.prompt_plain_text(), "draft stays");
+    assert_eq!(state.prompt_cursor(), "draft stays".len());
     assert_eq!(state.transcript, vec!["you: existing".to_string()]);
     assert_eq!(state.selected, 0);
     assert_eq!(state.detail_offset(), 0);
@@ -1694,20 +1750,19 @@ fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
 fn prompt_arrows_move_cursor_not_activity_selection_when_prompt_focused() {
     let mut state = state_with_activity();
     state.focus_prompt();
-    state.input = "abcd".to_string();
-    state.prompt_cursor = 2;
+    state.set_prompt_text("abcd", 2);
 
     assert!(matches!(
         handle_key_with_viewport(key(KeyCode::Left), &mut state, None, &[]),
         InputAction::None
     ));
-    assert_eq!(state.prompt_cursor, 1);
+    assert_eq!(state.prompt_cursor(), 1);
     assert_eq!(state.selected, 0);
     assert!(matches!(
         handle_key_with_viewport(key(KeyCode::Right), &mut state, None, &[]),
         InputAction::None
     ));
-    assert_eq!(state.prompt_cursor, 2);
+    assert_eq!(state.prompt_cursor(), 2);
 }
 
 #[test]
@@ -1720,7 +1775,7 @@ fn activity_arrows_still_control_activity_when_activity_focused() {
         InputAction::None
     ));
     assert_eq!(state.selected, 1);
-    assert_eq!(state.prompt_cursor, 0);
+    assert_eq!(state.prompt_cursor(), 0);
 }
 
 #[test]
@@ -1824,9 +1879,8 @@ fn shift_tab_still_cycles_primary_agent_not_right_tab() {
 #[test]
 fn prompt_typing_backspace_delete_edit_at_cursor() {
     let mut state = MissionControlState {
-        input: "ac界".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("ac界", 1),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor: 1,
         ..Default::default()
     };
     let viewport = Some(PromptViewport {
@@ -1838,27 +1892,25 @@ fn prompt_typing_backspace_delete_edit_at_cursor() {
         handle_key_with_viewport(key(KeyCode::Char('é')), &mut state, viewport, &[]),
         InputAction::None
     ));
-    assert_eq!(state.input, "aéc界");
-    assert_eq!(state.prompt_cursor, "aé".len());
+    assert_eq!(state.prompt_plain_text(), "aéc界");
+    assert_eq!(state.prompt_cursor(), "aé".len());
     assert!(matches!(
         handle_key_with_viewport(key(KeyCode::Delete), &mut state, viewport, &[]),
         InputAction::None
     ));
-    assert_eq!(state.input, "aé界");
+    assert_eq!(state.prompt_plain_text(), "aé界");
     assert!(matches!(
         handle_key_with_viewport(key(KeyCode::Backspace), &mut state, viewport, &[]),
         InputAction::None
     ));
-    assert_eq!(state.input, "a界");
+    assert_eq!(state.prompt_plain_text(), "a界");
 }
 
 #[test]
 fn system_prompt_modal_alt_arrows_scroll_modal_and_suppress_underlying_state() {
     let mut state = state_with_activity();
     state.focus_prompt();
-    state.input = "line one\nline two".to_string();
-    state.prompt_cursor = state.input.len();
-    state.set_scroll_offset(&state.scroll_views.prompt, 1);
+    state.set_prompt_text("line one\nline two", "line one\nline two".len());
     state.set_scroll_offset(&state.scroll_views.transcript, 2);
     state.set_scroll_offset(&state.scroll_views.activity_tree, 3);
     state.set_scroll_offset(&state.scroll_views.detail, 4);
@@ -1886,8 +1938,7 @@ fn system_prompt_modal_alt_arrows_scroll_modal_and_suppress_underlying_state() {
         InputAction::None
     ));
     assert_eq!(state.scroll_offset(&state.scroll_views.system_prompt), 1);
-    assert_eq!(state.prompt_cursor, "line one\nline two".len());
-    assert_eq!(state.prompt_offset(), 1);
+    assert_eq!(state.prompt_cursor(), "line one\nline two".len());
     assert_eq!(state.transcript_scroll_offset(), 2);
     assert_eq!(state.activity_scroll_offset(), 3);
     assert_eq!(state.detail_offset(), 4);
@@ -1905,8 +1956,7 @@ fn system_prompt_modal_alt_arrows_scroll_modal_and_suppress_underlying_state() {
         InputAction::None
     ));
     assert_eq!(state.scroll_offset(&state.scroll_views.system_prompt), 0);
-    assert_eq!(state.prompt_cursor, "line one\nline two".len());
-    assert_eq!(state.prompt_offset(), 1);
+    assert_eq!(state.prompt_cursor(), "line one\nline two".len());
     assert_eq!(state.transcript_scroll_offset(), 2);
     assert_eq!(state.activity_scroll_offset(), 3);
     assert_eq!(state.detail_offset(), 4);
@@ -1916,9 +1966,8 @@ fn system_prompt_modal_alt_arrows_scroll_modal_and_suppress_underlying_state() {
 fn transcript_focus_plain_up_down_scrolls_transcript_only() {
     let mut state = state_with_activity();
     state.focus_pane = crate::tui::state::TuiFocusPane::Transcript;
-    state.prompt_cursor_visible = false;
-    state.input = "alpha\nbeta\ngamma".to_string();
-    state.prompt_cursor = "alpha\nbeta".len();
+    state.set_prompt_cursor_visible(false);
+    state.set_prompt_text("alpha\nbeta\ngamma", "alpha\nbeta".len());
     state.set_scroll_offset(&state.scroll_views.detail, 2);
     state.selected = 1;
     for line in 0..10 {
@@ -1942,7 +1991,7 @@ fn transcript_focus_plain_up_down_scrolls_transcript_only() {
         ..KeyViewports::default()
     };
     let selected = state.selected;
-    let prompt_cursor = state.prompt_cursor;
+    let prompt_cursor = state.prompt_cursor();
     let detail_offset = state.detail_offset();
 
     assert_eq!(
@@ -1951,7 +2000,7 @@ fn transcript_focus_plain_up_down_scrolls_transcript_only() {
     );
     assert_eq!(state.transcript_scroll_offset(), 1);
     assert_eq!(state.selected, selected);
-    assert_eq!(state.prompt_cursor, prompt_cursor);
+    assert_eq!(state.prompt_cursor(), prompt_cursor);
     assert_eq!(state.detail_offset(), detail_offset);
 
     assert_eq!(
@@ -1960,7 +2009,7 @@ fn transcript_focus_plain_up_down_scrolls_transcript_only() {
     );
     assert_eq!(state.transcript_scroll_offset(), 0);
     assert_eq!(state.selected, selected);
-    assert_eq!(state.prompt_cursor, prompt_cursor);
+    assert_eq!(state.prompt_cursor(), prompt_cursor);
     assert_eq!(state.detail_offset(), detail_offset);
 }
 
@@ -1968,8 +2017,7 @@ fn transcript_focus_plain_up_down_scrolls_transcript_only() {
 fn activity_detail_focus_plain_up_down_scrolls_detail_only() {
     let mut state = state_with_activity();
     state.focus_activity_detail();
-    state.input = "alpha\nbeta\ngamma".to_string();
-    state.prompt_cursor = "alpha\nbeta".len();
+    state.set_prompt_text("alpha\nbeta\ngamma", "alpha\nbeta".len());
     state.set_scroll_offset(&state.scroll_views.transcript, 3);
     state.selected = 1;
     state.apply_activity_event(ActivityEvent::Delta {
@@ -1993,7 +2041,7 @@ fn activity_detail_focus_plain_up_down_scrolls_detail_only() {
     };
     assert!(state.detail_overflow(1, 8) > 0);
     let selected = state.selected;
-    let prompt_cursor = state.prompt_cursor;
+    let prompt_cursor = state.prompt_cursor();
     let transcript_scroll_offset = state.transcript_scroll_offset();
 
     assert_eq!(
@@ -2002,7 +2050,7 @@ fn activity_detail_focus_plain_up_down_scrolls_detail_only() {
     );
     assert_eq!(state.detail_offset(), 1);
     assert_eq!(state.selected, selected);
-    assert_eq!(state.prompt_cursor, prompt_cursor);
+    assert_eq!(state.prompt_cursor(), prompt_cursor);
     assert_eq!(state.transcript_scroll_offset(), transcript_scroll_offset);
 
     assert_eq!(
@@ -2011,15 +2059,17 @@ fn activity_detail_focus_plain_up_down_scrolls_detail_only() {
     );
     assert_eq!(state.detail_offset(), 0);
     assert_eq!(state.selected, selected);
-    assert_eq!(state.prompt_cursor, prompt_cursor);
+    assert_eq!(state.prompt_cursor(), prompt_cursor);
     assert_eq!(state.transcript_scroll_offset(), transcript_scroll_offset);
 }
 
 #[test]
 fn prompt_plain_arrows_move_cursor_without_scrolling_other_panes() {
     let mut state = MissionControlState {
-        input: "alpha\nbeta\ngamma".to_string(),
-        prompt_cursor: "alpha\nbeta".len(),
+        prompt_editor: crate::tui::state::PromptEditor::new(
+            "alpha\nbeta\ngamma",
+            "alpha\nbeta".len(),
+        ),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -2037,8 +2087,7 @@ fn prompt_plain_arrows_move_cursor_without_scrolling_other_panes() {
         handle_key_with_viewport(key(KeyCode::Up), &mut state, viewport, &[]),
         InputAction::None
     ));
-    assert!(state.prompt_cursor < "alpha\nbeta".len());
-    assert_eq!(state.prompt_offset(), 0);
+    assert!(state.prompt_cursor() < "alpha\nbeta".len());
     assert_eq!(state.transcript_scroll_offset(), 2);
     assert_eq!(state.detail_offset(), 3);
     assert_eq!(state.help_offset(), 4);
@@ -2049,8 +2098,7 @@ fn prompt_plain_arrows_move_cursor_without_scrolling_other_panes() {
 fn prompt_alt_up_down_scroll_transcript_not_prompt_or_detail_when_prompt_focused() {
     let mut state = state_with_activity();
     state.focus_prompt();
-    state.input = "x".repeat(30);
-    state.prompt_cursor = 0;
+    state.set_prompt_text("x".repeat(30).as_str(), 0);
     for line in 0..10 {
         state.transcript.push_back(format!("user: line {line}"));
     }
@@ -2074,7 +2122,6 @@ fn prompt_alt_up_down_scroll_transcript_not_prompt_or_detail_when_prompt_focused
         InputAction::None
     ));
     assert_eq!(state.transcript_scroll_offset(), 1);
-    assert_eq!(state.prompt_offset(), 0);
     assert_eq!(state.detail_offset(), 0);
     assert!(state.is_prompt_focused());
 
@@ -2089,7 +2136,6 @@ fn prompt_alt_up_down_scroll_transcript_not_prompt_or_detail_when_prompt_focused
         InputAction::None
     ));
     assert_eq!(state.transcript_scroll_offset(), 0);
-    assert_eq!(state.prompt_offset(), 0);
     assert_eq!(state.detail_offset(), 0);
 }
 
@@ -2163,10 +2209,8 @@ fn prompt_alt_up_down_transcript_scroll_clamps_at_boundaries() {
 fn prompt_alt_up_down_preserve_prompt_text_cursor_focus_and_autocomplete() {
     let candidates = autocomplete_candidates();
     let mut state = MissionControlState {
-        input: "/q".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("/q", 2),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor: 2,
-        prompt_target_column: Some(7),
         ..Default::default()
     };
     for line in 0..10 {
@@ -2203,10 +2247,8 @@ fn prompt_alt_up_down_preserve_prompt_text_cursor_focus_and_autocomplete() {
         InputAction::None
     ));
 
-    assert_eq!(state.input, "/q");
-    assert_eq!(state.prompt_cursor, 2);
-    assert_eq!(state.prompt_offset(), 0);
-    assert_eq!(state.prompt_target_column, Some(7));
+    assert_eq!(state.prompt_plain_text(), "/q");
+    assert_eq!(state.prompt_cursor(), 2);
     assert!(state.is_prompt_focused());
     assert_eq!(state.autocomplete, autocomplete_before);
     assert_eq!(state.autocomplete_dismissed_token, dismissed_before);
@@ -2215,9 +2257,8 @@ fn prompt_alt_up_down_preserve_prompt_text_cursor_focus_and_autocomplete() {
 #[test]
 fn shift_enter_inserts_newline_at_cursor_and_plain_enter_submits_multiline_prompt() {
     let mut state = MissionControlState {
-        input: "helloworld".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("helloworld", "hello".len()),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor: "hello".len(),
         ..Default::default()
     };
 
@@ -2230,8 +2271,8 @@ fn shift_enter_inserts_newline_at_cursor_and_plain_enter_submits_multiline_promp
         ),
         InputAction::None
     ));
-    assert_eq!(state.input, "hello\nworld");
-    assert_eq!(state.prompt_cursor, "hello\n".len());
+    assert_eq!(state.prompt_plain_text(), "hello\nworld");
+    assert_eq!(state.prompt_cursor(), "hello\n".len());
 
     match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]) {
         InputAction::Submit(prompt) => assert_eq!(prompt, "hello\nworld"),
@@ -2242,9 +2283,8 @@ fn shift_enter_inserts_newline_at_cursor_and_plain_enter_submits_multiline_promp
 #[test]
 fn shifted_enter_with_extra_modifier_bits_inserts_newline_without_submitting() {
     let mut state = MissionControlState {
-        input: "helloworld".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("helloworld", "hello".len()),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor: "hello".len(),
         ..Default::default()
     };
 
@@ -2257,16 +2297,15 @@ fn shifted_enter_with_extra_modifier_bits_inserts_newline_without_submitting() {
         ),
         InputAction::None
     ));
-    assert_eq!(state.input, "hello\nworld");
-    assert_eq!(state.prompt_cursor, "hello\n".len());
+    assert_eq!(state.prompt_plain_text(), "hello\nworld");
+    assert_eq!(state.prompt_cursor(), "hello\n".len());
 }
 
 #[test]
 fn prompt_paste_multiline_inserts_newlines_without_submitting() {
     let mut state = MissionControlState {
-        input: "alphaomega".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("alphaomega", "alpha".len()),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor: "alpha".len(),
         ..Default::default()
     };
 
@@ -2274,16 +2313,76 @@ fn prompt_paste_multiline_inserts_newlines_without_submitting() {
         handle_paste_with_viewport("\nbeta\ngamma", &mut state, None, &[]),
         InputAction::None
     ));
-    assert_eq!(state.input, "alpha\nbeta\ngammaomega");
-    assert_eq!(state.prompt_cursor, "alpha\nbeta\ngamma".len());
+    assert_eq!(state.prompt_plain_text(), "alpha\nbeta\ngammaomega");
+    assert_eq!(state.prompt_cursor(), "alpha\nbeta\ngamma".len());
+}
+
+#[test]
+fn oversized_prompt_paste_sets_exact_status_without_editing_prompt() {
+    let text = "x".repeat(crate::tui::state::MAX_PROMPT_BYTES);
+    let mut state = MissionControlState {
+        prompt_editor: crate::tui::state::PromptEditor::new(&text, text.len()),
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+    let before_cursor = state.prompt_cursor();
+
+    assert_eq!(
+        handle_paste_with_viewport("y", &mut state, None, &[]),
+        InputAction::None
+    );
+    assert_eq!(state.prompt_plain_text(), text);
+    assert_eq!(state.prompt_cursor(), before_cursor);
+    assert_eq!(state.status, crate::tui::state::PROMPT_TOO_LARGE_STATUS);
+    assert_eq!(
+        handle_key(key(KeyCode::Char('z')), &mut state),
+        InputAction::None
+    );
+    assert_eq!(state.prompt_plain_text(), text);
+    assert_eq!(state.status, crate::tui::state::PROMPT_TOO_LARGE_STATUS);
+}
+
+#[test]
+fn explicit_paste_and_key_burst_use_the_same_prompt_normalization() {
+    let source = "a\0\x07\x08\x0b\x0c\x1b\x7f\t\n\ré界";
+    let expected = "a\t\n\né界";
+    let mut pasted = MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+    handle_paste_with_viewport(source, &mut pasted, None, &[]);
+
+    let keys = vec![
+        key(KeyCode::Char('a')),
+        key(KeyCode::Char('\0')),
+        key(KeyCode::Char('\x07')),
+        key(KeyCode::Char('\x08')),
+        key(KeyCode::Char('\x0b')),
+        key(KeyCode::Char('\x0c')),
+        key(KeyCode::Char('\x1b')),
+        key(KeyCode::Char('\x7f')),
+        key(KeyCode::Tab),
+        key(KeyCode::Enter),
+        key(KeyCode::Char('\r')),
+        key(KeyCode::Char('é')),
+        key(KeyCode::Char('界')),
+    ];
+    let burst = text_for_key_burst(&keys).expect("all keys are text");
+    let mut burst_state = MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+    handle_paste_with_viewport(&burst, &mut burst_state, None, &[]);
+
+    assert_eq!(pasted.prompt_plain_text(), expected);
+    assert_eq!(burst_state.prompt_plain_text(), expected);
 }
 
 #[test]
 fn prompt_paste_is_ignored_while_rewind_modal_is_active() {
     let mut state = MissionControlState {
-        input: "draft".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", "draft".len()),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor: "draft".len(),
         ..Default::default()
     };
     state.open_rewind_modal("rewind".to_string(), None, false);
@@ -2292,16 +2391,15 @@ fn prompt_paste_is_ignored_while_rewind_modal_is_active() {
         handle_paste_with_viewport("hidden", &mut state, None, &[]),
         InputAction::None
     );
-    assert_eq!(state.input, "draft");
-    assert_eq!(state.prompt_cursor, "draft".len());
+    assert_eq!(state.prompt_plain_text(), "draft");
+    assert_eq!(state.prompt_cursor(), "draft".len());
 }
 
 #[test]
 fn submit_after_middle_insertion_returns_canonical_text_and_resets_editor_state() {
     let mut state = MissionControlState {
-        input: "ac".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("ac", 1),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor: 1,
         ..Default::default()
     };
     assert!(matches!(
@@ -2312,17 +2410,15 @@ fn submit_after_middle_insertion_returns_canonical_text_and_resets_editor_state(
         InputAction::Submit(prompt) => assert_eq!(prompt, "abc"),
         _ => panic!("expected submit"),
     }
-    assert!(state.input.is_empty());
-    assert_eq!(state.prompt_cursor, 0);
-    assert_eq!(state.prompt_offset(), 0);
+    assert!(state.prompt_plain_text().is_empty());
+    assert_eq!(state.prompt_cursor(), 0);
 }
 
 #[test]
 fn quit_submits_as_exit_even_when_cursor_is_not_at_end() {
     let mut state = MissionControlState {
-        input: "/quit".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("/quit", 1),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor: 1,
         ..Default::default()
     };
 
@@ -2335,9 +2431,8 @@ fn quit_submits_as_exit_even_when_cursor_is_not_at_end() {
 #[test]
 fn quit_with_trailing_args_submits_as_exit() {
     let mut state = MissionControlState {
-        input: "/quit extra".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("/quit extra", "/quit extra".len()),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor: "/quit extra".len(),
         ..Default::default()
     };
 
@@ -2477,8 +2572,7 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
     let mut state = MissionControlState {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
         model: "gpt-5".to_string(),
-        input: "draft".to_string(),
-        prompt_cursor: "draft".len(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", "draft".len()),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
         ..Default::default()
@@ -2492,7 +2586,7 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
         handle_key(key(KeyCode::Char('t')), &mut state),
         InputAction::None
     );
-    assert_eq!(state.input, "draftt");
+    assert_eq!(state.prompt_plain_text(), "draftt");
     assert_eq!(
         state.thinking_level,
         crate::thinking::ThinkingLevel::Default
@@ -2509,7 +2603,7 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
         ),
         InputAction::None
     );
-    assert_eq!(state.input, "drafttT");
+    assert_eq!(state.prompt_plain_text(), "drafttT");
     assert_eq!(
         state.thinking_level,
         crate::thinking::ThinkingLevel::Default
@@ -2526,7 +2620,7 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
         ),
         InputAction::ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel::Low)
     );
-    assert_eq!(state.input, "drafttT");
+    assert_eq!(state.prompt_plain_text(), "drafttT");
     assert_eq!(state.thinking_level, crate::thinking::ThinkingLevel::Low);
     assert_eq!(
         state.effective_thinking_level,
@@ -2582,7 +2676,7 @@ fn alt_t_on_unsupported_model_reports_bounded_diagnostic() {
     let mut state = MissionControlState {
         provider: "local-ai".to_string(),
         model: "gpt-5".to_string(),
-        input: "draft".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -2598,7 +2692,7 @@ fn alt_t_on_unsupported_model_reports_bounded_diagnostic() {
         ),
         InputAction::None
     );
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
     assert_eq!(
         state.effective_thinking_level,
         crate::thinking::ThinkingLevel::Default
@@ -2611,7 +2705,7 @@ fn alt_t_uses_cached_custom_provider_reasoning_support() {
     let mut state = MissionControlState {
         provider: "local-ai".to_string(),
         model: "gpt-5".to_string(),
-        input: "draft".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         thinking_levels: crate::thinking::ThinkingLevel::EFFORT_GENERIC.to_vec(),
         ..Default::default()
@@ -2628,7 +2722,7 @@ fn alt_t_uses_cached_custom_provider_reasoning_support() {
         ),
         InputAction::ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel::Low)
     );
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
     assert_eq!(state.thinking_level, crate::thinking::ThinkingLevel::Low);
     assert_eq!(
         state.effective_thinking_level,
@@ -2641,7 +2735,7 @@ fn alt_t_uses_cached_custom_provider_reasoning_unsupported_metadata() {
     let mut state = MissionControlState {
         provider: "local-ai".to_string(),
         model: "gpt-5".to_string(),
-        input: "draft".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         thinking_levels: vec![crate::thinking::ThinkingLevel::Default],
         ..Default::default()
@@ -2658,7 +2752,7 @@ fn alt_t_uses_cached_custom_provider_reasoning_unsupported_metadata() {
         ),
         InputAction::None
     );
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
     assert_eq!(
         state.effective_thinking_level,
         crate::thinking::ThinkingLevel::Default
@@ -2684,12 +2778,14 @@ fn help_text_is_generated_from_keymap_and_mentions_auth_commands() {
     assert!(!help.contains("with Transcript focused"));
     assert!(help.contains("[Ctrl-Shift-Right] uses activity-focused columns"));
     assert!(help.contains("[Alt-Right]/[Alt-Left] remain secondary aliases"));
-    assert!(help.contains("Long prompt: mouse wheel over Prompt scrolls the editor."));
+    assert!(help.contains(
+        "Long prompt: use cursor keys to navigate; the prompt does not scroll with the mouse wheel."
+    ));
     assert!(!help.contains("Alt-Up/Alt-Down or mouse wheel over Prompt"));
     assert!(!help.contains("scroll prompt up"));
     assert!(!help.contains("scroll prompt down"));
     assert!(help.contains("mouse wheel over Help scrolls this text"));
-    assert!(help.contains("Mouse: wheel follows the hovered scrollable pane"));
+    assert!(help.contains("Mouse: wheel follows the hovered scrollable pane; the Prompt editor is not mouse-scrollable"));
     assert!(help.contains("System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll."));
     assert!(help.contains("@ anywhere tags cwd files with fuzzy matching"));
     assert!(help.contains("$ anywhere tags enabled skills with fuzzy matching"));
@@ -2717,8 +2813,7 @@ fn handle_key_with_candidates(key: KeyEvent, state: &mut MissionControlState) ->
 #[test]
 fn autocomplete_tab_accepts_when_visible() {
     let mut state = MissionControlState {
-        input: "/n".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: crate::tui::state::PromptEditor::new("/n", 2),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -2728,15 +2823,14 @@ fn autocomplete_tab_accepts_when_visible() {
         handle_key_with_candidates(key(KeyCode::Tab), &mut state),
         InputAction::None
     ));
-    assert_eq!(state.input, "/new");
+    assert_eq!(state.prompt_plain_text(), "/new");
     assert!(state.is_prompt_focused());
 }
 
 #[test]
 fn autocomplete_enter_accepts_when_visible_without_submitting() {
     let mut state = MissionControlState {
-        input: "/n".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: crate::tui::state::PromptEditor::new("/n", 2),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -2747,15 +2841,14 @@ fn autocomplete_enter_accepts_when_visible_without_submitting() {
         handle_key_with_candidates(key(KeyCode::Enter), &mut state),
         InputAction::None
     ));
-    assert_eq!(state.input, "/new");
+    assert_eq!(state.prompt_plain_text(), "/new");
     assert!(state.is_prompt_focused());
 }
 
 #[test]
 fn autocomplete_arrows_navigate_when_visible_and_move_cursor_when_hidden() {
     let mut state = MissionControlState {
-        input: "/q".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: crate::tui::state::PromptEditor::new("/q", 2),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -2765,7 +2858,7 @@ fn autocomplete_arrows_navigate_when_visible_and_move_cursor_when_hidden() {
         InputAction::None
     ));
     assert_eq!(state.autocomplete.as_ref().unwrap().selected, 0);
-    assert_eq!(state.prompt_cursor, 2);
+    assert_eq!(state.prompt_cursor(), 2);
     assert!(matches!(
         handle_key_with_candidates(key(KeyCode::Up), &mut state),
         InputAction::None
@@ -2773,20 +2866,18 @@ fn autocomplete_arrows_navigate_when_visible_and_move_cursor_when_hidden() {
     assert_eq!(state.autocomplete.as_ref().unwrap().selected, 0);
 
     state.hide_autocomplete();
-    state.input = "a\nb".to_string();
-    state.prompt_cursor = state.input.len();
+    state.set_prompt_text("a\nb", "a\nb".len());
     assert!(matches!(
         handle_key(key(KeyCode::Up), &mut state),
         InputAction::None
     ));
-    assert!(state.prompt_cursor < state.input.len());
+    assert!(state.prompt_cursor() < state.prompt_plain_text().len());
 }
 
 #[test]
 fn autocomplete_esc_dismisses_before_focus_and_help_behavior() {
     let mut state = MissionControlState {
-        input: "/n".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: crate::tui::state::PromptEditor::new("/n", 2),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         show_help: true,
         ..Default::default()
@@ -2844,8 +2935,7 @@ fn autocomplete_recomputes_and_hides_after_prompt_edits() {
 fn file_autocomplete_tab_accepts_active_at_token_anywhere_without_toggling_focus() {
     let candidates = vec![AutocompleteCandidate::file_tag("src/tui/input/mod.rs")];
     let mut state = MissionControlState {
-        input: "check @tuiinp".to_string(),
-        prompt_cursor: "check @tuiinp".len(),
+        prompt_editor: crate::tui::state::PromptEditor::new("check @tuiinp", "check @tuiinp".len()),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -2857,7 +2947,7 @@ fn file_autocomplete_tab_accepts_active_at_token_anywhere_without_toggling_focus
         InputAction::None
     ));
 
-    assert_eq!(state.input, "check @src/tui/input/mod.rs ");
+    assert_eq!(state.prompt_plain_text(), "check @src/tui/input/mod.rs ");
     assert!(state.is_prompt_focused());
 }
 
@@ -2865,8 +2955,10 @@ fn file_autocomplete_tab_accepts_active_at_token_anywhere_without_toggling_focus
 fn skill_autocomplete_accepts_active_dollar_token_anywhere_without_submitting() {
     let candidates = vec![AutocompleteCandidate::skill_tag("rust-dev")];
     let mut state = MissionControlState {
-        input: "please use $rust".to_string(),
-        prompt_cursor: "please use $rust".len(),
+        prompt_editor: crate::tui::state::PromptEditor::new(
+            "please use $rust",
+            "please use $rust".len(),
+        ),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -2878,15 +2970,17 @@ fn skill_autocomplete_accepts_active_dollar_token_anywhere_without_submitting() 
         InputAction::None
     ));
 
-    assert_eq!(state.input, "please use $rust-dev ");
+    assert_eq!(state.prompt_plain_text(), "please use $rust-dev ");
     assert!(state.is_prompt_focused());
 }
 
 #[test]
 fn submitted_skill_tags_remain_literal_prompt_text() {
     let mut state = MissionControlState {
-        input: "please use $rust-dev".to_string(),
-        prompt_cursor: "please use $rust-dev".len(),
+        prompt_editor: crate::tui::state::PromptEditor::new(
+            "please use $rust-dev",
+            "please use $rust-dev".len(),
+        ),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -2903,7 +2997,7 @@ fn model_picker_keys_take_priority_over_autocomplete_and_prompt() {
     let mut state = MissionControlState {
         provider: "openai-codex".to_string(),
         model: "gpt-a".to_string(),
-        input: "/m".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("/m", 0),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -2933,7 +3027,7 @@ fn model_picker_keys_take_priority_over_autocomplete_and_prompt() {
         InputAction::SelectModel(model) if model == "openai-codex/gpt-b"
     ));
     assert!(state.modals.model_picker.is_none());
-    assert_eq!(state.input, "/m");
+    assert_eq!(state.prompt_plain_text(), "/m");
 }
 
 #[test]
@@ -2975,7 +3069,7 @@ fn model_picker_uses_actual_viewport_to_keep_selection_visible() {
 #[test]
 fn session_picker_keys_take_priority_over_prompt_and_autocomplete() {
     let mut state = MissionControlState {
-        input: "keep".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("keep", 0),
         ..Default::default()
     };
     state.open_session_picker(
@@ -2999,7 +3093,7 @@ fn session_picker_keys_take_priority_over_prompt_and_autocomplete() {
         handle_key(key(KeyCode::Down), &mut state),
         InputAction::None
     ));
-    assert_eq!(state.input, "keep");
+    assert_eq!(state.prompt_plain_text(), "keep");
     assert_eq!(state.selected_session_id().as_deref(), Some("session-b"));
 }
 
@@ -3153,7 +3247,7 @@ fn session_picker_escape_closes_without_selection() {
 #[test]
 fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
     let mut state = MissionControlState {
-        input: "keep".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("keep", 0),
         ..Default::default()
     };
     state.set_scroll_offset(&state.scroll_views.transcript, 3);
@@ -3183,7 +3277,7 @@ fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
         }
         other => panic!("unexpected action: {other:?}"),
     }
-    assert_eq!(state.input, "keep");
+    assert_eq!(state.prompt_plain_text(), "keep");
     assert_eq!(state.transcript_scroll_offset(), 3);
     assert!(state.skills_modal_visible());
     assert!(matches!(
@@ -3196,7 +3290,7 @@ fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
 #[test]
 fn tools_modal_keys_toggle_and_do_not_edit_prompt() {
     let mut state = MissionControlState {
-        input: "keep".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("keep", 0),
         ..Default::default()
     };
     state.set_scroll_offset(&state.scroll_views.transcript, 3);
@@ -3226,7 +3320,7 @@ fn tools_modal_keys_toggle_and_do_not_edit_prompt() {
         }
         other => panic!("unexpected action: {other:?}"),
     }
-    assert_eq!(state.input, "keep");
+    assert_eq!(state.prompt_plain_text(), "keep");
     assert_eq!(state.transcript_scroll_offset(), 3);
     assert!(state.tools_modal_visible());
     assert!(matches!(
@@ -3239,7 +3333,7 @@ fn tools_modal_keys_toggle_and_do_not_edit_prompt() {
 #[test]
 fn subagents_modal_keys_toggle_and_do_not_edit_prompt() {
     let mut state = MissionControlState {
-        input: "keep".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("keep", 0),
         ..Default::default()
     };
     state.set_scroll_offset(&state.scroll_views.transcript, 3);
@@ -3269,7 +3363,7 @@ fn subagents_modal_keys_toggle_and_do_not_edit_prompt() {
         }
         other => panic!("unexpected action: {other:?}"),
     }
-    assert_eq!(state.input, "keep");
+    assert_eq!(state.prompt_plain_text(), "keep");
     assert_eq!(state.transcript_scroll_offset(), 3);
     assert!(state.subagents_modal_visible());
     assert!(matches!(
@@ -3282,7 +3376,7 @@ fn subagents_modal_keys_toggle_and_do_not_edit_prompt() {
 #[test]
 fn models_modal_keys_toggle_move_close_and_do_not_edit_prompt() {
     let mut state = MissionControlState {
-        input: "keep".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("keep", 0),
         ..Default::default()
     };
     state.set_scroll_offset(&state.scroll_views.transcript, 3);
@@ -3329,7 +3423,7 @@ fn models_modal_keys_toggle_move_close_and_do_not_edit_prompt() {
         }
         other => panic!("unexpected action: {other:?}"),
     }
-    assert_eq!(state.input, "keep");
+    assert_eq!(state.prompt_plain_text(), "keep");
     assert_eq!(state.transcript_scroll_offset(), 3);
     assert!(state.models_modal_visible());
     assert!(matches!(
@@ -3342,7 +3436,7 @@ fn models_modal_keys_toggle_move_close_and_do_not_edit_prompt() {
 #[test]
 fn models_modal_enter_on_loading_or_empty_is_noop_and_consumes_input() {
     let mut state = MissionControlState {
-        input: "draft".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
         ..Default::default()
     };
     state.open_models_modal_scoped(
@@ -3357,7 +3451,7 @@ fn models_modal_enter_on_loading_or_empty_is_noop_and_consumes_input() {
         handle_key(key(KeyCode::Enter), &mut state),
         InputAction::None
     );
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
     assert!(state.models_modal_visible());
 
     state.set_models_rows(Vec::new(), false, DEFAULT_PICKER_VISIBLE_ROWS as usize);
@@ -3365,7 +3459,7 @@ fn models_modal_enter_on_loading_or_empty_is_noop_and_consumes_input() {
         handle_key(key(KeyCode::Enter), &mut state),
         InputAction::None
     );
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
 }
 
 #[test]
@@ -3503,7 +3597,7 @@ fn skills_modal_uses_actual_viewport_to_keep_selection_visible() {
 #[test]
 fn logout_confirmation_keys_confirm_cancel_and_own_input() {
     let mut state = MissionControlState {
-        input: "draft".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
         ..Default::default()
     };
     state.open_logout_confirmation("openai-codex".to_string(), "OpenAI Codex".to_string());
@@ -3513,7 +3607,7 @@ fn logout_confirmation_keys_confirm_cancel_and_own_input() {
         InputAction::ConfirmLogout(provider) if provider == "openai-codex"
     ));
     assert!(state.modals.logout_confirmation.is_none());
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
 
     state.open_logout_confirmation("openai-codex".to_string(), "OpenAI Codex".to_string());
     assert_eq!(
@@ -3521,13 +3615,13 @@ fn logout_confirmation_keys_confirm_cancel_and_own_input() {
         InputAction::CancelLogout
     );
     assert!(state.modals.logout_confirmation.is_none());
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
 }
 
 #[test]
 fn custom_provider_replacement_keys_confirm_cancel_and_own_input() {
     let mut state = MissionControlState {
-        input: "draft".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
         ..Default::default()
     };
     state.open_custom_provider_replacement_confirmation(
@@ -3548,7 +3642,7 @@ fn custom_provider_replacement_keys_confirm_cancel_and_own_input() {
             .custom_provider_replacement_confirmation
             .is_some()
     );
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
 
     assert_eq!(
         handle_key(key(KeyCode::Esc), &mut state),
@@ -3560,13 +3654,13 @@ fn custom_provider_replacement_keys_confirm_cancel_and_own_input() {
             .custom_provider_replacement_confirmation
             .is_none()
     );
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
 }
 
 #[test]
 fn custom_provider_setup_keys_edit_setup_only_and_submit_or_cancel() {
     let mut state = MissionControlState {
-        input: "draft".to_string(),
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
         ..Default::default()
     };
     state.start_custom_provider_setup();
@@ -3579,7 +3673,7 @@ fn custom_provider_setup_keys_edit_setup_only_and_submit_or_cancel() {
         state.modals.custom_provider_setup.as_ref().unwrap().label,
         "L".to_string()
     );
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
     assert_eq!(
         handle_key(key(KeyCode::Backspace), &mut state),
         InputAction::None
@@ -3597,7 +3691,7 @@ fn custom_provider_setup_keys_edit_setup_only_and_submit_or_cancel() {
         InputAction::CancelLogin
     );
     assert!(state.modals.custom_provider_setup.is_some());
-    assert_eq!(state.input, "draft");
+    assert_eq!(state.prompt_plain_text(), "draft");
 }
 
 #[test]
@@ -3634,8 +3728,7 @@ fn modal_priority_prefers_session_picker_over_later_modals() {
 fn alt_c_cancels_running_prompt_without_editing_prompt() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        input: "draft".to_string(),
-        prompt_cursor: 5,
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 5),
         ..Default::default()
     };
     state.start_running_prompt("active".to_string());
@@ -3647,8 +3740,8 @@ fn alt_c_cancels_running_prompt_without_editing_prompt() {
         ),
         InputAction::CancelRunningPrompt
     ));
-    assert_eq!(state.input, "draft");
-    assert_eq!(state.prompt_cursor, 5);
+    assert_eq!(state.prompt_plain_text(), "draft");
+    assert_eq!(state.prompt_cursor(), 5);
 }
 
 #[test]
@@ -3671,8 +3764,7 @@ fn alt_c_running_prompt_takes_priority_over_activity_collapse() {
 fn alt_c_idle_prompt_focus_returns_startup_cancel_intent_without_mutating_prompt() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        input: "draft".to_string(),
-        prompt_cursor: 5,
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 5),
         startup_prompt_queued: true,
         ..Default::default()
     };
@@ -3684,8 +3776,8 @@ fn alt_c_idle_prompt_focus_returns_startup_cancel_intent_without_mutating_prompt
         ),
         InputAction::CancelStartupPrompt
     ));
-    assert_eq!(state.input, "draft");
-    assert_eq!(state.prompt_cursor, 5);
+    assert_eq!(state.prompt_plain_text(), "draft");
+    assert_eq!(state.prompt_cursor(), 5);
     assert!(state.transcript.is_empty());
 }
 

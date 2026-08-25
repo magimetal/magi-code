@@ -5,6 +5,7 @@
 - **Author:** Magi Metal
 - **Related:** [GitHub issue #1](https://github.com/magimetal/magi-code/issues/1), [PRD-0004](0004-opt-in-mission-control-tui.md), [PRD-0006](0006-prompt-editor-navigation-scroll-control.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md)
 - **Supersedes:** N/A
+> **Current-contract supersession (2026-08-24):** This historical PRD is superseded by the shipped Mission Control contract in [ADR-0059](../adr/0059-use-tui-textarea-2-for-mission-control-prompt-editing.md) and [Mission Control TUI feature documentation](../features/mission-control-tui.md). The current prompt-editor movement, selection, paste, mouse-copy, undo/redo, and size-cap behavior is defined there.
 
 ## Problem Statement
 

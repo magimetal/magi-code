@@ -176,6 +176,7 @@ pub(crate) enum InputAction {
     SubmitLoginFallback(String),
     SubmitCustomProviderSetupStep,
     CopyLoginUrl,
+    CopySelectedPrompt(String),
     OpenLoginUrl,
     CancelLogin,
     ConfirmLogout(String),
@@ -433,6 +434,12 @@ fn handle_key_inner_at(
             _ => {}
         }
     }
+    if key.code == KeyCode::Char('c')
+        && key.modifiers == KeyModifiers::CONTROL
+        && let Some(text) = state.prompt_selection_text()
+    {
+        return InputAction::CopySelectedPrompt(text);
+    }
 
     let active_context = match state.focus_pane {
         TuiFocusPane::Prompt => KeyContext::Prompt,
@@ -597,6 +604,7 @@ pub(crate) fn text_char_for_key_burst(key: KeyEvent) -> Option<char> {
     printable_char_for_text_input(key)
 }
 
+#[cfg(test)]
 pub(crate) fn text_for_key_burst(keys: &[KeyEvent]) -> Option<String> {
     keys.iter().copied().map(text_char_for_key_burst).collect()
 }
@@ -667,7 +675,7 @@ fn apply_action(
         }
         TuiAction::Exit => return InputAction::Exit,
         TuiAction::ClearInputOrExit => {
-            if state.input.is_empty() {
+            if state.prompt_is_empty() {
                 return InputAction::Exit;
             }
             state.clear_prompt_input();
@@ -804,6 +812,49 @@ fn apply_action(
         TuiAction::MovePromptCursorDown => {
             state.move_prompt_cursor_down(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
         }
+        TuiAction::UndoPrompt => {
+            state.undo_prompt_edit();
+        }
+        TuiAction::RedoPrompt => {
+            state.redo_prompt_edit();
+        }
+        TuiAction::MovePromptWordLeft => {
+            state.move_prompt_word_left(prompt_viewport.visible_rows, prompt_viewport.wrap_width);
+        }
+        TuiAction::MovePromptWordRight => {
+            state.move_prompt_word_right(prompt_viewport.visible_rows, prompt_viewport.wrap_width);
+        }
+        TuiAction::DeletePromptWord => {
+            state.delete_prompt_word();
+        }
+        TuiAction::DeletePromptNextWord => {
+            state.delete_prompt_next_word();
+        }
+        TuiAction::ExtendPromptSelectionLeft => {
+            state.extend_prompt_selection_left(
+                prompt_viewport.visible_rows,
+                prompt_viewport.wrap_width,
+            );
+        }
+        TuiAction::ExtendPromptSelectionRight => {
+            state.extend_prompt_selection_right(
+                prompt_viewport.visible_rows,
+                prompt_viewport.wrap_width,
+            );
+        }
+        TuiAction::ExtendPromptSelectionUp => {
+            state.extend_prompt_selection_up(
+                prompt_viewport.visible_rows,
+                prompt_viewport.wrap_width,
+            );
+        }
+        TuiAction::ExtendPromptSelectionDown => {
+            state.extend_prompt_selection_down(
+                prompt_viewport.visible_rows,
+                prompt_viewport.wrap_width,
+            );
+        }
+        TuiAction::SelectAllPrompt => state.select_all_prompt(),
         _ => {}
     }
     InputAction::None

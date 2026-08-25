@@ -47,7 +47,6 @@ pub(crate) enum MouseScrollTarget {
     Transcript,
     ActivityTree,
     Detail,
-    Prompt,
     Help,
 }
 
@@ -113,7 +112,7 @@ pub(crate) fn mouse_scroll_batch(
         render::TuiPane::Transcript => MouseScrollTarget::Transcript,
         render::TuiPane::ActivityTree => MouseScrollTarget::ActivityTree,
         render::TuiPane::Detail => MouseScrollTarget::Detail,
-        render::TuiPane::Prompt => MouseScrollTarget::Prompt,
+        render::TuiPane::Prompt => return None,
         render::TuiPane::Help => MouseScrollTarget::Help,
         render::TuiPane::Status => return None,
     };
@@ -257,10 +256,12 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
     let pane = layout.pane_at(mouse.column, mouse.row).filter(|pane| {
         layout.pane_area(*pane).is_none_or(|area| {
             let text_area = render::content_text_area_for_pane(*pane, area);
-            let width = if *pane == render::TuiPane::Transcript {
-                render::transcript_scroll_view_content_width(text_area)
-            } else {
-                render::scroll_view_content_width(text_area)
+            let width = match pane {
+                render::TuiPane::Prompt => text_area.width,
+                render::TuiPane::Transcript => {
+                    render::transcript_scroll_view_content_width(text_area)
+                }
+                _ => render::scroll_view_content_width(text_area),
             };
             mouse.column < text_area.x.saturating_add(width)
         })
@@ -377,32 +378,6 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                 MouseHandlingResult::changed(selection_changed || focus_changed || metadata_clicked)
             })
             .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
-        (Some(render::TuiPane::Prompt), MouseEventKind::ScrollUp) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Prompt).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Prompt, area);
-                    state.scroll_prompt_up_by(
-                        scroll_rows,
-                        text_area.height.max(1),
-                        render::scroll_view_content_width(text_area).max(1),
-                    )
-                },
-            ))
-        }
-        (Some(render::TuiPane::Prompt), MouseEventKind::ScrollDown) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Prompt).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Prompt, area);
-                    state.scroll_prompt_down_by(
-                        scroll_rows,
-                        text_area.height.max(1),
-                        render::scroll_view_content_width(text_area).max(1),
-                    )
-                },
-            ))
-        }
         (Some(render::TuiPane::Help), MouseEventKind::ScrollUp) => MouseHandlingResult::changed(
             layout.pane_area(render::TuiPane::Help).is_some_and(|area| {
                 let text_area = render::content_text_area_for_pane(render::TuiPane::Help, area);
@@ -430,15 +405,14 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
 
         (Some(render::TuiPane::Prompt), MouseEventKind::Down(MouseButton::Left)) => layout
             .pane_area(render::TuiPane::Prompt)
-            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
-            .map(|(row, col, text_area)| {
-                let pos = state.prompt_text_position_for_cell(
-                    row,
-                    col,
-                    text_area.height.max(1),
-                    render::scroll_view_content_width(text_area).max(1),
-                );
-                state.start_selection(render::TuiPane::Prompt, pos);
+            .and_then(|_| {
+                state.prompt_cursor_at_position(ratatui::layout::Position::new(
+                    mouse.column,
+                    mouse.row,
+                ))
+            })
+            .map(|byte| {
+                state.start_prompt_selection_at(byte);
                 MouseHandlingResult::changed(true)
             })
             .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
@@ -472,16 +446,13 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
         }
         (Some(render::TuiPane::Prompt), MouseEventKind::Drag(MouseButton::Left)) => layout
             .pane_area(render::TuiPane::Prompt)
-            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
-            .map(|(row, col, text_area)| {
-                let pos = state.prompt_text_position_for_cell(
-                    row,
-                    col,
-                    text_area.height.max(1),
-                    render::scroll_view_content_width(text_area).max(1),
-                );
-                MouseHandlingResult::changed(state.update_selection(render::TuiPane::Prompt, pos))
+            .and_then(|_| {
+                state.prompt_cursor_at_position(ratatui::layout::Position::new(
+                    mouse.column,
+                    mouse.row,
+                ))
             })
+            .map(|byte| MouseHandlingResult::changed(state.update_prompt_selection_at(byte)))
             .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
         (Some(render::TuiPane::Transcript), MouseEventKind::Drag(MouseButton::Left)) => layout
             .pane_area(render::TuiPane::Transcript)
@@ -504,22 +475,21 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
             let copy = state.finish_selection(render::TuiPane::Prompt, 0);
             if let Some(text) = copy {
                 MouseHandlingResult::copy(text)
-            } else if let Some(area) = layout
-                .pane_area(render::TuiPane::Prompt)
-                .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
+            } else if let Some(byte) = state
+                .prompt_cursor_at_position(ratatui::layout::Position::new(mouse.column, mouse.row))
             {
-                let (row, col, text_area) = area;
-                let pos = state.prompt_text_position_for_cell(
-                    row,
-                    col,
-                    text_area.height.max(1),
-                    render::scroll_view_content_width(text_area).max(1),
-                );
-                state.move_prompt_cursor_to(
-                    pos.byte,
-                    text_area.height.max(1),
-                    render::scroll_view_content_width(text_area).max(1),
-                );
+                let text_area = layout
+                    .pane_area(render::TuiPane::Prompt)
+                    .map(|area| render::content_text_area_for_pane(render::TuiPane::Prompt, area));
+                let (visible_rows, wrap_width) = text_area
+                    .map(|area| {
+                        (
+                            area.height.max(1),
+                            render::scroll_view_content_width(area).max(1),
+                        )
+                    })
+                    .unwrap_or((1, 1));
+                state.move_prompt_cursor_to(byte, visible_rows, wrap_width);
                 MouseHandlingResult::changed(true)
             } else {
                 MouseHandlingResult::changed(false)
@@ -544,10 +514,10 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
     }
 }
 
-pub(crate) fn apply_copy_request(
+pub(crate) fn apply_copy_request<C: clipboard::ClipboardWriter + ?Sized>(
     text: &str,
     state: &mut state::MissionControlState,
-    clipboard: &mut impl clipboard::ClipboardWriter,
+    clipboard: &mut C,
     now: Instant,
 ) -> bool {
     if text.is_empty() {

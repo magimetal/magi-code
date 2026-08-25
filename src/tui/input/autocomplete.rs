@@ -1,4 +1,4 @@
-use crate::tui::prompt;
+use crate::tui::prompt_editor::{self, PromptEditResult, PromptEditor};
 
 const MAX_AUTOCOMPLETE_MATCHES: usize = 50;
 
@@ -254,23 +254,23 @@ pub(crate) fn move_selection_down(autocomplete: &mut Option<AutocompleteState>) 
 }
 
 pub(crate) fn accept(
-    edit: &mut prompt::PromptEdit<'_>,
+    editor: &mut PromptEditor,
     autocomplete: &mut Option<AutocompleteState>,
     dismissed_token: &mut Option<String>,
     visible_rows: u16,
     wrap_width: u16,
-) -> bool {
+) -> PromptEditResult {
     let Some(autocomplete_state) = autocomplete.take() else {
-        return false;
+        return PromptEditResult::Unchanged;
     };
     let Some(candidate) = autocomplete_state
         .candidates
         .get(autocomplete_state.selected)
     else {
-        return false;
+        return PromptEditResult::Unchanged;
     };
     let mut replacement = candidate.insertion();
-    let token_at_end = autocomplete_state.token_end == edit.input.len();
+    let token_at_end = autocomplete_state.token_end == editor.text().len();
     if matches!(
         candidate.kind,
         AutocompleteKind::FileTag | AutocompleteKind::SkillTag
@@ -278,22 +278,22 @@ pub(crate) fn accept(
     {
         replacement.push(' ');
     }
-    edit.input.replace_range(
-        autocomplete_state.token_start..autocomplete_state.token_end,
+    let result = editor.replace_byte_range(
+        autocomplete_state.token_start,
+        autocomplete_state.token_end,
         &replacement,
-    );
-    *edit.cursor = autocomplete_state.token_start + replacement.len();
-    *edit.target_column = None;
-    *edit.cursor_visible = true;
-    *dismissed_token = None;
-    prompt::ensure_cursor_visible(
-        edit.input,
-        *edit.cursor,
-        edit.scroll,
         visible_rows,
         wrap_width,
     );
-    true
+    match result {
+        PromptEditResult::RejectedTooLarge | PromptEditResult::Failed => {
+            *autocomplete = Some(autocomplete_state);
+        }
+        PromptEditResult::Changed | PromptEditResult::Unchanged => {
+            *dismissed_token = None;
+        }
+    }
+    result
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,7 +336,7 @@ fn active_slash_token_range(input: &str, cursor: usize) -> Option<(usize, usize)
     if !input.starts_with('/') {
         return None;
     }
-    let cursor = prompt::clamp_char_boundary(input, cursor);
+    let cursor = prompt_editor::clamp_char_boundary(input, cursor);
     let token_end = input
         .char_indices()
         .find_map(|(index, ch)| ch.is_whitespace().then_some(index))
@@ -361,7 +361,7 @@ fn active_hash_token_range(input: &str, cursor: usize) -> Option<(usize, usize)>
 }
 
 fn active_anywhere_token_range(input: &str, cursor: usize, marker: char) -> Option<(usize, usize)> {
-    let cursor = prompt::clamp_char_boundary(input, cursor);
+    let cursor = prompt_editor::clamp_char_boundary(input, cursor);
     let start = input[..cursor]
         .char_indices()
         .rev()
@@ -443,22 +443,16 @@ mod tests {
         assert_eq!(state.candidates[0].kind, AutocompleteKind::SkillTag);
         assert_eq!(state.candidates[0].name, "rust-dev");
 
-        let mut input = "please use $rust".to_string();
-        let mut cursor = input.len();
-        let mut target_column = None;
-        let mut scroll = 0;
-        let mut cursor_visible = true;
+        let input = "please use $rust".to_string();
+        let cursor = input.len();
+        let mut editor = PromptEditor::new(&input, cursor);
         let mut dismissed = None;
-        let mut edit = prompt::PromptEdit {
-            input: &mut input,
-            cursor: &mut cursor,
-            target_column: &mut target_column,
-            scroll: &mut scroll,
-            cursor_visible: &mut cursor_visible,
-        };
-        assert!(accept(&mut edit, &mut autocomplete, &mut dismissed, 1, 80));
-        assert_eq!(input, "please use $rust-dev ");
-        assert_eq!(cursor, input.len());
+        assert_eq!(
+            accept(&mut editor, &mut autocomplete, &mut dismissed, 1, 80,),
+            PromptEditResult::Changed
+        );
+        assert_eq!(editor.text(), "please use $rust-dev ");
+        assert_eq!(editor.cursor(), editor.text().len());
     }
 
     #[test]
@@ -478,23 +472,16 @@ mod tests {
         assert_eq!(state.candidates[0].kind, AutocompleteKind::ContextInjection);
         assert_eq!(state.candidates[0].name, "git-status");
 
-        let mut input = "please include #git now".to_string();
-        let mut cursor = "please include #git".len();
-        let mut target_column = None;
-        let mut scroll = 0;
-        let mut cursor_visible = true;
+        let input = "please include #git now".to_string();
+        let cursor = "please include #git".len();
+        let mut editor = PromptEditor::new(&input, cursor);
         let mut dismissed = None;
-        recompute(&input, cursor, &mut autocomplete, &None, &candidates);
-        let mut edit = prompt::PromptEdit {
-            input: &mut input,
-            cursor: &mut cursor,
-            target_column: &mut target_column,
-            scroll: &mut scroll,
-            cursor_visible: &mut cursor_visible,
-        };
-        assert!(accept(&mut edit, &mut autocomplete, &mut dismissed, 1, 80));
-        assert_eq!(input, "please include #git-status now");
-        assert_eq!(cursor, "please include #git-status".len());
+        assert_eq!(
+            accept(&mut editor, &mut autocomplete, &mut dismissed, 1, 80,),
+            PromptEditResult::Changed
+        );
+        assert_eq!(editor.text(), "please include #git-status now");
+        assert_eq!(editor.cursor(), "please include #git-status".len());
     }
 
     #[test]
@@ -525,24 +512,16 @@ mod tests {
         );
         assert!(autocomplete.is_some());
 
-        let mut input = input.to_string();
-        let mut cursor = "use $rust".len();
-        let mut target_column = None;
-        let mut scroll = 0;
-        let mut cursor_visible = true;
+        let cursor = "use $rust".len();
+        let mut editor = PromptEditor::new(input, cursor);
         let mut dismissed = None;
-        let mut edit = prompt::PromptEdit {
-            input: &mut input,
-            cursor: &mut cursor,
-            target_column: &mut target_column,
-            scroll: &mut scroll,
-            cursor_visible: &mut cursor_visible,
-        };
-        assert!(accept(&mut edit, &mut autocomplete, &mut dismissed, 1, 80));
-        assert_eq!(input, "use $rust-dev, then continue");
-        assert_eq!(cursor, "use $rust-dev".len());
+        assert_eq!(
+            accept(&mut editor, &mut autocomplete, &mut dismissed, 1, 80,),
+            PromptEditResult::Changed
+        );
+        assert_eq!(editor.text(), "use $rust-dev, then continue");
+        assert_eq!(editor.cursor(), "use $rust-dev".len());
     }
-
     #[test]
     fn slash_file_and_skill_tokens_do_not_cross_trigger() {
         let candidates = skill_candidates();

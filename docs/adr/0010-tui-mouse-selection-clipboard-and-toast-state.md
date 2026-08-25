@@ -100,6 +100,9 @@ OSC 52 should be treated as a best initial clipboard mechanism, not a universal 
 
 The toast copy should say `Copied to clipboard`, not `keyboard`. The user's prompt used `keyboard`; that is treated as a wording slip. Mission status text stays terse and truthful. Apparently the machine can copy text, but it still refuses to read minds.
 
+2026-08-24: [ADR-0059](0059-use-tui-textarea-2-for-mission-control-prompt-editing.md) is the current prompt-editor contract and supersedes the old implementation and file-path details recorded above; the original decision remains historical.
+
 ## Status History
 
 - 2026-05-18: Accepted
+- 2026-08-24: Note added linking [ADR-0059](0059-use-tui-textarea-2-for-mission-control-prompt-editing.md) as the current prompt-editor contract; it supersedes the old implementation and file-path details.

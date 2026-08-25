@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Migrated the Mission Control prompt editor for richer movement, selection, and undo/redo, with explicit safe paste and Windows burst handling, mouse selection with OSC52 selected-copy, and a 1 MiB atomic prompt cap.
+
 ## [0.68.0] - 2026-08-24
 
 ### Fixed

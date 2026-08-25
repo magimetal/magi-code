@@ -124,7 +124,7 @@ fn system_prompt_modal_mouse_wheel_scrolls_content_and_blocks_fallthrough() {
             .collect::<Vec<_>>()
             .join("\n"),
     });
-    state.input = "x".repeat(1000);
+    state.set_prompt_text(&"x".repeat(1000), 0);
     state.open_system_prompt_modal(
         (0..40)
             .map(|line| format!("system prompt line {line}"))
@@ -148,7 +148,6 @@ fn system_prompt_modal_mouse_wheel_scrolls_content_and_blocks_fallthrough() {
         usize::from(state::MOUSE_WHEEL_SCROLL_ROWS)
     );
     assert_eq!(state.transcript_scroll_offset(), 0);
-    assert_eq!(state.prompt_offset(), 0);
     assert_eq!(state.activity_scroll_offset(), 0);
     assert_eq!(state.detail_offset(), 0);
     assert_eq!(state.help_offset(), 0);
@@ -167,7 +166,6 @@ fn system_prompt_modal_mouse_wheel_scrolls_content_and_blocks_fallthrough() {
 
     let before = (
         state.transcript_scroll_offset(),
-        state.prompt_offset(),
         state.activity_scroll_offset(),
         state.detail_offset(),
         state.help_offset(),
@@ -187,7 +185,6 @@ fn system_prompt_modal_mouse_wheel_scrolls_content_and_blocks_fallthrough() {
         before,
         (
             state.transcript_scroll_offset(),
-            state.prompt_offset(),
             state.activity_scroll_offset(),
             state.detail_offset(),
             state.help_offset(),
@@ -340,11 +337,16 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         &mut state,
     ));
 
-    state.input = "x".repeat(1000);
-    state.prompt_cursor = 0;
+    state.set_prompt_text(&"0123456789".repeat(100), 0);
     let layout = render::layout_for(area, &state);
     let prompt = layout.pane_area(render::TuiPane::Prompt).unwrap();
-    assert!(handle_mouse_event(
+    let prompt_before = (
+        state.prompt_plain_text(),
+        state.prompt_cursor(),
+        state.prompt_selection_text(),
+        state.detail_offset(),
+    );
+    assert!(!handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollDown,
             column: prompt.x + 1,
@@ -354,13 +356,7 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         area,
         &mut state,
     ));
-    assert_eq!(
-        state.prompt_offset(),
-        usize::from(state::MOUSE_WHEEL_SCROLL_ROWS)
-    );
-    assert_eq!(state.prompt_cursor, 0);
-    assert_eq!(state.detail_offset(), 2);
-    assert!(handle_mouse_event(
+    assert!(!handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollUp,
             column: prompt.x + 1,
@@ -370,7 +366,15 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         area,
         &mut state,
     ));
-    assert_eq!(state.prompt_offset(), 0);
+    assert_eq!(
+        prompt_before,
+        (
+            state.prompt_plain_text(),
+            state.prompt_cursor(),
+            state.prompt_selection_text(),
+            state.detail_offset(),
+        )
+    );
 
     state.show_help = true;
     let help = render::layout_for(area, &state)
@@ -414,6 +418,73 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         area,
         &mut state,
     ));
+}
+
+#[test]
+fn prompt_wheel_is_a_no_op_and_does_not_replace_the_real_hit_map() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut state = state::MissionControlState {
+        prompt_editor: state::PromptEditor::new("hello world", 0),
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+    state.prompt_editor.start_selection_at(1);
+    state.prompt_editor.update_selection_at(5);
+    let layout = render::layout_for(area, &state);
+    let prompt = layout.pane_area(render::TuiPane::Prompt).unwrap();
+    let text = render::content_text_area_for_pane(render::TuiPane::Prompt, prompt);
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height))
+            .unwrap();
+    terminal.draw(|frame| render::draw(frame, &state)).unwrap();
+
+    let before = (
+        state.prompt_plain_text(),
+        state.prompt_cursor(),
+        state.prompt_selection_text(),
+    );
+    assert_eq!(
+        mouse_scroll_batch(
+            mouse(crossterm::event::MouseEventKind::ScrollDown, text.x, text.y),
+            area,
+            &state,
+        ),
+        None
+    );
+    assert!(!handle_mouse_event(
+        mouse(crossterm::event::MouseEventKind::ScrollDown, text.x, text.y),
+        area,
+        &mut state,
+    ));
+    assert_eq!(
+        (
+            state.prompt_plain_text(),
+            state.prompt_cursor(),
+            state.prompt_selection_text(),
+        ),
+        before
+    );
+
+    // Do not redraw after the no-op wheel: the following click/drag must use the existing hit map.
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left,),
+            text.x + 1,
+            text.y
+        ),
+        area,
+        &mut state,
+    ));
+    assert!(handle_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left,),
+            text.x + 5,
+            text.y
+        ),
+        area,
+        &mut state,
+    ));
+    assert_eq!(state.prompt_selection_text().as_deref(), Some("ello"));
 }
 
 #[test]
@@ -683,7 +754,7 @@ fn mouse_transcript_click_keeps_selection_behavior() {
 fn mouse_prompt_drag_returns_copy_and_up_without_down_does_not() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state::MissionControlState {
-        input: "hello world".to_string(),
+        prompt_editor: state::PromptEditor::new("hello world", 0),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -691,6 +762,9 @@ fn mouse_prompt_drag_returns_copy_and_up_without_down_does_not() {
         .pane_area(render::TuiPane::Prompt)
         .unwrap();
     let text = render::content_text_area_for_pane(render::TuiPane::Prompt, prompt);
+    let backend = ratatui::backend::TestBackend::new(area.width, area.height);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| render::draw(frame, &state)).unwrap();
 
     let no_down = handle_mouse_event(
         crossterm::event::MouseEvent {
@@ -703,7 +777,8 @@ fn mouse_prompt_drag_returns_copy_and_up_without_down_does_not() {
         &mut state,
     );
     assert_eq!(no_down.copy, None);
-    assert_eq!(state.prompt_cursor, 1);
+    assert_eq!(state.prompt_cursor(), 1);
+    terminal.draw(|frame| render::draw(frame, &state)).unwrap();
 
     handle_mouse_event(
         crossterm::event::MouseEvent {
@@ -715,20 +790,22 @@ fn mouse_prompt_drag_returns_copy_and_up_without_down_does_not() {
         area,
         &mut state,
     );
+    terminal.draw(|frame| render::draw(frame, &state)).unwrap();
     handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
-            column: text.x + 6,
+            column: text.x + 5,
             row: text.y,
             modifiers: crossterm::event::KeyModifiers::NONE,
         },
         area,
         &mut state,
     );
+    terminal.draw(|frame| render::draw(frame, &state)).unwrap();
     let copied = handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
-            column: text.x + 6,
+            column: text.x + 5,
             row: text.y,
             modifiers: crossterm::event::KeyModifiers::NONE,
         },

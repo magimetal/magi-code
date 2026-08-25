@@ -6,6 +6,8 @@
 - **Related:** [PRD-0004](0004-opt-in-mission-control-tui.md), [PRD-0005](0005-live-tui-streaming-assistant-tool-events.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md)
 - **Supersedes:** N/A
 
+> **Superseded/current-contract note (2026-08-24):** This completed PRD remains historical. [ADR-0059](../adr/0059-use-tui-textarea-2-for-mission-control-prompt-editing.md) is current for prompt editing: wheel-over-Prompt is intentionally ignored, and cursor keys are the navigation path for long prompts. The historical body below is retained unchanged.
+
 ## Problem Statement
 
 The Mission Control TUI prompt now wraps visually, grows up to five visible rows, and tail-scrolls long prompt text, but users still cannot reliably navigate or inspect a long draft prompt before submitting it. Cursor movement, edits away from the end of input, and manual prompt scrolling are required for the prompt editor to behave like a usable terminal text field instead of a display-only tail view.

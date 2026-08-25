@@ -4,8 +4,7 @@ use super::*;
 fn render_skill_autocomplete_popup_title_and_rows() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        input: "$ru".to_string(),
-        prompt_cursor: 3,
+        prompt_editor: crate::tui::state::PromptEditor::new("$ru", 3),
         ..Default::default()
     };
     state.autocomplete = Some(crate::tui::state::AutocompleteState {
@@ -206,100 +205,104 @@ fn render_prompt_hides_pending_steering_count_when_clear() {
 }
 
 #[test]
-fn render_shows_block_prompt_cursor_when_prompt_focused() {
+fn render_uses_native_prompt_cursor_without_a_cursor_glyph() {
     let mut state = MissionControlState {
-        input: "hello".to_string(),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("hello", 0, true),
         ..Default::default()
     };
-    let backend = TestBackend::new(80, 20);
+    let area = Rect::new(0, 0, 80, 20);
+    let backend = TestBackend::new(area.width, area.height);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
+    let text_area = content_text_area_for_pane(TuiPane::Prompt, layout_for(area, &state).prompt);
     assert!(find_text(buffer, "hello").is_some());
-    assert!(find_text(buffer, "█").is_some());
-    assert!(find_text(buffer, "▏").is_none());
+    assert!(find_text(buffer, "█").is_none());
+    assert_eq!(
+        state.prompt_editor.rendered_cursor_position(),
+        Some(ratatui::layout::Position::new(text_area.x, text_area.y))
+    );
 
-    state.prompt_cursor_visible = false;
+    state.set_prompt_cursor_visible(false);
     terminal.draw(|frame| draw(frame, &state)).unwrap();
-    let blink_off_buffer = terminal.backend().buffer();
-    assert!(find_text(blink_off_buffer, "hello").is_some());
-    assert!(find_text(blink_off_buffer, "█").is_none());
+    assert!(find_text(terminal.backend().buffer(), "hello").is_some());
+    assert!(find_text(terminal.backend().buffer(), "█").is_none());
 
     state.focus_activity_tree();
-    state.prompt_cursor_visible = true;
+    state.set_prompt_cursor_visible(true);
     terminal.draw(|frame| draw(frame, &state)).unwrap();
-    let activity_focus_buffer = terminal.backend().buffer();
-    assert!(find_text(activity_focus_buffer, "hello").is_some());
-    assert!(find_text(activity_focus_buffer, "█").is_none());
+    assert!(find_text(terminal.backend().buffer(), "hello").is_some());
+    assert!(find_text(terminal.backend().buffer(), "█").is_none());
 }
 
 #[test]
-fn render_places_prompt_cursor_at_logical_position() {
+fn render_places_native_prompt_cursor_at_logical_position() {
     let state = MissionControlState {
-        input: "abcd".to_string(),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
-        prompt_cursor: 2,
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("abcd", 2, true),
         ..Default::default()
     };
-    let backend = TestBackend::new(40, 20);
+    let area = Rect::new(0, 0, 40, 20);
+    let backend = TestBackend::new(area.width, area.height);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let prompt_area = layout_for(Rect::new(0, 0, 40, 20), &state).prompt;
-    let text_area = content_text_area_for_pane(TuiPane::Prompt, prompt_area);
+    let text_area = content_text_area_for_pane(TuiPane::Prompt, layout_for(area, &state).prompt);
 
-    let ab = find_text_in_area(buffer, text_area, "ab").unwrap();
-    let cursor = find_text_in_area(buffer, text_area, "█").unwrap();
-    let cd = find_text_in_area(buffer, text_area, "cd").unwrap();
-    assert_eq!(ab.1, cursor.1);
-    assert_eq!(cursor.1, cd.1);
-    assert!(ab.0 < cursor.0 && cursor.0 < cd.0);
+    assert!(find_text_in_area(buffer, text_area, "abcd").is_some());
+    assert!(find_text_in_area(buffer, text_area, "█").is_none());
+    assert_eq!(
+        state.prompt_editor.rendered_cursor_position(),
+        Some(ratatui::layout::Position::new(
+            text_area.x.saturating_add(2),
+            text_area.y,
+        ))
+    );
 }
-
 #[test]
-fn render_prompt_preserves_explicit_newlines_with_cursor_styling() {
+fn render_prompt_preserves_explicit_newlines_with_native_cursor_position() {
     let state = MissionControlState {
-        input: "ALPHA\nBETA".to_string(),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
-        prompt_cursor: "ALPHA\nBE".len(),
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility(
+            "ALPHA\nBETA",
+            "ALPHA\nBE".len(),
+            true,
+        ),
         ..Default::default()
     };
-    let backend = TestBackend::new(80, 20);
+    let area = Rect::new(0, 0, 80, 20);
+    let backend = TestBackend::new(area.width, area.height);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let prompt_area = layout_for(Rect::new(0, 0, 80, 20), &state).prompt;
+    let text_area = content_text_area_for_pane(TuiPane::Prompt, layout_for(area, &state).prompt);
 
-    let alpha = find_text_in_area(buffer, prompt_area, "ALPHA").unwrap();
-    let be = find_text_in_area(buffer, prompt_area, "BE").unwrap();
-    let cursor = find_text_in_area(buffer, prompt_area, "█").unwrap();
-    let ta = find_text_in_area(buffer, prompt_area, "TA").unwrap();
+    let alpha = find_text_in_area(buffer, text_area, "ALPHA").unwrap();
+    let be = find_text_in_area(buffer, text_area, "BE").unwrap();
+    let ta = find_text_in_area(buffer, text_area, "TA").unwrap();
 
     assert_eq!(be.1, alpha.1 + 1);
-    assert_eq!(cursor.1, be.1);
     assert_eq!(ta.1, be.1);
-    assert!(be.0 < cursor.0 && cursor.0 < ta.0);
-    assert_eq!(buffer[cursor].fg, MATRIX_GREEN.green_neon);
-    assert_eq!(buffer[cursor].bg, MATRIX_GREEN.background);
+    assert!(be.0 < ta.0);
+    assert_eq!(
+        state.prompt_editor.rendered_cursor_position(),
+        Some(ratatui::layout::Position::new(
+            text_area.x.saturating_add(2),
+            be.1,
+        ))
+    );
     assert_eq!(buffer[alpha].fg, MATRIX_GREEN.text);
     assert_eq!(buffer[be].fg, MATRIX_GREEN.text);
     assert_eq!(buffer[ta].fg, MATRIX_GREEN.text);
 }
-
 #[test]
 fn render_prompt_can_show_start_after_cursor_auto_reveal() {
-    let mut state = MissionControlState {
-        input: format!("HEAD{}TAIL", "x".repeat(130)),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
-        prompt_cursor: 0,
+    let state = MissionControlState {
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility(
+            &format!("HEAD{}TAIL", "x".repeat(130)),
+            0,
+            true,
+        ),
         ..Default::default()
     };
-    state.ensure_prompt_cursor_visible(5, 16);
     let backend = TestBackend::new(20, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -317,14 +320,15 @@ fn render_prompt_can_show_start_after_cursor_auto_reveal() {
 
 #[test]
 fn render_prompt_tails_overflow_after_five_wrapped_rows() {
-    let mut state = MissionControlState {
-        input: format!("HEAD{}TAIL", "x".repeat(75)),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
+    let text = format!("HEAD{}TAIL", "x".repeat(75));
+    let state = MissionControlState {
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility(
+            &text,
+            text.len(),
+            true,
+        ),
         ..Default::default()
     };
-    state.prompt_cursor = state.input.len();
-    state.ensure_prompt_cursor_visible(5, 14);
     let backend = TestBackend::new(20, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -361,8 +365,7 @@ fn render_autocomplete_popup_when_visible() {
 #[test]
 fn render_autocomplete_popup_uses_themed_background_and_selection() {
     let mut state = MissionControlState {
-        input: "/".to_string(),
-        prompt_cursor: 1,
+        prompt_editor: crate::tui::state::PromptEditor::new("/", 1),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -414,4 +417,53 @@ fn render_autocomplete_small_terminal_does_not_panic() {
     let backend = TestBackend::new(12, 5);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
+}
+
+#[test]
+#[ignore = "requires an upstream tui-textarea-2 viewport-row fix"]
+fn render_prompt_with_more_than_u16_max_visual_rows_keeps_cursor_and_hit_testing_visible() {
+    let logical_rows = usize::from(u16::MAX) + 2;
+    let mut text = String::with_capacity(logical_rows.saturating_mul(2).saturating_add(3));
+    for _ in 0..logical_rows.saturating_sub(1) {
+        text.push_str("x\n");
+    }
+    text.push_str("END");
+    assert!(text.split('\n').count() > usize::from(u16::MAX));
+
+    let state = MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility(
+            &text,
+            text.len(),
+            true,
+        ),
+        ..Default::default()
+    };
+    let area = Rect::new(0, 0, 80, 20);
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+
+    // This must exercise the production layout and `render::draw` path, not
+    // the editor adapter in isolation. The expected upstream fix keeps the
+    // final logical row visible and maps a click on the native cursor back to
+    // the complete prompt, even though the logical visual-row count exceeds
+    // the widget's current u16 viewport representation.
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+    let prompt_area = layout_for(area, &state).prompt;
+    let text_area = content_text_area_for_pane(TuiPane::Prompt, prompt_area);
+    let cursor = state
+        .prompt_editor
+        .rendered_cursor_position()
+        .expect("the final prompt cursor should be visible after rendering");
+    assert!(text_area.contains(cursor));
+    assert_eq!(
+        cursor.y,
+        text_area
+            .y
+            .saturating_add(text_area.height.saturating_sub(1))
+    );
+    assert_eq!(
+        state.prompt_editor.cursor_at_position(cursor),
+        Some(text.len())
+    );
 }

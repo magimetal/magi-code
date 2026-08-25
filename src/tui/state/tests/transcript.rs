@@ -1749,11 +1749,12 @@ fn transcript_render_scroll_counts_word_wrapped_rows() {
         ..Default::default()
     };
 
-    let raw_rows = prompt::visual_rows(&state.transcript.join("\n"), 18);
+    let raw_rows =
+        crate::tui::transcript::ratatui_wrapped_visual_rows(&state.transcript.join("\n"), 18);
     let display_rows = state.transcript_visual_rows(18);
     let expected_overflow = display_rows.saturating_sub(3);
 
-    assert_eq!(raw_rows, 4);
+    assert_eq!(raw_rows, 5);
     assert!(display_rows > raw_rows);
     assert_eq!(state.transcript_scroll_overflow(3, 18), expected_overflow);
     assert_eq!(state.transcript_render_scroll(3, 18), expected_overflow);
