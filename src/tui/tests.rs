@@ -632,7 +632,7 @@ fn prompt_cursor_blink_due_only_when_prompt_cursor_can_change() {
     assert!(!prompt_cursor_blink_due(&state, old_blink));
 
     state.focus_prompt();
-    state.input = "typed".to_string();
+    state.set_prompt_text("typed", "typed".len());
     assert!(!prompt_cursor_blink_due(&state, old_blink));
 }
 
@@ -1535,8 +1535,7 @@ fn submit_active_prompt_queues_steering_without_provider_submission() {
     });
     app.steering = steering.clone();
     let mut ui_state = state::MissionControlState {
-        input: "adjust course".to_string(),
-        prompt_cursor: "adjust course".len(),
+        prompt_editor: state::PromptEditor::new("adjust course", "adjust course".len()),
         ..Default::default()
     };
 
@@ -1550,8 +1549,8 @@ fn submit_active_prompt_queues_steering_without_provider_submission() {
     assert!(!submitted);
     assert_eq!(ui_state.status, "Steering queued");
     assert_eq!(ui_state.pending_steering_count, 1);
-    assert!(ui_state.input.is_empty());
-    assert_eq!(ui_state.prompt_cursor, 0);
+    assert!(ui_state.prompt_plain_text().is_empty());
+    assert_eq!(ui_state.prompt_cursor(), 0);
     assert_eq!(steering.pending_count(), 1);
     assert_eq!(
         steering.drain_collapsed(),
@@ -1589,8 +1588,7 @@ fn bash_mode_active_submit_preserves_input_without_queueing_steering() {
     });
     app.steering = steering.clone();
     let mut ui_state = state::MissionControlState {
-        input: "keep this draft".to_string(),
-        prompt_cursor: "keep this draft".len(),
+        prompt_editor: state::PromptEditor::new("keep this draft", "keep this draft".len()),
         ..Default::default()
     };
 
@@ -1606,8 +1604,8 @@ fn bash_mode_active_submit_preserves_input_without_queueing_steering() {
         ui_state.status,
         "active run cannot accept steering; wait for it to finish"
     );
-    assert_eq!(ui_state.input, "keep this draft");
-    assert_eq!(ui_state.prompt_cursor, "keep this draft".len());
+    assert_eq!(ui_state.prompt_plain_text(), "keep this draft");
+    assert_eq!(ui_state.prompt_cursor(), "keep this draft".len());
     assert_eq!(ui_state.pending_steering_count, 0);
     assert_eq!(steering.pending_count(), 0);
     assert!(receiver.try_recv().is_err());
@@ -1785,8 +1783,8 @@ fn submit_active_prompt_reports_full_steering_queue_and_restores_prompt() {
 
     assert!(!submitted);
     assert_eq!(ui_state.status, "Steering queue full (16 max)");
-    assert_eq!(ui_state.input, "overflow");
-    assert_eq!(ui_state.prompt_cursor, "overflow".len());
+    assert_eq!(ui_state.prompt_plain_text(), "overflow");
+    assert_eq!(ui_state.prompt_cursor(), "overflow".len());
     assert_eq!(steering.pending_count(), 16);
     assert!(matches!(
         receiver.try_recv().unwrap(),
@@ -1924,8 +1922,7 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
     .unwrap();
     let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
     let mut ui_state = state::MissionControlState {
-        input: "preserved draft".to_string(),
-        prompt_cursor: "preserved draft".len(),
+        prompt_editor: state::PromptEditor::new("preserved draft", "preserved draft".len()),
         transcript: vec!["existing transcript".to_string()].into(),
         model: "test-model".to_string(),
         provider_ready: false,
@@ -1962,7 +1959,7 @@ fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
         ui_state.scroll_offset(&ui_state.scroll_views.system_prompt),
         0
     );
-    assert_eq!(ui_state.input, "preserved draft");
+    assert_eq!(ui_state.prompt_plain_text(), "preserved draft");
     assert_eq!(ui_state.transcript, vec!["existing transcript"]);
     assert_eq!(ui_state.detail_offset(), 3);
     assert!(!app.active_run);
@@ -4155,8 +4152,7 @@ fn tui_fast_mode_pending_rejects_second_mutation_and_restores_prompt() {
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut ui_state = state::MissionControlState {
-        input: "draft".to_string(),
-        prompt_cursor: 5,
+        prompt_editor: state::PromptEditor::new("draft", 5),
         ..Default::default()
     };
 
@@ -4175,8 +4171,8 @@ fn tui_fast_mode_pending_rejects_second_mutation_and_restores_prompt() {
         test_area(),
     );
     assert_eq!(ui_state.status, "fast mode persistence already in progress");
-    assert_eq!(ui_state.input, "/fast off");
-    assert_eq!(ui_state.prompt_cursor, "/fast off".len());
+    assert_eq!(ui_state.prompt_plain_text(), "/fast off");
+    assert_eq!(ui_state.prompt_cursor(), "/fast off".len());
     assert!(!app.settings.openai_codex.fast_mode);
 
     app.submit(
@@ -4189,7 +4185,7 @@ fn tui_fast_mode_pending_rejects_second_mutation_and_restores_prompt() {
         ui_state.status,
         "fast mode persistence pending; action blocked"
     );
-    assert_eq!(ui_state.input, "ordinary prompt");
+    assert_eq!(ui_state.prompt_plain_text(), "ordinary prompt");
 
     app.submit(
         "/fast status".to_string(),

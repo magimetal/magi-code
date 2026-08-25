@@ -4,9 +4,7 @@ use super::*;
 fn render_uses_matrix_green_palette() {
     let mut state = MissionControlState {
         status: "ready".to_string(),
-        input: "scan".to_string(),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("scan", 0, true),
         ..Default::default()
     };
     state.apply_output_event(&OutputEvent::AssistantDelta {
@@ -22,14 +20,16 @@ fn render_uses_matrix_green_palette() {
     assert_eq!(buffer[footer_version].fg, MATRIX_GREEN.green_bright);
     assert_eq!(buffer[footer_version].bg, MATRIX_GREEN.background);
 
-    let transcript_text = find_text(buffer, "hello").unwrap();
-    assert_eq!(buffer[transcript_text].fg, MATRIX_GREEN.text);
-    assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.panel);
-
-    let cursor = find_text(buffer, "█").unwrap();
-    assert_eq!(buffer[cursor].fg, MATRIX_GREEN.green_neon);
-    assert_eq!(buffer[cursor].bg, MATRIX_GREEN.background);
-
+    let prompt_area = layout_for(Rect::new(0, 0, 100, 24), &state).prompt;
+    let prompt_text_area = content_text_area_for_pane(TuiPane::Prompt, prompt_area);
+    assert_eq!(
+        state.prompt_editor.rendered_cursor_position(),
+        Some(ratatui::layout::Position::new(
+            prompt_text_area.x,
+            prompt_text_area.y,
+        ))
+    );
+    assert!(find_text(buffer, "█").is_none());
     let status = find_text(buffer, "ready").unwrap();
     assert_eq!(buffer[status].fg, MATRIX_GREEN.green_bright);
     assert_eq!(buffer[status].bg, MATRIX_GREEN.background);
@@ -50,9 +50,7 @@ fn render_fills_full_frame_with_opaque_background() {
 #[test]
 fn render_focus_group_controls_pane_borders() {
     let mut state = MissionControlState {
-        input: "ready".to_string(),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("ready", 0, true),
         ..Default::default()
     };
     state.apply_output_event(&OutputEvent::AssistantDelta {
@@ -224,9 +222,7 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
 #[test]
 fn render_pane_background_stays_base_inside_borders() {
     let state = MissionControlState {
-        input: "ready".to_string(),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
+        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("ready", 0, true),
         ..Default::default()
     };
     let backend = TestBackend::new(100, 24);

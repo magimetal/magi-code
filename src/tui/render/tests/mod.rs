@@ -32,8 +32,7 @@ fn assert_square_corners(buffer: &Buffer, area: Rect) {
 
 fn state_with_autocomplete() -> MissionControlState {
     let mut state = MissionControlState {
-        input: "/n".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: crate::tui::state::PromptEditor::new("/n", 2),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };

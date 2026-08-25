@@ -4,7 +4,6 @@ use std::io;
 const INPUT_POLL_IDLE_TIMEOUT: Duration = Duration::from_millis(100);
 const INPUT_POLL_DRAIN_TIMEOUT: Duration = Duration::ZERO;
 const INPUT_SEND_TIMEOUT: Duration = Duration::from_millis(10);
-const KEY_BURST_CHUNK_SIZE: usize = 256;
 const WINDOWS_KEY_BURST_GAP_TIMEOUT: Duration = Duration::from_millis(10);
 
 fn key_burst_gap_timeout() -> Option<Duration> {
@@ -16,7 +15,8 @@ fn key_burst_gap_timeout() -> Option<Duration> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TerminalInputEvent {
     Event(crossterm::event::Event),
-    KeyBurst(Vec<crossterm::event::KeyEvent>),
+    KeyBurst(String),
+    KeyBurstTooLarge,
 }
 
 enum TerminalInputCommand {
@@ -129,13 +129,17 @@ fn send_event(
 }
 
 fn key_run_event(
-    keys: Vec<crossterm::event::KeyEvent>,
+    first: crossterm::event::KeyEvent,
     confirmed_burst: bool,
+    normalizer: crate::tui::state::PromptTextNormalizer,
 ) -> TerminalInputEvent {
-    if confirmed_burst {
-        TerminalInputEvent::KeyBurst(keys)
-    } else {
-        TerminalInputEvent::Event(crossterm::event::Event::Key(keys[0]))
+    if !confirmed_burst {
+        return TerminalInputEvent::Event(crossterm::event::Event::Key(first));
+    }
+
+    match normalizer.finish() {
+        Ok(text) => TerminalInputEvent::KeyBurst(text),
+        Err(_) => TerminalInputEvent::KeyBurstTooLarge,
     }
 }
 
@@ -198,76 +202,75 @@ fn run_input_reader<R>(
             continue;
         }
 
-        let mut keys = vec![first];
+        let mut normalizer = crate::tui::state::PromptTextNormalizer::new();
+        normalizer.push_char(
+            crate::tui::input::text_char_for_key_burst(first)
+                .expect("is_burst_key checked the first key"),
+        );
         let mut confirmed_burst = false;
         let mut queue_drained = false;
-        loop {
-            while keys.len() < KEY_BURST_CHUNK_SIZE {
-                match reader.poll(burst_gap_timeout.unwrap_or(INPUT_POLL_DRAIN_TIMEOUT)) {
-                    Ok(true) => {
-                        let next = match reader.read() {
-                            Ok(event) => event,
-                            Err(_) => {
-                                if !send_event(
-                                    &sender,
-                                    key_run_event(keys, confirmed_burst),
-                                    &shutdown,
-                                ) {
-                                    break 'input;
-                                }
-                                break 'input;
-                            }
-                        };
-                        match next {
-                            crossterm::event::Event::Key(key) if is_burst_key(key) => {
-                                confirmed_burst = true;
-                                keys.push(key);
-                            }
-                            other => {
-                                pending = Some(other);
-                                break;
-                            }
-                        }
-                    }
-                    Ok(false) => {
-                        queue_drained = true;
-                        break;
-                    }
-                    Err(_) => {
-                        if !send_event(&sender, key_run_event(keys, confirmed_burst), &shutdown) {
-                            break 'input;
-                        }
-                        break 'input;
-                    }
-                }
-            }
+        let mut reader_failed = false;
 
-            let chunk_full = keys.len() == KEY_BURST_CHUNK_SIZE;
-            if !send_event(&sender, key_run_event(keys, confirmed_burst), &shutdown) {
+        loop {
+            // A logical burst is collected as one atomic event. Check shutdown
+            // between every reader operation so a continuous stream cannot
+            // keep Drop waiting for the burst to end.
+            if shutdown.load(Ordering::SeqCst) {
                 break 'input;
             }
-            if pending.is_some() || queue_drained || !chunk_full {
-                break;
-            }
-
             match reader.poll(burst_gap_timeout.unwrap_or(INPUT_POLL_DRAIN_TIMEOUT)) {
-                Ok(true) => match reader.read() {
-                    Ok(crossterm::event::Event::Key(key)) if is_burst_key(key) => {
-                        keys = vec![key];
-                        confirmed_burst = true;
+                Ok(true) => {
+                    if shutdown.load(Ordering::SeqCst) {
+                        break 'input;
                     }
-                    Ok(other) => {
-                        pending = Some(other);
-                        break;
+                    let next = match reader.read() {
+                        Ok(event) => event,
+                        Err(_) => {
+                            reader_failed = true;
+                            break;
+                        }
+                    };
+                    match next {
+                        crossterm::event::Event::Key(key) if is_burst_key(key) => {
+                            confirmed_burst = true;
+                            normalizer.push_char(
+                                crate::tui::input::text_char_for_key_burst(key)
+                                    .expect("is_burst_key checked the next key"),
+                            );
+                        }
+                        other => {
+                            pending = Some(other);
+                            break;
+                        }
                     }
-                    Err(_) => break 'input,
-                },
+                }
                 Ok(false) => {
                     queue_drained = true;
                     break;
                 }
-                Err(_) => break 'input,
+                Err(_) => {
+                    reader_failed = true;
+                    break;
+                }
             }
+        }
+
+        // Do not turn the accumulated prefix into an event after shutdown.
+        // The reader-failure path below intentionally still forwards a
+        // complete burst when shutdown was not requested.
+        if shutdown.load(Ordering::SeqCst) {
+            break 'input;
+        }
+
+        if !send_event(
+            &sender,
+            key_run_event(first, confirmed_burst, normalizer),
+            &shutdown,
+        ) {
+            break 'input;
+        }
+        if reader_failed {
+            break 'input;
         }
         poll_timeout = if queue_drained {
             INPUT_POLL_IDLE_TIMEOUT
@@ -426,6 +429,34 @@ mod tests {
         }
     }
 
+    struct BurstBoundaryReader {
+        events: VecDeque<Event>,
+        collection_started: Sender<()>,
+        release_collection: Receiver<()>,
+        collection_released: bool,
+    }
+
+    impl TerminalEventReader for BurstBoundaryReader {
+        fn poll(&mut self, _timeout: Duration) -> io::Result<bool> {
+            if self.events.len() == 1 && !self.collection_released {
+                self.collection_started
+                    .send(())
+                    .map_err(|_| io::Error::other("collection-start signal disconnected"))?;
+                self.release_collection
+                    .recv()
+                    .map_err(|_| io::Error::other("collection release disconnected"))?;
+                self.collection_released = true;
+            }
+            Ok(!self.events.is_empty())
+        }
+
+        fn read(&mut self) -> io::Result<Event> {
+            self.events
+                .pop_front()
+                .ok_or_else(|| io::Error::other("burst reader has no event"))
+        }
+    }
+
     #[test]
     fn flush_ack_follows_delayed_terminal_input() {
         let bridge = TerminalInputBridge::spawn_with_reader(DelayedSingleEventReader {
@@ -438,6 +469,50 @@ mod tests {
         assert_eq!(
             bridge.receiver.try_recv().unwrap(),
             TerminalInputEvent::Event(key_event('x'))
+        );
+    }
+
+    #[test]
+    fn flush_ack_waits_for_complete_logical_burst() {
+        let (collection_started_sender, collection_started_receiver) = bounded(1);
+        let (release_sender, release_receiver) = bounded(1);
+        let bridge = TerminalInputBridge::spawn_with_reader_and_burst_timeout(
+            BurstBoundaryReader {
+                events: VecDeque::from([key_event('a'), key_event('b')]),
+                collection_started: collection_started_sender,
+                release_collection: release_receiver,
+                collection_released: false,
+            },
+            Some(WINDOWS_KEY_BURST_GAP_TIMEOUT),
+        );
+
+        collection_started_receiver.recv().unwrap();
+        let flush_ack = match bridge.flush() {
+            Some(ack) => ack,
+            None => {
+                release_sender.send(()).unwrap();
+                panic!("flush command should be accepted");
+            }
+        };
+        let ack_was_pending = matches!(
+            flush_ack.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Empty)
+        );
+
+        release_sender.send(()).unwrap();
+        assert_eq!(
+            bridge
+                .receiver
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap(),
+            TerminalInputEvent::KeyBurst("ab".to_owned())
+        );
+        if ack_was_pending {
+            flush_ack.recv_timeout(Duration::from_secs(1)).unwrap();
+        }
+        assert!(
+            ack_was_pending,
+            "flush was acknowledged before the complete burst was forwarded"
         );
     }
 
@@ -516,6 +591,80 @@ mod tests {
         }
     }
 
+    struct ContinuousBurstShutdownReader {
+        collection_started: Sender<()>,
+        release_collection: Receiver<()>,
+        second_key_read: Sender<()>,
+        release_second_key: Receiver<()>,
+        extra_poll: Sender<()>,
+        release_extra_poll: Receiver<()>,
+        reads: usize,
+        collection_released: bool,
+        extra_poll_released: bool,
+    }
+
+    impl TerminalEventReader for ContinuousBurstShutdownReader {
+        fn poll(&mut self, _timeout: Duration) -> io::Result<bool> {
+            if self.reads == 1 && !self.collection_released {
+                self.collection_started
+                    .send(())
+                    .map_err(|_| io::Error::other("collection-start signal disconnected"))?;
+                self.release_collection
+                    .recv()
+                    .map_err(|_| io::Error::other("collection release disconnected"))?;
+                self.collection_released = true;
+            }
+            if self.reads >= 2 && !self.extra_poll_released {
+                self.extra_poll
+                    .send(())
+                    .map_err(|_| io::Error::other("extra-poll signal disconnected"))?;
+                self.release_extra_poll
+                    .recv()
+                    .map_err(|_| io::Error::other("extra-poll release disconnected"))?;
+                self.extra_poll_released = true;
+                return Ok(false);
+            }
+            Ok(true)
+        }
+
+        fn read(&mut self) -> io::Result<Event> {
+            self.reads += 1;
+            match self.reads {
+                1 => Ok(key_event('a')),
+                2 => {
+                    self.second_key_read
+                        .send(())
+                        .map_err(|_| io::Error::other("second-key signal disconnected"))?;
+                    self.release_second_key
+                        .recv()
+                        .map_err(|_| io::Error::other("second-key release disconnected"))?;
+                    Ok(key_event('b'))
+                }
+                _ => Ok(key_event('c')),
+            }
+        }
+    }
+
+    struct ShutdownBurstThreadGuard {
+        shutdown: Arc<AtomicBool>,
+        release_collection: Sender<()>,
+        release_second_key: Sender<()>,
+        release_extra_poll: Sender<()>,
+        handle: Option<JoinHandle<()>>,
+    }
+
+    impl Drop for ShutdownBurstThreadGuard {
+        fn drop(&mut self) {
+            self.shutdown.store(true, Ordering::SeqCst);
+            let _ = self.release_collection.try_send(());
+            let _ = self.release_second_key.try_send(());
+            let _ = self.release_extra_poll.try_send(());
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
     fn finished_events(bridge: &TerminalInputBridge) -> Vec<TerminalInputEvent> {
         while !bridge.handle.as_ref().unwrap().is_finished() {
             thread::yield_now();
@@ -562,6 +711,77 @@ mod tests {
             command_receiver,
             shutdown,
             None,
+        );
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn shutdown_during_continuous_burst_abandons_partial_event() {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let (collection_started_sender, collection_started_receiver) = bounded(1);
+        let (release_collection_sender, release_collection_receiver) = bounded(1);
+        let (second_key_read_sender, second_key_read_receiver) = bounded(1);
+        let (release_second_key_sender, release_second_key_receiver) = bounded(1);
+        let (extra_poll_sender, extra_poll_receiver) = bounded(1);
+        let _extra_poll_observer = extra_poll_sender.clone();
+        let (release_extra_poll_sender, release_extra_poll_receiver) = bounded(1);
+        let (sender, receiver) = bounded(1);
+        let (_command_sender, command_receiver) = bounded(1);
+        let (finished_sender, finished_receiver) = bounded(1);
+        let thread_shutdown = Arc::clone(&shutdown);
+        let handle = thread::spawn(move || {
+            run_input_reader(
+                ContinuousBurstShutdownReader {
+                    collection_started: collection_started_sender,
+                    release_collection: release_collection_receiver,
+                    second_key_read: second_key_read_sender,
+                    release_second_key: release_second_key_receiver,
+                    extra_poll: extra_poll_sender,
+                    release_extra_poll: release_extra_poll_receiver,
+                    reads: 0,
+                    collection_released: false,
+                    extra_poll_released: false,
+                },
+                sender,
+                command_receiver,
+                thread_shutdown,
+                Some(WINDOWS_KEY_BURST_GAP_TIMEOUT),
+            );
+            finished_sender.send(()).unwrap();
+        });
+        let guard = ShutdownBurstThreadGuard {
+            shutdown: Arc::clone(&shutdown),
+            release_collection: release_collection_sender.clone(),
+            release_second_key: release_second_key_sender.clone(),
+            release_extra_poll: release_extra_poll_sender.clone(),
+            handle: Some(handle),
+        };
+
+        collection_started_receiver.recv().unwrap();
+        release_collection_sender.send(()).unwrap();
+        second_key_read_receiver.recv().unwrap();
+        shutdown.store(true, Ordering::SeqCst);
+        release_second_key_sender.send(()).unwrap();
+
+        let mut stopped_at_shutdown_boundary = false;
+        crossbeam_channel::select! {
+            recv(finished_receiver) -> result => {
+                result.unwrap();
+                stopped_at_shutdown_boundary = true;
+            }
+            recv(extra_poll_receiver) -> result => {
+                result.unwrap();
+            }
+        }
+        if !stopped_at_shutdown_boundary {
+            release_extra_poll_sender.send(()).unwrap();
+            finished_receiver.recv().unwrap();
+        }
+
+        drop(guard);
+        assert!(
+            stopped_at_shutdown_boundary,
+            "reader continued accumulating after shutdown"
         );
         assert!(receiver.try_recv().is_err());
     }
@@ -642,13 +862,10 @@ mod tests {
         let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
         let events = finished_events(&bridge);
 
-        let TerminalInputEvent::KeyBurst(keys) = &events[0] else {
+        let TerminalInputEvent::KeyBurst(text) = &events[0] else {
             panic!("expected key burst");
         };
-        assert_eq!(
-            crate::tui::input::text_for_key_burst(keys).as_deref(),
-            Some("aé\t\n界")
-        );
+        assert_eq!(text, "aé\t\n界");
         assert_eq!(events.len(), 1);
     }
 
@@ -667,37 +884,88 @@ mod tests {
         let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
         let events = finished_events(&bridge);
 
-        assert!(
-            matches!(&events[0], TerminalInputEvent::KeyBurst(keys) if crate::tui::input::text_for_key_burst(keys).as_deref() == Some("ab"))
-        );
+        assert!(matches!(&events[0], TerminalInputEvent::KeyBurst(text) if text == "ab"));
         assert_eq!(events[1], TerminalInputEvent::Event(resize));
-        assert!(
-            matches!(&events[2], TerminalInputEvent::KeyBurst(keys) if crate::tui::input::text_for_key_burst(keys).as_deref() == Some("cd"))
-        );
+        assert!(matches!(&events[2], TerminalInputEvent::KeyBurst(text) if text == "cd"));
     }
 
     #[test]
-    fn large_burst_chunks_without_loss() {
+    fn large_burst_emits_one_bounded_event_without_loss() {
         let observed = Arc::new(Mutex::new(Vec::new()));
-        let expected = KEY_BURST_CHUNK_SIZE * 4 + 7;
+        let expected = 256 * 4 + 7;
         let mut steps = VecDeque::new();
         for _ in 0..expected {
             steps.push_back(Ok(Some(key_event('x'))));
         }
         steps.push_back(Err(io::Error::other("done")));
         let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
-        let text: String = finished_events(&bridge)
-            .iter()
-            .map(|event| match event {
-                TerminalInputEvent::KeyBurst(keys) => {
-                    crate::tui::input::text_for_key_burst(keys).unwrap()
-                }
-                TerminalInputEvent::Event(_) => String::new(),
-            })
-            .collect();
+        let events = finished_events(&bridge);
 
-        assert_eq!(text.len(), expected);
-        assert!(text.bytes().all(|byte| byte == b'x'));
+        assert!(
+            matches!(&events[..], [TerminalInputEvent::KeyBurst(text)] if text.len() == expected)
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, TerminalInputEvent::KeyBurst(_)))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn exact_normalized_burst_cap_is_accepted() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let mut steps = VecDeque::new();
+        for _ in 0..crate::tui::state::MAX_PROMPT_BYTES {
+            steps.push_back(Ok(Some(key_event('x'))));
+        }
+        steps.push_back(Err(io::Error::other("done")));
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+
+        assert!(matches!(
+            finished_events(&bridge).as_slice(),
+            [TerminalInputEvent::KeyBurst(text)] if text.len() == crate::tui::state::MAX_PROMPT_BYTES
+        ));
+    }
+
+    #[test]
+    fn normalized_burst_over_cap_emits_only_oversized_marker() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let mut steps = VecDeque::new();
+        for _ in 0..=crate::tui::state::MAX_PROMPT_BYTES {
+            steps.push_back(Ok(Some(key_event('x'))));
+        }
+        steps.push_back(Err(io::Error::other("done")));
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+
+        assert_eq!(
+            finished_events(&bridge),
+            vec![TerminalInputEvent::KeyBurstTooLarge]
+        );
+    }
+
+    #[test]
+    fn oversized_burst_preserves_following_non_text_order() {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let mut steps = VecDeque::new();
+        for _ in 0..(crate::tui::state::MAX_PROMPT_BYTES / 2 + 1) {
+            steps.push_back(Ok(Some(key_event('é'))));
+        }
+        steps.push_back(Ok(Some(Event::Resize(100, 30))));
+        steps.push_back(Ok(Some(key_event('c'))));
+        steps.push_back(Ok(Some(key_event('d'))));
+        steps.push_back(Err(io::Error::other("done")));
+        let bridge = spawn_with_paste_fallback(ScriptedReader::new(steps, observed));
+
+        assert!(matches!(
+            finished_events(&bridge).as_slice(),
+            [
+                TerminalInputEvent::KeyBurstTooLarge,
+                TerminalInputEvent::Event(Event::Resize(100, 30)),
+                TerminalInputEvent::KeyBurst(text)
+            ] if text == "cd"
+        ));
     }
 
     #[test]
@@ -750,8 +1018,6 @@ mod tests {
                 INPUT_POLL_IDLE_TIMEOUT,
             ]
         );
-        assert!(
-            matches!(&events[..], [TerminalInputEvent::KeyBurst(keys)] if crate::tui::input::text_for_key_burst(keys).as_deref() == Some("ab"))
-        );
+        assert!(matches!(&events[..], [TerminalInputEvent::KeyBurst(text)] if text == "ab"));
     }
 }

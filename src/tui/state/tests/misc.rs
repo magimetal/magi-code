@@ -212,17 +212,27 @@ fn reset_context_for_model_switch_hides_unknown_usage() {
 
 #[test]
 fn unicode_width_drives_wrapping_and_prompt_vertical_movement() {
-    assert_eq!(prompt::visual_rows("界界a", 4), 2);
-    assert_eq!(prompt::visual_rows("e\u{301}e", 2), 1);
+    assert_eq!(PromptEditor::new("界界a", 0).visual_rows(4), 2);
+    assert_eq!(PromptEditor::new("e\u{301}e", 0).visual_rows(2), 1);
 
     let mut state = MissionControlState {
-        input: "a界b".to_string(),
-        prompt_cursor: "a".len(),
+        prompt_editor: PromptEditor::new("a界b", "a".len()),
         ..Default::default()
     };
+    let area = ratatui::layout::Rect::new(0, 0, 8, 20);
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height))
+            .unwrap();
+    terminal
+        .draw(|frame| crate::tui::render::draw(frame, &state))
+        .unwrap();
     state.move_prompt_cursor_down(2, 3);
-    assert_eq!(state.prompt_cursor, "a界b".len());
-    assert!(state.input.is_char_boundary(state.prompt_cursor));
+    assert_eq!(state.prompt_cursor(), "a界b".len());
+    assert!(
+        state
+            .prompt_plain_text()
+            .is_char_boundary(state.prompt_cursor())
+    );
 }
 
 #[test]
@@ -371,193 +381,129 @@ fn assistant_streaming_redactor_resets_after_completion_cancel_and_session_reset
 fn prompt_cursor_toggle_only_blinks_when_prompt_focused_and_empty() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
         ..Default::default()
     };
     state.toggle_prompt_cursor();
-    assert!(!state.prompt_cursor_visible);
+    assert!(!state.prompt_cursor_visible());
     state.toggle_prompt_cursor();
-    assert!(state.prompt_cursor_visible);
+    assert!(state.prompt_cursor_visible());
 
-    state.input = "hello".to_string();
+    state.set_prompt_text("hello", "hello".len());
     state.toggle_prompt_cursor();
-    assert!(state.prompt_cursor_visible);
+    assert!(state.prompt_cursor_visible());
 
     state.focus_activity_tree();
     state.toggle_prompt_cursor();
-    assert!(!state.prompt_cursor_visible);
+    assert!(!state.prompt_cursor_visible());
 }
 
 #[test]
-fn prompt_text_renders_cursor_only_when_focused_and_visible() {
+fn prompt_text_and_cursor_visibility_stay_in_the_editor() {
     let mut state = MissionControlState {
-        input: "abcd".to_string(),
+        prompt_editor: PromptEditor::new_with_visibility("abcd", 2, true),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
-        prompt_cursor: 2,
         ..Default::default()
     };
-    assert_eq!(state.prompt_text(), "ab█cd");
+    assert_eq!(state.prompt_plain_text(), "abcd");
+    assert_eq!(state.prompt_cursor(), 2);
+    assert!(state.prompt_cursor_visible());
 
-    state.prompt_cursor_visible = false;
-    assert_eq!(state.prompt_text(), "abcd");
-    assert_eq!(state.prompt_visual_rows(3), 2);
+    state.set_prompt_cursor_visible(false);
+    assert!(!state.prompt_cursor_visible());
+    assert_eq!(state.prompt_plain_text(), "abcd");
 
     state.focus_activity_tree();
-    state.prompt_cursor_visible = true;
-    assert_eq!(state.prompt_text(), "abcd");
-
+    assert!(!state.prompt_cursor_visible());
     state.focus_prompt();
-    state.input.clear();
-    state.prompt_cursor = 0;
-    state.prompt_cursor_visible = false;
-    assert_eq!(state.prompt_text(), "");
-    state.prompt_cursor_visible = true;
-    assert_eq!(state.prompt_text(), "█");
+    assert!(state.prompt_cursor_visible());
 }
-
 #[test]
-fn prompt_cell_mapping_accounts_for_visible_cursor_before_text() {
+fn prompt_visible_rows_are_capped_without_changing_visual_measurement() {
     let state = MissionControlState {
-        input: "abcd".to_string(),
+        prompt_editor: PromptEditor::new_with_visibility(&"x".repeat(16), 0, true),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
-        prompt_cursor: 1,
-        ..Default::default()
-    };
-
-    assert_eq!(state.prompt_text(), "a█bcd");
-    assert_eq!(state.prompt_text_position_for_cell(0, 1, 1, 20).byte, 1);
-    assert_eq!(state.prompt_text_position_for_cell(0, 2, 1, 20).byte, 1);
-    assert_eq!(state.prompt_text_position_for_cell(0, 3, 1, 20).byte, 2);
-
-    let hidden = MissionControlState {
-        prompt_cursor_visible: false,
-        ..state
-    };
-    assert_eq!(hidden.prompt_text(), "abcd");
-    assert_eq!(hidden.prompt_text_position_for_cell(0, 2, 1, 20).byte, 2);
-}
-
-#[test]
-fn prompt_visible_rows_grow_to_five_and_then_tail_scroll() {
-    let state = MissionControlState {
-        input: "x".repeat(16),
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
         ..Default::default()
     };
     assert_eq!(state.prompt_visual_rows(10), 2);
     assert_eq!(state.prompt_visible_rows(10), 2);
-    assert_eq!(state.prompt_render_scroll(2, 10), 0);
 
     let state = MissionControlState {
-        input: "x".repeat(64),
+        prompt_editor: PromptEditor::new_with_visibility(&"x".repeat(64), 0, true),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_cursor_visible: true,
         ..Default::default()
     };
     assert_eq!(state.prompt_visual_rows(10), 7);
     assert_eq!(state.prompt_visible_rows(10), MAX_PROMPT_VISIBLE_ROWS);
-    assert_eq!(state.prompt_render_scroll(MAX_PROMPT_VISIBLE_ROWS, 10), 0);
+}
+#[test]
+fn prompt_submit_restore_preserves_the_textarea_snapshot() {
+    let mut state = MissionControlState {
+        prompt_editor: PromptEditor::new("hello\nworld", 3),
+        ..Default::default()
+    };
+    state.prompt_editor.start_selection_at(0);
+    state.prompt_editor.update_selection_at(5);
+
+    assert_eq!(state.take_prompt_for_submit(), "hello\nworld");
+    assert!(state.prompt_plain_text().is_empty());
+    assert_eq!(state.prompt_cursor(), 0);
+
+    state.restore_rejected_prompt("ignored fallback".to_string());
+    assert_eq!(state.prompt_plain_text(), "hello\nworld");
+    assert_eq!(state.prompt_cursor(), 5);
+    assert_eq!(
+        state.prompt_editor.selection_text().as_deref(),
+        Some("hello")
+    );
 }
 
 #[test]
 fn prompt_left_right_move_by_char_boundaries() {
     let mut state = MissionControlState {
-        input: "aé界".to_string(),
-        prompt_cursor: "aé界".len(),
+        prompt_editor: PromptEditor::new("aé界", "aé界".len()),
         ..Default::default()
     };
 
     state.move_prompt_cursor_left(3, 10);
-    assert_eq!(state.prompt_cursor, "aé".len());
+    assert_eq!(state.prompt_cursor(), "aé".len());
     state.move_prompt_cursor_left(3, 10);
-    assert_eq!(state.prompt_cursor, "a".len());
+    assert_eq!(state.prompt_cursor(), "a".len());
     state.move_prompt_cursor_right(3, 10);
-    assert_eq!(state.prompt_cursor, "aé".len());
-    assert!(state.input.is_char_boundary(state.prompt_cursor));
+    assert_eq!(state.prompt_cursor(), "aé".len());
+    assert!(
+        state
+            .prompt_plain_text()
+            .is_char_boundary(state.prompt_cursor())
+    );
 }
 
 #[test]
 fn prompt_insert_backspace_delete_at_cursor() {
     let mut state = MissionControlState {
-        input: "ac界".to_string(),
-        prompt_cursor: "a".len(),
+        prompt_editor: PromptEditor::new("ac界", "a".len()),
         ..Default::default()
     };
 
     state.insert_prompt_char('é', 3, 10);
-    assert_eq!(state.input, "aéc界");
-    assert_eq!(state.prompt_cursor, "aé".len());
+    assert_eq!(state.prompt_plain_text(), "aéc界");
+    assert_eq!(state.prompt_cursor(), "aé".len());
     state.delete_prompt_char(3, 10);
-    assert_eq!(state.input, "aé界");
+    assert_eq!(state.prompt_plain_text(), "aé界");
     state.backspace_prompt_char(3, 10);
-    assert_eq!(state.input, "a界");
-    assert_eq!(state.prompt_cursor, "a".len());
+    assert_eq!(state.prompt_plain_text(), "a界");
+    assert_eq!(state.prompt_cursor(), "a".len());
 }
 
 #[test]
 fn prompt_visual_rows_count_explicit_newlines_and_trailing_empty_row() {
     let state = MissionControlState {
-        input: "ab\ncd\n".to_string(),
+        prompt_editor: PromptEditor::new("ab\ncd\n", 0),
         focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
         ..Default::default()
     };
 
     assert_eq!(state.prompt_visual_rows(10), 3);
     assert_eq!(state.prompt_visible_rows(10), 3);
-}
-
-#[test]
-fn prompt_cursor_auto_reveal_supports_explicit_newlines() {
-    let mut state = MissionControlState {
-        input: "a\nb\nc".to_string(),
-        prompt_cursor: "a\nb\nc".len(),
-        ..Default::default()
-    };
-
-    state.ensure_prompt_cursor_visible(2, 10);
-    assert_eq!(state.prompt_offset(), 1);
-}
-
-#[test]
-fn prompt_cursor_auto_reveal_scrolls_above_and_below_fold() {
-    let mut state = MissionControlState {
-        input: "x".repeat(20),
-        prompt_cursor: 0,
-        ..Default::default()
-    };
-
-    state.ensure_prompt_cursor_visible(2, 4);
-    assert_eq!(state.prompt_offset(), 0);
-    state.prompt_cursor = 18;
-    state.ensure_prompt_cursor_visible(2, 4);
-    assert_eq!(state.prompt_offset(), 3);
-}
-
-#[test]
-fn prompt_submit_or_clear_resets_display_only_editor_state() {
-    let mut state = MissionControlState {
-        input: "hello".to_string(),
-        prompt_cursor: 2,
-        prompt_target_column: Some(1),
-        ..Default::default()
-    };
-    assert_eq!(state.take_prompt_for_submit(), "hello");
-    assert_eq!(state.prompt_cursor, 0);
-    assert_eq!(state.prompt_offset(), 0);
-    assert_eq!(state.prompt_target_column, None);
-
-    state.input = "again".to_string();
-    state.prompt_cursor = 4;
-    state.set_scroll_offset(&state.scroll_views.prompt, 1);
-    state.prompt_target_column = Some(2);
-    state.clear_prompt_input();
-    assert!(state.input.is_empty());
-    assert_eq!(state.prompt_cursor, 0);
-    assert_eq!(state.prompt_offset(), 0);
-    assert_eq!(state.prompt_target_column, None);
 }
 
 #[test]
@@ -684,8 +630,7 @@ fn interleaved_assistant_tool_assistant_ordering_is_readable() {
 #[test]
 fn autocomplete_filters_prefix_for_first_slash_token() {
     let mut state = MissionControlState {
-        input: "/n".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: PromptEditor::new("/n", 2),
         ..Default::default()
     };
     state.recompute_autocomplete(&autocomplete_candidates());
@@ -701,15 +646,13 @@ fn autocomplete_hides_at_first_whitespace_delimiter_but_shows_at_token_eof() {
     let candidates = autocomplete_candidates();
     let input = "/mo extra";
     let mut state = MissionControlState {
-        input: input.to_string(),
-        prompt_cursor: "/n".len(),
+        prompt_editor: PromptEditor::new(input, "/n".len()),
         ..Default::default()
     };
     state.recompute_autocomplete(&candidates);
     assert!(state.autocomplete.is_none());
 
-    state.input = "/n".to_string();
-    state.prompt_cursor = state.input.len();
+    state.set_prompt_text("/n", "/n".len());
     state.recompute_autocomplete(&candidates);
     assert!(state.autocomplete_visible());
 }
@@ -719,8 +662,7 @@ fn autocomplete_hides_for_non_slash_leading_space_later_token_no_matches_and_dis
     let candidates = autocomplete_candidates();
     for input in ["mo", " /mo", "/mo extra"] {
         let mut state = MissionControlState {
-            input: input.to_string(),
-            prompt_cursor: input.len(),
+            prompt_editor: PromptEditor::new(input, input.len()),
             ..Default::default()
         };
         state.recompute_autocomplete(&candidates);
@@ -728,16 +670,14 @@ fn autocomplete_hides_for_non_slash_leading_space_later_token_no_matches_and_dis
     }
 
     let mut state = MissionControlState {
-        input: "/zz".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: PromptEditor::new("/zz", 2),
         ..Default::default()
     };
     state.recompute_autocomplete(&candidates);
     assert!(state.autocomplete.is_none());
 
     let mut state = MissionControlState {
-        input: "/q".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: PromptEditor::new("/q", 2),
         ..Default::default()
     };
     state.recompute_autocomplete(&candidates);
@@ -750,14 +690,13 @@ fn autocomplete_hides_for_non_slash_leading_space_later_token_no_matches_and_dis
 #[test]
 fn autocomplete_accept_replaces_token_byte_safely_and_preserves_surrounding_text() {
     let mut state = MissionControlState {
-        input: "/ne café".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: PromptEditor::new("/ne café", 2),
         ..Default::default()
     };
     state.recompute_autocomplete(&autocomplete_candidates());
-    assert!(state.accept_autocomplete(1, 80));
-    assert_eq!(state.input, "/new café");
-    assert_eq!(state.prompt_cursor, "/new".len());
+    assert_eq!(state.accept_autocomplete(1, 80), PromptEditResult::Changed);
+    assert_eq!(state.prompt_plain_text(), "/new café");
+    assert_eq!(state.prompt_cursor(), "/new".len());
     assert!(state.autocomplete.is_none());
 }
 
@@ -765,8 +704,7 @@ fn autocomplete_accept_replaces_token_byte_safely_and_preserves_surrounding_text
 fn autocomplete_clears_on_prompt_clear_and_submit() {
     let candidates = autocomplete_candidates();
     let mut state = MissionControlState {
-        input: "/n".to_string(),
-        prompt_cursor: 2,
+        prompt_editor: PromptEditor::new("/n", 2),
         ..Default::default()
     };
     state.recompute_autocomplete(&candidates);
@@ -774,8 +712,7 @@ fn autocomplete_clears_on_prompt_clear_and_submit() {
     state.clear_prompt_input();
     assert!(state.autocomplete.is_none());
 
-    state.input = "/n".to_string();
-    state.prompt_cursor = 3;
+    state.set_prompt_text("/n", 3);
     state.recompute_autocomplete(&candidates);
     assert!(state.autocomplete_visible());
     assert_eq!(state.take_prompt_for_submit(), "/n");
@@ -783,16 +720,57 @@ fn autocomplete_clears_on_prompt_clear_and_submit() {
 }
 
 #[test]
+fn oversized_prompt_edit_sets_exact_status_without_mutating_editor() {
+    let text = "x".repeat(MAX_PROMPT_BYTES);
+    let mut state = MissionControlState {
+        prompt_editor: PromptEditor::new(&text, text.len()),
+        focus_pane: TuiFocusPane::Prompt,
+        status: "previous status".to_string(),
+        ..Default::default()
+    };
+    let before_cursor = state.prompt_cursor();
+
+    assert_eq!(
+        state.insert_prompt_str("y", 1, 80),
+        PromptEditResult::RejectedTooLarge
+    );
+    assert_eq!(state.prompt_plain_text(), text);
+    assert_eq!(state.prompt_cursor(), before_cursor);
+    assert_eq!(state.status, PROMPT_TOO_LARGE_STATUS);
+}
+
+#[test]
+fn rejected_autocomplete_acceptance_preserves_suggestions_and_editor() {
+    let text = format!("/n {}", "x".repeat(MAX_PROMPT_BYTES - 3));
+    let mut state = MissionControlState {
+        prompt_editor: PromptEditor::new(&text, 1),
+        focus_pane: TuiFocusPane::Prompt,
+        ..Default::default()
+    };
+    state.recompute_autocomplete(&autocomplete_candidates());
+    let autocomplete_before = state.autocomplete.clone();
+    let cursor_before = state.prompt_cursor();
+
+    assert_eq!(
+        state.accept_autocomplete(1, 80),
+        PromptEditResult::RejectedTooLarge
+    );
+    assert_eq!(state.prompt_plain_text(), text);
+    assert_eq!(state.prompt_cursor(), cursor_before);
+    assert_eq!(state.autocomplete, autocomplete_before);
+    assert_eq!(state.status, PROMPT_TOO_LARGE_STATUS);
+}
+
+#[test]
 fn autocomplete_fuzzy_matches_file_tokens_anywhere_in_prompt() {
     let mut state = MissionControlState {
-        input: "please inspect @tuiac".to_string(),
-        prompt_cursor: "please inspect @tuiac".len(),
+        prompt_editor: PromptEditor::new("please inspect @tuiac", "please inspect @tuiac".len()),
         ..Default::default()
     };
     state.recompute_autocomplete(&file_autocomplete_candidates());
     let autocomplete = state.autocomplete.as_ref().unwrap();
     assert_eq!(autocomplete.token_start, "please inspect ".len());
-    assert_eq!(autocomplete.token_end, state.input.len());
+    assert_eq!(autocomplete.token_end, state.prompt_plain_text().len());
     assert_eq!(
         autocomplete.candidates[0].name,
         "src/tui/input/autocomplete.rs"
@@ -804,24 +782,22 @@ fn autocomplete_fuzzy_matches_file_tokens_anywhere_in_prompt() {
 fn autocomplete_file_token_accepts_with_trailing_space_only_at_end() {
     let candidates = file_autocomplete_candidates();
     let mut state = MissionControlState {
-        input: "see @read".to_string(),
-        prompt_cursor: "see @read".len(),
+        prompt_editor: PromptEditor::new("see @read", "see @read".len()),
         ..Default::default()
     };
     state.recompute_autocomplete(&candidates);
-    assert!(state.accept_autocomplete(1, 80));
-    assert_eq!(state.input, "see @README.md ");
-    assert_eq!(state.prompt_cursor, "see @README.md ".len());
+    assert_eq!(state.accept_autocomplete(1, 80), PromptEditResult::Changed);
+    assert_eq!(state.prompt_plain_text(), "see @README.md ");
+    assert_eq!(state.prompt_cursor(), "see @README.md ".len());
 
     let mut state = MissionControlState {
-        input: "see @read, please".to_string(),
-        prompt_cursor: "see @read".len(),
+        prompt_editor: PromptEditor::new("see @read, please", "see @read".len()),
         ..Default::default()
     };
     state.recompute_autocomplete(&candidates);
-    assert!(state.accept_autocomplete(1, 80));
-    assert_eq!(state.input, "see @README.md, please");
-    assert_eq!(state.prompt_cursor, "see @README.md".len());
+    assert_eq!(state.accept_autocomplete(1, 80), PromptEditResult::Changed);
+    assert_eq!(state.prompt_plain_text(), "see @README.md, please");
+    assert_eq!(state.prompt_cursor(), "see @README.md".len());
 }
 
 #[test]
@@ -829,8 +805,7 @@ fn autocomplete_file_token_terminators_preserve_slash_dot_underscore_and_dash() 
     let candidates = vec![AutocompleteCandidate::file_tag("src/foo_bar-baz.rs")];
     let input = "open (@src/foo_bar-baz.rs)";
     let mut state = MissionControlState {
-        input: input.to_string(),
-        prompt_cursor: "open (@src/foo_bar".len(),
+        prompt_editor: PromptEditor::new(input, "open (@src/foo_bar".len()),
         ..Default::default()
     };
     state.recompute_autocomplete(&candidates);

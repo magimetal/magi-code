@@ -178,13 +178,6 @@ impl MissionControlTheme {
         Style::new().fg(self.text).bg(self.selection)
     }
 
-    pub(crate) const fn cursor(self, _active: bool) -> Style {
-        Style::new()
-            .fg(self.green_neon)
-            .bg(self.background)
-            .add_modifier(Modifier::BOLD)
-    }
-
     pub(crate) const fn status_line(self) -> Style {
         Style::new().fg(self.green_muted).bg(self.background)
     }

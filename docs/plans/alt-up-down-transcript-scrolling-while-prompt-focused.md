@@ -1,5 +1,7 @@
 # Alt-Up/Down Transcript Scrolling While Prompt Focused Implementation Plan
 
+> **Superseded note (2026-08-24):** This historical plan is superseded by the accepted `tui-textarea-2` prompt-editor contract. Prompt mouse-wheel scrolling is intentionally ignored in the current Mission Control TUI; use cursor keys to navigate long prompts. The implementation notes below remain historical context and are not the current feature contract.
+
 ## Objective
 
 Implement PRD-0012 / GitHub issue #1 for Mission Control TUI: when the prompt is focused, `Alt-Up` scrolls the transcript upward and `Alt-Down` scrolls the transcript downward while prompt focus, draft text, cursor position, autocomplete state, submission payloads, and existing prompt editing/navigation behavior remain intact.
