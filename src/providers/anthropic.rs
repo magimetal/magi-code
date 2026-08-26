@@ -1344,6 +1344,31 @@ mod tests {
         assert_eq!(body["messages"][2]["content"][0]["content"], "boom");
         assert_eq!(body["messages"][2]["content"][0]["is_error"], true);
     }
+    #[test]
+    fn anthropic_request_preserves_compressed_tool_result_output_verbatim() {
+        let compressed =
+            "[tool_output_compression]\ntool: shell\nrule: bash.git_diff\n\nfiles_touched: 1";
+        let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
+            .with_response_items(vec![json!({
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "shell",
+                "arguments": "{}"
+            })])
+            .with_tool_results(vec![ProviderToolResult {
+                call_id: "call_1".into(),
+                tool_name: "shell".into(),
+                success: true,
+                output: compressed.to_string(),
+            }]);
+
+        let body = anthropic_messages_body("claude-test", &request, None);
+
+        assert_eq!(
+            body["messages"][2]["content"][0]["content"].as_str(),
+            Some(compressed)
+        );
+    }
 
     #[test]
     fn anthropic_request_preserves_thinking_blocks_before_tool_use_for_continuation() {
