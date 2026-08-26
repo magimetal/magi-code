@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+
 ### Fixed
 
 - Fixed opt-in output compression to conservatively preserve passthrough and diagnostic output, with matching behavior for `bash` and `shell`.
@@ -12,10 +13,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Added a blank row above the Mission Control transcript `Session:` label.
-
-### Changed
-
 - Replaced redundant Mission Control Activity Tree `read` metadata with bounded per-target filename/start-line summaries while keeping URL targets private.
+- Mission Control completed Agent activity rows now show a bounded, sanitized assistant-message preview inline.
 
 ## [0.69.1] - 2026-08-26
 

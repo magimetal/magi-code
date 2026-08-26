@@ -251,16 +251,134 @@ fn render_read_activity_tree_strips_signed_url_parts() {
 }
 
 #[test]
+fn render_activity_tree_combines_agent_preview_and_read_metadata_at_realistic_widths() {
+    let mut state = MissionControlState::default();
+    let agent_id = ActivityId::new("agent-realistic-width");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: agent_id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id: agent_id.clone(),
+        preview: "Visible answer remains useful at realistic widths".to_string(),
+        metadata: None,
+        status: Some(ActivityStatus::Success),
+    });
+
+    let read_id = ActivityId::new("read-realistic-width");
+    let call = crate::providers::ToolCall {
+        id: read_id.as_str().to_string(),
+        name: "read".to_string(),
+        arguments: serde_json::json!({
+            "paths": [
+                "workspace/first-very-long-name.ext:136",
+                "nested/second-very-long-name.ext",
+                "third-very-long-name.ext"
+            ]
+        }),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "read".to_string(),
+        success: true,
+        content: String::new(),
+        metadata: serde_json::json!({
+            "offset": 1,
+            "results": [
+                {
+                    "requested_path": "workspace/first-very-long-name.ext:136",
+                    "source": "workspace/first-very-long-name.ext",
+                    "selector": {"raw": false, "lines": {"type": "single", "line": 136}}
+                },
+                {
+                    "requested_path": "nested/second-very-long-name.ext",
+                    "source": "nested/second-very-long-name.ext",
+                    "selector": null
+                },
+                {
+                    "requested_path": "third-very-long-name.ext",
+                    "source": "third-very-long-name.ext",
+                    "selector": null
+                }
+            ]
+        }),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: "read 3 files".to_string(),
+    });
+    let summary = crate::output::tool_display_summary(&call, &result);
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    for width in [80, 120] {
+        let backend = TestBackend::new(width, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let tree = layout_for(Rect::new(0, 0, width, 20), &state)
+            .activity_tree
+            .expect("activity tree");
+        let agent_row_area =
+            super::super::activity::activity_tree_row_area(tree, &state, &agent_id)
+                .expect("agent row");
+        let agent_row = (agent_row_area.x..agent_row_area.x + agent_row_area.width)
+            .map(|x| buffer[(x, agent_row_area.y)].symbol())
+            .collect::<String>();
+        assert!(
+            agent_row.contains("agent • V"),
+            "width {width}: {agent_row}"
+        );
+        let (x, y) =
+            super::find_text_in_area(buffer, agent_row_area, "V").expect("agent preview text");
+        assert_eq!(
+            buffer[(x, y)].fg,
+            state.theme.muted(false).fg.expect("muted style foreground")
+        );
+
+        let read_row_area = super::super::activity::activity_tree_row_area(tree, &state, &read_id)
+            .expect("read row");
+        let read_row = (read_row_area.x..read_row_area.x + read_row_area.width)
+            .map(|x| buffer[(x, read_row_area.y)].symbol())
+            .collect::<String>();
+        let trimmed_read_row = read_row.trim_end();
+        let metadata_suffix = trimmed_read_row
+            .split_once("read 3 files")
+            .map(|(_, suffix)| suffix)
+            .expect("read label");
+        assert!(
+            !metadata_suffix.ends_with('•'),
+            "width {width} has dangling metadata separator: {read_row}"
+        );
+        assert!(
+            metadata_suffix.is_empty() || metadata_suffix.ends_with('…'),
+            "width {width} has clipped read metadata: {read_row}"
+        );
+    }
+}
+
+#[test]
 fn render_subagent_activity_tree_includes_identity_metadata() {
     let mut state = MissionControlState::default();
     let mut metadata = ActivityMetadata::new("g1 • inspect UI");
     metadata.fields = vec![("identity".to_string(), "frontend-dev".to_string())];
+    let id = ActivityId::new("subagents/g1");
     state.apply_activity_event(ActivityEvent::Started {
-        id: ActivityId::new("subagents/g1"),
+        id: id.clone(),
         parent_id: None,
         kind: ActivityKind::SubagentTask,
         status: ActivityStatus::Running,
         metadata,
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: "subagent task preview must stay off this row".to_string(),
     });
 
     let backend = TestBackend::new(200, 20);
@@ -271,6 +389,50 @@ fn render_subagent_activity_tree_includes_identity_metadata() {
     let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
 
     assert!(rendered.contains("g1 • inspect UI • identity: frontend-dev"));
+    assert!(
+        !rendered.contains("subagent task preview must stay off this row"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn render_activity_tree_omits_nested_assistant_preview() {
+    let mut state = MissionControlState::default();
+    let parent_id = ActivityId::new("subagents/g1");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent_id.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1"),
+    });
+
+    let id = ActivityId::new("subagents/g1/assistant/0");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: Some(parent_id),
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: "nested assistant preview must stay off this row".to_string(),
+    });
+
+    let backend = TestBackend::new(200, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let tree = layout_for(Rect::new(0, 0, 200, 20), &state)
+        .activity_tree
+        .expect("activity tree");
+    let rendered = rendered_text_in_area(buffer, tree);
+
+    assert!(
+        !rendered.contains("nested assistant preview must stay off this row"),
+        "{rendered}"
+    );
 }
 
 #[test]
@@ -362,4 +524,103 @@ fn activity_tree_formats_single_and_grouped_reasoning_without_agent_duplication(
     assert!(rendered.contains("reasoning summaries ×2"), "{rendered}");
     assert!(!rendered.contains("agent • reasoning"), "{rendered}");
     assert!(!rendered.contains("×1"), "{rendered}");
+}
+
+#[test]
+fn render_activity_tree_shows_sanitized_assistant_preview_with_muted_style() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("assistant-preview");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id,
+        preview: "\n  \u{1b}[31mfirst answer\u{7}\u{1b}[0m\nsecond answer".to_string(),
+        metadata: None,
+        status: Some(ActivityStatus::Success),
+    });
+
+    let backend = TestBackend::new(180, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let tree = layout_for(Rect::new(0, 0, 180, 20), &state)
+        .activity_tree
+        .expect("activity tree");
+    let rendered = rendered_text_in_area(buffer, tree);
+
+    assert!(rendered.contains("agent • first answer"), "{rendered}");
+    assert!(!rendered.contains("second answer"), "{rendered}");
+    assert!(!rendered.contains('\u{1b}'), "{rendered}");
+
+    let (x, y) = super::find_text_in_area(buffer, tree, "first answer").expect("preview text");
+    let expected_style = state.theme.muted(false).fg.expect("muted style foreground");
+    assert_eq!(buffer[(x, y)].fg, expected_style);
+}
+
+#[test]
+fn render_activity_tree_bounds_preview_to_80_column_tree_width() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("assistant-width");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id,
+        preview: "This is a long assistant response whose tail must not be clipped".to_string(),
+        metadata: None,
+        status: Some(ActivityStatus::Success),
+    });
+
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let tree = layout_for(Rect::new(0, 0, 80, 24), &state)
+        .activity_tree
+        .expect("activity tree");
+    let rendered = rendered_text_in_area(buffer, tree);
+    let row = rendered
+        .lines()
+        .find(|line| line.contains("agent"))
+        .expect("assistant row");
+
+    assert!(row.contains('…'), "{row}");
+    assert!(!row.contains("tail must not be clipped"), "{row}");
+}
+
+#[test]
+fn render_activity_tree_omits_preview_when_narrow_row_has_no_room() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("assistant-narrow");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id,
+        preview: "preview must be omitted".to_string(),
+        metadata: None,
+        status: Some(ActivityStatus::Success),
+    });
+
+    let backend = TestBackend::new(20, 4);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal
+        .draw(|frame| super::super::activity::draw_tree(frame, Rect::new(0, 0, 20, 4), &state))
+        .unwrap();
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), Rect::new(0, 0, 20, 4));
+
+    assert!(!rendered.contains("preview must be omitted"), "{rendered}");
 }
