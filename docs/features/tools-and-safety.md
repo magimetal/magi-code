@@ -285,7 +285,7 @@ Built-in rules cover destructive commands, secret exfiltration, credential routi
 
 ## Provider-visible tool output compression
 
-`tools.output_compression.enabled` defaults to `false`. When enabled, recognized `bash` commands send deterministic curated summaries to the provider while local display and JSONL session tool results keep raw output. Current rules cover `git status`, `git diff`, `cargo check`, and `cargo test`; non-`bash`, unrecognized, and compound shell commands pass through unchanged. See [Tool output compression](tool-output-compression.md) for rule format, examples, and extension guidance.
+`tools.output_compression.enabled` defaults to `false`. When enabled, recognized `bash` and `shell` dispatch calls send deterministic curated summaries to the provider for short/porcelain `git status`, supported patch-shaped `git diff`, plain `git log --oneline`, and human-readable `cargo check` / `cargo test`. Bare or long-form status, incompatible Git output forms (including diff output indicators), Git log patch/stat/format/decorate/parent/child forms, Cargo machine-readable formats, Cargo test `--list`, all libtest `--format` forms (split/equal, including after `--`), literal pipelines, and Cargo test `--nocapture` / `--show-output` (including after `--`) pass through unchanged. Exact fd redirects remain supported. Local display and JSONL session tool results stay raw. A separate failed empty `grep`/`ffgrep` diagnostic normalization path is not compression. See [Tool output compression](tool-output-compression.md) for rule format, examples, and extension guidance.
 
 ## Related docs
 

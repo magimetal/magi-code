@@ -96,6 +96,274 @@ fn render_activity_tree_includes_compact_metadata_without_raw_detail_noise() {
 }
 
 #[test]
+fn render_read_activity_tree_uses_canonical_per_target_line_summaries() {
+    let mut state = MissionControlState::default();
+    let call = crate::providers::ToolCall {
+        id: "read-tree".to_string(),
+        name: "read".to_string(),
+        arguments: serde_json::json!({
+            "paths": ["src/first.ext:136", "nested/second.ext", "third.ext"]
+        }),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "read".to_string(),
+        success: true,
+        content: String::new(),
+        metadata: serde_json::json!({
+            "offset": 1,
+            "results": [
+                {
+                    "requested_path": "src/first.ext:136",
+                    "source": "src/first.ext",
+                    "selector": {"raw": false, "lines": {"type": "single", "line": 136}}
+                },
+                {
+                    "requested_path": "nested/second.ext",
+                    "source": "nested/second.ext",
+                    "selector": null
+                },
+                {
+                    "requested_path": "third.ext",
+                    "source": "third.ext",
+                    "selector": null
+                }
+            ]
+        }),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: "read 3 files".to_string(),
+    });
+    let summary = crate::output::tool_display_summary(&call, &result);
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    let backend = TestBackend::new(200, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let layout = layout_for(Rect::new(0, 0, 200, 20), &state);
+    let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
+
+    assert!(
+        rendered.contains("read 3 files • first.ext:136, second.ext:1 …"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("files 3"), "{rendered}");
+    assert!(!rendered.contains("offset"), "{rendered}");
+}
+
+#[test]
+fn render_read_activity_tree_does_not_parse_existing_filename_suffixes() {
+    let mut state = MissionControlState::default();
+    let call = crate::providers::ToolCall {
+        id: "read-filename".to_string(),
+        name: "read".to_string(),
+        arguments: serde_json::json!({"path": "notes:raw"}),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "read".to_string(),
+        success: true,
+        content: String::new(),
+        metadata: serde_json::json!({
+            "source": "notes:raw",
+            "path": "/workspace/notes:raw",
+            "offset": 11,
+            "selector": null,
+            "raw": false
+        }),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: "read notes:raw".to_string(),
+    });
+    let summary = crate::output::tool_display_summary(&call, &result);
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    let backend = TestBackend::new(160, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
+    let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
+
+    assert!(
+        rendered.contains("read notes:raw • notes:raw:11"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("notes:1"), "{rendered}");
+}
+
+#[test]
+fn render_read_activity_tree_strips_signed_url_parts() {
+    let mut state = MissionControlState::default();
+    let signed_url = "HTTPS://user:password@example.com/docs?X-Amz-Signature=secret#fragment";
+    let call = crate::providers::ToolCall {
+        id: "read-signed".to_string(),
+        name: "read".to_string(),
+        arguments: serde_json::json!({"path": signed_url}),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "read".to_string(),
+        success: true,
+        content: String::new(),
+        metadata: serde_json::json!({
+            "source": signed_url,
+            "offset": 1,
+            "selector": null
+        }),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: format!("read {signed_url}"),
+    });
+    let summary = crate::output::tool_display_summary(&call, &result);
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    let backend = TestBackend::new(200, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let layout = layout_for(Rect::new(0, 0, 200, 20), &state);
+    let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
+
+    assert!(
+        rendered.contains("read https://example.com/docs"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("password"), "{rendered}");
+    assert!(!rendered.contains("X-Amz-Signature"), "{rendered}");
+    assert!(!rendered.contains("fragment"), "{rendered}");
+}
+
+#[test]
+fn render_activity_tree_combines_agent_preview_and_read_metadata_at_realistic_widths() {
+    let mut state = MissionControlState::default();
+    let agent_id = ActivityId::new("agent-realistic-width");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: agent_id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id: agent_id.clone(),
+        preview: "Visible answer remains useful at realistic widths".to_string(),
+        metadata: None,
+        status: Some(ActivityStatus::Success),
+    });
+
+    let read_id = ActivityId::new("read-realistic-width");
+    let call = crate::providers::ToolCall {
+        id: read_id.as_str().to_string(),
+        name: "read".to_string(),
+        arguments: serde_json::json!({
+            "paths": [
+                "workspace/first-very-long-name.ext:136",
+                "nested/second-very-long-name.ext",
+                "third-very-long-name.ext"
+            ]
+        }),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "read".to_string(),
+        success: true,
+        content: String::new(),
+        metadata: serde_json::json!({
+            "offset": 1,
+            "results": [
+                {
+                    "requested_path": "workspace/first-very-long-name.ext:136",
+                    "source": "workspace/first-very-long-name.ext",
+                    "selector": {"raw": false, "lines": {"type": "single", "line": 136}}
+                },
+                {
+                    "requested_path": "nested/second-very-long-name.ext",
+                    "source": "nested/second-very-long-name.ext",
+                    "selector": null
+                },
+                {
+                    "requested_path": "third-very-long-name.ext",
+                    "source": "third-very-long-name.ext",
+                    "selector": null
+                }
+            ]
+        }),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: "read 3 files".to_string(),
+    });
+    let summary = crate::output::tool_display_summary(&call, &result);
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    for width in [80, 120] {
+        let backend = TestBackend::new(width, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let tree = layout_for(Rect::new(0, 0, width, 20), &state)
+            .activity_tree
+            .expect("activity tree");
+        let agent_row_area =
+            super::super::activity::activity_tree_row_area(tree, &state, &agent_id)
+                .expect("agent row");
+        let agent_row = (agent_row_area.x..agent_row_area.x + agent_row_area.width)
+            .map(|x| buffer[(x, agent_row_area.y)].symbol())
+            .collect::<String>();
+        assert!(
+            agent_row.contains("agent • V"),
+            "width {width}: {agent_row}"
+        );
+        let (x, y) =
+            super::find_text_in_area(buffer, agent_row_area, "V").expect("agent preview text");
+        assert_eq!(
+            buffer[(x, y)].fg,
+            state.theme.muted(false).fg.expect("muted style foreground")
+        );
+
+        let read_row_area = super::super::activity::activity_tree_row_area(tree, &state, &read_id)
+            .expect("read row");
+        let read_row = (read_row_area.x..read_row_area.x + read_row_area.width)
+            .map(|x| buffer[(x, read_row_area.y)].symbol())
+            .collect::<String>();
+        let trimmed_read_row = read_row.trim_end();
+        let metadata_suffix = trimmed_read_row
+            .split_once("read 3 files")
+            .map(|(_, suffix)| suffix)
+            .expect("read label");
+        assert!(
+            !metadata_suffix.ends_with('•'),
+            "width {width} has dangling metadata separator: {read_row}"
+        );
+        assert!(
+            metadata_suffix.is_empty() || metadata_suffix.ends_with('…'),
+            "width {width} has clipped read metadata: {read_row}"
+        );
+    }
+}
+
+#[test]
 fn render_subagent_activity_tree_includes_identity_metadata() {
     let mut state = MissionControlState::default();
     let mut metadata = ActivityMetadata::new("g1 • inspect UI");

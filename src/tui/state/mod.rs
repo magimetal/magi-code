@@ -36,7 +36,9 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
-pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata};
+pub(crate) use super::activity::activity_status_mark;
+#[cfg(test)]
+pub(crate) use super::activity::compact_activity_metadata;
 pub(crate) use super::transcript::TranscriptRenderCache;
 #[cfg(test)]
 use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};

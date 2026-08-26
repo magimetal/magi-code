@@ -886,7 +886,7 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         let title = find_text(buffer, "Session:").expect("top title");
-        assert_eq!(title.1, area.y);
+        assert_eq!(title.1, area.y + 1);
         assert!(find_text(buffer, "running prompt…").is_none());
         assert!(find_text(buffer, "[Alt-C]").is_none());
     }

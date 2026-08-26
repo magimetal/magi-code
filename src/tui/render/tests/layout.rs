@@ -182,6 +182,7 @@ fn duplicate_session_headers_render_as_one_transcript_card() {
 fn render_body_starts_with_transcript_title_strip() {
     let state = MissionControlState {
         footer_session: "session-a".to_string(),
+        transcript: vec!["transcript body".to_string()].into(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
         ..Default::default()
     };
@@ -193,7 +194,15 @@ fn render_body_starts_with_transcript_title_strip() {
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
     assert_eq!(layout.transcript.y, 0);
-    assert_eq!(session.1, layout.transcript.y);
+    let top_row = (layout.transcript.x..layout.transcript.x + layout.transcript.width)
+        .map(|x| buffer[(x, layout.transcript.y)].symbol())
+        .collect::<String>();
+    assert_eq!(
+        top_row,
+        " ".repeat(layout.transcript.width as usize),
+        "transcript top padding row is not blank"
+    );
+    assert_eq!(session.1, layout.transcript.y + 1);
     assert!(find_text(buffer, "Transcript [Alt-1]").is_none());
     assert!(find_text(buffer, "MAGI-CODE").is_some());
     assert_ne!(
@@ -206,7 +215,10 @@ fn render_body_starts_with_transcript_title_strip() {
     );
     let title_area = transcript_title_area_for_pane(layout.transcript);
     let text_area = transcript_text_area_for_pane(layout.transcript);
-    assert_eq!(title_area, Rect::new(1, 0, layout.transcript.width - 2, 1));
+    assert_eq!(
+        title_area,
+        Rect::new(1, layout.transcript.y + 1, layout.transcript.width - 2, 1)
+    );
     assert_eq!(text_area.x, layout.transcript.x + 1);
     assert_eq!(text_area.width, layout.transcript.width - 2);
     assert_eq!(text_area.y, layout.transcript.y + 2);
@@ -224,7 +236,15 @@ fn transcript_geometry_handles_heights_zero_through_four() {
         let title = transcript_title_area_for_pane(area);
         let text = transcript_text_area_for_pane(area);
 
-        assert_eq!(title, Rect::new(11, 20, 6, u16::from(height > 0)));
+        assert_eq!(
+            title,
+            Rect::new(
+                11,
+                if height > 2 { 21 } else { 20 },
+                6,
+                u16::from(height > 0)
+            )
+        );
         assert_eq!(
             text,
             match height {

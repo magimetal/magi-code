@@ -572,10 +572,11 @@ fn transcript_surface(area: Rect) -> Rect {
 
 pub(crate) fn transcript_title_area_for_pane(area: Rect) -> Rect {
     let surface = transcript_surface(area);
+    let title_surface = inset_when_space_allows(surface, 0, 1);
     Rect::new(
-        surface.x,
-        surface.y,
-        surface.width,
+        title_surface.x,
+        title_surface.y,
+        title_surface.width,
         u16::from(surface.height > 0),
     )
 }
