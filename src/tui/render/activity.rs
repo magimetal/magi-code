@@ -96,8 +96,11 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             let prefix = "  ".repeat(*depth);
             let selected = index == state.selected;
             let base_style = theme.label(selected, activity_focused);
-            let label = activity_tree_label(node);
-            let metadata = compact_activity_tree_metadata(node);
+            let hash_edit_summary = node.hash_edit_tree_summary.as_ref();
+            let label = activity_tree_label(node, hash_edit_summary);
+            let metadata = hash_edit_summary
+                .map(|summary| summary.metadata())
+                .unwrap_or_else(|| compact_activity_tree_metadata(node));
             let timestamp = format!("{} ", node.started_at.format("%H:%M:%S"));
             let separator_width = UnicodeWidthStr::width(PADDED_INLINE_SEPARATOR);
             let fixed_width = UnicodeWidthStr::width(timestamp.as_str())
@@ -303,7 +306,15 @@ fn activity_tree_preview(node: &crate::tui::activity::ActivityNode) -> Option<St
     Some(line)
 }
 
-fn activity_tree_label(node: &crate::tui::activity::ActivityNode) -> String {
+fn activity_tree_label(
+    node: &crate::tui::activity::ActivityNode,
+    hash_edit_summary: Option<&crate::tui::activity::HashEditActivityTreeSummary>,
+) -> String {
+    if node.kind == ActivityKind::Tool
+        && let Some(summary) = hash_edit_summary
+    {
+        return summary.label();
+    }
     let is_read = node.kind == ActivityKind::Tool
         && (node
             .tool_detail

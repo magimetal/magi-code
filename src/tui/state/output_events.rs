@@ -750,6 +750,7 @@ impl MissionControlState {
                     preview: String::new(),
                     preview_truncated: false,
                     tool_detail: None,
+                    hash_edit_tree_summary: None,
                 },
             );
         }

@@ -364,6 +364,109 @@ fn render_activity_tree_combines_agent_preview_and_read_metadata_at_realistic_wi
 }
 
 #[test]
+fn render_hash_edit_activity_tree_uses_operation_first_summary() {
+    let input = "[old.rs#ABCD]\nMV new.rs\n[tests.rs#ABCD]\nSWAP 1.=1:\n+PATCH_BODY_MUST_NOT_RENDER\n[legacy.rs#ABCD]\nREM";
+    let call = crate::providers::ToolCall {
+        id: "hash-edit-tree".to_string(),
+        name: "hash_edit".to_string(),
+        arguments: serde_json::json!({"input": input}),
+    };
+    let mut state = MissionControlState::default();
+    let mut metadata = ActivityMetadata::new("hash_edit");
+    metadata.fields = vec![("bytes".to_string(), "99".to_string())];
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("hash-edit-tree"),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata,
+    });
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call),
+        label: "hash_edit".to_string(),
+    });
+
+    let render_tree = |state: &MissionControlState| {
+        let backend = TestBackend::new(200, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let layout = layout_for(Rect::new(0, 0, 200, 20), state);
+        rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"))
+    };
+    let expected = "hash_edit 3 files • Move old.rs → new.rs, Update tests.rs … +1";
+    for (status, status_mark) in [
+        (ActivityStatus::Running, "●"),
+        (ActivityStatus::Success, "✓"),
+        (ActivityStatus::Failed, "✗"),
+    ] {
+        if status != ActivityStatus::Running {
+            state.apply_activity_event(ActivityEvent::Finished {
+                id: ActivityId::new("hash-edit-tree"),
+                status,
+                metadata: None,
+            });
+        }
+        let rendered = render_tree(&state);
+        assert!(
+            rendered.contains(&format!("{status_mark} {expected}")),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("bytes 99"), "{rendered}");
+        assert!(!rendered.contains("SWAP"), "{rendered}");
+        assert!(
+            !rendered.contains("PATCH_BODY_MUST_NOT_RENDER"),
+            "{rendered}"
+        );
+    }
+}
+
+#[test]
+fn render_hash_edit_activity_tree_preserves_original_malformed_bytes_after_redacted_tool_started() {
+    let secret = "credential-value-must-not-render";
+    let input = format!("not a hashline patch api_key={secret}");
+    assert_ne!(
+        input.len(),
+        crate::output::redact_sensitive_text(&input).len()
+    );
+    let call = crate::providers::ToolCall {
+        id: "hash-edit-malformed".to_string(),
+        name: "hash_edit".to_string(),
+        arguments: serde_json::json!({"input": input.clone()}),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "hash_edit".to_string(),
+        success: false,
+        content: "invalid hashline patch".to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    let summary = crate::output::tool_display_summary(&call, &result);
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: "hash_edit".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    let backend = TestBackend::new(160, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
+    let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
+
+    assert!(
+        rendered.contains(&format!("✗ hash_edit • bytes {}", input.len())),
+        "{rendered}"
+    );
+    assert!(!rendered.contains(secret), "{rendered}");
+}
+#[test]
 fn render_subagent_activity_tree_includes_identity_metadata() {
     let mut state = MissionControlState::default();
     let mut metadata = ActivityMetadata::new("g1 • inspect UI");

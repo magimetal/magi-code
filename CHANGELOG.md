@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Replaced Mission Control Activity Tree `hash_edit` byte counts with bounded operation-first file summaries for updates, moves, and deletes.
+
 ## [0.69.2] - 2026-08-26
 
 ### Changed
