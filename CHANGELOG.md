@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed automatic session pruning to aggregate unreadable-session failures instead of flooding the terminal with one warning per session file.
 ### Changed
 
 - Replaced Mission Control Activity Tree `hash_edit` byte counts with bounded operation-first file summaries for updates, moves, and deletes.
