@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed automatic session pruning to aggregate unreadable-session failures instead of flooding the terminal with one warning per session file.
+
 ## [0.69.2] - 2026-08-26
 
 ### Changed

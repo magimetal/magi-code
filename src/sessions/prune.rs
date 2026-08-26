@@ -1,9 +1,6 @@
 use super::manager::active_lease_target;
 use super::manager::{Session, SessionInternalDiagnostic, SessionManager};
-use super::metadata::{
-    metadata_path_for_session, push_session_diagnostic, report_session_diagnostic,
-    session_from_entry, session_metadata_for_listing,
-};
+use super::metadata::{push_session_diagnostic, session_from_entry, session_metadata_for_listing};
 use super::read::validate_session_id;
 use super::store::{remove_primary, validate_existing_file, validate_path_file};
 use crate::persistence::CrossProcessFileLock;
@@ -739,12 +736,7 @@ impl SessionManager {
             let session = Session::new(id, path);
             let metadata = match session_metadata_for_listing(&session) {
                 Ok(metadata) => metadata,
-                Err(error) => {
-                    report_session_diagnostic(
-                        super::metadata::SessionDiagnosticOperation::Listing,
-                        &metadata_path_for_session(&session),
-                        &error,
-                    );
+                Err(_) => {
                     failed_ids.push(session.id.clone());
                     if failures.len() < MAX_PRUNE_FAILURES {
                         failures.push(PruneDeletionFailure {
@@ -784,6 +776,7 @@ impl SessionManager {
 #[cfg(test)]
 mod tests {
     use super::super::event::SessionEvent;
+    use super::super::metadata::metadata_path_for_session;
     use super::*;
     use chrono::{TimeZone, Utc};
     use serde_json::json;
