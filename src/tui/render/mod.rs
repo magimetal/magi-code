@@ -586,7 +586,7 @@ pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
     let (y_offset, height) = match surface.height {
         0 | 1 => (0, 0),
         2 => (1, 1),
-        height => (2, height.saturating_sub(3)),
+        height => (3, height.saturating_sub(3)),
     };
     Rect::new(
         surface.x,

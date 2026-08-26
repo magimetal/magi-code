@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Changed
+
+- Added a blank row below the Mission Control transcript `Session:` label to match its existing top padding.
+
 
 ## [0.69.2] - 2026-08-26
 

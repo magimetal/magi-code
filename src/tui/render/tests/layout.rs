@@ -203,6 +203,14 @@ fn render_body_starts_with_transcript_title_strip() {
         "transcript top padding row is not blank"
     );
     assert_eq!(session.1, layout.transcript.y + 1);
+    let lower_padding_row = (layout.transcript.x..layout.transcript.x + layout.transcript.width)
+        .map(|x| buffer[(x, layout.transcript.y + 2)].symbol())
+        .collect::<String>();
+    assert_eq!(
+        lower_padding_row,
+        " ".repeat(layout.transcript.width as usize),
+        "row below the session title is not blank"
+    );
     assert!(find_text(buffer, "Transcript [Alt-1]").is_none());
     assert!(find_text(buffer, "MAGI-CODE").is_some());
     assert_ne!(
@@ -221,15 +229,15 @@ fn render_body_starts_with_transcript_title_strip() {
     );
     assert_eq!(text_area.x, layout.transcript.x + 1);
     assert_eq!(text_area.width, layout.transcript.width - 2);
-    assert_eq!(text_area.y, layout.transcript.y + 2);
+    assert_eq!(text_area.y, layout.transcript.y + 3);
     assert_eq!(
         text_area.y + text_area.height,
-        layout.transcript.y + layout.transcript.height - 1
+        layout.transcript.y + layout.transcript.height
     );
 }
 
 #[test]
-fn transcript_geometry_handles_heights_zero_through_four() {
+fn transcript_geometry_preserves_padding_around_session_row() {
     let area = Rect::new(10, 20, 8, 0);
     for height in 0..=4 {
         let area = Rect { height, ..area };
@@ -250,7 +258,8 @@ fn transcript_geometry_handles_heights_zero_through_four() {
             match height {
                 0 | 1 => Rect::new(11, 20, 6, 0),
                 2 => Rect::new(11, 21, 6, 1),
-                _ => Rect::new(11, 22, 6, height - 3),
+                3 => Rect::new(11, 23, 6, 0),
+                _ => Rect::new(11, 23, 6, height - 3),
             }
         );
     }
