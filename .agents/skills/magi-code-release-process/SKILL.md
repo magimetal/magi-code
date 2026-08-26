@@ -62,6 +62,7 @@ description: Use when executing or planning a normal magi-code crates.io release
       ```sh
       cargo fmt --check
       cargo check --locked
+      cargo check --release --locked
       cargo test --quiet --locked
       cargo clippy --locked -- -D warnings
       cargo run --locked --bin magi-code -- --help
@@ -95,7 +96,29 @@ description: Use when executing or planning a normal magi-code crates.io release
       find "$TMP_DIR" -type f -print | sort
       rg -n --hidden --glob '!target/**' '(Bearer[[:space:]]+[A-Za-z0-9._-]{20,}|sk-[A-Za-z0-9]{20,}|(api[_-]?key|token|secret|password|private[_-]?key)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9_./+=-]{16,})' "$TMP_DIR" || true
       ```
-      Manually classify every match. Assigned secret-shaped value is a stop condition; documented names, `REDACTED`, empty assignments, and examples are allowed only after classification. Confirm required source/runtime inputs, LICENSE, README, prompts, docs/features, and applicable assets; exclude credentials, private fixtures, ignored files, and unrelated artifacts. Clean extraction with `trash "$TMP_DIR" 2>/dev/null || true` after inspection. Then run:
+      Manually classify every match. Assigned secret-shaped value is a stop condition; documented names, `REDACTED`, empty assignments, and examples are allowed only after classification. Confirm required source/runtime inputs, LICENSE, README, prompts, docs/features, and applicable assets; exclude credentials, private fixtures, ignored files, and unrelated artifacts.
+      Before cleanup, install from the exact extracted package source in Cargo's default release mode. Do not add `--debug` or `--update`; use isolated install and target directories, verify help and the exact version, and safely clean only those temporary directories:
+      ```sh
+      INSTALL_ROOT="$(mktemp -d)"
+      INSTALL_TARGET="$(mktemp -d)"
+      cleanup_install_check() {
+        trash "$INSTALL_ROOT" 2>/dev/null || true
+        trash "$INSTALL_TARGET" 2>/dev/null || true
+      }
+      trap cleanup_install_check EXIT
+      cargo install --path "$TMP_DIR/${CRATE}-${VERSION}" --locked \
+        --root "$INSTALL_ROOT" --target-dir "$INSTALL_TARGET"
+      INSTALL_HELP="$("$INSTALL_ROOT/bin/magi-code" --help)"
+      printf '%s\n' "$INSTALL_HELP"
+      if printf '%s\n' "$INSTALL_HELP" | grep -F -- '--update' >/dev/null; then
+        printf '%s\n' 'error: installed help unexpectedly advertises --update'
+        exit 1
+      fi
+      test "$("$INSTALL_ROOT/bin/magi-code" --version)" = "magi-code $VERSION"
+      cleanup_install_check
+      trap - EXIT
+      ```
+      Clean extraction with `trash "$TMP_DIR" 2>/dev/null || true` after inspection. Then run:
       ```sh
       cargo publish --dry-run --locked
       ```

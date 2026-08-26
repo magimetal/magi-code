@@ -589,9 +589,9 @@ pub(crate) struct MissionControlApp {
     startup_prompt_launch_in_progress: bool,
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
-    #[cfg(any(test, debug_assertions))]
     #[cfg(test)]
     fast_mode_persistence_test_injection: Option<FastModePersistenceTestInjection>,
+    #[cfg(any(test, debug_assertions))]
     tui_perf_enabled: bool,
 }
 

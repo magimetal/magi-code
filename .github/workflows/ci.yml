@@ -18,6 +18,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo --locked fmt --check
       - run: cargo check --locked
+      - name: Check release profile
+        run: cargo check --release --locked
       - name: Test root library
         run: cargo test --locked --quiet --lib
       - name: Test root binary
