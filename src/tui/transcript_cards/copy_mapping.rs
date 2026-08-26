@@ -10,6 +10,18 @@ fn copy_position_for_visual_cell(
     wrap_width: u16,
 ) -> Option<crate::tui::input::selection::TextPosition> {
     let column_offset = usize::from(line.visual_copy_column_offset);
+    if row == 0 && !line.visual_copy_byte_boundaries.is_empty() {
+        let relative_column = column.saturating_sub(column_offset);
+        let byte = line
+            .visual_copy_byte_boundaries
+            .get(relative_column)
+            .copied()
+            .or_else(|| line.visual_copy_byte_boundaries.last().copied())?
+            .min(line.copy_text.len());
+        return Some(crate::tui::input::selection::TextPosition::new(
+            byte, row, column,
+        ));
+    }
     let aligned_copy_text = if column_offset == 0 {
         line.copy_text.clone()
     } else {

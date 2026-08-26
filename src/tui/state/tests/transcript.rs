@@ -1695,7 +1695,7 @@ fn transcript_visual_text_adds_scannable_role_blocks() {
 
     assert_eq!(
         state.transcript_visual_text(),
-        "  User: inspect\n  then summarize\n\nAgent …\n  I'll read."
+        "User: inspect\nthen summarize\n\nAgent …\n  I'll read."
     );
 }
 
@@ -1744,7 +1744,7 @@ fn transcript_visual_text_has_no_separator_before_later_user_turns() {
 
     assert_eq!(
         state.transcript_visual_text(),
-        "  User: first\n\nAgent\n  answer\n\n  User: second"
+        "User: first\n\nAgent\n  answer\n\nUser: second"
     );
 }
 

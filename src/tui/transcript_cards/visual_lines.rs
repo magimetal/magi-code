@@ -52,6 +52,7 @@ pub(crate) struct TranscriptVisualLine {
     pub(crate) copy_continuation: bool,
     pub(crate) hit_regions: Vec<TranscriptHitRegion>,
     pub(crate) visual_copy_column_offset: u16,
+    pub(crate) visual_copy_byte_boundaries: Vec<usize>,
 }
 
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
@@ -536,42 +537,6 @@ fn timestamp_header_style(
         .add_modifier(Modifier::DIM)
 }
 
-fn append_timestamp_header_line(
-    lines: &mut Vec<TranscriptVisualLine>,
-    card: &TranscriptCard,
-    width: u16,
-    timestamp: Option<&str>,
-    active: bool,
-    theme: MissionControlTheme,
-) {
-    let display_width = usize::from(width);
-    let header_style = timestamp_header_style(card.role, active, theme);
-    let timestamp = timestamp
-        .map(|timestamp| truncate_to_display_width(timestamp, display_width))
-        .unwrap_or_default();
-    let timestamp_width = UnicodeWidthStr::width(timestamp.as_str());
-    let padding = display_width.saturating_sub(timestamp_width);
-    let mut spans = Vec::new();
-    if padding > 0 {
-        spans.push(Span::styled(" ".repeat(padding), header_style));
-    }
-    if !timestamp.is_empty() {
-        spans.push(Span::styled(timestamp, header_style));
-    }
-    if spans.is_empty() && display_width > 0 {
-        spans.push(Span::styled(" ".repeat(display_width), header_style));
-    }
-    lines.push(TranscriptVisualLine {
-        line: Line::from(spans),
-        copy_text: String::new(),
-        copy_byte_range: None,
-        copyable: false,
-        copy_continuation: false,
-        visual_copy_column_offset: 0,
-        hit_regions: Vec::new(),
-    });
-}
-
 fn append_wide_card_lines(
     state: &MissionControlState,
     lines: &mut Vec<TranscriptVisualLine>,
@@ -686,6 +651,7 @@ fn append_wide_card_lines(
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: display_width_to_u16(leading_width),
+        visual_copy_byte_boundaries: Vec::new(),
         hit_regions: Vec::new(),
     });
     push_body_blank(lines, card, width, theme);
@@ -708,6 +674,7 @@ fn push_body_blank(
         copyable: false,
         copy_continuation: false,
         visual_copy_column_offset: 0,
+        visual_copy_byte_boundaries: Vec::new(),
         hit_regions: Vec::new(),
     });
 }
@@ -814,29 +781,332 @@ fn append_user_prompt_lines(
     active: bool,
     theme: MissionControlTheme,
 ) {
-    append_timestamp_header_line(lines, card, width, timestamp, active, theme);
-    let mut first = true;
-    for body_line in card.body.lines() {
-        let text = if first {
-            format!("  User: {body_line}")
-        } else {
-            format!("  {body_line}")
-        };
-        push_text_line(lines, card, text, body_style, true, width, body_style);
-        first = false;
-    }
-    if first {
-        push_text_line(
-            lines,
-            card,
-            "  User: ".to_string(),
-            body_style,
-            true,
-            width,
-            body_style,
-        );
+    let timestamp_style = theme
+        .muted(active)
+        .bg(card_body_background(card.role, theme))
+        .add_modifier(Modifier::DIM);
+    let body_lines = if card.body.is_empty() {
+        vec![""]
+    } else {
+        card.body.lines().collect::<Vec<_>>()
+    };
+
+    for (line_index, body_line) in body_lines.into_iter().enumerate() {
+        let first = line_index == 0;
+        let mut spans = Vec::new();
+        if first {
+            if let Some(timestamp) = timestamp {
+                spans.push(UserPromptVisualSpan::styled(
+                    timestamp,
+                    timestamp_style,
+                    false,
+                ));
+                spans.push(UserPromptVisualSpan::styled(" | ", timestamp_style, false));
+            }
+            spans.push(UserPromptVisualSpan::styled("User: ", body_style, true));
+        }
+        if !body_line.is_empty() {
+            spans.push(UserPromptVisualSpan::styled(body_line, body_style, true));
+        }
+
+        let wrapped = wrap_user_prompt_spans_to_width(spans, body_wrap_width(width));
+        let mut copy_line_seen = false;
+        for row in wrapped {
+            let row_has_copy = row.iter().any(|span| span.copyable);
+            let force_copyable = !first && !row_has_copy;
+            let copyable = row_has_copy || force_copyable;
+            push_user_prompt_row(
+                lines,
+                row,
+                width,
+                body_style,
+                force_copyable,
+                copy_line_seen,
+            );
+            if copyable {
+                copy_line_seen = true;
+            }
+        }
     }
     push_body_blank(lines, card, width, theme);
+}
+
+struct UserPromptVisualSpan {
+    display_text: String,
+    copy_text: String,
+    style: Style,
+    copyable: bool,
+}
+
+impl UserPromptVisualSpan {
+    fn styled(text: impl Into<String>, style: Style, copyable: bool) -> Self {
+        let text = text.into();
+        Self {
+            copy_text: if copyable {
+                text.clone()
+            } else {
+                String::new()
+            },
+            display_text: text,
+            style,
+            copyable,
+        }
+    }
+
+    fn with_copy_text(
+        display_text: impl Into<String>,
+        copy_text: impl Into<String>,
+        style: Style,
+        copyable: bool,
+    ) -> Self {
+        Self {
+            display_text: display_text.into(),
+            copy_text: copy_text.into(),
+            style,
+            copyable,
+        }
+    }
+}
+
+fn copy_byte_boundaries_for_span(display_text: &str, copy_text: &str) -> Vec<usize> {
+    if display_text != copy_text {
+        let display_width = UnicodeWidthStr::width(display_text);
+        let mut boundaries = vec![0; display_width.saturating_add(1)];
+        if let Some(end) = boundaries.last_mut() {
+            *end = copy_text.len();
+        }
+        return boundaries;
+    }
+
+    let mut boundaries = vec![0];
+    let mut copy_byte = 0usize;
+    let mut saw_positive_width = false;
+    for grapheme in display_text.graphemes(true) {
+        let width = UnicodeWidthStr::width(grapheme);
+        if width == 0 {
+            copy_byte = copy_byte.saturating_add(grapheme.len());
+            if saw_positive_width && let Some(end) = boundaries.last_mut() {
+                *end = copy_byte;
+            }
+            continue;
+        }
+        let grapheme_start = if saw_positive_width {
+            copy_byte
+        } else {
+            boundaries.last().copied().unwrap_or_default()
+        };
+        for _ in 1..width {
+            boundaries.push(grapheme_start);
+        }
+        copy_byte = copy_byte.saturating_add(grapheme.len());
+        boundaries.push(copy_byte);
+        saw_positive_width = true;
+    }
+    if !saw_positive_width && let Some(end) = boundaries.last_mut() {
+        *end = copy_byte;
+    }
+    boundaries
+}
+
+fn append_copy_byte_boundaries(
+    boundaries: &mut Vec<usize>,
+    span_boundaries: &[usize],
+    copy_byte_base: usize,
+) {
+    let Some((first, rest)) = span_boundaries.split_first() else {
+        return;
+    };
+    let first = copy_byte_base.saturating_add(*first);
+    if let Some(last) = boundaries.last_mut() {
+        *last = first;
+    } else {
+        boundaries.push(first);
+    }
+    boundaries.extend(
+        rest.iter()
+            .map(|boundary| copy_byte_base.saturating_add(*boundary)),
+    );
+}
+
+fn push_user_prompt_row(
+    lines: &mut Vec<TranscriptVisualLine>,
+    row: Vec<UserPromptVisualSpan>,
+    width: u16,
+    body_style: Style,
+    force_copyable: bool,
+    copy_continuation: bool,
+) {
+    let mut spans = Vec::with_capacity(row.len());
+    let mut copy_text = String::new();
+    let mut copy_byte_boundaries = Vec::new();
+    let mut copy_column = None;
+    let mut display_width = 0usize;
+    for span in row {
+        if span.copyable {
+            copy_column.get_or_insert(display_width);
+            let copy_byte_base = copy_text.len();
+            copy_text.push_str(&span.copy_text);
+            append_copy_byte_boundaries(
+                &mut copy_byte_boundaries,
+                &copy_byte_boundaries_for_span(&span.display_text, &span.copy_text),
+                copy_byte_base,
+            );
+        }
+        display_width =
+            display_width.saturating_add(UnicodeWidthStr::width(span.display_text.as_str()));
+        spans.push(Span::styled(span.display_text, span.style));
+    }
+
+    let copyable = copy_column.is_some() || force_copyable;
+    let left = horizontal_padding(width).0;
+    lines.push(TranscriptVisualLine {
+        line: wide_body_line(spans, width, body_style),
+        copy_text,
+        copy_byte_range: None,
+        copyable,
+        copy_continuation: copyable && copy_continuation,
+        visual_copy_column_offset: copy_column
+            .map(|column| display_width_to_u16(left.saturating_add(column)))
+            .unwrap_or_default(),
+        visual_copy_byte_boundaries: copy_byte_boundaries,
+        hit_regions: Vec::new(),
+    });
+}
+
+fn wrap_user_prompt_spans_to_width(
+    spans: Vec<UserPromptVisualSpan>,
+    max_width: usize,
+) -> Vec<Vec<UserPromptVisualSpan>> {
+    let max_width = max_width.max(1);
+    let mut rows: Vec<Vec<UserPromptVisualSpan>> = Vec::new();
+    let mut row = Vec::new();
+    let mut row_width = 0usize;
+
+    for span in spans {
+        let mut segment = String::new();
+        let mut copy_segment = String::new();
+        let mut segment_has_positive_width = false;
+        let mut trailing_zero_width_after_full_row = false;
+        let mut index = 0usize;
+        while let Some(unit) = next_display_width_unit(&span.display_text, index) {
+            index = unit.end;
+            let unit_width = unit.width;
+            // Keep trailing zero-width units with the visible unit that filled
+            // the previous row instead of treating them as leading pending text.
+            if unit_width == 0
+                && trailing_zero_width_after_full_row
+                && segment.is_empty()
+                && row.is_empty()
+                && row_width == 0
+                && let Some(last_row) = rows.last_mut()
+            {
+                last_row.push(UserPromptVisualSpan::with_copy_text(
+                    unit.text,
+                    if span.copyable { unit.text } else { "" },
+                    span.style,
+                    span.copyable,
+                ));
+                continue;
+            }
+            trailing_zero_width_after_full_row = false;
+            // Keep an oversized grapheme intact in copied text while fitting a
+            // deterministic replacement into the single available display cell.
+            if unit_width > max_width {
+                let carries_leading_zero_width = !segment.is_empty() && !segment_has_positive_width;
+                if segment_has_positive_width && !segment.is_empty() {
+                    row.push(UserPromptVisualSpan::with_copy_text(
+                        std::mem::take(&mut segment),
+                        std::mem::take(&mut copy_segment),
+                        span.style,
+                        span.copyable,
+                    ));
+                }
+                if !row.is_empty() {
+                    rows.push(std::mem::take(&mut row));
+                }
+                row_width = 0;
+
+                let mut replacement_display = if carries_leading_zero_width {
+                    std::mem::take(&mut segment)
+                } else {
+                    String::new()
+                };
+                replacement_display.push('�');
+                let mut replacement_copy = if carries_leading_zero_width {
+                    std::mem::take(&mut copy_segment)
+                } else {
+                    copy_segment.clear();
+                    String::new()
+                };
+                if span.copyable {
+                    replacement_copy.push_str(unit.text);
+                } else {
+                    replacement_copy.clear();
+                }
+                row.push(UserPromptVisualSpan::with_copy_text(
+                    replacement_display,
+                    replacement_copy,
+                    span.style,
+                    span.copyable,
+                ));
+                rows.push(std::mem::take(&mut row));
+                trailing_zero_width_after_full_row = true;
+                segment_has_positive_width = false;
+                continue;
+            }
+            if row_width.saturating_add(unit_width) > max_width
+                && (!row.is_empty() || !segment.is_empty())
+            {
+                // A zero-width segment before this unit belongs to the next
+                // visible unit. A segment containing a visible unit already
+                // owns its trailing zero-width units and stays on this row.
+                if segment_has_positive_width && !segment.is_empty() {
+                    row.push(UserPromptVisualSpan::with_copy_text(
+                        std::mem::take(&mut segment),
+                        std::mem::take(&mut copy_segment),
+                        span.style,
+                        span.copyable,
+                    ));
+                }
+                rows.push(std::mem::take(&mut row));
+                row_width = 0;
+            }
+            segment.push_str(unit.text);
+            if span.copyable {
+                copy_segment.push_str(unit.text);
+            }
+            if unit_width > 0 {
+                segment_has_positive_width = true;
+            }
+
+            row_width = row_width.saturating_add(unit_width);
+            if row_width >= max_width {
+                row.push(UserPromptVisualSpan::with_copy_text(
+                    std::mem::take(&mut segment),
+                    std::mem::take(&mut copy_segment),
+                    span.style,
+                    span.copyable,
+                ));
+                rows.push(std::mem::take(&mut row));
+                row_width = 0;
+                segment_has_positive_width = false;
+                trailing_zero_width_after_full_row = true;
+            }
+        }
+        if !segment.is_empty() {
+            row.push(UserPromptVisualSpan::with_copy_text(
+                segment,
+                copy_segment,
+                span.style,
+                span.copyable,
+            ));
+        }
+    }
+
+    if rows.is_empty() || !row.is_empty() {
+        rows.push(row);
+    }
+    rows
 }
 
 fn append_subagent_card_body_lines(
@@ -1206,6 +1476,7 @@ fn push_subagent_card_row(
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: display_width_to_u16(left),
+        visual_copy_byte_boundaries: Vec::new(),
         hit_regions,
     });
 }
@@ -1260,6 +1531,7 @@ fn push_wide_spans(
             copyable: true,
             copy_continuation: index > 0,
             visual_copy_column_offset: body_line_copy_offset(width, 0),
+            visual_copy_byte_boundaries: Vec::new(),
         });
     }
 }
@@ -1314,6 +1586,7 @@ fn push_wide_assistant_spans(
             hit_regions: Vec::new(),
             copy_continuation: index > 0,
             visual_copy_column_offset: body_line_copy_offset(width, gutter),
+            visual_copy_byte_boundaries: Vec::new(),
         });
     }
 }
@@ -1516,6 +1789,7 @@ fn blank_visual_line(
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: 0,
+        visual_copy_byte_boundaries: Vec::new(),
         hit_regions: Vec::new(),
     }
 }
