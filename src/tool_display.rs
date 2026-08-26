@@ -20,11 +20,20 @@ pub(crate) fn tool_activity_detail_pending(
     label: impl Into<String>,
     status: ActivityStatus,
 ) -> ToolActivityDetail {
+    let metadata = if is_tool(&call.name, ToolCapability::HashEdit) {
+        call.arguments
+            .get(arg_key::INPUT)
+            .and_then(Value::as_str)
+            .map(|input| serde_json::json!({"input_bytes": input.len()}))
+            .unwrap_or_else(|| serde_json::json!({}))
+    } else {
+        serde_json::json!({})
+    };
     ToolActivityDetail {
         tool_name: Arc::from(sanitize_display_text(&call.name)),
         label: Arc::from(sanitize_tool_label(call, &label.into())),
         params: sanitize_tool_params(call),
-        metadata: serde_json::json!({}),
+        metadata,
         status,
         output: Arc::from(""),
         applied_diff: None,

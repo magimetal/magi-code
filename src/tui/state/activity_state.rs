@@ -362,6 +362,13 @@ impl MissionControlState {
                         preview,
                         preview_truncated,
                         tool_detail: self.nodes.get(&id).and_then(|n| n.tool_detail.clone()),
+                        hash_edit_tree_summary: if matches!(&kind, ActivityKind::Tool) {
+                            self.nodes
+                                .get(&id)
+                                .and_then(|n| n.hash_edit_tree_summary.clone())
+                        } else {
+                            None
+                        },
                     },
                 );
                 if let Some(parent_id) = parent_for_transcript.as_ref() {
@@ -394,6 +401,7 @@ impl MissionControlState {
                             preview: String::new(),
                             preview_truncated: false,
                             tool_detail: None,
+                            hash_edit_tree_summary: None,
                         },
                     );
                 }
@@ -426,6 +434,7 @@ impl MissionControlState {
                     self.activity_update_affects_selected_detail(&previous_selected, &id);
                 if new_node {
                     self.attach(&id, None);
+                    let hash_edit_tree_summary = activity::hash_edit_activity_tree_summary(&detail);
                     self.nodes.insert(
                         id.clone(),
                         ActivityNode {
@@ -440,11 +449,16 @@ impl MissionControlState {
                             preview: String::new(),
                             preview_truncated: false,
                             tool_detail: Some(detail),
+                            hash_edit_tree_summary,
                         },
                     );
                 } else if let Some(node) = self.nodes.get_mut(&id)
                     && node.status != ActivityStatus::Canceled
                 {
+                    if node.kind == ActivityKind::Tool && node.hash_edit_tree_summary.is_none() {
+                        node.hash_edit_tree_summary =
+                            activity::hash_edit_activity_tree_summary(&detail);
+                    }
                     node.status = detail.status;
                     node.tool_detail = Some(detail);
                 }
@@ -501,6 +515,7 @@ impl MissionControlState {
                             preview: String::new(),
                             preview_truncated: false,
                             tool_detail: None,
+                            hash_edit_tree_summary: None,
                         },
                     );
                 } else if let Some(node) = self.nodes.get_mut(&id)
