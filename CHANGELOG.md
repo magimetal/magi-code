@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Replaced Mission Control Activity Tree `hash_edit` byte counts with bounded operation-first file summaries for updates, moves, and deletes.
 - Expanded opt-in tool output compression to support strict Rust toolchain-qualified Cargo check/test and cwd-qualified Git diffs, while passing through informational, machine-readable, shell-ambiguous, and output-shaping forms unchanged.
 
 ## [0.69.2] - 2026-08-26
