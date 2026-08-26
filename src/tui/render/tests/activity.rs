@@ -96,6 +96,161 @@ fn render_activity_tree_includes_compact_metadata_without_raw_detail_noise() {
 }
 
 #[test]
+fn render_read_activity_tree_uses_canonical_per_target_line_summaries() {
+    let mut state = MissionControlState::default();
+    let call = crate::providers::ToolCall {
+        id: "read-tree".to_string(),
+        name: "read".to_string(),
+        arguments: serde_json::json!({
+            "paths": ["src/first.ext:136", "nested/second.ext", "third.ext"]
+        }),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "read".to_string(),
+        success: true,
+        content: String::new(),
+        metadata: serde_json::json!({
+            "offset": 1,
+            "results": [
+                {
+                    "requested_path": "src/first.ext:136",
+                    "source": "src/first.ext",
+                    "selector": {"raw": false, "lines": {"type": "single", "line": 136}}
+                },
+                {
+                    "requested_path": "nested/second.ext",
+                    "source": "nested/second.ext",
+                    "selector": null
+                },
+                {
+                    "requested_path": "third.ext",
+                    "source": "third.ext",
+                    "selector": null
+                }
+            ]
+        }),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: "read 3 files".to_string(),
+    });
+    let summary = crate::output::tool_display_summary(&call, &result);
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    let backend = TestBackend::new(200, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let layout = layout_for(Rect::new(0, 0, 200, 20), &state);
+    let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
+
+    assert!(
+        rendered.contains("read 3 files • first.ext:136, second.ext:1 …"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("files 3"), "{rendered}");
+    assert!(!rendered.contains("offset"), "{rendered}");
+}
+
+#[test]
+fn render_read_activity_tree_does_not_parse_existing_filename_suffixes() {
+    let mut state = MissionControlState::default();
+    let call = crate::providers::ToolCall {
+        id: "read-filename".to_string(),
+        name: "read".to_string(),
+        arguments: serde_json::json!({"path": "notes:raw"}),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "read".to_string(),
+        success: true,
+        content: String::new(),
+        metadata: serde_json::json!({
+            "source": "notes:raw",
+            "path": "/workspace/notes:raw",
+            "offset": 11,
+            "selector": null,
+            "raw": false
+        }),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: "read notes:raw".to_string(),
+    });
+    let summary = crate::output::tool_display_summary(&call, &result);
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    let backend = TestBackend::new(160, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
+    let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
+
+    assert!(
+        rendered.contains("read notes:raw • notes:raw:11"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("notes:1"), "{rendered}");
+}
+
+#[test]
+fn render_read_activity_tree_strips_signed_url_parts() {
+    let mut state = MissionControlState::default();
+    let signed_url = "HTTPS://user:password@example.com/docs?X-Amz-Signature=secret#fragment";
+    let call = crate::providers::ToolCall {
+        id: "read-signed".to_string(),
+        name: "read".to_string(),
+        arguments: serde_json::json!({"path": signed_url}),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "read".to_string(),
+        success: true,
+        content: String::new(),
+        metadata: serde_json::json!({
+            "source": signed_url,
+            "offset": 1,
+            "selector": null
+        }),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    state.apply_output_event(&OutputEvent::ToolStarted {
+        call: Box::new(call.clone()),
+        label: format!("read {signed_url}"),
+    });
+    let summary = crate::output::tool_display_summary(&call, &result);
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    let backend = TestBackend::new(200, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let layout = layout_for(Rect::new(0, 0, 200, 20), &state);
+    let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
+
+    assert!(
+        rendered.contains("read https://example.com/docs"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("password"), "{rendered}");
+    assert!(!rendered.contains("X-Amz-Signature"), "{rendered}");
+    assert!(!rendered.contains("fragment"), "{rendered}");
+}
+
+#[test]
 fn render_subagent_activity_tree_includes_identity_metadata() {
     let mut state = MissionControlState::default();
     let mut metadata = ActivityMetadata::new("g1 • inspect UI");

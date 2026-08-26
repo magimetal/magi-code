@@ -6,13 +6,14 @@ use super::{
 };
 use crate::tui::theme::MissionControlTheme;
 use crate::{
-    output::{ActivityKind, redact_sensitive_text},
+    output::ActivityKind,
     rendering::DisplayLine,
     tui::{
         PADDED_INLINE_SEPARATOR,
-        activity::disclosure_marker,
-        normalize_inline_separators,
-        state::{MissionControlState, activity_status_mark, compact_activity_metadata},
+        activity::{
+            compact_activity_tree_metadata, disclosure_marker, sanitize_read_activity_label,
+        },
+        state::{MissionControlState, activity_status_mark},
     },
 };
 use ratatui::{
@@ -91,7 +92,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             let prefix = "  ".repeat(*depth);
             let selected = index == state.selected;
             let base_style = theme.label(selected, activity_focused);
-            let metadata = compact_activity_metadata(&node.metadata.fields, 2);
+            let metadata = compact_activity_tree_metadata(node);
             let mut spans = vec![
                 Span::styled(
                     format!("{} ", node.started_at.format("%H:%M:%S")),
@@ -233,7 +234,18 @@ pub(in crate::tui::render) fn display_line_to_tui_line_with_theme(
 }
 
 fn activity_tree_label(node: &crate::tui::activity::ActivityNode) -> String {
-    let metadata = normalize_inline_separators(&redact_sensitive_text(&node.metadata.label));
+    let is_read = node.kind == ActivityKind::Tool
+        && (node
+            .tool_detail
+            .as_ref()
+            .is_some_and(|detail| detail.tool_name.as_ref() == "read")
+            || node.metadata.label.starts_with("read "));
+    let metadata = if is_read {
+        sanitize_read_activity_label(&node.metadata.label)
+    } else {
+        crate::output::sanitize_display_text(&node.metadata.label)
+    };
+    let metadata = crate::tui::normalize_inline_separators(&metadata);
     if node.kind == ActivityKind::Assistant && metadata.starts_with("reasoning") {
         return metadata;
     }

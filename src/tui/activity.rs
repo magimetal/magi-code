@@ -7,6 +7,7 @@ use crate::{
     rendering::{DisplayLine, DisplayRole, DisplaySpan, render},
     tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators},
 };
+use serde_json::Value;
 
 pub(crate) const MAX_ACTIVITY_PREVIEW_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_ACTIVITY_PREVIEW_LINES: usize = 200;
@@ -347,6 +348,319 @@ pub(crate) fn compact_activity_metadata(fields: &[(String, String)], max_fields:
         .join(PADDED_INLINE_SEPARATOR)
 }
 
+pub(crate) fn compact_activity_tree_metadata(node: &ActivityNode) -> String {
+    if node.kind == ActivityKind::Tool
+        && let Some(detail) = &node.tool_detail
+        && detail.tool_name.as_ref() == "read"
+        && let Some(summary) = compact_read_activity_detail(detail)
+    {
+        return summary;
+    }
+    compact_activity_metadata(&node.metadata.fields, 2)
+}
+
+#[derive(Debug, Clone)]
+struct ReadActivityTarget {
+    target: String,
+    selector_start: Option<usize>,
+    has_canonical_metadata: bool,
+}
+
+fn compact_read_activity_detail(detail: &crate::output::ToolActivityDetail) -> Option<String> {
+    if let Some((offset, targets)) = canonical_read_activity_targets(&detail.metadata) {
+        return compact_read_activity_targets(&targets, Some(offset));
+    }
+    if matches!(
+        detail.status,
+        ActivityStatus::Queued | ActivityStatus::Running | ActivityStatus::Writing
+    ) {
+        return None;
+    }
+    compact_read_activity_request(&detail.params)
+}
+
+fn canonical_read_activity_targets(value: &Value) -> Option<(usize, Vec<ReadActivityTarget>)> {
+    let root = value.as_object()?;
+    let offset = positive_read_activity_number(root.get("offset"))?;
+    let entries = match root.get("results") {
+        Some(results) => results.as_array()?.iter().collect::<Vec<_>>(),
+        None => vec![value],
+    };
+    let targets = entries
+        .into_iter()
+        .filter_map(|entry| {
+            let object = entry.as_object()?;
+            let requested_target = first_nonempty_read_activity_string(object, &["requested_path"]);
+            let metadata_target = first_nonempty_read_activity_string(object, &["source", "path"]);
+            let failed = object.get("success").and_then(Value::as_bool) == Some(false);
+            let target = if failed {
+                requested_target.or(metadata_target)?
+            } else {
+                metadata_target.or(requested_target)?
+            };
+            let fallback_raw = match object.get("raw") {
+                None => Some(false),
+                Some(Value::Bool(raw)) => Some(*raw),
+                Some(_) => None,
+            };
+            let selector_metadata = fallback_raw.and_then(|fallback_raw| {
+                read_activity_selector_metadata(object.get("selector"), fallback_raw)
+            });
+            Some(ReadActivityTarget {
+                target: target.to_string(),
+                selector_start: selector_metadata.and_then(|metadata| metadata.start),
+                has_canonical_metadata: !failed
+                    && metadata_target.is_some()
+                    && selector_metadata.is_some(),
+            })
+        })
+        .collect::<Vec<_>>();
+    (!targets.is_empty()).then_some((offset, targets))
+}
+
+fn first_nonempty_read_activity_string<'a>(
+    object: &'a serde_json::Map<String, Value>,
+    keys: &[&str],
+) -> Option<&'a str> {
+    keys.iter().find_map(|key| {
+        object
+            .get(*key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+    })
+}
+
+fn positive_read_activity_number(value: Option<&Value>) -> Option<usize> {
+    value?
+        .as_u64()
+        .and_then(|value| usize::try_from(value).ok())
+        .filter(|value| *value > 0)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ReadActivitySelector {
+    start: Option<usize>,
+}
+
+fn read_activity_selector_metadata(
+    selector: Option<&Value>,
+    fallback_raw: bool,
+) -> Option<ReadActivitySelector> {
+    let selector = selector?;
+    if selector.is_null() {
+        return Some(ReadActivitySelector {
+            start: fallback_raw.then_some(1),
+        });
+    }
+    let selector = selector.as_object()?;
+    let raw = match selector.get("raw") {
+        None => fallback_raw,
+        Some(Value::Bool(raw)) => *raw,
+        Some(_) => return None,
+    };
+    let lines = match selector.get("lines") {
+        None | Some(Value::Null) => {
+            return Some(ReadActivitySelector {
+                start: raw.then_some(1),
+            });
+        }
+        Some(Value::Object(lines)) => lines,
+        Some(_) => return None,
+    };
+    let start = match lines.get("type").and_then(Value::as_str)? {
+        "single" => positive_read_activity_number(lines.get("line"))?,
+        "range" => {
+            let start = positive_read_activity_number(lines.get("start"))?;
+            let end = positive_read_activity_number(lines.get("end"))?;
+            (end >= start).then_some(start)?
+        }
+        "from_start" => {
+            positive_read_activity_number(lines.get("end"))?;
+            1
+        }
+        "from_line" => positive_read_activity_number(lines.get("start"))?,
+        "count" => {
+            let start = positive_read_activity_number(lines.get("start"))?;
+            positive_read_activity_number(lines.get("count"))?;
+            start
+        }
+        _ => return None,
+    };
+    Some(ReadActivitySelector { start: Some(start) })
+}
+
+fn compact_read_activity_request(params: &Value) -> Option<String> {
+    let params = params.as_object()?;
+    let targets = match params.get("paths") {
+        Some(paths) if !paths.is_null() => {
+            if params.get("path").is_some_and(|path| !path.is_null()) {
+                return None;
+            }
+            paths
+                .as_array()?
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()?
+        }
+        Some(Value::Null) | None => vec![params.get("path")?.as_str()?],
+        Some(_) => return None,
+    };
+    if targets.is_empty() {
+        return None;
+    }
+    let targets = targets
+        .into_iter()
+        .map(|target| ReadActivityTarget {
+            target: target.to_string(),
+            selector_start: None,
+            has_canonical_metadata: false,
+        })
+        .collect::<Vec<_>>();
+    compact_read_activity_targets(&targets, None)
+}
+
+fn compact_read_activity_targets(
+    targets: &[ReadActivityTarget],
+    offset: Option<usize>,
+) -> Option<String> {
+    let sanitized_targets = targets
+        .iter()
+        .map(|target| sanitize_read_activity_target(&target.target))
+        .collect::<Vec<_>>();
+    let summaries = sanitized_targets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, target)| {
+            if target.is_empty() {
+                return None;
+            }
+            let display_target = if is_read_activity_resource(target) {
+                target.clone()
+            } else {
+                shortest_unique_read_activity_suffix(index, &sanitized_targets)
+            };
+            if display_target.is_empty() {
+                return None;
+            }
+            let start = if targets[index].has_canonical_metadata {
+                targets[index].selector_start.or_else(|| {
+                    if is_read_activity_resource(target) {
+                        None
+                    } else {
+                        offset
+                    }
+                })
+            } else {
+                None
+            };
+            Some(match start {
+                Some(start) => format!("{display_target}:{start}"),
+                None => display_target,
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut summary = summaries
+        .iter()
+        .take(2)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if summary.is_empty() {
+        return None;
+    }
+    if targets.len() > 2 {
+        summary.push_str(" …");
+    }
+    Some(summary)
+}
+
+fn is_read_activity_resource(target: &str) -> bool {
+    target.contains("://")
+}
+
+fn shortest_unique_read_activity_suffix(index: usize, targets: &[String]) -> String {
+    let segments = read_activity_path_segments(&targets[index]);
+    for length in 1..=segments.len() {
+        let candidate = segments[segments.len() - length..].join("/");
+        let suffix = &segments[segments.len() - length..];
+        let collides = targets.iter().enumerate().any(|(other_index, other)| {
+            if other_index == index || other.is_empty() || is_read_activity_resource(other) {
+                return false;
+            }
+            let other_segments = read_activity_path_segments(other);
+            other_segments.len() >= length
+                && other_segments[other_segments.len() - length..] == *suffix
+        });
+        if !collides {
+            return candidate;
+        }
+    }
+    segments.join("/")
+}
+
+fn read_activity_path_segments(target: &str) -> Vec<&str> {
+    target
+        .trim_end_matches(['/', '\\'])
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .collect()
+}
+
+pub(crate) fn sanitize_read_activity_label(label: &str) -> String {
+    let label = crate::output::sanitize_display_text(label);
+    label.strip_prefix("read ").map_or_else(
+        || sanitize_read_activity_target(&label),
+        |target| format!("read {}", sanitize_read_activity_target(target)),
+    )
+}
+
+fn sanitize_read_activity_target(target: &str) -> String {
+    let sanitized = crate::output::sanitize_display_text(target)
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect::<String>();
+    let trimmed = sanitized.trim();
+    if is_http_activity_url(trimmed) {
+        if let Ok(mut url) = reqwest::Url::parse(trimmed) {
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_query(None);
+            url.set_fragment(None);
+            return normalize_inline_separators(url.as_ref());
+        }
+        return normalize_inline_separators(&strip_http_activity_url_parts(trimmed));
+    }
+    normalize_inline_separators(&sanitized)
+}
+
+fn is_http_activity_url(target: &str) -> bool {
+    target
+        .get(.."http://".len())
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+        || target
+            .get(.."https://".len())
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+}
+
+fn strip_http_activity_url_parts(target: &str) -> String {
+    let mut safe = target
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(target)
+        .to_string();
+    let Some(scheme_end) = safe.find("://") else {
+        return safe;
+    };
+    let authority_start = scheme_end + 3;
+    let authority_end = safe[authority_start..]
+        .find('/')
+        .map_or(safe.len(), |end| authority_start + end);
+    if let Some(userinfo_end) = safe[authority_start..authority_end].rfind('@') {
+        safe.replace_range(authority_start..authority_start + userinfo_end + 1, "");
+    }
+    safe
+}
+
 fn compact_activity_metadata_part(key: &str, value: &str) -> String {
     let value = normalize_inline_separators(&redact_activity_metadata_value(key, value));
     match key {
@@ -441,6 +755,337 @@ mod tests {
     fn disclosure_marker_matches_tree_and_detail_states() {
         assert_eq!(disclosure_marker(false), "▸");
         assert_eq!(disclosure_marker(true), "▾");
+    }
+
+    fn activity_node_for_tree_metadata(
+        kind: ActivityKind,
+        tool_name: &str,
+        params: Value,
+        fields: Vec<(String, String)>,
+    ) -> ActivityNode {
+        ActivityNode {
+            id: ActivityId::new("activity"),
+            parent_id: None,
+            kind,
+            status: ActivityStatus::Success,
+            started_at: chrono::Local::now(),
+            update_sequence: 0,
+            own_update_sequence: 0,
+            preview: String::new(),
+            preview_truncated: false,
+            tool_detail: Some(crate::output::ToolActivityDetail {
+                tool_name: tool_name.into(),
+                label: "read 1 file".into(),
+                params,
+                metadata: Value::Null,
+                status: ActivityStatus::Success,
+                output: "".into(),
+                applied_diff: None,
+            }),
+            metadata: ActivityMetadata {
+                label: "read 1 file".to_string(),
+                detail: None,
+                fields,
+            },
+        }
+    }
+
+    fn read_activity_detail(params: Value, metadata: Value) -> crate::output::ToolActivityDetail {
+        crate::output::ToolActivityDetail {
+            tool_name: "read".into(),
+            label: "read file".into(),
+            params,
+            metadata,
+            status: ActivityStatus::Success,
+            output: String::new().into(),
+            applied_diff: None,
+        }
+    }
+
+    #[test]
+    fn compact_read_activity_metadata_uses_canonical_selector_metadata() {
+        for (metadata, expected) in [
+            (
+                serde_json::json!({
+                    "source": "src/filename.ext",
+                    "path": "/workspace/src/filename.ext",
+                    "offset": 99,
+                    "selector": {"raw": false, "lines": {"type": "single", "line": 136}}
+                }),
+                "filename.ext:136",
+            ),
+            (
+                serde_json::json!({
+                    "source": "src/filename.ext",
+                    "offset": 99,
+                    "selector": {"raw": false, "lines": {"type": "range", "start": 2, "end": 8}}
+                }),
+                "filename.ext:2",
+            ),
+            (
+                serde_json::json!({
+                    "source": "src/filename.ext",
+                    "offset": 99,
+                    "selector": {"raw": false, "lines": {"type": "from_start", "end": 8}}
+                }),
+                "filename.ext:1",
+            ),
+            (
+                serde_json::json!({
+                    "source": "src/filename.ext",
+                    "offset": 99,
+                    "selector": {"raw": false, "lines": {"type": "from_line", "start": 4}}
+                }),
+                "filename.ext:4",
+            ),
+            (
+                serde_json::json!({
+                    "source": "src/filename.ext",
+                    "offset": 99,
+                    "selector": {"raw": false, "lines": {"type": "count", "start": 5, "count": 2}}
+                }),
+                "filename.ext:5",
+            ),
+            (
+                serde_json::json!({
+                    "source": "src/filename.ext",
+                    "offset": 99,
+                    "selector": {"raw": true, "lines": {"type": "range", "start": 6, "end": 9}}
+                }),
+                "filename.ext:6",
+            ),
+            (
+                serde_json::json!({
+                    "source": "nested/file.rs",
+                    "offset": 136,
+                    "selector": null,
+                    "raw": false
+                }),
+                "file.rs:136",
+            ),
+            (
+                serde_json::json!({
+                    "source": "notes:raw",
+                    "path": "/workspace/notes:raw",
+                    "offset": 11,
+                    "selector": null,
+                    "raw": false
+                }),
+                "notes:raw:11",
+            ),
+        ] {
+            assert_eq!(
+                compact_read_activity_detail(&read_activity_detail(Value::Null, metadata)),
+                Some(expected.to_string()),
+                "expected={expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn compact_read_activity_metadata_fallback_does_not_parse_request_selectors() {
+        let detail = read_activity_detail(
+            serde_json::json!({"path": "src/notes:raw", "offset": 9}),
+            serde_json::json!({"offset": 9, "selector": "malformed"}),
+        );
+        assert_eq!(
+            compact_read_activity_detail(&detail),
+            Some("notes:raw".to_string())
+        );
+    }
+
+    #[test]
+    fn compact_read_activity_failed_single_preserves_requested_selector() {
+        let mut detail = read_activity_detail(
+            serde_json::json!({"path": "src/file.rs:136", "offset": 1}),
+            serde_json::json!({}),
+        );
+        detail.status = ActivityStatus::Failed;
+
+        assert_eq!(
+            compact_read_activity_detail(&detail),
+            Some("file.rs:136".to_string())
+        );
+    }
+
+    #[test]
+    fn compact_read_activity_partial_failure_does_not_append_to_request_only_targets() {
+        let mut detail = read_activity_detail(
+            serde_json::json!({"paths": ["src/file.rs:136", "src/ok.rs", "omitted.rs"]}),
+            serde_json::json!({
+                "offset": 1,
+                "results": [
+                    {
+                        "requested_path": "src/file.rs:136",
+                        "success": false,
+                        "error": "missing"
+                    },
+                    {
+                        "requested_path": "src/ok.rs",
+                        "source": "src/ok.rs",
+                        "success": true,
+                        "selector": null
+                    },
+                    {
+                        "requested_path": "omitted.rs",
+                        "success": false,
+                        "omitted": true
+                    }
+                ]
+            }),
+        );
+        detail.status = ActivityStatus::Failed;
+
+        assert_eq!(
+            compact_read_activity_detail(&detail),
+            Some("file.rs:136, ok.rs:1 …".to_string())
+        );
+    }
+
+    #[test]
+    fn compact_read_activity_metadata_uses_shortest_unique_local_suffixes() {
+        let metadata = serde_json::json!({
+            "offset": 7,
+            "results": [
+                {"requested_path": "src/a/mod.rs", "source": "src/a/mod.rs", "selector": null},
+                {"requested_path": "src/b/mod.rs", "source": "src/b/mod.rs", "selector": null},
+                {"requested_path": "src/c/lib.rs", "source": "src/c/lib.rs", "selector": null}
+            ]
+        });
+        assert_eq!(
+            compact_read_activity_detail(&read_activity_detail(Value::Null, metadata)),
+            Some("a/mod.rs:7, b/mod.rs:7 …".to_string())
+        );
+    }
+
+    #[test]
+    fn compact_read_activity_metadata_strips_mixed_case_signed_url_parts() {
+        let signed_url = "HTTPS://user:password@example.com/docs?X-Amz-Signature=secret#fragment";
+        let metadata = serde_json::json!({
+            "offset": 136,
+            "source": signed_url,
+            "selector": null
+        });
+        let summary = compact_read_activity_detail(&read_activity_detail(Value::Null, metadata))
+            .expect("signed URL summary");
+        assert_eq!(summary, "https://example.com/docs");
+        assert!(!summary.contains("password"));
+        assert!(!summary.contains("X-Amz-Signature"));
+        assert!(!summary.contains("fragment"));
+        assert_eq!(
+            sanitize_read_activity_label(&format!("read {signed_url}")),
+            "read https://example.com/docs"
+        );
+
+        let malformed_url =
+            "HTTPS://user:password@example.com:badport/docs?X-Amz-Signature=secret#fragment";
+        let mut failed = read_activity_detail(
+            serde_json::json!({"path": malformed_url}),
+            serde_json::json!({}),
+        );
+        failed.status = ActivityStatus::Failed;
+        failed.label = format!("read {malformed_url}").into();
+        assert_eq!(
+            compact_read_activity_detail(&failed),
+            Some("HTTPS://example.com:badport/docs".to_string())
+        );
+        assert_eq!(
+            sanitize_read_activity_label(&failed.label),
+            "read HTTPS://example.com:badport/docs"
+        );
+    }
+
+    #[test]
+    fn compact_read_activity_pending_label_sanitizes_mixed_case_url() {
+        let signed_url = "HTTPS://user:password@example.com/docs?X-Amz-Signature=secret#fragment";
+        let mut detail = read_activity_detail(
+            serde_json::json!({"path": signed_url}),
+            serde_json::json!({}),
+        );
+        detail.status = ActivityStatus::Running;
+        detail.label = format!("read {signed_url}").into();
+
+        assert_eq!(compact_read_activity_detail(&detail), None);
+        assert_eq!(
+            sanitize_read_activity_label(&detail.label),
+            "read https://example.com/docs"
+        );
+    }
+
+    #[test]
+    fn compact_read_activity_metadata_preserves_resources_and_truncates_targets() {
+        assert_eq!(
+            compact_read_activity_detail(&read_activity_detail(
+                Value::Null,
+                serde_json::json!({
+                    "offset": 136,
+                    "results": [
+                        {
+                            "requested_path": "https://example.com/docs?signature=secret#fragment",
+                            "source": "https://example.com/docs?signature=secret#fragment",
+                            "selector": null
+                        },
+                        {
+                            "requested_path": "skill://guide/reference:7",
+                            "source": "skill://guide/reference",
+                            "selector": {"raw": false, "lines": {"type": "single", "line": 7}}
+                        }
+                    ]
+                }),
+            )),
+            Some("https://example.com/docs, skill://guide/reference:7".to_string())
+        );
+        assert_eq!(
+            compact_read_activity_detail(&read_activity_detail(
+                Value::Null,
+                serde_json::json!({
+                    "offset": 3,
+                    "results": [
+                        {"requested_path": "one.rs", "source": "one.rs", "selector": null},
+                        {"requested_path": "two.rs", "source": "two.rs", "selector": null},
+                        {"requested_path": "three.rs", "source": "three.rs", "selector": null}
+                    ]
+                }),
+            )),
+            Some("one.rs:3, two.rs:3 …".to_string())
+        );
+    }
+
+    #[test]
+    fn compact_activity_tree_metadata_falls_back_for_invalid_read_and_non_read_nodes() {
+        let fields = vec![
+            ("files".to_string(), "1".to_string()),
+            ("offset".to_string(), "136".to_string()),
+        ];
+        let expected = "files 1 • offset 136";
+
+        assert_eq!(
+            compact_activity_tree_metadata(&activity_node_for_tree_metadata(
+                ActivityKind::Tool,
+                "read",
+                serde_json::json!({}),
+                fields.clone(),
+            )),
+            expected
+        );
+        assert_eq!(
+            compact_activity_tree_metadata(&activity_node_for_tree_metadata(
+                ActivityKind::Tool,
+                "read",
+                serde_json::json!({"paths": "not-an-array"}),
+                fields.clone(),
+            )),
+            expected
+        );
+        assert_eq!(
+            compact_activity_tree_metadata(&activity_node_for_tree_metadata(
+                ActivityKind::Hook,
+                "read",
+                serde_json::json!({"paths": ["file.rs"]}),
+                fields,
+            )),
+            expected
+        );
     }
 
     #[test]
