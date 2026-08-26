@@ -16,6 +16,20 @@ Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during m
 
 
 
+## Release `v0.69.3`
+
+`v0.69.3` is a patch release dated `2026-08-26`. It improves Mission Control transcript spacing and Activity Tree `hash_edit` summaries, expands safe tool-output compression, and aggregates automatic session-pruning warnings.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.69.3`, the changelog section is dated `2026-08-26`, and the README exact install guidance matches.
+2. Confirm transcript spacing remains display-only, Activity Tree `hash_edit` summaries remain bounded and operation-first, tool-output compression only expands the documented strict command forms, and unreadable-session pruning failures are aggregated without hiding successful pruning.
+3. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, `cargo run --locked --bin magi-code -- --help`, and `cargo run --locked --bin magi-code -- --version`; require `magi-code 0.69.3` and no `--update`.
+4. Package and inspect the exact `magi-code 0.69.3` archive, classify secret-scan results, install from its extracted source with Cargo's default release mode into isolated root/target directories, verify help/exact version/no `--update`, safely clean the temporary directories, and run `cargo publish --dry-run --locked`.
+5. Publish exact `magi-code 0.69.3` once; verify crates.io and isolated exact-version installation before creating immutable `v0.69.3` and a reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 ## Release `v0.69.2`
 
 `v0.69.2` is a patch release dated `2026-08-26`. It improves Mission Control transcript and Activity Tree context and hardens opt-in tool-output compression.
