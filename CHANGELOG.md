@@ -9,6 +9,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added a blank row below the Mission Control transcript `Session:` label to match its existing top padding.
 
+- Added one row of internal padding above user prompt text in Mission Control transcript cards.
+
+
+### Fixed
+
+- Fixed automatic session pruning to aggregate unreadable-session failures instead of flooding the terminal with one warning per session file.
+### Changed
+
+- Replaced Mission Control Activity Tree `hash_edit` byte counts with bounded operation-first file summaries for updates, moves, and deletes.
+- Expanded opt-in tool output compression to support strict Rust toolchain-qualified Cargo check/test and cwd-qualified Git diffs, while passing through informational, machine-readable, shell-ambiguous, and output-shaping forms unchanged.
 
 ## [0.69.2] - 2026-08-26
 

@@ -72,6 +72,7 @@ pub(crate) struct ActivityNode {
     pub(crate) preview: String,
     pub(crate) preview_truncated: bool,
     pub(crate) tool_detail: Option<crate::output::ToolActivityDetail>,
+    pub(crate) hash_edit_tree_summary: Option<HashEditActivityTreeSummary>,
     pub(crate) metadata: ActivityMetadata,
 }
 
@@ -352,13 +353,145 @@ pub(crate) fn compact_activity_metadata(fields: &[(String, String)], max_fields:
 
 pub(crate) fn compact_activity_tree_metadata(node: &ActivityNode) -> String {
     if node.kind == ActivityKind::Tool
-        && let Some(detail) = &node.tool_detail
-        && detail.tool_name.as_ref() == "read"
-        && let Some(summary) = compact_read_activity_detail(detail)
+        && let Some(summary) = &node.hash_edit_tree_summary
     {
-        return summary;
+        return summary.metadata();
+    }
+    if node.kind == ActivityKind::Tool
+        && let Some(detail) = &node.tool_detail
+    {
+        let summary = match detail.tool_name.as_ref() {
+            "read" => compact_read_activity_detail(detail),
+            _ => None,
+        };
+        if let Some(summary) = summary {
+            return summary;
+        }
     }
     compact_activity_metadata(&node.metadata.fields, 2)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HashEditActivityTreeSummary {
+    label: String,
+    metadata: String,
+}
+
+impl HashEditActivityTreeSummary {
+    fn parsed(operation_count: usize, operations: Vec<String>) -> Self {
+        let mut metadata = operations
+            .iter()
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let omitted = operation_count.saturating_sub(operations.len());
+        if omitted > 0 {
+            metadata.push_str(&format!(" … +{omitted}"));
+        }
+        Self {
+            label: format!(
+                "hash_edit {operation_count} {}",
+                if operation_count == 1 {
+                    "file"
+                } else {
+                    "files"
+                }
+            ),
+            metadata,
+        }
+    }
+
+    fn malformed(input_bytes: usize) -> Self {
+        Self {
+            label: "hash_edit".to_string(),
+            metadata: format!("bytes {input_bytes}"),
+        }
+    }
+
+    pub(crate) fn label(&self) -> String {
+        self.label.clone()
+    }
+
+    pub(crate) fn metadata(&self) -> String {
+        self.metadata.clone()
+    }
+}
+
+pub(crate) fn hash_edit_activity_tree_summary(
+    detail: &crate::output::ToolActivityDetail,
+) -> Option<HashEditActivityTreeSummary> {
+    if detail.tool_name.as_ref() != "hash_edit" {
+        return None;
+    }
+    let input = detail.params.get("input")?.as_str()?;
+    let operations = crate::tools::hash_edit_operation_summaries(input);
+    let operation_count = operations.len();
+    if operation_count == 0 {
+        let input_bytes = detail
+            .metadata
+            .get("input_bytes")
+            .and_then(Value::as_u64)
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .unwrap_or(input.len());
+        return Some(HashEditActivityTreeSummary::malformed(input_bytes));
+    }
+
+    let mut raw_paths = Vec::new();
+    for operation in &operations {
+        match operation {
+            crate::tools::HashEditOperationSummary::Update { path }
+            | crate::tools::HashEditOperationSummary::Delete { path } => {
+                raw_paths.push(path.as_str());
+            }
+            crate::tools::HashEditOperationSummary::Move { path, destination } => {
+                raw_paths.push(path.as_str());
+                raw_paths.push(destination.as_str());
+            }
+        }
+    }
+    let sanitized_paths = raw_paths
+        .into_iter()
+        .map(sanitize_hash_edit_activity_path)
+        .collect::<Vec<_>>();
+    let mut next_path = 0;
+    let formatted_operations = operations
+        .iter()
+        .take(2)
+        .map(|operation| match operation {
+            crate::tools::HashEditOperationSummary::Update { .. } => {
+                let path = shortest_unique_activity_path_suffix(next_path, &sanitized_paths, false);
+                next_path += 1;
+                format!("Update {path}")
+            }
+            crate::tools::HashEditOperationSummary::Move { .. } => {
+                let path = shortest_unique_activity_path_suffix(next_path, &sanitized_paths, false);
+                let destination =
+                    shortest_unique_activity_path_suffix(next_path + 1, &sanitized_paths, false);
+                next_path += 2;
+                format!("Move {path} → {destination}")
+            }
+            crate::tools::HashEditOperationSummary::Delete { .. } => {
+                let path = shortest_unique_activity_path_suffix(next_path, &sanitized_paths, false);
+                next_path += 1;
+                format!("Delete {path}")
+            }
+        })
+        .collect::<Vec<_>>();
+
+    Some(HashEditActivityTreeSummary::parsed(
+        operation_count,
+        formatted_operations,
+    ))
+}
+
+fn sanitize_hash_edit_activity_path(path: &str) -> String {
+    let path = sanitize_read_activity_target(path).trim().to_string();
+    if path.is_empty() {
+        "<redacted>".to_string()
+    } else {
+        path
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -539,7 +672,7 @@ fn compact_read_activity_targets(
             let display_target = if is_read_activity_resource(target) {
                 target.clone()
             } else {
-                shortest_unique_read_activity_suffix(index, &sanitized_targets)
+                shortest_unique_activity_path_suffix(index, &sanitized_targets, true)
             };
             if display_target.is_empty() {
                 return None;
@@ -580,16 +713,27 @@ fn is_read_activity_resource(target: &str) -> bool {
     target.contains("://")
 }
 
-fn shortest_unique_read_activity_suffix(index: usize, targets: &[String]) -> String {
-    let segments = read_activity_path_segments(&targets[index]);
+fn shortest_unique_activity_path_suffix(
+    index: usize,
+    targets: &[String],
+    preserve_resources: bool,
+) -> String {
+    let target = &targets[index];
+    if preserve_resources && is_read_activity_resource(target) {
+        return target.clone();
+    }
+    let segments = activity_path_segments(target);
     for length in 1..=segments.len() {
         let candidate = segments[segments.len() - length..].join("/");
         let suffix = &segments[segments.len() - length..];
         let collides = targets.iter().enumerate().any(|(other_index, other)| {
-            if other_index == index || other.is_empty() || is_read_activity_resource(other) {
+            if other_index == index
+                || other.is_empty()
+                || (preserve_resources && is_read_activity_resource(other))
+            {
                 return false;
             }
-            let other_segments = read_activity_path_segments(other);
+            let other_segments = activity_path_segments(other);
             other_segments.len() >= length
                 && other_segments[other_segments.len() - length..] == *suffix
         });
@@ -599,8 +743,7 @@ fn shortest_unique_read_activity_suffix(index: usize, targets: &[String]) -> Str
     }
     segments.join("/")
 }
-
-fn read_activity_path_segments(target: &str) -> Vec<&str> {
+fn activity_path_segments(target: &str) -> Vec<&str> {
     target
         .trim_end_matches(['/', '\\'])
         .split(['/', '\\'])
@@ -817,6 +960,7 @@ mod tests {
                 output: "".into(),
                 applied_diff: None,
             }),
+            hash_edit_tree_summary: None,
             metadata: ActivityMetadata {
                 label: "read 1 file".to_string(),
                 detail: None,
@@ -834,6 +978,171 @@ mod tests {
             status: ActivityStatus::Success,
             output: String::new().into(),
             applied_diff: None,
+        }
+    }
+
+    fn hash_edit_activity_detail(
+        input: &str,
+        status: ActivityStatus,
+    ) -> crate::output::ToolActivityDetail {
+        crate::output::ToolActivityDetail {
+            tool_name: "hash_edit".into(),
+            label: "hash_edit".into(),
+            params: serde_json::json!({"input": input}),
+            metadata: Value::Null,
+            status,
+            output: String::new().into(),
+            applied_diff: None,
+        }
+    }
+
+    fn hash_edit_activity_node(input: &str, fields: Vec<(String, String)>) -> ActivityNode {
+        let detail = hash_edit_activity_detail(input, ActivityStatus::Success);
+        let hash_edit_tree_summary = hash_edit_activity_tree_summary(&detail);
+        let mut node = activity_node_for_tree_metadata(
+            ActivityKind::Tool,
+            "hash_edit",
+            serde_json::json!({"input": input}),
+            fields,
+        );
+        node.tool_detail = Some(detail);
+        node.hash_edit_tree_summary = hash_edit_tree_summary;
+        node
+    }
+
+    #[test]
+    fn hash_edit_activity_tree_summary_formats_stable_operation_verbs() {
+        for (input, expected_label, expected_metadata) in [
+            (
+                "[activity.rs#ABCD]\nSWAP 1.=1:\n+new",
+                "hash_edit 1 file",
+                "Update activity.rs",
+            ),
+            (
+                "[old.rs#ABCD]\nMV new.rs",
+                "hash_edit 1 file",
+                "Move old.rs → new.rs",
+            ),
+            (
+                "[legacy.rs#ABCD]\nREM",
+                "hash_edit 1 file",
+                "Delete legacy.rs",
+            ),
+        ] {
+            let detail = hash_edit_activity_detail(input, ActivityStatus::Running);
+            assert_eq!(
+                hash_edit_activity_tree_summary(&detail).map(|summary| summary.label()),
+                Some(expected_label.to_string())
+            );
+            assert_eq!(
+                compact_activity_tree_metadata(&hash_edit_activity_node(
+                    input,
+                    vec![("bytes".to_string(), "99".to_string())],
+                )),
+                expected_metadata
+            );
+        }
+    }
+
+    #[test]
+    fn hash_edit_activity_tree_summary_truncates_after_two_operations() {
+        let input =
+            "[old.rs#ABCD]\nMV new.rs\n[tests.rs#ABCD]\nSWAP 1.=1:\n+new\n[legacy.rs#ABCD]\nREM";
+        let detail = hash_edit_activity_detail(input, ActivityStatus::Success);
+        assert_eq!(
+            hash_edit_activity_tree_summary(&detail).map(|summary| summary.label()),
+            Some("hash_edit 3 files".to_string())
+        );
+        assert_eq!(
+            compact_activity_tree_metadata(&hash_edit_activity_node(
+                input,
+                vec![("bytes".to_string(), "99".to_string())],
+            )),
+            "Move old.rs → new.rs, Update tests.rs … +1"
+        );
+    }
+
+    #[test]
+    fn hash_edit_activity_tree_summary_uses_unique_suffixes_for_all_paths() {
+        let input = "[a/mod.rs#ABCD]\nMV b/mod.rs\n[c/mod.rs#ABCD]\nSWAP 1.=1:\n+new";
+        assert_eq!(
+            compact_activity_tree_metadata(&hash_edit_activity_node(input, Vec::new(),)),
+            "Move a/mod.rs → b/mod.rs, Update c/mod.rs"
+        );
+    }
+
+    #[test]
+    fn hash_edit_activity_tree_summary_falls_back_for_malformed_input() {
+        let input = "not a hashline patch";
+        let node = hash_edit_activity_node(input, vec![("bytes".to_string(), "42".to_string())]);
+        assert_eq!(compact_activity_tree_metadata(&node), "bytes 20");
+        assert_eq!(
+            hash_edit_activity_tree_summary(node.tool_detail.as_ref().unwrap())
+                .map(|summary| summary.label()),
+            Some("hash_edit".to_string())
+        );
+        assert_eq!(
+            node.hash_edit_tree_summary
+                .as_ref()
+                .map(|summary| summary.metadata()),
+            Some("bytes 20".to_string())
+        );
+    }
+
+    #[test]
+    fn hash_edit_activity_tree_summary_uses_metadata_input_bytes_after_param_redaction() {
+        let secret = "credential-value";
+        let input = format!("not a hashline patch api_key={secret}");
+        let call = crate::providers::ToolCall {
+            id: "hash-edit-result-only".to_string(),
+            name: "hash_edit".to_string(),
+            arguments: serde_json::json!({"input": input.clone()}),
+        };
+        let result = crate::tools::ToolResult {
+            tool_name: "hash_edit".to_string(),
+            success: false,
+            content: String::new(),
+            metadata: serde_json::json!({"input_bytes": input.len()}),
+            display: crate::tools::ToolResultDisplay::default(),
+        };
+        let detail = crate::tool_display::tool_activity_detail(
+            &call,
+            &result,
+            "hash_edit",
+            ActivityStatus::Failed,
+        );
+        let sanitized_input = detail.params["input"].as_str().expect("input parameter");
+        assert_ne!(sanitized_input.len(), input.len());
+        assert!(!sanitized_input.contains(secret));
+
+        let summary = hash_edit_activity_tree_summary(&detail).expect("malformed summary");
+        assert_eq!(summary.metadata(), format!("bytes {}", input.len()));
+    }
+
+    #[test]
+    fn hash_edit_activity_tree_summary_sanitizes_paths_and_omits_patch_body() {
+        let input =
+            "[src/\u{1b}[31mapi_key=supersecret.rs#ABCD]\nSWAP 1.=1:\n+PATCH_BODY_MUST_NOT_RENDER";
+        let summary = compact_activity_tree_metadata(&hash_edit_activity_node(input, Vec::new()));
+        assert!(!summary.contains('\u{1b}'));
+        assert!(!summary.contains("supersecret"));
+        assert!(summary.contains("<redacted>"), "{summary}");
+        assert!(!summary.contains("PATCH_BODY_MUST_NOT_RENDER"));
+    }
+
+    #[test]
+    fn hash_edit_activity_tree_summary_is_preserved_across_statuses() {
+        let input = "[activity.rs#ABCD]\nSWAP 1.=1:\n+new";
+        for status in [
+            ActivityStatus::Running,
+            ActivityStatus::Success,
+            ActivityStatus::Failed,
+        ] {
+            let detail = hash_edit_activity_detail(input, status);
+            assert_eq!(
+                hash_edit_activity_tree_summary(&detail).map(|summary| summary.metadata()),
+                Some("Update activity.rs".to_string())
+            );
         }
     }
 

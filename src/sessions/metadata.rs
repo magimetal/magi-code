@@ -41,7 +41,6 @@ pub(crate) fn push_session_diagnostic(
 pub(crate) enum SessionDiagnosticOperation {
     Replay,
     Metadata,
-    Listing,
     Title,
     RecentContext,
 }
@@ -51,7 +50,6 @@ impl SessionDiagnosticOperation {
         match self {
             Self::Replay => "replay",
             Self::Metadata => "metadata",
-            Self::Listing => "listing",
             Self::Title => "title",
             Self::RecentContext => "recent_context",
         }

@@ -781,6 +781,7 @@ fn append_user_prompt_lines(
     active: bool,
     theme: MissionControlTheme,
 ) {
+    push_body_blank(lines, card, width, theme);
     let timestamp_style = theme
         .muted(active)
         .bg(card_body_background(card.role, theme))
