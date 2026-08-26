@@ -7,6 +7,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ## [Unreleased]
 ### Changed
 
+- Added a blank row below the Mission Control transcript `Session:` label to match its existing top padding.
+
 - Added one row of internal padding above user prompt text in Mission Control transcript cards.
 
 
