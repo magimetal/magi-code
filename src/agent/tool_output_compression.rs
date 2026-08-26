@@ -68,7 +68,10 @@ pub(crate) fn provider_visible_tool_output(
     )
 }
 fn classify_bash_command(command: &str) -> Option<BashCompressionRule> {
-    if command.contains('|') || contains_unsafe_operator(command) {
+    if command.contains('|')
+        || contains_unsafe_operator(command)
+        || contains_uncertain_shell_syntax(command)
+    {
         return None;
     }
     let tokens = command
@@ -90,6 +93,13 @@ fn classify_bash_tokens(tokens: &[&str]) -> Option<BashCompressionRule> {
         {
             Some(BashCompressionRule::GitDiff)
         }
+        ["git", "-C", path, "diff", rest @ ..]
+        | ["git", "-C", path, "--no-pager", "diff", rest @ ..]
+        | ["git", "--no-pager", "-C", path, "diff", rest @ ..]
+            if is_git_cwd_path_supported(path) && git_cwd_diff_args_supported(rest) =>
+        {
+            Some(BashCompressionRule::GitDiff)
+        }
         ["git", "log", rest @ ..] | ["git", "--no-pager", "log", rest @ ..]
             if git_log_args_supported(rest) =>
         {
@@ -99,6 +109,16 @@ fn classify_bash_tokens(tokens: &[&str]) -> Option<BashCompressionRule> {
             Some(BashCompressionRule::CargoCheck)
         }
         ["cargo", "test", rest @ ..] if cargo_args_supported(rest, true) => {
+            Some(BashCompressionRule::CargoTest)
+        }
+        ["cargo", toolchain, "check", rest @ ..]
+            if is_cargo_toolchain(toolchain) && cargo_qualified_args_supported(rest, false) =>
+        {
+            Some(BashCompressionRule::CargoCheck)
+        }
+        ["cargo", toolchain, "test", rest @ ..]
+            if is_cargo_toolchain(toolchain) && cargo_qualified_args_supported(rest, true) =>
+        {
             Some(BashCompressionRule::CargoTest)
         }
         _ => None,
@@ -114,6 +134,28 @@ fn contains_unsafe_operator(command: &str) -> bool {
     command.split_whitespace().any(|token| {
         token.contains('>') && !is_allowed_redirect(token)
             || token.contains('&') && !is_allowed_redirect(token)
+    })
+}
+
+fn contains_uncertain_shell_syntax(command: &str) -> bool {
+    command.chars().any(|character| {
+        matches!(
+            character,
+            '\'' | '"'
+                | '\\'
+                | '$'
+                | '{'
+                | '}'
+                | '*'
+                | '?'
+                | '['
+                | ']'
+                | '~'
+                | '('
+                | ')'
+                | '!'
+                | '#'
+        )
     })
 }
 
@@ -140,9 +182,79 @@ fn git_status_args_supported(args: &[&str]) -> bool {
 }
 
 fn git_diff_args_supported(args: &[&str]) -> bool {
-    !args
-        .iter()
-        .any(|arg| is_git_diff_incompatible_output_flag(arg))
+    git_args_before_pathspec_delimiter(args).all(|arg| {
+        !is_git_diff_incompatible_output_flag(arg) && !is_git_global_option_after_diff(arg)
+    })
+}
+
+fn git_cwd_diff_args_supported(args: &[&str]) -> bool {
+    git_diff_args_supported(args)
+}
+
+fn git_args_before_pathspec_delimiter<'a, 'b>(
+    args: &'a [&'b str],
+) -> impl Iterator<Item = &'b str> + 'a {
+    args.iter().copied().take_while(|arg| *arg != "--")
+}
+
+fn is_git_global_option_after_diff(arg: &str) -> bool {
+    matches!(
+        arg,
+        "-P" | "-c"
+            | "--paginate"
+            | "--no-pager"
+            | "--pager"
+            | "--bare"
+            | "--no-replace-objects"
+            | "--no-lazy-fetch"
+            | "--no-optional-locks"
+            | "--no-advice"
+            | "--exec-path"
+            | "--html-path"
+            | "--man-path"
+            | "--info-path"
+            | "--git-dir"
+            | "--work-tree"
+            | "--namespace"
+            | "--config"
+            | "--config-env"
+            | "--super-prefix"
+            | "--literal-pathspecs"
+            | "--glob-pathspecs"
+            | "--noglob-pathspecs"
+            | "--icase-pathspecs"
+            | "--list-cmds"
+            | "--attr-source"
+    ) || arg.starts_with("-C")
+        || arg.starts_with("-c")
+        || arg.starts_with("--exec-path=")
+        || arg.starts_with("--git-dir=")
+        || arg.starts_with("--work-tree=")
+        || arg.starts_with("--namespace=")
+        || arg.starts_with("--config=")
+        || arg.starts_with("--config-env=")
+        || arg.starts_with("--super-prefix=")
+        || arg.starts_with("--list-cmds=")
+        || arg.starts_with("--attr-source=")
+        || arg.starts_with("--no-pager=")
+}
+
+fn is_git_cwd_path_supported(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('-')
+        && path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'))
+}
+
+fn is_cargo_toolchain(token: &str) -> bool {
+    let Some(suffix) = token.strip_prefix('+') else {
+        return false;
+    };
+    !suffix.is_empty()
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 fn is_git_diff_incompatible_output_flag(arg: &str) -> bool {
@@ -260,12 +372,52 @@ fn is_git_log_incompatible_output_flag(arg: &str) -> bool {
         || arg.starts_with("--decorate-refs")
 }
 
+fn cargo_qualified_args_supported(args: &[&str], is_test: bool) -> bool {
+    cargo_args_supported(args, is_test)
+        && !args.iter().any(|arg| {
+            arg.trim_matches(|character| matches!(character, '\'' | '"'))
+                .starts_with('+')
+        })
+}
+
 fn cargo_args_supported(args: &[&str], is_test: bool) -> bool {
-    !args.iter().any(|arg| {
-        is_cargo_machine_format_flag(arg)
-            || (is_test && is_cargo_test_output_shaping_flag(arg))
-            || (is_test && is_cargo_test_passthrough_flag(arg))
-    })
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index];
+        if arg == "--color" {
+            let Some(value) = args.get(index + 1) else {
+                return false;
+            };
+            if !matches!(*value, "auto" | "never") {
+                return false;
+            }
+            index += 2;
+            continue;
+        }
+        if arg
+            .strip_prefix("--color=")
+            .is_some_and(|value| !matches!(value, "auto" | "never"))
+        {
+            return false;
+        }
+        if is_cargo_passthrough_flag(arg, is_test) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+fn is_cargo_passthrough_flag(arg: &str, is_test: bool) -> bool {
+    arg == "-h"
+        || arg == "--help"
+        || arg == "--timings"
+        || arg.starts_with("--timings=")
+        || arg == "--future-incompat-report"
+        || arg == "--color=always"
+        || is_cargo_machine_format_flag(arg)
+        || (is_test && is_cargo_test_output_shaping_flag(arg))
+        || (is_test && is_cargo_test_passthrough_flag(arg))
 }
 
 fn is_cargo_test_output_shaping_flag(arg: &str) -> bool {
@@ -285,9 +437,10 @@ fn is_cargo_machine_format_flag(arg: &str) -> bool {
 }
 
 fn is_cargo_test_passthrough_flag(arg: &str) -> bool {
-    matches!(arg, "--nocapture" | "--show-output")
+    matches!(arg, "--nocapture" | "--show-output" | "--no-capture")
         || arg.starts_with("--nocapture=")
         || arg.starts_with("--show-output=")
+        || arg.starts_with("--no-capture=")
 }
 fn compress_git_status(stdout: &str) -> String {
     let lines = non_empty_lines(stdout);
@@ -878,17 +1031,44 @@ mod tests {
         assert!(output.contains("panicked at"));
     }
     #[test]
-    fn cargo_machine_formats_and_test_output_flags_passthrough_exactly() {
-        for command in [
+    fn cargo_passthrough_flags_are_exact_for_bash_and_shell() {
+        let commands = [
+            "cargo check -h",
+            "cargo check --help",
+            "cargo check -- --help",
+            "cargo check --timings",
+            "cargo check --timings=html",
+            "cargo check --timings=json",
+            "cargo check --future-incompat-report",
+            "cargo check --color=always",
+            "cargo check --color always",
             "cargo check --message-format=json",
             "cargo check --message-format json",
             "cargo check --message-format=json-diagnostic-rendered-ansi",
+            "cargo test -h",
+            "cargo test --help",
+            "cargo test -- --help",
+            "cargo test --timings",
+            "cargo test --timings=html",
+            "cargo test --future-incompat-report",
+            "cargo test --color=always",
+            "cargo test --color always",
             "cargo test --message-format=json",
             "cargo test --message-format json",
             "cargo test --nocapture",
+            "cargo test --nocapture=true",
+            "cargo test --nocapture true",
             "cargo test --show-output",
+            "cargo test --show-output=true",
+            "cargo test --show-output true",
+            "cargo test --no-capture",
+            "cargo test --no-capture=true",
+            "cargo test --no-capture true",
             "cargo test -- --nocapture",
             "cargo test -- --show-output",
+            "cargo test -- --no-capture",
+            "cargo test -- --no-capture=true",
+            "cargo test -- --no-capture true",
             "cargo test --list",
             "cargo test -- --list",
             "cargo test --list=true",
@@ -897,29 +1077,468 @@ mod tests {
             "cargo test -- --format=junit",
             "cargo test --format junit",
             "cargo test -- --format junit",
+            "cargo test --format",
             "cargo test -- --format",
+            "cargo +stable check -h",
+            "cargo +stable check -- --help",
+            "cargo +stable check --timings=html",
+            "cargo +stable check --future-incompat-report",
+            "cargo +stable check --color always",
+            "cargo +stable check --message-format json",
+            "cargo +stable test -- --help",
+            "cargo +stable test -- --no-capture true",
+            "cargo +stable test --format junit",
+            "cargo +stable test -- --format=junit",
+            "cargo +stable test --nocapture=true",
+            "cargo +stable test --show-output",
+            "cargo +stable check --help",
+            "cargo +stable check -- --timings",
+            "cargo +stable check -- --timings=html",
+            "cargo +stable check --color=always",
+            "cargo +stable check -- --color=always",
+            "cargo +stable check -- --color always",
+            "cargo +stable check --message-format=json-diagnostic-rendered-ansi",
+            "cargo +stable test -h",
+            "cargo +stable test --timings",
+            "cargo +stable test --timings=html",
+            "cargo +stable test --future-incompat-report",
+            "cargo +stable test --color=always",
+            "cargo +stable test -- --color always",
+            "cargo +stable test --message-format=json",
+            "cargo +stable test --message-format json",
+            "cargo +stable test --nocapture",
+            "cargo +stable test --nocapture true",
+            "cargo +stable test -- --nocapture=true",
+            "cargo +stable test --show-output=true",
+            "cargo +stable test -- --show-output",
+            "cargo +stable test --no-capture",
+            "cargo +stable test --no-capture=true",
+            "cargo +stable test -- --no-capture",
+            "cargo +stable test -- --list",
+            "cargo +stable test --list=true",
+            "cargo +stable test -- --list=true",
+            "cargo +stable test --format=junit",
+            "cargo +stable test -- --format",
+            "cargo +stable test -- --format junit",
+        ];
+        for tool_name in ["bash", "shell"] {
+            for command in commands {
+                let mut call = bash_call(command);
+                call.name = tool_name.to_string();
+                let result = bash_result("{\"raw\":true}\n", "", true, Some(0));
+                let output = provider_visible_tool_output(&call, &result, &enabled());
+                assert_eq!(output, result.content, "{tool_name}: {command}");
+            }
+        }
+    }
+
+    #[test]
+    fn cargo_color_auto_and_never_remain_compressible() {
+        for command in [
+            "cargo check --color=auto",
+            "cargo check --color auto",
+            "cargo check --color=never",
+            "cargo check --color never",
+            "cargo +stable check --color=auto",
+            "cargo +stable test --color never",
         ] {
-            let result = bash_result("{\"raw\":true}\n", "", true, Some(0));
+            let rule = if command.contains(" test ") {
+                "bash.cargo_test"
+            } else {
+                "bash.cargo_check"
+            };
+            assert_rule(command, "Finished `dev` profile\n", "", rule);
+        }
+    }
+
+    #[test]
+    fn cargo_toolchain_qualified_commands_compress_for_bash_and_shell() {
+        let cases = [
+            (
+                "cargo +stable check",
+                "bash.cargo_check",
+                "Finished `dev` profile\n",
+                "",
+            ),
+            (
+                "cargo +nightly-2025-01-01 check --all-targets",
+                "bash.cargo_check",
+                "Finished `dev` profile\n",
+                "",
+            ),
+            (
+                "cargo +2025 check",
+                "bash.cargo_check",
+                "Finished `dev` profile\n",
+                "",
+            ),
+            (
+                "cargo +1.88.0 check",
+                "bash.cargo_check",
+                "Finished `dev` profile\n",
+                "",
+            ),
+            (
+                "cargo +x86_64-unknown-linux-gnu test --lib",
+                "bash.cargo_test",
+                "test result: ok. 1 passed\n",
+                "",
+            ),
+            (
+                "cargo +custom_toolchain-2 test",
+                "bash.cargo_test",
+                "test result: ok. 1 passed\n",
+                "",
+            ),
+        ];
+        for tool_name in ["bash", "shell"] {
+            for (command, rule, stdout, stderr) in cases {
+                assert_rule_for_tool(tool_name, command, stdout, stderr, rule);
+            }
+        }
+    }
+
+    #[test]
+    fn cargo_invalid_toolchain_qualifiers_passthrough_exactly() {
+        let commands = [
+            "cargo + check",
+            "cargo ++ check",
+            "cargo +stable+ check",
+            "cargo +stable/foo check",
+            "cargo +stable\\foo check",
+            "cargo +stable$HOME check",
+            "cargo +stable* check",
+            "cargo +stable? check",
+            "cargo +stable{foo} check",
+            "cargo +stable:foo check",
+            "cargo '+stable' check",
+            "cargo \"+stable\" check",
+            "cargo +stable +nightly check",
+            "cargo +stable + check",
+            "cargo +stable check +nightly",
+            "cargo +stable check '+nightly'",
+            "cargo +stable test \"+nightly\"",
+            "cargo +stable check +",
+            "cargo +stable",
+            "cargo +stable build",
+            "cargo +stable clippy",
+            "cargo -stable check",
+        ];
+        for tool_name in ["bash", "shell"] {
+            for command in commands {
+                let mut call = bash_call(command);
+                call.name = tool_name.to_string();
+                let result = bash_result("raw qualified output\n", "", true, Some(0));
+                let output = provider_visible_tool_output(&call, &result, &enabled());
+                assert_eq!(output, result.content, "{tool_name}: {command}");
+            }
+        }
+    }
+
+    fn assert_rule_for_tool(
+        tool_name: &str,
+        command: &str,
+        stdout: &str,
+        stderr: &str,
+        rule: &str,
+    ) -> String {
+        let mut call = bash_call(command);
+        call.name = tool_name.to_string();
+        let result = provider_visible_tool_output(
+            &call,
+            &bash_result(stdout, stderr, true, Some(0)),
+            &enabled(),
+        );
+        assert!(
+            result.contains(&format!("rule: {rule}")),
+            "{tool_name}: {result}"
+        );
+        assert!(
+            result.contains(&format!("command: {command}")),
+            "{tool_name}: {result}"
+        );
+        result
+    }
+
+    fn assert_rule(command: &str, stdout: &str, stderr: &str, rule: &str) -> String {
+        assert_rule_for_tool("bash", command, stdout, stderr, rule)
+    }
+
+    fn assert_passthrough(command: &str) {
+        assert_passthrough_for_tool("bash", command);
+    }
+
+    fn assert_passthrough_for_tool(tool_name: &str, command: &str) {
+        let result = bash_result("raw output\n", "", true, Some(0));
+        assert_passthrough_result_for_tool(tool_name, command, &result);
+    }
+
+    fn assert_passthrough_result_for_tool(tool_name: &str, command: &str, result: &ToolResult) {
+        let mut call = bash_call(command);
+        call.name = tool_name.to_string();
+        let output = provider_visible_tool_output(&call, result, &enabled());
+        assert_eq!(output, result.content, "{tool_name}: {command}");
+    }
+    #[test]
+    fn shell_syntax_that_can_mask_output_flags_passes_through_exactly() {
+        let commands = [
+            r#"cargo check "--help""#,
+            "cargo check '--help'",
+            r"cargo check \--help",
+            "cargo check $CARGO_HELP",
+            "cargo check ${CARGO_HELP}",
+            "cargo check ~",
+            "cargo check {--help}",
+            "cargo check --hel*",
+            r#"cargo check "--message-format=json""#,
+            "cargo check '--message-format=json'",
+            r"cargo check \--message-format=json",
+            "cargo check $CARGO_MESSAGE_FORMAT",
+            "cargo check --message-format=$CARGO_FORMAT",
+            r#"cargo test "--nocapture""#,
+            "cargo test '--show-output'",
+            r"cargo test \--no-capture",
+            "cargo test $CARGO_TEST_FLAGS",
+            "cargo test ~",
+            r#"cargo test "--list""#,
+            "cargo test '--format=junit'",
+            r"cargo test \--format=junit",
+            "cargo test $CARGO_TEST_FORMAT",
+            "cargo test {--nocapture}",
+            "cargo test --no*",
+            r#"git diff "--name-only""#,
+            "git diff '--stat'",
+            r"git diff \--output=patch",
+            "git diff $GIT_DIFF_FLAG",
+            "git diff ~",
+            "git -C ./repo diff '--name-only'",
+        ];
+        let result = bash_result("", "", true, Some(0));
+        for tool_name in ["bash", "shell"] {
+            for command in commands {
+                assert_passthrough_result_for_tool(tool_name, command, &result);
+            }
+        }
+    }
+
+    #[test]
+    fn git_cwd_diff_prefix_orders_are_supported_for_bash_and_shell() {
+        let patch = "diff --git a/src/lib.rs b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        for tool_name in ["bash", "shell"] {
+            for command in [
+                "git -C ./repo diff",
+                "git -C ./repo --no-pager diff",
+                "git --no-pager -C ./repo diff",
+                "git -C /tmp/project_1/repo-2.0 diff",
+                "git -C ./repo_2 diff --exit-code",
+                "git -C ./repo diff -p",
+                "git -C ./repo diff --patch",
+            ] {
+                assert_rule_for_tool(tool_name, command, patch, "", "bash.git_diff");
+            }
+        }
+    }
+
+    #[test]
+    fn git_cwd_diff_incompatible_flags_passthrough_exactly() {
+        for prefix in [
+            "git -C ./repo diff",
+            "git -C ./repo --no-pager diff",
+            "git --no-pager -C ./repo diff",
+        ] {
+            for flag in ["--name-only", "--stat", "--output=patch", "--word-diff"] {
+                let command = format!("{prefix} {flag}");
+                for tool_name in ["bash", "shell"] {
+                    let mut call = bash_call(&command);
+                    call.name = tool_name.to_string();
+                    let result = bash_result("raw git output\n", "", true, Some(0));
+                    let output = provider_visible_tool_output(&call, &result, &enabled());
+                    assert_eq!(output, result.content, "{tool_name}: {command}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn git_diff_pathspec_delimiter_scopes_option_validation_for_bash_and_shell() {
+        let patch = "diff --git a/src/lib.rs b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let compressible = [
+            "git diff -- --name-only",
+            "git diff -- --no-pager",
+            "git diff -- -C./other",
+            "git diff -- --output=patch",
+            "git -C ./repo diff -- --name-only",
+            "git -C ./repo diff -- --no-pager",
+            "git -C ./repo diff -- -C./other",
+            "git -C ./repo diff -- --git-dir=./other",
+            "git -C ./repo --no-pager diff -- --name-status",
+        ];
+        let passthrough = [
+            "git diff --name-only --",
+            "git diff --no-pager --",
+            "git diff -C./other --",
+            "git -C ./repo diff --name-only --",
+            "git -C ./repo diff --no-pager --",
+            "git -C ./repo diff -C./other --",
+            "git -C ./repo diff --git-dir=./other --",
+        ];
+        for tool_name in ["bash", "shell"] {
+            for command in compressible {
+                assert_rule_for_tool(tool_name, command, patch, "", "bash.git_diff");
+            }
+            for command in passthrough {
+                assert_passthrough_for_tool(tool_name, command);
+            }
+        }
+    }
+
+    #[test]
+    fn git_cwd_diff_stderr_passthrough_is_exact_for_bash_and_shell() {
+        let stderr = "fatal: not a git repository\n";
+        for command in [
+            "git -C ./repo diff",
+            "git -C ./repo --no-pager diff",
+            "git --no-pager -C ./repo diff",
+        ] {
+            for tool_name in ["bash", "shell"] {
+                let mut call = bash_call(command);
+                call.name = tool_name.to_string();
+                let result = bash_result("", stderr, false, Some(128));
+                let output = provider_visible_tool_output(&call, &result, &enabled());
+                assert_eq!(output, result.content, "{tool_name}: {command}");
+            }
+        }
+    }
+
+    #[test]
+    fn git_cwd_diff_nonpatch_output_falls_back_to_raw_content() {
+        for command in [
+            "git -C ./repo diff",
+            "git -C ./repo --no-pager diff",
+            "git --no-pager -C ./repo diff",
+        ] {
+            let result = bash_result("only-a-file-name\n", "", true, Some(0));
             let output = provider_visible_tool_output(&bash_call(command), &result, &enabled());
             assert_eq!(output, result.content, "{command}");
         }
     }
 
-    fn assert_rule(command: &str, stdout: &str, stderr: &str, rule: &str) -> String {
-        let output = provider_visible_tool_output(
-            &bash_call(command),
-            &bash_result(stdout, stderr, true, Some(0)),
-            &enabled(),
-        );
-        assert!(output.contains(&format!("rule: {rule}")), "{output}");
-        assert!(output.contains(&format!("command: {command}")), "{output}");
-        output
+    #[test]
+    fn git_cwd_diff_empty_output_is_compressed() {
+        for tool_name in ["bash", "shell"] {
+            for command in [
+                "git -C ./repo diff",
+                "git -C ./repo --no-pager diff",
+                "git --no-pager -C ./repo diff",
+            ] {
+                let output = assert_rule_for_tool(tool_name, command, "", "", "bash.git_diff");
+                assert!(
+                    output.contains("files_touched: 0"),
+                    "{tool_name}: {command}"
+                );
+            }
+        }
     }
 
-    fn assert_passthrough(command: &str) {
-        let result = bash_result("raw output\n", "", true, Some(0));
-        let output = provider_visible_tool_output(&bash_call(command), &result, &enabled());
-        assert_eq!(output, result.content, "{command}");
+    #[test]
+    fn git_cwd_diff_nonzero_exit_with_patch_still_compresses() {
+        for tool_name in ["bash", "shell"] {
+            let mut call = bash_call("git -C ./repo diff --exit-code");
+            call.name = tool_name.to_string();
+            let result = bash_result(
+                "diff --git a/a b/a\n@@ -1 +1 @@\n-a\n+b\n",
+                "",
+                false,
+                Some(1),
+            );
+            let output = provider_visible_tool_output(&call, &result, &enabled());
+            assert!(
+                output.contains("rule: bash.git_diff"),
+                "{tool_name}: {output}"
+            );
+            assert!(output.contains("exit_code: 1"), "{tool_name}: {output}");
+        }
+    }
+
+    #[test]
+    fn git_cwd_diff_rejected_paths_and_prefixes_passthrough_exactly() {
+        let commands = [
+            "git -Cpath diff",
+            "git -C diff",
+            "git -C --bad-path diff",
+            "git -C - diff",
+            "git -C '' diff",
+            "git -C \"./repo\" diff",
+            "git -C './repo' diff",
+            "git -C ./my\\ repo diff",
+            "git -C ./repo$PWD diff",
+            "git -C ~/repo diff",
+            "git -C ./répo_2 diff",
+            "git -C ./repo* diff",
+            "git -C ./repo? diff",
+            "git -C ./repo[1] diff",
+            "git -C ./repo{one} diff",
+            "git -C ./repo;other diff",
+            "git -C ./repo:other diff",
+            "git -C ./repo -C ./other diff",
+            "git -C ./repo diff -C ./other",
+            "git -C ./repo diff -C./other",
+            "git --no-pager -C./repo diff",
+            "git --no-pager -C ./repo -C ./other diff",
+            "git --git-dir ./repo -C ./repo diff",
+            "git -C ./repo --git-dir ./repo diff",
+            "git -C ./repo --pager diff",
+            "git -C ./repo --no-pager --git-dir ./repo diff",
+            "git -C ./repo diff --no-pager",
+            "git -C ./repo diff --pager",
+            "git -C ./repo diff --paginate",
+            "git -C ./repo diff --git-dir ./other",
+            "git -C ./repo diff --git-dir=./other",
+            "git -C ./repo diff --work-tree ./other",
+            "git -C ./repo diff --work-tree=./other",
+            "git -C ./repo diff -c core.foo=bar",
+            "git -C ./repo diff -cfoo=bar",
+            "git -C ./repo diff --config-env core.foo=ENV",
+            "git -C ./repo diff --no-replace-objects",
+        ];
+        for tool_name in ["bash", "shell"] {
+            for command in commands {
+                let mut call = bash_call(command);
+                call.name = tool_name.to_string();
+                let result = bash_result("raw rejected git output\n", "", true, Some(0));
+                let output = provider_visible_tool_output(&call, &result, &enabled());
+                assert_eq!(output, result.content, "{tool_name}: {command}");
+            }
+        }
+    }
+
+    #[test]
+    fn git_cwd_diff_preserves_pipeline_operator_and_redirect_rules() {
+        let patch = "diff --git a/a b/a\n@@ -1 +1 @@\n-a\n+b\n";
+        for tool_name in ["bash", "shell"] {
+            assert_rule_for_tool(
+                tool_name,
+                "git -C ./repo diff 2>&1",
+                patch,
+                "",
+                "bash.git_diff",
+            );
+            for command in [
+                "git -C ./repo diff | cat",
+                "git -C ./repo diff && cat patch",
+                "git -C ./repo diff; cat patch",
+                "git -C ./repo diff > patch",
+                "git -C ./repo diff 2>err",
+                "git -C ./repo diff < input",
+                "git -C ./repo diff $(cat args)",
+                "git -C ./repo diff `cat args`",
+            ] {
+                let mut call = bash_call(command);
+                call.name = tool_name.to_string();
+                let result = bash_result(patch, "", true, Some(0));
+                let output = provider_visible_tool_output(&call, &result, &enabled());
+                assert_eq!(output, result.content, "{tool_name}: {command}");
+            }
+        }
     }
 
     #[test]
