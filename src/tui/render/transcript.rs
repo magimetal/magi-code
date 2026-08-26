@@ -245,6 +245,7 @@ fn visual_line_with_active_selection(
         let row_in_line = (row - line_start_row) as usize;
         let Some(start) = copy_byte_for_visual_cell(
             &visual_line.copy_text,
+            &visual_line.visual_copy_byte_boundaries,
             column_offset,
             copy_text_len,
             row_in_line,
@@ -255,6 +256,7 @@ fn visual_line_with_active_selection(
         };
         let Some(end) = copy_byte_for_visual_cell(
             &visual_line.copy_text,
+            &visual_line.visual_copy_byte_boundaries,
             column_offset,
             copy_text_len,
             row_in_line,
@@ -263,6 +265,7 @@ fn visual_line_with_active_selection(
         ) else {
             continue;
         };
+
         if start < end {
             selected_copy_start = selected_copy_start.min(start);
             selected_copy_end = selected_copy_end.max(end);
@@ -278,12 +281,23 @@ fn visual_line_with_active_selection(
 
 fn copy_byte_for_visual_cell(
     copy_text: &str,
+    copy_byte_boundaries: &[usize],
     column_offset: usize,
     copy_text_len: usize,
     row: usize,
     column: usize,
     width: u16,
 ) -> Option<usize> {
+    if row == 0 && !copy_byte_boundaries.is_empty() {
+        let relative_column = column.saturating_sub(column_offset);
+        return Some(
+            copy_byte_boundaries
+                .get(relative_column)
+                .copied()
+                .or_else(|| copy_byte_boundaries.last().copied())?
+                .min(copy_text_len),
+        );
+    }
     let position = crate::tui::transcript::text_position_for_visual_cell_with_leading_columns(
         copy_text,
         column_offset,
@@ -303,10 +317,8 @@ fn visual_line_with_selection(
     let rendered_text = crate::tui::transcript_cards::rendered_line_text(&visual_line.line);
     let copy_start = copy_start.min(visual_line.copy_text.len());
     let copy_end = copy_end.min(visual_line.copy_text.len());
-    let rendered_start_column = usize::from(visual_line.visual_copy_column_offset)
-        .saturating_add(display_width_for_prefix(&visual_line.copy_text, copy_start));
-    let rendered_end_column = usize::from(visual_line.visual_copy_column_offset)
-        .saturating_add(display_width_for_prefix(&visual_line.copy_text, copy_end));
+    let rendered_start_column = visual_column_for_copy_byte(visual_line, copy_start, false);
+    let rendered_end_column = visual_column_for_copy_byte(visual_line, copy_end, true);
     let rendered_start = byte_index_for_display_column(&rendered_text, rendered_start_column);
     let rendered_end = byte_index_for_display_column(&rendered_text, rendered_end_column);
     line_with_rendered_selection(&visual_line.line, rendered_start, rendered_end, theme)
@@ -315,6 +327,32 @@ fn visual_line_with_selection(
 fn display_width_for_prefix(text: &str, byte_end: usize) -> usize {
     let safe_end = grapheme_boundary_at_or_before(text, byte_end.min(text.len()));
     unicode_width::UnicodeWidthStr::width(&text[..safe_end])
+}
+
+fn visual_column_for_copy_byte(
+    visual_line: &crate::tui::transcript_cards::TranscriptVisualLine,
+    byte: usize,
+    end: bool,
+) -> usize {
+    let column_offset = usize::from(visual_line.visual_copy_column_offset);
+    let byte = byte.min(visual_line.copy_text.len());
+    if !visual_line.visual_copy_byte_boundaries.is_empty() {
+        let relative_column = if end {
+            visual_line
+                .visual_copy_byte_boundaries
+                .iter()
+                .rposition(|boundary| *boundary <= byte)
+                .unwrap_or_default()
+        } else {
+            visual_line
+                .visual_copy_byte_boundaries
+                .iter()
+                .position(|boundary| *boundary >= byte)
+                .unwrap_or_else(|| visual_line.visual_copy_byte_boundaries.len() - 1)
+        };
+        return column_offset.saturating_add(relative_column);
+    }
+    column_offset.saturating_add(display_width_for_prefix(&visual_line.copy_text, byte))
 }
 
 fn line_with_rendered_selection(
@@ -936,20 +974,29 @@ mod tests {
         });
         let area = Rect::new(0, 0, 56, 8);
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
+        let body_line = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
+            .into_iter()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let rendered = crate::tui::transcript_cards::rendered_line_text(&line.line);
+                rendered.find("hello").map(|column| (row as u16, column))
+            })
+            .expect("user message row");
         let start = state
             .transcript_text_position_for_cell(
-                1,
-                9,
+                body_line.0,
+                u16::try_from(body_line.1).unwrap_or(u16::MAX),
                 text_area.height,
-                transcript_scroll_view_content_width(text_area).max(1),
+                wrap_width,
             )
             .expect("selection start");
         let end = state
             .transcript_text_position_for_cell(
-                1,
-                14,
+                body_line.0,
+                u16::try_from(body_line.1 + "hello".len()).unwrap_or(u16::MAX),
                 text_area.height,
-                transcript_scroll_view_content_width(text_area).max(1),
+                wrap_width,
             )
             .expect("selection end");
         state.start_selection(TuiPane::Transcript, start);
@@ -993,20 +1040,29 @@ mod tests {
         });
         let area = Rect::new(0, 0, 36, 8);
         let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let wrap_width = transcript_scroll_view_content_width(text_area).max(1);
+        let body_line = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
+            .into_iter()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let rendered = crate::tui::transcript_cards::rendered_line_text(&line.line);
+                rendered.find("hello").map(|column| (row as u16, column))
+            })
+            .expect("user message row");
         let start = state
             .transcript_text_position_for_cell(
-                1,
-                9,
+                body_line.0,
+                u16::try_from(body_line.1).unwrap_or(u16::MAX),
                 text_area.height,
-                transcript_scroll_view_content_width(text_area).max(1),
+                wrap_width,
             )
             .expect("selection start");
         let end = state
             .transcript_text_position_for_cell(
-                1,
-                14,
+                body_line.0,
+                u16::try_from(body_line.1 + "hello".len()).unwrap_or(u16::MAX),
                 text_area.height,
-                transcript_scroll_view_content_width(text_area).max(1),
+                wrap_width,
             )
             .expect("selection end");
         state.start_selection(TuiPane::Transcript, start);
@@ -1177,6 +1233,7 @@ mod tests {
             copyable: true,
             copy_continuation: false,
             visual_copy_column_offset: 0,
+            visual_copy_byte_boundaries: Vec::new(),
             hit_regions: Vec::new(),
         };
         let start = "x".len();
@@ -1209,6 +1266,61 @@ mod tests {
                     ]
                     .contains(&grapheme))
             );
+        }
+    }
+
+    #[test]
+    fn visual_selection_highlights_leading_and_trailing_zero_width_graphemes() {
+        for (input, expected) in [("\u{0301}a", "a"), ("a\u{200b}", "a")] {
+            let mut state = MissionControlState::default();
+            state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+                text: input.to_string(),
+            });
+            let width = crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH;
+            let lines = crate::tui::transcript_cards::visual_lines(&state, width);
+            let (row, column) = lines
+                .iter()
+                .enumerate()
+                .find_map(|(row, line)| {
+                    let rendered = crate::tui::transcript_cards::rendered_line_text(&line.line);
+                    let a_byte = rendered.find('a')?;
+                    Some((
+                        row,
+                        unicode_width::UnicodeWidthStr::width(&rendered[..a_byte]),
+                    ))
+                })
+                .expect("visible grapheme");
+            let line = &lines[row];
+            let start = state
+                .transcript_text_position_for_cell(
+                    row as u16,
+                    u16::try_from(column).unwrap_or(u16::MAX),
+                    width,
+                    width,
+                )
+                .expect("visible grapheme start");
+            let end = state
+                .transcript_text_position_for_cell(
+                    row as u16,
+                    u16::try_from(column + 1).unwrap_or(u16::MAX),
+                    width,
+                    width,
+                )
+                .expect("visible grapheme end");
+            let line_start = line.copy_byte_range.expect("copy range").0;
+            let selected = visual_line_with_selection(
+                line,
+                start.byte.saturating_sub(line_start),
+                end.byte.saturating_sub(line_start),
+                MissionControlTheme::default(),
+            );
+            let selected_text = selected
+                .spans
+                .iter()
+                .filter(|span| span.style == MissionControlTheme::default().selection())
+                .map(|span| span.content.as_ref())
+                .collect::<String>();
+            assert_eq!(selected_text, expected, "input={input:?}");
         }
     }
 

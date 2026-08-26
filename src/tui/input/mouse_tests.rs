@@ -854,11 +854,21 @@ fn mouse_transcript_drag_copies_visible_text_without_soft_wrap_newline() {
         .pane_area(render::TuiPane::Transcript)
         .unwrap();
     let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
+    let wrap_width = render::transcript_scroll_view_content_width(text).max(1);
+    let (row, start, end) = crate::tui::transcript_cards::visual_lines(&state, wrap_width)
+        .into_iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let rendered = crate::tui::transcript_cards::rendered_line_text(&line.line);
+            let start = rendered.find("abcdef")?;
+            Some((row as u16, start, start + "abcdef".len()))
+        })
+        .expect("user message row");
     handle_mouse_event(
         mouse(
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            text.x + 9,
-            text.y + 1,
+            text.x + u16::try_from(start).unwrap_or(u16::MAX),
+            text.y + row,
         ),
         area,
         &mut state,
@@ -866,8 +876,8 @@ fn mouse_transcript_drag_copies_visible_text_without_soft_wrap_newline() {
     handle_mouse_event(
         mouse(
             crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
-            text.x + 15,
-            text.y + 1,
+            text.x + u16::try_from(end).unwrap_or(u16::MAX),
+            text.y + row,
         ),
         area,
         &mut state,
@@ -875,8 +885,8 @@ fn mouse_transcript_drag_copies_visible_text_without_soft_wrap_newline() {
     let copied = handle_mouse_event(
         mouse(
             crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
-            text.x + 15,
-            text.y + 1,
+            text.x + u16::try_from(end).unwrap_or(u16::MAX),
+            text.y + row,
         ),
         area,
         &mut state,
@@ -886,20 +896,45 @@ fn mouse_transcript_drag_copies_visible_text_without_soft_wrap_newline() {
 
 #[test]
 fn mouse_transcript_word_wrap_selection_keeps_spaces_and_no_soft_newline() {
-    let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+    let area = ratatui::layout::Rect::new(0, 0, 38, 24);
     let mut state = state::MissionControlState {
-        transcript: vec!["you: alpha beta supercalifragilistic".to_string()].into(),
+        transcript: vec!["you: alpha beta gamma delta".to_string()].into(),
         ..Default::default()
     };
     let transcript = render::layout_for(area, &state)
         .pane_area(render::TuiPane::Transcript)
         .unwrap();
     let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
+    let wrap_width = render::transcript_scroll_view_content_width(text).max(1);
+    let lines = crate::tui::transcript_cards::visual_lines(&state, wrap_width);
+    let (first_row, first_start) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let rendered = crate::tui::transcript_cards::rendered_line_text(&line.line);
+            let start = rendered.find("alpha")?;
+            Some((row, start))
+        })
+        .expect("first wrapped user row");
+    let (second_row, second_end) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            if row != first_row + 1 {
+                return None;
+            }
+            let rendered = crate::tui::transcript_cards::rendered_line_text(&line.line);
+            let end = rendered.find("gamma")?.saturating_add("gamma".len());
+            Some((row, end))
+        })
+        .expect("next wrapped user row");
+    assert_eq!(second_row, first_row + 1);
+
     handle_mouse_event(
         mouse(
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            text.x + 9,
-            text.y + 1,
+            text.x + u16::try_from(first_start).unwrap_or(u16::MAX),
+            text.y + u16::try_from(first_row).unwrap_or(u16::MAX),
         ),
         area,
         &mut state,
@@ -907,8 +942,8 @@ fn mouse_transcript_word_wrap_selection_keeps_spaces_and_no_soft_newline() {
     handle_mouse_event(
         mouse(
             crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
-            text.x + 19,
-            text.y + 1,
+            text.x + u16::try_from(second_end).unwrap_or(u16::MAX),
+            text.y + u16::try_from(second_row).unwrap_or(u16::MAX),
         ),
         area,
         &mut state,
@@ -916,13 +951,14 @@ fn mouse_transcript_word_wrap_selection_keeps_spaces_and_no_soft_newline() {
     let copied = handle_mouse_event(
         mouse(
             crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
-            text.x + 19,
-            text.y + 1,
+            text.x + u16::try_from(second_end).unwrap_or(u16::MAX),
+            text.y + u16::try_from(second_row).unwrap_or(u16::MAX),
         ),
         area,
         &mut state,
     );
-    assert_eq!(copied.copy.as_deref(), Some("alpha beta"));
+    assert_eq!(copied.copy.as_deref(), Some("alpha beta gamma"));
+    assert!(!copied.copy.as_deref().unwrap_or_default().contains('\n'));
 }
 
 #[test]

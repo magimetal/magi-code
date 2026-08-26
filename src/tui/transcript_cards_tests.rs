@@ -3111,7 +3111,6 @@ fn visual_text_excludes_card_decoration_and_keeps_labels() {
     let text = visual_text(&state);
     assert!(text.contains("User: hello"));
     assert!(text.contains("Agent\n  world"));
-    assert!(text.contains("  User: hello"));
     assert!(!text.contains('┌'));
     assert!(!text.contains('│'));
 }
@@ -3252,13 +3251,7 @@ fn card_bands_fill_width_and_wrap_body_rows() {
         .map(|line| line_text(&line.line))
         .collect::<Vec<_>>();
 
-    assert!(
-        rendered
-            .iter()
-            .filter(|line| line.starts_with("   User: "))
-            .count()
-            >= 1
-    );
+    assert!(rendered.iter().any(|line| line.contains("User: ")));
     assert!(rendered.len() > 1, "body should wrap: {rendered:?}");
     for line in &rendered {
         assert_eq!(
@@ -3270,14 +3263,14 @@ fn card_bands_fill_width_and_wrap_body_rows() {
     }
     assert_eq!(
         lines[0].line.spans[0].style.bg,
-        Some(MissionControlTheme::default().surface_panel_alt())
+        Some(MissionControlTheme::default().surface_panel())
     );
     assert!(
         lines[0]
             .line
             .spans
             .iter()
-            .all(|span| span.style.bg == Some(MissionControlTheme::default().surface_panel_alt()))
+            .all(|span| span.style.bg == Some(MissionControlTheme::default().surface_panel()))
     );
 }
 
@@ -3490,7 +3483,7 @@ fn card_shell_is_consistent_across_widths() {
         assert!(
             lines
                 .iter()
-                .any(|line| line.copy_text.starts_with("  User: "))
+                .any(|line| line.copy_text.starts_with("User: "))
         );
         assert!(lines.iter().all(|line| {
             let text = line_text(&line.line);
@@ -3499,7 +3492,7 @@ fn card_shell_is_consistent_across_widths() {
         }));
         let body = lines
             .iter()
-            .find(|line| line.copy_text == "  User: hello")
+            .find(|line| line.copy_text.starts_with("User: "))
             .unwrap();
         assert!(
             body.line
@@ -3548,7 +3541,8 @@ fn top_level_card_content_uses_consistent_horizontal_padding() {
                 .map(|line| line_text(&line.line))
                 .find(|line| line.contains(marker))
                 .unwrap_or_else(|| panic!("missing {marker:?} at width {width}"));
-            assert_eq!(rendered.find(marker), Some(3), "{rendered:?}");
+            let expected_column = if std::ptr::eq(state, &user) { 12 } else { 3 };
+            assert_eq!(rendered.find(marker), Some(expected_column), "{rendered:?}");
             assert_eq!(
                 UnicodeWidthStr::width(rendered.as_str()),
                 usize::from(width),
@@ -3566,16 +3560,22 @@ fn top_level_card_content_uses_consistent_horizontal_padding() {
 }
 
 #[test]
-fn visual_text_position_maps_indented_body_to_copy_text() {
+fn visual_text_position_maps_inline_user_body_to_copy_text() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::UserPrompt {
         text: "hello".into(),
     });
-
-    let start =
-        text_position_for_visual_cell(&state, 1, 9, CARD_LAYOUT_MIN_WIDTH).expect("body start");
+    let width = CARD_LAYOUT_MIN_WIDTH;
+    let (row, rendered) = visual_lines(&state, width)
+        .into_iter()
+        .enumerate()
+        .map(|(row, line)| (row, line_text(&line.line)))
+        .find(|(_, line)| line.contains("User: hello"))
+        .expect("inline user body");
+    let hello = rendered.find("hello").expect("message start");
+    let start = text_position_for_visual_cell(&state, row, hello, width).expect("body start");
     let end =
-        text_position_for_visual_cell(&state, 1, 14, CARD_LAYOUT_MIN_WIDTH).expect("body end");
+        text_position_for_visual_cell(&state, row, hello + "hello".len(), width).expect("body end");
 
     assert_eq!(
         state.transcript_visual_text().get(start.byte..end.byte),
@@ -3584,11 +3584,248 @@ fn visual_text_position_maps_indented_body_to_copy_text() {
     state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
     state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
     assert_eq!(
-        state.finish_selection(
-            crate::tui::layout::TuiPane::Transcript,
-            CARD_LAYOUT_MIN_WIDTH
-        ),
+        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
         Some("hello".to_string())
+    );
+}
+
+#[test]
+fn width_one_selection_maps_oversized_grapheme_and_highlights_replacement() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt { text: "界".into() });
+    let width = 1;
+    let (row, column) = visual_lines(&state, width)
+        .into_iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let rendered = line_text(&line.line);
+            rendered.find('�').map(|column| (row, column))
+        })
+        .expect("width-one replacement cell");
+    let start = text_position_for_visual_cell(&state, row, column, width).expect("cell start");
+    let end = text_position_for_visual_cell(&state, row, column + 1, width).expect("cell end");
+    let copy_text = visual_text_for_width(&state, width);
+    assert_eq!(copy_text.get(start.byte..end.byte), Some("界"));
+
+    state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
+    state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
+    let selected = state.visible_transcript_lines(width, 20);
+    let replacement = selected
+        .lines
+        .iter()
+        .flat_map(|line| line.spans.iter())
+        .find(|span| span.content.as_ref() == "�")
+        .expect("selected replacement cell");
+    assert_eq!(
+        replacement.style,
+        MissionControlTheme::default().selection()
+    );
+    assert_eq!(
+        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
+        Some("界".to_string())
+    );
+}
+
+#[test]
+fn pointer_selection_keeps_leading_and_trailing_zero_width_graphemes() {
+    for (input, expected) in [("\u{0301}a", "\u{0301}a"), ("a\u{200b}", "a\u{200b}")] {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: input.to_string(),
+        });
+        let width = CARD_LAYOUT_MIN_WIDTH;
+        let lines = visual_lines(&state, width);
+        let (row, column) = lines
+            .iter()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let rendered = line_text(&line.line);
+                let a_byte = rendered.find('a')?;
+                Some((row, UnicodeWidthStr::width(&rendered[..a_byte])))
+            })
+            .expect("visible grapheme");
+        let start = text_position_for_visual_cell(&state, row, column, width)
+            .expect("visible grapheme start");
+        let end = text_position_for_visual_cell(&state, row, column + 1, width)
+            .expect("visible grapheme end");
+
+        assert_eq!(
+            visual_text_for_width(&state, width).get(start.byte..end.byte),
+            Some(expected),
+            "input={input:?}"
+        );
+        state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
+        state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
+        assert_eq!(
+            state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
+            Some(expected.to_string()),
+            "input={input:?}"
+        );
+    }
+}
+
+#[test]
+fn pointer_selection_keeps_wrapped_leading_zero_width_with_wide_grapheme() {
+    let mut state = MissionControlState::default();
+    let expected = "\u{0301}界";
+    state.transcript.push_back(format!("you: {expected}"));
+    let width = 9;
+    let lines = visual_lines(&state, width);
+    let (row, column) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let rendered = line_text(&line.line);
+            let byte = rendered.find('界')?;
+            Some((row, UnicodeWidthStr::width(&rendered[..byte])))
+        })
+        .expect("wrapped visible grapheme");
+    assert!(row > 0);
+    assert!(!line_text(&lines[row - 1].line).contains('\u{0301}'));
+
+    let start =
+        text_position_for_visual_cell(&state, row, column, width).expect("visible grapheme start");
+    let end =
+        text_position_for_visual_cell(&state, row, column + UnicodeWidthStr::width("界"), width)
+            .expect("visible grapheme end");
+    assert_eq!(
+        visual_text_for_width(&state, width).get(start.byte..end.byte),
+        Some(expected)
+    );
+
+    state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
+    state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
+    assert_eq!(
+        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
+        Some(expected.to_string())
+    );
+}
+
+#[test]
+fn reverse_highlight_keeps_wrapped_leading_zero_width_with_wide_grapheme() {
+    let mut state = MissionControlState::default();
+    let expected = "\u{0301}界";
+    state.transcript.push_back(format!("you: {expected}"));
+    let width = 9;
+    let lines = visual_lines(&state, width);
+    let (label_row, label_column) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let rendered = line_text(&line.line);
+            let byte = rendered.find("User: ")?;
+            Some((row, UnicodeWidthStr::width(&rendered[..byte])))
+        })
+        .expect("user label");
+    let (grapheme_row, grapheme_column) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let rendered = line_text(&line.line);
+            let byte = rendered.find('界')?;
+            Some((row, UnicodeWidthStr::width(&rendered[..byte])))
+        })
+        .expect("visible grapheme");
+    let label_start =
+        text_position_for_visual_cell(&state, label_row, label_column, width).expect("label start");
+    let grapheme_end = text_position_for_visual_cell(
+        &state,
+        grapheme_row,
+        grapheme_column + UnicodeWidthStr::width("界"),
+        width,
+    )
+    .expect("visible grapheme end");
+
+    state.start_selection(crate::tui::layout::TuiPane::Transcript, grapheme_end);
+    state.update_selection(crate::tui::layout::TuiPane::Transcript, label_start);
+    let selected = state.visible_transcript_lines(width, 20);
+    let selected_grapheme = selected
+        .lines
+        .iter()
+        .flat_map(|line| line.spans.iter())
+        .find(|span| {
+            span.content.as_ref().contains('界')
+                && span.style == MissionControlTheme::default().selection()
+        })
+        .expect("reverse-selected grapheme");
+    assert!(selected_grapheme.content.as_ref().contains('界'));
+    assert_eq!(
+        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
+        Some(format!("User: {expected}"))
+    );
+}
+
+#[test]
+fn pointer_selection_keeps_leading_zero_width_with_oversized_replacement() {
+    let mut state = MissionControlState::default();
+    let expected = "\u{0301}界";
+    state.transcript.push_back(format!("you: {expected}"));
+    let width = 3;
+    let (row, column) = visual_lines(&state, width)
+        .into_iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let rendered = line_text(&line.line);
+            rendered
+                .find('�')
+                .map(|byte| (row, UnicodeWidthStr::width(&rendered[..byte])))
+        })
+        .expect("replacement cell");
+    let start = text_position_for_visual_cell(&state, row, column, width).expect("cell start");
+    let end = text_position_for_visual_cell(&state, row, column + 1, width).expect("cell end");
+    assert_eq!(
+        visual_text_for_width(&state, width).get(start.byte..end.byte),
+        Some(expected)
+    );
+
+    state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
+    state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
+    let selected = state.visible_transcript_lines(width, 20);
+    assert!(
+        selected
+            .lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .any(|span| {
+                span.content.as_ref().contains('�')
+                    && span.style == MissionControlTheme::default().selection()
+            })
+    );
+    assert_eq!(
+        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
+        Some(expected.to_string())
+    );
+}
+
+#[test]
+fn pointer_selection_keeps_trailing_zero_width_with_full_row_grapheme() {
+    let mut state = MissionControlState::default();
+    let expected = "a\u{200b}";
+    state.transcript.push_back("you: a\u{200b}界".to_string());
+    let width = 9;
+    let lines = visual_lines(&state, width);
+    let (row, column) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let rendered = line_text(&line.line);
+            let byte = rendered.find('a')?;
+            Some((row, UnicodeWidthStr::width(&rendered[..byte])))
+        })
+        .expect("visible grapheme");
+    assert!(!line_text(&lines[row + 1].line).contains('\u{200b}'));
+
+    let start = text_position_for_visual_cell(&state, row, column, width).expect("cell start");
+    let end = text_position_for_visual_cell(&state, row, column + 1, width).expect("cell end");
+    assert_eq!(
+        visual_text_for_width(&state, width).get(start.byte..end.byte),
+        Some(expected)
+    );
+    state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
+    state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
+    assert_eq!(
+        state.finish_selection(crate::tui::layout::TuiPane::Transcript, width),
+        Some(expected.to_string())
     );
 }
 
@@ -5305,11 +5542,10 @@ fn subagent_card_live_tail_uses_plain_category_labels_without_duplicates() {
             "compaction • reclaim context",
         ]
     );
-    assert!(tail.iter().all(|line| !line.contains("• •")), "{tail:?}");
 }
 
 #[test]
-fn transcript_timestamps_render_in_headers_and_stay_out_of_copy() {
+fn transcript_timestamps_render_inline_and_stay_out_of_copy() {
     let local_timestamp =
         chrono::TimeZone::with_ymd_and_hms(&chrono::Local, 2024, 1, 2, 3, 4, 5).unwrap();
     let timestamp = local_timestamp.with_timezone(&chrono::Utc);
@@ -5334,31 +5570,105 @@ fn transcript_timestamps_render_in_headers_and_stay_out_of_copy() {
         Some(timestamp),
     );
     let user_lines = visual_lines(&user, 24);
-    assert!(line_text(&user_lines[0].line).ends_with(" 03:04:05"));
-    assert!(user_lines[1].copy_text.contains("User: hello"));
+    assert_eq!(line_text(&user_lines[0].line), " 03:04:05 | User: hello ");
+    assert_eq!(user_lines[0].copy_text, "User: hello");
+    assert!(user_lines[0].copyable);
+    assert!(!user_lines[1].copyable);
+    assert_eq!(user_lines[1].copy_text, "");
+    assert!(!user.transcript_visual_text().contains("03:04:05"));
     assert!(
         user_lines[0]
             .line
             .spans
             .iter()
-            .all(|span| span.style.bg == Some(MissionControlTheme::default().surface_panel_alt()))
+            .all(|span| { span.style.bg == Some(MissionControlTheme::default().surface_panel()) })
     );
-    assert!(
-        user_lines[0]
-            .line
-            .spans
-            .iter()
-            .all(|span| span.style.fg == Some(MissionControlTheme::default().text_muted()))
+
+    let timestamp_span = user_lines[0]
+        .line
+        .spans
+        .iter()
+        .find(|span| span.content.as_ref() == "03:04:05")
+        .expect("inline timestamp span");
+    assert_eq!(
+        timestamp_span.style.fg,
+        Some(MissionControlTheme::default().text_muted())
     );
-    let start = text_position_for_visual_cell(&user, 0, 0, 24).expect("user timestamp start");
-    let end = text_position_for_visual_cell(&user, 0, 24, 24).expect("user timestamp end");
-    assert_eq!(start.byte, end.byte);
+    assert!(timestamp_span.style.add_modifier.contains(Modifier::DIM));
+    let user_start = line_text(&user_lines[0].line)
+        .find("User: ")
+        .expect("user label");
+    let timestamp_start = line_text(&user_lines[0].line)
+        .find("03:04:05")
+        .expect("timestamp");
+    for column in timestamp_start..user_start {
+        let start = text_position_for_visual_cell(&user, 0, column, 24).expect("prefix start");
+        let end = text_position_for_visual_cell(&user, 0, column + 1, 24).expect("prefix end");
+        assert_eq!(start.byte, end.byte, "column={column}");
+    }
+    let start = text_position_for_visual_cell(&user, 0, user_start, 24).expect("user start");
+    let end = text_position_for_visual_cell(&user, 0, 24, 24).expect("user end");
     user.start_selection(crate::tui::layout::TuiPane::Transcript, start);
     user.update_selection(crate::tui::layout::TuiPane::Transcript, end);
     assert_eq!(
         user.finish_selection(crate::tui::layout::TuiPane::Transcript, 24),
-        None
+        Some("User: hello".to_string())
     );
+}
+
+#[test]
+fn user_prompt_without_timestamp_has_no_dangling_separator() {
+    let mut state = MissionControlState::default();
+    state.transcript.push_back("you: hello".to_string());
+
+    let lines = visual_lines(&state, 24);
+    assert_eq!(lines[0].copy_text, "User: hello");
+    assert_eq!(line_text(&lines[0].line), " User: hello            ");
+    assert!(!line_text(&lines[0].line).contains(" | "));
+    assert_eq!(visual_text_for_width(&state, 24), "User: hello");
+}
+
+#[test]
+fn user_prompt_multiline_and_empty_copy_keep_logical_newlines() {
+    let mut state = MissionControlState::default();
+    state
+        .transcript
+        .push_back("you: first\n\nthird".to_string());
+    assert_eq!(visual_text_for_width(&state, 24), "User: first\n\nthird");
+
+    let mut empty = MissionControlState::default();
+    empty.transcript.push_back("you: ".to_string());
+    let lines = visual_lines(&empty, 24);
+    assert_eq!(lines[0].copy_text, "User: ");
+    assert_eq!(visual_text_for_width(&empty, 24), "User: ");
+}
+
+#[test]
+fn user_prompt_inline_prefix_wraps_and_keeps_tiny_rows_full_width() {
+    let timestamp = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 3, 4, 5).unwrap();
+    let mut state = MissionControlState::default();
+    state.apply_output_event_at(
+        &OutputEvent::UserPrompt {
+            text: "abc界".into(),
+        },
+        Some(timestamp),
+    );
+
+    for width in [1, 2, 3, 12, 24] {
+        let lines = visual_lines(&state, width);
+        assert!(
+            lines.iter().all(|line| {
+                UnicodeWidthStr::width(line_text(&line.line).as_str()) == usize::from(width)
+            }),
+            "width={width}: {lines:?}"
+        );
+        assert_eq!(
+            visual_text_for_width(&state, width),
+            "User: abc界",
+            "width={width}"
+        );
+        assert!(lines.iter().all(|line| visual_line_rows(line, width) == 1));
+    }
 }
 
 #[test]
