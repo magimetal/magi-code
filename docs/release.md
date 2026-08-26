@@ -4,27 +4,35 @@
 
 ## Normal crates.io release flow
 
-1. Start from clean, merged `main`; choose unused exact `VERSION=X.Y.Z` and matching `TAG=vX.Y.Z`.
+1. Start from clean, merged `main`; choose unused exact `VERSION=X.Y.Z` and matching `TAG=vX.Y.Z` for `CRATE=magi-code`.
 2. Update `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `README.md`, and this document. Keep non-empty release notes below an empty `Unreleased` heading.
 3. Review license and package metadata. Retain Apache License 2.0 plus Commons Clause License Condition v1.0 wording: source-available and non-OSI; modification, free redistribution, and free sublicensing remain allowed with required notices; internal commercial use remains allowed; paid sale of magi-code or a substantially functionality-derived paid product/service is prohibited. Cargo must retain `license-file = "LICENSE"`, not a combined SPDX expression.
-4. Run locked format, build, test, clippy, help, version, package/archive, and publish dry-run checks. Inspect archive for required runtime files, `LICENSE`, README, and absence of credentials/private fixtures.
-5. After explicit human approval, publish exact version once with `cargo publish --locked`; never retry blindly or republish accepted version.
-6. Verify crates.io exact version and isolated install. Tag only published commit, push `main` before immutable tag, then create reviewed GitHub Release from changelog notes.
+4. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, locked tests, clippy, help, version, package/archive, extracted-package install, and publish dry-run checks. Inspect the archive for required runtime files, `LICENSE`, README, and absence of credentials/private fixtures.
+5. Before publication, extract the exact `target/package/${CRATE}-${VERSION}.crate` outside the repository and run `cargo install --path "$TMP_DIR/${CRATE}-${VERSION}" --locked --root "$INSTALL_ROOT" --target-dir "$INSTALL_TARGET"` without `--debug` or `--update`; Cargo's default `cargo install` profile is release. Verify help and exact `magi-code VERSION`, then safely clean only the temporary directories.
+6. After explicit human approval, publish exact version once with `cargo publish --locked`; never retry blindly or republish an accepted version.
+7. Verify crates.io exact version and isolated install. Tag only the published commit, push `main` before the immutable tag, then create a reviewed GitHub Release from changelog notes.
 
-Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as normal install target.
+Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as a normal install target.
 
 
 
-## Release `v0.69.0`
+## Release `v0.69.1`
 
-`v0.69.0` is a minor release adding Opaline-backed runtime theming across the rich CLI and Mission Control, with Matrix as the default, bounded custom themes, temporary `--theme`, `/theme` live preview and persistence, and color-depth, no-color, and reduced-motion support; it also migrates the Mission Control prompt editor for richer movement, selection, and undo/redo, with explicit safe paste and Windows burst handling, mouse selection with OSC52 selected-copy, and a 1 MiB atomic prompt cap.
+`v0.69.1` is a fix-forward patch release dated `2026-08-26`. It carries forward the `0.69.0` Opaline-backed runtime theming and Mission Control prompt-editor changes and fixes release-profile compilation by aligning the debug/test-only `tui_perf_enabled` cfg with its initializer and use.
 
 Before publication and tagging:
 
-1. Confirm `Cargo.toml` and `Cargo.lock` report `0.69.0`, changelog section is dated `2026-08-25`, and README exact install guidance matches.
-2. Confirm runtime theming and Mission Control prompt-editor behavior match the changelog, including Matrix default, bounded custom themes, temporary `--theme`, `/theme` preview and persistence, color-depth/no-color/reduced-motion support, safe paste, Windows burst handling, mouse selection, OSC52 selected-copy, and the 1 MiB atomic prompt cap.
-3. Run locked verification, inspect package/archive contents for required files and no credentials/private fixtures, and run `cargo publish --dry-run --locked`.
-4. After explicit approval, publish exact `magi-code 0.69.0`; verify crates.io and isolated exact-version installation before creating immutable `v0.69.0` and reviewed GitHub Release.
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.69.1`, the changelog section is dated `2026-08-26`, and the README exact install guidance matches.
+2. Confirm the carried-forward runtime theming and Mission Control prompt-editor scope remains unchanged, and the TUI performance field is cfg-aligned for debug/test-only builds without changing runtime behavior.
+3. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, `cargo run --locked --bin magi-code -- --help`, and `cargo run --locked --bin magi-code -- --version`; require `magi-code 0.69.1` and no `--update`.
+4. Package and inspect the exact `magi-code 0.69.1` archive, classify secret-scan results, install from its extracted source with Cargo's default release mode into isolated root/target directories, verify help/exact version/no `--update`, safely clean the temporary directories, and run `cargo publish --dry-run --locked`.
+5. After explicit approval, publish exact `magi-code 0.69.1`; verify crates.io and isolated exact-version installation before creating immutable `v0.69.1` and a reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
+## Crates.io incident: `magi-code 0.69.0`
+
+`magi-code 0.69.0` was published from commit `4295d51b25b674997c7b4853a683f063e99352ac` and then yanked after release-profile compilation failed. The root cause was a misplaced cfg: `tui_perf_enabled` was declared without the debug/test-only cfg while its initializer and use were cfg-gated, so release-profile compilation failed. The preserved checksum of the yanked package is `86297fcb9ae4d1f26d85486a202cce96d383ed8dbae9a774ef1da8c4fc8f04b3`. No `v0.69.0` Git tag or GitHub Release was created; this is not a stable GitHub release entry.
 
 Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
 
@@ -100,12 +108,34 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --
 ```sh
 cargo fmt --check
 cargo check --locked
+cargo check --release --locked
 cargo test --quiet --locked
 cargo clippy --locked -- -D warnings
 cargo run --locked --bin magi-code -- --help
 cargo run --locked --bin magi-code -- --version
 cargo package --list
 cargo package --locked
+```
+
+Before `cargo publish --dry-run --locked`, extract the exact packaged source outside the repository and validate its default-release install in isolated root and target directories. Do not pass `--debug` or `--update`:
+
+```sh
+TMP_DIR="$(mktemp -d)"
+tar -xzf "target/package/${CRATE}-${VERSION}.crate" -C "$TMP_DIR"
+INSTALL_ROOT="$(mktemp -d)"
+INSTALL_TARGET="$(mktemp -d)"
+cargo install --path "$TMP_DIR/${CRATE}-${VERSION}" --locked \
+  --root "$INSTALL_ROOT" --target-dir "$INSTALL_TARGET"
+INSTALL_HELP="$("$INSTALL_ROOT/bin/magi-code" --help)"
+printf '%s\n' "$INSTALL_HELP"
+if printf '%s\n' "$INSTALL_HELP" | grep -F -- '--update' >/dev/null; then
+  printf '%s\n' 'error: installed help unexpectedly advertises --update'
+  exit 1
+fi
+test "$("$INSTALL_ROOT/bin/magi-code" --version)" = "magi-code $VERSION"
+trash "$INSTALL_ROOT" 2>/dev/null || true
+trash "$INSTALL_TARGET" 2>/dev/null || true
+trash "$TMP_DIR" 2>/dev/null || true
 cargo publish --dry-run --locked
 ```
 
