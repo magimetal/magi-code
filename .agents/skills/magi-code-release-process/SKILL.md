@@ -91,36 +91,155 @@ description: Use when executing or planning a normal magi-code crates.io release
         exit 1
       fi
       printf '%s  %s\n' "$ARCHIVE_SHA256" "$ARCHIVE"
-      TMP_DIR="$(mktemp -d)"
-      tar -xzf "$ARCHIVE" -C "$TMP_DIR"
-      find "$TMP_DIR" -type f -print | sort
-      rg -n --hidden --glob '!target/**' '(Bearer[[:space:]]+[A-Za-z0-9._-]{20,}|sk-[A-Za-z0-9]{20,}|(api[_-]?key|token|secret|password|private[_-]?key)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9_./+=-]{16,})' "$TMP_DIR" || true
-      ```
-      Manually classify every match. Assigned secret-shaped value is a stop condition; documented names, `REDACTED`, empty assignments, and examples are allowed only after classification. Confirm required source/runtime inputs, LICENSE, README, prompts, docs/features, and applicable assets; exclude credentials, private fixtures, ignored files, and unrelated artifacts.
-      Before cleanup, install from the exact extracted package source in Cargo's default release mode. Do not add `--debug` or `--update`; use isolated install and target directories, verify help and the exact version, and safely clean only those temporary directories:
-      ```sh
-      INSTALL_ROOT="$(mktemp -d)"
-      INSTALL_TARGET="$(mktemp -d)"
+      TMP_DIR=
+      INSTALL_ROOT=
+      INSTALL_TARGET=
       cleanup_install_check() {
-        trash "$INSTALL_ROOT" 2>/dev/null || true
-        trash "$INSTALL_TARGET" 2>/dev/null || true
+        cleanup_status=$?
+        cleanup_failed=0
+        if [ -n "$INSTALL_TARGET" ] && [ -d "$INSTALL_TARGET" ]; then
+          if ! trash "$INSTALL_TARGET" >/dev/null 2>&1; then
+            cleanup_failed=1
+          fi
+        fi
+        if [ -n "$INSTALL_ROOT" ] && [ -d "$INSTALL_ROOT" ]; then
+          if ! trash "$INSTALL_ROOT" >/dev/null 2>&1; then
+            cleanup_failed=1
+          fi
+        fi
+        if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+          if ! trash "$TMP_DIR" >/dev/null 2>&1; then
+            cleanup_failed=1
+          fi
+        fi
+        if [ "$cleanup_failed" -ne 0 ]; then
+          printf '%s\n' 'error: failed to clean temporary package directories' >&2
+          if [ "$cleanup_status" -eq 0 ]; then
+            return 1
+          fi
+        fi
+        return "$cleanup_status"
       }
-      trap cleanup_install_check EXIT
-      cargo install --path "$TMP_DIR/${CRATE}-${VERSION}" --locked \
-        --root "$INSTALL_ROOT" --target-dir "$INSTALL_TARGET"
-      INSTALL_HELP="$("$INSTALL_ROOT/bin/magi-code" --help)"
-      printf '%s\n' "$INSTALL_HELP"
-      if printf '%s\n' "$INSTALL_HELP" | grep -F -- '--update' >/dev/null; then
-        printf '%s\n' 'error: installed help unexpectedly advertises --update'
+      TMP_DIR="$(mktemp -d 2>/dev/null)"
+      TMP_DIR_STATUS=$?
+      trap 'cleanup_install_check || exit $?' EXIT
+      if [ "$TMP_DIR_STATUS" -ne 0 ]; then
+        printf '%s\n' 'error: failed to create temporary extraction directory' >&2
+        exit "$TMP_DIR_STATUS"
+      fi
+      if [ -z "$TMP_DIR" ] || [ ! -d "$TMP_DIR" ]; then
+        printf '%s\n' 'error: temporary extraction directory is invalid' >&2
         exit 1
       fi
-      test "$("$INSTALL_ROOT/bin/magi-code" --version)" = "magi-code $VERSION"
+      if tar -xzf "$ARCHIVE" -C "$TMP_DIR" >/dev/null 2>&1; then
+        :
+      else
+        EXTRACTION_STATUS=$?
+        printf '%s\n' 'error: package extraction failed' >&2
+        exit "$EXTRACTION_STATUS"
+      fi
+      PACKAGE_ROOT="$TMP_DIR/${CRATE}-${VERSION}"
+      if [ ! -d "$PACKAGE_ROOT" ]; then
+        printf '%s\n' 'error: extracted package root is missing' >&2
+        exit 1
+      fi
+      if find "$TMP_DIR" -type f -print; then
+        :
+      else
+        FIND_STATUS=$?
+        printf '%s\n' 'error: failed to list extracted package files' >&2
+        exit "$FIND_STATUS"
+      fi
+      if rg -n --hidden --glob '!target/**' '(Bearer[[:space:]]+[A-Za-z0-9._-]{20,}|sk-[A-Za-z0-9]{20,}|(api[_-]?key|token|secret|password|private[_-]?key)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9_./+=-]{16,})' "$TMP_DIR" 2>/dev/null; then
+        :
+      else
+        SECRET_SCAN_STATUS=$?
+        if [ "$SECRET_SCAN_STATUS" -ne 1 ]; then
+          printf '%s\n' 'error: secret scan failed' >&2
+          exit "$SECRET_SCAN_STATUS"
+        fi
+      fi
+      ```
+      Manually classify every match. The cleanup trap remains active during this pause. Assigned secret-shaped value is a stop condition; documented names, `REDACTED`, empty assignments, and examples are allowed only after classification. Confirm required source/runtime inputs, LICENSE, README, prompts, docs/features, and applicable assets; exclude credentials, private fixtures, ignored files, and unrelated artifacts.
+      In the same shell, after that pause and before cleanup, install from the exact extracted package source in Cargo's default release mode. Do not add `--debug` or `--update`; use isolated install and target directories, and verify help and the exact version:
+      ```sh
+      INSTALL_ROOT="$(mktemp -d 2>/dev/null)"
+      INSTALL_ROOT_STATUS=$?
+      if [ "$INSTALL_ROOT_STATUS" -ne 0 ]; then
+        printf '%s\n' 'error: failed to create isolated install root' >&2
+        exit "$INSTALL_ROOT_STATUS"
+      fi
+      if [ -z "$INSTALL_ROOT" ] || [ ! -d "$INSTALL_ROOT" ]; then
+        printf '%s\n' 'error: isolated install root is invalid' >&2
+        exit 1
+      fi
+      INSTALL_TARGET="$(mktemp -d 2>/dev/null)"
+      INSTALL_TARGET_STATUS=$?
+      if [ "$INSTALL_TARGET_STATUS" -ne 0 ]; then
+        printf '%s\n' 'error: failed to create isolated install target' >&2
+        exit "$INSTALL_TARGET_STATUS"
+      fi
+      if [ -z "$INSTALL_TARGET" ] || [ ! -d "$INSTALL_TARGET" ]; then
+        printf '%s\n' 'error: isolated install target is invalid' >&2
+        exit 1
+      fi
+      if cargo install --path "$PACKAGE_ROOT" --locked \
+        --root "$INSTALL_ROOT" --target-dir "$INSTALL_TARGET" >/dev/null 2>&1; then
+        :
+      else
+        CARGO_INSTALL_STATUS=$?
+        printf '%s\n' 'error: cargo install failed' >&2
+        exit "$CARGO_INSTALL_STATUS"
+      fi
+      if INSTALL_HELP="$("$INSTALL_ROOT/bin/magi-code" --help 2>/dev/null)"; then
+        :
+      else
+        HELP_STATUS=$?
+        printf '%s\n' 'error: installed --help failed' >&2
+        exit "$HELP_STATUS"
+      fi
+      if printf '%s\n' "$INSTALL_HELP"; then
+        :
+      else
+        HELP_OUTPUT_STATUS=$?
+        printf '%s\n' 'error: failed to print installed help' >&2
+        exit "$HELP_OUTPUT_STATUS"
+      fi
+      case "$INSTALL_HELP" in
+        *--update*)
+          printf '%s\n' 'error: installed help unexpectedly advertises --update' >&2
+          exit 1
+          ;;
+      esac
+      if INSTALL_VERSION="$("$INSTALL_ROOT/bin/magi-code" --version 2>/dev/null)"; then
+        :
+      else
+        VERSION_STATUS=$?
+        printf '%s\n' 'error: installed --version failed' >&2
+        exit "$VERSION_STATUS"
+      fi
+      if [ "$INSTALL_VERSION" = "magi-code $VERSION" ]; then
+        :
+      else
+        printf '%s\n' 'error: installed version does not match requested version' >&2
+        exit 1
+      fi
       cleanup_install_check
+      cleanup_status=$?
+      if [ "$cleanup_status" -ne 0 ]; then
+        exit "$cleanup_status"
+      fi
       trap - EXIT
       ```
-      Clean extraction with `trash "$TMP_DIR" 2>/dev/null || true` after inspection. Then run:
+      After the successful install checks, the explicit cleanup above removes all three temporary directories and disables the trap. Then run:
       ```sh
-      cargo publish --dry-run --locked
+      if cargo publish --dry-run --locked; then
+        :
+      else
+        DRY_RUN_STATUS=$?
+        printf '%s\n' 'error: cargo publish dry-run failed' >&2
+        exit "$DRY_RUN_STATUS"
+      fi
       ```
       Record archive path/hash, secret-scan classification, cleanup, and dry-run success. If the candidate changes, discard old archive/hash evidence, rebuild the archive, rerun all affected gates and this entire inspection/dry-run phase, and continue without another prompt.
     </Phase>

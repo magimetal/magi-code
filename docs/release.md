@@ -120,23 +120,133 @@ cargo package --locked
 Before `cargo publish --dry-run --locked`, extract the exact packaged source outside the repository and validate its default-release install in isolated root and target directories. Do not pass `--debug` or `--update`:
 
 ```sh
-TMP_DIR="$(mktemp -d)"
-tar -xzf "target/package/${CRATE}-${VERSION}.crate" -C "$TMP_DIR"
-INSTALL_ROOT="$(mktemp -d)"
-INSTALL_TARGET="$(mktemp -d)"
-cargo install --path "$TMP_DIR/${CRATE}-${VERSION}" --locked \
-  --root "$INSTALL_ROOT" --target-dir "$INSTALL_TARGET"
-INSTALL_HELP="$("$INSTALL_ROOT/bin/magi-code" --help)"
-printf '%s\n' "$INSTALL_HELP"
-if printf '%s\n' "$INSTALL_HELP" | grep -F -- '--update' >/dev/null; then
-  printf '%s\n' 'error: installed help unexpectedly advertises --update'
+TMP_DIR=
+INSTALL_ROOT=
+INSTALL_TARGET=
+cleanup_install_check() {
+  cleanup_status=$?
+  cleanup_failed=0
+  if [ -n "$INSTALL_TARGET" ] && [ -d "$INSTALL_TARGET" ]; then
+    if ! trash "$INSTALL_TARGET" >/dev/null 2>&1; then
+      cleanup_failed=1
+    fi
+  fi
+  if [ -n "$INSTALL_ROOT" ] && [ -d "$INSTALL_ROOT" ]; then
+    if ! trash "$INSTALL_ROOT" >/dev/null 2>&1; then
+      cleanup_failed=1
+    fi
+  fi
+  if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+    if ! trash "$TMP_DIR" >/dev/null 2>&1; then
+      cleanup_failed=1
+    fi
+  fi
+  if [ "$cleanup_failed" -ne 0 ]; then
+    printf '%s\n' 'error: failed to clean temporary package directories' >&2
+    if [ "$cleanup_status" -eq 0 ]; then
+      return 1
+    fi
+  fi
+  return "$cleanup_status"
+}
+TMP_DIR="$(mktemp -d 2>/dev/null)"
+TMP_DIR_STATUS=$?
+trap 'cleanup_install_check || exit $?' EXIT
+if [ "$TMP_DIR_STATUS" -ne 0 ]; then
+  printf '%s\n' 'error: failed to create temporary extraction directory' >&2
+  exit "$TMP_DIR_STATUS"
+fi
+if [ -z "$TMP_DIR" ] || [ ! -d "$TMP_DIR" ]; then
+  printf '%s\n' 'error: temporary extraction directory is invalid' >&2
   exit 1
 fi
-test "$("$INSTALL_ROOT/bin/magi-code" --version)" = "magi-code $VERSION"
-trash "$INSTALL_ROOT" 2>/dev/null || true
-trash "$INSTALL_TARGET" 2>/dev/null || true
-trash "$TMP_DIR" 2>/dev/null || true
-cargo publish --dry-run --locked
+ARCHIVE="target/package/${CRATE}-${VERSION}.crate"
+if tar -xzf "$ARCHIVE" -C "$TMP_DIR" >/dev/null 2>&1; then
+  :
+else
+  EXTRACTION_STATUS=$?
+  printf '%s\n' 'error: package extraction failed' >&2
+  exit "$EXTRACTION_STATUS"
+fi
+PACKAGE_ROOT="$TMP_DIR/${CRATE}-${VERSION}"
+if [ ! -d "$PACKAGE_ROOT" ]; then
+  printf '%s\n' 'error: extracted package root is missing' >&2
+  exit 1
+fi
+INSTALL_ROOT="$(mktemp -d 2>/dev/null)"
+INSTALL_ROOT_STATUS=$?
+if [ "$INSTALL_ROOT_STATUS" -ne 0 ]; then
+  printf '%s\n' 'error: failed to create isolated install root' >&2
+  exit "$INSTALL_ROOT_STATUS"
+fi
+if [ -z "$INSTALL_ROOT" ] || [ ! -d "$INSTALL_ROOT" ]; then
+  printf '%s\n' 'error: isolated install root is invalid' >&2
+  exit 1
+fi
+INSTALL_TARGET="$(mktemp -d 2>/dev/null)"
+INSTALL_TARGET_STATUS=$?
+if [ "$INSTALL_TARGET_STATUS" -ne 0 ]; then
+  printf '%s\n' 'error: failed to create isolated install target' >&2
+  exit "$INSTALL_TARGET_STATUS"
+fi
+if [ -z "$INSTALL_TARGET" ] || [ ! -d "$INSTALL_TARGET" ]; then
+  printf '%s\n' 'error: isolated install target is invalid' >&2
+  exit 1
+fi
+if cargo install --path "$PACKAGE_ROOT" --locked \
+  --root "$INSTALL_ROOT" --target-dir "$INSTALL_TARGET" >/dev/null 2>&1; then
+  :
+else
+  CARGO_INSTALL_STATUS=$?
+  printf '%s\n' 'error: cargo install failed' >&2
+  exit "$CARGO_INSTALL_STATUS"
+fi
+if INSTALL_HELP="$("$INSTALL_ROOT/bin/magi-code" --help 2>/dev/null)"; then
+  :
+else
+  HELP_STATUS=$?
+  printf '%s\n' 'error: installed --help failed' >&2
+  exit "$HELP_STATUS"
+fi
+if printf '%s\n' "$INSTALL_HELP"; then
+  :
+else
+  HELP_OUTPUT_STATUS=$?
+  printf '%s\n' 'error: failed to print installed help' >&2
+  exit "$HELP_OUTPUT_STATUS"
+fi
+case "$INSTALL_HELP" in
+  *--update*)
+    printf '%s\n' 'error: installed help unexpectedly advertises --update' >&2
+    exit 1
+    ;;
+esac
+if INSTALL_VERSION="$("$INSTALL_ROOT/bin/magi-code" --version 2>/dev/null)"; then
+  :
+else
+  VERSION_STATUS=$?
+  printf '%s\n' 'error: installed --version failed' >&2
+  exit "$VERSION_STATUS"
+fi
+if [ "$INSTALL_VERSION" = "magi-code $VERSION" ]; then
+  :
+else
+  printf '%s\n' 'error: installed version does not match requested version' >&2
+  exit 1
+fi
+cleanup_install_check
+cleanup_status=$?
+if [ "$cleanup_status" -ne 0 ]; then
+  exit "$cleanup_status"
+fi
+trap - EXIT
+if cargo publish --dry-run --locked; then
+  :
+else
+  DRY_RUN_STATUS=$?
+  printf '%s\n' 'error: cargo publish dry-run failed' >&2
+  exit "$DRY_RUN_STATUS"
+fi
 ```
 
 Do not run `cargo publish` until later operator approval.
