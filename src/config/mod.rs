@@ -386,6 +386,20 @@ mod tests {
         settings::validate_settings(&settings)?;
         Ok(settings)
     }
+    #[test]
+    fn tool_output_compression_settings_default_and_serde_round_trip() {
+        assert!(!ToolOutputCompressionSettings::default().enabled);
+
+        let defaults: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!defaults.tools.output_compression.enabled);
+
+        let enabled: Settings =
+            serde_json::from_str(r#"{"tools":{"output_compression":{"enabled":true}}}"#).unwrap();
+        assert!(enabled.tools.output_compression.enabled);
+
+        let serialized = serde_json::to_value(&enabled).unwrap();
+        assert_eq!(serialized["tools"]["output_compression"]["enabled"], true);
+    }
 
     struct EnvSnapshot(Vec<(&'static str, Option<std::ffi::OsString>)>);
 
