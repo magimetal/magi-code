@@ -16,6 +16,20 @@ Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during m
 
 
 
+## Release `v0.69.2`
+
+`v0.69.2` is a patch release dated `2026-08-26`. It improves Mission Control transcript and Activity Tree context and hardens opt-in tool-output compression.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.69.2`, the changelog section is dated `2026-08-26`, and the README exact install guidance matches.
+2. Confirm user transcript timestamps remain excluded from copied text, session spacing and bounded Activity Tree summaries/previews render correctly, URL targets stay private, and output compression conservatively preserves passthrough and diagnostic output for both `bash` and `shell`.
+3. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, `cargo run --locked --bin magi-code -- --help`, and `cargo run --locked --bin magi-code -- --version`; require `magi-code 0.69.2` and no `--update`.
+4. Package and inspect the exact `magi-code 0.69.2` archive, classify secret-scan results, install from its extracted source with Cargo's default release mode into isolated root/target directories, verify help/exact version/no `--update`, safely clean the temporary directories, and run `cargo publish --dry-run --locked`.
+5. Publish exact `magi-code 0.69.2` once; verify crates.io and isolated exact-version installation before creating immutable `v0.69.2` and a reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 ## Release `v0.69.1`
 
 `v0.69.1` is a fix-forward patch release dated `2026-08-26`. It carries forward the `0.69.0` Opaline-backed runtime theming and Mission Control prompt-editor changes and fixes release-profile compilation by aligning the debug/test-only `tui_perf_enabled` cfg with its initializer and use.

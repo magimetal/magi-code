@@ -68,7 +68,7 @@ cargo install magi-code --locked
 For this release, install exact version with:
 
 ```sh
-cargo install magi-code --version 0.69.1 --locked
+cargo install magi-code --version 0.69.2 --locked
 ```
 
 Install from this source checkout:
