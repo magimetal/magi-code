@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Mission Control completed Agent activity rows now show a bounded, sanitized assistant-message preview inline.
+
 ## [0.69.1] - 2026-08-26
 
 `magi-code 0.69.0` was published and then yanked after its release-profile compilation failed. No `v0.69.0` tag or GitHub Release was created. `0.69.1` carries forward the runtime theming and Mission Control prompt-editor changes from that package.

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::tui::theme::MissionControlTheme;
 use crate::{
-    output::{ActivityKind, redact_sensitive_text},
+    output::{ActivityKind, ActivityStatus, redact_sensitive_text},
     rendering::DisplayLine,
     tui::{
         PADDED_INLINE_SEPARATOR,
@@ -21,9 +21,11 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
+use unicode_width::UnicodeWidthStr;
 
 #[cfg(test)]
 const ACTIVITY_ROW_MIN_WIDTH: u16 = 8;
+const ACTIVITY_TREE_PREVIEW_MAX_DISPLAY_WIDTH: usize = 80;
 
 #[cfg(test)]
 pub(crate) fn activity_tree_row_area(
@@ -78,6 +80,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
     let text_area = activity_tree_text_area(area);
     let visible_rows = text_area.height;
     let render_scroll = state.activity_tree_render_scroll(visible_rows);
+    let row_width = usize::from(super::scroll_view_content_width(text_area));
     let mut lines = Vec::new();
     for (index, (depth, id)) in visible.iter().enumerate() {
         if let Some(node) = state.nodes.get(id) {
@@ -91,12 +94,36 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             let prefix = "  ".repeat(*depth);
             let selected = index == state.selected;
             let base_style = theme.label(selected, activity_focused);
+            let label = activity_tree_label(node);
             let metadata = compact_activity_metadata(&node.metadata.fields, 2);
+            let timestamp = format!("{} ", node.started_at.format("%H:%M:%S"));
+            let separator_width = UnicodeWidthStr::width(PADDED_INLINE_SEPARATOR);
+            let fixed_width = UnicodeWidthStr::width(timestamp.as_str())
+                .saturating_add(UnicodeWidthStr::width(prefix.as_str()))
+                .saturating_add(UnicodeWidthStr::width(marker))
+                .saturating_add(UnicodeWidthStr::width(" "))
+                .saturating_add(UnicodeWidthStr::width(activity_status_mark(node.status)))
+                .saturating_add(UnicodeWidthStr::width(" "))
+                .saturating_add(UnicodeWidthStr::width(label.as_str()));
+            let metadata_width = if metadata.is_empty() {
+                0
+            } else {
+                separator_width.saturating_add(UnicodeWidthStr::width(metadata.as_str()))
+            };
+            let preview = activity_tree_preview(node).and_then(|preview| {
+                let budget = row_width
+                    .saturating_sub(fixed_width)
+                    .saturating_sub(metadata_width)
+                    .saturating_sub(separator_width);
+                (budget > 0).then(|| {
+                    crate::tui::activity::truncate_display_width(
+                        &preview,
+                        budget.min(ACTIVITY_TREE_PREVIEW_MAX_DISPLAY_WIDTH),
+                    )
+                })
+            });
             let mut spans = vec![
-                Span::styled(
-                    format!("{} ", node.started_at.format("%H:%M:%S")),
-                    theme.dim(activity_focused),
-                ),
+                Span::styled(timestamp, theme.dim(activity_focused)),
                 Span::styled(prefix, base_style),
                 Span::styled(
                     marker,
@@ -110,8 +137,15 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
                     theme.status(node.status, selected, activity_focused),
                 ),
                 Span::styled(" ", base_style),
-                Span::styled(activity_tree_label(node), base_style),
+                Span::styled(label, base_style),
             ];
+            if let Some(preview) = preview {
+                spans.push(Span::styled(
+                    PADDED_INLINE_SEPARATOR,
+                    theme.dim(activity_focused),
+                ));
+                spans.push(Span::styled(preview, theme.muted(activity_focused)));
+            }
             if !metadata.is_empty() {
                 spans.push(Span::styled(
                     PADDED_INLINE_SEPARATOR,
@@ -232,6 +266,33 @@ pub(in crate::tui::render) fn display_line_to_tui_line_with_theme(
     )
 }
 
+fn activity_tree_preview(node: &crate::tui::activity::ActivityNode) -> Option<String> {
+    if node.parent_id.is_some()
+        || node.kind != ActivityKind::Assistant
+        || node.status != ActivityStatus::Success
+    {
+        return None;
+    }
+
+    let label = normalize_inline_separators(&redact_sensitive_text(&node.metadata.label));
+    if label.starts_with("reasoning") {
+        return None;
+    }
+
+    let sanitized = crate::tui::transcript::sanitize_preview(&node.preview);
+    let line = sanitized
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = normalize_inline_separators(&line);
+    if line.is_empty() {
+        return None;
+    }
+
+    Some(line)
+}
+
 fn activity_tree_label(node: &crate::tui::activity::ActivityNode) -> String {
     let metadata = normalize_inline_separators(&redact_sensitive_text(&node.metadata.label));
     if node.kind == ActivityKind::Assistant && metadata.starts_with("reasoning") {
@@ -282,6 +343,35 @@ mod tests {
             });
         }
         state
+    }
+
+    #[test]
+    fn activity_tree_preview_sanitizes_to_first_nonempty_line() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("assistant-preview");
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Assistant,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("assistant"),
+        });
+        assert!(
+            activity_tree_preview(state.nodes.get(&id).expect("empty assistant node")).is_none()
+        );
+
+        state.apply_activity_event(crate::output::ActivityEvent::FinalPreview {
+            id: id.clone(),
+            preview: "\n  \u{1b}[31mfirst\tanswer\u{7}\u{1b}[0m\nsecond answer".to_string(),
+            metadata: None,
+            status: Some(crate::output::ActivityStatus::Success),
+        });
+
+        let preview = activity_tree_preview(state.nodes.get(&id).expect("assistant node"))
+            .expect("assistant preview");
+
+        assert_eq!(preview, "first answer");
+        assert!(!preview.contains(['\u{1b}', '\n', '\r', '\t']));
     }
 
     fn rendered_tree_buffer(state: &MissionControlState) -> ratatui::buffer::Buffer {

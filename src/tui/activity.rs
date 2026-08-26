@@ -7,6 +7,8 @@ use crate::{
     rendering::{DisplayLine, DisplayRole, DisplaySpan, render},
     tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators},
 };
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 pub(crate) const MAX_ACTIVITY_PREVIEW_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_ACTIVITY_PREVIEW_LINES: usize = 200;
@@ -373,6 +375,34 @@ fn redact_activity_metadata_value(key: &str, value: &str) -> String {
     }
 }
 
+pub(crate) fn truncate_display_width(value: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(value) <= max_width {
+        return value.to_string();
+    }
+
+    let marker_width = UnicodeWidthStr::width("…");
+    if max_width <= marker_width {
+        return "…".to_string();
+    }
+
+    let content_width = max_width - marker_width;
+    let mut truncated = String::new();
+    let mut width = 0usize;
+    for grapheme in value.graphemes(true) {
+        let next_width = width.saturating_add(UnicodeWidthStr::width(grapheme));
+        if next_width > content_width {
+            break;
+        }
+        truncated.push_str(grapheme);
+        width = next_width;
+    }
+    truncated.push('…');
+    truncated
+}
+
 pub(super) fn append_preview(node: &mut ActivityNode, preview: &str) {
     if node.preview_truncated {
         return;
@@ -383,6 +413,11 @@ pub(super) fn append_preview(node: &mut ActivityNode, preview: &str) {
     let (bounded, truncated) = bound_preview(&combined);
     node.preview = bounded;
     node.preview_truncated |= truncated;
+}
+
+pub(crate) fn sanitize_and_bound_preview(preview: &str) -> String {
+    let sanitized = sanitize_preview(preview);
+    bound_preview(&sanitized).0
 }
 
 fn bound_preview(text: &str) -> (String, bool) {

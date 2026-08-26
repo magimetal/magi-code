@@ -100,12 +100,17 @@ fn render_subagent_activity_tree_includes_identity_metadata() {
     let mut state = MissionControlState::default();
     let mut metadata = ActivityMetadata::new("g1 • inspect UI");
     metadata.fields = vec![("identity".to_string(), "frontend-dev".to_string())];
+    let id = ActivityId::new("subagents/g1");
     state.apply_activity_event(ActivityEvent::Started {
-        id: ActivityId::new("subagents/g1"),
+        id: id.clone(),
         parent_id: None,
         kind: ActivityKind::SubagentTask,
         status: ActivityStatus::Running,
         metadata,
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: "subagent task preview must stay off this row".to_string(),
     });
 
     let backend = TestBackend::new(200, 20);
@@ -116,6 +121,50 @@ fn render_subagent_activity_tree_includes_identity_metadata() {
     let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
 
     assert!(rendered.contains("g1 • inspect UI • identity: frontend-dev"));
+    assert!(
+        !rendered.contains("subagent task preview must stay off this row"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn render_activity_tree_omits_nested_assistant_preview() {
+    let mut state = MissionControlState::default();
+    let parent_id = ActivityId::new("subagents/g1");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent_id.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1"),
+    });
+
+    let id = ActivityId::new("subagents/g1/assistant/0");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: Some(parent_id),
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id,
+        preview: "nested assistant preview must stay off this row".to_string(),
+    });
+
+    let backend = TestBackend::new(200, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let tree = layout_for(Rect::new(0, 0, 200, 20), &state)
+        .activity_tree
+        .expect("activity tree");
+    let rendered = rendered_text_in_area(buffer, tree);
+
+    assert!(
+        !rendered.contains("nested assistant preview must stay off this row"),
+        "{rendered}"
+    );
 }
 
 #[test]
@@ -207,4 +256,103 @@ fn activity_tree_formats_single_and_grouped_reasoning_without_agent_duplication(
     assert!(rendered.contains("reasoning summaries ×2"), "{rendered}");
     assert!(!rendered.contains("agent • reasoning"), "{rendered}");
     assert!(!rendered.contains("×1"), "{rendered}");
+}
+
+#[test]
+fn render_activity_tree_shows_sanitized_assistant_preview_with_muted_style() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("assistant-preview");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id,
+        preview: "\n  \u{1b}[31mfirst answer\u{7}\u{1b}[0m\nsecond answer".to_string(),
+        metadata: None,
+        status: Some(ActivityStatus::Success),
+    });
+
+    let backend = TestBackend::new(180, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let tree = layout_for(Rect::new(0, 0, 180, 20), &state)
+        .activity_tree
+        .expect("activity tree");
+    let rendered = rendered_text_in_area(buffer, tree);
+
+    assert!(rendered.contains("agent • first answer"), "{rendered}");
+    assert!(!rendered.contains("second answer"), "{rendered}");
+    assert!(!rendered.contains('\u{1b}'), "{rendered}");
+
+    let (x, y) = super::find_text_in_area(buffer, tree, "first answer").expect("preview text");
+    let expected_style = state.theme.muted(false).fg.expect("muted style foreground");
+    assert_eq!(buffer[(x, y)].fg, expected_style);
+}
+
+#[test]
+fn render_activity_tree_bounds_preview_to_80_column_tree_width() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("assistant-width");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id,
+        preview: "This is a long assistant response whose tail must not be clipped".to_string(),
+        metadata: None,
+        status: Some(ActivityStatus::Success),
+    });
+
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let tree = layout_for(Rect::new(0, 0, 80, 24), &state)
+        .activity_tree
+        .expect("activity tree");
+    let rendered = rendered_text_in_area(buffer, tree);
+    let row = rendered
+        .lines()
+        .find(|line| line.contains("agent"))
+        .expect("assistant row");
+
+    assert!(row.contains('…'), "{row}");
+    assert!(!row.contains("tail must not be clipped"), "{row}");
+}
+
+#[test]
+fn render_activity_tree_omits_preview_when_narrow_row_has_no_room() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("assistant-narrow");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("assistant"),
+    });
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id,
+        preview: "preview must be omitted".to_string(),
+        metadata: None,
+        status: Some(ActivityStatus::Success),
+    });
+
+    let backend = TestBackend::new(20, 4);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal
+        .draw(|frame| super::super::activity::draw_tree(frame, Rect::new(0, 0, 20, 4), &state))
+        .unwrap();
+    let rendered = rendered_text_in_area(terminal.backend().buffer(), Rect::new(0, 0, 20, 4));
+
+    assert!(!rendered.contains("preview must be omitted"), "{rendered}");
 }

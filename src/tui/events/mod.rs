@@ -8,7 +8,7 @@ use crate::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         OutputEvent,
     },
-    tui::activity::ReasoningSummaryGroup,
+    tui::activity::{ReasoningSummaryGroup, sanitize_and_bound_preview},
 };
 use crossbeam_channel::Sender;
 
@@ -104,11 +104,19 @@ impl TuiOutputSink {
         Ok(())
     }
 
-    fn finish_assistant_activity(&mut self) -> anyhow::Result<()> {
+    fn finish_assistant_activity(&mut self, text: &str) -> anyhow::Result<()> {
         if self.assistant_started {
             self.flush_assistant_activity_delta()?;
-            self.assistant_started = false;
+
             let id = self.assistant_activity_id();
+            self.activity_event(ActivityEvent::FinalPreview {
+                id: id.clone(),
+                preview: sanitize_and_bound_preview(text),
+                metadata: None,
+                status: Some(ActivityStatus::Success),
+            })?;
+
+            self.assistant_started = false;
             self.assistant_turn += 1;
             self.activity_event(ActivityEvent::Finished {
                 id,
@@ -251,7 +259,7 @@ impl AgentOutputSink for TuiOutputSink {
                 turn_id.as_deref(),
             )?,
             OutputEvent::AssistantDelta { text } => self.emit_assistant_activity(text)?,
-            OutputEvent::AssistantComplete { .. } => self.finish_assistant_activity()?,
+            OutputEvent::AssistantComplete { text } => self.finish_assistant_activity(text)?,
             _ => {}
         }
         let event = namespace_output_event(event, &self.activity_namespace);
@@ -507,10 +515,14 @@ mod tests {
     }
 
     #[test]
-    fn assistant_delta_emits_activity_started_delta_and_finished() {
+    fn assistant_delta_emits_activity_started_delta_final_preview_and_finished() {
         let (sender, receiver) = crossbeam_channel::bounded(8);
         let activity_sender: ActivitySender = std::sync::Arc::new(|_| {});
         let mut sink = TuiOutputSink::new(sender, activity_sender, "run-1/".to_string());
+        let final_text = format!(
+            "hello world api_key=final-secret\n{}",
+            "x".repeat(crate::tui::activity::MAX_ACTIVITY_PREVIEW_BYTES * 2)
+        );
 
         sink.output_event(OutputEvent::AssistantDelta {
             text: "hello".to_string(),
@@ -521,7 +533,7 @@ mod tests {
         })
         .unwrap();
         sink.output_event(OutputEvent::AssistantComplete {
-            text: "hello world".to_string(),
+            text: final_text.clone(),
         })
         .unwrap();
 
@@ -551,17 +563,60 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(deltas, vec!["hello world"]);
 
-        let finished = events.iter().find(|e| {
-            matches!(e, TuiEvent::Activity(ActivityEvent::Finished { id, status, .. })
-                if id.as_str() == "run-1/assistant/0"
-                    && *status == ActivityStatus::Success)
-        });
-        assert!(finished.is_some(), "expected Finished for assistant/0");
+        let final_preview = events
+            .iter()
+            .find_map(|event| match event {
+                TuiEvent::Activity(ActivityEvent::FinalPreview { id, preview, .. })
+                    if id.as_str() == "run-1/assistant/0" =>
+                {
+                    Some(preview)
+                }
+                _ => None,
+            })
+            .expect("expected authoritative final preview");
+        assert!(
+            final_preview.contains("api_key=<redacted>"),
+            "{final_preview}"
+        );
+        assert!(!final_preview.contains("final-secret"), "{final_preview}");
+        assert!(
+            final_preview.len() <= crate::tui::activity::MAX_ACTIVITY_PREVIEW_BYTES,
+            "preview bytes: {}",
+            final_preview.len()
+        );
+        assert!(
+            final_preview.lines().count() <= crate::tui::activity::MAX_ACTIVITY_PREVIEW_LINES,
+            "preview lines: {}",
+            final_preview.lines().count()
+        );
+
+        let final_preview_index = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    TuiEvent::Activity(ActivityEvent::FinalPreview { id, .. })
+                        if id.as_str() == "run-1/assistant/0"
+                )
+            })
+            .expect("expected final preview event");
+        let finished_index = events
+            .iter()
+            .position(|event| {
+                matches!(
+                    event,
+                    TuiEvent::Activity(ActivityEvent::Finished { id, status, .. })
+                        if id.as_str() == "run-1/assistant/0"
+                            && *status == ActivityStatus::Success
+                )
+            })
+            .expect("expected Finished for assistant/0");
+        assert!(final_preview_index < finished_index);
 
         assert!(
             events.iter().any(|e| {
                 matches!(e, TuiEvent::Output(OutputEvent::AssistantComplete { text })
-                if text == "hello world")
+                if text == &final_text)
             }),
             "expected output event forwarded"
         );
