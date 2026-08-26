@@ -2229,6 +2229,25 @@ fn projects_core_transcript_roles_and_stable_ids() {
 }
 
 #[test]
+fn user_prompt_card_has_one_padding_row_above_its_text() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "prompt".into(),
+    });
+
+    let width = 48;
+    let rendered = visual_lines(&state, width)
+        .iter()
+        .map(|line| line_text(&line.line))
+        .collect::<Vec<_>>();
+
+    assert_eq!(rendered.len(), 3);
+    assert!(rendered[0].trim().is_empty());
+    assert!(rendered[1].contains("User: prompt"));
+    assert!(rendered[2].trim().is_empty());
+}
+
+#[test]
 fn groups_adjacent_reasoning_rows_with_boundaries_and_identity_preserved() {
     let mut state = MissionControlState::default();
     state.transcript.extend([
@@ -5570,21 +5589,23 @@ fn transcript_timestamps_render_inline_and_stay_out_of_copy() {
         Some(timestamp),
     );
     let user_lines = visual_lines(&user, 24);
-    assert_eq!(line_text(&user_lines[0].line), " 03:04:05 | User: hello ");
-    assert_eq!(user_lines[0].copy_text, "User: hello");
-    assert!(user_lines[0].copyable);
-    assert!(!user_lines[1].copyable);
-    assert_eq!(user_lines[1].copy_text, "");
+    assert_eq!(line_text(&user_lines[1].line), " 03:04:05 | User: hello ");
+    assert_eq!(user_lines[1].copy_text, "User: hello");
+    assert!(user_lines[1].copyable);
+    assert!(!user_lines[0].copyable);
+    assert!(!user_lines[2].copyable);
+    assert_eq!(user_lines[0].copy_text, "");
+    assert_eq!(user_lines[2].copy_text, "");
     assert!(!user.transcript_visual_text().contains("03:04:05"));
     assert!(
-        user_lines[0]
+        user_lines[1]
             .line
             .spans
             .iter()
             .all(|span| { span.style.bg == Some(MissionControlTheme::default().surface_panel()) })
     );
 
-    let timestamp_span = user_lines[0]
+    let timestamp_span = user_lines[1]
         .line
         .spans
         .iter()
@@ -5595,19 +5616,19 @@ fn transcript_timestamps_render_inline_and_stay_out_of_copy() {
         Some(MissionControlTheme::default().text_muted())
     );
     assert!(timestamp_span.style.add_modifier.contains(Modifier::DIM));
-    let user_start = line_text(&user_lines[0].line)
+    let user_start = line_text(&user_lines[1].line)
         .find("User: ")
         .expect("user label");
-    let timestamp_start = line_text(&user_lines[0].line)
+    let timestamp_start = line_text(&user_lines[1].line)
         .find("03:04:05")
         .expect("timestamp");
     for column in timestamp_start..user_start {
-        let start = text_position_for_visual_cell(&user, 0, column, 24).expect("prefix start");
-        let end = text_position_for_visual_cell(&user, 0, column + 1, 24).expect("prefix end");
+        let start = text_position_for_visual_cell(&user, 1, column, 24).expect("prefix start");
+        let end = text_position_for_visual_cell(&user, 1, column + 1, 24).expect("prefix end");
         assert_eq!(start.byte, end.byte, "column={column}");
     }
-    let start = text_position_for_visual_cell(&user, 0, user_start, 24).expect("user start");
-    let end = text_position_for_visual_cell(&user, 0, 24, 24).expect("user end");
+    let start = text_position_for_visual_cell(&user, 1, user_start, 24).expect("user start");
+    let end = text_position_for_visual_cell(&user, 1, 24, 24).expect("user end");
     user.start_selection(crate::tui::layout::TuiPane::Transcript, start);
     user.update_selection(crate::tui::layout::TuiPane::Transcript, end);
     assert_eq!(
@@ -5622,9 +5643,9 @@ fn user_prompt_without_timestamp_has_no_dangling_separator() {
     state.transcript.push_back("you: hello".to_string());
 
     let lines = visual_lines(&state, 24);
-    assert_eq!(lines[0].copy_text, "User: hello");
-    assert_eq!(line_text(&lines[0].line), " User: hello            ");
-    assert!(!line_text(&lines[0].line).contains(" | "));
+    assert_eq!(lines[1].copy_text, "User: hello");
+    assert_eq!(line_text(&lines[1].line), " User: hello            ");
+    assert!(!line_text(&lines[1].line).contains(" | "));
     assert_eq!(visual_text_for_width(&state, 24), "User: hello");
 }
 
@@ -5639,7 +5660,7 @@ fn user_prompt_multiline_and_empty_copy_keep_logical_newlines() {
     let mut empty = MissionControlState::default();
     empty.transcript.push_back("you: ".to_string());
     let lines = visual_lines(&empty, 24);
-    assert_eq!(lines[0].copy_text, "User: ");
+    assert_eq!(lines[1].copy_text, "User: ");
     assert_eq!(visual_text_for_width(&empty, 24), "User: ");
 }
 
