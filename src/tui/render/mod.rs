@@ -10,8 +10,6 @@ use super::state::CustomProviderSetupStep;
 use super::state::MissionControlState;
 use super::theme::MissionControlTheme;
 #[cfg(test)]
-#[cfg(test)]
-#[cfg(test)]
 pub(in crate::tui::render) use modals::{PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect};
 pub(crate) use modals::{
     auth_picker_list_area, mcp_modal_list_area, model_picker_list_area, models_modal_list_area,

@@ -1,115 +1,128 @@
+use std::{
+    sync::mpsc::{self, Receiver, Sender},
+    time::{Duration, Instant},
+};
+
 use super::*;
+
+const OPERATION_TIMEOUT: Duration = Duration::from_secs(1);
+
+fn blocked_worker() -> (Sender<()>, Receiver<()>, std::thread::JoinHandle<()>) {
+    let (release_sender, release_receiver) = mpsc::channel();
+    let (done_sender, done_receiver) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        release_receiver.recv().unwrap();
+        done_sender.send(()).unwrap();
+    });
+    (release_sender, done_receiver, worker)
+}
+
+fn assert_blocked_operation_completes<T>(
+    receiver: Receiver<T>,
+    operation: std::thread::JoinHandle<()>,
+    release_sender: Sender<()>,
+    worker_done: Receiver<()>,
+) -> T {
+    let receive_result = receiver.recv_timeout(OPERATION_TIMEOUT);
+    let release_result = release_sender.send(());
+    let operation_result = operation.join();
+    let worker_result = worker_done.recv_timeout(OPERATION_TIMEOUT);
+
+    assert!(release_result.is_ok(), "blocked worker release failed");
+    assert!(operation_result.is_ok(), "operation helper panicked");
+    assert!(worker_result.is_ok(), "blocked worker did not exit");
+    receive_result.expect("operation deadlocked")
+}
+
+fn wait_for_finished_worker(worker: &std::thread::JoinHandle<()>) {
+    let deadline = Instant::now() + OPERATION_TIMEOUT;
+    while !worker.is_finished() && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    assert!(
+        worker.is_finished(),
+        "title worker did not finish before the deadlock guard expired"
+    );
+}
+
+fn run_operation<T: Send + 'static>(
+    operation: impl FnOnce() -> T + Send + 'static,
+) -> (Receiver<T>, std::thread::JoinHandle<()>) {
+    let (sender, receiver) = mpsc::channel();
+    let thread = std::thread::spawn(move || sender.send(operation()).unwrap());
+    (receiver, thread)
+}
 
 #[test]
 fn print_mode_joins_already_finished_title_generation_before_returning() {
-    let completed = Arc::new(AtomicBool::new(false));
-    let completed_for_thread = Arc::clone(&completed);
-    let mut handle = Some(std::thread::spawn(move || {
-        completed_for_thread.store(true, Ordering::SeqCst);
-    }));
-    while !handle.as_ref().unwrap().is_finished() {
-        std::thread::yield_now();
-    }
-
+    let worker = std::thread::spawn(|| {});
+    wait_for_finished_worker(&worker);
+    let mut handle = Some(worker);
     finish_title_generation_for_mode(&mut handle, InvocationMode::Print);
-
-    assert!(completed.load(Ordering::SeqCst));
     assert!(handle.is_none());
 }
 
 #[test]
 fn print_mode_detaches_active_title_generation_non_blocking() {
-    let completed = Arc::new(AtomicBool::new(false));
-    let completed_for_thread = Arc::clone(&completed);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let mut handle = Some(std::thread::spawn(move || {
-        receiver.recv().unwrap();
-        completed_for_thread.store(true, Ordering::SeqCst);
-    }));
-
-    let started = std::time::Instant::now();
-    finish_title_generation_for_mode(&mut handle, InvocationMode::Print);
-
-    assert!(started.elapsed() < std::time::Duration::from_millis(200));
-    assert!(!completed.load(Ordering::SeqCst));
-    assert!(handle.is_none());
-    sender.send(()).unwrap();
-    while !completed.load(Ordering::SeqCst) {
-        std::thread::yield_now();
-    }
+    let (release_sender, worker_done, worker) = blocked_worker();
+    let (receiver, operation) = run_operation(move || {
+        let mut handle = Some(worker);
+        finish_title_generation_for_mode(&mut handle, InvocationMode::Print);
+        handle.is_none()
+    });
+    assert!(assert_blocked_operation_completes(
+        receiver,
+        operation,
+        release_sender,
+        worker_done,
+    ));
 }
 
 #[test]
 fn print_mode_title_guard_finish_detaches_blocked_thread_non_blocking() {
-    let completed = Arc::new(AtomicBool::new(false));
-    let completed_for_thread = Arc::clone(&completed);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let handle = Some(std::thread::spawn(move || {
-        receiver.recv().unwrap();
-        completed_for_thread.store(true, Ordering::SeqCst);
-    }));
-    let mut guard =
-        TitleGenerationGuard::new(handle, InvocationMode::Print, AgentCancellation::default());
-
-    let started = std::time::Instant::now();
-    guard.finish();
-
-    assert!(started.elapsed() < std::time::Duration::from_millis(200));
-    assert!(!completed.load(Ordering::SeqCst));
-    sender.send(()).unwrap();
-    while !completed.load(Ordering::SeqCst) {
-        std::thread::yield_now();
-    }
+    let (release_sender, worker_done, worker) = blocked_worker();
+    let (receiver, operation) = run_operation(move || {
+        let mut guard = TitleGenerationGuard::new(
+            Some(worker),
+            InvocationMode::Print,
+            AgentCancellation::default(),
+        );
+        guard.finish();
+        true
+    });
+    assert!(assert_blocked_operation_completes(
+        receiver,
+        operation,
+        release_sender,
+        worker_done,
+    ));
 }
 
 #[test]
 fn print_mode_title_guard_drop_detaches_blocked_thread_non_blocking() {
-    let completed = Arc::new(AtomicBool::new(false));
-    let completed_for_thread = Arc::clone(&completed);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let handle = Some(std::thread::spawn(move || {
-        receiver.recv().unwrap();
-        completed_for_thread.store(true, Ordering::SeqCst);
-    }));
-
-    let started = std::time::Instant::now();
-    {
-        let _guard =
-            TitleGenerationGuard::new(handle, InvocationMode::Print, AgentCancellation::default());
-    }
-
-    assert!(started.elapsed() < std::time::Duration::from_millis(200));
-    assert!(!completed.load(Ordering::SeqCst));
-    sender.send(()).unwrap();
-    while !completed.load(Ordering::SeqCst) {
-        std::thread::yield_now();
-    }
+    let (release_sender, worker_done, worker) = blocked_worker();
+    let (receiver, operation) = run_operation(move || {
+        let _guard = TitleGenerationGuard::new(
+            Some(worker),
+            InvocationMode::Print,
+            AgentCancellation::default(),
+        );
+    });
+    assert_blocked_operation_completes(receiver, operation, release_sender, worker_done);
 }
 
 #[test]
 fn print_mode_title_guard_skips_join_when_canceled() {
-    let completed = Arc::new(AtomicBool::new(false));
-    let completed_for_thread = Arc::clone(&completed);
+    let (release_sender, worker_done, worker) = blocked_worker();
     let cancel = Arc::new(AtomicBool::new(true));
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let handle = Some(std::thread::spawn(move || {
-        receiver.recv().unwrap();
-        completed_for_thread.store(true, Ordering::SeqCst);
-    }));
-
-    {
+    let (receiver, operation) = run_operation(move || {
         let _guard = TitleGenerationGuard::new(
-            handle,
+            Some(worker),
             InvocationMode::Print,
             AgentCancellation::new(cancel),
         );
-    }
-
-    assert!(!completed.load(Ordering::SeqCst));
-    sender.send(()).unwrap();
-    while !completed.load(Ordering::SeqCst) {
-        std::thread::yield_now();
-    }
+    });
+    assert_blocked_operation_completes(receiver, operation, release_sender, worker_done);
 }
 
 #[test]
@@ -119,21 +132,15 @@ fn non_print_modes_leave_active_title_generation_non_blocking() {
         InvocationMode::MissionControl,
         InvocationMode::Subagent,
     ] {
-        let completed = Arc::new(AtomicBool::new(false));
-        let completed_for_thread = Arc::clone(&completed);
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let mut handle = Some(std::thread::spawn(move || {
-            receiver.recv().unwrap();
-            completed_for_thread.store(true, Ordering::SeqCst);
-        }));
-
-        let started = std::time::Instant::now();
-        finish_title_generation_for_mode(&mut handle, mode);
-
-        assert!(started.elapsed() < std::time::Duration::from_millis(200));
-        assert!(!completed.load(Ordering::SeqCst));
-        let handle = handle.take().unwrap();
-        sender.send(()).unwrap();
+        let (release_sender, worker_done, worker) = blocked_worker();
+        let (receiver, operation) = run_operation(move || {
+            let mut handle = Some(worker);
+            finish_title_generation_for_mode(&mut handle, mode);
+            handle
+        });
+        let handle =
+            assert_blocked_operation_completes(receiver, operation, release_sender, worker_done)
+                .unwrap();
         handle.join().unwrap();
     }
 }
@@ -145,13 +152,10 @@ fn non_print_modes_join_already_finished_title_generation() {
         InvocationMode::MissionControl,
         InvocationMode::Subagent,
     ] {
-        let mut handle = Some(std::thread::spawn(|| {}));
-        while !handle.as_ref().unwrap().is_finished() {
-            std::thread::yield_now();
-        }
-
+        let worker = std::thread::spawn(|| {});
+        wait_for_finished_worker(&worker);
+        let mut handle = Some(worker);
         finish_title_generation_for_mode(&mut handle, mode);
-
         assert!(handle.is_none());
     }
 }

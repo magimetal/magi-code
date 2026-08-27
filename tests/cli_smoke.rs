@@ -558,7 +558,7 @@ fn print_mode_successful_hook_cleans_up_background_descendants() {
             "enabled": true,
             "before_tool": [{
                 "label": "background-cleanup",
-                "command": "(sleep 0.3; printf late > late-marker) &",
+                "command": format!("(sleep 60; printf late > '{}') & printf '%s' \"$!\" > '{}'", workdir.join("late-marker").display(), workdir.join("descendant.pid").display()),
                 "include_tools": ["read"]
             }]
         }
@@ -577,7 +577,6 @@ fn print_mode_successful_hook_cleans_up_background_descendants() {
         .output()
         .expect("failed to run magi-code --print");
     server.join();
-    thread::sleep(Duration::from_millis(500));
 
     assert!(output.status.success(), "status: {}", output.status);
     assert!(
@@ -585,6 +584,22 @@ fn print_mode_successful_hook_cleans_up_background_descendants() {
         "stderr should be empty after successful hook cleanup: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let pid: i32 = fs::read_to_string(workdir.join("descendant.pid"))
+        .expect("hook must publish descendant pid")
+        .trim()
+        .parse()
+        .expect("valid descendant pid");
+    assert!(
+        pid > 0,
+        "hook must publish a positive descendant pid: {pid}"
+    );
+    let kill_result = unsafe { libc::kill(pid, 0) };
+    let kill_error = std::io::Error::last_os_error();
+    assert_eq!(
+        kill_result, -1,
+        "background descendant still exists: pid {pid}"
+    );
+    assert_eq!(kill_error.raw_os_error(), Some(libc::ESRCH));
     assert!(
         !workdir.join("late-marker").exists(),
         "background hook descendant survived cleanup and wrote late-marker"
@@ -614,7 +629,7 @@ fn print_mode_successful_hook_cleans_up_background_descendants() {
     println!("magi-code --print status: {}", output.status);
     println!("magi-code --print output:\n{stdout}");
     println!("hook lifecycle: background-cleanup -> success");
-    println!("after 500 ms: late-marker exists = false");
+    println!("verified descendant PID was cleaned up (ESRCH)");
 }
 
 struct LocalSseServer {
