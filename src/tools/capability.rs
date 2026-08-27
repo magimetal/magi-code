@@ -392,29 +392,29 @@ impl ToolCapability {
                         "enum": ["outline", "locate", "text", "attribute", "count", "rows", "table"],
                         "description": "Extraction operation. Runtime enforces which query, selector, attribute, fields, limit, and offset combinations each operation accepts."
                     },
-                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": WEB_EXTRACT_MAX_QUERY_CHARS, "description": "Text query for locate."},
-                    (arg_key::SELECTOR): {"type": "string", "minLength": 1, "maxLength": WEB_EXTRACT_MAX_SELECTOR_CHARS, "description": "CSS selector for text, attribute, count, rows, or table extraction."},
-                    (arg_key::ATTRIBUTE): {"type": "string", "minLength": 1, "maxLength": WEB_EXTRACT_MAX_ATTRIBUTE_CHARS, "description": "HTML attribute name for attribute extraction."},
+                    (arg_key::QUERY): {"type": ["string", "null"], "minLength": 1, "maxLength": WEB_EXTRACT_MAX_QUERY_CHARS, "description": "Text query for locate; use null for other operations."},
+                    (arg_key::SELECTOR): {"type": ["string", "null"], "minLength": 1, "maxLength": WEB_EXTRACT_MAX_SELECTOR_CHARS, "description": "CSS selector for text, attribute, count, rows, or table extraction; use null for outline and locate."},
+                    (arg_key::ATTRIBUTE): {"type": ["string", "null"], "minLength": 1, "maxLength": WEB_EXTRACT_MAX_ATTRIBUTE_CHARS, "description": "HTML attribute name for attribute extraction; use null for other operations."},
                     (arg_key::FIELDS): {
-                        "type": "array",
+                        "type": ["array", "null"],
                         "minItems": 1,
                         "maxItems": WEB_EXTRACT_MAX_FIELDS,
-                        "description": "Structured row fields; runtime requires fields for rows and rejects them for other operations.",
+                        "description": "Structured row fields; use an array for rows and null for other operations.",
                         "items": {
                             "type": "object",
                             "properties": {
                                 "name": {"type": "string", "minLength": 1, "maxLength": WEB_EXTRACT_MAX_FIELD_NAME_CHARS},
                                 (arg_key::SELECTOR): {"type": "string", "maxLength": WEB_EXTRACT_MAX_SELECTOR_CHARS},
-                                (arg_key::ATTRIBUTE): {"type": "string", "minLength": 1, "maxLength": WEB_EXTRACT_MAX_ATTRIBUTE_CHARS}
+                                (arg_key::ATTRIBUTE): {"type": ["string", "null"], "minLength": 1, "maxLength": WEB_EXTRACT_MAX_ATTRIBUTE_CHARS, "description": "Attribute to extract for this field; use null for text content."}
                             },
-                            "required": ["name", arg_key::SELECTOR],
+                            "required": ["name", arg_key::SELECTOR, arg_key::ATTRIBUTE],
                             "additionalProperties": false
                         }
                     },
-                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": WEB_EXTRACT_MAX_LIMIT, "description": "Optional bounded result count; runtime maximum is 200."},
-                    (arg_key::OFFSET): {"type": "integer", "minimum": 0, "maximum": WEB_EXTRACT_MAX_OFFSET, "description": "Optional bounded result offset."}
+                    (arg_key::LIMIT): {"type": ["integer", "null"], "minimum": 1, "maximum": WEB_EXTRACT_MAX_LIMIT, "description": "Bounded result count; use null when omitted or for count."},
+                    (arg_key::OFFSET): {"type": ["integer", "null"], "minimum": 0, "maximum": WEB_EXTRACT_MAX_OFFSET, "description": "Bounded result offset; use null when omitted or for count."}
                 },
-                "required": [arg_key::URL, arg_key::OPERATION],
+                "required": [arg_key::URL, arg_key::OPERATION, arg_key::QUERY, arg_key::SELECTOR, arg_key::ATTRIBUTE, arg_key::FIELDS, arg_key::LIMIT, arg_key::OFFSET],
                 "additionalProperties": false,
                 "x-inputMaxBytes": WEB_EXTRACT_MAX_INPUT_BYTES,
                 "x-timeoutSeconds": WEB_EXTRACT_TIMEOUT_SECS,
@@ -658,7 +658,19 @@ mod tests {
             .unwrap();
         let parameters = &web_extract["parameters"];
         assert_eq!(parameters["type"], "object");
-        assert_eq!(parameters["required"], json!(["url", "operation"]));
+        assert_eq!(
+            parameters["required"],
+            json!([
+                "url",
+                "operation",
+                "query",
+                "selector",
+                "attribute",
+                "fields",
+                "limit",
+                "offset"
+            ])
+        );
         assert_eq!(parameters["additionalProperties"], false);
         assert_eq!(
             parameters["properties"]["operation"]["enum"],
@@ -709,7 +721,7 @@ mod tests {
         );
         assert_eq!(
             properties["fields"]["items"]["required"],
-            json!(["name", "selector"])
+            json!(["name", "selector", "attribute"])
         );
         assert_eq!(properties["fields"]["items"]["additionalProperties"], false);
         assert_eq!(
@@ -726,17 +738,47 @@ mod tests {
         assert!(validator.is_valid(&json!({
             "url": "https://example.com/article",
             "operation": "rows",
+            "query": null,
             "selector": "article",
-            "fields": [{"name": "title", "selector": "h1"}]
+            "attribute": null,
+            "fields": [{"name": "title", "selector": "h1", "attribute": null}],
+            "limit": null,
+            "offset": null
+        })));
+        assert!(validator.is_valid(&json!({
+            "url": "https://example.com/article",
+            "operation": "outline",
+            "query": null,
+            "selector": null,
+            "attribute": null,
+            "fields": null,
+            "limit": 20,
+            "offset": 0
+        })));
+        assert!(!validator.is_valid(&json!({
+            "url": "https://example.com/article",
+            "operation": "outline"
         })));
         assert!(!validator.is_valid(&json!({
             "url": "https://example.com/article",
             "operation": "outline",
+            "query": null,
+            "selector": null,
+            "attribute": null,
+            "fields": null,
+            "limit": null,
+            "offset": null,
             "flags": ["--unsafe"]
         })));
         assert!(!validator.is_valid(&json!({
             "url": "https://example.com/article",
-            "operation": "invalid"
+            "operation": "invalid",
+            "query": null,
+            "selector": null,
+            "attribute": null,
+            "fields": null,
+            "limit": null,
+            "offset": null
         })));
 
         let disabled = HashSet::from(["web_extract".to_string()]);

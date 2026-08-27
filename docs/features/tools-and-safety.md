@@ -46,25 +46,25 @@ Choose the narrowest URL-capable tool:
 
 `web_extract` is conditional. If `tools.web_extract.ax_path` is set, that configured path is authoritative and magi-code does not fall back to `PATH`; if unset, it searches `PATH`. Blank or whitespace-only values are invalid. Absolute paths are recommended; relative configured paths are accepted and resolved/canonicalized during provider-run setup. Compatibility is probed with `ax --version` and `ax --help`; accepted output must report a version in the supported range `>=0.1.25,<0.2.0`, identify `ax`, support source/stdin input, and advertise the required extraction capabilities. Detection runs once per provider-run invocation, caching the resolved path and version for that invocation and inherited subagents; it does not copy, hash, or cryptographically pin the binary. If no compatible `ax` is available or `web_extract` is in `tools.disabled`, the runtime tool and every provider-visible routing mention are omitted.
 
-The provider-facing input is strict: required `url` and `operation`; optional `query`, `selector`, `attribute`, `fields`, `limit`, and `offset`. Each `fields` item has required `name` and `selector` plus optional `attribute`. Runtime validation rejects unknown fields and invalid operation combinations. Examples:
+The provider-facing input is strict: `url`, `operation`, `query`, `selector`, `attribute`, `fields`, `limit`, and `offset` are all required schema properties. Arguments unused by the selected operation must be `null`, allowing strict provider tool schemas without sending values that runtime validation rejects. Each `fields` item requires `name`, `selector`, and nullable `attribute`. Runtime validation rejects unknown fields and invalid operation combinations. Examples:
 
 ```json
-{ "url": "https://example.com/article", "operation": "outline" }
+{ "url": "https://example.com/article", "operation": "outline", "query": null, "selector": null, "attribute": null, "fields": null, "limit": null, "offset": null }
 ```
 
 ```json
-{ "url": "https://example.com/article", "operation": "locate", "query": "release" }
+{ "url": "https://example.com/article", "operation": "locate", "query": "release", "selector": null, "attribute": null, "fields": null, "limit": null, "offset": null }
 ```
 
 ```json
-{ "url": "https://example.com/article", "operation": "text", "selector": "article h2", "limit": 20 }
+{ "url": "https://example.com/article", "operation": "text", "query": null, "selector": "article h2", "attribute": null, "fields": null, "limit": 20, "offset": null }
 ```
 
 ```json
-{ "url": "https://example.com/catalog", "operation": "rows", "selector": ".item", "fields": [{ "name": "title", "selector": "h2" }, { "name": "href", "selector": "a", "attribute": "href" }] }
+{ "url": "https://example.com/catalog", "operation": "rows", "query": null, "selector": ".item", "attribute": null, "fields": [{ "name": "title", "selector": "h2", "attribute": null }, { "name": "href", "selector": "a", "attribute": "href" }], "limit": null, "offset": null }
 ```
 
-Operations require: `outline` accepts no query/selector/attribute/fields; `locate` requires `query`; `text` requires `selector`; `attribute` requires `selector` and `attribute`; `count` requires `selector` and does not accept `limit`/`offset`; `rows` requires a non-empty `selector` and `fields`; and `table` requires `selector`. `limit` and `offset` are bounded pagination for supported operations.
+Operations require: `outline` uses no query/selector/attribute/fields; `locate` requires `query`; `text` requires `selector`; `attribute` requires `selector` and `attribute`; `count` requires `selector` and uses null `limit`/`offset`; `rows` requires a non-empty `selector` and `fields`; and `table` requires `selector`. `limit` and `offset` are bounded pagination for supported operations.
 
 Only public HTTP(S), successful HTML GETs (`text/html` or `application/xhtml+xml`) are accepted. There are no redirects, authentication, custom headers, cookies, request bodies, custom methods, local/private destinations, or JavaScript rendering; arbitrary `ax` arguments and `ax` URL fetching/cache are also unavailable. The protected magi-code fetch validates public resolved IPs, pins DNS addresses, uses no ambient proxy, and bounds DNS/connect to 5s, the request to 15s, and the response body to 512 KiB. HTML is decoded using BOM, response-header, or meta charset information before it is sent to `ax` through stdin.
 

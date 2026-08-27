@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Made session append, SSE partition, filesystem-cache, title-thread, AST-grep timeout, CLI hook cleanup, and Unicode editor tests deterministic.
+- Fixed the strict `web_extract` provider schema so operation-specific unused arguments use required null placeholders instead of making every valid tool call impossible.
 - Added one row of padding below the final Mission Control transcript card while preserving scrolling and text selection alignment.
 
 ### Documentation
