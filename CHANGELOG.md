@@ -21,6 +21,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Split checkpoint persistence, capture policy, and rewind behavior into focused internal modules behind the existing checkpoint façade.
+- Split model-catalog types, models.dev enrichment, refresh orchestration, and cache persistence into focused internal modules behind the existing `model_catalog` façade without changing catalog behavior or cache JSON.
 - Separated settings models and schema rules from scoped file loading, merging, locking, and durable persistence behind the existing `config` façade.
 
 ### Fixed
