@@ -867,7 +867,7 @@ static NEXT_QUARANTINE: AtomicU64 = AtomicU64::new(0);
 #[cfg(test)]
 #[cfg(unix)]
 fn replace_primary_after_validation(root: &Path, name: &str) -> io::Result<()> {
-    let replacement = REPLACE_PRIMARY_AFTER_VALIDATION.swap(0, Ordering::Relaxed);
+    let replacement = REPLACE_PRIMARY_AFTER_VALIDATION.with(|state| state.replace(0));
     if replacement == 0 {
         return Ok(());
     }
@@ -894,29 +894,32 @@ fn replace_primary_after_validation(root: &Path, name: &str) -> io::Result<()> {
 
 #[cfg(test)]
 #[cfg(unix)]
-static REPLACE_PRIMARY_AFTER_VALIDATION: std::sync::atomic::AtomicU8 =
-    std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    static REPLACE_PRIMARY_AFTER_VALIDATION: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
 
 #[cfg(test)]
 #[cfg(unix)]
-static TEST_REPLACEMENT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn set_primary_replacement(value: u8) {
+    REPLACE_PRIMARY_AFTER_VALIDATION.with(|state| state.set(value));
+}
 
 #[cfg(test)]
 #[cfg(unix)]
 fn arm_primary_replacement() {
-    REPLACE_PRIMARY_AFTER_VALIDATION.store(1, Ordering::Relaxed);
+    set_primary_replacement(1);
 }
 
 #[cfg(test)]
 #[cfg(unix)]
 fn arm_symlink_replacement() {
-    REPLACE_PRIMARY_AFTER_VALIDATION.store(2, Ordering::Relaxed);
+    set_primary_replacement(2);
 }
 
 #[cfg(test)]
 #[cfg(unix)]
 fn arm_directory_replacement() {
-    REPLACE_PRIMARY_AFTER_VALIDATION.store(3, Ordering::Relaxed);
+    set_primary_replacement(3);
 }
 
 #[cfg(test)]
@@ -1173,8 +1176,6 @@ mod tests {
         prepare_session_root(&root).unwrap();
         fs::write(root.join("old.jsonl"), b"session").unwrap();
         set_mode(&root.join("old.jsonl"), SESSION_FILE_MODE).unwrap();
-        #[cfg(unix)]
-        let _test_guard = TEST_REPLACEMENT_LOCK.lock().unwrap();
         remove_primary(&root, "old").unwrap();
         assert!(!root.join("old.jsonl").exists());
     }
@@ -1189,7 +1190,6 @@ mod tests {
         fs::write(&path, b"validated").unwrap();
         set_mode(&path, SESSION_FILE_MODE).unwrap();
 
-        let _test_guard = TEST_REPLACEMENT_LOCK.lock().unwrap();
         arm_primary_replacement();
         let error = remove_primary(&root, "raced").unwrap_err();
 
@@ -1211,7 +1211,6 @@ mod tests {
         fs::write(&path, b"validated").unwrap();
         set_mode(&path, SESSION_FILE_MODE).unwrap();
 
-        let _test_guard = TEST_REPLACEMENT_LOCK.lock().unwrap();
         arm_symlink_replacement();
         let error = remove_primary(&root, "raced-symlink").unwrap_err();
 
@@ -1239,7 +1238,6 @@ mod tests {
         fs::write(&path, b"validated").unwrap();
         set_mode(&path, SESSION_FILE_MODE).unwrap();
 
-        let _test_guard = TEST_REPLACEMENT_LOCK.lock().unwrap();
         arm_directory_replacement();
         let error = remove_primary(&root, "raced-directory").unwrap_err();
 
