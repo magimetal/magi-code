@@ -67,6 +67,7 @@ impl MissionControlState {
             .map(Into::into)
     }
 
+    #[cfg(test)]
     pub(crate) fn cycle_primary_agent(&mut self) {
         self.selected_primary_agent =
             match (self.selected_primary_agent, self.primary_agents.is_empty()) {

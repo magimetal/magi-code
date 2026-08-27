@@ -1,4 +1,5 @@
 use super::super::*;
+use super::display_reducer;
 use super::{
     MissionControlApp, PendingSessionSwitch,
     actions::{ActionContext, AppControlFlow, TuiAction},
@@ -45,6 +46,55 @@ impl MissionControlApp {
                 },
             );
         });
+    }
+
+    fn apply_copy_request<C: input::clipboard::ClipboardWriter + ?Sized>(
+        text: &str,
+        state: &mut state::MissionControlState,
+        clipboard: &mut C,
+        now: Instant,
+    ) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        if clipboard.copy(text).is_ok() {
+            state.show_copy_success_toast(now);
+        } else {
+            state.show_copy_failure_toast(now);
+        }
+        true
+    }
+
+    pub(super) fn reduce_input_command(
+        &mut self,
+        command: input::InputCommand,
+        ui_state: &mut state::MissionControlState,
+        context: &mut ActionContext<'_>,
+        prompt_revision_before: u64,
+    ) -> (AppControlFlow, display_reducer::DisplayApplyResult) {
+        let (action, display) = command.into_parts();
+        let mut display_result =
+            display.map_or_else(display_reducer::DisplayApplyResult::default, |display| {
+                let mut result = display_reducer::apply_display_command(
+                    display,
+                    ui_state,
+                    context.autocomplete_candidates,
+                );
+                if let Some(text) = result.copy.take() {
+                    Self::apply_copy_request(&text, ui_state, context.clipboard, Instant::now());
+                }
+                result
+            });
+        self.mark_initial_prompt_input(
+            ui_state.prompt_content_revision() != prompt_revision_before,
+            Some(&action),
+            ui_state,
+        );
+        let flow = self.apply_input_action(action.into(), ui_state, context);
+        // Copy requests are consumed above; keep the display result focused on the
+        // state change so callers only need to inspect one result.
+        display_result.copy = None;
+        (flow, display_result)
     }
 
     pub(super) fn apply_input_action(
@@ -123,11 +173,11 @@ impl MissionControlApp {
                     .as_ref()
                     .map(|login| login.url.clone())
                 {
-                    apply_copy_request(&url, ui_state, context.clipboard, Instant::now());
+                    Self::apply_copy_request(&url, ui_state, context.clipboard, Instant::now());
                 }
             }
             input::InputAction::CopySelectedPrompt(text) => {
-                apply_copy_request(&text, ui_state, context.clipboard, Instant::now());
+                Self::apply_copy_request(&text, ui_state, context.clipboard, Instant::now());
             }
             input::InputAction::OpenLoginUrl => {
                 ui_state.status = match ui_state

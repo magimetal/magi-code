@@ -1123,12 +1123,6 @@ impl MissionControlState {
         self.set_scroll_offset(&self.scroll_views.skills_modal, offset.min(max_offset));
         before != selected || before_offset != self.scroll_offset(&self.scroll_views.skills_modal)
     }
-    pub(crate) fn toggle_selected_skill(&mut self) -> Option<(String, bool)> {
-        let m = self.modals.skills_modal.as_mut()?;
-        let r = m.rows.get_mut(m.selected)?;
-        r.enabled = !r.enabled;
-        Some((r.name.clone(), r.enabled))
-    }
     pub(crate) fn set_skill_row_enabled(&mut self, name: &str, enabled: bool) {
         if let Some(m) = &mut self.modals.skills_modal
             && let Some(r) = m.rows.iter_mut().find(|r| r.name == name)
@@ -1179,12 +1173,6 @@ impl MissionControlState {
         }
         self.set_scroll_offset(&self.scroll_views.mcp_modal, offset.min(max_offset));
         before != selected || before_offset != self.scroll_offset(&self.scroll_views.mcp_modal)
-    }
-    pub(crate) fn toggle_selected_mcp_server(&mut self) -> Option<(String, bool)> {
-        let m = self.modals.mcp_modal.as_mut()?;
-        let r = m.rows.get_mut(m.selected)?;
-        r.enabled = !r.enabled;
-        Some((r.name.clone(), r.enabled))
     }
     pub(crate) fn set_mcp_server_row_enabled(&mut self, name: &str, enabled: bool) {
         if let Some(m) = &mut self.modals.mcp_modal
@@ -1248,6 +1236,7 @@ impl MissionControlState {
         self.set_scroll_offset(&self.scroll_views.tools_modal, offset.min(max_offset));
         before != selected || before_offset != self.scroll_offset(&self.scroll_views.tools_modal)
     }
+    #[cfg(test)]
     pub(crate) fn toggle_selected_tool(&mut self) -> Option<(String, bool)> {
         let m = self.modals.tools_modal.as_mut()?;
         let r = m.rows.get_mut(m.selected)?;
@@ -1319,12 +1308,6 @@ impl MissionControlState {
         self.set_scroll_offset(&self.scroll_views.subagents_modal, offset.min(max_offset));
         before != selected
             || before_offset != self.scroll_offset(&self.scroll_views.subagents_modal)
-    }
-    pub(crate) fn toggle_selected_subagent_profile(&mut self) -> Option<(String, bool)> {
-        let m = self.modals.subagents_modal.as_mut()?;
-        let r = m.rows.get_mut(m.selected)?;
-        r.enabled = !r.enabled;
-        Some((r.id.clone(), r.enabled))
     }
     pub(crate) fn set_subagent_profile_row_enabled(&mut self, id: &str, enabled: bool) {
         if let Some(m) = &mut self.modals.subagents_modal
@@ -1431,6 +1414,7 @@ impl MissionControlState {
         self.set_scroll_offset(&self.scroll_views.models_modal, offset.min(max_offset));
     }
 
+    #[cfg(test)]
     pub(crate) fn toggle_selected_model_enabled(&mut self) -> Option<(String, bool)> {
         let modal = self.modals.models_modal.as_mut()?;
         if modal.loading {
@@ -1617,10 +1601,15 @@ impl MissionControlState {
             }
             let before = modal.selected;
             modal.selected = modal.selected.saturating_sub(1);
-            modal.content = crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
+            if before != modal.selected {
+                modal.content =
+                    crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
+            }
             before != modal.selected
         };
-        self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
+        if changed {
+            self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
+        }
         changed
     }
 
@@ -1634,10 +1623,15 @@ impl MissionControlState {
             }
             let before = modal.selected;
             modal.selected = modal.selected.saturating_add(1).min(modal.plans.len() - 1);
-            modal.content = crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
+            if before != modal.selected {
+                modal.content =
+                    crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
+            }
             before != modal.selected
         };
-        self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
+        if changed {
+            self.set_scroll_offset(&self.scroll_views.rewind_modal, 0);
+        }
         changed
     }
 

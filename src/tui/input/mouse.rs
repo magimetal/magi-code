@@ -1,13 +1,19 @@
+#[cfg(test)]
 use super::clipboard;
 use crate::tui::{input, render, state};
-use std::{ops::Not, time::Instant};
+#[cfg(test)]
+use std::ops::Not;
+#[cfg(test)]
+use std::time::Instant;
 
+#[cfg(test)]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct MouseHandlingResult {
     pub(crate) changed: bool,
     pub(crate) copy: Option<String>,
 }
 
+#[cfg(test)]
 impl MouseHandlingResult {
     fn changed(changed: bool) -> Self {
         Self {
@@ -15,15 +21,9 @@ impl MouseHandlingResult {
             copy: None,
         }
     }
-
-    fn copy(text: String) -> Self {
-        Self {
-            changed: true,
-            copy: Some(text),
-        }
-    }
 }
 
+#[cfg(test)]
 impl Not for MouseHandlingResult {
     type Output = bool;
 
@@ -125,88 +125,73 @@ pub(crate) fn mouse_scroll_batch(
     })
 }
 
-pub(crate) fn handle_mouse_event(
+pub(crate) fn classify_mouse_event(
     mouse: crossterm::event::MouseEvent,
     terminal_area: ratatui::layout::Rect,
-    state: &mut state::MissionControlState,
-) -> MouseHandlingResult {
-    handle_mouse_event_with_scroll_rows(mouse, terminal_area, state, state::MOUSE_WHEEL_SCROLL_ROWS)
-}
-
-pub(crate) fn handle_mouse_event_with_scroll_rows(
-    mouse: crossterm::event::MouseEvent,
-    terminal_area: ratatui::layout::Rect,
-    state: &mut state::MissionControlState,
+    state: &state::MissionControlState,
     scroll_rows: u16,
-) -> MouseHandlingResult {
+) -> Option<input::DisplayCommand> {
     use crossterm::event::{MouseButton, MouseEventKind};
 
     if state.theme_picker_visible() {
-        return MouseHandlingResult::changed(false);
+        return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
     }
+
     if state.session_picker_visible() {
-        let changed = match mouse.kind {
+        let command = match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                if render::sessions_modal_list_area(terminal_area).is_some_and(|area| {
-                    point_in_rect(mouse.column, mouse.row, area)
-                        && match mouse.kind {
-                            MouseEventKind::ScrollUp => {
-                                state.session_picker_up(area.height as usize)
-                            }
-                            MouseEventKind::ScrollDown => {
-                                state.session_picker_down(area.height as usize)
-                            }
-                            _ => false,
-                        }
-                }) {
-                    true
+                if let Some(area) = render::sessions_modal_list_area(terminal_area)
+                    && point_in_rect(mouse.column, mouse.row, area)
+                {
+                    Some(input::DisplayCommand::Modal(
+                        input::ModalCommand::SessionPickerMove {
+                            focus: state::SessionPickerFocus::List,
+                            down: mouse.kind == MouseEventKind::ScrollDown,
+                            amount: 1,
+                            visible_rows: area.height.max(1) as usize,
+                            preview_rows: render::sessions_modal_preview_area(terminal_area)
+                                .map(|area| area.height.max(1))
+                                .unwrap_or(1),
+                            preview_width: render::sessions_modal_preview_area(terminal_area)
+                                .map(|area| render::scroll_view_content_width(area).max(1))
+                                .unwrap_or(1),
+                        },
+                    ))
+                } else if let Some(area) = render::sessions_modal_preview_area(terminal_area)
+                    && point_in_rect(mouse.column, mouse.row, area)
+                {
+                    Some(input::DisplayCommand::Scroll(input::ScrollCommand {
+                        target: input::ScrollTarget::SessionPreview,
+                        down: mouse.kind == MouseEventKind::ScrollDown,
+                        rows: scroll_rows,
+                        visible_rows: area.height.max(1),
+                        wrap_width: render::scroll_view_content_width(area).max(1),
+                    }))
                 } else {
-                    render::sessions_modal_preview_area(terminal_area).is_some_and(|area| {
-                        point_in_rect(mouse.column, mouse.row, area)
-                            && match mouse.kind {
-                                MouseEventKind::ScrollUp => state.session_picker_preview_up_by(
-                                    scroll_rows,
-                                    area.height.max(1),
-                                    render::scroll_view_content_width(area).max(1),
-                                ),
-                                MouseEventKind::ScrollDown => state.session_picker_preview_down_by(
-                                    scroll_rows,
-                                    area.height.max(1),
-                                    render::scroll_view_content_width(area).max(1),
-                                ),
-                                _ => false,
-                            }
-                    })
+                    None
                 }
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                render::sessions_modal_list_area(terminal_area).is_some_and(|area| {
-                    point_in_rect(mouse.column, mouse.row, area)
-                        && state.session_picker_select_visible_row(
-                            (mouse.row - area.y) as usize,
-                            area.height.max(1) as usize,
-                        )
+                render::sessions_modal_list_area(terminal_area).and_then(|area| {
+                    point_in_rect(mouse.column, mouse.row, area).then(|| {
+                        input::DisplayCommand::Mouse(input::MouseCommand::SelectSessionRow {
+                            visible_index: (mouse.row - area.y) as usize,
+                            visible_rows: area.height.max(1) as usize,
+                        })
+                    })
                 })
             }
-            _ => false,
+            _ => None,
         };
-        return MouseHandlingResult::changed(changed);
+        return Some(command.unwrap_or(input::DisplayCommand::Mouse(input::MouseCommand::Consume)));
     }
 
-    if state.skills_modal_visible() {
-        return MouseHandlingResult::changed(false);
-    }
-
-    if state.mcp_modal_visible() {
-        return MouseHandlingResult::changed(false);
-    }
-
-    if state.tools_modal_visible() {
-        return MouseHandlingResult::changed(false);
-    }
-
-    if state.subagents_modal_visible() {
-        return MouseHandlingResult::changed(false);
+    if state.skills_modal_visible()
+        || state.mcp_modal_visible()
+        || state.tools_modal_visible()
+        || state.subagents_modal_visible()
+    {
+        return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
     }
 
     if state.system_prompt_modal_visible()
@@ -215,23 +200,17 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
         )
     {
-        let changed = render::system_prompt_text_area(terminal_area).is_some_and(|area| {
-            point_in_rect(mouse.column, mouse.row, area)
-                && match mouse.kind {
-                    MouseEventKind::ScrollUp => state.scroll_system_prompt_up_by(
-                        scroll_rows,
-                        area.height.max(1),
-                        render::scroll_view_content_width(area).max(1),
-                    ),
-                    MouseEventKind::ScrollDown => state.scroll_system_prompt_down_by(
-                        scroll_rows,
-                        area.height.max(1),
-                        render::scroll_view_content_width(area).max(1),
-                    ),
-                    _ => false,
-                }
-        });
-        return MouseHandlingResult::changed(changed);
+        return render::system_prompt_text_area(terminal_area)
+            .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
+            .map(|area| {
+                input::DisplayCommand::Scroll(input::ScrollCommand {
+                    target: input::ScrollTarget::SystemPrompt,
+                    down: mouse.kind == MouseEventKind::ScrollDown,
+                    rows: scroll_rows,
+                    visible_rows: area.height.max(1),
+                    wrap_width: render::scroll_view_content_width(area).max(1),
+                })
+            });
     }
 
     if state.rewind_modal_visible()
@@ -240,24 +219,19 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
         )
     {
-        let changed = render::rewind_modal_text_area(terminal_area).is_some_and(|area| {
-            point_in_rect(mouse.column, mouse.row, area)
-                && match mouse.kind {
-                    MouseEventKind::ScrollUp => state.scroll_rewind_up_by(
-                        scroll_rows,
-                        area.height.max(1),
-                        render::scroll_view_content_width(area).max(1),
-                    ),
-                    MouseEventKind::ScrollDown => state.scroll_rewind_down_by(
-                        scroll_rows,
-                        area.height.max(1),
-                        render::scroll_view_content_width(area).max(1),
-                    ),
-                    _ => false,
-                }
-        });
-        return MouseHandlingResult::changed(changed);
+        return render::rewind_modal_text_area(terminal_area)
+            .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
+            .map(|area| {
+                input::DisplayCommand::Scroll(input::ScrollCommand {
+                    target: input::ScrollTarget::Rewind,
+                    down: mouse.kind == MouseEventKind::ScrollDown,
+                    rows: scroll_rows,
+                    visible_rows: area.height.max(1),
+                    wrap_width: render::scroll_view_content_width(area).max(1),
+                })
+            });
     }
+
     let layout = render::layout_for(terminal_area, state);
     let pane = layout.pane_at(mouse.column, mouse.row).filter(|pane| {
         layout.pane_area(*pane).is_none_or(|area| {
@@ -274,141 +248,61 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
     });
 
     match (pane, mouse.kind) {
-        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Transcript).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Transcript, area);
-                    state.scroll_transcript_up_by(
-                        scroll_rows,
-                        text_area.height,
-                        render::transcript_scroll_view_content_width(text_area).max(1),
-                    )
-                },
-            ))
-        }
-        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollDown) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Transcript).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Transcript, area);
-                    state.scroll_transcript_down_by(
-                        scroll_rows,
-                        text_area.height,
-                        render::transcript_scroll_view_content_width(text_area).max(1),
-                    )
-                },
-            ))
-        }
-        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollUp) => {
-            MouseHandlingResult::changed(
-                layout
-                    .pane_area(render::TuiPane::ActivityTree)
-                    .is_some_and(|area| {
-                        let text_area =
-                            render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
-                        state.scroll_activity_tree_up_by(scroll_rows, text_area.height)
-                    }),
-            )
-        }
-        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollDown) => {
-            MouseHandlingResult::changed(
-                layout
-                    .pane_area(render::TuiPane::ActivityTree)
-                    .is_some_and(|area| {
-                        let text_area =
-                            render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
-                        state.scroll_activity_tree_down_by(scroll_rows, text_area.height)
-                    }),
-            )
-        }
-        (Some(render::TuiPane::ActivityTree), MouseEventKind::Down(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::ActivityTree)
-            .and_then(|area| {
-                text_cell(mouse.column, mouse.row, render::TuiPane::ActivityTree, area)
+        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp)
+        | (Some(render::TuiPane::Transcript), MouseEventKind::ScrollDown) => {
+            layout.pane_area(render::TuiPane::Transcript).map(|area| {
+                let text_area =
+                    render::content_text_area_for_pane(render::TuiPane::Transcript, area);
+                input::DisplayCommand::Scroll(input::ScrollCommand {
+                    target: input::ScrollTarget::Transcript,
+                    down: mouse.kind == MouseEventKind::ScrollDown,
+                    rows: scroll_rows,
+                    visible_rows: text_area.height,
+                    wrap_width: render::transcript_scroll_view_content_width(text_area).max(1),
+                })
             })
-            .map(|(row, _, text_area)| {
-                let selection_changed = state.clear_selection();
-                let focus_changed = !state.is_activity_tree_focused();
-                state.focus_activity_tree();
-                let activity_changed = state.click_activity_tree_row(row, text_area.height.max(1));
-                MouseHandlingResult::changed(selection_changed || focus_changed || activity_changed)
+        }
+        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollUp)
+        | (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollDown) => {
+            layout.pane_area(render::TuiPane::ActivityTree).map(|area| {
+                let text_area =
+                    render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
+                input::DisplayCommand::Scroll(input::ScrollCommand {
+                    target: input::ScrollTarget::ActivityTree,
+                    down: mouse.kind == MouseEventKind::ScrollDown,
+                    rows: scroll_rows,
+                    visible_rows: text_area.height,
+                    wrap_width: render::scroll_view_content_width(text_area).max(1),
+                })
             })
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
-        (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Detail).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                    let visible_rows = state.detail_body_viewport_rows(
-                        text_area.height,
-                        render::scroll_view_content_width(text_area).max(1),
-                    );
-                    state.scroll_detail_up_by(
-                        scroll_rows,
-                        visible_rows,
-                        render::scroll_view_content_width(text_area).max(1),
-                    )
-                },
-            ))
         }
-        (Some(render::TuiPane::Detail), MouseEventKind::ScrollDown) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Detail).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                    let visible_rows = state.detail_body_viewport_rows(
-                        text_area.height,
-                        render::scroll_view_content_width(text_area).max(1),
-                    );
-                    state.scroll_detail_down_by(
-                        scroll_rows,
-                        visible_rows,
-                        render::scroll_view_content_width(text_area).max(1),
-                    )
-                },
-            ))
-        }
-        (Some(render::TuiPane::Detail), MouseEventKind::Down(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::Detail)
-            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Detail, area))
-            .map(|(row, _, text_area)| {
-                let selection_changed = state.clear_selection();
-                let focus_changed = !state.is_activity_detail_focused();
-                state.focus_activity_detail();
+        (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp)
+        | (Some(render::TuiPane::Detail), MouseEventKind::ScrollDown) => {
+            layout.pane_area(render::TuiPane::Detail).map(|area| {
+                let text_area = render::content_text_area_for_pane(render::TuiPane::Detail, area);
                 let wrap_width = render::scroll_view_content_width(text_area).max(1);
-                let metadata_clicked = state
-                    .detail_metadata_header_viewport_rows(text_area.height, wrap_width)
-                    .is_some_and(|header_rows| header_rows.contains(&row))
-                    && state.toggle_detail_metadata(text_area.height, wrap_width);
-                MouseHandlingResult::changed(selection_changed || focus_changed || metadata_clicked)
+                input::DisplayCommand::Scroll(input::ScrollCommand {
+                    target: input::ScrollTarget::Detail,
+                    down: mouse.kind == MouseEventKind::ScrollDown,
+                    rows: scroll_rows,
+                    visible_rows: state.detail_body_viewport_rows(text_area.height, wrap_width),
+                    wrap_width,
+                })
             })
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
-        (Some(render::TuiPane::Help), MouseEventKind::ScrollUp) => MouseHandlingResult::changed(
-            layout.pane_area(render::TuiPane::Help).is_some_and(|area| {
+        }
+        (Some(render::TuiPane::Help), MouseEventKind::ScrollUp)
+        | (Some(render::TuiPane::Help), MouseEventKind::ScrollDown) => {
+            layout.pane_area(render::TuiPane::Help).map(|area| {
                 let text_area = render::content_text_area_for_pane(render::TuiPane::Help, area);
-                let help_text = input::help_text();
-                state.scroll_help_up_by(
-                    scroll_rows,
-                    text_area.height.max(1),
-                    render::scroll_view_content_width(text_area).max(1),
-                    help_text,
-                )
-            }),
-        ),
-        (Some(render::TuiPane::Help), MouseEventKind::ScrollDown) => MouseHandlingResult::changed(
-            layout.pane_area(render::TuiPane::Help).is_some_and(|area| {
-                let text_area = render::content_text_area_for_pane(render::TuiPane::Help, area);
-                let help_text = input::help_text();
-                state.scroll_help_down_by(
-                    scroll_rows,
-                    text_area.height.max(1),
-                    render::scroll_view_content_width(text_area).max(1),
-                    help_text,
-                )
-            }),
-        ),
-
+                input::DisplayCommand::Scroll(input::ScrollCommand {
+                    target: input::ScrollTarget::Help,
+                    down: mouse.kind == MouseEventKind::ScrollDown,
+                    rows: scroll_rows,
+                    visible_rows: text_area.height,
+                    wrap_width: render::scroll_view_content_width(text_area).max(1),
+                })
+            })
+        }
         (Some(render::TuiPane::Prompt), MouseEventKind::Down(MouseButton::Left)) => layout
             .pane_area(render::TuiPane::Prompt)
             .and_then(|_| {
@@ -418,36 +312,66 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                 ))
             })
             .map(|byte| {
-                state.start_prompt_selection_at(byte);
-                MouseHandlingResult::changed(true)
+                input::DisplayCommand::Mouse(input::MouseCommand::StartPromptSelection { byte })
             })
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
+            .or_else(|| Some(clear_selection_command())),
+        (Some(render::TuiPane::ActivityTree), MouseEventKind::Down(MouseButton::Left)) => layout
+            .pane_area(render::TuiPane::ActivityTree)
+            .and_then(|area| {
+                text_cell(mouse.column, mouse.row, render::TuiPane::ActivityTree, area)
+            })
+            .map(|(row, _, text_area)| {
+                input::DisplayCommand::Mouse(input::MouseCommand::ClickActivityTree {
+                    row,
+                    visible_rows: text_area.height.max(1),
+                })
+            })
+            .or_else(|| Some(clear_selection_command())),
+        (Some(render::TuiPane::Detail), MouseEventKind::Down(MouseButton::Left)) => layout
+            .pane_area(render::TuiPane::Detail)
+            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Detail, area))
+            .map(|(row, _, text_area)| {
+                input::DisplayCommand::Mouse(input::MouseCommand::ClickActivityDetail {
+                    row,
+                    visible_rows: text_area.height,
+                    wrap_width: render::scroll_view_content_width(text_area).max(1),
+                })
+            })
+            .or_else(|| Some(clear_selection_command())),
         (Some(render::TuiPane::Transcript), MouseEventKind::Down(MouseButton::Left)) => {
-            if let Some(changed) = subagent_card_click(mouse, terminal_area, state) {
-                MouseHandlingResult::changed(changed)
+            if let Some(target) = subagent_card_target(mouse, terminal_area, state) {
+                Some(input::DisplayCommand::Mouse(match target {
+                    crate::tui::transcript_cards::TranscriptHitTarget::SelectTask {
+                        batch_id,
+                        task_id,
+                    } => input::MouseCommand::PinSubagentCard { batch_id, task_id },
+                    crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id } => {
+                        input::MouseCommand::FollowSubagentCard { batch_id }
+                    }
+                    crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript {
+                        task_id,
+                    } => input::MouseCommand::OpenSubagentTranscript { task_id },
+                }))
             } else {
                 layout
                     .pane_area(render::TuiPane::Transcript)
                     .and_then(|area| {
                         text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area)
                     })
-                    .map(|(row, col, text_area)| {
-                        state
-                            .transcript_text_position_for_cell(
-                                row,
-                                col,
-                                text_area.height.max(1),
-                                render::transcript_scroll_view_content_width(text_area).max(1),
-                            )
-                            .map(|pos| {
-                                state.start_selection(render::TuiPane::Transcript, pos);
-                                MouseHandlingResult::changed(true)
-                            })
-                            .unwrap_or_else(|| {
-                                MouseHandlingResult::changed(state.clear_selection())
-                            })
+                    .and_then(|(row, col, text_area)| {
+                        state.transcript_text_position_for_cell(
+                            row,
+                            col,
+                            text_area.height.max(1),
+                            render::transcript_scroll_view_content_width(text_area).max(1),
+                        )
                     })
-                    .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection()))
+                    .map(|position| {
+                        input::DisplayCommand::Mouse(
+                            input::MouseCommand::StartTranscriptSelection { position },
+                        )
+                    })
+                    .or_else(|| Some(clear_selection_command()))
             }
         }
         (Some(render::TuiPane::Prompt), MouseEventKind::Drag(MouseButton::Left)) => layout
@@ -458,8 +382,10 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     mouse.row,
                 ))
             })
-            .map(|byte| MouseHandlingResult::changed(state.update_prompt_selection_at(byte)))
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
+            .map(|byte| {
+                input::DisplayCommand::Mouse(input::MouseCommand::UpdatePromptSelection { byte })
+            })
+            .or_else(|| Some(clear_selection_command())),
         (Some(render::TuiPane::Transcript), MouseEventKind::Drag(MouseButton::Left)) => layout
             .pane_area(render::TuiPane::Transcript)
             .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area))
@@ -471,87 +397,86 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     render::transcript_scroll_view_content_width(text_area).max(1),
                 )
             })
-            .map(|pos| {
-                MouseHandlingResult::changed(
-                    state.update_selection(render::TuiPane::Transcript, pos),
-                )
+            .map(|position| {
+                input::DisplayCommand::Mouse(input::MouseCommand::UpdateTranscriptSelection {
+                    position,
+                })
             })
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
+            .or_else(|| Some(clear_selection_command())),
         (Some(render::TuiPane::Prompt), MouseEventKind::Up(MouseButton::Left)) => {
-            let copy = state.finish_selection(render::TuiPane::Prompt, 0);
-            if let Some(text) = copy {
-                MouseHandlingResult::copy(text)
-            } else if let Some(byte) = state
-                .prompt_cursor_at_position(ratatui::layout::Position::new(mouse.column, mouse.row))
-            {
-                let text_area = layout
-                    .pane_area(render::TuiPane::Prompt)
-                    .map(|area| render::content_text_area_for_pane(render::TuiPane::Prompt, area));
-                let (visible_rows, wrap_width) = text_area
-                    .map(|area| {
-                        (
-                            area.height.max(1),
-                            render::scroll_view_content_width(area).max(1),
-                        )
-                    })
-                    .unwrap_or((1, 1));
-                state.move_prompt_cursor_to(byte, visible_rows, wrap_width);
-                MouseHandlingResult::changed(true)
-            } else {
-                MouseHandlingResult::changed(false)
-            }
+            let pane_area = layout.pane_area(render::TuiPane::Prompt);
+            let byte = state
+                .prompt_cursor_at_position(ratatui::layout::Position::new(mouse.column, mouse.row));
+            let (visible_rows, wrap_width) = pane_area
+                .map(|area| {
+                    let text_area =
+                        render::content_text_area_for_pane(render::TuiPane::Prompt, area);
+                    (
+                        text_area.height.max(1),
+                        render::scroll_view_content_width(text_area).max(1),
+                    )
+                })
+                .unwrap_or((1, 1));
+            Some(input::DisplayCommand::Mouse(
+                input::MouseCommand::FinishPromptSelection {
+                    byte,
+                    visible_rows,
+                    wrap_width,
+                },
+            ))
         }
-        (Some(render::TuiPane::Transcript), MouseEventKind::Up(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::Transcript)
-            .and_then(|area| {
+        (Some(render::TuiPane::Transcript), MouseEventKind::Up(MouseButton::Left)) => {
+            layout.pane_area(render::TuiPane::Transcript).map(|area| {
                 let text_area =
                     render::content_text_area_for_pane(render::TuiPane::Transcript, area);
-                state.finish_selection(
-                    render::TuiPane::Transcript,
-                    render::transcript_scroll_view_content_width(text_area).max(1),
-                )
+                input::DisplayCommand::Mouse(input::MouseCommand::FinishTranscriptSelection {
+                    wrap_width: render::transcript_scroll_view_content_width(text_area).max(1),
+                })
             })
-            .map(MouseHandlingResult::copy)
-            .unwrap_or_else(|| MouseHandlingResult::changed(false)),
-        (_, MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left)) => {
-            MouseHandlingResult::changed(state.clear_selection())
         }
-        _ => MouseHandlingResult::changed(false),
+
+        (_, MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left)) => {
+            Some(input::DisplayCommand::Mouse(
+                input::MouseCommand::ClearSelection,
+            ))
+        }
+        _ => None,
     }
 }
 
-pub(crate) fn apply_copy_request<C: clipboard::ClipboardWriter + ?Sized>(
-    text: &str,
-    state: &mut state::MissionControlState,
-    clipboard: &mut C,
-    now: Instant,
-) -> bool {
-    if text.is_empty() {
-        return false;
-    }
-    if clipboard.copy(text).is_ok() {
-        state.show_copy_success_toast(now);
-    } else {
-        state.show_copy_failure_toast(now);
-    }
-    true
+fn clear_selection_command() -> input::DisplayCommand {
+    input::DisplayCommand::Mouse(input::MouseCommand::ClearSelection)
 }
 
-fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
-    column >= area.x
-        && row >= area.y
-        && column
-            < area
-                .x
-                .saturating_add(render::scroll_view_content_width(area))
-        && row < area.y.saturating_add(area.height)
-}
-
-fn subagent_card_click(
+#[cfg(test)]
+pub(crate) fn handle_mouse_event(
     mouse: crossterm::event::MouseEvent,
     terminal_area: ratatui::layout::Rect,
     state: &mut state::MissionControlState,
-) -> Option<bool> {
+) -> MouseHandlingResult {
+    handle_mouse_event_with_scroll_rows(mouse, terminal_area, state, state::MOUSE_WHEEL_SCROLL_ROWS)
+}
+
+#[cfg(test)]
+pub(crate) fn handle_mouse_event_with_scroll_rows(
+    mouse: crossterm::event::MouseEvent,
+    terminal_area: ratatui::layout::Rect,
+    state: &mut state::MissionControlState,
+    scroll_rows: u16,
+) -> MouseHandlingResult {
+    let Some(command) = classify_mouse_event(mouse, terminal_area, state, scroll_rows) else {
+        return MouseHandlingResult::changed(false);
+    };
+    let (changed, copy) =
+        crate::tui::controller::apply_display_command_for_test(command, state, &[]);
+    MouseHandlingResult { changed, copy }
+}
+
+fn subagent_card_target(
+    mouse: crossterm::event::MouseEvent,
+    terminal_area: ratatui::layout::Rect,
+    state: &state::MissionControlState,
+) -> Option<crate::tui::transcript_cards::TranscriptHitTarget> {
     let pane_area =
         render::layout_for(terminal_area, state).pane_area(render::TuiPane::Transcript)?;
     let area = render::content_text_area_for_pane(render::TuiPane::Transcript, pane_area);
@@ -584,26 +509,38 @@ fn subagent_card_click(
         return None;
     }
     let column = mouse.column.saturating_sub(area.x);
-    let target = line
-        .hit_regions
+    line.hit_regions
         .iter()
-        .find(|region| region.columns.contains(&column))?
-        .target
-        .clone();
-    state.clear_selection();
-    match target {
-        crate::tui::transcript_cards::TranscriptHitTarget::SelectTask { batch_id, task_id } => {
-            state.pin_subagent_card_task(batch_id, task_id);
-            Some(true)
-        }
-        crate::tui::transcript_cards::TranscriptHitTarget::FollowLive { batch_id } => {
-            state.follow_subagent_card_live(batch_id);
-            Some(true)
-        }
-        crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript { task_id } => {
-            Some(state.open_subagent_card_transcript(task_id))
-        }
+        .find(|region| region.columns.contains(&column))
+        .map(|region| region.target.clone())
+}
+
+#[cfg(test)]
+pub(crate) fn apply_copy_request<C: clipboard::ClipboardWriter + ?Sized>(
+    text: &str,
+    state: &mut state::MissionControlState,
+    clipboard: &mut C,
+    now: Instant,
+) -> bool {
+    if text.is_empty() {
+        return false;
     }
+    if clipboard.copy(text).is_ok() {
+        state.show_copy_success_toast(now);
+    } else {
+        state.show_copy_failure_toast(now);
+    }
+    true
+}
+
+fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
+    column >= area.x
+        && row >= area.y
+        && column
+            < area
+                .x
+                .saturating_add(render::scroll_view_content_width(area))
+        && row < area.y.saturating_add(area.height)
 }
 
 fn text_cell(

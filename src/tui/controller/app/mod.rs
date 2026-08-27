@@ -107,7 +107,31 @@ fn accepted_prompt_key_burst_text(
 ) -> Option<String> {
     input::input_accepts_paste(state).then_some(text)
 }
+fn classify_prompt_key_burst_event(
+    event: TerminalInputEvent,
+    state: &state::MissionControlState,
+    terminal_area: ratatui::layout::Rect,
+    autocomplete_candidates: &[state::AutocompleteCandidate],
+) -> Option<input::InputCommand> {
+    match event {
+        TerminalInputEvent::KeyBurst(text) => {
+            let text = accepted_prompt_key_burst_text(state, text)?;
+            Some(input::classify_paste_with_all_viewports(
+                &text,
+                state,
+                viewports::paste_viewports(terminal_area, state),
+                autocomplete_candidates,
+            ))
+        }
+        TerminalInputEvent::KeyBurstTooLarge => {
+            let command = input::classify_oversized_paste(state);
+            (!matches!(command, input::InputCommand::None)).then_some(command)
+        }
+        TerminalInputEvent::Event(_) => None,
+    }
+}
 
+#[cfg(test)]
 #[inline]
 fn apply_prompt_key_burst_event(
     event: TerminalInputEvent,
@@ -121,24 +145,26 @@ fn apply_prompt_key_burst_event(
                 return false;
             };
             let viewports = viewports::paste_viewports(terminal_area, state);
-            let _ = input::handle_paste_with_all_viewports(
+            let command = input::classify_paste_with_all_viewports(
                 &text,
                 state,
                 viewports,
                 autocomplete_candidates,
             );
+            let (_, display) = command.into_parts();
+            if let Some(display) = display {
+                display_reducer::apply_display_command(display, state, autocomplete_candidates);
+            }
             true
         }
         TerminalInputEvent::KeyBurstTooLarge => {
-            if input::modal_field_accepts_paste(state) {
-                state.status = "pasted modal input is too large".to_string();
-                true
-            } else if input::prompt_accepts_paste(state) {
-                state.status = state::PROMPT_TOO_LARGE_STATUS.to_string();
-                true
-            } else {
-                false
-            }
+            let command = input::classify_oversized_paste(state);
+            let (_, display) = command.into_parts();
+            let Some(display) = display else {
+                return false;
+            };
+            display_reducer::apply_display_command(display, state, autocomplete_candidates);
+            true
         }
         TerminalInputEvent::Event(_) => false,
     }
@@ -602,6 +628,16 @@ mod actions;
 mod auth;
 mod catalog;
 mod compaction;
+mod display_reducer;
+#[cfg(test)]
+pub(super) fn apply_display_command_for_test(
+    command: input::DisplayCommand,
+    state: &mut state::MissionControlState,
+    autocomplete_candidates: &[state::AutocompleteCandidate],
+) -> (bool, Option<String>) {
+    let result = display_reducer::apply_display_command(command, state, autocomplete_candidates);
+    (result.changed, result.copy)
+}
 mod modals;
 mod reducer;
 mod startup;
@@ -1181,36 +1217,67 @@ impl MissionControlApp {
             let input_event = match input_event {
                 TerminalInputEvent::KeyBurst(text) => {
                     let prompt_revision_before = state.prompt_content_revision();
-                    if apply_prompt_key_burst_event(
+                    let Some(command) = classify_prompt_key_burst_event(
                         TerminalInputEvent::KeyBurst(text),
-                        &mut state,
+                        &state,
                         last_area,
                         &autocomplete_candidates,
-                    ) {
-                        let input_changed =
-                            state.prompt_content_revision() != prompt_revision_before;
-                        self.mark_initial_prompt_input(input_changed, None, &mut state);
-                        redraw_intent.request_immediate();
-                        if input_changed {
-                            drain_budget_state.request_input_paint(
-                                &mut redraw_intent,
-                                tui_perf_enabled(&state),
-                                input_received_at,
-                            );
-                        }
+                    ) else {
+                        continue;
+                    };
+                    let mut action_context = actions::ActionContext {
+                        receiver: &receiver,
+                        autocomplete_candidates: &mut autocomplete_candidates,
+                        clipboard: &mut clipboard,
+                        last_area,
+                    };
+                    let (flow, _) = self.reduce_input_command(
+                        command,
+                        &mut state,
+                        &mut action_context,
+                        prompt_revision_before,
+                    );
+                    if matches!(flow, actions::AppControlFlow::Exit) {
+                        break;
+                    }
+                    let input_changed = state.prompt_content_revision() != prompt_revision_before;
+                    redraw_intent.request_immediate();
+                    if input_changed {
+                        drain_budget_state.request_input_paint(
+                            &mut redraw_intent,
+                            tui_perf_enabled(&state),
+                            input_received_at,
+                        );
                     }
                     continue;
                 }
 
                 TerminalInputEvent::KeyBurstTooLarge => {
-                    if apply_prompt_key_burst_event(
+                    let prompt_revision_before = state.prompt_content_revision();
+                    let Some(command) = classify_prompt_key_burst_event(
                         TerminalInputEvent::KeyBurstTooLarge,
-                        &mut state,
+                        &state,
                         last_area,
                         &autocomplete_candidates,
-                    ) {
-                        redraw_intent.request_immediate();
+                    ) else {
+                        continue;
+                    };
+                    let mut action_context = actions::ActionContext {
+                        receiver: &receiver,
+                        autocomplete_candidates: &mut autocomplete_candidates,
+                        clipboard: &mut clipboard,
+                        last_area,
+                    };
+                    let (flow, _) = self.reduce_input_command(
+                        command,
+                        &mut state,
+                        &mut action_context,
+                        prompt_revision_before,
+                    );
+                    if matches!(flow, actions::AppControlFlow::Exit) {
+                        break;
                     }
+                    redraw_intent.request_immediate();
                     continue;
                 }
 
@@ -1219,17 +1286,11 @@ impl MissionControlApp {
             match input_event {
                 crossterm::event::Event::Key(key) => {
                     let prompt_revision_before = state.prompt_content_revision();
-                    let viewports = viewports::key_viewports(last_area, &state);
-                    let action = input::handle_key_with_all_viewports(
+                    let command = input::classify_key_with_all_viewports(
                         key,
-                        &mut state,
-                        viewports,
+                        &state,
+                        viewports::key_viewports(last_area, &state),
                         &autocomplete_candidates,
-                    );
-                    self.mark_initial_prompt_input(
-                        state.prompt_content_revision() != prompt_revision_before,
-                        Some(&action),
-                        &mut state,
                     );
                     let mut action_context = actions::ActionContext {
                         receiver: &receiver,
@@ -1237,10 +1298,13 @@ impl MissionControlApp {
                         clipboard: &mut clipboard,
                         last_area,
                     };
-                    if matches!(
-                        self.apply_input_action(action.into(), &mut state, &mut action_context),
-                        actions::AppControlFlow::Exit
-                    ) {
+                    let (flow, _) = self.reduce_input_command(
+                        command,
+                        &mut state,
+                        &mut action_context,
+                        prompt_revision_before,
+                    );
+                    if matches!(flow, actions::AppControlFlow::Exit) {
                         break;
                     }
                     if state.session_picker_visible() {
@@ -1259,15 +1323,28 @@ impl MissionControlApp {
 
                 crossterm::event::Event::Paste(text) => {
                     let prompt_revision_before = state.prompt_content_revision();
-                    let paste_viewports = viewports::paste_viewports(last_area, &state);
-                    let _ = input::handle_paste_with_all_viewports(
+                    let command = input::classify_paste_with_all_viewports(
                         &text,
-                        &mut state,
-                        paste_viewports,
+                        &state,
+                        viewports::paste_viewports(last_area, &state),
                         &autocomplete_candidates,
                     );
+                    let mut action_context = actions::ActionContext {
+                        receiver: &receiver,
+                        autocomplete_candidates: &mut autocomplete_candidates,
+                        clipboard: &mut clipboard,
+                        last_area,
+                    };
+                    let (flow, _) = self.reduce_input_command(
+                        command,
+                        &mut state,
+                        &mut action_context,
+                        prompt_revision_before,
+                    );
+                    if matches!(flow, actions::AppControlFlow::Exit) {
+                        break;
+                    }
                     let input_changed = state.prompt_content_revision() != prompt_revision_before;
-                    self.mark_initial_prompt_input(input_changed, None, &mut state);
                     redraw_intent.request_immediate();
                     if input_changed {
                         drain_budget_state.request_input_paint(
@@ -1292,21 +1369,27 @@ impl MissionControlApp {
                     // turn, so retire them from the finite boundary too.
                     self.consume_startup_input_boundary_events(coalesced_events);
                     let scroll_only = mouse_scroll_batch(mouse, last_area, &state).is_some();
-                    let result = if scroll_only {
-                        handle_mouse_event_with_scroll_rows(
-                            mouse,
-                            last_area,
-                            &mut state,
-                            scroll_rows,
-                        )
-                    } else {
-                        handle_mouse_event(mouse, last_area, &mut state)
+                    let command =
+                        input::mouse::classify_mouse_event(mouse, last_area, &state, scroll_rows)
+                            .map(input::InputCommand::display)
+                            .unwrap_or(input::InputCommand::None);
+                    let prompt_revision_before = state.prompt_content_revision();
+                    let mut action_context = actions::ActionContext {
+                        receiver: &receiver,
+                        autocomplete_candidates: &mut autocomplete_candidates,
+                        clipboard: &mut clipboard,
+                        last_area,
                     };
-                    if let Some(text) = result.copy {
-                        if apply_copy_request(&text, &mut state, &mut clipboard, Instant::now()) {
-                            redraw_intent.request_immediate();
-                        }
-                    } else if result.changed {
+                    let (flow, result) = self.reduce_input_command(
+                        command,
+                        &mut state,
+                        &mut action_context,
+                        prompt_revision_before,
+                    );
+                    if matches!(flow, actions::AppControlFlow::Exit) {
+                        break;
+                    }
+                    if result.changed {
                         if scroll_only {
                             redraw_intent.request_scroll();
                         } else {
@@ -1634,6 +1717,43 @@ pub(super) mod tests {
         assert_eq!(state.prompt_plain_text().len(), state::MAX_PROMPT_BYTES);
         assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Changed);
         assert!(state.prompt_plain_text().is_empty());
+    }
+
+    #[test]
+    fn accepted_prompt_burst_refreshes_autocomplete_through_controller_reducer() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let candidates = vec![state::AutocompleteCandidate::slash_command(
+            "new",
+            "start a new session",
+        )];
+        let mut state = state::MissionControlState {
+            focus_pane: state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+        let command = classify_prompt_key_burst_event(
+            TerminalInputEvent::KeyBurst("/n".to_string()),
+            &state,
+            test_area(),
+            &candidates,
+        )
+        .expect("prompt burst command");
+        let prompt_revision_before = state.prompt_content_revision();
+        let mut autocomplete_candidates = candidates;
+        let mut clipboard = TestClipboard {
+            succeed: true,
+            copied: Vec::new(),
+        };
+        let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
+
+        let (flow, result) =
+            app.reduce_input_command(command, &mut state, &mut context, prompt_revision_before);
+
+        assert!(matches!(flow, actions::AppControlFlow::Continue));
+        assert!(result.changed);
+        assert_eq!(state.prompt_plain_text(), "/n");
+        assert!(state.autocomplete_visible());
     }
 
     pub(super) fn test_paths(root: &std::path::Path) -> crate::config::McPaths {

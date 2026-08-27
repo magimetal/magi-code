@@ -12,9 +12,11 @@ use self::keybindings::{
 };
 use super::state::{AutocompleteCandidate, MissionControlState, TuiFocusPane};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::Instant;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PromptViewport {
     pub(crate) visible_rows: u16,
     pub(crate) wrap_width: u16,
@@ -29,7 +31,7 @@ impl PromptViewport {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TranscriptViewport {
     pub(crate) visible_rows: u16,
     pub(crate) wrap_width: u16,
@@ -44,7 +46,7 @@ impl TranscriptViewport {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ActivityTreeViewport {
     pub(crate) visible_rows: u16,
 }
@@ -57,7 +59,7 @@ impl ActivityTreeViewport {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DetailViewport {
     pub(crate) visible_rows: u16,
     pub(crate) wrap_width: u16,
@@ -72,7 +74,7 @@ impl DetailViewport {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SystemPromptViewport {
     pub(crate) visible_rows: u16,
     pub(crate) wrap_width: u16,
@@ -87,7 +89,7 @@ impl SystemPromptViewport {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PickerViewport {
     pub(crate) visible_rows: u16,
 }
@@ -100,7 +102,7 @@ impl PickerViewport {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SessionPickerViewport {
     pub(crate) list_rows: u16,
     pub(crate) preview_rows: u16,
@@ -194,6 +196,299 @@ pub(crate) enum InputAction {
     Exit,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum InputCommand {
+    None,
+    Display(DisplayCommand),
+    Action(InputAction),
+    ActionWithDisplay {
+        action: InputAction,
+        display: DisplayCommand,
+    },
+}
+
+impl InputCommand {
+    pub(crate) fn display(display: DisplayCommand) -> Self {
+        Self::Display(display)
+    }
+
+    pub(crate) fn action(action: InputAction) -> Self {
+        if matches!(action, InputAction::None) {
+            Self::None
+        } else {
+            Self::Action(action)
+        }
+    }
+
+    pub(crate) fn action_with_display(action: InputAction, display: DisplayCommand) -> Self {
+        if matches!(action, InputAction::None) {
+            Self::Display(display)
+        } else {
+            Self::ActionWithDisplay { action, display }
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (InputAction, Option<DisplayCommand>) {
+        match self {
+            Self::None => (InputAction::None, None),
+            Self::Display(display) => (InputAction::None, Some(display)),
+            Self::Action(action) => (action, None),
+            Self::ActionWithDisplay { action, display } => (action, Some(display)),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DisplayCommand {
+    Batch(Vec<DisplayCommand>),
+    ClearStandaloneCtrl { suppress_release: bool },
+    StandaloneCtrl { kind: KeyEventKind, now: Instant },
+    Focus(FocusCommand),
+    Prompt(PromptCommand),
+    Activity(ActivityCommand),
+    Scroll(ScrollCommand),
+    Modal(ModalCommand),
+    Mouse(MouseCommand),
+    SetPrimaryAgent(Option<String>),
+    SetThinkingLevel(crate::thinking::ThinkingLevel),
+    RefreshAutocomplete,
+    SetStatus(String),
+}
+
+impl DisplayCommand {
+    pub(crate) fn batch(commands: impl IntoIterator<Item = DisplayCommand>) -> Self {
+        Self::Batch(commands.into_iter().collect())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FocusCommand {
+    Prompt { close_help: bool },
+    ActivityTree,
+    ActivityDetail,
+    ToggleHelp,
+    ToggleActivityColumn,
+    TranscriptLayout,
+    ActivityLayout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PromptEditCommand {
+    InsertChar(char),
+    InsertNewline,
+    Backspace,
+    Delete,
+    MoveCursorLeft,
+    MoveCursorRight,
+    MoveCursorUp,
+    MoveCursorDown,
+    MoveWordLeft,
+    MoveWordRight,
+    Undo,
+    Redo,
+    DeleteWord,
+    DeleteNextWord,
+    ExtendSelectionLeft,
+    ExtendSelectionRight,
+    ExtendSelectionUp,
+    ExtendSelectionDown,
+    SelectAll,
+    Clear,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PromptCommand {
+    Edit {
+        operation: PromptEditCommand,
+        viewport: PromptViewport,
+        refresh_autocomplete: bool,
+    },
+    InsertText {
+        text: String,
+        viewport: PromptViewport,
+        refresh_autocomplete: bool,
+    },
+    TakeForSubmit,
+    AcceptAutocomplete {
+        viewport: PromptViewport,
+    },
+    MoveAutocompleteUp,
+    MoveAutocompleteDown,
+    DismissAutocomplete,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ActivityCommand {
+    MoveUp {
+        visible_rows: u16,
+    },
+    MoveDown {
+        visible_rows: u16,
+    },
+    CollapseSelected {
+        visible_rows: u16,
+    },
+    ExpandSelected {
+        visible_rows: u16,
+    },
+    ExpandAll {
+        visible_rows: u16,
+    },
+    CollapseAll {
+        visible_rows: u16,
+    },
+    SelectStatus {
+        status: crate::output::ActivityStatus,
+        visible_rows: u16,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScrollTarget {
+    Transcript,
+    ActivityTree,
+    Detail,
+    Help,
+    SystemPrompt,
+    Rewind,
+    Usage,
+    SessionPreview,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScrollCommand {
+    pub(crate) target: ScrollTarget,
+    pub(crate) down: bool,
+    pub(crate) rows: u16,
+    pub(crate) visible_rows: u16,
+    pub(crate) wrap_width: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsModalKind {
+    Skills,
+    Mcp,
+    Tools,
+    Subagents,
+    Models,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ModalCommand {
+    SessionPickerFocusNext,
+    SessionPickerFocusPrevious,
+    SessionPickerMove {
+        focus: crate::tui::state::SessionPickerFocus,
+        down: bool,
+        amount: usize,
+        visible_rows: usize,
+        preview_rows: u16,
+        preview_width: u16,
+    },
+    CloseSessionPicker,
+    ThemeMove {
+        amount: usize,
+        down: bool,
+        visible_rows: usize,
+    },
+    ThemeInsertChar(char),
+    ThemeBackspace,
+    ThemeDelete,
+    ThemeCursorLeft,
+    ThemeCursorRight,
+    ThemeCursorHome,
+    ThemeCursorEnd,
+    MoveSettings {
+        kind: SettingsModalKind,
+        down: bool,
+        visible_rows: usize,
+    },
+    SetSettingRow {
+        kind: SettingsModalKind,
+        key: String,
+        enabled: bool,
+    },
+    CloseSettings(SettingsModalKind),
+    CloseSystemPrompt,
+    CloseUsage,
+    RewindPickerMoveOrScroll {
+        down: bool,
+        viewport: SystemPromptViewport,
+    },
+    CloseRewind,
+    CloseLogoutConfirmation,
+    CloseCustomProviderReplacement,
+    CustomProviderPreviousStep,
+    ModalFieldInsertChar(char),
+    ModalFieldInsertText(String),
+    ModalFieldBackspace,
+    ModalFieldDelete,
+    ModalFieldLeft,
+    ModalFieldRight,
+    ModalFieldHome,
+    ModalFieldEnd,
+    TakeLoginFallback,
+    CloseLoginPicker,
+    LoginPickerMove {
+        down: bool,
+        visible_rows: usize,
+    },
+    CloseModelPicker,
+    ModelPickerMove {
+        down: bool,
+        visible_rows: usize,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MouseCommand {
+    Consume,
+    ClearSelection,
+    StartPromptSelection {
+        byte: usize,
+    },
+    UpdatePromptSelection {
+        byte: usize,
+    },
+    FinishPromptSelection {
+        byte: Option<usize>,
+        visible_rows: u16,
+        wrap_width: u16,
+    },
+    StartTranscriptSelection {
+        position: crate::tui::input::selection::TextPosition,
+    },
+    UpdateTranscriptSelection {
+        position: crate::tui::input::selection::TextPosition,
+    },
+    FinishTranscriptSelection {
+        wrap_width: u16,
+    },
+    ClickActivityTree {
+        row: u16,
+        visible_rows: u16,
+    },
+    ClickActivityDetail {
+        row: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    },
+    SelectSessionRow {
+        visible_index: usize,
+        visible_rows: usize,
+    },
+    PinSubagentCard {
+        batch_id: crate::output::ActivityId,
+        task_id: crate::output::ActivityId,
+    },
+    FollowSubagentCard {
+        batch_id: crate::output::ActivityId,
+    },
+    OpenSubagentTranscript {
+        task_id: crate::output::ActivityId,
+    },
+}
+
 pub(crate) fn help_text() -> &'static str {
     keybindings_help_text()
 }
@@ -232,13 +527,13 @@ pub(crate) struct KeyViewports {
     pub(crate) theme_picker: Option<PickerViewport>,
 }
 
-pub(crate) fn handle_key_with_all_viewports(
+pub(crate) fn classify_key_with_all_viewports(
     key: KeyEvent,
-    state: &mut MissionControlState,
+    state: &MissionControlState,
     viewports: KeyViewports,
     autocomplete_candidates: &[AutocompleteCandidate],
-) -> InputAction {
-    handle_key_inner_at(
+) -> InputCommand {
+    classify_key_inner_at(
         key,
         state,
         viewports,
@@ -248,121 +543,32 @@ pub(crate) fn handle_key_with_all_viewports(
 }
 
 #[cfg(test)]
-pub(crate) fn handle_key_at(
+pub(crate) fn classify_key_at(
     key: KeyEvent,
-    state: &mut MissionControlState,
+    state: &MissionControlState,
     viewports: KeyViewports,
     autocomplete_candidates: &[AutocompleteCandidate],
     now: Instant,
-) -> InputAction {
-    handle_key_inner_at(key, state, viewports, autocomplete_candidates, now)
+) -> InputCommand {
+    classify_key_inner_at(key, state, viewports, autocomplete_candidates, now)
 }
 
-#[cfg(test)]
-pub(crate) fn handle_key_with_viewports(
+fn classify_key_inner_at(
     key: KeyEvent,
-    state: &mut MissionControlState,
-    prompt_viewport: Option<PromptViewport>,
-    transcript_viewport: Option<TranscriptViewport>,
-    autocomplete_candidates: &[AutocompleteCandidate],
-) -> InputAction {
-    handle_key_inner_at(
-        key,
-        state,
-        KeyViewports {
-            prompt: prompt_viewport,
-            transcript: transcript_viewport,
-            ..KeyViewports::default()
-        },
-        autocomplete_candidates,
-        Instant::now(),
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn handle_paste_with_viewport(
-    text: &str,
-    state: &mut MissionControlState,
-    prompt_viewport: Option<PromptViewport>,
-    autocomplete_candidates: &[AutocompleteCandidate],
-) -> InputAction {
-    let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
-    handle_paste_inner(text, state, viewport, autocomplete_candidates)
-}
-
-pub(crate) fn handle_paste_with_all_viewports(
-    text: &str,
-    state: &mut MissionControlState,
-    viewports: KeyViewports,
-    autocomplete_candidates: &[AutocompleteCandidate],
-) -> InputAction {
-    let viewport = viewports.prompt.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
-    handle_paste_inner(text, state, viewport, autocomplete_candidates)
-}
-
-fn handle_paste_inner(
-    text: &str,
-    state: &mut MissionControlState,
-    viewport: PromptViewport,
-    autocomplete_candidates: &[AutocompleteCandidate],
-) -> InputAction {
-    if text.is_empty() {
-        return InputAction::None;
-    }
-    if modal_field_accepts_paste(state) {
-        state.insert_modal_field_text(text);
-    } else if prompt_accepts_paste(state) {
-        state.insert_prompt_str(text, viewport.visible_rows, viewport.wrap_width);
-        refresh_autocomplete_after_key(state, autocomplete_candidates);
-    }
-    InputAction::None
-}
-
-pub(crate) fn modal_field_accepts_paste(state: &MissionControlState) -> bool {
-    state.modals.custom_provider_setup.is_some() || state.modals.active_login.is_some()
-}
-
-pub(crate) fn input_accepts_paste(state: &MissionControlState) -> bool {
-    modal_field_accepts_paste(state) || prompt_accepts_paste(state)
-}
-
-pub(crate) fn prompt_accepts_paste(state: &MissionControlState) -> bool {
-    state.is_prompt_focused()
-        && !state.session_picker_visible()
-        && !state.skills_modal_visible()
-        && !state.mcp_modal_visible()
-        && !state.tools_modal_visible()
-        && !state.subagents_modal_visible()
-        && !state.models_modal_visible()
-        && !state.theme_picker_visible()
-        && !state.system_prompt_modal_visible()
-        && !state.usage_modal_visible()
-        && !state.rewind_modal_visible()
-        && state.modals.logout_confirmation.is_none()
-        && state
-            .modals
-            .custom_provider_replacement_confirmation
-            .is_none()
-        && state.modals.custom_provider_setup.is_none()
-        && state.modals.active_login.is_none()
-        && state.modals.login_picker.is_none()
-        && state.modals.model_picker.is_none()
-}
-
-fn handle_key_inner_at(
-    key: KeyEvent,
-    state: &mut MissionControlState,
+    state: &MissionControlState,
     viewports: KeyViewports,
     autocomplete_candidates: &[AutocompleteCandidate],
     now: Instant,
-) -> InputAction {
+) -> InputCommand {
     let standalone_ctrl = is_standalone_ctrl_key(key);
     if key.kind == KeyEventKind::Release && !standalone_ctrl {
-        return InputAction::None;
+        return InputCommand::None;
     }
     if standalone_ctrl {
-        handle_standalone_ctrl_key(key, state, now);
-        return InputAction::None;
+        return InputCommand::display(DisplayCommand::StandaloneCtrl {
+            kind: key.kind,
+            now,
+        });
     }
 
     let viewport = viewports.prompt.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
@@ -417,51 +623,57 @@ fn handle_key_inner_at(
         models_modal: models_modal_viewport,
         theme_picker: theme_picker_viewport,
     };
+
     let is_alt_c = key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::ALT;
     if is_alt_c {
         if state.running_prompt_cancelable() {
-            clear_standalone_ctrl_after_non_standalone_key(key, state);
-            return InputAction::CancelRunningPrompt;
+            return prepend_non_standalone_clear(
+                key,
+                InputCommand::action(InputAction::CancelRunningPrompt),
+            );
         }
         if state.startup_prompt_queued {
-            clear_standalone_ctrl_after_non_standalone_key(key, state);
-            return InputAction::CancelStartupPrompt;
+            return prepend_non_standalone_clear(
+                key,
+                InputCommand::action(InputAction::CancelStartupPrompt),
+            );
         }
     }
 
-    if let Some(action) = modal::handle_modal_key(key, state, modal_viewports) {
-        clear_standalone_ctrl_after_non_standalone_key(key, state);
-        return action;
+    if let Some(command) = modal::classify_modal_key(key, state, modal_viewports) {
+        return prepend_non_standalone_clear(key, command);
     }
-
-    clear_standalone_ctrl_after_non_standalone_key(key, state);
 
     if state.is_prompt_focused() && state.autocomplete_visible() {
-        match (key.code, key.modifiers) {
-            (KeyCode::Tab | KeyCode::Enter, KeyModifiers::NONE) => {
-                state.accept_autocomplete(viewport.visible_rows, viewport.wrap_width);
-                return InputAction::None;
-            }
-            (KeyCode::Up, KeyModifiers::NONE) => {
-                state.move_autocomplete_selection_up();
-                return InputAction::None;
-            }
-            (KeyCode::Down, KeyModifiers::NONE) => {
-                state.move_autocomplete_selection_down();
-                return InputAction::None;
-            }
-            (KeyCode::Esc, KeyModifiers::NONE) => {
-                state.dismiss_autocomplete_for_current_token();
-                return InputAction::None;
-            }
-            _ => {}
+        let command =
+            match (key.code, key.modifiers) {
+                (KeyCode::Tab | KeyCode::Enter, KeyModifiers::NONE) => InputCommand::display(
+                    DisplayCommand::Prompt(PromptCommand::AcceptAutocomplete { viewport }),
+                ),
+                (KeyCode::Up, KeyModifiers::NONE) => {
+                    InputCommand::display(DisplayCommand::Prompt(PromptCommand::MoveAutocompleteUp))
+                }
+                (KeyCode::Down, KeyModifiers::NONE) => InputCommand::display(
+                    DisplayCommand::Prompt(PromptCommand::MoveAutocompleteDown),
+                ),
+                (KeyCode::Esc, KeyModifiers::NONE) => InputCommand::display(
+                    DisplayCommand::Prompt(PromptCommand::DismissAutocomplete),
+                ),
+                _ => InputCommand::None,
+            };
+        if !matches!(command, InputCommand::None) {
+            return prepend_non_standalone_clear(key, command);
         }
     }
+
     if key.code == KeyCode::Char('c')
         && key.modifiers == KeyModifiers::CONTROL
         && let Some(text) = state.prompt_selection_text()
     {
-        return InputAction::CopySelectedPrompt(text);
+        return prepend_non_standalone_clear(
+            key,
+            InputCommand::action(InputAction::CopySelectedPrompt(text)),
+        );
     }
 
     let active_context = match state.focus_pane {
@@ -475,20 +687,18 @@ fn handle_key_inner_at(
         && key.code == KeyCode::Enter
         && shifted_enter_modifiers(key.modifiers)
     {
-        let result = apply_action(
-            TuiAction::InsertPromptNewline,
-            state,
-            viewport,
-            transcript_viewport,
-            activity_tree_viewport,
-            detail_viewport,
+        return prepend_non_standalone_clear(
+            key,
+            InputCommand::display(DisplayCommand::Prompt(PromptCommand::Edit {
+                operation: PromptEditCommand::InsertNewline,
+                viewport,
+                refresh_autocomplete: true,
+            })),
         );
-        refresh_autocomplete_after_key(state, autocomplete_candidates);
-        return result;
     }
 
     if let Some(action) = action_for_key(key, active_context) {
-        let result = apply_action(
+        let command = classify_keybinding_action(
             action,
             state,
             viewport,
@@ -496,88 +706,36 @@ fn handle_key_inner_at(
             activity_tree_viewport,
             detail_viewport,
         );
-        if !matches!(
-            action,
-            TuiAction::ScrollTranscriptUp
-                | TuiAction::ScrollTranscriptDown
-                | TuiAction::FocusTranscriptLayout
-                | TuiAction::FocusActivityLayout
-        ) {
-            refresh_autocomplete_after_key(state, autocomplete_candidates);
-        }
-        return result;
+        return prepend_non_standalone_clear(key, command);
     }
 
     if state.is_prompt_focused() {
-        match key.code {
+        let command = match key.code {
             KeyCode::Backspace if key.modifiers == KeyModifiers::NONE => {
-                state.backspace_prompt_char(viewport.visible_rows, viewport.wrap_width);
-                refresh_autocomplete_after_key(state, autocomplete_candidates);
+                Some(PromptEditCommand::Backspace)
             }
             KeyCode::Delete if key.modifiers == KeyModifiers::NONE => {
-                state.delete_prompt_char(viewport.visible_rows, viewport.wrap_width);
-                refresh_autocomplete_after_key(state, autocomplete_candidates);
+                Some(PromptEditCommand::Delete)
             }
             KeyCode::Char(_) => {
-                if let Some(ch) = printable_char_for_text_input(key) {
-                    state.insert_prompt_char(ch, viewport.visible_rows, viewport.wrap_width);
-                    refresh_autocomplete_after_key(state, autocomplete_candidates);
-                }
+                printable_char_for_text_input(key).map(PromptEditCommand::InsertChar)
             }
-            _ => {}
+            _ => None,
+        };
+        if let Some(operation) = command {
+            return prepend_non_standalone_clear(
+                key,
+                InputCommand::display(DisplayCommand::Prompt(PromptCommand::Edit {
+                    operation,
+                    viewport,
+                    refresh_autocomplete: true,
+                })),
+            );
         }
     }
 
-    InputAction::None
-}
-
-const DOUBLE_CTRL_WINDOW: Duration = Duration::from_millis(500);
-
-fn handle_standalone_ctrl_key(key: KeyEvent, state: &mut MissionControlState, now: Instant) {
-    match key.kind {
-        KeyEventKind::Press => {
-            handle_standalone_ctrl_tap(state, now);
-            state.suppress_next_standalone_ctrl_release();
-        }
-        KeyEventKind::Release => {
-            if !state.take_suppressed_standalone_ctrl_release() {
-                handle_standalone_ctrl_tap(state, now);
-            }
-        }
-        KeyEventKind::Repeat => {}
-    }
-}
-
-fn handle_standalone_ctrl_tap(state: &mut MissionControlState, now: Instant) {
-    if state
-        .last_standalone_ctrl
-        .is_some_and(|last| now.duration_since(last) <= DOUBLE_CTRL_WINDOW)
-    {
-        state.focus_prompt();
-        state.show_help = false;
-        state.clear_pending_standalone_ctrl();
-    } else {
-        state.arm_standalone_ctrl(now);
-    }
-}
-
-fn clear_standalone_ctrl_after_non_standalone_key(key: KeyEvent, state: &mut MissionControlState) {
-    let suppress_ctrl_release = key.modifiers.contains(KeyModifiers::CONTROL);
-    state.clear_pending_standalone_ctrl();
-    if suppress_ctrl_release {
-        state.suppress_next_standalone_ctrl_release();
-    }
-}
-
-fn refresh_autocomplete_after_key(
-    state: &mut MissionControlState,
-    candidates: &[AutocompleteCandidate],
-) {
-    if state.is_prompt_focused() {
-        state.recompute_autocomplete(candidates);
-    } else {
-        state.hide_autocomplete();
-    }
+    let _ = autocomplete_candidates;
+    prepend_non_standalone_clear(key, InputCommand::None)
 }
 
 fn is_standalone_ctrl_key(key: KeyEvent) -> bool {
@@ -663,243 +821,490 @@ fn shift_printable_char(ch: char) -> char {
     }
 }
 
-pub(crate) fn take_prompt_action(state: &mut MissionControlState) -> InputAction {
-    let prompt = state.take_prompt_for_submit();
-    if prompt
+fn classify_keybinding_action(
+    action: TuiAction,
+    state: &MissionControlState,
+    prompt_viewport: PromptViewport,
+    transcript_viewport: TranscriptViewport,
+    activity_tree_viewport: ActivityTreeViewport,
+    detail_viewport: DetailViewport,
+) -> InputCommand {
+    let display = |command: DisplayCommand, refresh_autocomplete: bool| {
+        if refresh_autocomplete {
+            DisplayCommand::batch([command, DisplayCommand::RefreshAutocomplete])
+        } else {
+            command
+        }
+    };
+    let has_activity = state.visible_node_count() != 0;
+    match action {
+        TuiAction::SubmitPrompt => {
+            let prompt = state.prompt_plain_text();
+            let action = if is_quit_prompt(&prompt) {
+                InputAction::Exit
+            } else {
+                InputAction::Submit(prompt)
+            };
+            InputCommand::action_with_display(
+                action,
+                display(DisplayCommand::Prompt(PromptCommand::TakeForSubmit), true),
+            )
+        }
+        TuiAction::InsertPromptNewline => {
+            InputCommand::display(DisplayCommand::Prompt(PromptCommand::Edit {
+                operation: PromptEditCommand::InsertNewline,
+                viewport: prompt_viewport,
+                refresh_autocomplete: true,
+            }))
+        }
+        TuiAction::Exit => InputCommand::action(InputAction::Exit),
+        TuiAction::ClearInputOrExit => {
+            if state.prompt_is_empty() {
+                InputCommand::action(InputAction::Exit)
+            } else {
+                InputCommand::display(display(
+                    DisplayCommand::Prompt(PromptCommand::Edit {
+                        operation: PromptEditCommand::Clear,
+                        viewport: prompt_viewport,
+                        refresh_autocomplete: true,
+                    }),
+                    true,
+                ))
+            }
+        }
+        TuiAction::FocusPrompt => InputCommand::display(display(
+            DisplayCommand::Focus(FocusCommand::Prompt { close_help: true }),
+            true,
+        )),
+        TuiAction::FocusActivityTree => InputCommand::display(display(
+            DisplayCommand::Focus(FocusCommand::ActivityTree),
+            true,
+        )),
+        TuiAction::FocusActivityDetail => InputCommand::display(display(
+            DisplayCommand::Focus(FocusCommand::ActivityDetail),
+            true,
+        )),
+        TuiAction::CyclePrimaryAgent => {
+            let before = state.selected_primary_agent_id().map(str::to_owned);
+            let after = next_primary_agent_id(state);
+            let command = DisplayCommand::batch([
+                DisplayCommand::SetPrimaryAgent(after.clone()),
+                DisplayCommand::RefreshAutocomplete,
+            ]);
+            if after != before {
+                InputCommand::action_with_display(
+                    InputAction::PrimaryAgentSelectionChanged(after),
+                    command,
+                )
+            } else {
+                InputCommand::display(command)
+            }
+        }
+        TuiAction::CycleThinkingLevel => {
+            if let Some(next) = state.next_thinking_level() {
+                InputCommand::action_with_display(
+                    InputAction::ThinkingLevelSelectionChanged(next),
+                    DisplayCommand::batch([
+                        DisplayCommand::SetThinkingLevel(next),
+                        DisplayCommand::RefreshAutocomplete,
+                    ]),
+                )
+            } else {
+                InputCommand::display(display(
+                    DisplayCommand::SetStatus(
+                        "thinking level is not configurable for this model".to_string(),
+                    ),
+                    true,
+                ))
+            }
+        }
+        TuiAction::ToggleHelp => InputCommand::display(display(
+            DisplayCommand::Focus(FocusCommand::ToggleHelp),
+            true,
+        )),
+        TuiAction::ToggleActivityColumn => InputCommand::display(display(
+            DisplayCommand::Focus(FocusCommand::ToggleActivityColumn),
+            true,
+        )),
+        TuiAction::OpenSetModel => InputCommand::action(InputAction::OpenSetModel),
+        TuiAction::FocusTranscriptLayout => {
+            InputCommand::display(DisplayCommand::Focus(FocusCommand::TranscriptLayout))
+        }
+        TuiAction::FocusActivityLayout => {
+            InputCommand::display(DisplayCommand::Focus(FocusCommand::ActivityLayout))
+        }
+        TuiAction::MoveSelectionUp if has_activity => InputCommand::display(display(
+            DisplayCommand::Activity(ActivityCommand::MoveUp {
+                visible_rows: activity_tree_viewport.visible_rows,
+            }),
+            true,
+        )),
+        TuiAction::MoveSelectionDown if has_activity => InputCommand::display(display(
+            DisplayCommand::Activity(ActivityCommand::MoveDown {
+                visible_rows: activity_tree_viewport.visible_rows,
+            }),
+            true,
+        )),
+        TuiAction::CollapseSelected if has_activity => InputCommand::display(display(
+            DisplayCommand::Activity(ActivityCommand::CollapseSelected {
+                visible_rows: activity_tree_viewport.visible_rows,
+            }),
+            true,
+        )),
+        TuiAction::ExpandSelected if has_activity => InputCommand::display(display(
+            DisplayCommand::Activity(ActivityCommand::ExpandSelected {
+                visible_rows: activity_tree_viewport.visible_rows,
+            }),
+            true,
+        )),
+        TuiAction::ExpandAll if has_activity => InputCommand::display(display(
+            DisplayCommand::Activity(ActivityCommand::ExpandAll {
+                visible_rows: activity_tree_viewport.visible_rows,
+            }),
+            true,
+        )),
+        TuiAction::CollapseAll if has_activity => InputCommand::display(display(
+            DisplayCommand::Activity(ActivityCommand::CollapseAll {
+                visible_rows: activity_tree_viewport.visible_rows,
+            }),
+            true,
+        )),
+        TuiAction::SelectFailed if has_activity => InputCommand::display(display(
+            DisplayCommand::Activity(ActivityCommand::SelectStatus {
+                status: crate::output::ActivityStatus::Failed,
+                visible_rows: activity_tree_viewport.visible_rows,
+            }),
+            true,
+        )),
+        TuiAction::SelectRunning if has_activity => InputCommand::display(display(
+            DisplayCommand::Activity(ActivityCommand::SelectStatus {
+                status: crate::output::ActivityStatus::Running,
+                visible_rows: activity_tree_viewport.visible_rows,
+            }),
+            true,
+        )),
+        TuiAction::ScrollDetailUp => InputCommand::display(display(
+            DisplayCommand::Scroll(ScrollCommand {
+                target: ScrollTarget::Detail,
+                down: false,
+                rows: 1,
+                visible_rows: detail_viewport.visible_rows,
+                wrap_width: detail_viewport.wrap_width,
+            }),
+            true,
+        )),
+        TuiAction::ScrollDetailDown => InputCommand::display(display(
+            DisplayCommand::Scroll(ScrollCommand {
+                target: ScrollTarget::Detail,
+                down: true,
+                rows: 1,
+                visible_rows: detail_viewport.visible_rows,
+                wrap_width: detail_viewport.wrap_width,
+            }),
+            true,
+        )),
+        TuiAction::ScrollTranscriptUp => {
+            InputCommand::display(DisplayCommand::Scroll(ScrollCommand {
+                target: ScrollTarget::Transcript,
+                down: false,
+                rows: 1,
+                visible_rows: transcript_viewport.visible_rows,
+                wrap_width: transcript_viewport.wrap_width,
+            }))
+        }
+        TuiAction::ScrollTranscriptDown => {
+            InputCommand::display(DisplayCommand::Scroll(ScrollCommand {
+                target: ScrollTarget::Transcript,
+                down: true,
+                rows: 1,
+                visible_rows: transcript_viewport.visible_rows,
+                wrap_width: transcript_viewport.wrap_width,
+            }))
+        }
+        TuiAction::MovePromptCursorLeft => InputCommand::display(display(
+            DisplayCommand::Prompt(PromptCommand::Edit {
+                operation: PromptEditCommand::MoveCursorLeft,
+                viewport: prompt_viewport,
+                refresh_autocomplete: true,
+            }),
+            true,
+        )),
+        TuiAction::MovePromptCursorRight => InputCommand::display(display(
+            DisplayCommand::Prompt(PromptCommand::Edit {
+                operation: PromptEditCommand::MoveCursorRight,
+                viewport: prompt_viewport,
+                refresh_autocomplete: true,
+            }),
+            true,
+        )),
+        TuiAction::MovePromptCursorUp => InputCommand::display(display(
+            DisplayCommand::Prompt(PromptCommand::Edit {
+                operation: PromptEditCommand::MoveCursorUp,
+                viewport: prompt_viewport,
+                refresh_autocomplete: true,
+            }),
+            true,
+        )),
+        TuiAction::MovePromptCursorDown => InputCommand::display(display(
+            DisplayCommand::Prompt(PromptCommand::Edit {
+                operation: PromptEditCommand::MoveCursorDown,
+                viewport: prompt_viewport,
+                refresh_autocomplete: true,
+            }),
+            true,
+        )),
+        TuiAction::UndoPrompt => prompt_edit_command(PromptEditCommand::Undo, prompt_viewport),
+        TuiAction::RedoPrompt => prompt_edit_command(PromptEditCommand::Redo, prompt_viewport),
+        TuiAction::MovePromptWordLeft => {
+            prompt_edit_command(PromptEditCommand::MoveWordLeft, prompt_viewport)
+        }
+        TuiAction::MovePromptWordRight => {
+            prompt_edit_command(PromptEditCommand::MoveWordRight, prompt_viewport)
+        }
+        TuiAction::DeletePromptWord => {
+            prompt_edit_command(PromptEditCommand::DeleteWord, prompt_viewport)
+        }
+        TuiAction::DeletePromptNextWord => {
+            prompt_edit_command(PromptEditCommand::DeleteNextWord, prompt_viewport)
+        }
+        TuiAction::ExtendPromptSelectionLeft => {
+            prompt_edit_command(PromptEditCommand::ExtendSelectionLeft, prompt_viewport)
+        }
+        TuiAction::ExtendPromptSelectionRight => {
+            prompt_edit_command(PromptEditCommand::ExtendSelectionRight, prompt_viewport)
+        }
+        TuiAction::ExtendPromptSelectionUp => {
+            prompt_edit_command(PromptEditCommand::ExtendSelectionUp, prompt_viewport)
+        }
+        TuiAction::ExtendPromptSelectionDown => {
+            prompt_edit_command(PromptEditCommand::ExtendSelectionDown, prompt_viewport)
+        }
+        TuiAction::SelectAllPrompt => {
+            prompt_edit_command(PromptEditCommand::SelectAll, prompt_viewport)
+        }
+        TuiAction::MoveSelectionUp
+        | TuiAction::MoveSelectionDown
+        | TuiAction::CollapseSelected
+        | TuiAction::ExpandSelected
+        | TuiAction::ExpandAll
+        | TuiAction::CollapseAll
+        | TuiAction::SelectFailed
+        | TuiAction::SelectRunning => InputCommand::display(DisplayCommand::RefreshAutocomplete),
+    }
+}
+
+fn prompt_edit_command(operation: PromptEditCommand, viewport: PromptViewport) -> InputCommand {
+    InputCommand::display(DisplayCommand::Prompt(PromptCommand::Edit {
+        operation,
+        viewport,
+        refresh_autocomplete: true,
+    }))
+}
+
+fn next_primary_agent_id(state: &MissionControlState) -> Option<String> {
+    let next = match (
+        state.selected_primary_agent,
+        state.primary_agents.is_empty(),
+    ) {
+        (_, true) => None,
+        (None, false) => Some(0),
+        (Some(index), false) if index + 1 < state.primary_agents.len() => Some(index + 1),
+        (Some(_), false) => None,
+    };
+    next.and_then(|index| {
+        state
+            .primary_agents
+            .get(index)
+            .map(|entry| entry.id.clone())
+    })
+}
+
+fn is_quit_prompt(prompt: &str) -> bool {
+    prompt
         .trim()
         .split_once(char::is_whitespace)
         .map(|(command, _)| command)
         .unwrap_or_else(|| prompt.trim())
         == "/quit"
-    {
-        InputAction::Exit
+}
+
+fn prepend_non_standalone_clear(key: KeyEvent, command: InputCommand) -> InputCommand {
+    let prefix = DisplayCommand::ClearStandaloneCtrl {
+        suppress_release: key.modifiers.contains(KeyModifiers::CONTROL),
+    };
+    let (action, display) = command.into_parts();
+    let display = match display {
+        Some(display) => DisplayCommand::batch([prefix, display]),
+        None => prefix,
+    };
+    InputCommand::action_with_display(action, display)
+}
+
+pub(crate) fn classify_paste_with_all_viewports(
+    text: &str,
+    state: &MissionControlState,
+    viewports: KeyViewports,
+    _autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputCommand {
+    if text.is_empty() {
+        return InputCommand::None;
+    }
+    let viewport = viewports.prompt.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
+    if modal_field_accepts_paste(state) {
+        return InputCommand::display(DisplayCommand::Modal(ModalCommand::ModalFieldInsertText(
+            text.to_string(),
+        )));
+    }
+    if prompt_accepts_paste(state) {
+        return InputCommand::display(DisplayCommand::Prompt(PromptCommand::InsertText {
+            text: text.to_string(),
+            viewport,
+            refresh_autocomplete: true,
+        }));
+    }
+    InputCommand::None
+}
+
+pub(crate) fn classify_oversized_paste(state: &MissionControlState) -> InputCommand {
+    if modal_field_accepts_paste(state) {
+        InputCommand::display(DisplayCommand::SetStatus(
+            "pasted modal input is too large".to_string(),
+        ))
+    } else if prompt_accepts_paste(state) {
+        InputCommand::display(DisplayCommand::SetStatus(
+            super::state::PROMPT_TOO_LARGE_STATUS.to_string(),
+        ))
     } else {
-        InputAction::Submit(prompt)
+        InputCommand::None
     }
 }
 
-fn apply_action(
-    action: TuiAction,
+#[cfg(test)]
+fn apply_test_command(
+    command: InputCommand,
     state: &mut MissionControlState,
-    prompt_viewport: PromptViewport,
-    transcript_viewport: TranscriptViewport,
-    activity_tree_viewport: ActivityTreeViewport,
-    detail_viewport: DetailViewport,
+    autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
-    let has_activity = state.visible_node_count() != 0;
-    match action {
-        TuiAction::SubmitPrompt => return take_prompt_action(state),
-        TuiAction::InsertPromptNewline => {
-            state.insert_prompt_char(
-                '\n',
-                prompt_viewport.visible_rows,
-                prompt_viewport.wrap_width,
-            );
-        }
-        TuiAction::Exit => return InputAction::Exit,
-        TuiAction::ClearInputOrExit => {
-            if state.prompt_is_empty() {
-                return InputAction::Exit;
-            }
-            state.clear_prompt_input();
-        }
-        TuiAction::FocusPrompt => {
-            state.focus_prompt();
-            state.show_help = false;
-        }
-        TuiAction::FocusActivityTree => state.focus_activity_tree(),
-        TuiAction::FocusActivityDetail => state.focus_activity_detail(),
-        TuiAction::CyclePrimaryAgent => {
-            let before = state.selected_primary_agent_id().map(ToString::to_string);
-            state.cycle_primary_agent();
-            let after = state.selected_primary_agent_id().map(ToString::to_string);
-            if after != before {
-                return InputAction::PrimaryAgentSelectionChanged(after);
-            }
-        }
-        TuiAction::CycleThinkingLevel => {
-            if let Some(next) = state.next_thinking_level() {
-                state.refresh_thinking_levels(next, state.thinking_levels.clone());
-                return InputAction::ThinkingLevelSelectionChanged(next);
-            }
-            state.status = "thinking level is not configurable for this model".to_string();
-        }
-        TuiAction::ToggleHelp => {
-            state.show_help = !state.show_help;
-            if state.show_help {
-                state.set_scroll_offset(&state.scroll_views.help, 0);
-            }
-        }
-        TuiAction::ToggleActivityColumn => state.toggle_activity_column(),
-        TuiAction::OpenSetModel => return InputAction::OpenSetModel,
-        TuiAction::FocusTranscriptLayout => state.focus_transcript_layout(),
-        TuiAction::FocusActivityLayout => state.focus_activity_layout(),
-        TuiAction::MoveSelectionUp if has_activity => {
-            let previous = state.selected;
-            state.selected = state.selected.saturating_sub(1);
-            state.activity_follow_tail = false;
-            if state.selected != previous {
-                state.reset_detail();
-            }
-            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
-        }
-        TuiAction::MoveSelectionDown if has_activity => {
-            let previous = state.selected;
-            let max = state.visible_node_count().saturating_sub(1);
-            state.selected = (state.selected + 1).min(max);
-            state.activity_follow_tail = state.selected >= max;
-            if state.selected != previous {
-                state.reset_detail();
-            }
-            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
-        }
-        TuiAction::CollapseSelected if has_activity => {
-            let previous_selection = state.selected_activity_id();
-            if let Some(id) = state.visible_node_id_at(state.selected)
-                && state.has_activity_children(&id)
-                && state.expanded.remove(&id)
-            {
-                state.invalidate_activity_render_cache();
-            }
-            state.normalize_selection_after_visible_change(previous_selection);
-            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
-        }
-        TuiAction::ExpandSelected if has_activity => {
-            let previous_selection = state.selected_activity_id();
-            if let Some(id) = state.visible_node_id_at(state.selected)
-                && state.has_activity_children(&id)
-                && state.expanded.insert(id)
-            {
-                state.invalidate_activity_render_cache();
-            }
-            state.normalize_selection_after_visible_change(previous_selection);
-            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
-        }
-        TuiAction::ExpandAll if has_activity => {
-            let previous_selection = state.selected_activity_id();
-            for id in state.visible_activity_ids() {
-                state.expanded.insert(id);
-            }
-            state.invalidate_activity_render_cache();
-            state.normalize_selection_after_visible_change(previous_selection);
-            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
-        }
-        TuiAction::CollapseAll if has_activity => {
-            let previous_selection = state.selected_activity_id();
-            state.expanded.clear();
-            state.invalidate_activity_render_cache();
-            state.normalize_selection_after_visible_change(previous_selection);
-            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
-        }
-        TuiAction::SelectFailed if has_activity => {
-            select_status(state, crate::output::ActivityStatus::Failed);
-            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
-        }
-        TuiAction::SelectRunning if has_activity => {
-            select_status(state, crate::output::ActivityStatus::Running);
-            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
-        }
-        TuiAction::ScrollDetailUp => {
-            state.scroll_detail_up_by(1, detail_viewport.visible_rows, detail_viewport.wrap_width);
-        }
-        TuiAction::ScrollDetailDown => {
-            state.scroll_detail_down_by(
-                1,
-                detail_viewport.visible_rows,
-                detail_viewport.wrap_width,
-            );
-        }
-        TuiAction::ScrollTranscriptUp => {
-            state.scroll_transcript_up_by(
-                1,
-                transcript_viewport.visible_rows,
-                transcript_viewport.wrap_width,
-            );
-        }
-        TuiAction::ScrollTranscriptDown => {
-            state.scroll_transcript_down_by(
-                1,
-                transcript_viewport.visible_rows,
-                transcript_viewport.wrap_width,
-            );
-        }
-        TuiAction::MovePromptCursorLeft => {
-            state.move_prompt_cursor_left(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
-        }
-        TuiAction::MovePromptCursorRight => {
-            state.move_prompt_cursor_right(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
-        }
-        TuiAction::MovePromptCursorUp => {
-            state.move_prompt_cursor_up(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
-        }
-        TuiAction::MovePromptCursorDown => {
-            state.move_prompt_cursor_down(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
-        }
-        TuiAction::UndoPrompt => {
-            state.undo_prompt_edit();
-        }
-        TuiAction::RedoPrompt => {
-            state.redo_prompt_edit();
-        }
-        TuiAction::MovePromptWordLeft => {
-            state.move_prompt_word_left(prompt_viewport.visible_rows, prompt_viewport.wrap_width);
-        }
-        TuiAction::MovePromptWordRight => {
-            state.move_prompt_word_right(prompt_viewport.visible_rows, prompt_viewport.wrap_width);
-        }
-        TuiAction::DeletePromptWord => {
-            state.delete_prompt_word();
-        }
-        TuiAction::DeletePromptNextWord => {
-            state.delete_prompt_next_word();
-        }
-        TuiAction::ExtendPromptSelectionLeft => {
-            state.extend_prompt_selection_left(
-                prompt_viewport.visible_rows,
-                prompt_viewport.wrap_width,
-            );
-        }
-        TuiAction::ExtendPromptSelectionRight => {
-            state.extend_prompt_selection_right(
-                prompt_viewport.visible_rows,
-                prompt_viewport.wrap_width,
-            );
-        }
-        TuiAction::ExtendPromptSelectionUp => {
-            state.extend_prompt_selection_up(
-                prompt_viewport.visible_rows,
-                prompt_viewport.wrap_width,
-            );
-        }
-        TuiAction::ExtendPromptSelectionDown => {
-            state.extend_prompt_selection_down(
-                prompt_viewport.visible_rows,
-                prompt_viewport.wrap_width,
-            );
-        }
-        TuiAction::SelectAllPrompt => state.select_all_prompt(),
-        _ => {}
+    let (action, display) = command.into_parts();
+    if let Some(display) = display {
+        let _ = crate::tui::controller::apply_display_command_for_test(
+            display,
+            state,
+            autocomplete_candidates,
+        );
     }
-    InputAction::None
+    action
 }
 
-fn select_status(state: &mut MissionControlState, status: crate::output::ActivityStatus) {
-    let visible_ids = state.visible_activity_ids();
-    for (index, id) in visible_ids.iter().enumerate() {
-        let selected = state.nodes.get(id).is_some_and(|node| {
-            node.status == status
-                || (status == crate::output::ActivityStatus::Running
-                    && node.status == crate::output::ActivityStatus::Writing)
-        });
-        if selected {
-            if state.selected != index {
-                state.selected = index;
-                state.activity_follow_tail = index >= visible_ids.len().saturating_sub(1);
-                state.reset_detail();
-            }
-            break;
-        }
-    }
+#[cfg(test)]
+pub(crate) fn handle_key_with_all_viewports(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewports: KeyViewports,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputAction {
+    apply_test_command(
+        classify_key_with_all_viewports(key, state, viewports, autocomplete_candidates),
+        state,
+        autocomplete_candidates,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn handle_key_at(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewports: KeyViewports,
+    autocomplete_candidates: &[AutocompleteCandidate],
+    now: Instant,
+) -> InputAction {
+    apply_test_command(
+        classify_key_at(key, state, viewports, autocomplete_candidates, now),
+        state,
+        autocomplete_candidates,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn handle_key_with_viewports(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    prompt_viewport: Option<PromptViewport>,
+    transcript_viewport: Option<TranscriptViewport>,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputAction {
+    apply_test_command(
+        classify_key_with_all_viewports(
+            key,
+            state,
+            KeyViewports {
+                prompt: prompt_viewport,
+                transcript: transcript_viewport,
+                ..KeyViewports::default()
+            },
+            autocomplete_candidates,
+        ),
+        state,
+        autocomplete_candidates,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn handle_paste_with_viewport(
+    text: &str,
+    state: &mut MissionControlState,
+    prompt_viewport: Option<PromptViewport>,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputAction {
+    apply_test_command(
+        classify_paste_with_all_viewports(
+            text,
+            state,
+            KeyViewports {
+                prompt: prompt_viewport,
+                ..KeyViewports::default()
+            },
+            autocomplete_candidates,
+        ),
+        state,
+        autocomplete_candidates,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn take_prompt_action(state: &mut MissionControlState) -> InputAction {
+    handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), state)
+}
+
+pub(crate) fn modal_field_accepts_paste(state: &MissionControlState) -> bool {
+    state.modals.custom_provider_setup.is_some() || state.modals.active_login.is_some()
+}
+
+pub(crate) fn input_accepts_paste(state: &MissionControlState) -> bool {
+    modal_field_accepts_paste(state) || prompt_accepts_paste(state)
+}
+
+pub(crate) fn prompt_accepts_paste(state: &MissionControlState) -> bool {
+    state.is_prompt_focused()
+        && !state.session_picker_visible()
+        && !state.skills_modal_visible()
+        && !state.mcp_modal_visible()
+        && !state.tools_modal_visible()
+        && !state.subagents_modal_visible()
+        && !state.models_modal_visible()
+        && !state.theme_picker_visible()
+        && !state.system_prompt_modal_visible()
+        && !state.usage_modal_visible()
+        && !state.rewind_modal_visible()
+        && state.modals.logout_confirmation.is_none()
+        && state
+            .modals
+            .custom_provider_replacement_confirmation
+            .is_none()
+        && state.modals.custom_provider_setup.is_none()
+        && state.modals.active_login.is_none()
+        && state.modals.login_picker.is_none()
+        && state.modals.model_picker.is_none()
 }
 
 #[cfg(test)]
