@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Reused validated session replay between automatic compaction projection and parent or child execution, halving scans and replay builds in the growing-session benchmark while preserving mutation invalidation and replay diagnostics.
+- Reused incremental deterministic token projection for continuation auto-compaction checks, avoiding repeated full-history and tool-schema projection while preserving steering decisions and calibrated hard-budget accounting.
 - Cached `repo_map` tree-sitter queries by language and reused parsers within each invocation, reducing the measured 1,000-file release benchmark from about 2.7 seconds to about 30 milliseconds while preserving output and metadata.
 - Split the Anthropic SSE stream parser and its focused protocol tests into a dedicated provider module without changing request or stream behavior.
 
