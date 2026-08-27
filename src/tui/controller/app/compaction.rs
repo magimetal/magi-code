@@ -206,6 +206,7 @@ impl MissionControlApp {
             login_manual: None,
             outcome,
             outcome_reconciled: false,
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             steering: crate::agent::steering::AgentSteering::new(),
             accepts_steering: false,
         });

@@ -1,10 +1,11 @@
 use super::{
-    ACTIVE_LOGIN_MODAL, CONFIRMATION_MODAL, CUSTOM_PROVIDER_REPLACEMENT_MODAL,
-    CUSTOM_PROVIDER_SETUP_MODAL, PICKER_MODAL, draw_modal_panel, picker_modal_list_area,
+    CONFIRMATION_MODAL, CONNECT_PROVIDER_MODAL, PICKER_MODAL, draw_modal_panel, modal_text_area,
+    picker_modal_list_area,
 };
 use crate::tui::{
     PADDED_INLINE_SEPARATOR,
-    state::{AuthPickerMode, CustomProviderSetupStep, MissionControlState},
+    single_line_field::SingleLineField,
+    state::{ConnectProviderField, ConnectProviderStage, MissionControlState},
 };
 use ratatui::{
     Frame,
@@ -13,41 +14,533 @@ use ratatui::{
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
 use tui_scrollview::{ScrollView, ScrollbarVisibility};
-
-pub(crate) fn auth_picker_list_area(area: Rect, has_notice: bool) -> Option<Rect> {
-    let header_rows = 1 + u16::from(has_notice);
-    picker_modal_list_area(area, "Login Providers", header_rows)
+pub(crate) fn connect_provider_choice_list_area(area: Rect) -> Option<Rect> {
+    let text_area = modal_text_area(area, "Connect Provider", CONNECT_PROVIDER_MODAL)?;
+    if text_area.height <= 2 {
+        return None;
+    }
+    let list_y = text_area.y.saturating_add(2);
+    let list_height = text_area
+        .y
+        .saturating_add(text_area.height)
+        .saturating_sub(list_y);
+    (list_height > 0).then_some(Rect::new(text_area.x, list_y, text_area.width, list_height))
 }
 
-pub(in crate::tui::render) fn draw_login_picker(
+pub(in crate::tui::render) fn draw_connect_provider(
     frame: &mut Frame<'_>,
     area: Rect,
     state: &MissionControlState,
 ) {
-    let Some(picker) = &state.modals.login_picker else {
+    let Some(connect) = &state.modals.connect_provider else {
         return;
     };
     let theme = state.theme;
-    let title = if picker.mode == AuthPickerMode::Logout {
-        "Logout Providers"
-    } else {
-        "Login Providers"
-    };
-    let Some(text_area) = draw_modal_panel(frame, area, title, PICKER_MODAL, theme) else {
+    let Some(text_area) = draw_modal_panel(
+        frame,
+        area,
+        "Connect Provider",
+        CONNECT_PROVIDER_MODAL,
+        theme,
+    ) else {
         return;
     };
     if text_area.height == 0 {
         return;
     }
-    let help = if picker.mode == AuthPickerMode::Logout {
-        "[Enter] remove local auth  [Esc] cancel"
-    } else {
-        "[Enter] connect  [Esc] cancel"
-    };
+    match connect.stage {
+        ConnectProviderStage::ChooseProvider => {
+            draw_connect_provider_choice(frame, text_area, connect, state)
+        }
+        ConnectProviderStage::ConfigureCustom => {
+            draw_connect_provider_custom(frame, text_area, connect, theme)
+        }
+        ConnectProviderStage::AnthropicGuidance => {
+            draw_connect_provider_guidance(frame, text_area, connect, theme)
+        }
+        ConnectProviderStage::OAuth => {
+            draw_connect_provider_oauth(frame, text_area, connect, theme)
+        }
+        ConnectProviderStage::ReplacementConfirmation => {
+            draw_connect_provider_replacement(frame, text_area, connect, theme)
+        }
+        ConnectProviderStage::Saving => draw_connect_provider_message(
+            frame,
+            text_area,
+            "Saving provider configuration…",
+            "Saving is in progress. Please wait while provider metadata is written outside the UI thread.",
+            None,
+            theme,
+        ),
+        ConnectProviderStage::Success => draw_connect_provider_message(
+            frame,
+            text_area,
+            "Provider connected",
+            connect
+                .success
+                .as_deref()
+                .unwrap_or("Provider configuration is ready."),
+            Some("[Enter] close  [Esc] close"),
+            theme,
+        ),
+        ConnectProviderStage::Error => draw_connect_provider_message(
+            frame,
+            text_area,
+            "Connection failed",
+            connect
+                .error
+                .as_deref()
+                .unwrap_or("The provider could not be connected."),
+            Some("[Enter] retry  [Backspace] back  [Esc] close"),
+            theme,
+        ),
+    }
+}
+
+fn draw_connect_provider_choice(
+    frame: &mut Frame<'_>,
+    text_area: Rect,
+    connect: &crate::tui::state::ConnectProviderState,
+    state: &MissionControlState,
+) {
+    let theme = state.theme;
     frame.render_widget(
         Paragraph::new(super::super::hotkey_line_with_theme(
             theme,
-            help,
+            "Choose a provider  [Up]/[Down] move  [Enter] connect  [Esc] cancel",
+            theme.pane(),
+        ))
+        .style(theme.pane()),
+        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+    );
+    if text_area.height < 3 {
+        return;
+    }
+    if let Some(notice) = &connect.notice {
+        frame.render_widget(
+            Paragraph::new(notice.clone()).style(theme.muted(false)),
+            Rect::new(
+                text_area.x,
+                text_area.y.saturating_add(1),
+                text_area.width,
+                1,
+            ),
+        );
+    }
+    let list_y = text_area.y.saturating_add(2);
+    let list_height = text_area
+        .y
+        .saturating_add(text_area.height)
+        .saturating_sub(list_y);
+    let list_area = Rect::new(text_area.x, list_y, text_area.width, list_height);
+    if list_height == 0 || list_area.width == 0 {
+        return;
+    }
+    let list_height = list_area.height;
+    if list_height == 0 || list_area.width == 0 {
+        return;
+    }
+    if connect.entries.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No providers available").style(theme.pane()),
+            list_area,
+        );
+        return;
+    }
+    let content_height =
+        super::super::usize_to_u16_saturating(connect.entries.len().max(usize::from(list_height)));
+    let content_width = super::super::scroll_view_content_width(list_area);
+    if content_width == 0 {
+        return;
+    }
+    let mut view = ScrollView::new(Size::new(content_width, content_height))
+        .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
+        .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
+    let items = connect
+        .entries
+        .iter()
+        .map(|entry| {
+            ListItem::new(Line::from(vec![Span::raw(format!(
+                "{} ({}) [{}]{PADDED_INLINE_SEPARATOR}{}",
+                entry.label, entry.id, entry.status, entry.description
+            ))]))
+        })
+        .collect::<Vec<_>>();
+    let mut list_state = ListState::default().with_selected(Some(connect.selected));
+    view.render_stateful_widget(
+        List::new(items)
+            .style(theme.pane())
+            .highlight_style(theme.selection())
+            .highlight_symbol("> "),
+        Rect::new(0, 0, content_width, content_height),
+        &mut list_state,
+    );
+    frame.render_stateful_widget(
+        view,
+        list_area,
+        &mut *state.scroll_views.connect_provider.borrow_mut(),
+    );
+}
+
+fn draw_connect_provider_custom(
+    frame: &mut Frame<'_>,
+    text_area: Rect,
+    connect: &crate::tui::state::ConnectProviderState,
+    theme: crate::tui::theme::MissionControlTheme,
+) {
+    let api_key_env_var_is_secret =
+        crate::config::looks_like_secret_value(connect.api_key_env_var.value());
+    let displayed_api_key_env_var = if api_key_env_var_is_secret {
+        let mut masked = SingleLineField::redacted();
+        masked.set_value(connect.api_key_env_var.value());
+        masked
+    } else {
+        connect.api_key_env_var.clone()
+    };
+
+    let bottom = text_area.y.saturating_add(text_area.height);
+    frame.render_widget(
+        Paragraph::new("Configure custom provider metadata (no API key value is requested).")
+            .style(theme.pane()),
+        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+    );
+    if text_area.height < 2 {
+        return;
+    }
+    let footer_y = bottom.saturating_sub(1);
+    frame.render_widget(
+        Paragraph::new(super::super::hotkey_line_with_theme(
+            theme,
+            "[Tab] next field  [Shift-Tab] previous  [Enter] save  [Esc] cancel",
+            theme.pane(),
+        ))
+        .style(theme.pane()),
+        Rect::new(text_area.x, footer_y, text_area.width, 1),
+    );
+    if text_area.height < 3 {
+        return;
+    }
+    let status_y = bottom.saturating_sub(2);
+    let (status, status_is_error) = if api_key_env_var_is_secret {
+        (
+            "Error: API key environment variable name looks like a secret value; enter a variable name such as CUSTOM_PROVIDER_API_KEY".to_string(),
+            true,
+        )
+    } else if let Some(error) = connect.error.as_deref() {
+        (
+            format!("Error: {}", crate::output::redact_sensitive_text(error)),
+            true,
+        )
+    } else if let Some(id) = connect.provider_id.as_deref() {
+        (format!("Provider ID: {id}"), false)
+    } else {
+        ("Provider ID: derived from the label".to_string(), false)
+    };
+    frame.render_widget(
+        Paragraph::new(status).style(if status_is_error {
+            theme.transcript_error_body()
+        } else {
+            theme.pane()
+        }),
+        Rect::new(text_area.x, status_y, text_area.width, 1),
+    );
+    let fields_y = text_area.y.saturating_add(1);
+    let available = status_y.saturating_sub(fields_y);
+    if available == 0 || text_area.width == 0 {
+        return;
+    }
+    let fields = [
+        (
+            ConnectProviderField::Label,
+            &connect.label,
+            "Provider label",
+            "e.g. Local Llama",
+        ),
+        (
+            ConnectProviderField::BaseUrl,
+            &connect.base_url,
+            "Base URL",
+            "https://provider.example/v1",
+        ),
+        (
+            ConnectProviderField::ApiKeyEnvVar,
+            &displayed_api_key_env_var,
+            "API key environment variable",
+            "optional, e.g. PROVIDER_API_KEY",
+        ),
+    ];
+
+    if available >= 9 {
+        for (index, (field_kind, field, label, placeholder)) in fields.iter().enumerate() {
+            field.render(
+                frame,
+                Rect::new(
+                    text_area.x,
+                    fields_y.saturating_add((index as u16).saturating_mul(3)),
+                    text_area.width,
+                    3,
+                ),
+                label,
+                placeholder,
+                connect.selected_field == *field_kind,
+                theme,
+            );
+        }
+    } else {
+        let (field_kind, field, label, placeholder) = fields
+            .iter()
+            .find(|(field_kind, _, _, _)| *field_kind == connect.selected_field)
+            .unwrap_or(&fields[0]);
+        field.render(
+            frame,
+            Rect::new(text_area.x, fields_y, text_area.width, available.min(3)),
+            label,
+            placeholder,
+            connect.selected_field == *field_kind,
+            theme,
+        );
+    }
+}
+
+fn draw_connect_provider_guidance(
+    frame: &mut Frame<'_>,
+    text_area: Rect,
+    connect: &crate::tui::state::ConnectProviderState,
+    theme: crate::tui::theme::MissionControlTheme,
+) {
+    let lines = vec![
+        Line::from(Span::raw("Anthropic uses an API key from the environment.")),
+        Line::from(Span::raw(
+            "The key is never requested or stored by this modal.",
+        )),
+        Line::from(Span::raw(format!(
+            "Set/export the key, then reopen /login: {}",
+            connect.instructions
+        ))),
+        Line::from(Span::raw("")),
+        super::super::hotkey_line_with_theme(
+            theme,
+            "[Enter] back to providers  [Esc] close",
+            theme.pane(),
+        ),
+    ];
+    frame.render_widget(
+        Paragraph::new(lines)
+            .style(theme.pane())
+            .wrap(Wrap { trim: false }),
+        text_area,
+    );
+}
+
+fn draw_connect_provider_oauth(
+    frame: &mut Frame<'_>,
+    text_area: Rect,
+    connect: &crate::tui::state::ConnectProviderState,
+    theme: crate::tui::theme::MissionControlTheme,
+) {
+    let bottom = text_area.y.saturating_add(text_area.height);
+    if text_area.height < 2 {
+        frame.render_widget(
+            Paragraph::new("Starting OAuth login…").style(theme.pane()),
+            text_area,
+        );
+        return;
+    }
+    let footer_y = bottom.saturating_sub(1);
+    frame.render_widget(
+        Paragraph::new(super::super::hotkey_line_with_theme(
+            theme,
+            "[Ctrl-Y] copy URL  [Ctrl-O] open browser  [Esc] cancel",
+            theme.pane(),
+        ))
+        .style(theme.pane()),
+        Rect::new(text_area.x, footer_y, text_area.width, 1),
+    );
+    if text_area.height < 6 {
+        let lines = if connect.instructions.is_empty() {
+            vec![Line::from(Span::raw("Waiting for OAuth instructions…"))]
+        } else {
+            connect
+                .instructions
+                .lines()
+                .map(|line| Line::from(Span::raw(line.to_string())))
+                .collect()
+        };
+        frame.render_widget(
+            Paragraph::new(lines)
+                .style(theme.pane())
+                .wrap(Wrap { trim: false }),
+            Rect::new(
+                text_area.x,
+                text_area.y,
+                text_area.width,
+                footer_y.saturating_sub(text_area.y),
+            ),
+        );
+        return;
+    }
+    let field_y = bottom.saturating_sub(4);
+    let notice_y = field_y.saturating_sub(1);
+    let mut lines = Vec::new();
+    if connect.url.is_empty() {
+        lines.extend(
+            connect
+                .instructions
+                .lines()
+                .map(|line| Line::from(Span::raw(line.to_string()))),
+        );
+    } else {
+        lines.extend([
+            Line::from(Span::raw("Open the URL in your browser, or use [Ctrl-O].")),
+            Line::from(Span::raw(
+                "If needed, paste the redirect URL or authorization code below.",
+            )),
+        ]);
+        lines.extend(wrapped_prefixed_lines(
+            "URL: ",
+            &connect.url,
+            text_area.width.max(1),
+        ));
+    }
+    frame.render_widget(
+        Paragraph::new(lines)
+            .style(theme.pane())
+            .wrap(Wrap { trim: false }),
+        Rect::new(
+            text_area.x,
+            text_area.y,
+            text_area.width,
+            notice_y.saturating_sub(text_area.y),
+        ),
+    );
+    frame.render_widget(
+        Paragraph::new("Manual fallback is transient and redacted.").style(theme.pane()),
+        Rect::new(text_area.x, notice_y, text_area.width, 1),
+    );
+    connect.fallback_input.render(
+        frame,
+        Rect::new(text_area.x, field_y, text_area.width, 3),
+        "OAuth redirect or code",
+        "paste redirect URL or authorization code",
+        true,
+        theme,
+    );
+}
+
+fn draw_connect_provider_replacement(
+    frame: &mut Frame<'_>,
+    text_area: Rect,
+    connect: &crate::tui::state::ConnectProviderState,
+    theme: crate::tui::theme::MissionControlTheme,
+) {
+    let Some(replacement) = &connect.replacement else {
+        return;
+    };
+    let lines = vec![
+        Line::from(Span::raw(format!(
+            "Replace {} ({}) with this metadata?",
+            replacement.existing_label, replacement.provider_id
+        ))),
+        Line::from(Span::raw(format!("New label: {}", replacement.label))),
+        Line::from(Span::raw(format!("New base URL: {}", replacement.base_url))),
+        Line::from(Span::raw(format!(
+            "API key env var: {}",
+            replacement
+                .api_key_env_var
+                .as_deref()
+                .map(safe_api_key_env_var_display)
+                .unwrap_or("not required")
+        ))),
+        Line::from(Span::raw("")),
+        super::super::hotkey_line_with_theme(
+            theme,
+            "[Enter] replace  [Esc] back to form",
+            theme.pane(),
+        ),
+    ];
+    frame.render_widget(
+        Paragraph::new(lines)
+            .style(theme.pane())
+            .wrap(Wrap { trim: false }),
+        text_area,
+    );
+}
+
+fn draw_connect_provider_message(
+    frame: &mut Frame<'_>,
+    text_area: Rect,
+    heading: &str,
+    message: &str,
+    footer: Option<&str>,
+    theme: crate::tui::theme::MissionControlTheme,
+) {
+    if text_area.height == 0 {
+        return;
+    }
+    let bottom = text_area.y.saturating_add(text_area.height);
+    let footer_y = bottom.saturating_sub(1);
+    let has_footer = footer.is_some() && text_area.height >= 2;
+    if has_footer {
+        frame.render_widget(
+            Paragraph::new(super::super::hotkey_line_with_theme(
+                theme,
+                footer.unwrap_or_default(),
+                theme.pane(),
+            ))
+            .style(theme.pane()),
+            Rect::new(text_area.x, footer_y, text_area.width, 1),
+        );
+    }
+    let body_height = if has_footer {
+        footer_y.saturating_sub(text_area.y)
+    } else {
+        text_area.height
+    };
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from(Span::raw(heading)),
+            Line::from(Span::raw("")),
+            Line::from(Span::raw(message)),
+        ])
+        .style(theme.pane())
+        .wrap(Wrap { trim: false }),
+        Rect::new(text_area.x, text_area.y, text_area.width, body_height),
+    );
+}
+
+fn safe_api_key_env_var_display(value: &str) -> &str {
+    if crate::config::looks_like_secret_value(value) {
+        "<redacted>"
+    } else {
+        value
+    }
+}
+
+pub(crate) fn logout_picker_list_area(area: Rect, has_notice: bool) -> Option<Rect> {
+    let header_rows = 1 + u16::from(has_notice);
+    picker_modal_list_area(area, "Logout Providers", header_rows)
+}
+
+pub(in crate::tui::render) fn draw_logout_picker(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &MissionControlState,
+) {
+    let Some(picker) = &state.modals.logout_picker else {
+        return;
+    };
+    let theme = state.theme;
+    let Some(text_area) = draw_modal_panel(frame, area, "Logout Providers", PICKER_MODAL, theme)
+    else {
+        return;
+    };
+    if text_area.height == 0 {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new(super::super::hotkey_line_with_theme(
+            theme,
+            "[Enter] remove local auth  [Esc] cancel",
             theme.muted(false),
         ))
         .style(theme.muted(false)),
@@ -67,13 +560,16 @@ pub(in crate::tui::render) fn draw_login_picker(
         .y
         .saturating_add(text_area.height)
         .saturating_sub(list_y);
-    if list_height == 0 {
+    if list_height == 0 || text_area.width == 0 {
         return;
     }
     let content_height =
         super::super::usize_to_u16_saturating(picker.entries.len().max(usize::from(list_height)));
     let content_width =
         super::super::scroll_view_content_width(Rect::new(0, 0, text_area.width, list_height));
+    if content_width == 0 {
+        return;
+    }
     let mut view = ScrollView::new(Size::new(content_width, content_height))
         .vertical_scrollbar_visibility(ScrollbarVisibility::Always)
         .horizontal_scrollbar_visibility(ScrollbarVisibility::Never);
@@ -99,7 +595,7 @@ pub(in crate::tui::render) fn draw_login_picker(
     frame.render_stateful_widget(
         view,
         Rect::new(text_area.x, list_y, text_area.width, list_height),
-        &mut *state.scroll_views.login_picker.borrow_mut(),
+        &mut *state.scroll_views.logout_picker.borrow_mut(),
     );
 }
 
@@ -134,251 +630,6 @@ pub(in crate::tui::render) fn draw_logout_confirmation(
             .style(theme.pane())
             .wrap(Wrap { trim: false }),
         text_area,
-    );
-}
-
-pub(in crate::tui::render) fn draw_custom_provider_replacement_confirmation(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &MissionControlState,
-) {
-    let Some(confirmation) = &state.modals.custom_provider_replacement_confirmation else {
-        return;
-    };
-    let theme = state.theme;
-    let Some(text_area) = draw_modal_panel(
-        frame,
-        area,
-        "Replace Custom Provider",
-        CUSTOM_PROVIDER_REPLACEMENT_MODAL,
-        theme,
-    ) else {
-        return;
-    };
-    let lines = vec![
-        Line::from(Span::raw(format!(
-            "Replace {} ({}) with new metadata?",
-            confirmation.existing_label, confirmation.provider_id
-        ))),
-        Line::from(Span::raw("")),
-        Line::from(Span::raw(format!("New label: {}", confirmation.label))),
-        Line::from(Span::raw(format!(
-            "New base URL: {}",
-            confirmation.base_url
-        ))),
-        Line::from(Span::raw(format!(
-            "API key: {}",
-            confirmation
-                .api_key_env_var
-                .as_deref()
-                .unwrap_or("not required")
-        ))),
-        Line::from(Span::raw("")),
-        super::super::hotkey_line_with_theme(theme, "[Enter] replace   [Esc] cancel", theme.pane()),
-    ];
-    frame.render_widget(
-        Paragraph::new(lines)
-            .style(theme.pane())
-            .wrap(Wrap { trim: false }),
-        text_area,
-    );
-}
-
-pub(in crate::tui::render) fn draw_custom_provider_setup(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &MissionControlState,
-) {
-    let Some(setup) = &state.modals.custom_provider_setup else {
-        return;
-    };
-    let theme = state.theme;
-    let Some(text_area) = draw_modal_panel(
-        frame,
-        area,
-        "Set up custom provider",
-        CUSTOM_PROVIDER_SETUP_MODAL,
-        theme,
-    ) else {
-        return;
-    };
-    if text_area.height == 0 {
-        return;
-    }
-    let (step_count, step_label, field_label, placeholder, help, field) = match setup.step {
-        CustomProviderSetupStep::Label => (
-            "1/3",
-            "Provider label",
-            "Label",
-            "e.g. Local Llama",
-            "Type a readable name. Provider ID is derived automatically.",
-            &setup.label,
-        ),
-        CustomProviderSetupStep::BaseUrl => (
-            "2/3",
-            "Base URL",
-            "Base URL",
-            "https://provider.example/v1",
-            "Use an API root URL (e.g. /v1, /v4). https:// is required except localhost http://.",
-            &setup.base_url,
-        ),
-        CustomProviderSetupStep::ApiKeyEnvVar => (
-            "3/3",
-            "API key environment variable",
-            "Env var name",
-            "optional, e.g. PROVIDER_API_KEY",
-            "Optional. Enter a variable name only, or leave blank for no auth.",
-            &setup.api_key_env_var,
-        ),
-    };
-    frame.render_widget(
-        Paragraph::new(format!("Step {step_count} {step_label}")).style(theme.pane()),
-        Rect::new(text_area.x, text_area.y, text_area.width, 1),
-    );
-    if text_area.height < 4 {
-        return;
-    }
-    field.render(
-        frame,
-        Rect::new(
-            text_area.x,
-            text_area.y.saturating_add(1),
-            text_area.width,
-            3,
-        ),
-        field_label,
-        placeholder,
-        true,
-        theme,
-    );
-
-    let preview = setup
-        .provider_id
-        .as_deref()
-        .map(|id| format!("Provider ID: {id}"))
-        .unwrap_or_else(|| "Provider ID: derived after valid label".to_string());
-    let api_mode = if setup.step == CustomProviderSetupStep::ApiKeyEnvVar
-        && setup.api_key_env_var.value().trim().is_empty()
-    {
-        "Auth mode: API key not required; no Authorization header will be sent."
-    } else {
-        "Auth mode: env-var backed when a variable name is provided."
-    };
-    let mut lines = vec![Line::from(Span::raw(help)), Line::from(Span::raw(preview))];
-    if matches!(setup.step, CustomProviderSetupStep::ApiKeyEnvVar) {
-        lines.push(Line::from(Span::raw(api_mode)));
-    }
-    if let Some(error) = &setup.error {
-        lines.push(Line::from(Span::raw(format!("Error: {error}"))));
-    }
-    lines.extend([
-        super::super::hotkey_line_with_theme(
-            theme,
-            "[Enter/Tab] continue/save  [Shift-Tab] back  [Esc] cancel",
-            theme.pane(),
-        ),
-        Line::from(Span::raw(
-            "Saved config stores metadata only; never enter an API-key value.",
-        )),
-    ]);
-    let details_y = text_area.y.saturating_add(4);
-    frame.render_widget(
-        Paragraph::new(lines)
-            .style(theme.pane())
-            .wrap(Wrap { trim: false }),
-        Rect::new(
-            text_area.x,
-            details_y,
-            text_area.width,
-            text_area
-                .y
-                .saturating_add(text_area.height)
-                .saturating_sub(details_y),
-        ),
-    );
-}
-
-pub(in crate::tui::render) fn draw_active_login(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &MissionControlState,
-) {
-    let Some(login) = &state.modals.active_login else {
-        return;
-    };
-    let theme = state.theme;
-    let Some(text_area) =
-        draw_modal_panel(frame, area, "OpenAI Codex Login", ACTIVE_LOGIN_MODAL, theme)
-    else {
-        return;
-    };
-    if text_area.height < 5 {
-        return;
-    }
-
-    let bottom = text_area.y.saturating_add(text_area.height);
-    let controls_y = bottom.saturating_sub(1);
-    let field_y = controls_y.saturating_sub(3);
-    let notice_y = field_y.saturating_sub(1);
-    let mut lines = vec![super::super::hotkey_line_with_theme(
-        theme,
-        "[Ctrl-Y] copy URL  [Ctrl-O] open browser  [Esc] cancel",
-        theme.pane(),
-    )];
-    if login.url.is_empty() {
-        lines.extend(
-            login
-                .instructions
-                .lines()
-                .map(|line| Line::from(Span::raw(line.to_string()))),
-        );
-    } else {
-        lines.extend([
-            super::super::hotkey_line_with_theme(
-                theme,
-                "Open this URL in your browser, or use [Ctrl-O].",
-                theme.pane(),
-            ),
-            Line::from(Span::raw(
-                "If needed, paste the redirect URL or authorization code below.",
-            )),
-        ]);
-        lines.extend(wrapped_prefixed_lines(
-            "URL: ",
-            &login.url,
-            text_area.width.max(1),
-        ));
-    }
-    frame.render_widget(
-        Paragraph::new(lines)
-            .style(theme.pane())
-            .wrap(Wrap { trim: false }),
-        Rect::new(
-            text_area.x,
-            text_area.y,
-            text_area.width,
-            notice_y.saturating_sub(text_area.y),
-        ),
-    );
-    frame.render_widget(
-        Paragraph::new("Manual fallback input is transient and redacted.").style(theme.pane()),
-        Rect::new(text_area.x, notice_y, text_area.width, 1),
-    );
-    login.fallback_input.render(
-        frame,
-        Rect::new(text_area.x, field_y, text_area.width, 3),
-        "OAuth redirect or code",
-        "paste redirect URL or authorization code",
-        true,
-        theme,
-    );
-    frame.render_widget(
-        Paragraph::new(super::super::hotkey_line_with_theme(
-            theme,
-            "[Enter] submit fallback  [Esc] cancel without writing credentials",
-            theme.pane(),
-        )),
-        Rect::new(text_area.x, controls_y, text_area.width, 1),
     );
 }
 

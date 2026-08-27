@@ -2,7 +2,7 @@ use super::{
     InputAction, PickerViewport, SessionPickerViewport, SystemPromptViewport,
     printable_char_for_text_input,
 };
-use crate::tui::state::{AuthPickerMode, MissionControlState};
+use crate::tui::state::{ConnectProviderStage, MissionControlState};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Debug, Clone, Copy)]
@@ -10,7 +10,8 @@ pub(super) struct ModalKeyViewports {
     pub(super) system_prompt: SystemPromptViewport,
     pub(super) rewind_modal: SystemPromptViewport,
     pub(super) usage_modal: SystemPromptViewport,
-    pub(super) login_picker: PickerViewport,
+    pub(super) connect_provider: PickerViewport,
+    pub(super) logout_picker: PickerViewport,
     pub(super) model_picker: PickerViewport,
     pub(super) sessions_modal: SessionPickerViewport,
     pub(super) models_modal: PickerViewport,
@@ -66,28 +67,24 @@ pub(super) fn handle_modal_key(
         return Some(handle_rewind_modal_key(key, state, viewports.rewind_modal));
     }
 
+    if state.modals.connect_provider.is_some() {
+        return Some(handle_connect_provider_key(
+            key,
+            state,
+            viewports.connect_provider,
+        ));
+    }
+
     if state.modals.logout_confirmation.is_some() {
         return Some(handle_logout_confirmation_key(key, state));
     }
 
-    if state
-        .modals
-        .custom_provider_replacement_confirmation
-        .is_some()
-    {
-        return Some(handle_custom_provider_replacement_key(key, state));
-    }
-
-    if state.modals.custom_provider_setup.is_some() {
-        return Some(handle_custom_provider_setup_key(key, state));
-    }
-
-    if state.modals.active_login.is_some() {
-        return Some(handle_active_login_key(key, state));
-    }
-
-    if state.modals.login_picker.is_some() {
-        return Some(handle_login_picker_key(key, state, viewports.login_picker));
+    if state.modals.logout_picker.is_some() {
+        return Some(handle_logout_picker_key(
+            key,
+            state,
+            viewports.logout_picker,
+        ));
     }
 
     if state.modals.model_picker.is_some() {
@@ -98,6 +95,100 @@ pub(super) fn handle_modal_key(
     }
 
     None
+}
+
+fn handle_connect_provider_key(
+    key: KeyEvent,
+    state: &MissionControlState,
+    viewport: PickerViewport,
+) -> InputAction {
+    let Some(stage) = state
+        .modals
+        .connect_provider
+        .as_ref()
+        .map(|connect| connect.stage)
+    else {
+        return InputAction::None;
+    };
+    match stage {
+        ConnectProviderStage::ChooseProvider => match (key.code, key.modifiers) {
+            (KeyCode::Up, KeyModifiers::NONE) => {
+                InputAction::MoveConnectProviderUp(viewport.visible_rows as usize)
+            }
+            (KeyCode::Down, KeyModifiers::NONE) => {
+                InputAction::MoveConnectProviderDown(viewport.visible_rows as usize)
+            }
+            (KeyCode::Enter, KeyModifiers::NONE) => state
+                .selected_connect_provider_id()
+                .map_or(InputAction::None, InputAction::SelectConnectProvider),
+            (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelConnectProvider,
+            _ => InputAction::None,
+        },
+        ConnectProviderStage::ConfigureCustom => match (key.code, key.modifiers) {
+            (KeyCode::Tab, KeyModifiers::NONE) => InputAction::FocusNextConnectProviderField,
+            (KeyCode::BackTab, modifiers)
+                if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+            {
+                InputAction::FocusPreviousConnectProviderField
+            }
+            (KeyCode::Enter, KeyModifiers::NONE) => InputAction::SubmitConnectProviderStep,
+            (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelConnectProvider,
+            (KeyCode::Backspace, KeyModifiers::NONE) => InputAction::BackspaceConnectProviderField,
+            (KeyCode::Delete, KeyModifiers::NONE) => InputAction::DeleteConnectProviderField,
+            (KeyCode::Left, KeyModifiers::NONE) => InputAction::MoveConnectProviderFieldLeft,
+            (KeyCode::Right, KeyModifiers::NONE) => InputAction::MoveConnectProviderFieldRight,
+            (KeyCode::Home, KeyModifiers::NONE) => InputAction::MoveConnectProviderFieldHome,
+            (KeyCode::End, KeyModifiers::NONE) => InputAction::MoveConnectProviderFieldEnd,
+            (KeyCode::Char(_), _) => printable_char_for_text_input(key)
+                .map_or(InputAction::None, InputAction::InsertConnectProviderChar),
+            _ => InputAction::None,
+        },
+        ConnectProviderStage::AnthropicGuidance => match (key.code, key.modifiers) {
+            (KeyCode::Enter, KeyModifiers::NONE) => InputAction::BackConnectProvider,
+            (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelConnectProvider,
+            _ => InputAction::None,
+        },
+        ConnectProviderStage::OAuth => match (key.code, key.modifiers) {
+            (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelConnectProvider,
+            (KeyCode::Char('y'), KeyModifiers::CONTROL) => InputAction::CopyOAuthUrl,
+            (KeyCode::Char('o'), KeyModifiers::CONTROL) => InputAction::OpenOAuthUrl,
+            (KeyCode::Enter, KeyModifiers::NONE) => state
+                .modals
+                .connect_provider
+                .as_ref()
+                .filter(|connect| !connect.fallback_input.is_empty())
+                .map_or(InputAction::None, |_| InputAction::SubmitOAuthFallback),
+            (KeyCode::Backspace, KeyModifiers::NONE) => InputAction::BackspaceConnectProviderField,
+            (KeyCode::Delete, KeyModifiers::NONE) => InputAction::DeleteConnectProviderField,
+            (KeyCode::Left, KeyModifiers::NONE) => InputAction::MoveConnectProviderFieldLeft,
+            (KeyCode::Right, KeyModifiers::NONE) => InputAction::MoveConnectProviderFieldRight,
+            (KeyCode::Home, KeyModifiers::NONE) => InputAction::MoveConnectProviderFieldHome,
+            (KeyCode::End, KeyModifiers::NONE) => InputAction::MoveConnectProviderFieldEnd,
+            (KeyCode::Char(_), _) => printable_char_for_text_input(key)
+                .map_or(InputAction::None, InputAction::InsertConnectProviderChar),
+            _ => InputAction::None,
+        },
+        ConnectProviderStage::ReplacementConfirmation => match (key.code, key.modifiers) {
+            (KeyCode::Enter, KeyModifiers::NONE) => InputAction::ConfirmConnectProviderReplacement,
+            (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelConnectProviderReplacement,
+            _ => InputAction::None,
+        },
+        ConnectProviderStage::Saving => InputAction::None,
+        ConnectProviderStage::Success => match (key.code, key.modifiers) {
+            (KeyCode::Enter | KeyCode::Esc, KeyModifiers::NONE) => {
+                InputAction::CloseConnectProvider
+            }
+            _ => InputAction::None,
+        },
+        ConnectProviderStage::Error => match (key.code, key.modifiers) {
+            (KeyCode::Enter, KeyModifiers::NONE) => InputAction::RetryConnectProvider,
+            (KeyCode::Backspace | KeyCode::Left, KeyModifiers::NONE) => {
+                InputAction::BackConnectProvider
+            }
+            (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelConnectProvider,
+            _ => InputAction::None,
+        },
+    }
 }
 
 fn handle_theme_picker_key(
@@ -552,138 +643,30 @@ fn handle_logout_confirmation_key(key: KeyEvent, state: &mut MissionControlState
     }
 }
 
-fn handle_custom_provider_replacement_key(
-    key: KeyEvent,
-    state: &mut MissionControlState,
-) -> InputAction {
-    match (key.code, key.modifiers) {
-        (KeyCode::Enter, KeyModifiers::NONE) => InputAction::ConfirmCustomProviderReplacement,
-        (KeyCode::Esc, KeyModifiers::NONE) => {
-            state.close_custom_provider_replacement_confirmation();
-            InputAction::CancelCustomProviderReplacement
-        }
-        _ => InputAction::None,
-    }
-}
-
-fn handle_custom_provider_setup_key(key: KeyEvent, state: &mut MissionControlState) -> InputAction {
-    match (key.code, key.modifiers) {
-        (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelLogin,
-        (KeyCode::Enter | KeyCode::Tab, KeyModifiers::NONE) => {
-            InputAction::SubmitCustomProviderSetupStep
-        }
-        (KeyCode::BackTab, modifiers)
-            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
-        {
-            state.custom_provider_setup_previous_step();
-            InputAction::None
-        }
-        (KeyCode::Backspace, KeyModifiers::NONE) => {
-            state.backspace_modal_field();
-            InputAction::None
-        }
-        (KeyCode::Delete, KeyModifiers::NONE) => {
-            state.delete_modal_field_forward();
-            InputAction::None
-        }
-        (KeyCode::Left, KeyModifiers::NONE) => {
-            state.move_modal_field_left();
-            InputAction::None
-        }
-        (KeyCode::Right, KeyModifiers::NONE) => {
-            state.move_modal_field_right();
-            InputAction::None
-        }
-        (KeyCode::Home, KeyModifiers::NONE) => {
-            state.move_modal_field_home();
-            InputAction::None
-        }
-        (KeyCode::End, KeyModifiers::NONE) => {
-            state.move_modal_field_end();
-            InputAction::None
-        }
-        (KeyCode::Char(_), _) => {
-            if let Some(ch) = printable_char_for_text_input(key) {
-                state.insert_modal_field_char(ch);
-            }
-            InputAction::None
-        }
-        _ => InputAction::None,
-    }
-}
-
-fn handle_active_login_key(key: KeyEvent, state: &mut MissionControlState) -> InputAction {
-    match (key.code, key.modifiers) {
-        (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelLogin,
-        (KeyCode::Char('y'), KeyModifiers::CONTROL) => InputAction::CopyLoginUrl,
-        (KeyCode::Char('o'), KeyModifiers::CONTROL) => InputAction::OpenLoginUrl,
-        (KeyCode::Enter, KeyModifiers::NONE) => state
-            .take_login_fallback_input()
-            .map_or(InputAction::None, InputAction::SubmitLoginFallback),
-        (KeyCode::Tab | KeyCode::BackTab, _) => InputAction::None,
-        (KeyCode::Backspace, KeyModifiers::NONE) => {
-            state.backspace_modal_field();
-            InputAction::None
-        }
-        (KeyCode::Delete, KeyModifiers::NONE) => {
-            state.delete_modal_field_forward();
-            InputAction::None
-        }
-        (KeyCode::Left, KeyModifiers::NONE) => {
-            state.move_modal_field_left();
-            InputAction::None
-        }
-        (KeyCode::Right, KeyModifiers::NONE) => {
-            state.move_modal_field_right();
-            InputAction::None
-        }
-        (KeyCode::Home, KeyModifiers::NONE) => {
-            state.move_modal_field_home();
-            InputAction::None
-        }
-        (KeyCode::End, KeyModifiers::NONE) => {
-            state.move_modal_field_end();
-            InputAction::None
-        }
-        (KeyCode::Char(_), _) => {
-            if let Some(ch) = printable_char_for_text_input(key) {
-                state.insert_modal_field_char(ch);
-            }
-            InputAction::None
-        }
-        _ => InputAction::None,
-    }
-}
-
-fn handle_login_picker_key(
+fn handle_logout_picker_key(
     key: KeyEvent,
     state: &mut MissionControlState,
     viewport: PickerViewport,
 ) -> InputAction {
     match (key.code, key.modifiers) {
         (KeyCode::Up, KeyModifiers::NONE) => {
-            state.login_picker_up(viewport.visible_rows as usize);
+            state.logout_picker_up(viewport.visible_rows as usize);
             InputAction::None
         }
         (KeyCode::Down, KeyModifiers::NONE) => {
-            state.login_picker_down(viewport.visible_rows as usize);
+            state.logout_picker_down(viewport.visible_rows as usize);
             InputAction::None
         }
         (KeyCode::Enter, KeyModifiers::NONE) => {
-            let mode = state.modals.login_picker.as_ref().map(|picker| picker.mode);
-            if let Some(provider_id) = state.selected_login_provider_id() {
-                state.close_login_picker();
-                if mode == Some(AuthPickerMode::Logout) {
-                    InputAction::SelectLogoutProvider(provider_id)
-                } else {
-                    InputAction::SelectLoginProvider(provider_id)
-                }
+            if let Some(provider_id) = state.selected_logout_provider_id() {
+                state.close_logout_picker();
+                InputAction::SelectLogoutProvider(provider_id)
             } else {
                 InputAction::None
             }
         }
         (KeyCode::Esc, KeyModifiers::NONE) => {
-            state.close_login_picker();
+            state.close_logout_picker();
             InputAction::None
         }
         _ => InputAction::None,

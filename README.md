@@ -86,12 +86,14 @@ magi-code
 magi-code --version
 ```
 
-Connect provider from interactive shell or environment:
+Connect a provider from the interactive shell or Mission Control:
 
 ```text
 /login
 /login openai-codex
 ```
+
+In Mission Control, `/login` opens one staged **Connect Provider** modal. It shows each provider's current status; API-key setup uses environment guidance, and custom-provider and OAuth flows never ask for an API-key value. See [Provider authentication](docs/features/provider-authentication.md) for details.
 
 ```sh
 ANTHROPIC_API_KEY="<ANTHROPIC_API_KEY>" magi-code --provider anthropic --model claude-sonnet-4-5-20250929 --print "Reply with only: ok"

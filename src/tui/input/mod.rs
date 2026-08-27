@@ -12,7 +12,10 @@ use self::keybindings::{
 };
 use super::state::{AutocompleteCandidate, MissionControlState, TuiFocusPane};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
-use std::time::{Duration, Instant};
+use std::{
+    fmt,
+    time::{Duration, Instant},
+};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PromptViewport {
@@ -154,6 +157,25 @@ const DEFAULT_SESSION_PICKER_VIEWPORT: SessionPickerViewport = SessionPickerView
     preview_visible: true,
 };
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct RedactedInputText(String);
+
+impl RedactedInputText {
+    pub(crate) fn new(text: String) -> Self {
+        Self(text)
+    }
+
+    pub(crate) fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl fmt::Debug for RedactedInputText {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("<redacted>")
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum InputAction {
     None,
@@ -174,18 +196,33 @@ pub(crate) enum InputAction {
     ToggleModelsSettingsScope,
     PrimaryAgentSelectionChanged(Option<String>),
     ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel),
-    SelectLoginProvider(String),
+    SelectConnectProvider(String),
     SelectLogoutProvider(String),
-    SubmitLoginFallback(String),
-    SubmitCustomProviderSetupStep,
-    CopyLoginUrl,
+    MoveConnectProviderUp(usize),
+    MoveConnectProviderDown(usize),
+    FocusNextConnectProviderField,
+    FocusPreviousConnectProviderField,
+    InsertConnectProviderChar(char),
+    InsertConnectProviderText(RedactedInputText),
+    BackspaceConnectProviderField,
+    DeleteConnectProviderField,
+    MoveConnectProviderFieldLeft,
+    MoveConnectProviderFieldRight,
+    MoveConnectProviderFieldHome,
+    MoveConnectProviderFieldEnd,
+    SubmitOAuthFallback,
+    SubmitConnectProviderStep,
+    CopyOAuthUrl,
     CopySelectedPrompt(String),
-    OpenLoginUrl,
-    CancelLogin,
+    OpenOAuthUrl,
+    CancelConnectProvider,
+    RetryConnectProvider,
+    BackConnectProvider,
+    CloseConnectProvider,
     ConfirmLogout(String),
     CancelLogout,
-    ConfirmCustomProviderReplacement,
-    CancelCustomProviderReplacement,
+    ConfirmConnectProviderReplacement,
+    CancelConnectProviderReplacement,
     ConfirmRewind,
     CancelRewind,
     CancelRunningPrompt,
@@ -215,7 +252,6 @@ pub(crate) fn handle_key_with_viewport(
 ) -> InputAction {
     handle_key_with_viewports(key, state, prompt_viewport, None, autocomplete_candidates)
 }
-
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct KeyViewports {
     pub(crate) prompt: Option<PromptViewport>,
@@ -225,7 +261,8 @@ pub(crate) struct KeyViewports {
     pub(crate) system_prompt: Option<SystemPromptViewport>,
     pub(crate) rewind_modal: Option<SystemPromptViewport>,
     pub(crate) usage_modal: Option<SystemPromptViewport>,
-    pub(crate) login_picker: Option<PickerViewport>,
+    pub(crate) connect_provider: Option<PickerViewport>,
+    pub(crate) logout_picker: Option<PickerViewport>,
     pub(crate) model_picker: Option<PickerViewport>,
     pub(crate) sessions_modal: Option<SessionPickerViewport>,
     pub(crate) models_modal: Option<PickerViewport>,
@@ -310,16 +347,28 @@ fn handle_paste_inner(
         return InputAction::None;
     }
     if modal_field_accepts_paste(state) {
-        state.insert_modal_field_text(text);
+        InputAction::InsertConnectProviderText(RedactedInputText::new(text.to_string()))
     } else if prompt_accepts_paste(state) {
         state.insert_prompt_str(text, viewport.visible_rows, viewport.wrap_width);
         refresh_autocomplete_after_key(state, autocomplete_candidates);
+        InputAction::None
+    } else {
+        InputAction::None
     }
-    InputAction::None
 }
 
 pub(crate) fn modal_field_accepts_paste(state: &MissionControlState) -> bool {
-    state.modals.custom_provider_setup.is_some() || state.modals.active_login.is_some()
+    state
+        .modals
+        .connect_provider
+        .as_ref()
+        .is_some_and(|connect| {
+            matches!(
+                connect.stage,
+                crate::tui::state::ConnectProviderStage::ConfigureCustom
+                    | crate::tui::state::ConnectProviderStage::OAuth
+            )
+        })
 }
 
 pub(crate) fn input_accepts_paste(state: &MissionControlState) -> bool {
@@ -339,13 +388,8 @@ pub(crate) fn prompt_accepts_paste(state: &MissionControlState) -> bool {
         && !state.usage_modal_visible()
         && !state.rewind_modal_visible()
         && state.modals.logout_confirmation.is_none()
-        && state
-            .modals
-            .custom_provider_replacement_confirmation
-            .is_none()
-        && state.modals.custom_provider_setup.is_none()
-        && state.modals.active_login.is_none()
-        && state.modals.login_picker.is_none()
+        && state.modals.connect_provider.is_none()
+        && state.modals.logout_picker.is_none()
         && state.modals.model_picker.is_none()
 }
 
@@ -387,8 +431,12 @@ fn handle_key_inner_at(
         .usage_modal
         .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
         .safe();
-    let login_picker_viewport = viewports
-        .login_picker
+    let connect_provider_viewport = viewports
+        .connect_provider
+        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
+        .safe();
+    let logout_picker_viewport = viewports
+        .logout_picker
         .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
     let model_picker_viewport = viewports
@@ -411,7 +459,8 @@ fn handle_key_inner_at(
         system_prompt: system_prompt_viewport,
         rewind_modal: rewind_modal_viewport,
         usage_modal: usage_modal_viewport,
-        login_picker: login_picker_viewport,
+        connect_provider: connect_provider_viewport,
+        logout_picker: logout_picker_viewport,
         model_picker: model_picker_viewport,
         sessions_modal: sessions_modal_viewport,
         models_modal: models_modal_viewport,

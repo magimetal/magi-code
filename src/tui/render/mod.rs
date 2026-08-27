@@ -5,17 +5,18 @@ mod prompt;
 pub(in crate::tui) mod transcript;
 
 pub(crate) use super::layout::{TuiPane, layout_for};
-#[cfg(test)]
-use super::state::CustomProviderSetupStep;
 use super::state::MissionControlState;
 use super::theme::MissionControlTheme;
 #[cfg(test)]
-pub(in crate::tui::render) use modals::{PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect};
+pub(in crate::tui::render) use modals::{
+    CONNECT_PROVIDER_MODAL, PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect,
+};
 pub(crate) use modals::{
-    auth_picker_list_area, mcp_modal_list_area, model_picker_list_area, models_modal_list_area,
-    rewind_modal_text_area, sessions_modal_areas, sessions_modal_list_area,
-    sessions_modal_preview_area, skills_modal_list_area, subagents_modal_list_area,
-    system_prompt_text_area, theme_picker_list_area, tools_modal_list_area, usage_modal_text_area,
+    connect_provider_choice_list_area, logout_picker_list_area, mcp_modal_list_area,
+    model_picker_list_area, models_modal_list_area, rewind_modal_text_area, sessions_modal_areas,
+    sessions_modal_list_area, sessions_modal_preview_area, skills_modal_list_area,
+    subagents_modal_list_area, system_prompt_text_area, theme_picker_list_area,
+    tools_modal_list_area, usage_modal_text_area,
 };
 use ratatui::{
     Frame,
@@ -353,11 +354,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     modals::draw_usage_modal(frame, frame.area(), state);
     modals::draw_model_picker(frame, frame.area(), state);
     modals::draw_theme_picker(frame, frame.area(), state);
-    modals::draw_login_picker(frame, frame.area(), state);
+    modals::draw_logout_picker(frame, frame.area(), state);
+    modals::draw_connect_provider(frame, frame.area(), state);
     modals::draw_logout_confirmation(frame, frame.area(), state);
-    modals::draw_custom_provider_setup(frame, frame.area(), state);
-    modals::draw_active_login(frame, frame.area(), state);
-    modals::draw_custom_provider_replacement_confirmation(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
 }
 

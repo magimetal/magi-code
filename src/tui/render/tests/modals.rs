@@ -192,12 +192,180 @@ fn tools_modal_renders_title_toggles_kind_help_selection_and_empty_state() {
     assert!(rendered.contains("No tools available"), "{rendered}");
 }
 
-#[test]
-fn active_login_modal_wraps_long_oauth_url_and_shows_keyboard_actions() {
+fn connect_provider_render_state(
+    stage: crate::tui::state::ConnectProviderStage,
+) -> MissionControlState {
     let mut state = MissionControlState::default();
-    state.start_active_login("openai-codex".to_string());
+    state.open_connect_provider(Vec::new(), None);
+    match stage {
+        crate::tui::state::ConnectProviderStage::ChooseProvider => {}
+        crate::tui::state::ConnectProviderStage::ConfigureCustom => {
+            state.start_connect_custom_configuration();
+        }
+        crate::tui::state::ConnectProviderStage::AnthropicGuidance => {
+            state.start_connect_anthropic_guidance();
+        }
+        crate::tui::state::ConnectProviderStage::OAuth => {
+            state.start_connect_oauth("openai-codex".to_string());
+        }
+        crate::tui::state::ConnectProviderStage::ReplacementConfirmation => {
+            state.start_connect_custom_configuration();
+            state.open_connect_provider_replacement_confirmation(
+                "local-ai".to_string(),
+                "Old Local AI".to_string(),
+                "Local AI".to_string(),
+                "https://provider.example/v1".to_string(),
+                Some("LOCAL_AI_API_KEY".to_string()),
+            );
+        }
+        crate::tui::state::ConnectProviderStage::Saving => {
+            state.set_connect_provider_saving("local-ai".to_string());
+        }
+        crate::tui::state::ConnectProviderStage::Success => {
+            state.set_connect_provider_saving("local-ai".to_string());
+            assert!(state.set_connect_provider_success(
+                "local-ai",
+                "Local AI connected".to_string(),
+                false,
+            ));
+        }
+        crate::tui::state::ConnectProviderStage::Error => {
+            state.start_connect_custom_configuration();
+            assert!(state.set_connect_provider_error("custom provider setup failed"));
+        }
+    }
+    state
+}
+
+#[test]
+fn connect_provider_modal_stages_render_at_80x24_and_exact_minimum() {
+    let cases = [
+        (
+            crate::tui::state::ConnectProviderStage::ChooseProvider,
+            "Choose a provider",
+            Some("[Up]/[Down] move"),
+        ),
+        (
+            crate::tui::state::ConnectProviderStage::ConfigureCustom,
+            "Configure custom provider metadata",
+            Some("[Tab] next field"),
+        ),
+        (
+            crate::tui::state::ConnectProviderStage::AnthropicGuidance,
+            "Anthropic uses an API key",
+            Some("[Enter] back to providers"),
+        ),
+        (
+            crate::tui::state::ConnectProviderStage::OAuth,
+            "Starting login…",
+            Some("[Ctrl-Y] copy URL"),
+        ),
+        (
+            crate::tui::state::ConnectProviderStage::ReplacementConfirmation,
+            "Replace",
+            Some("[Enter] replace"),
+        ),
+        (
+            crate::tui::state::ConnectProviderStage::Saving,
+            "Saving is in progress",
+            None,
+        ),
+        (
+            crate::tui::state::ConnectProviderStage::Success,
+            "Local AI connected",
+            Some("[Enter] close"),
+        ),
+        (
+            crate::tui::state::ConnectProviderStage::Error,
+            "Connection failed",
+            Some("[Enter] retry"),
+        ),
+    ];
+
+    assert_eq!(
+        modal_rect(
+            ratatui::layout::Rect::new(0, 0, 60, 18),
+            CONNECT_PROVIDER_MODAL,
+        ),
+        Some(ratatui::layout::Rect::new(0, 0, 60, 18))
+    );
+
+    for (stage, content, controls) in cases {
+        for (width, height) in [(80, 24), (60, 18)] {
+            let state = connect_provider_render_state(stage);
+            let backend = TestBackend::new(width, height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+            let rendered = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+
+            assert!(
+                rendered.contains("Connect Provider"),
+                "stage={stage:?} size={width}x{height}: {rendered}"
+            );
+            assert!(
+                rendered.contains(content),
+                "stage={stage:?} size={width}x{height}: {rendered}"
+            );
+            if let Some(controls) = controls {
+                assert!(
+                    rendered.contains(controls),
+                    "stage={stage:?} size={width}x{height}: {rendered}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn connect_provider_modal_is_safe_below_supported_minimum() {
+    assert!(
+        modal_rect(
+            ratatui::layout::Rect::new(0, 0, 59, 18),
+            CONNECT_PROVIDER_MODAL
+        )
+        .is_none()
+    );
+    assert!(
+        modal_rect(
+            ratatui::layout::Rect::new(0, 0, 60, 17),
+            CONNECT_PROVIDER_MODAL
+        )
+        .is_none()
+    );
+
+    let stages = [
+        crate::tui::state::ConnectProviderStage::ChooseProvider,
+        crate::tui::state::ConnectProviderStage::ConfigureCustom,
+        crate::tui::state::ConnectProviderStage::AnthropicGuidance,
+        crate::tui::state::ConnectProviderStage::OAuth,
+        crate::tui::state::ConnectProviderStage::ReplacementConfirmation,
+        crate::tui::state::ConnectProviderStage::Saving,
+        crate::tui::state::ConnectProviderStage::Success,
+        crate::tui::state::ConnectProviderStage::Error,
+    ];
+    for stage in stages {
+        let state = connect_provider_render_state(stage);
+        for (width, height) in [(59, 18), (60, 17), (20, 10)] {
+            let backend = TestBackend::new(width, height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn connect_provider_oauth_modal_wraps_long_url_and_shows_keyboard_actions() {
+    let mut state = MissionControlState::default();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_oauth("openai-codex".to_string());
     let url = "https://auth.openai.com/oauth/authorize?code_challenge=abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz&originator=pi";
-    state.set_login_instructions(
+    state.set_connect_provider_instructions(
         url.to_string(),
         format!(
             "OpenAI Codex login: open this URL in your browser:\n{url}\nWaiting for browser callback. If callback cannot reach this terminal, paste the final redirect URL or authorization code into the active login prompt."
@@ -217,24 +385,25 @@ fn active_login_modal_wraps_long_oauth_url_and_shows_keyboard_actions() {
         .collect::<String>();
     assert!(rendered.contains("[Ctrl-Y] copy URL"));
     assert!(rendered.contains("[Ctrl-O] open browser"));
-    assert!(rendered.contains("Manual fallback input is transient and redacted."));
-    assert!(rendered.contains("[Enter] submit fallback"));
-    assert!(rendered.contains("OAuth redirect or code • editing"));
+    assert!(rendered.contains("Manual fallback is transient and redacted."));
+    assert!(rendered.contains("OAuth redirect or code"));
     assert!(rendered.contains("paste redirect URL or authorization code"));
     assert!(rendered.contains("originator=pi"));
     assert_eq!(rendered.matches("https://auth.openai.com").count(), 1);
 }
 
 #[test]
-fn custom_provider_setup_modal_shows_steps_preview_and_optional_no_auth_copy() {
+fn connect_provider_custom_modal_shows_metadata_fields_and_redacts_no_key_value() {
+    let fake_secret = "sk-tui-custom-provider-secret-7f3c";
     let mut state = MissionControlState::default();
-    state.start_custom_provider_setup();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_custom_configuration();
     {
-        let setup = state.modals.custom_provider_setup.as_mut().unwrap();
-        setup.label.set_value("Local Llama");
-        setup.provider_id = Some("local-llama".to_string());
-        setup.step = CustomProviderSetupStep::ApiKeyEnvVar;
-        setup.error = Some("API key environment variable name must match".to_string());
+        let connect = state.modals.connect_provider.as_mut().unwrap();
+        connect.label.set_value("Local Llama");
+        connect.provider_id = Some("local-llama".to_string());
+        connect.selected_field = crate::tui::state::ConnectProviderField::ApiKeyEnvVar;
+        connect.error = Some("API key environment variable name must match".to_string());
     }
     let backend = TestBackend::new(90, 24);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
@@ -248,13 +417,47 @@ fn custom_provider_setup_modal_shows_steps_preview_and_optional_no_auth_copy() {
         .iter()
         .map(|cell| cell.symbol())
         .collect::<String>();
-    assert!(rendered.contains("Set up custom provider"));
-    assert!(rendered.contains("Step 3/3 API key environment variable"));
-    assert!(rendered.contains("Provider ID: local-llama"));
-    assert!(rendered.contains("Optional. Enter a variable name only"));
-    assert!(rendered.contains("API key not required"));
+    assert!(rendered.contains("Configure custom provider metadata"));
+    assert!(rendered.contains("Provider label"));
+    assert!(rendered.contains("Base URL"));
+    assert!(rendered.contains("API key environment variable"));
     assert!(rendered.contains("Error: API key environment variable name must match"));
-    assert!(!rendered.contains("| API_KEY"));
+    assert!(
+        rendered.contains("no API key value is requested"),
+        "{rendered}"
+    );
+    assert_eq!(rendered.matches("API key value").count(), 1, "{rendered}");
+    assert!(!rendered.contains(fake_secret), "{rendered}");
+}
+
+#[test]
+fn connect_provider_custom_renderer_masks_direct_secret_env_value_and_reports_error() {
+    let fake_secret = "sk-direct-render-secret";
+    let mut state = MissionControlState::default();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_custom_configuration();
+    {
+        let connect = state.modals.connect_provider.as_mut().unwrap();
+        connect.label.set_value("Local Llama");
+        connect.base_url.set_value("https://provider.example/v1");
+        connect.selected_field = crate::tui::state::ConnectProviderField::ApiKeyEnvVar;
+        connect.api_key_env_var.set_value(fake_secret);
+    }
+
+    let backend = TestBackend::new(90, 24);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+
+    assert!(!rendered.contains(fake_secret), "{rendered}");
+    assert!(rendered.contains("looks like a secret value"), "{rendered}");
+    assert!(rendered.contains('•'), "{rendered}");
 }
 
 #[test]

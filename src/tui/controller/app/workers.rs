@@ -50,7 +50,8 @@ impl MissionControlApp {
             && worker.outcome.completion_delivery_failed()
             && let Some(event) = worker.outcome.final_event()
         {
-            apply_worker_final_event(ui_state, event);
+            let effect = apply_worker_final_event(ui_state, event);
+            self.reconcile_worker_final_event_effect(ui_state, effect);
         }
         let pending_steering = worker.steering.pending_count();
         if ui_state.set_pending_steering_count(pending_steering) {
@@ -63,6 +64,21 @@ impl MissionControlApp {
         }
     }
 
+    pub(in crate::tui) fn reconcile_worker_final_event_effect(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        effect: WorkerFinalEventEffect,
+    ) {
+        if let WorkerFinalEventEffect::CustomProviderFinished {
+            provider_id,
+            result,
+        } = effect
+            && result.is_ok()
+        {
+            self.refresh_runtime_after_custom_provider(&provider_id, ui_state);
+        }
+    }
+
     pub(crate) fn request_cancel_active_worker(
         &mut self,
         ui_state: &mut state::MissionControlState,
@@ -71,17 +87,22 @@ impl MissionControlApp {
             self.active_run = false;
             return None;
         };
-        worker.cancel.store(true, Ordering::SeqCst);
-        let cleared = worker.steering.clear();
-        if cleared > 0 || ui_state.pending_steering_count > 0 {
-            ui_state.set_pending_steering_count(0);
-            self.last_steering_pending_count = 0;
+        let can_cancel = worker.shutdown_policy == WorkerShutdownPolicy::Cancel;
+        if can_cancel {
+            worker.cancel.store(true, Ordering::SeqCst);
+            let cleared = worker.steering.clear();
+            if cleared > 0 || ui_state.pending_steering_count > 0 {
+                ui_state.set_pending_steering_count(0);
+                self.last_steering_pending_count = 0;
+            }
         }
         self.active_run = false;
-        Some(
+        Some(if can_cancel {
             "cancellation requested; provider worker is still shutting down its current blocking call"
-                .to_string(),
-        )
+                .to_string()
+        } else {
+            "provider configuration save is in progress; please wait".to_string()
+        })
     }
 
     pub(crate) fn cancel_active_worker(
