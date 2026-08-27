@@ -9,6 +9,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Split checkpoint persistence, capture policy, and rewind behavior into focused internal modules behind the existing checkpoint façade.
+- Changed Mission Control `/login` to use one staged `Connect Provider` modal with provider status, OAuth controls, custom-provider metadata setup, API-key guidance, and explicit retry/cancel outcomes.
+
 ### Added
 
 - Added one reusable Mission Control single-line field for custom-provider and OAuth fallback forms, with cursor editing, horizontal scrolling, normalized paste, focus styling, and redacted transient OAuth rendering.

@@ -60,7 +60,7 @@ const CUSTOM_PROVIDER_SETUP_STATUS: &str = "configure with prompts";
 const ANTHROPIC_READY_STATUS: &str = "ready via Anthropic API key";
 const ANTHROPIC_NEEDS_API_KEY_STATUS: &str = "needs API key";
 pub(crate) fn anthropic_api_key_setup_guidance() -> &'static str {
-    "set ANTHROPIC_API_KEY or configure provider-keyed anthropic API-key auth"
+    "export ANTHROPIC_API_KEY before launching magi-code, then restart magi-code; or configure provider-keyed anthropic API-key auth"
 }
 
 pub(crate) fn unsupported_login_provider_message(provider_id: &str) -> String {
@@ -340,10 +340,20 @@ pub(crate) struct LoginResult {
     pub(crate) message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct LoginInstructions {
     pub(crate) url: String,
     pub(crate) message: String,
+}
+
+impl fmt::Debug for LoginInstructions {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LoginInstructions")
+            .field("url", &"<redacted>")
+            .field("message", &"<redacted>")
+            .finish()
+    }
 }
 
 pub(crate) fn configure_custom_provider(

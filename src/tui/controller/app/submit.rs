@@ -306,11 +306,11 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::Login(Some(provider_id)) => {
-                self.start_login(provider_id, ui_state);
+                self.start_connect_provider(provider_id, ui_state);
                 return false;
             }
             TuiSubmitCommand::Login(None) => {
-                self.open_login_picker(ui_state, terminal_area);
+                self.open_connect_provider(ui_state);
                 return false;
             }
             TuiSubmitCommand::Logout(Some(provider_id)) => {
@@ -837,6 +837,7 @@ impl MissionControlApp {
             login_manual: None,
             outcome,
             outcome_reconciled: false,
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             steering: worker_steering,
             accepts_steering: !is_bash_mode,
         });

@@ -41,8 +41,15 @@ pub(crate) fn key_viewports(
             visible_rows: area.height.max(1),
             wrap_width: render::scroll_view_content_width(area).max(1),
         });
-    let login_picker_viewport = state.modals.login_picker.as_ref().and_then(|picker| {
-        picker_viewport(render::auth_picker_list_area(
+    let connect_provider_viewport = state.modals.connect_provider.as_ref().and_then(|connect| {
+        if connect.stage == state::ConnectProviderStage::ChooseProvider {
+            picker_viewport(render::connect_provider_choice_list_area(terminal_area))
+        } else {
+            None
+        }
+    });
+    let logout_picker_viewport = state.modals.logout_picker.as_ref().and_then(|picker| {
+        picker_viewport(render::logout_picker_list_area(
             terminal_area,
             picker.notice.is_some(),
         ))
@@ -72,7 +79,8 @@ pub(crate) fn key_viewports(
                 wrap_width: render::scroll_view_content_width(area).max(1),
             }
         }),
-        login_picker: login_picker_viewport,
+        connect_provider: connect_provider_viewport,
+        logout_picker: logout_picker_viewport,
         model_picker: model_picker_viewport,
         sessions_modal: session_picker_viewport_value,
         models_modal: picker_viewport(render::models_modal_list_area(terminal_area)),

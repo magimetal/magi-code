@@ -50,6 +50,18 @@ fn join_critical_or_provider_worker(worker: JoinHandle<()>, worker_name: &str) -
         .map(|_| format!("{worker_name} panicked"))
 }
 
+fn join_provider_worker(worker: WorkerState) -> Option<String> {
+    match worker.shutdown_policy {
+        WorkerShutdownPolicy::Cancel => {
+            join_critical_or_provider_worker(worker.handle, "provider worker")
+        }
+        WorkerShutdownPolicy::WaitForCompletion => worker
+            .handle
+            .join()
+            .err()
+            .map(|_| "provider worker panicked".to_string()),
+    }
+}
 pub(super) fn initial_prompt_text_and_cursor(prompt: Option<&str>) -> (String, usize) {
     let text = prompt.unwrap_or_default().to_string();
     let cursor = text.len();
@@ -318,7 +330,9 @@ impl MissionControlApp {
         self.startup_cancel.store(true, Ordering::SeqCst);
         self.fast_mode_persistence_shutdown
             .store(true, Ordering::SeqCst);
-        if let Some(worker) = self.worker.as_ref() {
+        if let Some(worker) = self.worker.as_ref()
+            && worker.shutdown_policy == WorkerShutdownPolicy::Cancel
+        {
             worker.cancel.store(true, Ordering::SeqCst);
             worker.steering.clear();
         }
@@ -388,7 +402,7 @@ impl MissionControlApp {
             errors.push("decorative startup worker panicked".to_string());
         }
         if let Some(worker) = provider_worker
-            && let Some(error) = join_critical_or_provider_worker(worker.handle, "provider worker")
+            && let Some(error) = join_provider_worker(worker)
         {
             errors.push(error);
         }
@@ -1491,7 +1505,8 @@ mod tests {
             focus_pane: state::TuiFocusPane::ActivityTree,
             ..Default::default()
         };
-        ui_state.start_custom_provider_setup();
+        ui_state.open_connect_provider(Vec::new(), None);
+        ui_state.start_connect_custom_configuration();
         let mut autocomplete_candidates = Vec::new();
         let mut result = DrainResult::default();
 
@@ -1508,7 +1523,7 @@ mod tests {
         assert_eq!(ui_state.prompt_plain_text(), "typed before load");
         assert_eq!(ui_state.prompt_cursor(), 5);
         assert_eq!(ui_state.focus_pane, state::TuiFocusPane::ActivityTree);
-        assert!(ui_state.modals.custom_provider_setup.is_some());
+        assert!(ui_state.modals.connect_provider.is_some());
         assert!(ui_state.running_prompt.is_none());
     }
 
@@ -2520,6 +2535,7 @@ mod tests {
             login_manual: None,
             outcome: Arc::new(WorkerOutcomeState::default()),
             outcome_reconciled: false,
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             steering: crate::agent::steering::AgentSteering::default(),
             accepts_steering: true,
         });
@@ -2722,6 +2738,7 @@ mod tests {
                     login_manual: None,
                     outcome: Arc::new(WorkerOutcomeState::default()),
                     outcome_reconciled: false,
+                    shutdown_policy: WorkerShutdownPolicy::Cancel,
                     steering: crate::agent::steering::AgentSteering::default(),
                     accepts_steering: true,
                 });

@@ -109,39 +109,55 @@ fn accepted_prompt_key_burst_text(
 }
 
 #[inline]
+fn prompt_key_burst_action(
+    event: TerminalInputEvent,
+    state: &mut state::MissionControlState,
+    terminal_area: ratatui::layout::Rect,
+    autocomplete_candidates: &[state::AutocompleteCandidate],
+) -> Option<input::InputAction> {
+    match event {
+        TerminalInputEvent::KeyBurst(text) => {
+            let text = accepted_prompt_key_burst_text(state, text)?;
+            let viewports = viewports::paste_viewports(terminal_area, state);
+            Some(input::handle_paste_with_all_viewports(
+                &text,
+                state,
+                viewports,
+                autocomplete_candidates,
+            ))
+        }
+        TerminalInputEvent::KeyBurstTooLarge => {
+            if input::modal_field_accepts_paste(state) {
+                state.status = "pasted modal input is too large".to_string();
+                Some(input::InputAction::None)
+            } else if input::prompt_accepts_paste(state) {
+                state.status = state::PROMPT_TOO_LARGE_STATUS.to_string();
+                Some(input::InputAction::None)
+            } else {
+                None
+            }
+        }
+        TerminalInputEvent::Event(_) => None,
+    }
+}
+
+#[cfg(test)]
+#[inline]
 fn apply_prompt_key_burst_event(
     event: TerminalInputEvent,
     state: &mut state::MissionControlState,
     terminal_area: ratatui::layout::Rect,
     autocomplete_candidates: &[state::AutocompleteCandidate],
 ) -> bool {
-    match event {
-        TerminalInputEvent::KeyBurst(text) => {
-            let Some(text) = accepted_prompt_key_burst_text(state, text) else {
-                return false;
-            };
-            let viewports = viewports::paste_viewports(terminal_area, state);
-            let _ = input::handle_paste_with_all_viewports(
-                &text,
-                state,
-                viewports,
-                autocomplete_candidates,
-            );
-            true
-        }
-        TerminalInputEvent::KeyBurstTooLarge => {
-            if input::modal_field_accepts_paste(state) {
-                state.status = "pasted modal input is too large".to_string();
-                true
-            } else if input::prompt_accepts_paste(state) {
-                state.status = state::PROMPT_TOO_LARGE_STATUS.to_string();
-                true
-            } else {
-                false
-            }
-        }
-        TerminalInputEvent::Event(_) => false,
+    let Some(action) =
+        prompt_key_burst_action(event, state, terminal_area, autocomplete_candidates)
+    else {
+        return false;
+    };
+    if let input::InputAction::InsertConnectProviderText(text) = action {
+        state.insert_modal_field_text(&text.into_inner());
     }
+    true
 }
 fn tui_perf_enabled(_state: &state::MissionControlState) -> bool {
     #[cfg(any(test, debug_assertions))]
@@ -280,6 +296,19 @@ impl MissionControlApp {
             if self.handle_theme_persisted(ui_state, request_id, id, revision, result) {
                 redraw_requested = true;
             }
+        }
+
+        for (provider_id, provider_result) in
+            std::mem::take(&mut drain_outcome.result.custom_provider_finished)
+        {
+            self.reconcile_worker_final_event_effect(
+                ui_state,
+                WorkerFinalEventEffect::CustomProviderFinished {
+                    provider_id,
+                    result: provider_result,
+                },
+            );
+            redraw_requested = true;
         }
 
         // The control receiver is intentionally handled before terminal input
@@ -1181,7 +1210,7 @@ impl MissionControlApp {
             let input_event = match input_event {
                 TerminalInputEvent::KeyBurst(text) => {
                     let prompt_revision_before = state.prompt_content_revision();
-                    if apply_prompt_key_burst_event(
+                    if let Some(action) = prompt_key_burst_action(
                         TerminalInputEvent::KeyBurst(text),
                         &mut state,
                         last_area,
@@ -1189,7 +1218,19 @@ impl MissionControlApp {
                     ) {
                         let input_changed =
                             state.prompt_content_revision() != prompt_revision_before;
-                        self.mark_initial_prompt_input(input_changed, None, &mut state);
+                        self.mark_initial_prompt_input(input_changed, Some(&action), &mut state);
+                        let mut action_context = actions::ActionContext {
+                            receiver: &receiver,
+                            autocomplete_candidates: &mut autocomplete_candidates,
+                            clipboard: &mut clipboard,
+                            last_area,
+                        };
+                        if matches!(
+                            self.apply_input_action(action.into(), &mut state, &mut action_context),
+                            actions::AppControlFlow::Exit
+                        ) {
+                            break;
+                        }
                         redraw_intent.request_immediate();
                         if input_changed {
                             drain_budget_state.request_input_paint(
@@ -1203,12 +1244,24 @@ impl MissionControlApp {
                 }
 
                 TerminalInputEvent::KeyBurstTooLarge => {
-                    if apply_prompt_key_burst_event(
+                    if let Some(action) = prompt_key_burst_action(
                         TerminalInputEvent::KeyBurstTooLarge,
                         &mut state,
                         last_area,
                         &autocomplete_candidates,
                     ) {
+                        let mut action_context = actions::ActionContext {
+                            receiver: &receiver,
+                            autocomplete_candidates: &mut autocomplete_candidates,
+                            clipboard: &mut clipboard,
+                            last_area,
+                        };
+                        if matches!(
+                            self.apply_input_action(action.into(), &mut state, &mut action_context),
+                            actions::AppControlFlow::Exit
+                        ) {
+                            break;
+                        }
                         redraw_intent.request_immediate();
                     }
                     continue;
@@ -1260,14 +1313,26 @@ impl MissionControlApp {
                 crossterm::event::Event::Paste(text) => {
                     let prompt_revision_before = state.prompt_content_revision();
                     let paste_viewports = viewports::paste_viewports(last_area, &state);
-                    let _ = input::handle_paste_with_all_viewports(
+                    let action = input::handle_paste_with_all_viewports(
                         &text,
                         &mut state,
                         paste_viewports,
                         &autocomplete_candidates,
                     );
                     let input_changed = state.prompt_content_revision() != prompt_revision_before;
-                    self.mark_initial_prompt_input(input_changed, None, &mut state);
+                    self.mark_initial_prompt_input(input_changed, Some(&action), &mut state);
+                    let mut action_context = actions::ActionContext {
+                        receiver: &receiver,
+                        autocomplete_candidates: &mut autocomplete_candidates,
+                        clipboard: &mut clipboard,
+                        last_area,
+                    };
+                    if matches!(
+                        self.apply_input_action(action.into(), &mut state, &mut action_context),
+                        actions::AppControlFlow::Exit
+                    ) {
+                        break;
+                    }
                     redraw_intent.request_immediate();
                     if input_changed {
                         drain_budget_state.request_input_paint(
@@ -1597,7 +1662,8 @@ pub(super) mod tests {
             prompt_editor: state::PromptEditor::new("draft", 0),
             ..Default::default()
         };
-        state.start_custom_provider_setup();
+        state.open_connect_provider(Vec::new(), None);
+        state.start_connect_custom_configuration();
         assert!(apply_prompt_key_burst_event(
             TerminalInputEvent::KeyBurst("Local\r\nProvider".to_string()),
             &mut state,
@@ -1608,7 +1674,7 @@ pub(super) mod tests {
         assert_eq!(
             state
                 .modals
-                .custom_provider_setup
+                .connect_provider
                 .as_ref()
                 .unwrap()
                 .label
@@ -2957,6 +3023,7 @@ pub(super) mod tests {
         let cancel = Arc::new(AtomicBool::new(false));
         app.active_run = true;
         app.worker = Some(WorkerState {
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             handle: thread::spawn(|| {}),
             cancel: Arc::clone(&cancel),
             login_manual: None,
@@ -3034,52 +3101,63 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn reducer_cancel_login_clears_custom_provider_setup() {
+    fn reducer_cancel_connect_provider_closes_custom_form() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(1);
         let mut app = test_app(&temp, sender);
         let mut ui_state = state::MissionControlState::default();
-        ui_state.start_custom_provider_setup();
+        ui_state.open_connect_provider(Vec::new(), None);
+        ui_state.start_connect_custom_configuration();
         let mut autocomplete_candidates = Vec::new();
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
         let result = app.apply_input_action(
-            input::InputAction::CancelLogin.into(),
+            input::InputAction::CancelConnectProvider.into(),
             &mut ui_state,
             &mut context,
         );
 
         assert!(matches!(result, actions::AppControlFlow::Continue));
-        assert!(ui_state.modals.custom_provider_setup.is_none());
+        assert!(ui_state.modals.connect_provider.is_none());
         assert_eq!(
             ui_state.status,
-            "custom provider setup cancelled; settings unchanged"
+            "provider connection cancelled; settings unchanged"
         );
     }
 
     #[test]
-    fn reducer_cancel_custom_provider_replacement_preserves_status() {
+    fn reducer_cancel_connect_provider_replacement_returns_to_form() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(1);
         let mut app = test_app(&temp, sender);
         let mut ui_state = state::MissionControlState::default();
-        ui_state.start_custom_provider_setup();
+        ui_state.open_connect_provider(Vec::new(), None);
+        ui_state.start_connect_custom_configuration();
+        ui_state.open_connect_provider_replacement_confirmation(
+            "local-ai".to_string(),
+            "Old Local AI".to_string(),
+            "New Local AI".to_string(),
+            "http://localhost:9090/v1".to_string(),
+            None,
+        );
         let mut autocomplete_candidates = Vec::new();
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
         let result = app.apply_input_action(
-            input::InputAction::CancelCustomProviderReplacement.into(),
+            input::InputAction::CancelConnectProviderReplacement.into(),
             &mut ui_state,
             &mut context,
         );
 
         assert!(matches!(result, actions::AppControlFlow::Continue));
-        assert!(ui_state.modals.custom_provider_setup.is_none());
+        let connect = ui_state.modals.connect_provider.as_ref().unwrap();
+        assert_eq!(connect.stage, state::ConnectProviderStage::ConfigureCustom);
+        assert!(connect.replacement.is_none());
         assert_eq!(
             ui_state.status,
-            "custom provider replacement cancelled; existing provider unchanged"
+            "custom provider replacement cancelled; edit the form or cancel"
         );
     }
 
@@ -3141,6 +3219,7 @@ pub(super) mod tests {
                     thread::yield_now();
                 }
             }),
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             cancel: Arc::clone(&cancel),
             login_manual: None,
             outcome: Arc::new(WorkerOutcomeState::default()),
@@ -3450,6 +3529,7 @@ pub(super) mod tests {
         app.active_run = true;
         send_completion(&sender, &outcome, None);
         app.worker = Some(WorkerState {
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             handle,
             cancel,
             login_manual: None,
@@ -3502,6 +3582,7 @@ pub(super) mod tests {
         app.active_run = true;
         send_completion(&sender, &outcome, None);
         app.worker = Some(WorkerState {
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             handle,
             cancel,
             login_manual: None,
@@ -3560,6 +3641,7 @@ pub(super) mod tests {
             login_manual: None,
             outcome: old_outcome,
             outcome_reconciled: false,
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             steering: crate::agent::steering::AgentSteering::default(),
             accepts_steering: true,
         });

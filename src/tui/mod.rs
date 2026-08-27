@@ -47,8 +47,8 @@ use self::{
         start_session_switch_load,
     },
     worker::{
-        CompactionActivityFinal, WorkerFinalEvent, WorkerOutcomeState, WorkerState,
-        apply_worker_final_event, send_completion,
+        CompactionActivityFinal, WorkerFinalEvent, WorkerFinalEventEffect, WorkerOutcomeState,
+        WorkerShutdownPolicy, WorkerState, apply_worker_final_event, send_completion,
     },
 };
 #[cfg(test)]
@@ -152,7 +152,7 @@ pub(crate) struct TuiStartupDecorative {
     pub(crate) warning: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) enum TuiEvent {
     Output(OutputEvent),
     Activity(ActivityEvent),
@@ -181,12 +181,21 @@ pub(crate) enum TuiEvent {
         request_id: u64,
         result: crate::tui::usage::UsageLoadResult,
     },
-    LoginInstructions(crate::login::LoginInstructions),
+    OAuthInstructions {
+        worker_id: u64,
+        instructions: crate::login::LoginInstructions,
+    },
     CompactionFinishedAuthoritative {
         result: Result<Option<crate::compaction::CompactionResult>, String>,
         activity: worker::CompactionActivityFinal,
     },
-    LoginFinished {
+    OAuthFinished {
+        worker_id: u64,
+        provider_id: String,
+        result: Result<String, String>,
+    },
+    CustomProviderFinished {
+        worker_id: u64,
         provider_id: String,
         result: Result<String, String>,
     },
@@ -228,6 +237,148 @@ pub(crate) enum TuiEvent {
         request_id: u64,
         result: Box<Result<TuiStartupDecorative, String>>,
     },
+}
+
+fn debug_result_status<T, E>(result: &Result<T, E>) -> &'static str {
+    if result.is_ok() { "ok" } else { "error" }
+}
+
+impl std::fmt::Debug for TuiEvent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Output(_) => formatter
+                .debug_tuple("TuiEvent::Output")
+                .field(&"<redacted>")
+                .finish(),
+            Self::Activity(_) => formatter
+                .debug_tuple("TuiEvent::Activity")
+                .field(&"<redacted>")
+                .finish(),
+            Self::Error(_) => formatter
+                .debug_tuple("TuiEvent::Error")
+                .field(&"<redacted>")
+                .finish(),
+            Self::ModelCatalog {
+                request_id,
+                result,
+                visible_rows,
+            } => formatter
+                .debug_struct("TuiEvent::ModelCatalog")
+                .field("request_id", request_id)
+                .field("result", &debug_result_status(result))
+                .field("visible_rows", visible_rows)
+                .finish(),
+            Self::ThemeCatalogLoaded { request_id, result } => formatter
+                .debug_struct("TuiEvent::ThemeCatalogLoaded")
+                .field("request_id", request_id)
+                .field("result", &debug_result_status(result))
+                .finish(),
+            Self::ThemePersisted {
+                request_id,
+                revision,
+                result,
+                ..
+            } => formatter
+                .debug_struct("TuiEvent::ThemePersisted")
+                .field("request_id", request_id)
+                .field("revision", revision)
+                .field("result", &debug_result_status(result))
+                .finish(),
+            Self::FastModePersisted {
+                request_id,
+                enabled,
+                result,
+            } => formatter
+                .debug_struct("TuiEvent::FastModePersisted")
+                .field("request_id", request_id)
+                .field("enabled", enabled)
+                .field("result", &debug_result_status(result))
+                .finish(),
+            Self::UsageLoaded { request_id, .. } => formatter
+                .debug_struct("TuiEvent::UsageLoaded")
+                .field("request_id", request_id)
+                .field("result", &"<redacted>")
+                .finish(),
+            Self::OAuthInstructions { worker_id, .. } => formatter
+                .debug_struct("TuiEvent::OAuthInstructions")
+                .field("worker_id", worker_id)
+                .field("instructions", &"<redacted>")
+                .finish(),
+            Self::CompactionFinishedAuthoritative { result, .. } => formatter
+                .debug_struct("TuiEvent::CompactionFinishedAuthoritative")
+                .field("result", &debug_result_status(result))
+                .field("activity", &"<redacted>")
+                .finish(),
+            Self::OAuthFinished {
+                worker_id, result, ..
+            } => formatter
+                .debug_struct("TuiEvent::OAuthFinished")
+                .field("worker_id", worker_id)
+                .field("provider_id", &"<redacted>")
+                .field("result", &debug_result_status(result))
+                .finish(),
+            Self::CustomProviderFinished {
+                worker_id, result, ..
+            } => formatter
+                .debug_struct("TuiEvent::CustomProviderFinished")
+                .field("worker_id", worker_id)
+                .field("provider_id", &"<redacted>")
+                .field("result", &debug_result_status(result))
+                .finish(),
+            Self::Done => formatter.write_str("TuiEvent::Done"),
+            Self::RunCanceled { .. } => formatter
+                .debug_struct("TuiEvent::RunCanceled")
+                .field("prompt", &"<redacted>")
+                .finish(),
+            Self::WorkerCompletionDeliveryFailed { worker_id, .. } => formatter
+                .debug_struct("TuiEvent::WorkerCompletionDeliveryFailed")
+                .field("worker_id", worker_id)
+                .field("error", &"<redacted>")
+                .finish(),
+            Self::RunFinished {
+                worker_id,
+                final_event,
+            } => formatter
+                .debug_struct("TuiEvent::RunFinished")
+                .field("worker_id", worker_id)
+                .field("final_event", &final_event.as_ref().map(|_| "<redacted>"))
+                .finish(),
+            Self::SessionTitleUpdated { .. } => formatter
+                .debug_struct("TuiEvent::SessionTitleUpdated")
+                .field("session_id", &"<redacted>")
+                .field("title", &"<redacted>")
+                .finish(),
+            Self::SessionPreviewLoaded { request_id, .. } => formatter
+                .debug_struct("TuiEvent::SessionPreviewLoaded")
+                .field("request_id", request_id)
+                .field("session_id", &"<redacted>")
+                .field("preview", &"<redacted>")
+                .finish(),
+            Self::SessionSwitchLoaded {
+                request_id, result, ..
+            } => formatter
+                .debug_struct("TuiEvent::SessionSwitchLoaded")
+                .field("request_id", request_id)
+                .field("session_id", &"<redacted>")
+                .field("result", &debug_result_status(result.as_ref()))
+                .finish(),
+            Self::FooterGitBranchLoaded { request_id, .. } => formatter
+                .debug_struct("TuiEvent::FooterGitBranchLoaded")
+                .field("request_id", request_id)
+                .field("branch", &"<redacted>")
+                .finish(),
+            Self::StartupCriticalLoaded { request_id, result } => formatter
+                .debug_struct("TuiEvent::StartupCriticalLoaded")
+                .field("request_id", request_id)
+                .field("result", &debug_result_status(result.as_ref()))
+                .finish(),
+            Self::StartupDecorativeLoaded { request_id, result } => formatter
+                .debug_struct("TuiEvent::StartupDecorativeLoaded")
+                .field("request_id", request_id)
+                .field("result", &debug_result_status(result.as_ref()))
+                .finish(),
+        }
+    }
 }
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);

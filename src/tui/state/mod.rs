@@ -68,10 +68,10 @@ pub(crate) use modal::SessionPickerState;
 #[cfg(test)]
 pub(crate) use modal::SkillsModalState;
 pub(crate) use modal::{
-    AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, McpServerToggleRow,
-    ModelToggleRow, PreviewMessage, SessionPickerFocus, SessionPickerRow, SessionPreview,
-    SessionPreviewPartial, SessionPreviewState, SkillToggleRow, SubagentProfileToggleRow,
-    ThemeSaveState, ToolToggleRow,
+    ConnectProviderField, ConnectProviderStage, ConnectProviderState, LoginProviderEntry,
+    McpServerToggleRow, ModelToggleRow, PreviewMessage, SessionPickerFocus, SessionPickerRow,
+    SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
+    SubagentProfileToggleRow, ThemeSaveState, ToolToggleRow,
 };
 pub(crate) use primary_agent_state::PrimaryAgentEntry;
 pub(crate) use prompt_state::RunningPromptState;
@@ -156,7 +156,8 @@ pub(crate) struct ScrollViewStates {
     pub(crate) system_prompt: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) session_list: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) session_preview: RefCell<tui_scrollview::ScrollViewState>,
-    pub(crate) login_picker: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) connect_provider: RefCell<tui_scrollview::ScrollViewState>,
+    pub(crate) logout_picker: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) model_picker: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) skills_modal: RefCell<tui_scrollview::ScrollViewState>,
     pub(crate) mcp_modal: RefCell<tui_scrollview::ScrollViewState>,

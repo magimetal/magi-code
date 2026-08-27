@@ -71,3 +71,48 @@ fn system_prompt_modal_open_scroll_and_close_preserves_unrelated_state() {
     assert_eq!(state.footer_session, "sess");
     assert_eq!(state.footer_cwd, "/tmp");
 }
+
+#[test]
+fn connect_provider_debug_redacts_transient_and_secret_values_but_keeps_metadata() {
+    let mut state = MissionControlState::default();
+    state.open_connect_provider(Vec::new(), Some("safe notice".to_string()));
+    state.start_connect_custom_configuration();
+    {
+        let connect = state.modals.connect_provider.as_mut().unwrap();
+        connect.provider_id = Some("safe-provider".to_string());
+        connect.label.set_value("Safe Provider");
+        connect.base_url.set_value("https://provider.example/v1");
+        connect.api_key_env_var.set_value("sk-state-debug-secret");
+        connect.instructions = "oauth instruction state sentinel".to_string();
+        connect.url = "https://auth.example/authorize?code=oauth-query-state-sentinel".to_string();
+        connect.fallback_input.set_value("fallback-state-sentinel");
+        connect.notice = Some("safe notice".to_string());
+        connect.error = Some("safe error".to_string());
+        connect.success = Some("safe success".to_string());
+    }
+    state.open_connect_provider_replacement_confirmation(
+        "safe-provider".to_string(),
+        "Existing Safe Provider".to_string(),
+        "Replacement Safe Provider".to_string(),
+        "https://provider.example/v1?token=replacement-query-state-sentinel".to_string(),
+        Some("sk-replacement-debug-secret".to_string()),
+    );
+
+    let connect_debug = format!("{:?}", state.modals.connect_provider.as_ref().unwrap());
+    let modal_debug = format!("{:?}", state.modals);
+    for debug in [&connect_debug, &modal_debug] {
+        assert!(!debug.contains("fallback-state-sentinel"), "{debug}");
+        assert!(
+            !debug.contains("oauth instruction state sentinel"),
+            "{debug}"
+        );
+        assert!(!debug.contains("oauth-query-state-sentinel"), "{debug}");
+        assert!(!debug.contains("sk-state-debug-secret"), "{debug}");
+        assert!(!debug.contains("sk-replacement-debug-secret"), "{debug}");
+        assert!(debug.contains("safe-provider"), "{debug}");
+        assert!(debug.contains("Safe Provider"), "{debug}");
+        assert!(debug.contains("provider.example/v1"), "{debug}");
+    }
+    assert!(connect_debug.contains("safe notice"), "{connect_debug}");
+    assert!(connect_debug.contains("<redacted>"), "{connect_debug}");
+}

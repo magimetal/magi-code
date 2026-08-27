@@ -10,6 +10,15 @@ Authenticate `openai-codex` with provider-keyed OAuth, use first-class Anthropic
 
 Never commit real credentials, copied tokens, account ids, terminal auth output, or transcripts containing secrets.
 
+### Mission Control `/login`
+
+In Mission Control, `/login` opens one staged **Connect Provider** modal. The first stage lists OpenAI Codex, Anthropic, and Custom Provider with current status; use `Up`/`Down` and `Enter` to choose one.
+
+- **OpenAI Codex:** OAuth remains in the modal. `Ctrl-Y` copies the authorization URL, `Ctrl-O` opens it in the browser, and `Enter` submits a final redirect URL or authorization code in the transient, redacted fallback field. `Esc` cancels active OAuth.
+- **API-key providers:** The modal shows environment setup guidance instead of asking for or storing an API-key value.
+- **Custom Provider:** The form accepts a label, base URL, and optional API-key environment-variable name only. `Tab`/`Shift-Tab` navigate fields. Reusing an id requires explicit replacement confirmation (`Enter` replaces; `Esc` returns to the form).
+- **Results:** Success closes with `Enter` or `Esc`. Errors offer `Enter` to retry, `Backspace` or `Left` to go back, or `Esc` to close. Before Saving, cancel preserves existing credentials and settings; OAuth cancellation stops active OAuth. Saving is non-cancellable once durable custom-provider persistence begins: the modal stays open and reconciles completion.
+
 ### Anthropic API-key provider: `anthropic`
 
 `anthropic` is a first-class Anthropic Messages API provider. It uses Anthropic API billing credits and supports API-key authentication only.
@@ -41,7 +50,7 @@ The `claude-code` provider and Claude Code subscription/OAuth support are retire
 
 ### Custom OpenAI-compatible providers
 
-Use `/login custom-provider` to add a provider. Setup stores only non-secret metadata in `~/.magi-code/settings.json`: provider id, display label, normalized API-root base URL, optional API-key environment variable name, optional `models_dev_provider` namespace for catalog metadata enrichment, optional provider-local `use_responses_endpoint` endpoint mode, optional `supports_text_verbosity` capability, and optional `extra_models` catalog override ids.
+Use `/login custom-provider` (or select **Custom Provider** in Mission Control) to add a provider. The form accepts only a display label, normalized API-root base URL, and optional API-key environment-variable name; it never accepts or stores an API-key value. Setup stores only non-secret metadata in `~/.magi-code/settings.json`: provider id, display label, normalized API-root base URL, optional API-key environment variable name, optional `models_dev_provider` namespace for catalog metadata enrichment, optional provider-local `use_responses_endpoint` endpoint mode, optional `supports_text_verbosity` capability, and optional `extra_models` catalog override ids.
 
 Custom providers use `{base_url}/chat/completions` by default. Set non-secret `custom_providers.<id>.use_responses_endpoint` to `true` in `settings.json` to use `{base_url}/responses` instead; model discovery still uses `{base_url}/models`. Set `supports_text_verbosity` to `true` only when provider accepts OpenAI Responses `text.verbosity`; capability defaults false. Shared `openai_responses.text_verbosity` must also be set for field emission. `/login custom-provider` does not prompt for these in v1, and there is no automatic endpoint detection. `openai-codex` remains separate and unaffected.
 
@@ -89,7 +98,7 @@ Recommended setup:
 /login openai-codex
 ```
 
-The login flow starts a ChatGPT account browser OAuth flow, displays the authorization URL in the active interface, binds a loopback listener to `127.0.0.1:1455` for the registered redirect URI `http://localhost:1455/auth/callback`, and stores credentials in `~/.magi-code/auth.json` or `$MC_HOME/auth.json`. Mission Control supports `Ctrl-Y` to copy the URL and `Ctrl-O` to open it in a browser. If loopback callback fails, both classic shell and Mission Control provide a transient manual paste fallback for the final redirect URL or authorization code.
+The login flow starts a ChatGPT account browser OAuth flow, displays the authorization URL in the active interface, binds a loopback listener to `127.0.0.1:1455` for the registered redirect URI `http://localhost:1455/auth/callback`, and stores credentials in `~/.magi-code/auth.json` or `$MC_HOME/auth.json`. In Mission Control, these steps run inside the Connect Provider modal; the authorization URL is intentionally visible there for copying or opening, but remains transient and is redacted from debug and log output. The manual fallback input is transient, visually redacted, never stored in settings/sessions or included in model-visible events; it is sent only to the OAuth token exchange when explicitly submitted.
 
 Do not pass Codex OAuth tokens through `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY`. The runtime refuses API-key/runtime-token auth for `openai-codex` to avoid sending the wrong secret to the wrong transport.
 
