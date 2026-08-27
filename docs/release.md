@@ -15,6 +15,20 @@
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as a normal install target.
 
 
+## Release `v0.70.0`
+
+`v0.70.0` is a minor release dated `2026-08-27`. It adds per-subagent tool restrictions and read-only session compression measurement, replaces Mission Control provider login with a staged connection flow, and includes internal ownership splits, deterministic test fixes, transcript spacing, and a corrected strict `web_extract` schema.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.70.0`, the changelog section is dated `2026-08-27`, and the README exact install guidance matches.
+2. Confirm subagent tool restrictions remain isolated and additive, session compression measurement is read-only and bounded, Mission Control login keeps credentials out of transient rendering, and `web_extract` requires explicit null placeholders only for operation-unused arguments.
+3. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, `cargo run --locked --bin magi-code -- --help`, and `cargo run --locked --bin magi-code -- --version`; require `magi-code 0.70.0` and no `--update`.
+4. Package and inspect the exact `magi-code 0.70.0` archive, classify secret-scan results, install from its extracted source with Cargo's default release mode into isolated root/target directories, verify help/exact version/no `--update`, safely clean the temporary directories, and run `cargo publish --dry-run --locked`.
+5. Publish exact `magi-code 0.70.0` once; verify crates.io and isolated exact-version installation before creating immutable `v0.70.0` and a reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
 
 ## Release `v0.69.3`
 

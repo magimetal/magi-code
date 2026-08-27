@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.70.0] - 2026-08-27
+
 ### Changed
 
 - Added status and duration telemetry to existing root test partitions.
