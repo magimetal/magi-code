@@ -961,6 +961,40 @@ mod lsp_arg_tests {
     }
 
     #[test]
+    fn web_extract_accepts_required_null_placeholders_from_provider_schema() {
+        let outline = serde_json::from_value::<WebExtractArgs>(json!({
+            "url": "https://example.test/article",
+            "operation": "outline",
+            "query": null,
+            "selector": null,
+            "attribute": null,
+            "fields": null,
+            "limit": null,
+            "offset": null
+        }))
+        .unwrap()
+        .validate()
+        .unwrap();
+        assert_eq!(outline.operation, WebExtractOperation::Outline);
+
+        let rows = serde_json::from_value::<WebExtractArgs>(json!({
+            "url": "https://example.test/article",
+            "operation": "rows",
+            "query": null,
+            "selector": ".item",
+            "attribute": null,
+            "fields": [{"name": "title", "selector": "h2", "attribute": null}],
+            "limit": 10,
+            "offset": 0
+        }))
+        .unwrap()
+        .validate()
+        .unwrap();
+        assert_eq!(rows.operation, WebExtractOperation::Rows);
+        assert_eq!(rows.fields.unwrap()[0].attribute, None);
+    }
+
+    #[test]
     fn code_search_query_boundaries_count_characters() {
         for query in ["a".repeat(512), "é".repeat(512)] {
             assert!(
