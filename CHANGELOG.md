@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Bounded filesystem listing cache history and shared cache hits, limited Unix compaction snapshots to identity and prefix checks, and reused revision-keyed Mission Control transcript cards while retaining measured uncapped scroll coalescing.
 - Reused validated session replay between automatic compaction projection and parent or child execution, halving scans and replay builds in the growing-session benchmark while preserving mutation invalidation and replay diagnostics.
 - Cached `repo_map` tree-sitter queries by language and reused parsers within each invocation, reducing the measured 1,000-file release benchmark from about 2.7 seconds to about 30 milliseconds while preserving output and metadata.
 - Split the Anthropic SSE stream parser and its focused protocol tests into a dedicated provider module without changing request or stream behavior.
