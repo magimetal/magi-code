@@ -723,6 +723,14 @@ mod tests {
                 == "api_key = <redacted> authorization: <redacted> <redacted> exa_api_key=<redacted>",
             "{redacted:?}"
         );
+
+        let provider_redacted = redact_sensitive_text(
+            "EXA_API_KEY=sk-exaSecret123456 x-api-key: sk-headerSecret123456",
+        );
+        assert!(provider_redacted.contains("EXA_API_KEY=<redacted>"));
+        assert!(provider_redacted.contains("x-api-key: <redacted>"));
+        assert!(!provider_redacted.contains("sk-exaSecret"));
+        assert!(!provider_redacted.contains("sk-headerSecret"));
     }
 
     #[test]
@@ -733,11 +741,32 @@ mod tests {
         assert!(redacted.contains("Bearer <redacted>"));
         assert!(redacted.contains("password = <redacted>"));
         assert!(redacted.contains("token=<redacted>"));
+        assert!(redacted.contains(r#""accountId":<redacted>"#));
+        assert!(redacted.contains(r#""access_token":<redacted>"#));
+        assert!(redacted.contains(r#""api_key":<redacted>"#));
         assert!(redacted.contains(r#""input_tokens":42"#));
         assert!(redacted.contains(r#""token_estimate":9"#));
+        assert!(redacted.contains(r#""status":"error""#));
+        assert!(redacted.contains("cwd=/tmp/project"));
         assert!(!redacted.contains("abcdefghijk"));
         assert!(!redacted.contains("open sesame"));
         assert!(!redacted.contains("tokensecret"));
+        assert!(!redacted.contains("acct-secret-123"));
+        assert!(!redacted.contains("plain-secret"));
+        assert!(!redacted.contains("api-secret"));
+
+        let oauth_redacted = redact_sensitive_text(
+            r#"access_token="sentinel-access" refresh_token='sentinel-refresh' id_token=sentinel-id"#,
+        );
+        assert!(oauth_redacted.contains("access_token=<redacted>"));
+        assert!(oauth_redacted.contains("refresh_token=<redacted>"));
+        assert!(oauth_redacted.contains("id_token=<redacted>"));
+        assert!(!oauth_redacted.contains("sentinel-access"));
+        assert!(!oauth_redacted.contains("sentinel-refresh"));
+        assert!(!oauth_redacted.contains("sentinel-id"));
+
+        let text = "cwd=/tmp/project input_tokens=42 status=ok model=demo";
+        assert_eq!(redact_sensitive_text(text), text);
     }
 
     #[test]
