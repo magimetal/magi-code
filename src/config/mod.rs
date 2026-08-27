@@ -3,6 +3,7 @@ mod custom_provider_config;
 mod hooks;
 mod paths;
 mod settings;
+mod settings_storage;
 
 use crate::thinking::ThinkingLevel;
 pub(crate) use settings::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
