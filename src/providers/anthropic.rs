@@ -1,7 +1,7 @@
 use crate::{
     agent::cancellation::AgentCancellation,
     config::AnthropicCacheTtl,
-    model_catalog::ModelCatalogEntry,
+    model_catalog::types::ModelCatalogEntry,
     providers::{
         ANTHROPIC_PROVIDER, HttpRequest, HttpTransport, MessageRole, ProviderConversationItem,
         ProviderEvent, ProviderRequest, ProviderToolResult, ToolCall, Usage,
