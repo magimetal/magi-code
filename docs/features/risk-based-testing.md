@@ -28,6 +28,8 @@ Keep a test when it uses the lowest useful layer, asserts an observable contract
 
 P2 claims are limited to these representative samples; they do not claim exhaustive platform, Unicode, PTY, or fault-matrix coverage.
 
+The applied cleanup consolidates direct helper redaction assertions under `src/output/redaction.rs`, keeps plain renderer split-delta coverage under `src/output/renderers/plain.rs`, and owns session duplicate coverage in `src/sessions/write.rs`. The metadata failure case explicitly asserts `SessionAppendOutcome::DurableJsonlMetadataUpdateFailed` while checking readable JSONL and the metadata path's directory boundary.
+
 ## Test health and CI
 
 `cargo test --quiet` is the canonical full-suite command. CI runs root library, binary, foundation, CLI smoke, and doctest partitions in named failure-isolated steps. Each step appends one TSV row with status, duration, run id, attempt, and SHA; the combined per-attempt artifact is named `test-health-${{ github.run_attempt }}`, so failed workflow reruns remain available for flake comparison. Artifacts across run history expose these fields for later analysis, but the workflow does not create an automatic historical graph. A flake means fail then pass on an explicit workflow rerun; there are no automatic retries.
