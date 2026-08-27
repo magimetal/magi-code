@@ -219,6 +219,28 @@ pub(crate) fn token_encoding_family_for_model(model: &str) -> Option<TokenEncodi
     None
 }
 
+/// Counts one complete provider conversation item with a supported local BPE.
+///
+/// This is intentionally separate from the existing projection functions: offline
+/// measurement must fail closed instead of using their fallback estimate.
+pub(crate) fn count_supported_provider_conversation_item_tokens(
+    provider_id: &str,
+    model: &str,
+    item: &ProviderConversationItem,
+) -> Option<usize> {
+    tokenizer_for_provider_model(provider_id, model)
+        .map(|bpe| tokenizer_count_conversation_item_tokens(bpe, item))
+}
+
+impl TokenEncodingFamily {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::O200KBase => "o200k_base",
+            Self::Cl100KBase => "cl100k_base",
+        }
+    }
+}
+
 fn tokenizer_count_text_tokens(bpe: &CoreBPE, text: &str) -> usize {
     bpe.encode_ordinary(text).len()
 }

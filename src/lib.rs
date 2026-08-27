@@ -31,6 +31,7 @@ mod subagents;
 mod test_support;
 mod thinking;
 mod tool_display;
+mod tool_output_measurement;
 mod tools;
 mod tui;
 

@@ -35,6 +35,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added optional per-profile subagent `disabled_tools` restrictions enforced in child prompts, provider schemas, and dispatch, with additive isolated inheritance for nested children.
 
+### Added
+
+- Added an explicit read-only `sessions measure-compression` command that samples a bounded set of active sessions and reports aggregate local BPE estimates for compression candidates without mutating production, provider, or stored session data.
+
 ## [0.69.3] - 2026-08-26
 
 ### Changed
