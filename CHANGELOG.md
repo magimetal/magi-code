@@ -9,6 +9,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Split checkpoint persistence, capture policy, and rewind behavior into focused internal modules behind the existing checkpoint façade.
+### Added
+
+- Added one reusable Mission Control single-line field for custom-provider and OAuth fallback forms, with cursor editing, horizontal scrolling, normalized paste, focus styling, and redacted transient OAuth rendering.
 
 ## [0.69.3] - 2026-08-26
 

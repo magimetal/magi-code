@@ -3695,6 +3695,75 @@ fn custom_provider_setup_keys_edit_setup_only_and_submit_or_cancel() {
 }
 
 #[test]
+fn modal_fields_support_cursor_editing_and_unicode() {
+    let mut state = MissionControlState::default();
+    state.start_custom_provider_setup();
+    for ch in "a界c".chars() {
+        handle_key(key(KeyCode::Char(ch)), &mut state);
+    }
+    handle_key(key(KeyCode::Left), &mut state);
+    handle_key(key(KeyCode::Char('🙂')), &mut state);
+    handle_key(key(KeyCode::Home), &mut state);
+    handle_key(key(KeyCode::Delete), &mut state);
+    handle_key(key(KeyCode::End), &mut state);
+    handle_key(key(KeyCode::Backspace), &mut state);
+
+    let field = &state.modals.custom_provider_setup.as_ref().unwrap().label;
+    assert_eq!(field.value(), "界🙂");
+    assert_eq!(field.cursor(), 2);
+}
+
+#[test]
+fn modal_paste_normalizes_lines_without_touching_prompt_or_status() {
+    let mut state = MissionControlState {
+        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
+        status: "waiting for OAuth input".to_string(),
+        ..Default::default()
+    };
+    state.start_active_login("openai-codex".to_string());
+
+    assert_eq!(
+        handle_paste_with_viewport("first\r\nsecond\n界", &mut state, None, &[]),
+        InputAction::None
+    );
+
+    let login = state.modals.active_login.as_ref().unwrap();
+    assert_eq!(login.fallback_input.value(), "first second 界");
+    assert_eq!(state.prompt_plain_text(), "draft");
+    assert_eq!(state.status, "waiting for OAuth input");
+}
+
+#[test]
+fn tab_controls_custom_provider_steps_without_entering_field_text() {
+    let mut state = MissionControlState::default();
+    state.start_custom_provider_setup();
+    assert_eq!(
+        handle_key(key(KeyCode::Tab), &mut state),
+        InputAction::SubmitCustomProviderSetupStep
+    );
+    assert!(
+        state
+            .modals
+            .custom_provider_setup
+            .as_ref()
+            .unwrap()
+            .label
+            .is_empty()
+    );
+
+    state.modals.custom_provider_setup.as_mut().unwrap().step =
+        crate::tui::state::CustomProviderSetupStep::BaseUrl;
+    assert_eq!(
+        handle_key(key(KeyCode::BackTab), &mut state),
+        InputAction::None
+    );
+    assert_eq!(
+        state.modals.custom_provider_setup.as_ref().unwrap().step,
+        crate::tui::state::CustomProviderSetupStep::Label
+    );
+}
+
+#[test]
 fn modal_priority_prefers_session_picker_over_later_modals() {
     let mut state = MissionControlState::default();
     state.open_skills_modal(

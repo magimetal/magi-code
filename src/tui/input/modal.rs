@@ -569,14 +569,42 @@ fn handle_custom_provider_replacement_key(
 fn handle_custom_provider_setup_key(key: KeyEvent, state: &mut MissionControlState) -> InputAction {
     match (key.code, key.modifiers) {
         (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelLogin,
-        (KeyCode::Enter, KeyModifiers::NONE) => InputAction::SubmitCustomProviderSetupStep,
+        (KeyCode::Enter | KeyCode::Tab, KeyModifiers::NONE) => {
+            InputAction::SubmitCustomProviderSetupStep
+        }
+        (KeyCode::BackTab, modifiers)
+            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+        {
+            state.custom_provider_setup_previous_step();
+            InputAction::None
+        }
         (KeyCode::Backspace, KeyModifiers::NONE) => {
-            state.backspace_custom_provider_setup();
+            state.backspace_modal_field();
+            InputAction::None
+        }
+        (KeyCode::Delete, KeyModifiers::NONE) => {
+            state.delete_modal_field_forward();
+            InputAction::None
+        }
+        (KeyCode::Left, KeyModifiers::NONE) => {
+            state.move_modal_field_left();
+            InputAction::None
+        }
+        (KeyCode::Right, KeyModifiers::NONE) => {
+            state.move_modal_field_right();
+            InputAction::None
+        }
+        (KeyCode::Home, KeyModifiers::NONE) => {
+            state.move_modal_field_home();
+            InputAction::None
+        }
+        (KeyCode::End, KeyModifiers::NONE) => {
+            state.move_modal_field_end();
             InputAction::None
         }
         (KeyCode::Char(_), _) => {
             if let Some(ch) = printable_char_for_text_input(key) {
-                state.insert_custom_provider_setup_char(ch);
+                state.insert_modal_field_char(ch);
             }
             InputAction::None
         }
@@ -589,20 +617,37 @@ fn handle_active_login_key(key: KeyEvent, state: &mut MissionControlState) -> In
         (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelLogin,
         (KeyCode::Char('y'), KeyModifiers::CONTROL) => InputAction::CopyLoginUrl,
         (KeyCode::Char('o'), KeyModifiers::CONTROL) => InputAction::OpenLoginUrl,
-        (KeyCode::Enter, KeyModifiers::NONE) => {
-            if let Some(input) = state.take_login_fallback_input() {
-                InputAction::SubmitLoginFallback(input)
-            } else {
-                InputAction::None
-            }
-        }
+        (KeyCode::Enter, KeyModifiers::NONE) => state
+            .take_login_fallback_input()
+            .map_or(InputAction::None, InputAction::SubmitLoginFallback),
+        (KeyCode::Tab | KeyCode::BackTab, _) => InputAction::None,
         (KeyCode::Backspace, KeyModifiers::NONE) => {
-            state.backspace_login_fallback();
+            state.backspace_modal_field();
+            InputAction::None
+        }
+        (KeyCode::Delete, KeyModifiers::NONE) => {
+            state.delete_modal_field_forward();
+            InputAction::None
+        }
+        (KeyCode::Left, KeyModifiers::NONE) => {
+            state.move_modal_field_left();
+            InputAction::None
+        }
+        (KeyCode::Right, KeyModifiers::NONE) => {
+            state.move_modal_field_right();
+            InputAction::None
+        }
+        (KeyCode::Home, KeyModifiers::NONE) => {
+            state.move_modal_field_home();
+            InputAction::None
+        }
+        (KeyCode::End, KeyModifiers::NONE) => {
+            state.move_modal_field_end();
             InputAction::None
         }
         (KeyCode::Char(_), _) => {
             if let Some(ch) = printable_char_for_text_input(key) {
-                state.insert_login_fallback_char(ch);
+                state.insert_modal_field_char(ch);
             }
             InputAction::None
         }

@@ -7,6 +7,7 @@ mod prompt_editor;
 pub(crate) mod render;
 mod screens;
 mod sessions;
+mod single_line_field;
 pub(crate) mod state;
 pub(crate) mod terminal;
 mod theme;

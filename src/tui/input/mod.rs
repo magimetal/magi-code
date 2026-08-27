@@ -306,11 +306,24 @@ fn handle_paste_inner(
     viewport: PromptViewport,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
-    if prompt_accepts_paste(state) && !text.is_empty() {
+    if text.is_empty() {
+        return InputAction::None;
+    }
+    if modal_field_accepts_paste(state) {
+        state.insert_modal_field_text(text);
+    } else if prompt_accepts_paste(state) {
         state.insert_prompt_str(text, viewport.visible_rows, viewport.wrap_width);
         refresh_autocomplete_after_key(state, autocomplete_candidates);
     }
     InputAction::None
+}
+
+pub(crate) fn modal_field_accepts_paste(state: &MissionControlState) -> bool {
+    state.modals.custom_provider_setup.is_some() || state.modals.active_login.is_some()
+}
+
+pub(crate) fn input_accepts_paste(state: &MissionControlState) -> bool {
+    modal_field_accepts_paste(state) || prompt_accepts_paste(state)
 }
 
 pub(crate) fn prompt_accepts_paste(state: &MissionControlState) -> bool {

@@ -238,7 +238,7 @@ impl MissionControlApp {
         };
         match setup.step {
             state::CustomProviderSetupStep::Label => {
-                match crate::config::derive_custom_provider_id(&setup.label) {
+                match crate::config::derive_custom_provider_id(setup.label.value()) {
                     Ok(provider_id) => {
                         if let Some(active) = &mut ui_state.modals.custom_provider_setup {
                             active.provider_id = Some(provider_id.clone());
@@ -255,10 +255,10 @@ impl MissionControlApp {
                 }
             }
             state::CustomProviderSetupStep::BaseUrl => {
-                match crate::config::normalize_custom_provider_base_url(&setup.base_url) {
+                match crate::config::normalize_custom_provider_base_url(setup.base_url.value()) {
                     Ok(base_url) => {
                         if let Some(active) = &mut ui_state.modals.custom_provider_setup {
-                            active.base_url = base_url;
+                            active.base_url.set_value(base_url);
                             active.step = state::CustomProviderSetupStep::ApiKeyEnvVar;
                             active.error = None;
                         }
@@ -274,7 +274,7 @@ impl MissionControlApp {
             state::CustomProviderSetupStep::ApiKeyEnvVar => {
                 let provider_id = match setup
                     .provider_id
-                    .or_else(|| crate::config::derive_custom_provider_id(&setup.label).ok())
+                    .or_else(|| crate::config::derive_custom_provider_id(setup.label.value()).ok())
                 {
                     Some(provider_id) => provider_id,
                     None => {
@@ -284,23 +284,24 @@ impl MissionControlApp {
                         return;
                     }
                 };
-                let api_key_env_var =
-                    match crate::config::validate_optional_env_var_name(&setup.api_key_env_var) {
-                        Ok(value) => value,
-                        Err(error) => {
-                            ui_state.set_custom_provider_setup_error(error.to_string());
-                            ui_state.status = error.to_string();
-                            return;
-                        }
-                    };
+                let api_key_env_var = match crate::config::validate_optional_env_var_name(
+                    setup.api_key_env_var.value(),
+                ) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        ui_state.set_custom_provider_setup_error(error.to_string());
+                        ui_state.status = error.to_string();
+                        return;
+                    }
+                };
                 if let Ok(settings) = crate::config::read_settings(&self.config.paths)
                     && let Some(existing) = settings.custom_providers.get(&provider_id)
                 {
                     ui_state.open_custom_provider_replacement_confirmation(
                         provider_id.clone(),
                         existing.label.clone(),
-                        setup.label.trim().to_string(),
-                        setup.base_url,
+                        setup.label.value().trim().to_string(),
+                        setup.base_url.value().to_string(),
                         api_key_env_var,
                     );
                     ui_state.status = format!(
@@ -310,9 +311,9 @@ impl MissionControlApp {
                 }
                 self.configure_custom_provider_from_parts(
                     &provider_id,
-                    &setup.label,
-                    &setup.base_url,
-                    setup.api_key_env_var.as_str(),
+                    setup.label.value(),
+                    setup.base_url.value(),
+                    setup.api_key_env_var.value(),
                     ui_state,
                 );
             }
