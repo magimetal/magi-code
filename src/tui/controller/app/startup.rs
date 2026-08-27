@@ -2243,7 +2243,7 @@ mod tests {
             &mut clipboard,
         );
         app.apply_input_action(
-            input::InputAction::CancelStartupPrompt.into(),
+            input::InputAction::CancelStartupPrompt,
             &mut ui_state,
             &mut context,
         );

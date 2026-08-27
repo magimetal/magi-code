@@ -49,7 +49,7 @@ pub struct ToolRuntime {
     pub(super) fs_cache: Arc<fs_cache::FsCache>,
     pub(super) hashline_snapshots: Arc<Mutex<HashlineSnapshotStore>>,
     pub(super) workspace_walker: Arc<workspace::WorkspaceWalker>,
-    pub(super) skills: Arc<BTreeMap<String, crate::skills::Skill>>,
+    pub(super) skills: Arc<BTreeMap<String, crate::skills::DiscoveredSkill>>,
     pub(super) subagents:
         Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
     pub(super) browser_state: Arc<Mutex<browser::BrowserRuntimeState>>,
@@ -282,13 +282,7 @@ impl ToolRuntime {
     }
 
     pub fn with_skills(mut self, skills: &SkillDiscovery) -> Self {
-        self.skills = Arc::new(
-            skills
-                .skills
-                .iter()
-                .map(|(name, skill)| (name.clone(), skill.metadata_only()))
-                .collect(),
-        );
+        self.skills = Arc::new(skills.skills.clone());
         self
     }
 

@@ -3783,7 +3783,7 @@ fn submit_skills_opens_modal_and_toggle_persists_for_fresh_load() {
     let skill_path = temp.path().join("skills/review/SKILL.md");
     std::fs::create_dir_all(skill_path.parent().unwrap()).unwrap();
     std::fs::write(&skill_path, "# Review\n").unwrap();
-    let skill = crate::skills::load_skill(&skill_path).unwrap();
+    let skill = crate::skills::load_skill_descriptor(&skill_path).unwrap();
     app.discovered_skills
         .skills
         .insert("review".to_string(), skill.clone());

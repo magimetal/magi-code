@@ -1594,7 +1594,7 @@ pub(super) mod tests {
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut success);
         assert!(matches!(
             app.apply_input_action(
-                input::InputAction::CopySelectedPrompt("selected".to_string()).into(),
+                input::InputAction::CopySelectedPrompt("selected".to_string()),
                 &mut ui_state,
                 &mut context,
             ),
@@ -1613,7 +1613,7 @@ pub(super) mod tests {
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut failure);
         assert!(matches!(
             app.apply_input_action(
-                input::InputAction::CopySelectedPrompt("selected".to_string()).into(),
+                input::InputAction::CopySelectedPrompt("selected".to_string()),
                 &mut ui_state,
                 &mut context,
             ),
@@ -1973,7 +1973,7 @@ pub(super) mod tests {
         let mut action_context =
             action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
         assert!(matches!(
-            app.apply_input_action(action.into(), &mut ui_state, &mut action_context),
+            app.apply_input_action(action, &mut ui_state, &mut action_context),
             actions::AppControlFlow::Continue
         ));
         assert_eq!(app.startup_readiness, StartupReadiness::Loading);
@@ -2153,7 +2153,7 @@ pub(super) mod tests {
         let mut action_ctx =
             action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
         assert!(matches!(
-            app.apply_input_action(action.into(), &mut ui_state, &mut action_ctx),
+            app.apply_input_action(action, &mut ui_state, &mut action_ctx),
             actions::AppControlFlow::Continue
         ));
         assert_eq!(
@@ -2231,7 +2231,7 @@ pub(super) mod tests {
             let mut action_ctx =
                 action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
             assert!(matches!(
-                app.apply_input_action(action.into(), &mut ui_state, &mut action_ctx),
+                app.apply_input_action(action, &mut ui_state, &mut action_ctx),
                 actions::AppControlFlow::Continue
             ));
             assert_eq!(
@@ -2696,7 +2696,7 @@ pub(super) mod tests {
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
         let _ = app.apply_input_action(
-            input::InputAction::SelectSession("other".to_string()).into(),
+            input::InputAction::SelectSession("other".to_string()),
             &mut ui_state,
             &mut context,
         );
@@ -3078,8 +3078,7 @@ pub(super) mod tests {
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
-        let result =
-            app.apply_input_action(input::InputAction::Exit.into(), &mut ui_state, &mut context);
+        let result = app.apply_input_action(input::InputAction::Exit, &mut ui_state, &mut context);
 
         assert!(matches!(result, actions::AppControlFlow::Exit));
         assert!(!app.active_run);
@@ -3111,8 +3110,7 @@ pub(super) mod tests {
         let mut autocomplete_candidates = Vec::new();
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
-        let result =
-            app.apply_input_action(input::InputAction::Exit.into(), &mut ui_state, &mut context);
+        let result = app.apply_input_action(input::InputAction::Exit, &mut ui_state, &mut context);
 
         assert!(matches!(result, actions::AppControlFlow::Exit));
         assert!(cancel.load(Ordering::SeqCst));
@@ -3134,7 +3132,7 @@ pub(super) mod tests {
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
         let result = app.apply_input_action(
-            input::InputAction::OpenSetModel.into(),
+            input::InputAction::OpenSetModel,
             &mut ui_state,
             &mut context,
         );
@@ -3157,7 +3155,7 @@ pub(super) mod tests {
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
         let result = app.apply_input_action(
-            input::InputAction::OpenSetModel.into(),
+            input::InputAction::OpenSetModel,
             &mut ui_state,
             &mut context,
         );
@@ -3184,7 +3182,7 @@ pub(super) mod tests {
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
         let result = app.apply_input_action(
-            input::InputAction::CancelConnectProvider.into(),
+            input::InputAction::CancelConnectProvider,
             &mut ui_state,
             &mut context,
         );
@@ -3217,7 +3215,7 @@ pub(super) mod tests {
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
         let result = app.apply_input_action(
-            input::InputAction::CancelConnectProviderReplacement.into(),
+            input::InputAction::CancelConnectProviderReplacement,
             &mut ui_state,
             &mut context,
         );
@@ -3237,11 +3235,10 @@ pub(super) mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(1);
         let mut app = test_app(&temp, sender);
-        let skill = crate::skills::Skill {
+        let skill = crate::skills::DiscoveredSkill {
             name: "demo".to_string(),
             path: temp.path().join("demo/SKILL.md"),
             frontmatter: std::collections::BTreeMap::new(),
-            body: String::new(),
         };
         app.discovered_skills
             .skills
@@ -3264,8 +3261,7 @@ pub(super) mod tests {
             input::InputAction::SetSkillEnabled {
                 name: "demo".to_string(),
                 enabled: true,
-            }
-            .into(),
+            },
             &mut ui_state,
             &mut context,
         );

@@ -26,7 +26,7 @@ use crate::{
     },
     providers::{Provider, ProviderError, ProviderEvent, ProviderRequest, ToolCall, Usage},
     sessions::{SessionEvent, SessionManager},
-    skills::{Skill, SkillDiscovery, filter_enabled_skills},
+    skills::{DiscoveredSkill, SkillDiscovery, filter_enabled_skills},
     tools::{ToolResult, ToolRuntime},
 };
 use serde_json::json;
@@ -2845,11 +2845,10 @@ fn child_prompt_reuses_parent_agents_filtered_skills_and_tools() {
     for name in ["test-skill", "disabled-skill"] {
         discovered_skills.skills.insert(
             name.to_string(),
-            Skill {
+            DiscoveredSkill {
                 name: name.to_string(),
                 path: PathBuf::from(format!(".agents/skills/{name}/SKILL.md")),
                 frontmatter: BTreeMap::new(),
-                body: String::new(),
             },
         );
     }

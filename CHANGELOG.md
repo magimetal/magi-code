@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Changed skill discovery to retain metadata-only descriptors and defer complete `SKILL.md` loading to bounded, no-follow `read skill://<name>` requests.
 - Bounded filesystem listing cache history and shared cache hits, limited Unix compaction snapshots to identity and prefix checks, and reused revision-keyed Mission Control transcript cards while retaining measured uncapped scroll coalescing.
 - Changed checkpoint ledgers to use locked durable JSONL appends with torn-tail recovery and linear logical I/O instead of rewriting the full session ledger for every filesystem mutation.
 - Reused validated session replay between automatic compaction projection and parent or child execution, halving scans and replay builds in the growing-session benchmark while preserving mutation invalidation and replay diagnostics.

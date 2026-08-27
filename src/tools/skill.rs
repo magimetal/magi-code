@@ -1,4 +1,9 @@
 use super::{ToolRuntime, args::FILE_READ_MAX_BYTES, contract::metadata_key as meta};
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir as CapDir, OpenOptions as CapOpenOptions},
+};
 use serde_json::{Map, Value, json};
 use std::{
     fs,
@@ -20,21 +25,10 @@ impl ToolRuntime {
                 "unknown skill '{name}'; use one of the skills listed in the system prompt"
             )
         })?;
-        let skill_dir = skill
-            .path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("selected skill has no directory"))?;
-        let canonical_skill_dir = canonical_skill_dir(skill_dir)?;
         if skill.path.file_name().and_then(|name| name.to_str()) != Some("SKILL.md") {
             anyhow::bail!("selected skill file must be named SKILL.md");
         }
-        load_skill_file(
-            name,
-            "skill",
-            None,
-            &canonical_skill_dir,
-            skill.path.clone(),
-        )
+        load_primary_skill_file(name, &skill.path)
     }
 
     pub(super) fn load_skill_reference(
@@ -92,6 +86,47 @@ fn resolve_reference_path(skill_dir: &Path, reference: &str) -> anyhow::Result<P
     Ok(skill_dir.join(reference_path))
 }
 
+fn load_primary_skill_file(skill_name: &str, candidate: &Path) -> anyhow::Result<LoadedSkillFile> {
+    let skill_dir = candidate
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("selected skill has no directory"))?;
+    let skill_parent = skill_dir
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("selected skill directory has no parent"))?;
+    let skill_dir_name = skill_dir
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("selected skill directory has no name"))?;
+    let parent = CapDir::open_ambient_dir(skill_parent, ambient_authority())?;
+    let skill_dir = parent.open_dir_nofollow(skill_dir_name).map_err(|error| {
+        anyhow::anyhow!(
+            "selected skill directory could not be opened without following symlinks: {error}"
+        )
+    })?;
+    let mut options = CapOpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    let file = skill_dir.open_with("SKILL.md", &options).map_err(|error| {
+        anyhow::anyhow!("skill target could not be opened without following symlinks: {error}")
+    })?;
+    if !file.metadata()?.is_file() {
+        anyhow::bail!("skill target must be a regular file");
+    }
+    let file = crate::prompt_file::read_prompt_text(file, candidate, FILE_READ_MAX_BYTES).map_err(
+        |error| {
+            let message = error.to_string();
+            if message.contains("exceeds") {
+                anyhow::anyhow!(
+                    "skill target exceeds the skill read limit of {FILE_READ_MAX_BYTES} bytes"
+                )
+            } else if message.contains("UTF-8") {
+                anyhow::anyhow!("skill target must be UTF-8 text")
+            } else {
+                error
+            }
+        },
+    )?;
+    Ok(loaded_skill_file(skill_name, "skill", None, file.text))
+}
+
 fn load_skill_file(
     skill_name: &str,
     kind: &'static str,
@@ -140,6 +175,15 @@ fn load_skill_file(
     }
     let content = fs::read_to_string(&canonical_candidate)
         .map_err(|error| anyhow::anyhow!("{kind} target must be UTF-8 text: {error}"))?;
+    Ok(loaded_skill_file(skill_name, kind, reference, content))
+}
+
+fn loaded_skill_file(
+    skill_name: &str,
+    kind: &'static str,
+    reference: Option<&str>,
+    content: String,
+) -> LoadedSkillFile {
     let bytes = content.len();
     let reference = reference.map(str::to_string);
     let mut metadata = Map::new();
@@ -148,19 +192,19 @@ fn load_skill_file(
     metadata.insert(meta::REFERENCE.to_string(), json!(reference.clone()));
     metadata.insert(meta::BYTES.to_string(), json!(bytes));
     metadata.insert(meta::BYTE_LIMIT.to_string(), json!(FILE_READ_MAX_BYTES));
-    Ok(LoadedSkillFile {
+    LoadedSkillFile {
         kind,
         reference,
         content,
         metadata,
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        skills::{SkillDiscovery, load_skill},
+        skills::{SkillDiscovery, load_skill_descriptor},
         tools::ToolRuntime,
     };
     use std::collections::{BTreeMap, BTreeSet};
@@ -170,7 +214,7 @@ mod tests {
         let skill_dir = temp.path().join("skills").join(name);
         fs::create_dir_all(&skill_dir).unwrap();
         fs::write(skill_dir.join("SKILL.md"), content).unwrap();
-        let skill = load_skill(&skill_dir.join("SKILL.md")).unwrap();
+        let skill = load_skill_descriptor(&skill_dir.join("SKILL.md")).unwrap();
         let mut skills = BTreeMap::new();
         skills.insert(name.to_string(), skill);
         ToolRuntime::new(temp.path())
@@ -206,6 +250,86 @@ mod tests {
     }
 
     #[test]
+    fn skill_body_is_loaded_lazily_from_current_file() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime_with_skill(&temp, "test", "original body");
+        let path = temp.path().join("skills/test/SKILL.md");
+
+        fs::write(&path, "updated body").unwrap();
+        assert_eq!(
+            runtime.load_skill_markdown("test").unwrap().content,
+            "updated body"
+        );
+
+        fs::remove_file(path).unwrap();
+        assert!(runtime.load_skill_markdown("test").is_err());
+    }
+
+    #[test]
+    fn on_demand_skill_read_enforces_exact_byte_limit_and_utf8() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime_with_skill(&temp, "test", "seed");
+        let path = temp.path().join("skills/test/SKILL.md");
+
+        fs::write(&path, vec![b'x'; FILE_READ_MAX_BYTES as usize]).unwrap();
+        let exact = runtime.load_skill_markdown("test").unwrap();
+        assert_eq!(exact.content.len(), FILE_READ_MAX_BYTES as usize);
+
+        fs::write(&path, vec![b'x'; FILE_READ_MAX_BYTES as usize + 1]).unwrap();
+        let error = runtime.load_skill_markdown("test").unwrap_err().to_string();
+        assert!(error.contains("skill read limit"), "{error}");
+
+        fs::write(&path, [0xff]).unwrap();
+        let error = runtime.load_skill_markdown("test").unwrap_err().to_string();
+        assert!(error.contains("UTF-8"), "{error}");
+    }
+
+    #[test]
+    fn on_demand_skill_read_rejects_directory_replacement() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime_with_skill(&temp, "test", "seed");
+        let path = temp.path().join("skills/test/SKILL.md");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+
+        let error = runtime.load_skill_markdown("test").unwrap_err().to_string();
+        assert!(error.contains("regular file"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn on_demand_skill_read_rejects_symlink_replacement() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime_with_skill(&temp, "test", "seed");
+        let path = temp.path().join("skills/test/SKILL.md");
+        let replacement = temp.path().join("replacement.md");
+        fs::write(&replacement, "replacement").unwrap();
+        fs::remove_file(&path).unwrap();
+        symlink(&replacement, &path).unwrap();
+
+        let error = runtime.load_skill_markdown("test").unwrap_err().to_string();
+        assert!(error.contains("symlink"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn on_demand_skill_read_rejects_skill_directory_symlink_replacement() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime_with_skill(&temp, "test", "seed");
+        let skill_dir = temp.path().join("skills/test");
+        let moved_dir = temp.path().join("skills/test-original");
+        fs::rename(&skill_dir, &moved_dir).unwrap();
+        symlink(&moved_dir, &skill_dir).unwrap();
+
+        let error = runtime.load_skill_markdown("test").unwrap_err().to_string();
+        assert!(error.contains("symlink"), "{error}");
+    }
+
+    #[test]
     fn skill_unknown_name_rejects_without_path_fallback() {
         let temp = TempDir::new().unwrap();
         fs::create_dir_all(temp.path().join("unknown")).unwrap();
@@ -231,7 +355,7 @@ mod tests {
             fs::write(skill_dir.join("SKILL.md"), format!("# {name}\n")).unwrap();
             discovered.skills.insert(
                 name.to_string(),
-                load_skill(&skill_dir.join("SKILL.md")).unwrap(),
+                load_skill_descriptor(&skill_dir.join("SKILL.md")).unwrap(),
             );
         }
         let enabled = crate::skills::filter_enabled_skills(

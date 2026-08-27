@@ -431,7 +431,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
                 herdr_reporter.clone(),
             )
         } else if args.tui {
-            let discovered_skills_for_tui = discovered_skills.metadata_only();
             let tui_config = TuiSessionConfig {
                 config,
                 settings,
@@ -439,7 +438,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
                 theme_cli_override: args.theme.is_some(),
                 instructions,
                 initial_prompt: args.initial_prompt.clone(),
-                discovered_skills: discovered_skills_for_tui,
+                discovered_skills,
                 skills,
                 commands,
                 manager,
