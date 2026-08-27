@@ -245,6 +245,29 @@ pub enum CliCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum SessionsCommand {
+    #[command(about = "Measure offline compression candidates for active sessions")]
+    MeasureCompression {
+        #[arg(
+            long,
+            value_name = "MODEL",
+            help = "Supported openai-codex text model used for local BPE estimates"
+        )]
+        model: String,
+        #[arg(
+            long,
+            value_name = "N",
+            default_value_t = crate::tool_output_measurement::DEFAULT_MAX_FILES,
+            help = "Maximum recent active session files to measure (1-10000)"
+        )]
+        max_files: usize,
+        #[arg(
+            long,
+            value_name = "BYTES",
+            default_value_t = crate::tool_output_measurement::DEFAULT_MAX_BYTES,
+            help = "Maximum planned input bytes (1 MiB-1 GiB)"
+        )]
+        max_bytes: u64,
+    },
     #[command(about = "Repair recognized legacy session permissions")]
     RepairPermissions {
         #[arg(long, conflicts_with = "dry_run", help = "Apply without confirmation")]
@@ -454,6 +477,21 @@ pub fn run(args: CliArgs) -> AppResult<()> {
 fn run_subcommand(command: &CliCommand) -> Result<()> {
     match command {
         CliCommand::Sessions { command } => match command {
+            SessionsCommand::MeasureCompression {
+                model,
+                max_files,
+                max_bytes,
+            } => {
+                let paths = McPaths::resolve_read_only()?;
+                let stdout = io::stdout();
+                let mut stdout = stdout.lock();
+                crate::tool_output_measurement::run(
+                    &paths.sessions,
+                    model,
+                    crate::tool_output_measurement::MeasurementLimits::new(*max_files, *max_bytes),
+                    &mut stdout,
+                )
+            }
             SessionsCommand::RepairPermissions { yes, dry_run } => {
                 let paths = McPaths::resolve()?;
                 sessions::run(&paths.sessions, *yes, *dry_run)
@@ -571,6 +609,38 @@ mod tests {
     #[test]
     fn clap_definition_is_valid() {
         <CliArgs as clap::CommandFactory>::command().debug_assert();
+    }
+
+    #[test]
+    fn invalid_measurement_model_is_usage_error_before_storage_resolution() {
+        let env_guard = crate::test_support::env::env_lock();
+        let _mc_home = env_guard.save("MC_HOME");
+        env_guard.set_var("MC_HOME", "relative-private-mc-home");
+        for model in [
+            "text-embedding-ada-002",
+            "gpt-4evil",
+            "o123",
+            "gpt-5-embedding",
+            "codex-",
+        ] {
+            let args = CliArgs::parse_from([
+                "magi-code",
+                "sessions",
+                "measure-compression",
+                "--model",
+                model,
+            ]);
+
+            let error = run(args).unwrap_err();
+
+            assert_eq!(error.exit_code(), std::process::ExitCode::from(2));
+            assert!(
+                error
+                    .to_string()
+                    .contains("supported openai-codex text model"),
+                "{model}: {error}"
+            );
+        }
     }
 
     #[test]

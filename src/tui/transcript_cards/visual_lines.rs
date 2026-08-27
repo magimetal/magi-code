@@ -56,6 +56,7 @@ pub(crate) struct TranscriptVisualLine {
 }
 
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
+    let width = width.max(1);
     let mut lines = Vec::new();
     for (index, card) in project_cards(state).iter().enumerate() {
         append_card_visual_lines(
@@ -63,10 +64,11 @@ pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<Trans
             &mut lines,
             card,
             state.is_transcript_focused(),
-            width.max(1),
+            width,
             index > 0,
         );
     }
+    lines.push(transcript_bottom_padding_visual_line(width, state.theme));
     annotate_copy_byte_ranges(&mut lines, 0, false);
     lines
 }
@@ -280,6 +282,15 @@ pub(crate) fn visible_visual_lines_windowed(
             );
         }
     }
+    append_visible_visual_line(
+        transcript_bottom_padding_visual_line(width, state.theme),
+        width,
+        visible_start,
+        visible_end,
+        &mut current_row,
+        &mut visible_lines,
+        &mut scroll_offset,
+    );
     VisibleTranscriptVisualLines {
         #[cfg(test)]
         has_overflow_above: visible_start > 0,
@@ -314,18 +325,23 @@ pub(crate) fn visible_scrollback_visual_lines(
     let mut collected_rows = 0usize;
     let mut consumed_source_rows = 0usize;
     let mut reached_start = false;
+    let mut newest_card = true;
     for span in project_card_spans_reverse(state) {
         let entry_index = span.first_entry_index;
         consumed_source_rows =
             consumed_source_rows.saturating_add(span.end_entry_index.saturating_sub(entry_index));
         let card = span.card;
-        let block = card_visual_lines(
+        let mut block = card_visual_lines(
             state,
             &card,
             state.is_transcript_focused(),
             width,
             entry_index > 0,
         );
+        if newest_card {
+            block.push(transcript_bottom_padding_visual_line(width, state.theme));
+            newest_card = false;
+        }
         collected_rows = collected_rows.saturating_add(visual_rows_for_lines(&block, width));
         blocks.push((entry_index, block));
         if entry_index == 0 {
@@ -340,8 +356,10 @@ pub(crate) fn visible_scrollback_visual_lines(
         collected_rows
     } else {
         collected_rows
+            .saturating_sub(1)
             .saturating_mul(state.transcript.len())
             .div_ceil(consumed_source_rows.max(1))
+            .saturating_add(1)
             .max(
                 visible_rows
                     .saturating_add(scrollback_rows)
@@ -463,7 +481,7 @@ fn append_card_visual_lines(
     prepend_blank: bool,
 ) {
     if prepend_blank {
-        lines.push(blank_visual_line(card, width, state.theme));
+        lines.push(transcript_gap_visual_line(width, state.theme));
     }
     append_wide_card_lines(state, lines, card, active, width);
 }
@@ -1775,11 +1793,7 @@ pub(super) fn spans_display_width(spans: &[Span<'static>]) -> usize {
         .sum()
 }
 
-fn blank_visual_line(
-    _card: &TranscriptCard,
-    width: u16,
-    theme: MissionControlTheme,
-) -> TranscriptVisualLine {
+fn transcript_gap_visual_line(width: u16, theme: MissionControlTheme) -> TranscriptVisualLine {
     TranscriptVisualLine {
         line: Line::from(Span::styled(
             " ".repeat(usize::from(width)),
@@ -1793,6 +1807,15 @@ fn blank_visual_line(
         visual_copy_byte_boundaries: Vec::new(),
         hit_regions: Vec::new(),
     }
+}
+
+fn transcript_bottom_padding_visual_line(
+    width: u16,
+    theme: MissionControlTheme,
+) -> TranscriptVisualLine {
+    let mut line = transcript_gap_visual_line(width, theme);
+    line.copyable = false;
+    line
 }
 
 fn truncate_to_display_width(text: &str, max_width: usize) -> String {

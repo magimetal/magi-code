@@ -179,7 +179,7 @@ See [Installation and updates](docs/features/installation-and-updates.md) for cr
 | Credential and shell safety | [Security notes](docs/features/security.md) |
 | Maintainer eval harness | [Eval harness and skill benches](docs/features/eval-harness-and-skill-benches.md), [Eval crate README](evals/magi-code-evals/README.md) |
 | Maintainer duplicate detection | [Duplicate detection](docs/features/duplicate-detection.md) |
-
+| Maintainer testing strategy | [Risk-based testing](docs/features/risk-based-testing.md) |
 Feature docs index: [docs/features/](docs/features/)
 
 ## Configuration essentials
@@ -284,7 +284,7 @@ cargo test --locked --doc
 cargo test --manifest-path evals/magi-code-evals/Cargo.toml --locked
 ```
 
-`--lib` limits execution to unit tests in `src`; it excludes integration tests, binary tests, and doctests. Cargo filters use substring matching; trailing `::` is a module-qualified convenience scope, not ownership-exact. Current `cargo test --locked --lib <filter> -- --list` counts are: `agent::` 338, `providers::` 272, `tools::` 450, `tui::` 956, `mcp::` 115, `config::` 178, `sessions::` 164, and `context::` 128. Known cross-domain matches include 3 `cli::mcp` tests in `mcp::`, 6 `cli::sessions` and 52 `tui::sessions` tests in `sessions::`, and 23 `agent::tests::prompt_context` plus 11 `tui::state::tests::git_context` tests in `context::`; inspect `--list` output when exact ownership matters. Counts are test-list evidence, not coverage claims. CI runs root library, binary, `foundation`, `cli_smoke`, doctests, and eval tests as serial steps for failure isolation and scoped reruns; partitioning is not claimed to reduce aggregate wall time.
+The maintainer commands above provide focused checks; run `cargo test --locked --quiet` for the full suite. CI runs each root partition in a named, failure-isolated step, records status and duration telemetry, uploads the combined report even when tests fail, and gates clippy on all partition outcomes. See [Risk-based testing](docs/features/risk-based-testing.md).
 
 This project uses Apache License 2.0 with Commons Clause. It is source-available and not an OSI-approved open-source license or plain Apache-2.0. Apache permissions allow modification, derivative works, free redistribution, and free sublicensing when attribution, license, modification, and Commons Clause notices are retained; internal commercial use remains allowed. Commons Clause prohibits selling magi-code itself or offering a paid product or service whose value derives entirely or substantially from magi-code functionality. See [LICENSE](LICENSE).
 

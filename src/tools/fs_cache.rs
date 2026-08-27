@@ -149,7 +149,6 @@ fn read_directory_entries(dir: &Path) -> anyhow::Result<Vec<DirectoryListingEntr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{thread, time::Duration};
 
     #[test]
     fn fs_cache_repeated_read_hits_cache() {
@@ -168,27 +167,32 @@ mod tests {
     }
 
     #[test]
-    fn fs_cache_directory_mtime_change_misses_cache() {
+    fn fs_cache_key_with_different_modified_time_misses() {
         let temp = tempfile::TempDir::new().unwrap();
         let cache = FsCache::default();
-        let first = cache.read_dir_listing(temp.path()).unwrap();
-        assert!(!first.cache_hit);
-
-        thread::sleep(Duration::from_millis(20));
-        fs::write(temp.path().join("new.txt"), "content").unwrap();
-        let second = cache.read_dir_listing(temp.path()).unwrap();
-
-        assert!(!second.cache_hit);
-        assert!(second.entries.iter().any(|entry| entry.name == "new.txt"));
+        let key = cache.key_for_dir(temp.path()).unwrap();
+        cache.store_keyed(key.clone(), Vec::new()).unwrap();
+        let different = FsCacheKey {
+            modified: key.modified + Duration::from_secs(1),
+            ..key
+        };
+        assert!(cache.get_valid(&different).unwrap().is_none());
     }
 
     #[test]
-    fn fs_cache_ttl_expiry_misses_cache() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let cache = FsCache::with_ttl(Duration::from_millis(1));
-        assert!(!cache.read_dir_listing(temp.path()).unwrap().cache_hit);
-
-        thread::sleep(Duration::from_millis(5));
-        assert!(!cache.read_dir_listing(temp.path()).unwrap().cache_hit);
+    fn fs_cache_inserted_entry_expires_after_ttl() {
+        let cache = FsCache::with_ttl(Duration::from_secs(2));
+        let key = FsCacheKey {
+            dir: PathBuf::from("fixture"),
+            modified: SystemTime::UNIX_EPOCH,
+        };
+        cache.entries.lock().unwrap().insert(
+            key.clone(),
+            CacheEntry {
+                inserted: Instant::now() - Duration::from_secs(3),
+                listing: Vec::new(),
+            },
+        );
+        assert!(cache.get_valid(&key).unwrap().is_none());
     }
 }

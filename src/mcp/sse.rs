@@ -286,4 +286,38 @@ mod tests {
         let error = decoder.finish(4).unwrap_err().to_string();
         assert!(error.contains("exceeded"), "{error}");
     }
+
+    const PARTITION_FIXTURE: &[u8] =
+        b"id: 7\nevent: message\nretry: 1500\ndata: caf\xc3\xa9\ndata: second\r\n\r\ndata: final without newline";
+
+    proptest::proptest! {
+        #[test]
+        fn decoder_matches_one_shot_oracle_for_arbitrary_byte_partitions(
+            partition_points in proptest::collection::vec(
+                proptest::bool::ANY,
+                PARTITION_FIXTURE.len()..=PARTITION_FIXTURE.len(),
+            )
+        ) {
+            let input = PARTITION_FIXTURE;
+            let mut oracle = SseDecoder::default();
+            let mut expected = oracle.push_chunk(input, DEFAULT_MAX_SSE_EVENT_BYTES).unwrap();
+            if let Some(event) = oracle.finish(DEFAULT_MAX_SSE_EVENT_BYTES).unwrap() {
+                expected.push(event);
+            }
+            let mut decoder = SseDecoder::default();
+            let mut actual = Vec::new();
+            let mut start = 0;
+            for index in 0..input.len() {
+                if partition_points[index] {
+                    actual.extend(decoder.push_chunk(&input[start..=index], DEFAULT_MAX_SSE_EVENT_BYTES).unwrap());
+                    start = index + 1;
+                }
+            }
+            actual.extend(decoder.push_chunk(&input[start..], DEFAULT_MAX_SSE_EVENT_BYTES).unwrap());
+            if let Some(event) = decoder.finish(DEFAULT_MAX_SSE_EVENT_BYTES).unwrap() {
+                actual.push(event);
+            }
+            assert_eq!(actual, expected);
+        }
+    }
 }

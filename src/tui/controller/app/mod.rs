@@ -1226,7 +1226,7 @@ impl MissionControlApp {
                             last_area,
                         };
                         if matches!(
-                            self.apply_input_action(action.into(), &mut state, &mut action_context),
+                            self.apply_input_action(action, &mut state, &mut action_context),
                             actions::AppControlFlow::Exit
                         ) {
                             break;
@@ -1257,7 +1257,7 @@ impl MissionControlApp {
                             last_area,
                         };
                         if matches!(
-                            self.apply_input_action(action.into(), &mut state, &mut action_context),
+                            self.apply_input_action(action, &mut state, &mut action_context),
                             actions::AppControlFlow::Exit
                         ) {
                             break;
@@ -1291,7 +1291,7 @@ impl MissionControlApp {
                         last_area,
                     };
                     if matches!(
-                        self.apply_input_action(action.into(), &mut state, &mut action_context),
+                        self.apply_input_action(action, &mut state, &mut action_context),
                         actions::AppControlFlow::Exit
                     ) {
                         break;
@@ -1328,7 +1328,7 @@ impl MissionControlApp {
                         last_area,
                     };
                     if matches!(
-                        self.apply_input_action(action.into(), &mut state, &mut action_context),
+                        self.apply_input_action(action, &mut state, &mut action_context),
                         actions::AppControlFlow::Exit
                     ) {
                         break;
@@ -1902,7 +1902,7 @@ pub(super) mod tests {
         let mut action_context =
             action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
         assert!(matches!(
-            app.apply_input_action(action.into(), &mut ui_state, &mut action_context),
+            app.apply_input_action(action, &mut ui_state, &mut action_context),
             actions::AppControlFlow::Continue
         ));
         assert_eq!(app.startup_readiness, StartupReadiness::Loading);
@@ -2082,7 +2082,7 @@ pub(super) mod tests {
         let mut action_ctx =
             action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
         assert!(matches!(
-            app.apply_input_action(action.into(), &mut ui_state, &mut action_ctx),
+            app.apply_input_action(action, &mut ui_state, &mut action_ctx),
             actions::AppControlFlow::Continue
         ));
         assert_eq!(
@@ -2160,7 +2160,7 @@ pub(super) mod tests {
             let mut action_ctx =
                 action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
             assert!(matches!(
-                app.apply_input_action(action.into(), &mut ui_state, &mut action_ctx),
+                app.apply_input_action(action, &mut ui_state, &mut action_ctx),
                 actions::AppControlFlow::Continue
             ));
             assert_eq!(

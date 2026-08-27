@@ -8,8 +8,6 @@ pub(crate) use super::layout::{TuiPane, layout_for};
 use super::state::MissionControlState;
 use super::theme::MissionControlTheme;
 #[cfg(test)]
-#[cfg(test)]
-#[cfg(test)]
 pub(in crate::tui::render) use modals::{
     CONNECT_PROVIDER_MODAL, PICKER_MODAL, SYSTEM_PROMPT_MODAL, modal_rect,
 };

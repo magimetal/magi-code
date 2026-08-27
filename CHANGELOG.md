@@ -8,12 +8,29 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Added status and duration telemetry to existing root test partitions.
+- Renamed Mission Control keybinding commands and removed the redundant controller action wrapper.
 - Split checkpoint persistence, capture policy, and rewind behavior into focused internal modules behind the existing checkpoint façade.
 - Changed Mission Control `/login` to use one staged `Connect Provider` modal with provider status, OAuth controls, custom-provider metadata setup, API-key guidance, and explicit retry/cancel outcomes.
+- Split model-catalog types, models.dev enrichment, refresh orchestration, and cache persistence into focused internal modules behind the existing `model_catalog` façade without changing catalog behavior or cache JSON.
+- Separated settings models and schema rules from scoped file loading, merging, locking, and durable persistence behind the existing `config` façade.
+
+### Fixed
+
+- Made session append, SSE partition, filesystem-cache, title-thread, AST-grep timeout, CLI hook cleanup, and Unicode editor tests deterministic.
+- Added one row of padding below the final Mission Control transcript card while preserving scrolling and text selection alignment.
+
+### Documentation
+
+- Added the maintainer risk-based testing strategy and documented CI artifact interpretation.
 
 ### Added
 
 - Added one reusable Mission Control single-line field for custom-provider and OAuth fallback forms, with cursor editing, horizontal scrolling, normalized paste, focus styling, and redacted transient OAuth rendering.
+
+- Added optional per-profile subagent `disabled_tools` restrictions enforced in child prompts, provider schemas, and dispatch, with additive isolated inheritance for nested children.
+
+- Added an explicit read-only `sessions measure-compression` command that samples a bounded set of active sessions and reports aggregate local BPE estimates for compression candidates without mutating production, provider, or stored session data.
 
 ## [0.69.3] - 2026-08-26
 

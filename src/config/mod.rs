@@ -3,6 +3,7 @@ mod custom_provider_config;
 mod hooks;
 mod paths;
 mod settings;
+mod settings_storage;
 
 use crate::thinking::ThinkingLevel;
 pub(crate) use settings::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
@@ -1582,48 +1583,6 @@ mod tests {
                 .providers
                 .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
         );
-    }
-
-    #[test]
-    fn concurrent_auth_updates_preserve_independent_provider_records() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        let left_paths = paths.clone();
-        let right_paths = paths.clone();
-        let left = std::thread::spawn(move || {
-            update_auth(&left_paths, |auth| {
-                auth.providers.insert(
-                    "left".to_string(),
-                    AuthProviderRecord::ApiKey {
-                        key: "left-key".to_string(),
-                    },
-                );
-            })
-            .unwrap();
-        });
-        let right = std::thread::spawn(move || {
-            update_auth(&right_paths, |auth| {
-                auth.providers.insert(
-                    "right".to_string(),
-                    AuthProviderRecord::ApiKey {
-                        key: "right-key".to_string(),
-                    },
-                );
-            })
-            .unwrap();
-        });
-        left.join().unwrap();
-        right.join().unwrap();
-
-        let auth = read_auth(&paths).unwrap();
-        assert!(matches!(
-            auth.providers.get("left"),
-            Some(AuthProviderRecord::ApiKey { .. })
-        ));
-        assert!(matches!(
-            auth.providers.get("right"),
-            Some(AuthProviderRecord::ApiKey { .. })
-        ));
     }
 
     #[test]

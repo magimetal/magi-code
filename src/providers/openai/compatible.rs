@@ -1,6 +1,6 @@
 use crate::{
     agent::cancellation::AgentCancellation,
-    model_catalog::ModelCatalogEntry,
+    model_catalog::types::ModelCatalogEntry,
     providers::{
         HttpRequest, HttpTransport, ProviderEvent, ProviderRequest,
         openai_stream::stream_with_transport_parser, stream::StreamParser,

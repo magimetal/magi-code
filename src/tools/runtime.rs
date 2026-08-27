@@ -304,6 +304,21 @@ impl ToolRuntime {
         self
     }
 
+    pub(crate) fn clone_for_cwd_with_subagent_depth_and_additional_disabled_tools(
+        &self,
+        cwd: &Path,
+        depth: usize,
+        additional_disabled_tools: &HashSet<String>,
+    ) -> anyhow::Result<Self> {
+        let mut disabled_tools = self.disabled_tool_names()?;
+        for name in additional_disabled_tools {
+            disabled_tools.insert(Self::canonical_disabled_key(name)?);
+        }
+        let mut cloned = self.clone_for_cwd_with_subagent_depth(cwd, depth)?;
+        cloned.disabled_tools = Arc::new(Mutex::new(disabled_tools));
+        Ok(cloned)
+    }
+
     #[cfg(test)]
     pub(crate) fn with_web_extract_executable(mut self, executable: ax::AxExecutable) -> Self {
         self.web_extract = Some(Arc::new(executable));
@@ -319,10 +334,28 @@ impl ToolRuntime {
         if let Some(tool) = crate::tools::ToolCapability::from_dispatch_name(name) {
             return Ok(tool.canonical_name().to_string());
         }
-        if name.starts_with("mcp__") {
-            return Ok(name.to_string());
+        let Some(qualified) = name.strip_prefix("mcp__") else {
+            anyhow::bail!("unknown tool '{name}'");
+        };
+        let mut parts = qualified.split("__");
+        let server = parts.next().unwrap_or_default();
+        let tool = parts.next().unwrap_or_default();
+        if parts.next().is_some() {
+            anyhow::bail!(
+                "invalid MCP qualified tool name '{name}'; expected exactly mcp__<server>__<tool> with no extra '__'"
+            );
         }
-        anyhow::bail!("unknown tool '{name}'")
+        crate::config::validate_mcp_server_name(server)
+            .map_err(|error| anyhow::anyhow!("invalid MCP server name in '{name}': {error}"))?;
+        crate::mcp::tool_schema::validate_tool_name(tool)
+            .map_err(|error| anyhow::anyhow!("invalid MCP tool name in '{name}': {error}"))?;
+        if name.len() > crate::mcp::manager::MCP_QUALIFIED_NAME_MAX_BYTES {
+            anyhow::bail!(
+                "MCP qualified tool name exceeds {} bytes",
+                crate::mcp::manager::MCP_QUALIFIED_NAME_MAX_BYTES
+            );
+        }
+        Ok(name.to_string())
     }
 
     #[cfg(test)]
@@ -698,12 +731,141 @@ mod disabled_tool_tests {
     }
 
     #[test]
-    fn disabled_tool_keys_reject_unknown_non_mcp_names() {
+    fn profile_disabled_tools_are_isolated_from_parent_and_siblings() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let shared = Arc::new(Mutex::new(HashSet::from(["bash".to_string()])));
+        let parent = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_disabled_tools(Arc::clone(&shared));
+        let profile_tools = HashSet::from(["shell".to_string(), "read".to_string()]);
+
+        let child = parent
+            .clone_for_cwd_with_subagent_depth_and_additional_disabled_tools(
+                temp.path(),
+                1,
+                &profile_tools,
+            )
+            .unwrap();
+        let sibling = parent
+            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
+            .unwrap();
+
+        assert!(!Arc::ptr_eq(&parent.disabled_tools, &child.disabled_tools));
+        assert!(child.is_tool_disabled("bash"));
+        assert!(child.is_tool_disabled("read"));
+        assert!(parent.is_tool_disabled("bash"));
+        assert!(!parent.is_tool_disabled("read"));
+        assert!(sibling.is_tool_disabled("bash"));
+        assert!(!sibling.is_tool_disabled("read"));
+
+        child.set_tool_enabled("bash", true).unwrap();
+        assert!(parent.is_tool_disabled("bash"));
+    }
+    #[test]
+    fn disabled_tool_keys_validate_mcp_qualified_names() {
         assert!(ToolRuntime::canonical_disabled_key("not_a_tool").is_err());
         assert_eq!(
             ToolRuntime::canonical_disabled_key("mcp__mock__echo").unwrap(),
             "mcp__mock__echo"
         );
+
+        for invalid in [
+            "mcp__",
+            "mcp__server",
+            "mcp__server__",
+            "mcp__server__tool__extra",
+            "mcp__server____tool",
+            "mcp__bad/name__tool",
+            "mcp__server__bad/name",
+        ] {
+            let error = ToolRuntime::canonical_disabled_key(invalid)
+                .expect_err("malformed MCP name should be rejected")
+                .to_string();
+            assert!(error.contains("MCP"), "{invalid}: {error}");
+        }
+
+        let too_long = format!(
+            "mcp__server__{}",
+            "x".repeat(crate::mcp::manager::MCP_QUALIFIED_NAME_MAX_BYTES)
+        );
+        let error = ToolRuntime::canonical_disabled_key(&too_long)
+            .expect_err("qualified MCP name over the byte cap should be rejected")
+            .to_string();
+        assert!(error.contains("exceeds"), "{error}");
+    }
+    #[test]
+    fn child_local_overlay_rejects_alias_without_mutating_parent_or_sibling() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let shared = Arc::new(Mutex::new(HashSet::new()));
+        let parent = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_disabled_tools(Arc::clone(&shared));
+        let child_restrictions = HashSet::from(["shell".to_string()]);
+        let child = parent
+            .clone_for_cwd_with_subagent_depth_and_additional_disabled_tools(
+                temp.path(),
+                1,
+                &child_restrictions,
+            )
+            .unwrap();
+        let sibling = parent
+            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
+            .unwrap();
+
+        let result = child.dispatch("shell", serde_json::json!({"command":"true"}));
+        assert!(!result.success, "{}", result.content);
+        assert_eq!(result.content, "tool disabled for this session: shell");
+        assert!(
+            parent
+                .dispatch("shell", serde_json::json!({"command":"true"}))
+                .success
+        );
+        assert!(
+            sibling
+                .dispatch("shell", serde_json::json!({"command":"true"}))
+                .success
+        );
+    }
+
+    #[test]
+    fn nested_profile_restrictions_are_additive_without_sibling_leakage() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let shared = Arc::new(Mutex::new(HashSet::from(["bash".to_string()])));
+        let parent = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_disabled_tools(Arc::clone(&shared));
+        let child_restrictions = HashSet::from(["read".to_string()]);
+        let child = parent
+            .clone_for_cwd_with_subagent_depth_and_additional_disabled_tools(
+                temp.path(),
+                1,
+                &child_restrictions,
+            )
+            .unwrap();
+        let descendant_restrictions = HashSet::from(["write".to_string()]);
+        let descendant = child
+            .clone_for_cwd_with_subagent_depth_and_additional_disabled_tools(
+                temp.path(),
+                2,
+                &descendant_restrictions,
+            )
+            .unwrap();
+        let sibling = parent
+            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
+            .unwrap();
+
+        assert!(parent.is_tool_disabled("bash"));
+        assert!(!parent.is_tool_disabled("read"));
+        assert!(!parent.is_tool_disabled("write"));
+        assert!(child.is_tool_disabled("bash"));
+        assert!(child.is_tool_disabled("read"));
+        assert!(!child.is_tool_disabled("write"));
+        assert!(descendant.is_tool_disabled("bash"));
+        assert!(descendant.is_tool_disabled("read"));
+        assert!(descendant.is_tool_disabled("write"));
+        assert!(sibling.is_tool_disabled("bash"));
+        assert!(!sibling.is_tool_disabled("read"));
+        assert!(!sibling.is_tool_disabled("write"));
     }
     #[test]
     fn injected_web_extract_snapshot_is_available_and_cloned_without_path_redetection() {

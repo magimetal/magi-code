@@ -1329,28 +1329,28 @@ fn alt_up_down_keybindings_are_context_specific() {
             modified_key(KeyCode::Up, KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::ScrollTranscriptUp)
+        Some(KeyCommand::ScrollTranscriptUp)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Down, KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::ScrollTranscriptDown)
+        Some(KeyCommand::ScrollTranscriptDown)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Up, KeyModifiers::ALT),
             KeyContext::ActivityDetail
         ),
-        Some(TuiAction::ScrollDetailUp)
+        Some(KeyCommand::ScrollDetailUp)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Down, KeyModifiers::ALT),
             KeyContext::ActivityDetail
         ),
-        Some(TuiAction::ScrollDetailDown)
+        Some(KeyCommand::ScrollDetailDown)
     );
 }
 
@@ -1361,28 +1361,28 @@ fn ctrl_shift_left_right_keybindings_are_global_layout_shortcuts() {
             modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::FocusActivityLayout)
+        Some(KeyCommand::FocusActivityLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::FocusTranscriptLayout)
+        Some(KeyCommand::FocusTranscriptLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
             KeyContext::ActivityTree
         ),
-        Some(TuiAction::FocusActivityLayout)
+        Some(KeyCommand::FocusActivityLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
             KeyContext::ActivityTree
         ),
-        Some(TuiAction::FocusTranscriptLayout)
+        Some(KeyCommand::FocusTranscriptLayout)
     );
 }
 
@@ -1393,28 +1393,28 @@ fn alt_left_right_keybindings_remain_global_layout_aliases() {
             modified_key(KeyCode::Right, KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::FocusActivityLayout)
+        Some(KeyCommand::FocusActivityLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Left, KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::FocusTranscriptLayout)
+        Some(KeyCommand::FocusTranscriptLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Right, KeyModifiers::ALT),
             KeyContext::ActivityTree
         ),
-        Some(TuiAction::FocusActivityLayout)
+        Some(KeyCommand::FocusActivityLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Left, KeyModifiers::ALT),
             KeyContext::ActivityTree
         ),
-        Some(TuiAction::FocusTranscriptLayout)
+        Some(KeyCommand::FocusTranscriptLayout)
     );
 }
 
@@ -2638,7 +2638,7 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
             modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::CycleThinkingLevel)
+        Some(KeyCommand::CycleThinkingLevel)
     );
     assert_eq!(
         action_for_key(
@@ -2662,7 +2662,7 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
             modified_key(KeyCode::BackTab, KeyModifiers::SHIFT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::CyclePrimaryAgent)
+        Some(KeyCommand::CyclePrimaryAgent)
     );
 }
 
@@ -2673,7 +2673,7 @@ fn alt_m_opens_set_model_picker() {
             modified_key(KeyCode::Char('m'), KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::OpenSetModel)
+        Some(KeyCommand::OpenSetModel)
     );
 }
 

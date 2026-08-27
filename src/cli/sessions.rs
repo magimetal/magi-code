@@ -121,7 +121,7 @@ fn run_with_io<R: BufRead, W: Write, E: Write>(
 
 #[cfg(test)]
 mod clap_tests {
-    use clap::Parser;
+    use clap::{CommandFactory, Parser};
 
     #[test]
     fn command_flags_are_represented_by_clap() {
@@ -135,6 +135,105 @@ mod clap_tests {
             args.command,
             Some(crate::cli::CliCommand::Sessions { .. })
         ));
+    }
+
+    #[test]
+    fn measure_compression_parses_model_and_keeps_global_model_rejected() {
+        let args = crate::cli::CliArgs::parse_from([
+            "magi-code",
+            "sessions",
+            "measure-compression",
+            "--model",
+            "gpt-4o",
+        ]);
+        assert!(matches!(
+            args.command,
+            Some(crate::cli::CliCommand::Sessions {
+                command: crate::cli::SessionsCommand::MeasureCompression { ref model, .. }
+            }) if model == "gpt-4o"
+        ));
+
+        let args = crate::cli::CliArgs::parse_from([
+            "magi-code",
+            "--model",
+            "gpt-4o",
+            "sessions",
+            "measure-compression",
+            "--model",
+            "gpt-4o",
+        ]);
+        let error = crate::cli::validation::validate_subcommand_launch(&args)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("--model"));
+    }
+
+    #[test]
+    fn measure_compression_rejects_embedding_model() {
+        let args = crate::cli::CliArgs::parse_from([
+            "magi-code",
+            "sessions",
+            "measure-compression",
+            "--model",
+            "text-embedding-3-small",
+        ]);
+
+        let error = crate::cli::validation::validate_subcommand_launch(&args).unwrap_err();
+
+        assert_eq!(error.exit_code(), std::process::ExitCode::from(2));
+        assert!(
+            error
+                .to_string()
+                .contains("supported openai-codex text model")
+        );
+    }
+
+    #[test]
+    fn measure_compression_rejects_provider_auth_and_session_overrides() {
+        for (flag, value) in [("--provider", "openai"), ("--api-key", "placeholder")] {
+            let args = crate::cli::CliArgs::parse_from([
+                "magi-code",
+                flag,
+                value,
+                "sessions",
+                "measure-compression",
+                "--model",
+                "gpt-4o",
+            ]);
+            let error = crate::cli::validation::validate_subcommand_launch(&args)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(flag), "{flag}: {error}");
+        }
+
+        let args = crate::cli::CliArgs::parse_from([
+            "magi-code",
+            "--no-session",
+            "sessions",
+            "measure-compression",
+            "--model",
+            "gpt-4o",
+        ]);
+        let error = crate::cli::validation::validate_subcommand_launch(&args)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("--no-session"));
+    }
+
+    #[test]
+    fn measure_compression_help_describes_model_and_command() {
+        let mut command = <crate::cli::CliArgs as CommandFactory>::command();
+        let sessions = command
+            .find_subcommand_mut("sessions")
+            .expect("sessions subcommand");
+        let measure = sessions
+            .find_subcommand_mut("measure-compression")
+            .expect("measure-compression subcommand");
+        let help = measure.render_long_help().to_string();
+
+        assert!(help.contains("measure-compression"));
+        assert!(help.contains("--model <MODEL>"));
+        assert!(help.contains("local BPE"));
     }
 }
 

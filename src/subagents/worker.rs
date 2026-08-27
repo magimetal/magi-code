@@ -121,10 +121,25 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     }
     let output_schema = resolve_output_schema_for_task(&task, config);
     let prompt = subagent_prompt(&id, &task, output_schema.as_ref());
-    let mut tools = match config
-        .parent_tools
-        .clone_for_cwd_with_subagent_depth(&cwd, config.depth + 1)
-    {
+    let profile_disabled_tools = task
+        .identity
+        .as_deref()
+        .and_then(|identity| config.profiles.get(identity))
+        .map(|profile| &profile.disabled_tools)
+        .filter(|disabled_tools| !disabled_tools.is_empty());
+    let cloned_tools = match profile_disabled_tools {
+        Some(disabled_tools) => config
+            .parent_tools
+            .clone_for_cwd_with_subagent_depth_and_additional_disabled_tools(
+                &cwd,
+                config.depth + 1,
+                disabled_tools,
+            ),
+        None => config
+            .parent_tools
+            .clone_for_cwd_with_subagent_depth(&cwd, config.depth + 1),
+    };
+    let mut tools = match cloned_tools {
         Ok(tools) => tools,
         Err(error) => {
             return finish_failed_subagent(FailedSubagentInput {
@@ -139,18 +154,34 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             });
         }
     };
+    let effective_disabled_tools = match tools.disabled_tool_names() {
+        Ok(disabled_tools) => disabled_tools,
+        Err(error) => {
+            return finish_failed_subagent(FailedSubagentInput {
+                config,
+                task_activity_id,
+                id,
+                task,
+                cwd,
+                error: error.to_string(),
+                finisher: &finisher,
+                session: session.as_ref(),
+            });
+        }
+    };
+    let child_agent = child_run
+        .agent
+        .with_disabled_tools_in_prompt(&effective_disabled_tools);
     let request_agent = if tools.subagents_schema_enabled()
         && let Some(subagent_profiles_prompt) = &config.subagent_profiles_prompt
     {
-        child_run
-            .agent
-            .with_appended_system_prompt(subagent_profiles_prompt)
+        child_agent.with_appended_system_prompt(subagent_profiles_prompt)
     } else {
-        child_run.agent.clone()
+        child_agent.clone()
     };
     let child_compaction = child_run.compaction.clone();
     let child_config = SubagentRunConfig {
-        parent_agent: child_run.agent.clone(),
+        parent_agent: child_agent.clone(),
         provider: Arc::clone(&child_run.provider),
         provider_override: config.provider_override.clone(),
         parent_tools: tools.clone(),
