@@ -6,6 +6,9 @@ if [ -n "$pid_file" ]; then
   printf '%s\n' "$$" > "$pid_file"
 fi
 
+tool_accepted_file="${MCP_MOCK_TOOL_ACCEPTED_FILE:-}"
+tool_release_file="${MCP_MOCK_TOOL_RELEASE_FILE:-}"
+
 json_escape() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
@@ -62,6 +65,12 @@ while IFS= read -r line; do
       if [ "$mode" = "tool_error" ]; then
         printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"mock tool error"}],"isError":true}}\n' "$id"
       else
+        if [ "$mode" = "blocked_tool_call" ]; then
+          [ -n "$tool_accepted_file" ] && : > "$tool_accepted_file"
+          while [ ! -f "$tool_release_file" ]; do
+            sleep 0.01
+          done
+        fi
         text=$(printf '%s' "$line" | sed -n 's/.*"text"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
         [ -n "$text" ] || text="ok"
         text=$(json_escape "$text")
