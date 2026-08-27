@@ -31,6 +31,8 @@ pub use hooks::{
 };
 pub use paths::McPaths;
 #[cfg(test)]
+pub(crate) use settings::ensure_settings_schema_files;
+#[cfg(test)]
 pub(crate) use settings::selected_primary_agent;
 pub(crate) use settings::set_selected_model;
 #[allow(deprecated)]
@@ -48,15 +50,14 @@ pub use settings::{
 };
 pub(crate) use settings::{AppearanceSettings, set_appearance_theme};
 pub(crate) use settings::{
-    CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, ensure_settings_schema_files,
-    validate_mcp_http_url_field, validate_mcp_server_name, validate_view_image_identifier,
-    validate_view_image_max_image_bytes,
+    CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, validate_mcp_http_url_field,
+    validate_mcp_server_name, validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
 pub(crate) use settings::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 pub(crate) use settings::{
     disabled_model_ids_from_settings, disabled_skill_names_from_settings,
     disabled_subagent_profile_names_from_settings, disabled_tool_names_from_settings,
-    load_config_with_settings,
+    load_config_with_settings, load_startup_config_with_settings,
 };
 #[allow(unused_imports)]
 pub(crate) use settings::{

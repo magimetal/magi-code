@@ -5,7 +5,8 @@ use crate::{
     persistence::atomic_write,
     providers::{ChatMessage, ProviderConversationItem},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de};
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -57,6 +58,44 @@ pub struct ContextCacheEntry {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub input_material: String,
+}
+
+#[derive(Deserialize)]
+struct ContextCacheProbe<'a> {
+    #[serde(borrow, rename = "key")]
+    _key: JsonString<'a>,
+    #[serde(rename = "token_estimate")]
+    _token_estimate: usize,
+    #[serde(borrow, default, rename = "messages")]
+    _messages: Vec<ChatMessageProbe<'a>>,
+    #[serde(borrow, default, rename = "input_material")]
+    _input_material: Option<JsonString<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ChatMessageProbe<'a> {
+    #[serde(rename = "role")]
+    _role: crate::providers::MessageRole,
+    #[serde(borrow, rename = "content")]
+    _content: JsonString<'a>,
+}
+
+struct JsonString<'a> {
+    _raw: &'a RawValue,
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for JsonString<'a> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = <&RawValue>::deserialize(deserializer)?;
+        if raw.get().starts_with('"') {
+            Ok(Self { _raw: raw })
+        } else {
+            Err(de::Error::custom("expected a string"))
+        }
+    }
 }
 
 impl ContextCacheEntry {
@@ -140,6 +179,16 @@ impl ContextCache {
             return Ok(None);
         }
         Ok(Some(serde_json::from_str(&fs::read_to_string(path)?)?))
+    }
+
+    pub(crate) fn contains_valid_entry(&self, key: &str) -> anyhow::Result<bool> {
+        let path = self.path_for_key(key)?;
+        if !path.exists() {
+            return Ok(false);
+        }
+        let text = fs::read_to_string(path)?;
+        let _: ContextCacheProbe = serde_json::from_str(&text)?;
+        Ok(true)
     }
 
     pub fn write(&self, entry: &ContextCacheEntry) -> anyhow::Result<()> {

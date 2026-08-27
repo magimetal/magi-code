@@ -92,6 +92,42 @@ fn cache_read_write_round_trip() {
 }
 
 #[test]
+fn cache_hit_probe_validates_without_materializing_owned_message_text() {
+    let temp = TempDir::new().unwrap();
+    let cache = ContextCache::new(temp.path().join("cache"));
+    let key = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    cache
+        .write(&ContextCacheEntry {
+            key: key.to_string(),
+            token_estimate: 100_000,
+            messages: vec![ChatMessage::user("line\n\"quoted\"".repeat(128 * 1024))],
+            input_material: "input\n\"quoted\"".repeat(128 * 1024),
+        })
+        .unwrap();
+
+    assert!(cache.contains_valid_entry(key).unwrap());
+}
+
+#[test]
+fn cache_hit_probe_preserves_missing_and_malformed_behavior() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("cache");
+    let cache = ContextCache::new(root.clone());
+    let key = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    assert!(!cache.contains_valid_entry(key).unwrap());
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join(format!("{key}.json")),
+        format!(
+            r#"{{"key":"{key}","token_estimate":1,"messages":[{{"role":"user","content":7}}]}}"#
+        ),
+    )
+    .unwrap();
+
+    assert!(cache.contains_valid_entry(key).is_err());
+}
+
+#[test]
 fn context_cache_key_is_sha256_hex() {
     let key = ContextCache::key("p", "m", "sys", &[ChatMessage::user("hi")], &[]);
     assert_eq!(key.len(), 64);

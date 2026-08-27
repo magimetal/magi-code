@@ -387,6 +387,13 @@ impl ProviderRequest {
         self.subagents_tool_enabled
     }
 
+    pub(crate) fn static_tool_definitions_variant(&self) -> Option<bool> {
+        (self.tools_enabled()
+            && self.dynamic_tool_definitions.is_empty()
+            && self.disabled_tool_names.is_empty())
+        .then_some(self.subagents_tool_enabled)
+    }
+
     pub(crate) fn with_dynamic_tool_definitions(mut self, definitions: Vec<Value>) -> Self {
         self.dynamic_tool_definitions = Arc::from(definitions.into_boxed_slice());
         self

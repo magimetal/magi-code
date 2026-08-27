@@ -12,7 +12,9 @@ pub(crate) use codex::{CodexRefreshedAuth, codex_account_id_for, normalize_codex
 pub use compatible::OpenAiCompatibleProvider;
 
 #[cfg(test)]
-pub(crate) use bodies::openai_compatible_responses_body;
+pub(crate) use bodies::{
+    build_chat_completion_tools_json, chat_completion_tools_json, openai_compatible_responses_body,
+};
 pub(crate) use bodies::{
     codex_responses_body, openai_compatible_chat_completions_body, response_instructions,
 };

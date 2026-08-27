@@ -705,9 +705,9 @@ pub(super) fn child_agent_with_profile_overrides(
             provider: model.provider.clone(),
             model: model.model.clone(),
         };
-        let resolved = (override_context.resolve_provider)(&selection, cwd)?;
-        provider = resolved.provider;
-        let settings = crate::config::read_settings(&override_context.paths)?;
+        let resolved = override_context.resolve(&selection, cwd)?;
+        provider = Arc::clone(&resolved.provider);
+        let settings = resolved.settings.clone();
         let compaction_settings = config
             .compaction
             .as_ref()

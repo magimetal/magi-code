@@ -1,6 +1,7 @@
 mod stream;
 
 use self::stream::AnthropicStreamParser;
+use crate::tools::mvp_tool_definitions_json_with_subagents;
 use crate::{
     agent::cancellation::AgentCancellation,
     config::AnthropicCacheTtl,
@@ -21,6 +22,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
     fmt,
+    sync::OnceLock,
 };
 
 pub(crate) const ANTHROPIC_MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -196,8 +198,8 @@ pub(crate) fn anthropic_messages_body_with_cache_ttl(
     if !system.is_empty() {
         body["system"] = json!(system);
     }
-    if let Some(tool_definitions) = request.tool_definitions_json_if_enabled() {
-        body["tools"] = anthropic_tools_json(tool_definitions);
+    if let Some(tool_definitions) = anthropic_tools_for_request(request) {
+        body["tools"] = tool_definitions;
     }
     body
 }
@@ -403,21 +405,55 @@ fn text_from_value(value: Option<&Value>) -> String {
     }
 }
 
+static ANTHROPIC_TOOLS_JSON: OnceLock<Value> = OnceLock::new();
+static ANTHROPIC_TOOLS_WITHOUT_SUBAGENTS_JSON: OnceLock<Value> = OnceLock::new();
+
+fn anthropic_tools_for_request(request: &ProviderRequest) -> Option<Value> {
+    if let Some(include_subagents) = request.static_tool_definitions_variant() {
+        let cache = if include_subagents {
+            &ANTHROPIC_TOOLS_JSON
+        } else {
+            &ANTHROPIC_TOOLS_WITHOUT_SUBAGENTS_JSON
+        };
+        return Some(
+            cache
+                .get_or_init(|| {
+                    anthropic_tools_json(mvp_tool_definitions_json_with_subagents(
+                        include_subagents,
+                    ))
+                })
+                .clone(),
+        );
+    }
+    request
+        .tool_definitions_json_if_enabled()
+        .map(anthropic_tools_json)
+}
+
 fn anthropic_tools_json(tool_definitions: Value) -> Value {
-    let tools = tool_definitions
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|tool| {
-            json!({
-                "name": tool.get("name").cloned().unwrap_or(Value::Null),
-                "description": tool.get("description").cloned().unwrap_or(Value::Null),
-                "input_schema": tool.get("parameters").cloned().unwrap_or(Value::Null),
+    let Value::Array(tools) = tool_definitions else {
+        return Value::Array(Vec::new());
+    };
+    Value::Array(
+        tools
+            .into_iter()
+            .map(|mut tool| {
+                let (name, description, input_schema) = match tool.as_object_mut() {
+                    Some(tool) => (
+                        tool.remove("name").unwrap_or(Value::Null),
+                        tool.remove("description").unwrap_or(Value::Null),
+                        tool.remove("parameters").unwrap_or(Value::Null),
+                    ),
+                    None => (Value::Null, Value::Null, Value::Null),
+                };
+                json!({
+                    "name": name,
+                    "description": description,
+                    "input_schema": input_schema,
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    Value::Array(tools)
+            .collect(),
+    )
 }
 
 pub(crate) fn parse_anthropic_model_catalog_response(
@@ -715,6 +751,18 @@ mod tests {
         assert_eq!(body["tools"][0]["name"], "read");
         assert!(body["tools"][0].get("input_schema").is_some());
         assert!(body["tools"][0].get("parameters").is_none());
+    }
+    #[test]
+    fn anthropic_static_tool_cache_matches_uncached_transform_for_both_variants() {
+        for include_subagents in [true, false] {
+            let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
+                .with_subagents_tool_enabled(include_subagents);
+            let body = anthropic_messages_body("claude-test", &request, None);
+            let expected =
+                anthropic_tools_json(mvp_tool_definitions_json_with_subagents(include_subagents));
+
+            assert_eq!(body["tools"], expected);
+        }
     }
 
     #[test]

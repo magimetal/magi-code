@@ -10,6 +10,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Reused validated session replay between automatic compaction projection and parent or child execution, halving scans and replay builds in the growing-session benchmark while preserving mutation invalidation and replay diagnostics.
 - Cached `repo_map` tree-sitter queries by language and reused parsers within each invocation, reducing the measured 1,000-file release benchmark from about 2.7 seconds to about 30 milliseconds while preserving output and metadata.
+- Reused startup settings, classic-shell prompt state, run-scoped subagent provider overrides, lightweight context-cache hit probes, and provider-ready static tool schemas; focused release measurements reduced the corresponding repeated setup paths by 6–99% while preserving explicit refresh, cache validation, and dynamic tool behavior.
 - Split the Anthropic SSE stream parser and its focused protocol tests into a dedicated provider module without changing request or stream behavior.
 
 ### Fixed
@@ -18,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Consolidated redundant tests under canonical owners, strengthened session metadata failure-outcome coverage, and documented the applied risk-based cleanup.
+- Added a credential-free repeated-setup benchmark and recorded debug/release measurement guidance for startup, classic prompts, subagent overrides, context-cache hits, and provider request bodies.
 
 ## [0.70.0] - 2026-08-27
 

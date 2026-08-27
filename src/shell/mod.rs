@@ -108,6 +108,7 @@ pub struct ShellState {
     pub config: Option<EffectiveConfig>,
     pub(crate) herdr_reporter: Option<HerdrReporter>,
     herdr_session_tracker: Option<HerdrSessionTracker>,
+    runtime_config_revision: u64,
 }
 impl ShellState {
     pub fn new(
@@ -126,6 +127,7 @@ impl ShellState {
             config: None,
             herdr_reporter: None,
             herdr_session_tracker: None,
+            runtime_config_revision: 0,
         }
     }
 
@@ -150,6 +152,13 @@ impl ShellState {
         self.herdr_session_tracker
             .as_ref()
             .and_then(HerdrSessionTracker::notifier)
+    }
+    pub(crate) fn runtime_config_revision(&self) -> u64 {
+        self.runtime_config_revision
+    }
+
+    pub(crate) fn bump_runtime_config_revision(&mut self) {
+        self.runtime_config_revision = self.runtime_config_revision.wrapping_add(1);
     }
 }
 
@@ -311,7 +320,10 @@ pub fn run_repl_with_line_reader<W: Write>(
                     line_reader,
                     writer,
                 ) {
-                    Ok(output) => writeln!(writer, "{output}")?,
+                    Ok(output) => {
+                        state.bump_runtime_config_revision();
+                        writeln!(writer, "{output}")?;
+                    }
                     Err(error) => {
                         let message = error.to_string();
                         append_shell_diagnostic(state, &message)?;

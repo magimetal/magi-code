@@ -2444,9 +2444,9 @@ impl AgentSession {
             request.conversation_items().as_ref(),
         );
         let key = ContextCache::key_for_material(&input_material, &[]);
-        let (status, error) = match cache.read(&key) {
-            Ok(Some(_)) => ("hit", None),
-            Ok(None) => match cache.write(&ContextCacheEntry {
+        let (status, error) = match cache.contains_valid_entry(&key) {
+            Ok(true) => ("hit", None),
+            Ok(false) => match cache.write(&ContextCacheEntry {
                 key: key.clone(),
                 token_estimate,
                 messages: request.messages(),

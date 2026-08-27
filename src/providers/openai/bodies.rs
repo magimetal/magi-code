@@ -2,13 +2,9 @@ use crate::providers::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderToolResult,
     replay_trace::ReplayDropTrace,
 };
-#[cfg(test)]
 use crate::tools::mvp_tool_definitions_json_with_subagents;
 use serde_json::{Value, json};
-use std::collections::HashSet;
-
-#[cfg(test)]
-use std::sync::OnceLock;
+use std::{collections::HashSet, sync::OnceLock};
 
 use crate::config::CustomReasoningProtocol;
 
@@ -107,8 +103,8 @@ pub(crate) fn openai_compatible_chat_completions_body(
     if request.stream {
         body["stream_options"] = json!({"include_usage": true});
     }
-    if let Some(tool_definitions) = request.tool_definitions_json_if_enabled() {
-        body["tools"] = chat_completion_tools_from_definitions(tool_definitions);
+    if let Some(tool_definitions) = chat_completion_tools_for_request(request) {
+        body["tools"] = tool_definitions;
         body["tool_choice"] = json!("auto");
     }
     if request.send_default_reasoning_summary()
@@ -279,21 +275,30 @@ fn chat_completion_message_json(message: &ChatMessage) -> Value {
     })
 }
 
-#[cfg(test)]
 static CHAT_COMPLETION_TOOLS_JSON: OnceLock<Value> = OnceLock::new();
+static CHAT_COMPLETION_TOOLS_WITHOUT_SUBAGENTS_JSON: OnceLock<Value> = OnceLock::new();
 
-#[cfg(test)]
 pub(crate) fn chat_completion_tools_json(include_subagents: bool) -> Value {
     if include_subagents {
         CHAT_COMPLETION_TOOLS_JSON
             .get_or_init(|| build_chat_completion_tools_json(true))
             .clone()
     } else {
-        build_chat_completion_tools_json(false)
+        CHAT_COMPLETION_TOOLS_WITHOUT_SUBAGENTS_JSON
+            .get_or_init(|| build_chat_completion_tools_json(false))
+            .clone()
     }
 }
 
-#[cfg(test)]
+fn chat_completion_tools_for_request(request: &ProviderRequest) -> Option<Value> {
+    if let Some(include_subagents) = request.static_tool_definitions_variant() {
+        return Some(chat_completion_tools_json(include_subagents));
+    }
+    request
+        .tool_definitions_json_if_enabled()
+        .map(chat_completion_tools_from_definitions)
+}
+
 pub(crate) fn build_chat_completion_tools_json(include_subagents: bool) -> Value {
     chat_completion_tools_from_definitions(mvp_tool_definitions_json_with_subagents(
         include_subagents,
@@ -301,23 +306,32 @@ pub(crate) fn build_chat_completion_tools_json(include_subagents: bool) -> Value
 }
 
 fn chat_completion_tools_from_definitions(tool_definitions: Value) -> Value {
-    let tools = tool_definitions
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|tool| {
-            json!({
-                "type": "function",
-                "function": {
-                    "name": tool.get("name").cloned().unwrap_or(Value::Null),
-                    "description": tool.get("description").cloned().unwrap_or(Value::Null),
-                    "parameters": tool.get("parameters").cloned().unwrap_or(Value::Null),
-                }
+    let Value::Array(tools) = tool_definitions else {
+        return Value::Array(Vec::new());
+    };
+    Value::Array(
+        tools
+            .into_iter()
+            .map(|mut tool| {
+                let (name, description, parameters) = match tool.as_object_mut() {
+                    Some(tool) => (
+                        tool.remove("name").unwrap_or(Value::Null),
+                        tool.remove("description").unwrap_or(Value::Null),
+                        tool.remove("parameters").unwrap_or(Value::Null),
+                    ),
+                    None => (Value::Null, Value::Null, Value::Null),
+                };
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": description,
+                        "parameters": parameters,
+                    }
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    Value::Array(tools)
+            .collect(),
+    )
 }
 
 fn chat_tool_result_message(result: &ProviderToolResult) -> Value {

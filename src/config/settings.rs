@@ -1759,11 +1759,20 @@ pub(crate) fn remove_custom_provider(paths: &McPaths, id: &str) -> anyhow::Resul
     Ok(removed)
 }
 
+#[cfg(test)]
 pub(crate) fn ensure_settings_schema_files(paths: &McPaths) -> anyhow::Result<()> {
+    ensure_settings_schema_files_and_load(paths).map(|_| ())
+}
+
+fn ensure_settings_schema_files_and_load(
+    paths: &McPaths,
+) -> anyhow::Result<Option<(serde_json::Value, SettingsDocument, SessionSettings)>> {
     let schema = serde_json::to_string_pretty(&schemars::schema_for!(Settings))?;
     super::settings_storage::ensure_settings_schema_files(paths, schema.as_bytes(), |raw| {
-        serde_json::from_value::<Settings>(raw.clone())
-            .is_ok_and(|settings| validate_settings(&settings).is_ok())
+        parse_settings_document_with_session_settings(raw.clone())
+    })
+    .map(|loaded| {
+        loaded.map(|(raw, (document, session_settings))| (raw, document, session_settings))
     })
 }
 
@@ -1823,6 +1832,45 @@ pub(crate) fn load_config_with_settings(
     SessionSettings,
 )> {
     let (document, session_settings) = read_settings_document_with_session_settings(&paths)?;
+    let config =
+        super::EffectiveConfig::from_loaded_settings(paths, cli, document.settings.clone())?;
+    Ok((
+        config,
+        document.settings,
+        document.appearance,
+        session_settings,
+    ))
+}
+
+pub(crate) fn load_startup_config_with_settings(
+    paths: McPaths,
+    cli: super::CliConfigOverrides,
+) -> anyhow::Result<(
+    super::EffectiveConfig,
+    Settings,
+    AppearanceSettings,
+    SessionSettings,
+)> {
+    let prepared = ensure_settings_schema_files_and_load(&paths)?;
+    let local_path = paths
+        .local_settings_file
+        .as_ref()
+        .filter(|path| path.exists())
+        .unwrap_or(&paths.project_settings_file);
+    let (document, session_settings) = match prepared {
+        Some((_global_raw, document, session_settings)) if !local_path.exists() => {
+            (document, session_settings)
+        }
+        Some((global_raw, _, _)) => {
+            let (raw, global_fast_mode) =
+                super::settings_storage::merge_local_settings_json(&paths, global_raw)?;
+            let (mut document, session_settings) =
+                parse_settings_document_with_session_settings(raw)?;
+            document.settings.openai_codex.fast_mode = global_fast_mode;
+            (document, session_settings)
+        }
+        None => read_settings_document_with_session_settings(&paths)?,
+    };
     let config =
         super::EffectiveConfig::from_loaded_settings(paths, cli, document.settings.clone())?;
     Ok((
@@ -2271,14 +2319,21 @@ fn read_settings_document_with_session_settings(
     paths: &McPaths,
 ) -> anyhow::Result<(SettingsDocument, SessionSettings)> {
     let (raw, global_fast_mode) = read_merged_settings_json(paths)?;
+    let (mut document, session_settings) = parse_settings_document_with_session_settings(raw)?;
+    document.settings.openai_codex.fast_mode = global_fast_mode;
+    Ok((document, session_settings))
+}
+
+fn parse_settings_document_with_session_settings(
+    raw: serde_json::Value,
+) -> anyhow::Result<(SettingsDocument, SessionSettings)> {
     let session_settings = raw
         .get("sessions")
         .cloned()
         .map(serde_json::from_value)
         .transpose()?
         .unwrap_or_default();
-    let mut document = SettingsDocument::from_value(raw)?;
-    document.settings.openai_codex.fast_mode = global_fast_mode;
+    let document = SettingsDocument::from_value(raw)?;
     validate_settings(&document.settings)?;
     Ok((document, session_settings))
 }
@@ -2966,6 +3021,103 @@ mod tests {
         assert_eq!(value["selected_model"]["provider"], "openai-codex");
         assert_eq!(value["selected_model"]["model"], "gpt-5.5");
         assert_eq!(value["future_setting"]["keep"], true);
+    }
+
+    #[test]
+    fn startup_schema_maintenance_creates_and_reuses_missing_settings() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(&paths.state).unwrap();
+
+        let (_, settings, appearance, sessions) = load_startup_config_with_settings(
+            paths.clone(),
+            super::super::CliConfigOverrides::default(),
+        )
+        .unwrap();
+
+        assert_eq!(settings, Settings::default());
+        assert_eq!(appearance, AppearanceSettings::default());
+        assert_eq!(sessions, SessionSettings::default());
+        assert_eq!(
+            read_settings_value(&paths)["$schema"],
+            SETTINGS_SCHEMA_RELATIVE_REF
+        );
+    }
+
+    #[test]
+    fn startup_schema_maintenance_preserves_invalid_settings_error_and_contents() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(&paths.state).unwrap();
+        let original = r#"{"selected_model":{"thinking_level":"maximum"}}"#;
+        fs::write(&paths.settings_file, original).unwrap();
+
+        assert!(
+            load_startup_config_with_settings(
+                paths.clone(),
+                super::super::CliConfigOverrides::default(),
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(&paths.settings_file).unwrap(), original);
+    }
+
+    #[test]
+    fn startup_schema_maintenance_reuses_loaded_global_settings() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(&paths.state).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"selected_model":{"provider":"openai-codex","model":"gpt-5.5"},"sessions":{"retention_days":17}}"#,
+        )
+        .unwrap();
+
+        let (config, settings, _, sessions) = load_startup_config_with_settings(
+            paths.clone(),
+            super::super::CliConfigOverrides::default(),
+        )
+        .unwrap();
+
+        assert_eq!(config.provider.as_deref(), Some("openai-codex"));
+        assert_eq!(settings.selected_model.model.as_deref(), Some("gpt-5.5"));
+        assert_eq!(sessions.retention_days, 17);
+        assert_eq!(
+            read_settings_value(&paths)["$schema"],
+            SETTINGS_SCHEMA_RELATIVE_REF
+        );
+    }
+
+    #[test]
+    fn startup_loaded_global_settings_still_apply_project_merge_rules() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut paths = McPaths::from_root(temp.path().join("mc"));
+        paths.project_settings_file = temp.path().join("repo/.magi-code/settings.json");
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(&paths.state).unwrap();
+        fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"openai_codex":{"fast_mode":true},"tools":{"disabled":["bash"]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            &paths.project_settings_file,
+            r#"{"selected_model":{"provider":"anthropic","model":"claude-test"},"openai_codex":{"fast_mode":false}}"#,
+        )
+        .unwrap();
+
+        let (config, settings, _, _) =
+            load_startup_config_with_settings(paths, super::super::CliConfigOverrides::default())
+                .unwrap();
+
+        assert_eq!(config.provider.as_deref(), Some("anthropic"));
+        assert_eq!(config.model.as_deref(), Some("claude-test"));
+        assert!(settings.openai_codex.fast_mode);
+        assert_eq!(settings.tools.disabled, vec!["bash"]);
     }
 
     #[test]
