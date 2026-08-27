@@ -3,26 +3,27 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Debug)]
 pub(super) struct FsCache {
     ttl: Duration,
-    entries: Mutex<HashMap<FsCacheKey, CacheEntry>>,
+    entries: Mutex<HashMap<PathBuf, CacheEntry>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct FsCacheKey {
+#[derive(Debug)]
+struct DirectoryState {
     dir: PathBuf,
     modified: SystemTime,
 }
 
 #[derive(Debug, Clone)]
 struct CacheEntry {
+    modified: SystemTime,
     inserted: Instant,
-    listing: Vec<DirectoryListingEntry>,
+    listing: Arc<[DirectoryListingEntry]>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,7 +34,7 @@ pub(super) struct DirectoryListingEntry {
 
 #[derive(Debug, Clone)]
 pub(super) struct DirectoryListing {
-    pub(super) entries: Vec<DirectoryListingEntry>,
+    pub(super) entries: Arc<[DirectoryListingEntry]>,
     #[cfg(test)]
     pub(super) cache_hit: bool,
 }
@@ -53,8 +54,8 @@ impl FsCache {
     }
 
     pub(super) fn read_dir_listing(&self, dir: &Path) -> anyhow::Result<DirectoryListing> {
-        let key = self.key_for_dir(dir)?;
-        if let Some(entries) = self.get_valid(&key)? {
+        let state = self.state_for_dir(dir)?;
+        if let Some(entries) = self.get_valid(&state)? {
             return Ok(DirectoryListing {
                 entries,
                 #[cfg(test)]
@@ -62,8 +63,8 @@ impl FsCache {
             });
         }
 
-        let entries = read_directory_entries(dir)?;
-        self.store_keyed(key, entries.clone())?;
+        let entries = Arc::from(read_directory_entries(&state.dir)?);
+        self.store(state, Arc::clone(&entries))?;
         Ok(DirectoryListing {
             entries,
             #[cfg(test)]
@@ -78,7 +79,7 @@ impl FsCache {
             .map_err(|_| anyhow::anyhow!("fs cache lock poisoned"))
     }
 
-    fn key_for_dir(&self, dir: &Path) -> anyhow::Result<FsCacheKey> {
+    fn state_for_dir(&self, dir: &Path) -> anyhow::Result<DirectoryState> {
         let canonical = dir
             .canonicalize()
             .with_context(|| format!("failed to canonicalize directory '{}'", dir.display()))?;
@@ -91,34 +92,40 @@ impl FsCache {
                     canonical.display()
                 )
             })?;
-        Ok(FsCacheKey {
+        Ok(DirectoryState {
             dir: canonical,
             modified,
         })
     }
 
-    fn get_valid(&self, key: &FsCacheKey) -> anyhow::Result<Option<Vec<DirectoryListingEntry>>> {
-        let entries = self
+    fn get_valid(
+        &self,
+        state: &DirectoryState,
+    ) -> anyhow::Result<Option<Arc<[DirectoryListingEntry]>>> {
+        let mut entries = self
             .entries
             .lock()
             .map_err(|_| anyhow::anyhow!("fs cache lock poisoned"))?;
-        Ok(entries.get(key).and_then(|entry| {
-            (entry.inserted.elapsed() <= self.ttl).then(|| entry.listing.clone())
+        entries.retain(|_, entry| entry.inserted.elapsed() <= self.ttl);
+        Ok(entries.get(&state.dir).and_then(|entry| {
+            (entry.modified == state.modified).then(|| Arc::clone(&entry.listing))
         }))
     }
 
-    fn store_keyed(
+    fn store(
         &self,
-        key: FsCacheKey,
-        listing: Vec<DirectoryListingEntry>,
+        state: DirectoryState,
+        listing: Arc<[DirectoryListingEntry]>,
     ) -> anyhow::Result<()> {
         let mut entries = self
             .entries
             .lock()
             .map_err(|_| anyhow::anyhow!("fs cache lock poisoned"))?;
+        entries.retain(|_, entry| entry.inserted.elapsed() <= self.ttl);
         entries.insert(
-            key,
+            state.dir,
             CacheEntry {
+                modified: state.modified,
                 inserted: Instant::now(),
                 listing,
             },
@@ -167,32 +174,137 @@ mod tests {
     }
 
     #[test]
-    fn fs_cache_key_with_different_modified_time_misses() {
+    fn fs_cache_directory_mutation_replaces_stale_listing() {
         let temp = tempfile::TempDir::new().unwrap();
+        fs::write(temp.path().join("before.txt"), "x").unwrap();
         let cache = FsCache::default();
-        let key = cache.key_for_dir(temp.path()).unwrap();
-        cache.store_keyed(key.clone(), Vec::new()).unwrap();
-        let different = FsCacheKey {
-            modified: key.modified + Duration::from_secs(1),
-            ..key
-        };
-        assert!(cache.get_valid(&different).unwrap().is_none());
+        let first = cache.read_dir_listing(temp.path()).unwrap();
+        let initial_modified = cache.state_for_dir(temp.path()).unwrap().modified;
+        let mut changed = false;
+        for index in 0..100 {
+            fs::write(temp.path().join(format!("after-{index}.txt")), "x").unwrap();
+            if cache.state_for_dir(temp.path()).unwrap().modified != initial_modified {
+                changed = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            changed,
+            "test filesystem did not expose a directory mtime change"
+        );
+
+        let second = cache.read_dir_listing(temp.path()).unwrap();
+
+        assert!(!first.cache_hit);
+        assert!(!second.cache_hit);
+        assert!(second.entries.len() > first.entries.len());
+        assert_eq!(cache.len().unwrap(), 1);
     }
 
     #[test]
-    fn fs_cache_inserted_entry_expires_after_ttl() {
-        let cache = FsCache::with_ttl(Duration::from_secs(2));
-        let key = FsCacheKey {
-            dir: PathBuf::from("fixture"),
-            modified: SystemTime::UNIX_EPOCH,
-        };
-        cache.entries.lock().unwrap().insert(
-            key.clone(),
-            CacheEntry {
-                inserted: Instant::now() - Duration::from_secs(3),
-                listing: Vec::new(),
-            },
+    fn fs_cache_concurrent_hits_share_one_listing() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::write(temp.path().join("shared.txt"), "x").unwrap();
+        let cache = Arc::new(FsCache::default());
+        let warm = cache.read_dir_listing(temp.path()).unwrap().entries;
+        let path = temp.path().to_path_buf();
+        let handles = (0..16)
+            .map(|_| {
+                let cache = Arc::clone(&cache);
+                let path = path.clone();
+                std::thread::spawn(move || cache.read_dir_listing(&path).unwrap())
+            })
+            .collect::<Vec<_>>();
+
+        for handle in handles {
+            let listing = handle.join().unwrap();
+            assert!(listing.cache_hit);
+            assert!(Arc::ptr_eq(&warm, &listing.entries));
+        }
+        assert_eq!(cache.len().unwrap(), 1);
+    }
+
+    #[test]
+    fn fs_cache_supersedes_modified_directory_without_growing() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cache = FsCache::default();
+        let state = cache.state_for_dir(temp.path()).unwrap();
+        cache
+            .store(
+                DirectoryState {
+                    dir: state.dir.clone(),
+                    modified: SystemTime::UNIX_EPOCH,
+                },
+                Arc::from(Vec::new()),
+            )
+            .unwrap();
+        cache
+            .store(
+                DirectoryState {
+                    dir: state.dir,
+                    modified: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
+                },
+                Arc::from(Vec::new()),
+            )
+            .unwrap();
+
+        assert_eq!(cache.len().unwrap(), 1);
+    }
+
+    #[test]
+    fn fs_cache_prunes_expired_entries_during_normal_reads() {
+        let first = tempfile::TempDir::new().unwrap();
+        let second = tempfile::TempDir::new().unwrap();
+        let cache = FsCache::with_ttl(Duration::from_millis(1));
+        cache.read_dir_listing(first.path()).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+
+        cache.read_dir_listing(second.path()).unwrap();
+
+        assert_eq!(cache.len().unwrap(), 1);
+    }
+
+    #[test]
+    fn fs_cache_hits_share_large_listings_without_entry_clones() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for index in 0..2_000 {
+            fs::write(temp.path().join(format!("entry-{index:04}.txt")), "x").unwrap();
+        }
+        let cache = FsCache::default();
+        let first = cache.read_dir_listing(temp.path()).unwrap();
+        let second = cache.read_dir_listing(temp.path()).unwrap();
+
+        assert!(second.cache_hit);
+        assert!(Arc::ptr_eq(&first.entries, &second.entries));
+        assert_eq!(second.entries.len(), 2_000);
+    }
+
+    #[test]
+    #[ignore = "release-mode filesystem cache measurement; run with --release --ignored --nocapture"]
+    fn filesystem_cache_large_directory_measurement() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for index in 0..10_000 {
+            fs::write(temp.path().join(format!("entry-{index:05}.txt")), "x").unwrap();
+        }
+        let cache = FsCache::default();
+        let first = cache.read_dir_listing(temp.path()).unwrap();
+        let started = Instant::now();
+        let second = cache.read_dir_listing(temp.path()).unwrap();
+        let elapsed = started.elapsed();
+        let retained_name_bytes = second
+            .entries
+            .iter()
+            .map(|entry| entry.name.len())
+            .sum::<usize>();
+
+        eprintln!(
+            "fs_cache entries={} retained_paths={} retained_name_bytes={} hit_us={} shared_listing={} cloned_entries=0",
+            second.entries.len(),
+            cache.len().unwrap(),
+            retained_name_bytes,
+            elapsed.as_micros(),
+            Arc::ptr_eq(&first.entries, &second.entries),
         );
-        assert!(cache.get_valid(&key).unwrap().is_none());
     }
 }

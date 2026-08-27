@@ -6,7 +6,10 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::Arc,
+};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -15,7 +18,7 @@ const MAX_TRANSCRIPT_LINES: usize = 500;
 #[derive(Debug, Clone)]
 pub(crate) struct CachedTranscriptCard {
     pub(crate) content_marker: u64,
-    pub(crate) card: crate::tui::transcript_cards::TranscriptCard,
+    pub(crate) card: Arc<crate::tui::transcript_cards::TranscriptCard>,
 }
 
 #[derive(Debug, Clone)]

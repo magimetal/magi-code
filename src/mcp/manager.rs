@@ -5,7 +5,11 @@ use crate::{
     mcp::{CallToolResult, InitializeResult, McpClient, McpError, McpResult, Tool},
 };
 use serde_json::Value;
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 pub(crate) const MCP_QUALIFIED_NAME_MAX_BYTES: usize = 64;
 
@@ -14,13 +18,41 @@ pub(crate) struct McpManager {
     servers: Vec<McpServerHandle>,
     routes: HashMap<String, (usize, String)>,
     statuses: HashMap<String, McpServerStatus>,
+    shutting_down: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct McpServerHandle {
     pub(crate) server_name: String,
-    pub(crate) client: McpClient,
+    client: Arc<Mutex<McpClient>>,
     pub(crate) tools: Vec<Tool>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedMcpToolCall {
+    client: Arc<Mutex<McpClient>>,
+    raw_tool_name: String,
+}
+
+impl ResolvedMcpToolCall {
+    #[cfg(test)]
+    pub(crate) fn call_tool(&self, arguments: Option<Value>) -> McpResult<CallToolResult> {
+        self.client
+            .lock()
+            .map_err(|_| McpError::Transport("MCP server client lock poisoned".to_string()))?
+            .call_tool(&self.raw_tool_name, arguments)
+    }
+
+    pub(crate) fn call_tool_cancellable(
+        &self,
+        arguments: Option<Value>,
+        cancellation: &AgentCancellation,
+    ) -> McpResult<CallToolResult> {
+        self.client
+            .lock()
+            .map_err(|_| McpError::Transport("MCP server client lock poisoned".to_string()))?
+            .call_tool_cancellable(&self.raw_tool_name, arguments, cancellation)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +82,7 @@ impl McpManager {
             servers: Vec::new(),
             routes: HashMap::new(),
             statuses: HashMap::new(),
+            shutting_down: false,
         };
         for (server_name, config) in mcp_servers {
             if !config.enabled() {
@@ -67,7 +100,7 @@ impl McpManager {
                         Ok(routes) => {
                             manager.servers.push(McpServerHandle {
                                 server_name: server_name.clone(),
-                                client,
+                                client: Arc::new(Mutex::new(client)),
                                 tools,
                             });
                             manager.routes.extend(routes);
@@ -113,6 +146,7 @@ impl McpManager {
             servers: Vec::new(),
             routes: HashMap::new(),
             statuses: HashMap::new(),
+            shutting_down: false,
         };
 
         for (server_name, config) in mcp_servers {
@@ -153,7 +187,7 @@ impl McpManager {
             };
             manager.servers.push(McpServerHandle {
                 server_name: server_name.clone(),
-                client,
+                client: Arc::new(Mutex::new(client)),
                 tools,
             });
             manager.routes.extend(routes);
@@ -253,6 +287,27 @@ impl McpManager {
         self.routes.get(qualified_name).cloned()
     }
 
+    pub(crate) fn resolve_tool_call(&self, qualified_name: &str) -> McpResult<ResolvedMcpToolCall> {
+        if self.shutting_down {
+            return Err(McpError::Transport(
+                "MCP manager is shutting down".to_string(),
+            ));
+        }
+        let (server_index, raw_tool_name) = self.resolve(qualified_name).ok_or_else(|| {
+            McpError::Config(format!("unknown MCP tool route '{qualified_name}'"))
+        })?;
+        let client = self
+            .servers
+            .get(server_index)
+            .ok_or_else(|| McpError::Config(format!("unknown MCP tool route '{qualified_name}'")))?
+            .client
+            .clone();
+        Ok(ResolvedMcpToolCall {
+            client,
+            raw_tool_name,
+        })
+    }
+
     pub(crate) fn list_tool_definitions(&self) -> Vec<(String, Tool)> {
         let mut definitions = Vec::new();
         for handle in &self.servers {
@@ -290,28 +345,7 @@ impl McpManager {
         qualified_name: &str,
         arguments: Option<Value>,
     ) -> McpResult<CallToolResult> {
-        let (server_index, raw_tool_name) = self.resolve(qualified_name).ok_or_else(|| {
-            McpError::Config(format!("unknown MCP tool route '{qualified_name}'"))
-        })?;
-        self.servers[server_index]
-            .client
-            .call_tool(&raw_tool_name, arguments)
-    }
-
-    pub(crate) fn call_tool_cancellable(
-        &self,
-        qualified_name: &str,
-        arguments: Option<Value>,
-        cancellation: &crate::agent::cancellation::AgentCancellation,
-    ) -> McpResult<CallToolResult> {
-        let (server_index, raw_tool_name) = self.resolve(qualified_name).ok_or_else(|| {
-            McpError::Config(format!("unknown MCP tool route '{qualified_name}'"))
-        })?;
-        self.servers[server_index].client.call_tool_cancellable(
-            &raw_tool_name,
-            arguments,
-            cancellation,
-        )
+        self.resolve_tool_call(qualified_name)?.call_tool(arguments)
     }
 
     pub(crate) fn statuses(&self) -> &HashMap<String, McpServerStatus> {
@@ -319,8 +353,11 @@ impl McpManager {
     }
 
     pub(crate) fn shutdown(&mut self) {
-        for server in &mut self.servers {
-            server.client.shutdown();
+        self.shutting_down = true;
+        for server in &self.servers {
+            if let Ok(mut client) = server.client.lock() {
+                client.shutdown();
+            }
         }
     }
 }
@@ -422,6 +459,7 @@ mod tests {
             servers: Vec::new(),
             routes: HashMap::new(),
             statuses: HashMap::new(),
+            shutting_down: false,
         };
         let good = Tool {
             name: "echo".to_string(),
@@ -619,6 +657,7 @@ mod tests {
             .to_string();
 
         canceler.join().unwrap();
+
         assert!(
             second_request_file.exists(),
             "second stdio server never received initialize"
@@ -631,6 +670,22 @@ mod tests {
         assert_ne!(first_pid, second_pid);
         assert_pid_stopped(first_pid);
         assert_pid_stopped(second_pid);
+    }
+
+    #[test]
+    fn repeated_shutdown_rejects_new_resolved_calls() {
+        let mut settings = crate::config::McpServersSettings::new();
+        settings.insert("server".to_string(), mock_config("normal", 2));
+        let mut manager = McpManager::from_settings_strict(&settings, None).unwrap();
+
+        manager.shutdown();
+        manager.shutdown();
+
+        let error = manager
+            .resolve_tool_call("mcp__server__echo")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("shutting down"), "{error}");
     }
 
     #[test]

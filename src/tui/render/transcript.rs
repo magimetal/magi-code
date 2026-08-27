@@ -1476,4 +1476,35 @@ mod tests {
             "middle thumb should be below top: {middle}, {top}"
         );
     }
+
+    #[test]
+    #[ignore = "release-mode TestBackend transcript measurement; run with --release --ignored --nocapture"]
+    fn transcript_test_backend_measurement() {
+        let area = Rect::new(0, 0, 120, 40);
+        let mut state = MissionControlState::default();
+        for index in 0..500 {
+            state.transcript.push_back(format!(
+                "assistant: entry {index} {}",
+                "wrapped transcript text ".repeat(30)
+            ));
+        }
+        state.set_scroll_offset(&state.scroll_views.transcript, 200);
+        let mut terminal =
+            ratatui::Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state))
+            .unwrap();
+        crate::tui::transcript_cards::reset_project_entry_count_for_test();
+        let started = std::time::Instant::now();
+        for _ in 0..100 {
+            terminal
+                .draw(|frame| draw_transcript(frame, area, &state))
+                .unwrap();
+        }
+        eprintln!(
+            "transcript_render backend=TestBackend physical_terminal=false frames=100 elapsed_us={} projected_cards={}",
+            started.elapsed().as_micros(),
+            crate::tui::transcript_cards::project_entry_count_for_test()
+        );
+    }
 }

@@ -11,6 +11,7 @@ use crate::{
 };
 #[cfg(test)]
 use std::cell::Cell;
+use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -130,11 +131,17 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
             subagent_card: None,
         }];
     }
-    project_card_spans(state).map(|span| span.card).collect()
+    project_card_spans(state)
+        .map(|span| {
+            let mut card = span.card.as_ref().clone();
+            card.id.entry_index = span.first_entry_index;
+            card
+        })
+        .collect()
 }
 
 pub(crate) struct ProjectedTranscriptCard {
-    pub(crate) card: TranscriptCard,
+    pub(crate) card: Arc<TranscriptCard>,
     pub(crate) first_entry_index: usize,
     pub(crate) end_entry_index: usize,
 }
@@ -144,10 +151,9 @@ fn project_card_span(
     first: usize,
     end: usize,
 ) -> ProjectedTranscriptCard {
-    let mut card =
-        normalize_projected_card(cached_project_entry(state, first, &state.transcript[first]));
+    let mut card = cached_project_entry(state, first, &state.transcript[first]);
     if card.role == TranscriptCardRole::Reasoning && end > first + 1 {
-        card.body = (first..end)
+        Arc::make_mut(&mut card).body = (first..end)
             .filter_map(|index| state.transcript.get(index))
             .map(|entry| {
                 entry
@@ -230,7 +236,7 @@ pub(super) fn cached_project_entry(
     state: &MissionControlState,
     entry_index: usize,
     entry: &str,
-) -> TranscriptCard {
+) -> Arc<TranscriptCard> {
     let content_marker = transcript_card_content_marker(state, entry_index, entry);
     let cache_index = state
         .transcript_absolute_index(entry_index)
@@ -238,28 +244,45 @@ pub(super) fn cached_project_entry(
     if let Some(cached) = state.transcript_cache.borrow().cards.get(&cache_index)
         && cached.content_marker == content_marker
     {
-        let mut card = cached.card.clone();
-        card.id.entry_index = entry_index;
-        return normalize_projected_card(card);
+        return Arc::clone(&cached.card);
     }
 
-    let card = normalize_projected_card(project_entry(state, entry_index, entry));
+    let card = Arc::new(normalize_projected_card(project_entry(
+        state,
+        entry_index,
+        entry,
+    )));
     state.transcript_cache.borrow_mut().cards.insert(
         cache_index,
         transcript::CachedTranscriptCard {
             content_marker,
-            card: card.clone(),
+            card: Arc::clone(&card),
         },
     );
     card
 }
 
+#[cfg(test)]
+pub(crate) fn cached_card_ptr_for_test(
+    state: &MissionControlState,
+    entry_index: usize,
+) -> *const TranscriptCard {
+    Arc::as_ptr(&cached_project_entry(
+        state,
+        entry_index,
+        &state.transcript[entry_index],
+    ))
+}
+
 pub(super) fn transcript_card_content_marker(
     state: &MissionControlState,
     entry_index: usize,
-    entry: &str,
+    _entry: &str,
 ) -> u64 {
-    let mut hash = stable_hash(entry.as_bytes());
+    let mut hash = hash_combine(
+        0x6a09_e667_f3bc_c909,
+        state.transcript_entry_revision(entry_index),
+    );
     if state.active_assistant_transcript_index() == Some(entry_index) {
         hash ^= 0x9e37_79b9_7f4a_7c15;
     }

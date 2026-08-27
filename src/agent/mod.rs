@@ -599,10 +599,19 @@ struct RequestTokenProjectionCache {
     provider_id: String,
     model: String,
     base_projection: ContextTokenCount,
-    projected_turn_items: usize,
-    projected_turn_tokens: usize,
+    deterministic_projected_turn_items: usize,
+    deterministic_projected_turn_tokens: usize,
     calibrated_turn_items: Option<usize>,
     calibrated_tokens: usize,
+    #[cfg(test)]
+    deterministic_projection_metrics: DeterministicProjectionMetrics,
+}
+
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct DeterministicProjectionMetrics {
+    delta_projections: usize,
+    projected_items: usize,
 }
 
 impl RequestTokenProjectionCache {
@@ -632,10 +641,12 @@ impl RequestTokenProjectionCache {
             provider_id: provider_id.to_string(),
             model: model.to_string(),
             base_projection,
-            projected_turn_items: 0,
-            projected_turn_tokens: 0,
+            deterministic_projected_turn_items: 0,
+            deterministic_projected_turn_tokens: 0,
             calibrated_turn_items: None,
             calibrated_tokens: 0,
+            #[cfg(test)]
+            deterministic_projection_metrics: DeterministicProjectionMetrics::default(),
         }
     }
 }
@@ -646,6 +657,7 @@ impl RequestTokenProjectionCache {
     }
 
     fn project_turn_items(&mut self, turn_items: &[ProviderConversationItem]) -> ContextTokenCount {
+        let deterministic_projection = self.project_deterministic_turn_items(turn_items, &[]);
         if let Some(calibrated_turn_items) = self.calibrated_turn_items
             && calibrated_turn_items <= turn_items.len()
         {
@@ -661,28 +673,57 @@ impl RequestTokenProjectionCache {
                 source: ContextUsageSource::LastProviderUsage,
             };
         }
-        if turn_items.len() < self.projected_turn_items {
-            self.projected_turn_items = 0;
-            self.projected_turn_tokens = 0;
+        deterministic_projection
+    }
+
+    fn project_deterministic_turn_items(
+        &mut self,
+        turn_items: &[ProviderConversationItem],
+        temporary_suffix: &[ProviderConversationItem],
+    ) -> ContextTokenCount {
+        if turn_items.len() < self.deterministic_projected_turn_items {
+            self.invalidate_deterministic_turn_items();
         }
-        if self.projected_turn_items < turn_items.len() {
+        if self.deterministic_projected_turn_items < turn_items.len() {
+            let new_items = &turn_items[self.deterministic_projected_turn_items..];
             let new_projection = project_provider_conversation_items_tokens(
                 &self.provider_id,
                 &self.model,
-                &turn_items[self.projected_turn_items..],
+                new_items,
             );
-            self.projected_turn_tokens = self
-                .projected_turn_tokens
+            self.deterministic_projected_turn_tokens = self
+                .deterministic_projected_turn_tokens
                 .saturating_add(new_projection.tokens);
-            self.projected_turn_items = turn_items.len();
+            self.deterministic_projected_turn_items = turn_items.len();
+            #[cfg(test)]
+            {
+                self.deterministic_projection_metrics.delta_projections += 1;
+                self.deterministic_projection_metrics.projected_items += new_items.len();
+            }
         }
+        let temporary_projection = project_provider_conversation_items_tokens(
+            &self.provider_id,
+            &self.model,
+            temporary_suffix,
+        );
         ContextTokenCount {
             tokens: self
                 .base_projection
                 .tokens
-                .saturating_add(self.projected_turn_tokens),
+                .saturating_add(self.deterministic_projected_turn_tokens)
+                .saturating_add(temporary_projection.tokens),
             source: self.base_projection.source,
         }
+    }
+
+    fn invalidate_deterministic_turn_items(&mut self) {
+        self.deterministic_projected_turn_items = 0;
+        self.deterministic_projected_turn_tokens = 0;
+    }
+
+    #[cfg(test)]
+    fn deterministic_projection_metrics(&self) -> DeterministicProjectionMetrics {
+        self.deterministic_projection_metrics
     }
 
     fn calibrate_anthropic_input_tokens(&mut self, turn_item_count: usize, input_tokens: usize) {
@@ -691,8 +732,6 @@ impl RequestTokenProjectionCache {
         }
         self.calibrated_turn_items = Some(turn_item_count);
         self.calibrated_tokens = input_tokens;
-        self.projected_turn_items = turn_item_count;
-        self.projected_turn_tokens = input_tokens.saturating_sub(self.base_projection.tokens);
     }
 }
 
@@ -1488,21 +1527,16 @@ impl AgentSession {
                 && let Some((soft_threshold, _display)) =
                     run.continuation_auto_compaction_policy.as_ref()
             {
-                let mut projected_items = state.turn_state.request_items_slice().to_vec();
-                if let Some(batch) = steering_batch.as_ref() {
-                    projected_items.push(ProviderConversationItem::Message(ChatMessage::user(
-                        batch.text.clone(),
-                    )));
-                }
-                let projected_request = self.request_from_shared_conversation(
-                    Arc::clone(&state.base_conversation),
-                    &projected_items,
-                    run.semantic_progress_timeout,
-                    state.prompt_cache_key.as_deref(),
-                    &state.tool_request_configuration,
-                );
-                let projection =
-                    project_provider_request_input_tokens(&self.provider_id, &projected_request);
+                let temporary_steering = steering_batch.as_ref().map(|batch| {
+                    ProviderConversationItem::Message(ChatMessage::user(batch.text.clone()))
+                });
+                let temporary_suffix = temporary_steering.as_slice();
+                let projection = state
+                    .request_projection_cache
+                    .project_deterministic_turn_items(
+                        state.turn_state.request_items_slice(),
+                        temporary_suffix,
+                    );
                 if projection.tokens >= *soft_threshold {
                     let _ = state.session_persistence.record_terminal_status(
                         "compaction_required",

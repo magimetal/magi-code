@@ -316,13 +316,18 @@ impl ToolRuntime {
         context: &ToolDispatchContext,
     ) -> anyhow::Result<ToolResult> {
         context.cancellation.check()?;
-        let manager = self
-            .mcp
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("MCP tool runtime is not configured"))?
-            .lock()
-            .map_err(|_| anyhow::anyhow!("MCP tool runtime lock poisoned"))?;
-        let result = manager.call_tool_cancellable(name, Some(arguments), &context.cancellation);
+        let resolved_call = {
+            let manager = self
+                .mcp
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("MCP tool runtime is not configured"))?
+                .lock()
+                .map_err(|_| anyhow::anyhow!("MCP tool runtime lock poisoned"))?;
+            manager.resolve_tool_call(name)
+        };
+        let result = resolved_call.and_then(|resolved_call| {
+            resolved_call.call_tool_cancellable(Some(arguments), &context.cancellation)
+        });
         Ok(match result {
             Ok(result) => mcp_call_result_to_tool_result(name, result),
             Err(error) => ToolResult {
@@ -487,6 +492,88 @@ mod tests {
         collections::HashSet,
         sync::{Arc, Mutex},
     };
+
+    #[cfg(unix)]
+    fn mock_mcp_config(mode: &str, timeout: u64) -> crate::config::McpServerConfig {
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("MCP_MOCK_MODE".to_string(), mode.to_string());
+        crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
+            command: "sh".to_string(),
+            args: vec![format!(
+                "{}/tests/fixtures/mcp/mock_stdio_server.sh",
+                env!("CARGO_MANIFEST_DIR")
+            )],
+            env,
+            enabled: true,
+            timeout: Some(timeout),
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_clones_dispatch_other_servers_and_read_definitions_during_blocked_call() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let accepted_file = temp.path().join("accepted");
+        let release_file = temp.path().join("release");
+        let mut blocked = mock_mcp_config("blocked_tool_call", 5);
+        let crate::config::McpServerConfig::Stdio(blocked_stdio) = &mut blocked else {
+            unreachable!();
+        };
+        blocked_stdio.env.insert(
+            "MCP_MOCK_TOOL_ACCEPTED_FILE".to_string(),
+            accepted_file.to_string_lossy().into_owned(),
+        );
+        blocked_stdio.env.insert(
+            "MCP_MOCK_TOOL_RELEASE_FILE".to_string(),
+            release_file.to_string_lossy().into_owned(),
+        );
+        let mut mcp_settings = crate::config::McpServersSettings::new();
+        mcp_settings.insert("blocked".to_string(), blocked);
+        mcp_settings.insert("fast".to_string(), mock_mcp_config("normal", 5));
+        let manager = Arc::new(Mutex::new(
+            crate::mcp::manager::McpManager::from_settings_strict(&mcp_settings, None).unwrap(),
+        ));
+        let runtime = ToolRuntime::new_with_full_settings_and_mcp(
+            temp.path(),
+            crate::config::McPaths::from_root(temp.path().join("mc-home")),
+            crate::config::Settings::default(),
+            Some(Arc::clone(&manager)),
+        )
+        .unwrap();
+        let blocked_runtime = runtime.clone();
+        let blocked_thread = std::thread::spawn(move || {
+            blocked_runtime.dispatch("mcp__blocked__echo", serde_json::json!({"text":"blocked"}))
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !accepted_file.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            accepted_file.exists(),
+            "blocked server did not accept tool call"
+        );
+
+        let fast_result = runtime
+            .clone()
+            .dispatch("mcp__fast__echo", serde_json::json!({"text":"fast"}));
+        assert!(fast_result.success, "{}", fast_result.content);
+        assert_eq!(fast_result.content, "fast");
+        let definitions = runtime.dynamic_provider_tool_definitions();
+        assert!(definitions.iter().any(|definition| {
+            definition.get("name").and_then(Value::as_str) == Some("mcp__blocked__echo")
+        }));
+        assert!(matches!(
+            manager.lock().unwrap().statuses().get("blocked"),
+            Some(crate::mcp::manager::McpServerStatus::Connected { .. })
+        ));
+        assert!(!release_file.exists());
+
+        std::fs::write(&release_file, b"release").unwrap();
+        let blocked_result = blocked_thread.join().unwrap();
+        assert!(blocked_result.success, "{}", blocked_result.content);
+        assert_eq!(blocked_result.content, "blocked");
+        manager.lock().unwrap().shutdown();
+    }
 
     #[test]
     fn hash_edit_dispatch_reaches_implementation() {

@@ -152,6 +152,141 @@ fn request_token_projection_cache_includes_static_and_dynamic_tool_schemas_once(
 }
 
 #[test]
+fn deterministic_projection_processes_each_committed_item_once() {
+    let base_items = vec![ProviderConversationItem::Message(ChatMessage::user("base"))];
+    let mut cache = RequestTokenProjectionCache::new("local-ai", "model", &base_items);
+    let mut turn_items = Vec::new();
+
+    for index in 0..1_000 {
+        turn_items.push(ProviderConversationItem::ToolResult(ProviderToolResult {
+            call_id: format!("call_{index}"),
+            tool_name: "read".to_string(),
+            success: true,
+            output: "x".to_string(),
+        }));
+        let incremental = cache.project_deterministic_turn_items(&turn_items, &[]);
+        if matches!(index, 99 | 499 | 999) {
+            let full = ProviderRequest::from_conversation_without_tools(
+                "model",
+                base_items
+                    .iter()
+                    .cloned()
+                    .chain(turn_items.iter().cloned())
+                    .collect(),
+            );
+            assert_eq!(
+                incremental,
+                project_provider_request_input_tokens("local-ai", &full)
+            );
+        }
+    }
+
+    assert_eq!(
+        cache.deterministic_projection_metrics(),
+        DeterministicProjectionMetrics {
+            delta_projections: 1_000,
+            projected_items: 1_000,
+        }
+    );
+}
+
+#[test]
+fn temporary_steering_projection_is_non_mutating_and_not_double_counted() {
+    let base_items = vec![ProviderConversationItem::Message(ChatMessage::user("base"))];
+    let committed = ProviderConversationItem::Message(ChatMessage::assistant("working"));
+    let steering = ProviderConversationItem::Message(ChatMessage::user("steer now"));
+    let mut cache = RequestTokenProjectionCache::new("local-ai", "model", &base_items);
+    let mut turn_items = vec![committed];
+
+    let with_temporary =
+        cache.project_deterministic_turn_items(&turn_items, std::slice::from_ref(&steering));
+    let without_temporary = cache.project_deterministic_turn_items(&turn_items, &[]);
+    turn_items.push(steering);
+    let after_injection = cache.project_deterministic_turn_items(&turn_items, &[]);
+
+    assert!(with_temporary.tokens > without_temporary.tokens);
+    assert_eq!(after_injection, with_temporary);
+    assert_eq!(
+        cache.deterministic_projection_metrics(),
+        DeterministicProjectionMetrics {
+            delta_projections: 2,
+            projected_items: 2,
+        }
+    );
+}
+
+#[test]
+fn deterministic_projection_stays_separate_from_anthropic_calibration() {
+    let base_items = vec![ProviderConversationItem::Message(ChatMessage::user("base"))];
+    let mut turn_items = vec![ProviderConversationItem::Message(ChatMessage::assistant(
+        "first",
+    ))];
+    let mut cache = RequestTokenProjectionCache::new(
+        crate::providers::ANTHROPIC_PROVIDER,
+        "claude-test",
+        &base_items,
+    );
+    cache.project_turn_items(&turn_items);
+    cache.calibrate_anthropic_input_tokens(turn_items.len(), 500);
+    turn_items.push(ProviderConversationItem::Message(ChatMessage::assistant(
+        "second",
+    )));
+
+    let calibrated = cache.project_turn_items(&turn_items);
+    let deterministic = cache.project_deterministic_turn_items(&turn_items, &[]);
+    let full = ProviderRequest::from_conversation_without_tools(
+        "claude-test",
+        base_items.into_iter().chain(turn_items).collect(),
+    );
+
+    assert_eq!(calibrated.source, ContextUsageSource::LastProviderUsage);
+    assert!(calibrated.tokens >= 500);
+    assert_eq!(
+        deterministic,
+        project_provider_request_input_tokens(crate::providers::ANTHROPIC_PROVIDER, &full)
+    );
+}
+
+#[test]
+fn deterministic_projection_resets_after_shrink_or_explicit_replacement() {
+    let base_items = vec![ProviderConversationItem::Message(ChatMessage::user("base"))];
+    let first = ProviderConversationItem::Message(ChatMessage::assistant("first"));
+    let second = ProviderConversationItem::Message(ChatMessage::assistant("second"));
+    let replacement = ProviderConversationItem::Message(ChatMessage::assistant("replacement"));
+    let mut cache = RequestTokenProjectionCache::new("local-ai", "model", &base_items);
+
+    cache.project_deterministic_turn_items(&[first.clone(), second], &[]);
+    let after_shrink = cache.project_deterministic_turn_items(std::slice::from_ref(&first), &[]);
+    let shrink_request = ProviderRequest::from_conversation_without_tools(
+        "model",
+        base_items
+            .iter()
+            .cloned()
+            .chain(std::iter::once(first))
+            .collect(),
+    );
+    assert_eq!(
+        after_shrink,
+        project_provider_request_input_tokens("local-ai", &shrink_request)
+    );
+
+    cache.invalidate_deterministic_turn_items();
+    let after_replacement =
+        cache.project_deterministic_turn_items(std::slice::from_ref(&replacement), &[]);
+    let replacement_request = ProviderRequest::from_conversation_without_tools(
+        "model",
+        base_items
+            .into_iter()
+            .chain(std::iter::once(replacement))
+            .collect(),
+    );
+    assert_eq!(
+        after_replacement,
+        project_provider_request_input_tokens("local-ai", &replacement_request)
+    );
+}
+
+#[test]
 fn dangling_tool_detector_uses_only_advertised_request_names() {
     let temp = tempfile::TempDir::new().unwrap();
     let tools = ToolRuntime::new(temp.path()).unwrap();
