@@ -31,10 +31,7 @@ use self::{
             refresh_skill_autocomplete_candidates, tui_autocomplete_candidates,
             tui_file_autocomplete_candidates, tui_skill_autocomplete_candidates,
         },
-        mouse::{
-            apply_copy_request, handle_mouse_event, handle_mouse_event_with_scroll_rows,
-            mouse_scroll_batch,
-        },
+        mouse::mouse_scroll_batch,
         submit_command::{SubmitDecision, TuiSubmitCommand, submit_decision, tui_submit_command},
     },
     screens::primary_agent_startup::{

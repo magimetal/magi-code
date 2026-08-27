@@ -11,6 +11,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added status and duration telemetry to existing root test partitions.
 - Renamed Mission Control keybinding commands and removed the redundant controller action wrapper.
 - Split checkpoint persistence, capture policy, and rewind behavior into focused internal modules behind the existing checkpoint façade.
+- Changed Mission Control input handling to emit display commands and keep display-state transitions in the controller reducer.
 - Changed Mission Control `/login` to use one staged `Connect Provider` modal with provider status, OAuth controls, custom-provider metadata setup, API-key guidance, and explicit retry/cancel outcomes.
 - Split model-catalog types, models.dev enrichment, refresh orchestration, and cache persistence into focused internal modules behind the existing `model_catalog` façade without changing catalog behavior or cache JSON.
 - Separated settings models and schema rules from scoped file loading, merging, locking, and durable persistence behind the existing `config` façade.

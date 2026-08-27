@@ -67,6 +67,202 @@ fn state_with_parent_and_child() -> MissionControlState {
 }
 
 #[test]
+fn immutable_key_classifier_emits_prompt_edit_without_mutating_state() {
+    let state = MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        prompt_editor: crate::tui::state::PromptEditor::new("ab", 2),
+        ..Default::default()
+    };
+    let before = (
+        state.prompt_plain_text(),
+        state.prompt_cursor(),
+        state.prompt_content_revision(),
+        state.focus_pane,
+    );
+    let command = classify_key_at(
+        key(KeyCode::Char('x')),
+        &state,
+        KeyViewports {
+            prompt: Some(PromptViewport {
+                visible_rows: 3,
+                wrap_width: 20,
+            }),
+            ..KeyViewports::default()
+        },
+        &[],
+        Instant::now(),
+    );
+    let (_, display) = command.into_parts();
+    let Some(DisplayCommand::Batch(commands)) = display else {
+        panic!("expected standalone-control prefix and prompt command");
+    };
+    assert!(matches!(
+        commands.last(),
+        Some(DisplayCommand::Prompt(PromptCommand::Edit {
+            operation: PromptEditCommand::InsertChar('x'),
+            refresh_autocomplete: true,
+            ..
+        }))
+    ));
+    assert_eq!(
+        (
+            state.prompt_plain_text(),
+            state.prompt_cursor(),
+            state.prompt_content_revision(),
+            state.focus_pane,
+        ),
+        before
+    );
+}
+
+#[test]
+fn immutable_paste_classifier_emits_insert_without_mutating_state() {
+    let state = MissionControlState {
+        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+        prompt_editor: crate::tui::state::PromptEditor::new("/", 1),
+        ..Default::default()
+    };
+    let before = (state.prompt_plain_text(), state.prompt_cursor());
+    let command = classify_paste_with_all_viewports(
+        "new",
+        &state,
+        KeyViewports {
+            prompt: Some(PromptViewport {
+                visible_rows: 2,
+                wrap_width: 16,
+            }),
+            ..KeyViewports::default()
+        },
+        &[],
+    );
+    assert!(matches!(
+        command,
+        InputCommand::Display(DisplayCommand::Prompt(PromptCommand::InsertText {
+            text,
+            refresh_autocomplete: true,
+            viewport: PromptViewport {
+                visible_rows: 2,
+                wrap_width: 16,
+            },
+        })) if text == "new"
+    ));
+    assert_eq!((state.prompt_plain_text(), state.prompt_cursor()), before);
+}
+
+#[test]
+fn immutable_modal_classifier_emits_close_without_mutating_state() {
+    let mut state = MissionControlState::default();
+    state.open_system_prompt_modal("system prompt".to_string());
+    let before = (
+        state.system_prompt_modal_visible(),
+        state.focus_pane,
+        state.status.clone(),
+    );
+    let command = classify_key_at(
+        key(KeyCode::Esc),
+        &state,
+        KeyViewports::default(),
+        &[],
+        Instant::now(),
+    );
+    let (_, display) = command.into_parts();
+    let Some(DisplayCommand::Batch(commands)) = display else {
+        panic!("expected standalone-control prefix and modal command");
+    };
+    assert!(matches!(
+        commands.last(),
+        Some(DisplayCommand::Modal(ModalCommand::CloseSystemPrompt))
+    ));
+    assert_eq!(
+        (
+            state.system_prompt_modal_visible(),
+            state.focus_pane,
+            state.status,
+        ),
+        before
+    );
+}
+
+#[test]
+fn immutable_mouse_classifier_emits_click_without_mutating_state() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let state = state_with_activity();
+    let activity_area = crate::tui::render::layout_for(area, &state)
+        .pane_area(crate::tui::render::TuiPane::ActivityTree)
+        .expect("activity pane");
+    let text_area = crate::tui::render::content_text_area_for_pane(
+        crate::tui::render::TuiPane::ActivityTree,
+        activity_area,
+    );
+    let mouse = crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        column: text_area.x,
+        row: text_area.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    let before = (state.selected, state.focus_pane, state.prompt_plain_text());
+    let command = crate::tui::input::mouse::classify_mouse_event(mouse, area, &state, 3)
+        .expect("activity click command");
+    assert!(matches!(
+        command,
+        DisplayCommand::Mouse(MouseCommand::ClickActivityTree { .. })
+    ));
+    assert_eq!(
+        (state.selected, state.focus_pane, state.prompt_plain_text()),
+        before
+    );
+}
+
+#[test]
+fn production_classifier_and_reducer_apply_prompt_edit_matrix() {
+    let viewport = PromptViewport {
+        visible_rows: 3,
+        wrap_width: 20,
+    };
+    let cases = [
+        (key(KeyCode::Char('x')), "ab", 2, "abx", 3),
+        (key(KeyCode::Backspace), "ab", 2, "a", 1),
+        (key(KeyCode::Delete), "ab", 1, "a", 1),
+        (
+            modified_key(KeyCode::Enter, KeyModifiers::SHIFT),
+            "ab",
+            1,
+            "a\nb",
+            2,
+        ),
+    ];
+
+    for (key, initial, cursor, expected, expected_cursor) in cases {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            prompt_editor: crate::tui::state::PromptEditor::new(initial, cursor),
+            ..Default::default()
+        };
+        let command = classify_key_with_all_viewports(
+            key,
+            &state,
+            KeyViewports {
+                prompt: Some(viewport),
+                ..KeyViewports::default()
+            },
+            &[],
+        );
+        let (action, display) = command.into_parts();
+        assert_eq!(action, InputAction::None);
+        let (changed, copy) = crate::tui::controller::apply_display_command_for_test(
+            display.expect("classified prompt edit"),
+            &mut state,
+            &[],
+        );
+
+        assert!(changed, "expected prompt edit for {key:?}");
+        assert_eq!(copy, None);
+        assert_eq!(state.prompt_plain_text(), expected);
+        assert_eq!(state.prompt_cursor(), expected_cursor);
+    }
+}
+
+#[test]
 fn typed_chars_enter_prompt_by_default_and_enter_submits() {
     let mut state = MissionControlState {
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,

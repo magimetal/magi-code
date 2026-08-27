@@ -58,6 +58,54 @@ fn mouse_scroll_batch_classifies_same_target_batches_and_excludes_clicks() {
 }
 
 #[test]
+fn invalid_mouse_hits_clear_selection_through_classifier_and_reducer() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut state = state::MissionControlState {
+        focus_pane: state::TuiFocusPane::Prompt,
+        prompt_editor: crate::tui::state::PromptEditor::new("abcdef", 6),
+        ..Default::default()
+    };
+    let prompt_area = render::layout_for(area, &state)
+        .pane_area(render::TuiPane::Prompt)
+        .expect("prompt pane");
+    let coordinates = [
+        (prompt_area.x, prompt_area.y),
+        (
+            area.x.saturating_add(area.width),
+            area.y.saturating_add(area.height),
+        ),
+    ];
+
+    for (column, row) in coordinates {
+        state.start_prompt_selection_at(0);
+        state.update_prompt_selection_at(3);
+        assert!(state.prompt_selection_text().is_some());
+
+        let command = classify_mouse_event(
+            mouse(
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column,
+                row,
+            ),
+            area,
+            &state,
+            1,
+        )
+        .expect("invalid hit command");
+        assert!(matches!(
+            command,
+            input::DisplayCommand::Mouse(input::MouseCommand::ClearSelection)
+        ));
+
+        let (changed, copy) =
+            crate::tui::controller::apply_display_command_for_test(command, &mut state, &[]);
+        assert!(changed);
+        assert_eq!(copy, None);
+        assert!(state.prompt_selection_text().is_none());
+    }
+}
+
+#[test]
 fn batched_mouse_scroll_applies_row_delta_and_clamps_detail() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state::MissionControlState::default();
