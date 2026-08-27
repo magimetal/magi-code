@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Split checkpoint persistence, capture policy, and rewind behavior into focused internal modules behind the existing checkpoint façade.
 - Separated settings models and schema rules from scoped file loading, merging, locking, and durable persistence behind the existing `config` façade.
+
+### Fixed
+
+- Added one row of padding below the final Mission Control transcript card while preserving scrolling and text selection alignment.
 ### Added
 
 - Added one reusable Mission Control single-line field for custom-provider and OAuth fallback forms, with cursor editing, horizontal scrolling, normalized paste, focus styling, and redacted transient OAuth rendering.
