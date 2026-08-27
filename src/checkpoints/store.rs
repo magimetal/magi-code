@@ -4,10 +4,80 @@ use super::{
 };
 use crate::{
     config::McPaths,
-    persistence::{CrossProcessFileLock, atomic_write},
+    persistence::{CrossProcessFileLock, atomic_write, sync_parent_dir},
 };
 use sha2::{Digest, Sha256};
-use std::{fs, io::ErrorKind, path::PathBuf};
+use std::{
+    error::Error,
+    fmt, fs,
+    io::{ErrorKind, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug)]
+pub(crate) enum CheckpointAppendFailure {
+    OutcomeUncertain {
+        path: PathBuf,
+        source: anyhow::Error,
+    },
+    CommittedButUndurable {
+        path: PathBuf,
+        source: anyhow::Error,
+    },
+}
+
+impl CheckpointAppendFailure {
+    fn uncertain(path: &Path, source: anyhow::Error) -> anyhow::Error {
+        anyhow::Error::new(Self::OutcomeUncertain {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+
+    fn committed_but_undurable(path: &Path, source: anyhow::Error) -> anyhow::Error {
+        anyhow::Error::new(Self::CommittedButUndurable {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+}
+
+impl fmt::Display for CheckpointAppendFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (path, outcome) = match self {
+            Self::OutcomeUncertain { path, .. } => {
+                (path, "append outcome is uncertain; do not retry blindly")
+            }
+            Self::CommittedButUndurable { path, .. } => (
+                path,
+                "record is visible but final synchronization failed; do not retry blindly",
+            ),
+        };
+        write!(
+            formatter,
+            "checkpoint ledger append failed for {}: {outcome}",
+            path.display()
+        )
+    }
+}
+
+impl Error for CheckpointAppendFailure {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        let source = match self {
+            Self::OutcomeUncertain { source, .. } | Self::CommittedButUndurable { source, .. } => {
+                source
+            }
+        };
+        Some(source.as_ref())
+    }
+}
+
+#[derive(Debug, Default)]
+struct LedgerIoMetrics {
+    read_bytes: u64,
+    write_bytes: u64,
+    serialized_record_bytes: u64,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CheckpointStore {
@@ -72,29 +142,88 @@ impl CheckpointStore {
     }
 
     pub(super) fn append_record(&self, record: &SnapshotLedgerRecord) -> anyhow::Result<()> {
+        self.append_record_with(
+            record,
+            None,
+            |file| file.sync_all().map_err(anyhow::Error::from),
+            sync_parent_dir,
+        )
+    }
+
+    fn append_record_with(
+        &self,
+        record: &SnapshotLedgerRecord,
+        mut metrics: Option<&mut LedgerIoMetrics>,
+        sync_file: impl FnOnce(&fs::File) -> anyhow::Result<()>,
+        sync_parent: impl FnOnce(&Path) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        crate::sessions::validate_session_id(record.event.session_id.clone())?;
         let ledger = self.ledger_path(&record.event.session_id);
         if let Some(parent) = ledger.parent() {
             fs::create_dir_all(parent)?;
         }
-        let _lock = CrossProcessFileLock::acquire(&ledger)?;
-        let mut bytes = match fs::read(&ledger) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error.into()),
-        };
-        if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-            bytes.push(b'\n');
+        let mut line = serde_json::to_vec(record)?;
+        line.push(b'\n');
+        if let Some(metrics) = metrics.as_deref_mut() {
+            metrics.serialized_record_bytes += line.len() as u64;
         }
-        bytes.extend_from_slice(&serde_json::to_vec(record)?);
-        bytes.push(b'\n');
-        atomic_write(&ledger, &bytes)
+
+        let _lock = CrossProcessFileLock::acquire(&ledger)?;
+        let (mut file, created) = open_ledger_for_append(&ledger)?;
+        let pre_append_len = file.metadata()?.len();
+        let needs_separator = if pre_append_len == 0 {
+            false
+        } else {
+            file.seek(SeekFrom::End(-1))?;
+            let mut tail = [0_u8; 1];
+            file.read_exact(&mut tail)?;
+            if let Some(metrics) = metrics.as_deref_mut() {
+                metrics.read_bytes += 1;
+            }
+            tail[0] != b'\n'
+        };
+        if needs_separator {
+            line.insert(0, b'\n');
+        }
+        if let Some(metrics) = metrics {
+            metrics.write_bytes += line.len() as u64;
+        }
+
+        if let Err(write_error) = file.write_all(&line) {
+            let rollback = file.set_len(pre_append_len).and_then(|()| file.sync_all());
+            return match rollback {
+                Ok(()) => Err(anyhow::Error::new(write_error).context(
+                    "checkpoint ledger append failed; partial data was durably rolled back",
+                )),
+                Err(rollback_error) => Err(CheckpointAppendFailure::uncertain(
+                    &ledger,
+                    anyhow::anyhow!(
+                        "append write failed ({write_error}); rollback failed ({rollback_error})"
+                    ),
+                )),
+            };
+        }
+        file.flush().map_err(|error| {
+            CheckpointAppendFailure::committed_but_undurable(&ledger, error.into())
+        })?;
+        sync_file(&file)
+            .map_err(|error| CheckpointAppendFailure::committed_but_undurable(&ledger, error))?;
+        if created {
+            let parent = ledger
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("checkpoint ledger has no parent"))?;
+            sync_parent(parent).map_err(|error| {
+                CheckpointAppendFailure::committed_but_undurable(&ledger, error)
+            })?;
+        }
+        Ok(())
     }
 
     pub(crate) fn read_records(&self, session_id: &str) -> LedgerRead {
         let ledger = self.ledger_path(session_id);
         let mut read = LedgerRead::default();
-        let text = match fs::read_to_string(&ledger) {
-            Ok(text) => text,
+        let bytes = match fs::read(&ledger) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => return read,
             Err(error) => {
                 read.diagnostics.push(sanitized_diagnostic(format!(
@@ -103,11 +232,13 @@ impl CheckpointStore {
                 return read;
             }
         };
-        for (index, line) in text.lines().enumerate() {
-            if line.trim().is_empty() {
+        let final_segment = bytes.split(|byte| *byte == b'\n').count().saturating_sub(1);
+        let has_terminated_tail = bytes.ends_with(b"\n");
+        for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+            if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            match serde_json::from_str::<SnapshotLedgerRecord>(line) {
+            match serde_json::from_slice::<SnapshotLedgerRecord>(line) {
                 Ok(record) if record.schema_version == CHECKPOINT_SCHEMA_VERSION => {
                     read.records.push(record);
                 }
@@ -115,6 +246,12 @@ impl CheckpointStore {
                     "ignored checkpoint ledger line {}: unsupported_schema_version",
                     index + 1
                 )),
+                Err(_) if index == final_segment && !has_terminated_tail => {
+                    read.diagnostics.push(format!(
+                        "ignored checkpoint ledger line {}: incomplete_tail",
+                        index + 1
+                    ))
+                }
                 Err(_) => read.diagnostics.push(format!(
                     "ignored checkpoint ledger line {}: malformed_json",
                     index + 1
@@ -221,6 +358,51 @@ impl CheckpointStore {
     }
 }
 
+fn open_ledger_for_append(path: &Path) -> anyhow::Result<(fs::File, bool)> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            anyhow::bail!("unsafe checkpoint ledger entry")
+        }
+        Ok(_) => {
+            let file = fs::OpenOptions::new().read(true).append(true).open(path)?;
+            ensure_open_ledger_matches_path(&file, path)?;
+            Ok((file, false))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .append(true)
+                .create_new(true)
+                .open(path)?;
+            ensure_open_ledger_matches_path(&file, path)?;
+            Ok((file, true))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn ensure_open_ledger_matches_path(file: &fs::File, path: &Path) -> anyhow::Result<()> {
+    let path_metadata = fs::symlink_metadata(path)?;
+    let file_metadata = file.metadata()?;
+    if path_metadata.file_type().is_symlink()
+        || !path_metadata.is_file()
+        || !file_metadata.is_file()
+    {
+        anyhow::bail!("unsafe checkpoint ledger entry");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if path_metadata.dev() != file_metadata.dev()
+            || path_metadata.ino() != file_metadata.ino()
+            || file_metadata.uid() != unsafe { libc::geteuid() }
+        {
+            anyhow::bail!("unsafe checkpoint ledger entry");
+        }
+    }
+    Ok(())
+}
+
 fn validate_owned_directory(path: &std::path::Path) -> anyhow::Result<bool> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -267,6 +449,21 @@ mod tests {
             session_id: "session".to_string(),
             user_turn: 1,
         }
+    }
+
+    fn test_record(session_id: &str, cwd: &Path, turn: u64) -> SnapshotLedgerRecord {
+        SnapshotLedgerRecord::new(FileSnapshotEvent {
+            session_id: session_id.to_string(),
+            user_turn: turn,
+            tool: SnapshotTool::Edit,
+            cwd: cwd.to_path_buf(),
+            relative_path: PathBuf::from("file.txt"),
+            pre: None,
+            post: None,
+            status: SnapshotCaptureStatus::Excluded {
+                reason: SnapshotExclusionReason::NotFile,
+            },
+        })
     }
 
     #[test]
@@ -425,5 +622,190 @@ mod tests {
         let read = store.read_records("session");
         assert_eq!(read.records.len(), 1);
         assert_eq!(read.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn ledger_reader_preserves_valid_history_before_incomplete_tail() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        store
+            .append_record(&test_record("session", temp.path(), 1))
+            .unwrap();
+        let ledger = store.ledger_path("session");
+        let mut file = fs::OpenOptions::new().append(true).open(&ledger).unwrap();
+        file.write_all(b"{\"schema_version\":1").unwrap();
+        file.sync_all().unwrap();
+
+        let read = store.read_records("session");
+        assert_eq!(read.records.len(), 1);
+        assert_eq!(
+            read.diagnostics,
+            vec!["ignored checkpoint ledger line 2: incomplete_tail"]
+        );
+    }
+
+    #[test]
+    fn ledger_reader_surfaces_malformed_committed_middle_record() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let first = serde_json::to_vec(&test_record("session", temp.path(), 1)).unwrap();
+        let second = serde_json::to_vec(&test_record("session", temp.path(), 2)).unwrap();
+        let mut ledger_bytes = first;
+        ledger_bytes.extend_from_slice(b"\n{malformed}\n");
+        ledger_bytes.extend_from_slice(&second);
+        ledger_bytes.push(b'\n');
+        let ledger = store.ledger_path("session");
+        fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+        fs::write(ledger, ledger_bytes).unwrap();
+
+        let read = store.read_records("session");
+        assert_eq!(read.records.len(), 2);
+        assert_eq!(
+            read.diagnostics,
+            vec!["ignored checkpoint ledger line 2: malformed_json"]
+        );
+    }
+
+    #[test]
+    fn complete_unterminated_record_is_read_and_separated_from_next_append() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let ledger = store.ledger_path("session");
+        fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+        fs::write(
+            &ledger,
+            serde_json::to_vec(&test_record("session", temp.path(), 1)).unwrap(),
+        )
+        .unwrap();
+
+        store
+            .append_record(&test_record("session", temp.path(), 2))
+            .unwrap();
+        let read = store.read_records("session");
+        assert_eq!(read.records.len(), 2);
+        assert!(read.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn visible_record_with_failed_sync_has_distinguishable_outcome() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let record = test_record("session", temp.path(), 1);
+        let error = store
+            .append_record_with(
+                &record,
+                None,
+                |_| Err(anyhow::anyhow!("injected file sync failure")),
+                |_| Ok(()),
+            )
+            .unwrap_err();
+        let failure = error
+            .downcast_ref::<CheckpointAppendFailure>()
+            .expect("typed checkpoint append failure");
+        assert!(matches!(
+            failure,
+            CheckpointAppendFailure::CommittedButUndurable { .. }
+        ));
+        assert_eq!(store.read_records("session").records, vec![record]);
+    }
+
+    #[test]
+    fn checkpoint_append_logical_io_scales_linearly() {
+        fn measure(count: usize) -> (LedgerIoMetrics, u64, Duration) {
+            let temp = TempDir::new().unwrap();
+            let store = store(&temp);
+            let record = test_record("session", temp.path(), 1);
+            let mut metrics = LedgerIoMetrics::default();
+            let started = std::time::Instant::now();
+            for _ in 0..count {
+                // Logical-byte instrumentation intentionally bypasses physical fsync timing. The
+                // first append is the documented warm-up that creates the ledger.
+                store
+                    .append_record_with(&record, Some(&mut metrics), |_| Ok(()), |_| Ok(()))
+                    .unwrap();
+            }
+            let final_bytes = fs::metadata(store.ledger_path("session")).unwrap().len();
+            (metrics, final_bytes, started.elapsed())
+        }
+
+        let (at_1k, final_1k, elapsed_1k) = measure(1_000);
+        let (at_2k, final_2k, elapsed_2k) = measure(2_000);
+        let logical_1k = at_1k.read_bytes + at_1k.write_bytes;
+        let logical_2k = at_2k.read_bytes + at_2k.write_bytes;
+        let ratio = logical_2k as f64 / logical_1k as f64;
+
+        assert_eq!(at_1k.serialized_record_bytes, final_1k);
+        assert_eq!(at_2k.serialized_record_bytes, final_2k);
+        assert!(ratio <= 2.5, "logical-byte ratio was {ratio}");
+        eprintln!(
+            "checkpoint ledger logical I/O: 1k read={} write={} final={} elapsed={elapsed_1k:?}; 2k read={} write={} final={} elapsed={elapsed_2k:?}; ratio={ratio:.3}",
+            at_1k.read_bytes,
+            at_1k.write_bytes,
+            final_1k,
+            at_2k.read_bytes,
+            at_2k.write_bytes,
+            final_2k,
+        );
+    }
+
+    #[test]
+    fn ledger_process_append_helper() {
+        let Some(root) = std::env::var_os("MAGI_CHECKPOINT_APPEND_HELPER_ROOT") else {
+            return;
+        };
+        let writer = std::env::var("MAGI_CHECKPOINT_APPEND_HELPER_WRITER")
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        let store = CheckpointStore::new(PathBuf::from(root));
+        for index in 0..20 {
+            store
+                .append_record(&test_record(
+                    "shared-session",
+                    &store.root,
+                    writer * 1_000 + index,
+                ))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn cross_process_lock_preserves_all_serialized_appends() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("checkpoints");
+        let executable = std::env::current_exe().unwrap();
+        let mut children = Vec::new();
+        for writer in 0..4 {
+            children.push(
+                std::process::Command::new(&executable)
+                    .arg("--exact")
+                    .arg("checkpoints::store::tests::ledger_process_append_helper")
+                    .env("MAGI_CHECKPOINT_APPEND_HELPER_ROOT", &root)
+                    .env("MAGI_CHECKPOINT_APPEND_HELPER_WRITER", writer.to_string())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap(),
+            );
+        }
+        for child in children {
+            let output = child.wait_with_output().unwrap();
+            assert!(
+                output.status.success(),
+                "child failed: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        let read = CheckpointStore::new(root).read_records("shared-session");
+        assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+        assert_eq!(read.records.len(), 80);
+        let turns = read
+            .records
+            .into_iter()
+            .map(|record| record.event.user_turn)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(turns.len(), 80);
     }
 }

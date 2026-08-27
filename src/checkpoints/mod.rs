@@ -20,7 +20,7 @@ pub(crate) use rewind::{
     ChangeEntry, ChangeTurn, RestoreOperation, RestoreOperationKind, RestoreOperationResult,
 };
 #[allow(unused_imports)]
-pub(crate) use store::{CheckpointStore, sha256_hex};
+pub(crate) use store::{CheckpointAppendFailure, CheckpointStore, sha256_hex};
 
 pub(super) fn sanitized_diagnostic(message: String) -> String {
     crate::output::redact_sensitive_text(&message)
