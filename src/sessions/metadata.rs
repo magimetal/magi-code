@@ -1105,24 +1105,6 @@ mod tests {
     }
 
     #[test]
-    fn record_session_event_propagates_append_failure() {
-        let temp = TempDir::new().unwrap();
-        let invalid_session =
-            Session::unchecked_for_test("../unsafe".to_string(), temp.path().join("unsafe.jsonl"));
-
-        let error = record_session_event(
-            Some(&invalid_session),
-            temp.path(),
-            "diagnostic",
-            json!({"message":"persist me"}),
-        )
-        .unwrap_err();
-
-        assert!(error.to_string().contains("must not contain '..'"));
-        assert!(!invalid_session.path().exists());
-    }
-
-    #[test]
     fn session_metadata_sidecar_excludes_raw_transcript_and_secrets() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
@@ -1490,29 +1472,6 @@ mod tests {
                 assert_eq!(record.user_input_count, actual_user_inputs);
             }
         }
-    }
-
-    #[test]
-    fn metadata_sidecar_write_failure_warns_but_append_succeeds() {
-        let temp = TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let session = manager.open("metadata-fails").unwrap();
-        fs::create_dir_all(metadata_path_for_session(&session)).unwrap();
-        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
-
-        session
-            .append(&SessionEvent::new(
-                "user_input",
-                session.id().to_string(),
-                temp.path().to_path_buf(),
-                json!({"text":"durable"}),
-            ))
-            .unwrap();
-
-        let events = session.read_events().unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].payload["text"], "durable");
-        assert!(metadata_path_for_session(&session).is_dir());
     }
 
     #[test]

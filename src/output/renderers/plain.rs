@@ -464,6 +464,7 @@ mod tests {
         assert!(text.contains("Bearer <redacted>"), "{text}");
         assert!(!text.contains(assistant_secret), "{text}");
         assert!(!text.contains(thinking_secret), "{text}");
+        assert!(!text.contains("\x1b["), "{text}");
     }
     #[test]
     fn plain_renderer_reconciles_thinking_prefix_and_divergence() {

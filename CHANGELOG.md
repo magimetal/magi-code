@@ -9,10 +9,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Cached `repo_map` tree-sitter queries by language and reused parsers within each invocation, reducing the measured 1,000-file release benchmark from about 2.7 seconds to about 30 milliseconds while preserving output and metadata.
+- Split the Anthropic SSE stream parser and its focused protocol tests into a dedicated provider module without changing request or stream behavior.
 
 ### Fixed
 
 - Fixed daemon-managed Chromium processes remaining after browser tool close, cancellation, errors, or session shutdown by releasing only the named browser instance owned by magi-code on Unix.
+### Documentation
+
+- Consolidated redundant tests under canonical owners, strengthened session metadata failure-outcome coverage, and documented the applied risk-based cleanup.
 
 ## [0.70.0] - 2026-08-27
 

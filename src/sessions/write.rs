@@ -1132,21 +1132,25 @@ mod tests {
     }
 
     #[test]
-    fn metadata_sidecar_write_failure_warns_but_append_succeeds() {
+    fn metadata_sidecar_write_failure_reports_durable_jsonl_but_append_succeeds() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.open("metadata-fails").unwrap();
         fs::create_dir_all(metadata_path_for_session(&session)).unwrap();
         crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
-        session
-            .append(&SessionEvent::new(
+        let outcome = session
+            .append_with_outcome(&SessionEvent::new(
                 "user_input",
                 session.id().to_string(),
                 temp.path().to_path_buf(),
                 json!({"text":"durable"}),
             ))
             .unwrap();
+        assert_eq!(
+            outcome,
+            SessionAppendOutcome::DurableJsonlMetadataUpdateFailed
+        );
 
         let events = session.read_events().unwrap();
         assert_eq!(events.len(), 1);
