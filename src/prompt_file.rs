@@ -45,11 +45,19 @@ pub(crate) fn read_prompt_file(
     if !file.metadata()?.is_file() {
         anyhow::bail!("prompt file must be a regular file: {}", path.display());
     }
+    read_prompt_text(file, path, limit)
+}
+
+pub(crate) fn read_prompt_text(
+    reader: impl Read,
+    path: &Path,
+    limit: u64,
+) -> anyhow::Result<PromptFile> {
     let read_limit = limit
         .checked_add(1)
         .ok_or_else(|| anyhow::anyhow!("prompt file limit is too large: {limit}"))?;
     let mut bytes = Vec::new();
-    file.take(read_limit).read_to_end(&mut bytes)?;
+    reader.take(read_limit).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         anyhow::bail!(
             "prompt file exceeds limit (exceeding); limit is {limit} bytes: {}",

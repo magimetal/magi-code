@@ -120,6 +120,19 @@ Interpretation rules:
 | tool_timeout_cleanup | `profile_cpu_tool_timeout_cleanup` | `src/tools/process.rs::terminate_child_tree_and_wait` process-group cleanup |
 | idle Mission Control TUI | manual real terminal or non-interactive PTY | static `--tui --no-session` wakeups/CPU while no prompt is submitted |
 
+## Issue #381 skill discovery benchmark
+
+The dedicated release benchmark uses 55 selected skills plus three deterministic diagnostics across small, empty-body, representative-body, near-1-MiB, disabled, malformed, colliding, and oversized fixtures. The fixture contains 5,439,395 aggregate body bytes. That count describes generated fixture content; bytes read and allocations were not instrumented and are not claimed.
+
+Both runs used `PROFILE_CPU_ITERATIONS=25 cargo test --release profile_cpu_discover_skills -- --ignored --nocapture` on a MacBook Pro `Mac17,8` with Apple M5 Pro, 64 GB RAM, macOS 27.0 arm64, and `rustc 1.98.0`, release profile.
+
+| run | exact commit | elapsed / iterations | first `read skill://near-0` | saved artifact |
+| --- | --- | ---: | ---: | --- |
+| metadata-body baseline | `4085f5f4ed51f0b219b7ca03e4e86ae97baea283` | 325 ms / 25 | 687 µs | `target/profiling/issue-381/before.log` |
+| metadata-only discovery | `ef43ecf4f4c5a8e141959b205910d6d6764d7b6c` | 74 ms / 25 | 586 µs | `target/profiling/issue-381/after.log` |
+
+The dedicated result improved from 13.0 ms to 3.0 ms per iteration (about 77%). This is a same-machine synthetic comparison, not evidence of a user-visible startup regression or a hard budget. As secondary context only, the aggregate `startup_discovery` harness completed 25 iterations in 42 ms at the optimized commit (`target/profiling/issue-381/startup-after.log`); it also measures settings, instructions, sessions, and model-cache work, and the committed Issue #48 profile identifies session listing as dominant and skill discovery as secondary.
+
 ## macOS sampling
 
 Harness sample:

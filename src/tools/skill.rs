@@ -1,4 +1,9 @@
 use super::{ToolRuntime, args::FILE_READ_MAX_BYTES, contract::metadata_key as meta};
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir as CapDir, OpenOptions as CapOpenOptions},
+};
 use serde_json::{Map, Value, json};
 use std::{
     fs,
@@ -20,11 +25,6 @@ impl ToolRuntime {
                 "unknown skill '{name}'; use one of the skills listed in the system prompt"
             )
         })?;
-        let skill_dir = skill
-            .path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("selected skill has no directory"))?;
-        canonical_skill_dir(skill_dir)?;
         if skill.path.file_name().and_then(|name| name.to_str()) != Some("SKILL.md") {
             anyhow::bail!("selected skill file must be named SKILL.md");
         }
@@ -87,14 +87,33 @@ fn resolve_reference_path(skill_dir: &Path, reference: &str) -> anyhow::Result<P
 }
 
 fn load_primary_skill_file(skill_name: &str, candidate: &Path) -> anyhow::Result<LoadedSkillFile> {
-    let file = crate::prompt_file::read_prompt_file(candidate, FILE_READ_MAX_BYTES, true).map_err(
+    let skill_dir = candidate
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("selected skill has no directory"))?;
+    let skill_parent = skill_dir
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("selected skill directory has no parent"))?;
+    let skill_dir_name = skill_dir
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("selected skill directory has no name"))?;
+    let parent = CapDir::open_ambient_dir(skill_parent, ambient_authority())?;
+    let skill_dir = parent.open_dir_nofollow(skill_dir_name).map_err(|error| {
+        anyhow::anyhow!(
+            "selected skill directory could not be opened without following symlinks: {error}"
+        )
+    })?;
+    let mut options = CapOpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    let file = skill_dir.open_with("SKILL.md", &options).map_err(|error| {
+        anyhow::anyhow!("skill target could not be opened without following symlinks: {error}")
+    })?;
+    if !file.metadata()?.is_file() {
+        anyhow::bail!("skill target must be a regular file");
+    }
+    let file = crate::prompt_file::read_prompt_text(file, candidate, FILE_READ_MAX_BYTES).map_err(
         |error| {
             let message = error.to_string();
-            if message.contains("symlink") {
-                anyhow::anyhow!("skill target must not be a symlink")
-            } else if message.contains("regular file") {
-                anyhow::anyhow!("skill target must be a regular file")
-            } else if message.contains("exceeds") {
+            if message.contains("exceeds") {
                 anyhow::anyhow!(
                     "skill target exceeds the skill read limit of {FILE_READ_MAX_BYTES} bytes"
                 )
@@ -289,6 +308,22 @@ mod tests {
         fs::write(&replacement, "replacement").unwrap();
         fs::remove_file(&path).unwrap();
         symlink(&replacement, &path).unwrap();
+
+        let error = runtime.load_skill_markdown("test").unwrap_err().to_string();
+        assert!(error.contains("symlink"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn on_demand_skill_read_rejects_skill_directory_symlink_replacement() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime_with_skill(&temp, "test", "seed");
+        let skill_dir = temp.path().join("skills/test");
+        let moved_dir = temp.path().join("skills/test-original");
+        fs::rename(&skill_dir, &moved_dir).unwrap();
+        symlink(&moved_dir, &skill_dir).unwrap();
 
         let error = runtime.load_skill_markdown("test").unwrap_err().to_string();
         assert!(error.contains("symlink"), "{error}");
