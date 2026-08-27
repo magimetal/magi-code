@@ -129,7 +129,7 @@ Both runs used `PROFILE_CPU_ITERATIONS=25 cargo test --release profile_cpu_disco
 | run | exact commit | elapsed / iterations | first `read skill://near-0` | saved artifact |
 | --- | --- | ---: | ---: | --- |
 | metadata-body baseline | `4085f5f4ed51f0b219b7ca03e4e86ae97baea283` | 325 ms / 25 | 687 µs | `target/profiling/issue-381/before.log` |
-| metadata-only discovery | `ef43ecf4f4c5a8e141959b205910d6d6764d7b6c` | 74 ms / 25 | 586 µs | `target/profiling/issue-381/after.log` |
+| metadata-only discovery | `40d6f1410c6097e12b352afd88bb34d87402165c` | 74 ms / 25 | 723 µs | `target/profiling/issue-381/after-final.log` |
 
 The dedicated result improved from 13.0 ms to 3.0 ms per iteration (about 77%). This is a same-machine synthetic comparison, not evidence of a user-visible startup regression or a hard budget. As secondary context only, the aggregate `startup_discovery` harness completed 25 iterations in 42 ms at the optimized commit (`target/profiling/issue-381/startup-after.log`); it also measures settings, instructions, sessions, and model-cache work, and the committed Issue #48 profile identifies session listing as dominant and skill discovery as secondary.
 
