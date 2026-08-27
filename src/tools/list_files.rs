@@ -24,7 +24,7 @@ impl ToolRuntime {
         let mut file_count = 0usize;
         let mut directory_count = 0usize;
         let mut truncated = false;
-        for entry in listing.entries {
+        for entry in listing.entries.iter() {
             if entry.file_type.is_file() || (args.include_directories && entry.file_type.is_dir()) {
                 if entries.len() == MAX_FILES {
                     truncated = true;
@@ -35,7 +35,7 @@ impl ToolRuntime {
                 } else {
                     file_count += 1;
                 }
-                entries.push(entry.name);
+                entries.push(entry.name.clone());
             }
         }
         entries.sort();
@@ -113,6 +113,31 @@ mod tests {
         assert_eq!(with_directories.content, "a_dir\nb.txt");
         assert_eq!(with_directories.metadata[meta::FILES], 1);
         assert_eq!(with_directories.metadata[meta::DIRECTORIES], 1);
+    }
+
+    #[test]
+    fn list_files_keeps_sorted_truncated_output_and_metadata() {
+        let cwd = tempfile::TempDir::new().unwrap();
+        for index in 0..=MAX_FILES {
+            fs::write(cwd.path().join(format!("entry-{index:04}.txt")), "x").unwrap();
+        }
+        let runtime = ToolRuntime::new(cwd.path()).unwrap();
+
+        let result = runtime
+            .list_files(ListFilesArgs {
+                path: ".".to_string(),
+                include_directories: false,
+            })
+            .unwrap();
+        let names = result.content.lines().collect::<Vec<_>>();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+
+        assert_eq!(names.len(), MAX_FILES);
+        assert_eq!(names, sorted);
+        assert_eq!(result.metadata[meta::FILES], MAX_FILES);
+        assert_eq!(result.metadata[meta::DIRECTORIES], 0);
+        assert_eq!(result.metadata[meta::TRUNCATED], true);
     }
 
     #[test]

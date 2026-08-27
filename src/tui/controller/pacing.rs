@@ -153,6 +153,136 @@ impl DrainResult {
 mod tests {
     use super::*;
 
+    fn mouse(
+        kind: crossterm::event::MouseEventKind,
+        column: u16,
+        row: u16,
+    ) -> crossterm::event::MouseEvent {
+        crossterm::event::MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        }
+    }
+
+    fn scroll_event(
+        kind: crossterm::event::MouseEventKind,
+        column: u16,
+        row: u16,
+    ) -> TerminalInputEvent {
+        TerminalInputEvent::Event(crossterm::event::Event::Mouse(mouse(kind, column, row)))
+    }
+
+    #[test]
+    fn scroll_coalescing_preserves_distance_and_stops_at_mixed_event() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let state = state::MissionControlState::default();
+        let (sender, receiver) = bounded(16);
+        for _ in 0..4 {
+            sender
+                .send(scroll_event(
+                    crossterm::event::MouseEventKind::ScrollUp,
+                    1,
+                    4,
+                ))
+                .unwrap();
+        }
+        let key = TerminalInputEvent::Event(crossterm::event::Event::Key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('x'),
+                crossterm::event::KeyModifiers::NONE,
+            ),
+        ));
+        sender.send(key.clone()).unwrap();
+        sender
+            .send(scroll_event(
+                crossterm::event::MouseEventKind::ScrollUp,
+                1,
+                4,
+            ))
+            .unwrap();
+        let mut pending = VecDeque::new();
+
+        let (_, rows, coalesced) = coalesce_mouse_scroll_event(
+            mouse(crossterm::event::MouseEventKind::ScrollUp, 1, 4),
+            area,
+            &state,
+            &receiver,
+            &mut pending,
+        );
+
+        assert_eq!(coalesced, 4);
+        assert_eq!(rows, 5 * state::MOUSE_WHEEL_SCROLL_ROWS);
+        assert_eq!(pending.pop_front(), Some(key));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(TerminalInputEvent::Event(crossterm::event::Event::Mouse(_)))
+        ));
+    }
+
+    #[test]
+    fn scroll_coalescing_preserves_direction_and_target_boundaries() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let state = state::MissionControlState::default();
+        for boundary in [
+            scroll_event(crossterm::event::MouseEventKind::ScrollDown, 1, 4),
+            scroll_event(crossterm::event::MouseEventKind::ScrollUp, 61, 18),
+        ] {
+            let (sender, receiver) = bounded(4);
+            sender.send(boundary.clone()).unwrap();
+            let mut pending = VecDeque::new();
+            let (_, rows, coalesced) = coalesce_mouse_scroll_event(
+                mouse(crossterm::event::MouseEventKind::ScrollUp, 1, 4),
+                area,
+                &state,
+                &receiver,
+                &mut pending,
+            );
+
+            assert_eq!(coalesced, 0);
+            assert_eq!(rows, state::MOUSE_WHEEL_SCROLL_ROWS);
+            assert_eq!(pending.pop_front(), Some(boundary));
+        }
+    }
+
+    #[test]
+    #[ignore = "release-mode scroll burst measurement; run with --release --ignored --nocapture"]
+    fn scroll_coalescing_burst_measurement() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let state = state::MissionControlState::default();
+        for queued in [8usize, 128, 1_023] {
+            let (sender, receiver) = bounded(1_024);
+            for _ in 0..queued {
+                sender
+                    .send(scroll_event(
+                        crossterm::event::MouseEventKind::ScrollUp,
+                        1,
+                        4,
+                    ))
+                    .unwrap();
+            }
+            let mut pending = VecDeque::new();
+            let started = Instant::now();
+            let (_, rows, coalesced) = coalesce_mouse_scroll_event(
+                mouse(crossterm::event::MouseEventKind::ScrollUp, 1, 4),
+                area,
+                &state,
+                &receiver,
+                &mut pending,
+            );
+            eprintln!(
+                "scroll_coalescing queued={} coalesced={} rows={} elapsed_us={} pending={}",
+                queued,
+                coalesced,
+                rows,
+                started.elapsed().as_micros(),
+                pending.len()
+            );
+            assert_eq!(coalesced, queued);
+        }
+    }
+
     fn rainbow_state() -> state::MissionControlState {
         state::MissionControlState {
             provider: "openai-codex".to_string(),

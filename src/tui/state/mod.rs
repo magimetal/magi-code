@@ -203,6 +203,8 @@ pub(crate) struct MissionControlState {
     pub(super) final_assistant_rich_refresh_entries: RefCell<HashSet<usize>>,
     pub(super) final_assistant_plain_first_enabled: Cell<bool>,
     pub(super) transcript_visual_generation: Cell<u64>,
+    pub(super) transcript_entry_revisions: RefCell<HashMap<usize, u64>>,
+    pub(super) transcript_entry_revision: Cell<u64>,
     pub(crate) theme: MissionControlTheme,
     pub(crate) reduced_motion: bool,
     #[cfg(any(test, debug_assertions))]
@@ -473,6 +475,7 @@ impl MissionControlState {
             .borrow_mut()
             .clear();
         self.final_assistant_plain_first_enabled.set(false);
+        self.transcript_entry_revisions.borrow_mut().clear();
         self.bump_transcript_visual_generation();
         self.transcript_cache.borrow_mut().clear();
     }
@@ -516,6 +519,7 @@ impl MissionControlState {
             self.final_assistant_rich_refresh_entries
                 .borrow_mut()
                 .remove(&index);
+            self.transcript_entry_revisions.borrow_mut().remove(&index);
         }
         self.final_assistant_plain_first_enabled.set(false);
         self.bump_transcript_visual_generation();
@@ -533,6 +537,7 @@ impl MissionControlState {
         let Some(absolute_index) = self.transcript_absolute_index(entry_index) else {
             return;
         };
+        self.mark_transcript_entry_changed(absolute_index);
         self.final_assistant_plain_first_entries
             .borrow_mut()
             .remove(&absolute_index);
@@ -554,10 +559,32 @@ impl MissionControlState {
         if entry_indices.is_empty() {
             return;
         }
+        for &entry_index in &entry_indices {
+            self.mark_transcript_entry_changed(entry_index);
+        }
         self.bump_transcript_visual_generation();
         self.transcript_cache
             .borrow_mut()
             .evict_cards(entry_indices);
+    }
+
+    fn mark_transcript_entry_changed(&self, absolute_index: usize) {
+        let revision = self.transcript_entry_revision.get().wrapping_add(1);
+        self.transcript_entry_revision.set(revision);
+        self.transcript_entry_revisions
+            .borrow_mut()
+            .insert(absolute_index, revision);
+    }
+
+    pub(crate) fn transcript_entry_revision(&self, local_index: usize) -> u64 {
+        self.transcript_absolute_index(local_index)
+            .and_then(|index| {
+                self.transcript_entry_revisions
+                    .borrow()
+                    .get(&index)
+                    .copied()
+            })
+            .unwrap_or(0)
     }
 
     pub(crate) fn transcript_visual_generation(&self) -> u64 {

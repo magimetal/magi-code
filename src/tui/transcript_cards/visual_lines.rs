@@ -58,15 +58,29 @@ pub(crate) struct TranscriptVisualLine {
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
     let width = width.max(1);
     let mut lines = Vec::new();
-    for (index, card) in project_cards(state).iter().enumerate() {
+    if state.transcript.is_empty() {
+        let card = project_cards(state).pop().expect("empty transcript card");
         append_card_visual_lines(
             state,
             &mut lines,
-            card,
+            &card,
+            0,
             state.is_transcript_focused(),
             width,
-            index > 0,
+            false,
         );
+    } else {
+        for span in project_card_spans(state) {
+            append_card_visual_lines(
+                state,
+                &mut lines,
+                &span.card,
+                span.first_entry_index,
+                state.is_transcript_focused(),
+                width,
+                span.first_entry_index > 0,
+            );
+        }
     }
     lines.push(transcript_bottom_padding_visual_line(width, state.theme));
     annotate_copy_byte_ranges(&mut lines, 0, false);
@@ -247,6 +261,7 @@ pub(crate) fn visible_visual_lines_windowed(
         let mut block = card_visual_lines(
             state,
             &card,
+            entry_index,
             state.is_transcript_focused(),
             width,
             entry_index > 0,
@@ -334,6 +349,7 @@ pub(crate) fn visible_scrollback_visual_lines(
         let mut block = card_visual_lines(
             state,
             &card,
+            entry_index,
             state.is_transcript_focused(),
             width,
             entry_index > 0,
@@ -463,12 +479,21 @@ fn visible_visual_lines_from_visual_lines(
 fn card_visual_lines(
     state: &MissionControlState,
     card: &TranscriptCard,
+    entry_index: usize,
     active: bool,
     width: u16,
     prepend_blank: bool,
 ) -> Vec<TranscriptVisualLine> {
     let mut lines = Vec::new();
-    append_card_visual_lines(state, &mut lines, card, active, width, prepend_blank);
+    append_card_visual_lines(
+        state,
+        &mut lines,
+        card,
+        entry_index,
+        active,
+        width,
+        prepend_blank,
+    );
     lines
 }
 
@@ -476,6 +501,7 @@ fn append_card_visual_lines(
     state: &MissionControlState,
     lines: &mut Vec<TranscriptVisualLine>,
     card: &TranscriptCard,
+    entry_index: usize,
     active: bool,
     width: u16,
     prepend_blank: bool,
@@ -483,7 +509,7 @@ fn append_card_visual_lines(
     if prepend_blank {
         lines.push(transcript_gap_visual_line(width, state.theme));
     }
-    append_wide_card_lines(state, lines, card, active, width);
+    append_wide_card_lines(state, lines, card, entry_index, active, width);
 }
 
 pub(crate) fn rendered_line_text(line: &Line<'static>) -> String {
@@ -538,9 +564,9 @@ fn visual_rows_for_lines(lines: &[TranscriptVisualLine], width: u16) -> usize {
     lines.iter().map(|line| visual_line_rows(line, width)).sum()
 }
 
-fn transcript_timestamp_text(state: &MissionControlState, card: &TranscriptCard) -> Option<String> {
+fn transcript_timestamp_text(state: &MissionControlState, entry_index: usize) -> Option<String> {
     state
-        .transcript_timestamp(card.id.entry_index)
+        .transcript_timestamp(entry_index)
         .map(|timestamp| timestamp.format("%H:%M:%S").to_string())
 }
 
@@ -559,11 +585,12 @@ fn append_wide_card_lines(
     state: &MissionControlState,
     lines: &mut Vec<TranscriptVisualLine>,
     card: &TranscriptCard,
+    entry_index: usize,
     active: bool,
     width: u16,
 ) {
     let theme = state.theme;
-    let timestamp = transcript_timestamp_text(state, card);
+    let timestamp = transcript_timestamp_text(state, entry_index);
     let body_style =
         role_body_style(card.role, active, theme).bg(card_body_background(card.role, theme));
     if card.role == TranscriptCardRole::UserPrompt {

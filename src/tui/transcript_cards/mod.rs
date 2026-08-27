@@ -10,7 +10,8 @@ pub(crate) use projection::{TranscriptActivityLink, TranscriptCard};
 pub(crate) use projection::{TranscriptCardRole, project_cards};
 #[cfg(test)]
 pub(crate) use projection::{
-    TranscriptCardStatus, project_entry_count_for_test, reset_project_entry_count_for_test,
+    TranscriptCardStatus, cached_card_ptr_for_test, project_entry_count_for_test,
+    reset_project_entry_count_for_test,
 };
 #[cfg(test)]
 pub(crate) use visual_lines::visual_lines;

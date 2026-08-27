@@ -451,8 +451,10 @@ fn open_secure_session_path(path: &Path) -> anyhow::Result<Option<fs::File>> {
 pub(crate) struct SessionSnapshot {
     len: u64,
     prefix: Vec<u8>,
-    digest: [u8; 32],
+    digest: Option<[u8; 32]>,
     identity: Option<(u64, u64)>,
+    #[cfg(test)]
+    bytes_read: u64,
 }
 
 pub(crate) fn capture_session_snapshot(path: &Path) -> anyhow::Result<Option<SessionSnapshot>> {
@@ -460,11 +462,32 @@ pub(crate) fn capture_session_snapshot(path: &Path) -> anyhow::Result<Option<Ses
         return Ok(None);
     };
     let metadata = file.metadata()?;
+    let identity = file_identity(&metadata);
     let mut prefix = vec![0; usize::try_from(metadata.len().min(4096)).unwrap_or(4096)];
     file.read_exact(&mut prefix)?;
+    let digest = if identity.is_none() {
+        file.rewind()?;
+        Some(hash_exact_prefix(&mut file, metadata.len())?)
+    } else {
+        None
+    };
+    Ok(Some(SessionSnapshot {
+        len: metadata.len(),
+        prefix,
+        digest,
+        identity,
+        #[cfg(test)]
+        bytes_read: if identity.is_some() {
+            metadata.len().min(4096)
+        } else {
+            metadata.len().saturating_add(metadata.len().min(4096))
+        },
+    }))
+}
+
+fn hash_exact_prefix(file: &mut fs::File, len: u64) -> anyhow::Result<[u8; 32]> {
     let mut digest = Sha256::new();
-    digest.update(&prefix);
-    let mut remaining = metadata.len().saturating_sub(prefix.len() as u64);
+    let mut remaining = len;
     let mut buffer = [0u8; 8192];
     while remaining > 0 {
         let read_len = usize::try_from(remaining.min(buffer.len() as u64)).unwrap_or(buffer.len());
@@ -472,35 +495,50 @@ pub(crate) fn capture_session_snapshot(path: &Path) -> anyhow::Result<Option<Ses
         digest.update(&buffer[..read_len]);
         remaining -= read_len as u64;
     }
-    Ok(Some(SessionSnapshot {
-        len: metadata.len(),
-        prefix,
-        digest: digest.finalize().into(),
-        identity: file_identity(&metadata),
-    }))
+    Ok(digest.finalize().into())
 }
 
 fn validate_session_snapshot(
     path: &Path,
     snapshot: Option<&SessionSnapshot>,
 ) -> anyhow::Result<()> {
-    let current = capture_session_snapshot(path)?;
-    match (snapshot, current.as_ref()) {
+    let current = open_secure_session_path(path)?;
+    match (snapshot, current) {
         (None, None) => Ok(()),
-        (Some(expected), Some(actual))
-            if actual.len >= expected.len
-                && actual.prefix.starts_with(&expected.prefix)
-                && (expected.identity == actual.identity
-                    || (expected.identity.is_none()
-                        && actual.len == expected.len
-                        && actual.digest == expected.digest)) =>
-        {
-            Ok(())
+        (Some(expected), Some(mut file)) => {
+            let metadata = file.metadata()?;
+            if metadata.len() < expected.len {
+                return snapshot_mismatch();
+            }
+            let mut prefix = vec![0; expected.prefix.len()];
+            file.read_exact(&mut prefix)?;
+            if prefix != expected.prefix {
+                return snapshot_mismatch();
+            }
+
+            let current_identity = file_identity(&metadata);
+            let generation_matches = match (expected.identity, current_identity) {
+                (Some(expected), Some(current)) => expected == current,
+                (None, None) => {
+                    file.rewind()?;
+                    expected.digest == Some(hash_exact_prefix(&mut file, expected.len)?)
+                }
+                _ => false,
+            };
+            if generation_matches {
+                Ok(())
+            } else {
+                snapshot_mismatch()
+            }
         }
-        _ => anyhow::bail!(
-            "session changed during compaction; rotation aborted safely (snapshot/current generation mismatch)"
-        ),
+        _ => snapshot_mismatch(),
     }
+}
+
+fn snapshot_mismatch() -> anyhow::Result<()> {
+    anyhow::bail!(
+        "session changed during compaction; rotation aborted safely (snapshot/current generation mismatch)"
+    )
 }
 
 fn file_identity(metadata: &fs::Metadata) -> Option<(u64, u64)> {
@@ -1048,6 +1086,92 @@ mod tests {
 
         let error = validate_session_snapshot(&path, Some(snapshot.as_ref().unwrap())).unwrap_err();
         assert!(error.to_string().contains("generation mismatch"));
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn snapshot_non_unix_fallback_accepts_append() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("session.jsonl");
+        fs::write(&path, b"original generation\n").unwrap();
+        crate::sessions::store::secure_test_session_root(temp.path());
+        let snapshot = capture_session_snapshot(&path).unwrap().unwrap();
+        assert!(snapshot.identity.is_none());
+        assert!(snapshot.digest.is_some());
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"accepted append\n")
+            .unwrap();
+
+        validate_session_snapshot(&path, Some(&snapshot)).unwrap();
+    }
+
+    #[test]
+    fn snapshot_accepts_append_without_rereading_the_original_session() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("session.jsonl");
+        fs::write(&path, b"original generation\n").unwrap();
+        crate::sessions::store::secure_test_session_root(temp.path());
+        let snapshot = capture_session_snapshot(&path).unwrap().unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"accepted append\n")
+            .unwrap();
+
+        validate_session_snapshot(&path, Some(&snapshot)).unwrap();
+        #[cfg(unix)]
+        assert_eq!(snapshot.bytes_read, snapshot.len.min(4096));
+    }
+
+    #[test]
+    fn snapshot_digest_fallback_checks_original_bytes_and_allows_append() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("fallback.jsonl");
+        let original = b"original fallback generation\n";
+        fs::write(&path, original).unwrap();
+        let mut expected_file = fs::File::open(&path).unwrap();
+        let expected = hash_exact_prefix(&mut expected_file, original.len() as u64).unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"append\n")
+            .unwrap();
+        let mut appended_file = fs::File::open(&path).unwrap();
+
+        assert_eq!(
+            hash_exact_prefix(&mut appended_file, original.len() as u64).unwrap(),
+            expected
+        );
+        fs::write(&path, b"replacement fallback bytes\nappend\n").unwrap();
+        let mut replacement_file = fs::File::open(&path).unwrap();
+        assert_ne!(
+            hash_exact_prefix(&mut replacement_file, original.len() as u64).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    #[ignore = "release-mode session snapshot measurement; run with --release --ignored --nocapture"]
+    fn session_snapshot_size_measurement() {
+        let temp = TempDir::new().unwrap();
+        for size in [64 * 1024usize, 32 * 1024 * 1024, 128 * 1024 * 1024] {
+            let path = temp.path().join(format!("snapshot-{size}.jsonl"));
+            fs::write(&path, vec![b'x'; size]).unwrap();
+            crate::sessions::store::secure_test_session_root(temp.path());
+            let started = std::time::Instant::now();
+            let snapshot = capture_session_snapshot(&path).unwrap().unwrap();
+            eprintln!(
+                "session_snapshot file_bytes={} bytes_read={} elapsed_us={}",
+                size,
+                snapshot.bytes_read,
+                started.elapsed().as_micros()
+            );
+        }
     }
 
     #[test]
