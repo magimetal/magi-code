@@ -1,11 +1,14 @@
-use crate::{
-    config::McPaths,
-    output::redact_sensitive_text,
-    persistence::{CrossProcessFileLock, atomic_write},
+use super::{
+    capture::{
+        LedgerRead, SnapshotBlobRef, SnapshotCaptureStatus, SnapshotLedgerRecord, SnapshotTool,
+        secret_like_path,
+    },
+    sanitized_diagnostic,
+    store::{CheckpointStore, sha256_hex},
 };
+use crate::{output::redact_sensitive_text, persistence::atomic_write};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -13,338 +16,6 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Command,
 };
-
-pub(crate) const CHECKPOINT_SCHEMA_VERSION: u64 = 1;
-pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CheckpointStore {
-    root: PathBuf,
-}
-
-impl CheckpointStore {
-    pub(crate) fn new(root: PathBuf) -> Self {
-        Self { root }
-    }
-
-    pub(crate) fn from_paths(paths: &McPaths) -> Self {
-        Self::new(paths.checkpoints.clone())
-    }
-
-    fn blobs_dir(&self) -> PathBuf {
-        self.root.join("blobs")
-    }
-
-    fn ledgers_dir(&self) -> PathBuf {
-        self.root.join("ledgers")
-    }
-
-    fn ledger_path(&self, session_id: &str) -> PathBuf {
-        self.ledgers_dir().join(format!("{session_id}.jsonl"))
-    }
-
-    fn blob_path(&self, sha256: &str) -> PathBuf {
-        self.blobs_dir().join(sha256)
-    }
-
-    fn mutation_lock_target(&self) -> PathBuf {
-        self.root.with_file_name("checkpoint-store")
-    }
-
-    fn lock_mutations(&self) -> anyhow::Result<CrossProcessFileLock> {
-        CrossProcessFileLock::acquire(&self.mutation_lock_target())
-    }
-
-    fn write_blob(&self, bytes: &[u8]) -> anyhow::Result<SnapshotBlobRef> {
-        let sha256 = sha256_hex(bytes);
-        let path = self.blob_path(&sha256);
-        if path.exists() {
-            return Ok(SnapshotBlobRef {
-                sha256,
-                bytes: bytes.len() as u64,
-            });
-        }
-        atomic_write(&path, bytes)?;
-        Ok(SnapshotBlobRef {
-            sha256,
-            bytes: bytes.len() as u64,
-        })
-    }
-
-    fn read_blob(&self, blob: &SnapshotBlobRef) -> anyhow::Result<Vec<u8>> {
-        let bytes = fs::read(self.blob_path(&blob.sha256))?;
-        if sha256_hex(&bytes) != blob.sha256 {
-            anyhow::bail!("checkpoint blob hash mismatch");
-        }
-        Ok(bytes)
-    }
-
-    fn append_record(&self, record: &SnapshotLedgerRecord) -> anyhow::Result<()> {
-        let ledger = self.ledger_path(&record.event.session_id);
-        if let Some(parent) = ledger.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let _lock = CrossProcessFileLock::acquire(&ledger)?;
-        let mut bytes = match fs::read(&ledger) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error.into()),
-        };
-        if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-            bytes.push(b'\n');
-        }
-        bytes.extend_from_slice(&serde_json::to_vec(record)?);
-        bytes.push(b'\n');
-        atomic_write(&ledger, &bytes)
-    }
-
-    pub(crate) fn read_records(&self, session_id: &str) -> LedgerRead {
-        let ledger = self.ledger_path(session_id);
-        let mut read = LedgerRead::default();
-        let text = match fs::read_to_string(&ledger) {
-            Ok(text) => text,
-            Err(error) if error.kind() == ErrorKind::NotFound => return read,
-            Err(error) => {
-                read.diagnostics.push(sanitized_diagnostic(format!(
-                    "checkpoint ledger read failed: {error}"
-                )));
-                return read;
-            }
-        };
-        for (index, line) in text.lines().enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            match serde_json::from_str::<SnapshotLedgerRecord>(line) {
-                Ok(record) if record.schema_version == CHECKPOINT_SCHEMA_VERSION => {
-                    read.records.push(record);
-                }
-                Ok(_) => read.diagnostics.push(format!(
-                    "ignored checkpoint ledger line {}: unsupported_schema_version",
-                    index + 1
-                )),
-                Err(_) => read.diagnostics.push(format!(
-                    "ignored checkpoint ledger line {}: malformed_json",
-                    index + 1
-                )),
-            }
-        }
-        read
-    }
-
-    pub(crate) fn changes(&self, session_id: &str) -> ChangesReadModel {
-        changes_from_records(self, self.read_records(session_id))
-    }
-
-    pub(crate) fn plan_rewind(
-        &self,
-        session_id: &str,
-        cwd: &Path,
-        target_turn: u64,
-    ) -> RestorePlan {
-        plan_rewind(self, session_id, cwd, target_turn)
-    }
-
-    pub(crate) fn execute_plan(&self, plan: &RestorePlan, cwd: &Path) -> RewindExecution {
-        execute_plan(self, plan, cwd)
-    }
-
-    pub(crate) fn prune_session(&self, session_id: &str) -> anyhow::Result<()> {
-        if !self.validate_deletion_directories()? {
-            return Ok(());
-        }
-        let _mutation_lock = self.lock_mutations()?;
-        if !self.validate_deletion_directories()? {
-            return Ok(());
-        }
-        let ledger = self.ledger_path(session_id);
-        if ledger.exists() {
-            fs::remove_file(&ledger)?;
-        }
-        self.prune_unreferenced_blobs_locked()
-    }
-
-    pub(crate) fn prune_unreferenced_blobs(&self) -> anyhow::Result<()> {
-        if !self.validate_deletion_directories()? {
-            return Ok(());
-        }
-        let _mutation_lock = self.lock_mutations()?;
-        if !self.validate_deletion_directories()? {
-            return Ok(());
-        }
-        self.prune_unreferenced_blobs_locked()
-    }
-
-    fn validate_deletion_directories(&self) -> anyhow::Result<bool> {
-        if !validate_owned_directory(&self.root)? {
-            return Ok(false);
-        }
-        for path in [self.ledgers_dir(), self.blobs_dir()] {
-            match fs::symlink_metadata(&path) {
-                Ok(_) => {
-                    if !validate_owned_directory(&path)? {
-                        anyhow::bail!("unsafe checkpoint directory: {}", path.display());
-                    }
-                }
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(true)
-    }
-
-    fn prune_unreferenced_blobs_locked(&self) -> anyhow::Result<()> {
-        let mut referenced = std::collections::BTreeSet::new();
-        let ledgers = self.ledgers_dir();
-        if ledgers.exists() {
-            for entry in fs::read_dir(&ledgers)? {
-                let entry = entry?;
-                let file_type = entry.file_type()?;
-                if file_type.is_symlink() {
-                    anyhow::bail!("unsafe checkpoint ledger entry");
-                }
-                if !file_type.is_file() {
-                    continue;
-                }
-                let file_name = entry
-                    .file_name()
-                    .into_string()
-                    .map_err(|_| anyhow::anyhow!("checkpoint ledger name is not UTF-8"))?;
-                let Some(session_id) = file_name.strip_suffix(".jsonl") else {
-                    continue;
-                };
-                crate::sessions::validate_session_id(session_id.to_string())?;
-                let read = self.read_records(session_id);
-                if !read.diagnostics.is_empty() {
-                    anyhow::bail!("checkpoint ledger could not be read completely");
-                }
-                for record in read.records {
-                    if let Some(blob) = record.event.pre {
-                        referenced.insert(blob.sha256);
-                    }
-                    if let Some(blob) = record.event.post {
-                        referenced.insert(blob.sha256);
-                    }
-                }
-            }
-        }
-        let blobs = self.blobs_dir();
-        if !blobs.exists() {
-            return Ok(());
-        }
-        for entry in fs::read_dir(&blobs)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !referenced.contains(&name) {
-                fs::remove_file(entry.path())?;
-            }
-        }
-        Ok(())
-    }
-}
-
-fn validate_owned_directory(path: &Path) -> anyhow::Result<bool> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
-        anyhow::bail!("unsafe checkpoint directory: {}", path.display());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.uid() != unsafe { libc::geteuid() } {
-            anyhow::bail!("checkpoint directory is not owned by the current user");
-        }
-    }
-    Ok(true)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct SnapshotBlobRef {
-    pub(crate) sha256: String,
-    pub(crate) bytes: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct FileSnapshotEvent {
-    pub(crate) session_id: String,
-    pub(crate) user_turn: u64,
-    pub(crate) tool: SnapshotTool,
-    pub(crate) cwd: PathBuf,
-    pub(crate) relative_path: PathBuf,
-    pub(crate) pre: Option<SnapshotBlobRef>,
-    pub(crate) post: Option<SnapshotBlobRef>,
-    pub(crate) status: SnapshotCaptureStatus,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct SnapshotLedgerRecord {
-    pub(crate) schema_version: u64,
-    pub(crate) event: FileSnapshotEvent,
-}
-
-impl SnapshotLedgerRecord {
-    pub(crate) fn new(event: FileSnapshotEvent) -> Self {
-        Self {
-            schema_version: CHECKPOINT_SCHEMA_VERSION,
-            event,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SnapshotTool {
-    WriteFile,
-    Edit,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SnapshotCaptureStatus {
-    Captured,
-    Excluded { reason: SnapshotExclusionReason },
-    Oversized { bytes: u64, max_bytes: u64 },
-    Unavailable { reason: String },
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SnapshotExclusionReason {
-    PathEscape,
-    SecretPath,
-    CheckpointStorage,
-    SessionStorage,
-    GitStorage,
-    NotFile,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SnapshotEligibility {
-    Eligible,
-    Excluded(SnapshotExclusionReason),
-    Oversized { bytes: u64, max_bytes: u64 },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SnapshotContext {
-    pub(crate) store: CheckpointStore,
-    pub(crate) paths: McPaths,
-    pub(crate) session_id: String,
-    pub(crate) user_turn: u64,
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct LedgerRead {
-    pub(crate) records: Vec<SnapshotLedgerRecord>,
-    pub(crate) diagnostics: Vec<String>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChangesReadModel {
@@ -446,162 +117,30 @@ pub(crate) enum RestoreStatus {
 
 const REDACTED_PATH: &str = "[redacted]";
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    crate::hex::lower_hex(digest)
-}
+impl CheckpointStore {
+    pub(crate) fn changes(&self, session_id: &str) -> ChangesReadModel {
+        changes_from_records(self, self.read_records(session_id))
+    }
 
-pub(crate) fn classify_snapshot_eligibility(
-    path: &Path,
-    cwd_canonical: &Path,
-    paths: &McPaths,
-) -> SnapshotEligibility {
-    if !path.starts_with(cwd_canonical) {
-        return SnapshotEligibility::Excluded(SnapshotExclusionReason::PathEscape);
+    pub(crate) fn plan_rewind(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        target_turn: u64,
+    ) -> RestorePlan {
+        plan_rewind(self, session_id, cwd, target_turn)
     }
-    if path.starts_with(&paths.checkpoints) {
-        return SnapshotEligibility::Excluded(SnapshotExclusionReason::CheckpointStorage);
-    }
-    if path.starts_with(&paths.sessions) {
-        return SnapshotEligibility::Excluded(SnapshotExclusionReason::SessionStorage);
-    }
-    if path == paths.auth_file
-        || path == paths.settings_file
-        || path == paths.project_settings_file
-        || paths.local_settings_file.as_deref() == Some(path)
-        || secret_like_path(path)
-    {
-        return SnapshotEligibility::Excluded(SnapshotExclusionReason::SecretPath);
-    }
-    if path
-        .components()
-        .any(|component| component.as_os_str() == ".git")
-    {
-        return SnapshotEligibility::Excluded(SnapshotExclusionReason::GitStorage);
-    }
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == ErrorKind::NotFound => return SnapshotEligibility::Eligible,
-        Err(_) => return SnapshotEligibility::Excluded(SnapshotExclusionReason::NotFile),
-    };
-    if !metadata.is_file() {
-        return SnapshotEligibility::Excluded(SnapshotExclusionReason::NotFile);
-    }
-    if metadata.len() > MAX_SNAPSHOT_BYTES {
-        return SnapshotEligibility::Oversized {
-            bytes: metadata.len(),
-            max_bytes: MAX_SNAPSHOT_BYTES,
-        };
-    }
-    SnapshotEligibility::Eligible
-}
 
-pub(crate) fn capture_file_snapshot(
-    context: &SnapshotContext,
-    cwd_canonical: &Path,
-    tool: SnapshotTool,
-    path: &Path,
-    pre_bytes: Option<&[u8]>,
-    post_bytes: Option<&[u8]>,
-) -> anyhow::Result<()> {
-    capture_file_snapshot_with_hook(
-        context,
-        cwd_canonical,
-        tool,
-        path,
-        pre_bytes,
-        post_bytes,
-        || {},
-    )
-}
-
-fn capture_file_snapshot_with_hook(
-    context: &SnapshotContext,
-    cwd_canonical: &Path,
-    tool: SnapshotTool,
-    path: &Path,
-    pre_bytes: Option<&[u8]>,
-    post_bytes: Option<&[u8]>,
-    after_blob_writes: impl FnOnce(),
-) -> anyhow::Result<()> {
-    let Ok(relative_path) = sanitize_relative_path(path, cwd_canonical) else {
-        return Ok(());
-    };
-    let _mutation_lock = context.store.lock_mutations()?;
-    let event = match classify_snapshot_eligibility(path, cwd_canonical, &context.paths) {
-        SnapshotEligibility::Eligible => FileSnapshotEvent {
-            session_id: context.session_id.clone(),
-            user_turn: context.user_turn,
-            tool,
-            cwd: cwd_canonical.to_path_buf(),
-            relative_path,
-            pre: pre_bytes
-                .map(|bytes| context.store.write_blob(bytes))
-                .transpose()?,
-            post: post_bytes
-                .map(|bytes| context.store.write_blob(bytes))
-                .transpose()?,
-            status: SnapshotCaptureStatus::Captured,
-        },
-        SnapshotEligibility::Excluded(reason) => FileSnapshotEvent {
-            session_id: context.session_id.clone(),
-            user_turn: context.user_turn,
-            tool,
-            cwd: cwd_canonical.to_path_buf(),
-            relative_path,
-            pre: None,
-            post: None,
-            status: SnapshotCaptureStatus::Excluded { reason },
-        },
-        SnapshotEligibility::Oversized { bytes, max_bytes } => FileSnapshotEvent {
-            session_id: context.session_id.clone(),
-            user_turn: context.user_turn,
-            tool,
-            cwd: cwd_canonical.to_path_buf(),
-            relative_path,
-            pre: None,
-            post: None,
-            status: SnapshotCaptureStatus::Oversized { bytes, max_bytes },
-        },
-    };
-    after_blob_writes();
-    context
-        .store
-        .append_record(&SnapshotLedgerRecord::new(event))
-}
-
-fn secret_like_path(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            name == "auth.json"
-                || name == "id_rsa"
-                || name == "id_ed25519"
-                || name.starts_with(".env")
-                || name.ends_with(".pem")
-                || name.ends_with(".key")
-        })
-}
-
-fn sanitize_relative_path(path: &Path, cwd: &Path) -> anyhow::Result<PathBuf> {
-    let relative = path.strip_prefix(cwd).map_err(|_| {
-        anyhow::anyhow!("path '{}' escapes cwd '{}'", path.display(), cwd.display())
-    })?;
-    if relative.as_os_str().is_empty()
-        || relative
-            .components()
-            .any(|component| matches!(component, std::path::Component::ParentDir))
-    {
-        anyhow::bail!("unsafe checkpoint path");
+    pub(crate) fn execute_plan(&self, plan: &RestorePlan, cwd: &Path) -> RewindExecution {
+        execute_plan(self, plan, cwd)
     }
-    Ok(relative.to_path_buf())
 }
 
 fn redacted_relative_path(reason: &SnapshotCaptureStatus, relative_path: PathBuf) -> PathBuf {
     if matches!(
         reason,
         SnapshotCaptureStatus::Excluded {
-            reason: SnapshotExclusionReason::SecretPath
+            reason: super::SnapshotExclusionReason::SecretPath
         }
     ) || secret_like_path(&relative_path)
     {
@@ -1038,10 +577,6 @@ fn trash_path(path: &Path) -> anyhow::Result<()> {
     }
 }
 
-fn sanitized_diagnostic(message: String) -> String {
-    redact_sensitive_text(&message).chars().take(500).collect()
-}
-
 pub(crate) fn rewind_event_payload(plan: &RestorePlan, execution: &RewindExecution) -> Value {
     let mut counts: BTreeMap<RestoreStatus, usize> = BTreeMap::new();
     let paths = execution
@@ -1158,19 +693,20 @@ pub(crate) enum ParsedRewindTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::mpsc, thread, time::Duration};
+    use crate::{
+        checkpoints::{
+            FileSnapshotEvent, SnapshotContext, SnapshotExclusionReason, capture_file_snapshot,
+        },
+        config::McPaths,
+    };
     use tempfile::TempDir;
-
-    fn paths(root: &Path) -> McPaths {
-        McPaths::from_root(root.join("mc"))
-    }
 
     fn store(temp: &TempDir) -> CheckpointStore {
         CheckpointStore::new(temp.path().join("mc/checkpoints"))
     }
 
-    fn ctx(temp: &TempDir) -> SnapshotContext {
-        let paths = paths(temp.path());
+    fn context(temp: &TempDir) -> SnapshotContext {
+        let paths = McPaths::from_root(temp.path().join("mc"));
         SnapshotContext {
             store: CheckpointStore::from_paths(&paths),
             paths,
@@ -1199,232 +735,6 @@ mod tests {
         assert!(!text.contains("auth.json"), "leaked auth.json: {text}");
         assert!(!text.contains(".env"), "leaked .env: {text}");
         assert!(!text.contains("id_rsa"), "leaked id_rsa: {text}");
-    }
-
-    #[test]
-    fn blob_store_round_trips_by_hash() {
-        let temp = TempDir::new().unwrap();
-        let store = store(&temp);
-        let blob = store.write_blob(b"hello").unwrap();
-        assert_eq!(store.read_blob(&blob).unwrap(), b"hello");
-        assert_eq!(blob.sha256, sha256_hex(b"hello"));
-    }
-
-    #[test]
-    fn blob_write_is_idempotent() {
-        let temp = TempDir::new().unwrap();
-        let store = store(&temp);
-        let first = store.write_blob(b"same").unwrap();
-        let second = store.write_blob(b"same").unwrap();
-        assert_eq!(first, second);
-    }
-
-    #[test]
-    fn checkpoint_gc_waits_for_blob_publication() {
-        let temp = TempDir::new().unwrap();
-        let context = ctx(&temp);
-        let old_record = SnapshotLedgerRecord::new(FileSnapshotEvent {
-            session_id: "old-session".to_string(),
-            user_turn: 1,
-            tool: SnapshotTool::Edit,
-            cwd: temp.path().to_path_buf(),
-            relative_path: PathBuf::from("old.txt"),
-            pre: None,
-            post: None,
-            status: SnapshotCaptureStatus::Excluded {
-                reason: SnapshotExclusionReason::NotFile,
-            },
-        });
-        context.store.append_record(&old_record).unwrap();
-        let target = temp.path().join("new.txt");
-        fs::write(&target, "new").unwrap();
-        let (published_tx, published_rx) = mpsc::sync_channel(0);
-        let (release_tx, release_rx) = mpsc::sync_channel(0);
-        let capture_context = context.clone();
-        let capture_root = temp.path().to_path_buf();
-        let capture_target = target.clone();
-        let capture = thread::spawn(move || {
-            capture_file_snapshot_with_hook(
-                &capture_context,
-                &capture_root,
-                SnapshotTool::WriteFile,
-                &capture_target,
-                None,
-                Some(b"new"),
-                || {
-                    published_tx.send(()).unwrap();
-                    release_rx.recv().unwrap();
-                },
-            )
-        });
-        published_rx.recv().unwrap();
-        let prune_store = context.store.clone();
-        let (started_tx, started_rx) = mpsc::sync_channel(0);
-        let (pruned_tx, pruned_rx) = mpsc::sync_channel(0);
-        let prune = thread::spawn(move || {
-            started_tx.send(()).unwrap();
-            pruned_tx
-                .send(prune_store.prune_session("old-session"))
-                .unwrap();
-        });
-        started_rx.recv().unwrap();
-        assert!(matches!(
-            pruned_rx.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
-
-        release_tx.send(()).unwrap();
-        capture.join().unwrap().unwrap();
-        pruned_rx.recv().unwrap().unwrap();
-        prune.join().unwrap();
-
-        let record = context.store.read_records("session").records.pop().unwrap();
-        let post = record.event.post.unwrap();
-        assert_eq!(context.store.read_blob(&post).unwrap(), b"new");
-
-        let orphan = context.store.blobs_dir().join("orphan-after-failed-gc");
-        fs::write(&orphan, "orphan").unwrap();
-        context.store.prune_unreferenced_blobs().unwrap();
-        assert!(!orphan.exists());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn checkpoint_gc_rejects_symlinked_blob_directory() {
-        use std::os::unix::fs::symlink;
-
-        let temp = TempDir::new().unwrap();
-        let store = store(&temp);
-        fs::create_dir_all(&store.root).unwrap();
-        let outside = temp.path().join("outside");
-        fs::create_dir_all(&outside).unwrap();
-        let retained = outside.join("retained");
-        fs::write(&retained, "keep").unwrap();
-        symlink(&outside, store.blobs_dir()).unwrap();
-
-        assert!(store.prune_unreferenced_blobs().is_err());
-        assert_eq!(fs::read_to_string(retained).unwrap(), "keep");
-    }
-
-    #[test]
-    fn retention_safety_preserves_blobs_for_malformed_retained_ledger() {
-        let temp = TempDir::new().unwrap();
-        let store = store(&temp);
-        fs::create_dir_all(store.blobs_dir()).unwrap();
-        fs::create_dir_all(store.ledgers_dir()).unwrap();
-        let retained = store.blobs_dir().join("retained");
-        fs::write(&retained, "checkpoint").unwrap();
-        fs::write(store.ledger_path("live-session"), "{malformed\n").unwrap();
-
-        assert!(store.prune_unreferenced_blobs().is_err());
-        assert_eq!(fs::read_to_string(retained).unwrap(), "checkpoint");
-    }
-
-    #[test]
-    fn ledger_skips_malformed_lines() {
-        let temp = TempDir::new().unwrap();
-        let store = store(&temp);
-        let ledger = store.ledger_path("session");
-        fs::create_dir_all(ledger.parent().unwrap()).unwrap();
-        fs::write(&ledger, "not json\n").unwrap();
-        let read = store.read_records("session");
-        assert!(read.records.is_empty());
-        assert_eq!(read.diagnostics.len(), 1);
-    }
-
-    #[test]
-    fn ledger_append_recovers_after_truncated_line() {
-        let temp = TempDir::new().unwrap();
-        let store = store(&temp);
-        let ledger = store.ledger_path("session");
-        fs::create_dir_all(ledger.parent().unwrap()).unwrap();
-        fs::write(&ledger, "truncated").unwrap();
-        let event = FileSnapshotEvent {
-            session_id: "session".to_string(),
-            user_turn: 1,
-            tool: SnapshotTool::WriteFile,
-            cwd: temp.path().to_path_buf(),
-            relative_path: PathBuf::from("file.txt"),
-            pre: None,
-            post: None,
-            status: SnapshotCaptureStatus::Excluded {
-                reason: SnapshotExclusionReason::SecretPath,
-            },
-        };
-        store
-            .append_record(&SnapshotLedgerRecord::new(event))
-            .unwrap();
-        let read = store.read_records("session");
-        assert_eq!(read.records.len(), 1);
-        assert_eq!(read.diagnostics.len(), 1);
-    }
-
-    #[test]
-    fn snapshot_excludes_auth_and_secret_paths() {
-        let temp = TempDir::new().unwrap();
-        let paths = paths(temp.path());
-        fs::create_dir_all(&paths.root).unwrap();
-        fs::write(&paths.auth_file, "secret").unwrap();
-        assert_eq!(
-            classify_snapshot_eligibility(&paths.auth_file, temp.path(), &paths),
-            SnapshotEligibility::Excluded(SnapshotExclusionReason::SecretPath)
-        );
-        let env_file = temp.path().join(".env");
-        fs::write(&env_file, "secret").unwrap();
-        assert_eq!(
-            classify_snapshot_eligibility(&env_file, temp.path(), &paths),
-            SnapshotEligibility::Excluded(SnapshotExclusionReason::SecretPath)
-        );
-    }
-
-    #[test]
-    fn snapshot_silently_skips_path_escape() {
-        let temp = TempDir::new().unwrap();
-        let outside = TempDir::new().unwrap();
-        let context = ctx(&temp);
-        let file = outside.path().join("file.txt");
-        fs::write(&file, "x").unwrap();
-        assert_eq!(
-            classify_snapshot_eligibility(&file, temp.path(), &context.paths),
-            SnapshotEligibility::Excluded(SnapshotExclusionReason::PathEscape)
-        );
-
-        capture_file_snapshot(
-            &context,
-            temp.path(),
-            SnapshotTool::WriteFile,
-            &file,
-            Some(b"before"),
-            Some(b"after"),
-        )
-        .unwrap();
-
-        let read = context.store.read_records("session");
-        assert!(read.records.is_empty());
-        assert!(read.diagnostics.is_empty());
-        assert!(!context.store.blobs_dir().exists());
-    }
-
-    #[test]
-    fn snapshot_records_oversized_as_non_rewindable() {
-        let temp = TempDir::new().unwrap();
-        let context = ctx(&temp);
-        let file = temp.path().join("big.txt");
-        fs::write(&file, vec![b'x'; MAX_SNAPSHOT_BYTES as usize + 1]).unwrap();
-        capture_file_snapshot(
-            &context,
-            temp.path(),
-            SnapshotTool::WriteFile,
-            &file,
-            None,
-            None,
-        )
-        .unwrap();
-        let read = context.store.read_records("session");
-        assert!(matches!(
-            read.records[0].event.status,
-            SnapshotCaptureStatus::Oversized { .. }
-        ));
     }
 
     #[test]
@@ -1461,7 +771,7 @@ mod tests {
     #[test]
     fn changes_lists_rewindable_turns_without_bytes() {
         let temp = TempDir::new().unwrap();
-        let context = ctx(&temp);
+        let context = context(&temp);
         let file = temp.path().join("file.txt");
         fs::write(&file, "after").unwrap();
         capture_file_snapshot(
@@ -1497,8 +807,7 @@ mod tests {
                 status: SnapshotCaptureStatus::Captured,
             }))
             .unwrap();
-        let changes = store.changes("session");
-        assert!(!changes.turns[0].changes[0].rewindable);
+        assert!(!store.changes("session").turns[0].changes[0].rewindable);
     }
 
     #[test]
@@ -1511,14 +820,14 @@ mod tests {
             parse_rewind_target(Some("3")).unwrap(),
             ParsedRewindTarget::Target {
                 target_turn: 3,
-                dry_run: false
+                dry_run: false,
             }
         );
         assert_eq!(
             parse_rewind_target(Some("--dry-run --to 3")).unwrap(),
             ParsedRewindTarget::Target {
                 target_turn: 3,
-                dry_run: true
+                dry_run: true,
             }
         );
         assert!(parse_rewind_target(Some("0")).is_err());
@@ -1529,7 +838,7 @@ mod tests {
     #[test]
     fn planner_merges_same_file_edits() {
         let temp = TempDir::new().unwrap();
-        let context = ctx(&temp);
+        let context = context(&temp);
         let file = temp.path().join("file.txt");
         fs::write(&file, "c").unwrap();
         capture_file_snapshot(
@@ -1563,7 +872,7 @@ mod tests {
     #[test]
     fn planner_emits_skip_conflict_on_hash_mismatch() {
         let temp = TempDir::new().unwrap();
-        let context = ctx(&temp);
+        let context = context(&temp);
         let file = temp.path().join("file.txt");
         fs::write(&file, "after").unwrap();
         capture_file_snapshot(
@@ -1586,7 +895,7 @@ mod tests {
     #[test]
     fn planner_emits_delete_created_and_resurrect_deleted() {
         let temp = TempDir::new().unwrap();
-        let context = ctx(&temp);
+        let context = context(&temp);
         let created = temp.path().join("created.txt");
         fs::write(&created, "created").unwrap();
         capture_file_snapshot(
@@ -1627,9 +936,8 @@ mod tests {
     #[test]
     fn planner_tolerates_missing_ledger_and_blobs() {
         let temp = TempDir::new().unwrap();
-        let store = store(&temp);
         assert!(
-            store
+            store(&temp)
                 .plan_rewind("missing", temp.path(), 1)
                 .operations
                 .is_empty()
@@ -1652,7 +960,6 @@ mod tests {
         ] {
             store.append_record(&captured_record(&store, path)).unwrap();
         }
-
         let plan = store.plan_rewind("session", temp.path(), 1);
         assert_eq!(plan.operations.len(), 8);
         assert!(plan.operations.iter().all(|operation| matches!(
@@ -1660,12 +967,9 @@ mod tests {
             RestoreOperationKind::SkipUnavailable { .. }
         )));
         let text = format!("{plan:?}");
-        assert!(!text.contains("../outside"), "leaked path escape: {text}");
-        assert!(
-            !text.contains("/etc/passwd"),
-            "leaked absolute path: {text}"
-        );
-        assert!(!text.contains(".git/config"), "leaked git path: {text}");
+        assert!(!text.contains("../outside"));
+        assert!(!text.contains("/etc/passwd"));
+        assert!(!text.contains(".git/config"));
         assert_no_secret_path(&text);
     }
 
@@ -1709,7 +1013,6 @@ mod tests {
                 },
             ],
         };
-
         let execution = store.execute_plan(&plan, temp.path());
         assert!(
             execution
@@ -1723,7 +1026,7 @@ mod tests {
     #[test]
     fn executor_reports_sanitized_filesystem_failure() {
         let temp = TempDir::new().unwrap();
-        let context = ctx(&temp);
+        let context = context(&temp);
         let file = temp.path().join("safe.txt");
         fs::write(&file, "after").unwrap();
         capture_file_snapshot(
@@ -1747,9 +1050,32 @@ mod tests {
     }
 
     #[test]
+    fn executor_uses_trash_for_delete_created() {
+        let temp = TempDir::new().unwrap();
+        let context = context(&temp);
+        let file = temp.path().join("created.txt");
+        fs::write(&file, "created").unwrap();
+        capture_file_snapshot(
+            &context,
+            temp.path(),
+            SnapshotTool::WriteFile,
+            &file,
+            None,
+            Some(b"created"),
+        )
+        .unwrap();
+        let plan = context.store.plan_rewind("session", temp.path(), 1);
+        let execution = context.store.execute_plan(&plan, temp.path());
+        assert!(matches!(
+            execution.results[0].status,
+            RestoreStatus::DeletedCreated | RestoreStatus::SkipUnavailable
+        ));
+    }
+
+    #[test]
     fn executor_reports_each_injected_filesystem_failure_phase() {
         let temp = TempDir::new().unwrap();
-        let context = ctx(&temp);
+        let context = context(&temp);
         let file = temp.path().join("safe.txt");
         fs::write(&file, "after").unwrap();
         capture_file_snapshot(
@@ -1841,7 +1167,6 @@ mod tests {
                 }))
                 .unwrap();
         }
-
         let changes = store.changes("session");
         assert_no_secret_path(&format!("{changes:?}"));
         assert!(
@@ -1850,7 +1175,6 @@ mod tests {
                 .iter()
                 .all(|change| change.relative_path == Path::new(REDACTED_PATH))
         );
-
         let plan = RestorePlan {
             session_id: "session".to_string(),
             target_turn: 1,
@@ -1859,35 +1183,24 @@ mod tests {
             operations: Vec::new(),
         };
         let execution = RewindExecution {
-            results: vec![
-                RestoreOperationResult {
-                    relative_path: PathBuf::from("auth.json"),
+            results: ["auth.json", ".env", "id_rsa"]
+                .into_iter()
+                .map(|path| RestoreOperationResult {
+                    relative_path: PathBuf::from(path),
                     status: RestoreStatus::SkipUnavailable,
                     reason: None,
-                },
-                RestoreOperationResult {
-                    relative_path: PathBuf::from(".env"),
-                    status: RestoreStatus::SkipUnavailable,
-                    reason: None,
-                },
-                RestoreOperationResult {
-                    relative_path: PathBuf::from("id_rsa"),
-                    status: RestoreStatus::SkipUnavailable,
-                    reason: None,
-                },
-            ],
+                })
+                .collect(),
         };
         let payload = rewind_event_payload(&plan, &execution);
-        let payload_text = payload.to_string();
-        assert_no_secret_path(&payload_text);
-        let replay = replay_rewind_context(&payload).unwrap();
-        assert_no_secret_path(&replay);
+        assert_no_secret_path(&payload.to_string());
+        assert_no_secret_path(&replay_rewind_context(&payload).unwrap());
     }
 
     #[test]
     fn executor_rechecks_hash_before_restore() {
         let temp = TempDir::new().unwrap();
-        let context = ctx(&temp);
+        let context = context(&temp);
         let file = temp.path().join("file.txt");
         fs::write(&file, "after").unwrap();
         capture_file_snapshot(
@@ -1903,29 +1216,6 @@ mod tests {
         fs::write(&file, "changed").unwrap();
         let execution = context.store.execute_plan(&plan, temp.path());
         assert_eq!(execution.results[0].status, RestoreStatus::SkipConflict);
-    }
-
-    #[test]
-    fn executor_uses_trash_for_delete_created() {
-        let temp = TempDir::new().unwrap();
-        let context = ctx(&temp);
-        let file = temp.path().join("created.txt");
-        fs::write(&file, "created").unwrap();
-        capture_file_snapshot(
-            &context,
-            temp.path(),
-            SnapshotTool::WriteFile,
-            &file,
-            None,
-            Some(b"created"),
-        )
-        .unwrap();
-        let plan = context.store.plan_rewind("session", temp.path(), 1);
-        let execution = context.store.execute_plan(&plan, temp.path());
-        assert!(matches!(
-            execution.results[0].status,
-            RestoreStatus::DeletedCreated | RestoreStatus::SkipUnavailable
-        ));
     }
 
     #[test]
