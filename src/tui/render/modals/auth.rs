@@ -205,71 +205,96 @@ pub(in crate::tui::render) fn draw_custom_provider_setup(
     if text_area.height == 0 {
         return;
     }
-    let (step_count, step_label, prompt, help, input) = match setup.step {
+    let (step_count, step_label, field_label, placeholder, help, field) = match setup.step {
         CustomProviderSetupStep::Label => (
             "1/3",
             "Provider label",
             "Label",
+            "e.g. Local Llama",
             "Type a readable name. Provider ID is derived automatically.",
-            setup.label.as_str(),
+            &setup.label,
         ),
         CustomProviderSetupStep::BaseUrl => (
             "2/3",
             "Base URL",
             "Base URL",
+            "https://provider.example/v1",
             "Use an API root URL (e.g. /v1, /v4). https:// is required except localhost http://.",
-            setup.base_url.as_str(),
+            &setup.base_url,
         ),
         CustomProviderSetupStep::ApiKeyEnvVar => (
             "3/3",
             "API key environment variable",
-            "Env var",
-            "Optional. Leave blank if this provider does not require an API key.",
-            setup.api_key_env_var.as_str(),
+            "Env var name",
+            "optional, e.g. PROVIDER_API_KEY",
+            "Optional. Enter a variable name only, or leave blank for no auth.",
+            &setup.api_key_env_var,
         ),
     };
+    frame.render_widget(
+        Paragraph::new(format!("Step {step_count} {step_label}")).style(theme.pane()),
+        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+    );
+    if text_area.height < 4 {
+        return;
+    }
+    field.render(
+        frame,
+        Rect::new(
+            text_area.x,
+            text_area.y.saturating_add(1),
+            text_area.width,
+            3,
+        ),
+        field_label,
+        placeholder,
+        true,
+        theme,
+    );
+
     let preview = setup
         .provider_id
         .as_deref()
         .map(|id| format!("Provider ID: {id}"))
         .unwrap_or_else(|| "Provider ID: derived after valid label".to_string());
     let api_mode = if setup.step == CustomProviderSetupStep::ApiKeyEnvVar
-        && setup.api_key_env_var.trim().is_empty()
+        && setup.api_key_env_var.value().trim().is_empty()
     {
         "Auth mode: API key not required; no Authorization header will be sent."
     } else {
         "Auth mode: env-var backed when a variable name is provided."
     };
-    let mut lines = vec![
-        Line::from(Span::raw(format!("Step {step_count} {step_label}"))),
-        Line::from(Span::raw("")),
-        Line::from(Span::raw(format!("{prompt}: {input}"))),
-        Line::from(Span::raw(help)),
-        Line::from(Span::raw(preview)),
-    ];
+    let mut lines = vec![Line::from(Span::raw(help)), Line::from(Span::raw(preview))];
     if matches!(setup.step, CustomProviderSetupStep::ApiKeyEnvVar) {
         lines.push(Line::from(Span::raw(api_mode)));
     }
     if let Some(error) = &setup.error {
-        lines.push(Line::from(Span::raw("")));
         lines.push(Line::from(Span::raw(format!("Error: {error}"))));
     }
     lines.extend([
-        Line::from(Span::raw("")),
         super::super::hotkey_line_with_theme(
             theme,
-            "[Enter] continue/save   [Esc] cancel",
+            "[Enter/Tab] continue/save  [Shift-Tab] back  [Esc] cancel",
             theme.pane(),
         ),
         Line::from(Span::raw(
             "Saved config stores metadata only; never enter an API-key value.",
         )),
     ]);
+    let details_y = text_area.y.saturating_add(4);
     frame.render_widget(
         Paragraph::new(lines)
             .style(theme.pane())
             .wrap(Wrap { trim: false }),
-        text_area,
+        Rect::new(
+            text_area.x,
+            details_y,
+            text_area.width,
+            text_area
+                .y
+                .saturating_add(text_area.height)
+                .saturating_sub(details_y),
+        ),
     );
 }
 
@@ -287,14 +312,14 @@ pub(in crate::tui::render) fn draw_active_login(
     else {
         return;
     };
-    if text_area.height == 0 {
+    if text_area.height < 5 {
         return;
     }
-    let fallback_mask = if login.fallback_input.is_empty() {
-        "<paste redirect URL or authorization code, then [Enter]>".to_string()
-    } else {
-        "<redacted input staged; press [Enter] to submit>".to_string()
-    };
+
+    let bottom = text_area.y.saturating_add(text_area.height);
+    let controls_y = bottom.saturating_sub(1);
+    let field_y = controls_y.saturating_sub(3);
+    let notice_y = field_y.saturating_sub(1);
     let mut lines = vec![super::super::hotkey_line_with_theme(
         theme,
         "[Ctrl-Y] copy URL  [Ctrl-O] open browser  [Esc] cancel",
@@ -318,30 +343,42 @@ pub(in crate::tui::render) fn draw_active_login(
                 "If needed, paste the redirect URL or authorization code below.",
             )),
         ]);
-        lines.push(Line::from(Span::raw("")));
         lines.extend(wrapped_prefixed_lines(
             "URL: ",
             &login.url,
             text_area.width.max(1),
         ));
     }
-    lines.extend([
-        Line::from(Span::raw("")),
-        Line::from(Span::raw(
-            "Manual fallback input is transient and redacted.",
-        )),
-        super::super::hotkey_line_with_theme(theme, fallback_mask, theme.pane()),
-        super::super::hotkey_line_with_theme(
-            theme,
-            "[Enter] submit fallback  [Esc] cancel without writing credentials",
-            theme.pane(),
-        ),
-    ]);
     frame.render_widget(
         Paragraph::new(lines)
             .style(theme.pane())
             .wrap(Wrap { trim: false }),
-        text_area,
+        Rect::new(
+            text_area.x,
+            text_area.y,
+            text_area.width,
+            notice_y.saturating_sub(text_area.y),
+        ),
+    );
+    frame.render_widget(
+        Paragraph::new("Manual fallback input is transient and redacted.").style(theme.pane()),
+        Rect::new(text_area.x, notice_y, text_area.width, 1),
+    );
+    login.fallback_input.render(
+        frame,
+        Rect::new(text_area.x, field_y, text_area.width, 3),
+        "OAuth redirect or code",
+        "paste redirect URL or authorization code",
+        true,
+        theme,
+    );
+    frame.render_widget(
+        Paragraph::new(super::super::hotkey_line_with_theme(
+            theme,
+            "[Enter] submit fallback  [Esc] cancel without writing credentials",
+            theme.pane(),
+        )),
+        Rect::new(text_area.x, controls_y, text_area.width, 1),
     );
 }
 

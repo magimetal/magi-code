@@ -93,9 +93,9 @@ pub(super) const CUSTOM_PROVIDER_REPLACEMENT_MODAL: ModalSpec = ModalSpec {
 };
 pub(super) const CUSTOM_PROVIDER_SETUP_MODAL: ModalSpec = ModalSpec {
     min_width: 12,
-    min_height: 7,
+    min_height: 9,
     width_ratio: (4, 5),
-    height: ModalHeight::Fixed(14),
+    height: ModalHeight::Fixed(16),
 };
 pub(super) const ACTIVE_LOGIN_MODAL: ModalSpec = ModalSpec {
     min_width: 12,

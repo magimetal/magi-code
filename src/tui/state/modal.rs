@@ -1,4 +1,5 @@
 use crate::config::SettingsScope;
+use crate::tui::single_line_field::SingleLineField;
 
 use unicode_segmentation::UnicodeSegmentation;
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +29,7 @@ pub(crate) struct ActiveLoginState {
     pub(crate) provider_id: String,
     pub(crate) instructions: String,
     pub(crate) url: String,
-    pub(crate) fallback_input: String,
+    pub(crate) fallback_input: SingleLineField,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,10 +48,10 @@ pub(crate) enum CustomProviderSetupStep {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CustomProviderSetupState {
     pub(crate) step: CustomProviderSetupStep,
-    pub(crate) label: String,
+    pub(crate) label: SingleLineField,
     pub(crate) provider_id: Option<String>,
-    pub(crate) base_url: String,
-    pub(crate) api_key_env_var: String,
+    pub(crate) base_url: SingleLineField,
+    pub(crate) api_key_env_var: SingleLineField,
     pub(crate) error: Option<String>,
 }
 
@@ -1732,10 +1733,10 @@ impl MissionControlState {
     pub(crate) fn start_custom_provider_setup(&mut self) {
         self.modals.custom_provider_setup = Some(CustomProviderSetupState {
             step: CustomProviderSetupStep::Label,
-            label: String::new(),
+            label: SingleLineField::plain(),
             provider_id: None,
-            base_url: String::new(),
-            api_key_env_var: String::new(),
+            base_url: SingleLineField::plain(),
+            api_key_env_var: SingleLineField::plain(),
             error: None,
         });
         self.hide_autocomplete();
@@ -1745,7 +1746,17 @@ impl MissionControlState {
         self.modals.custom_provider_setup = None;
     }
 
-    pub(crate) fn custom_provider_setup_input_mut(&mut self) -> Option<&mut String> {
+    fn active_modal_field_mut(&mut self) -> Option<&mut SingleLineField> {
+        if self.modals.custom_provider_setup.is_some() {
+            return self.custom_provider_setup_input_mut();
+        }
+        self.modals
+            .active_login
+            .as_mut()
+            .map(|login| &mut login.fallback_input)
+    }
+
+    fn custom_provider_setup_input_mut(&mut self) -> Option<&mut SingleLineField> {
         let setup = self.modals.custom_provider_setup.as_mut()?;
         Some(match setup.step {
             CustomProviderSetupStep::Label => &mut setup.label,
@@ -1754,28 +1765,87 @@ impl MissionControlState {
         })
     }
 
-    pub(crate) fn insert_custom_provider_setup_char(&mut self, ch: char) {
-        if let Some(input) = self.custom_provider_setup_input_mut() {
-            input.push(ch);
-        }
+    fn finish_modal_field_edit(&mut self) {
         if let Some(setup) = &mut self.modals.custom_provider_setup {
             setup.error = None;
             if setup.step == CustomProviderSetupStep::Label {
-                setup.provider_id = crate::config::derive_custom_provider_id(&setup.label).ok();
+                setup.provider_id =
+                    crate::config::derive_custom_provider_id(setup.label.value()).ok();
             }
         }
     }
 
-    pub(crate) fn backspace_custom_provider_setup(&mut self) {
-        if let Some(input) = self.custom_provider_setup_input_mut() {
-            input.pop();
+    pub(crate) fn insert_modal_field_char(&mut self, ch: char) {
+        if self
+            .active_modal_field_mut()
+            .is_some_and(|field| field.insert_char(ch))
+        {
+            self.finish_modal_field_edit();
         }
-        if let Some(setup) = &mut self.modals.custom_provider_setup {
-            setup.error = None;
-            if setup.step == CustomProviderSetupStep::Label {
-                setup.provider_id = crate::config::derive_custom_provider_id(&setup.label).ok();
-            }
+    }
+
+    pub(crate) fn insert_modal_field_text(&mut self, text: &str) -> bool {
+        let changed = self
+            .active_modal_field_mut()
+            .is_some_and(|field| field.insert_str(text));
+        if changed {
+            self.finish_modal_field_edit();
         }
+        changed
+    }
+
+    pub(crate) fn backspace_modal_field(&mut self) {
+        if self
+            .active_modal_field_mut()
+            .is_some_and(SingleLineField::backspace)
+        {
+            self.finish_modal_field_edit();
+        }
+    }
+
+    pub(crate) fn delete_modal_field_forward(&mut self) {
+        if self
+            .active_modal_field_mut()
+            .is_some_and(SingleLineField::delete_forward)
+        {
+            self.finish_modal_field_edit();
+        }
+    }
+
+    pub(crate) fn move_modal_field_left(&mut self) {
+        if let Some(field) = self.active_modal_field_mut() {
+            field.move_left();
+        }
+    }
+
+    pub(crate) fn move_modal_field_right(&mut self) {
+        if let Some(field) = self.active_modal_field_mut() {
+            field.move_right();
+        }
+    }
+
+    pub(crate) fn move_modal_field_home(&mut self) {
+        if let Some(field) = self.active_modal_field_mut() {
+            field.move_home();
+        }
+    }
+
+    pub(crate) fn move_modal_field_end(&mut self) {
+        if let Some(field) = self.active_modal_field_mut() {
+            field.move_end();
+        }
+    }
+
+    pub(crate) fn custom_provider_setup_previous_step(&mut self) {
+        let Some(setup) = &mut self.modals.custom_provider_setup else {
+            return;
+        };
+        setup.step = match setup.step {
+            CustomProviderSetupStep::Label => CustomProviderSetupStep::Label,
+            CustomProviderSetupStep::BaseUrl => CustomProviderSetupStep::Label,
+            CustomProviderSetupStep::ApiKeyEnvVar => CustomProviderSetupStep::BaseUrl,
+        };
+        setup.error = None;
     }
 
     pub(crate) fn set_custom_provider_setup_error(&mut self, error: impl Into<String>) {
@@ -1789,7 +1859,7 @@ impl MissionControlState {
             provider_id,
             instructions: "Starting login…".to_string(),
             url: String::new(),
-            fallback_input: String::new(),
+            fallback_input: SingleLineField::redacted(),
         });
         self.hide_autocomplete();
     }
@@ -1809,24 +1879,8 @@ impl MissionControlState {
         self.modals.active_login = None;
     }
 
-    pub(crate) fn insert_login_fallback_char(&mut self, ch: char) {
-        if let Some(login) = &mut self.modals.active_login {
-            login.fallback_input.push(ch);
-        }
-    }
-
-    pub(crate) fn backspace_login_fallback(&mut self) {
-        if let Some(login) = &mut self.modals.active_login {
-            login.fallback_input.pop();
-        }
-    }
-
     pub(crate) fn take_login_fallback_input(&mut self) -> Option<String> {
-        let login = self.modals.active_login.as_mut()?;
-        if login.fallback_input.trim().is_empty() {
-            return None;
-        }
-        Some(std::mem::take(&mut login.fallback_input))
+        self.modals.active_login.as_mut()?.fallback_input.take()
     }
     pub(crate) fn open_login_picker(
         &mut self,

@@ -2458,21 +2458,24 @@ fn tui_custom_provider_login_setup_persists_metadata_without_worker() {
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .label = "Local AI".to_string();
+        .label
+        .set_value("Local AI");
     app.submit_custom_provider_setup_step(&mut ui_state);
     ui_state
         .modals
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .base_url = "http://localhost:8080/v1".to_string();
+        .base_url
+        .set_value("http://localhost:8080/v1");
     app.submit_custom_provider_setup_step(&mut ui_state);
     ui_state
         .modals
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .api_key_env_var = "LOCAL_AI_KEY".to_string();
+        .api_key_env_var
+        .set_value("LOCAL_AI_KEY");
     app.submit_custom_provider_setup_step(&mut ui_state);
 
     assert!(ui_state.modals.custom_provider_setup.is_none());
@@ -2502,14 +2505,16 @@ fn tui_custom_provider_login_blank_env_var_persists_no_auth_without_export_instr
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .label = "Local Llama".to_string();
+        .label
+        .set_value("Local Llama");
     app.submit_custom_provider_setup_step(&mut ui_state);
     ui_state
         .modals
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .base_url = "http://localhost:11434/v1".to_string();
+        .base_url
+        .set_value("http://localhost:11434/v1");
     app.submit_custom_provider_setup_step(&mut ui_state);
     app.submit_custom_provider_setup_step(&mut ui_state);
 
@@ -2542,27 +2547,31 @@ fn tui_duplicate_custom_provider_setup_requires_confirmation_and_cancel_preserve
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .label = "Local AI".to_string();
+        .label
+        .set_value("Local AI");
     app.submit_custom_provider_setup_step(&mut ui_state);
     ui_state
         .modals
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .label = "New Local AI".to_string();
+        .label
+        .set_value("New Local AI");
     ui_state
         .modals
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .base_url = "http://localhost:9090/v1".to_string();
+        .base_url
+        .set_value("http://localhost:9090/v1");
     app.submit_custom_provider_setup_step(&mut ui_state);
     ui_state
         .modals
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .api_key_env_var = "NEW_LOCAL_AI_KEY".to_string();
+        .api_key_env_var
+        .set_value("NEW_LOCAL_AI_KEY");
     app.submit_custom_provider_setup_step(&mut ui_state);
 
     let confirmation = ui_state
@@ -2627,27 +2636,31 @@ fn tui_duplicate_custom_provider_setup_confirm_replaces_record() {
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .label = "Local AI".to_string();
+        .label
+        .set_value("Local AI");
     app.submit_custom_provider_setup_step(&mut ui_state);
     ui_state
         .modals
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .label = "New Local AI".to_string();
+        .label
+        .set_value("New Local AI");
     ui_state
         .modals
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .base_url = "http://localhost:9090/v1".to_string();
+        .base_url
+        .set_value("http://localhost:9090/v1");
     app.submit_custom_provider_setup_step(&mut ui_state);
     ui_state
         .modals
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .api_key_env_var = "NEW_LOCAL_AI_KEY".to_string();
+        .api_key_env_var
+        .set_value("NEW_LOCAL_AI_KEY");
     app.submit_custom_provider_setup_step(&mut ui_state);
     app.confirm_custom_provider_replacement(&mut ui_state);
 
@@ -2738,14 +2751,16 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .label = "Local AI".to_string();
+        .label
+        .set_value("Local AI");
     app.submit_custom_provider_setup_step(&mut ui_state);
     ui_state
         .modals
         .custom_provider_setup
         .as_mut()
         .unwrap()
-        .base_url = "http://localhost:9090/v1".to_string();
+        .base_url
+        .set_value("http://localhost:9090/v1");
     app.submit_custom_provider_setup_step(&mut ui_state);
     ui_state
         .modals
