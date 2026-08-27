@@ -573,7 +573,7 @@ mod tests {
     use super::*;
     use crate::{
         instructions::InstructionSourceKind,
-        skills::{Skill, filter_enabled_skills},
+        skills::{DiscoveredSkill, filter_enabled_skills},
     };
     use std::fs;
     use std::{
@@ -582,16 +582,15 @@ mod tests {
     };
     use tempfile::TempDir;
 
-    fn skill(name: &str) -> Skill {
-        Skill {
+    fn skill(name: &str) -> DiscoveredSkill {
+        DiscoveredSkill {
             name: name.to_string(),
             path: PathBuf::from(format!("/repo/.agents/skills/{name}/SKILL.md")),
             frontmatter: BTreeMap::<String, String>::new(),
-            body: format!("{name} skill"),
         }
     }
 
-    fn skill_with_description(name: &str, description: &str) -> Skill {
+    fn skill_with_description(name: &str, description: &str) -> DiscoveredSkill {
         let mut skill = skill(name);
         skill
             .frontmatter

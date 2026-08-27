@@ -6,23 +6,11 @@ use std::{
 
 pub const DISCOVERY_SKILL_MAX_BYTES: u64 = 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Skill {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredSkill {
     pub name: String,
     pub path: PathBuf,
     pub frontmatter: BTreeMap<String, String>,
-    pub body: String,
-}
-
-impl Skill {
-    pub(crate) fn metadata_only(&self) -> Self {
-        Self {
-            name: self.name.clone(),
-            path: self.path.clone(),
-            frontmatter: self.frontmatter.clone(),
-            body: String::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,24 +19,10 @@ pub struct SkillDiagnostic {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SkillDiscovery {
-    pub skills: BTreeMap<String, Skill>,
+    pub skills: BTreeMap<String, DiscoveredSkill>,
     pub diagnostics: Vec<SkillDiagnostic>,
-}
-
-impl SkillDiscovery {
-    pub(crate) fn metadata_only(&self) -> Self {
-        let skills = self
-            .skills
-            .iter()
-            .map(|(name, skill)| (name.clone(), skill.metadata_only()))
-            .collect();
-        Self {
-            skills,
-            diagnostics: self.diagnostics.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,7 +90,7 @@ fn discover_root(root: &Path, discovery: &mut SkillDiscovery) {
 
     let mut seen_in_root = BTreeMap::new();
     for path in skill_files {
-        match load_skill(&path) {
+        match load_skill_descriptor(&path) {
             Ok(skill) => {
                 if let Some(previous_path) = seen_in_root.insert(skill.name.clone(), path.clone()) {
                     discovery.diagnostics.push(SkillDiagnostic {
@@ -237,7 +211,7 @@ pub fn filter_enabled_skills(
         .skills
         .iter()
         .filter(|(name, _)| !disabled.contains(*name))
-        .map(|(name, skill)| (name.clone(), skill.metadata_only()))
+        .map(|(name, skill)| (name.clone(), skill.clone()))
         .collect();
     SkillDiscovery {
         skills,
@@ -245,7 +219,7 @@ pub fn filter_enabled_skills(
     }
 }
 
-pub fn load_skill(path: &Path) -> anyhow::Result<Skill> {
+pub fn load_skill_descriptor(path: &Path) -> anyhow::Result<DiscoveredSkill> {
     let file = crate::prompt_file::read_prompt_file(path, DISCOVERY_SKILL_MAX_BYTES, true)
         .map_err(|error| {
             let message = error.to_string();
@@ -257,8 +231,7 @@ pub fn load_skill(path: &Path) -> anyhow::Result<Skill> {
                 error
             }
         })?;
-    let text = file.text;
-    let (frontmatter, body) = parse_skill_markdown(&text)?;
+    let frontmatter = parse_skill_frontmatter(&file.text)?;
     let name = path
         .parent()
         .and_then(Path::file_name)
@@ -270,25 +243,29 @@ pub fn load_skill(path: &Path) -> anyhow::Result<Skill> {
         })?
         .to_string_lossy()
         .to_string();
-    Ok(Skill {
+    Ok(DiscoveredSkill {
         name,
         path: path.to_path_buf(),
         frontmatter,
-        body,
     })
 }
 
-pub fn parse_skill_markdown(text: &str) -> anyhow::Result<(BTreeMap<String, String>, String)> {
-    let text = text.replace("\r\n", "\n");
+pub fn parse_skill_frontmatter(text: &str) -> anyhow::Result<BTreeMap<String, String>> {
+    let normalized;
+    let text = if text.contains("\r\n") {
+        normalized = text.replace("\r\n", "\n");
+        normalized.as_str()
+    } else {
+        text
+    };
     if !text.starts_with("---\n") {
-        return Ok((BTreeMap::new(), text));
+        return Ok(BTreeMap::new());
     }
     let rest = &text[4..];
     let Some(end) = rest.find("\n---\n") else {
         anyhow::bail!("frontmatter start marker without closing marker");
     };
     let frontmatter_text = &rest[..end];
-    let body = rest[end + 5..].to_string();
     let mut frontmatter = BTreeMap::new();
     for line in frontmatter_text
         .lines()
@@ -302,7 +279,7 @@ pub fn parse_skill_markdown(text: &str) -> anyhow::Result<(BTreeMap<String, Stri
             value.trim().trim_matches('"').to_string(),
         );
     }
-    Ok((frontmatter, body))
+    Ok(frontmatter)
 }
 
 #[cfg(test)]
@@ -311,13 +288,38 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn parse_skill_markdown_accepts_crlf_frontmatter() {
-        let (frontmatter, body) =
-            parse_skill_markdown("---\r\ndescription: Windows authored\r\n---\r\n# Body\r\n")
+    fn parse_skill_frontmatter_accepts_crlf() {
+        let frontmatter =
+            parse_skill_frontmatter("---\r\ndescription: Windows authored\r\n---\r\n# Body\r\n")
                 .unwrap();
 
         assert_eq!(frontmatter["description"], "Windows authored");
-        assert_eq!(body, "# Body\n");
+    }
+
+    #[test]
+    fn parse_skill_frontmatter_preserves_supported_forms_and_diagnostics() {
+        assert!(parse_skill_frontmatter("# Body\n").unwrap().is_empty());
+        assert!(
+            parse_skill_frontmatter("---\n\n---\nbody")
+                .unwrap()
+                .is_empty()
+        );
+
+        let parsed = parse_skill_frontmatter(
+            "---\n\ndescription: \"quoted value\"\nduplicate: first\nduplicate: second\n---\nbody",
+        )
+        .unwrap();
+        assert_eq!(parsed["description"], "quoted value");
+        assert_eq!(parsed["duplicate"], "second");
+
+        let malformed = parse_skill_frontmatter("---\nbad-line\n---\nbody")
+            .unwrap_err()
+            .to_string();
+        assert!(malformed.contains("malformed frontmatter line"));
+        let missing_close = parse_skill_frontmatter("---\ndescription: missing")
+            .unwrap_err()
+            .to_string();
+        assert!(missing_close.contains("without closing marker"));
     }
 
     #[test]
@@ -398,7 +400,6 @@ mod tests {
         });
 
         assert!(discovery.skills.contains_key("direct"));
-        assert_eq!(discovery.skills["review"].body, "review");
         assert_eq!(discovery.skills["review"].name, "review");
         assert!(discovery.skills.contains_key("repo_nested"));
         assert!(discovery.skills.contains_key("configured_nested"));
@@ -431,7 +432,6 @@ mod tests {
             additional_paths: vec![extra_skills],
         });
 
-        assert_eq!(discovery.skills["same"].body, "repo");
         assert_eq!(
             discovery.skills["same"].path,
             repo_skills.join("group/same/SKILL.md")
@@ -494,11 +494,13 @@ mod tests {
             mc_skills,
             repo_skills: repo_skills.clone(),
             legacy_agents_skills: legacy_skills,
-            additional_paths: vec![extra_one, extra_two],
+            additional_paths: vec![extra_one, extra_two.clone()],
         });
 
-        assert_eq!(discovery.skills["same"].body, "repo");
-        assert_eq!(discovery.skills["configured"].body, "extra-two");
+        assert_eq!(
+            discovery.skills["configured"].path,
+            extra_two.join("configured/SKILL.md")
+        );
         assert_eq!(
             discovery.skills["same"].path,
             repo_skills.join("same/SKILL.md")
@@ -548,7 +550,6 @@ mod tests {
             additional_paths: Vec::new(),
         });
 
-        assert_eq!(discovery.skills["same"].body, "repo");
         assert_eq!(
             discovery.skills["same"].path,
             repo_skills.join("same/SKILL.md")
@@ -585,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn load_skill_rejects_oversized_skill_file() {
+    fn load_skill_descriptor_rejects_oversized_skill_file() {
         let temp = TempDir::new().unwrap();
         let skill_dir = temp.path().join("skills/big");
         fs::create_dir_all(&skill_dir).unwrap();
@@ -596,14 +597,14 @@ mod tests {
         )
         .unwrap();
 
-        let error = load_skill(&skill_path).unwrap_err().to_string();
+        let error = load_skill_descriptor(&skill_path).unwrap_err().to_string();
 
         assert!(error.contains("skill discovery read limit"), "{error}");
     }
 
     #[cfg(unix)]
     #[test]
-    fn load_skill_rejects_symlink_skill_file() {
+    fn load_skill_descriptor_rejects_symlink_skill_file() {
         use std::os::unix::fs::symlink;
 
         let temp = TempDir::new().unwrap();
@@ -613,7 +614,7 @@ mod tests {
         let skill_path = skill_dir.join("SKILL.md");
         symlink(skill_dir.join("real.md"), &skill_path).unwrap();
 
-        let error = load_skill(&skill_path).unwrap_err().to_string();
+        let error = load_skill_descriptor(&skill_path).unwrap_err().to_string();
 
         assert!(error.contains("regular file"), "{error}");
     }
@@ -672,48 +673,42 @@ mod tests {
     }
 
     #[test]
-    fn skill_discovery_metadata_only_strips_bodies_but_preserves_diagnostics() {
-        let mut discovery = SkillDiscovery::default();
-        discovery.skills.insert(
-            "enabled".to_string(),
-            Skill {
-                name: "enabled".to_string(),
-                path: PathBuf::from("/skills/enabled/SKILL.md"),
-                frontmatter: BTreeMap::from([(
-                    "description".to_string(),
-                    "Prompt visible".to_string(),
-                )]),
-                body: "large skill body".to_string(),
-            },
-        );
-        discovery.diagnostics.push(SkillDiagnostic {
-            path: PathBuf::from("/bad"),
-            message: "kept".to_string(),
+    fn successful_discovery_does_not_retain_skill_body() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        let marker = "unique body text that metadata must not retain";
+        fs::create_dir_all(mc_skills.join("enabled")).unwrap();
+        fs::write(
+            mc_skills.join("enabled/SKILL.md"),
+            format!("---\ndescription: Prompt visible\n---\n{marker}"),
+        )
+        .unwrap();
+
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills: temp.path().join("missing-repo"),
+            legacy_agents_skills: temp.path().join("missing-legacy"),
+            additional_paths: Vec::new(),
         });
 
-        let metadata = discovery.metadata_only();
-
         assert_eq!(
-            metadata.skills["enabled"].frontmatter,
-            discovery.skills["enabled"].frontmatter
+            discovery.skills["enabled"].frontmatter["description"],
+            "Prompt visible"
         );
-        assert!(metadata.skills["enabled"].body.is_empty());
-        assert_eq!(metadata.diagnostics, discovery.diagnostics);
-        assert_eq!(discovery.skills["enabled"].body, "large skill body");
+        assert!(!format!("{discovery:?}").contains(marker));
     }
 
     #[test]
-    fn filter_enabled_skills_strips_bodies_but_preserves_prompt_metadata() {
+    fn filter_enabled_skills_preserves_prompt_metadata() {
         let mut discovery = SkillDiscovery::default();
-        let mut frontmatter = BTreeMap::new();
-        frontmatter.insert("description".to_string(), "Prompt visible".to_string());
+        let frontmatter =
+            BTreeMap::from([("description".to_string(), "Prompt visible".to_string())]);
         discovery.skills.insert(
             "enabled".to_string(),
-            Skill {
+            DiscoveredSkill {
                 name: "enabled".to_string(),
                 path: PathBuf::from("/skills/enabled/SKILL.md"),
                 frontmatter: frontmatter.clone(),
-                body: "large skill body".to_string(),
             },
         );
 
@@ -724,7 +719,5 @@ mod tests {
             enabled.skills["enabled"].path,
             PathBuf::from("/skills/enabled/SKILL.md")
         );
-        assert!(enabled.skills["enabled"].body.is_empty());
-        assert_eq!(discovery.skills["enabled"].body, "large skill body");
     }
 }

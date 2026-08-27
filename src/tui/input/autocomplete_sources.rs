@@ -177,11 +177,10 @@ mod tests {
         let mut enabled = SkillDiscovery::default();
         enabled.skills.insert(
             "rust-dev".to_string(),
-            crate::skills::Skill {
+            crate::skills::DiscoveredSkill {
                 name: "rust-dev".to_string(),
                 path: PathBuf::from("/tmp/rust-dev/SKILL.md"),
                 frontmatter: Default::default(),
-                body: String::new(),
             },
         );
         let mut candidates = vec![

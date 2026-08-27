@@ -1,5 +1,5 @@
 use super::*;
-use crate::skills::{SkillDiscovery, load_skill};
+use crate::skills::{SkillDiscovery, load_skill_descriptor};
 use crate::tools::github_resource::set_test_gh_command;
 use std::collections::BTreeMap;
 
@@ -343,7 +343,7 @@ fn runtime_with_skill(temp: &TempDir, name: &str, content: &str) -> ToolRuntime 
     let skill_dir = temp.path().join("skills").join(name);
     fs::create_dir_all(&skill_dir).unwrap();
     fs::write(skill_dir.join("SKILL.md"), content).unwrap();
-    let skill = load_skill(&skill_dir.join("SKILL.md")).unwrap();
+    let skill = load_skill_descriptor(&skill_dir.join("SKILL.md")).unwrap();
     let mut skills = BTreeMap::new();
     skills.insert(name.to_string(), skill);
     ToolRuntime::new(temp.path())
