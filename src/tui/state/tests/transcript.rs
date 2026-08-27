@@ -1854,7 +1854,7 @@ fn transcript_mouse_hit_testing_uses_word_wrap_for_spaces_and_long_words() {
     };
     let visual = state.transcript_visual_text();
 
-    assert_eq!(state.transcript_visual_rows(8), 9);
+    assert_eq!(state.transcript_visual_rows(8), 10);
     assert_eq!(
         state
             .transcript_text_position_for_cell(2, 1, 10, 8)

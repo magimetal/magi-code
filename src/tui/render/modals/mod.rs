@@ -17,11 +17,9 @@ pub(super) mod theme;
 pub(super) mod tools;
 pub(super) mod usage;
 
-pub(crate) use auth::auth_picker_list_area;
-pub(super) use auth::{
-    draw_active_login, draw_custom_provider_replacement_confirmation, draw_custom_provider_setup,
-    draw_login_picker, draw_logout_confirmation,
-};
+pub(crate) use auth::connect_provider_choice_list_area;
+pub(crate) use auth::logout_picker_list_area;
+pub(super) use auth::{draw_connect_provider, draw_logout_confirmation, draw_logout_picker};
 pub(super) use mcp::draw_mcp_modal;
 pub(crate) use mcp::mcp_modal_list_area;
 pub(super) use model::draw_model_picker;
@@ -85,23 +83,11 @@ pub(super) const CONFIRMATION_MODAL: ModalSpec = ModalSpec {
     width_ratio: (3, 5),
     height: ModalHeight::Fixed(7),
 };
-pub(super) const CUSTOM_PROVIDER_REPLACEMENT_MODAL: ModalSpec = ModalSpec {
-    min_width: 12,
-    min_height: 5,
-    width_ratio: (3, 5),
-    height: ModalHeight::Fixed(8),
-};
-pub(super) const CUSTOM_PROVIDER_SETUP_MODAL: ModalSpec = ModalSpec {
-    min_width: 12,
-    min_height: 9,
-    width_ratio: (4, 5),
-    height: ModalHeight::Fixed(16),
-};
-pub(super) const ACTIVE_LOGIN_MODAL: ModalSpec = ModalSpec {
-    min_width: 12,
-    min_height: 7,
+pub(super) const CONNECT_PROVIDER_MODAL: ModalSpec = ModalSpec {
+    min_width: 60,
+    min_height: 18,
     width_ratio: (9, 10),
-    height: ModalHeight::Ratio(2, 3),
+    height: ModalHeight::Ratio(4, 5),
 };
 
 pub(in crate::tui::render) fn modal_rect(area: Rect, spec: ModalSpec) -> Option<Rect> {

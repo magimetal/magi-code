@@ -22,6 +22,7 @@ use self::{
     prompt::{
         build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents_and_disabled,
         build_system_prompt_with_prompt_dir_and_subagents_and_disabled_and_web_extract_available,
+        filter_rendered_tools_for_disabled_names,
     },
     provider_stream::{
         ProviderEventCollector, ProviderStreamFailure, ProviderStreamResult,
@@ -895,6 +896,13 @@ impl AgentSession {
             cloned.system_prompt.push_str("\n\n");
             cloned.system_prompt.push_str(section);
         }
+        cloned
+    }
+
+    pub(crate) fn with_disabled_tools_in_prompt(&self, disabled_tools: &HashSet<String>) -> Self {
+        let mut cloned = self.clone();
+        cloned.system_prompt =
+            filter_rendered_tools_for_disabled_names(&self.system_prompt, disabled_tools);
         cloned
     }
 

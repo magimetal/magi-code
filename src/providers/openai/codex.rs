@@ -1,7 +1,7 @@
 use crate::{
     agent::cancellation::{AgentCancellation, is_run_canceled},
     login::OPENAI_CODEX_RELOGIN_GUIDANCE,
-    model_catalog::ModelCatalogEntry,
+    model_catalog::types::ModelCatalogEntry,
     providers::{
         CODEX_MODELS_URL, CODEX_RESPONSES_URL, HttpRequest, HttpTransport, ProviderEvent,
         ProviderRequest,

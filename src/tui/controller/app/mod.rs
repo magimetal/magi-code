@@ -151,9 +151,12 @@ fn apply_prompt_key_burst_event(
                 viewports,
                 autocomplete_candidates,
             );
-            let (_, display) = command.into_parts();
+            let (action, display) = command.into_parts();
             if let Some(display) = display {
                 display_reducer::apply_display_command(display, state, autocomplete_candidates);
+            }
+            if let input::InputAction::InsertConnectProviderText(text) = action {
+                state.insert_modal_field_text(&text.into_inner());
             }
             true
         }
@@ -306,6 +309,19 @@ impl MissionControlApp {
             if self.handle_theme_persisted(ui_state, request_id, id, revision, result) {
                 redraw_requested = true;
             }
+        }
+
+        for (provider_id, provider_result) in
+            std::mem::take(&mut drain_outcome.result.custom_provider_finished)
+        {
+            self.reconcile_worker_final_event_effect(
+                ui_state,
+                WorkerFinalEventEffect::CustomProviderFinished {
+                    provider_id,
+                    result: provider_result,
+                },
+            );
+            redraw_requested = true;
         }
 
         // The control receiver is intentionally handled before terminal input
@@ -1680,7 +1696,8 @@ pub(super) mod tests {
             prompt_editor: state::PromptEditor::new("draft", 0),
             ..Default::default()
         };
-        state.start_custom_provider_setup();
+        state.open_connect_provider(Vec::new(), None);
+        state.start_connect_custom_configuration();
         assert!(apply_prompt_key_burst_event(
             TerminalInputEvent::KeyBurst("Local\r\nProvider".to_string()),
             &mut state,
@@ -1691,7 +1708,7 @@ pub(super) mod tests {
         assert_eq!(
             state
                 .modals
-                .custom_provider_setup
+                .connect_provider
                 .as_ref()
                 .unwrap()
                 .label
@@ -3077,6 +3094,7 @@ pub(super) mod tests {
         let cancel = Arc::new(AtomicBool::new(false));
         app.active_run = true;
         app.worker = Some(WorkerState {
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             handle: thread::spawn(|| {}),
             cancel: Arc::clone(&cancel),
             login_manual: None,
@@ -3154,52 +3172,63 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn reducer_cancel_login_clears_custom_provider_setup() {
+    fn reducer_cancel_connect_provider_closes_custom_form() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(1);
         let mut app = test_app(&temp, sender);
         let mut ui_state = state::MissionControlState::default();
-        ui_state.start_custom_provider_setup();
+        ui_state.open_connect_provider(Vec::new(), None);
+        ui_state.start_connect_custom_configuration();
         let mut autocomplete_candidates = Vec::new();
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
         let result = app.apply_input_action(
-            input::InputAction::CancelLogin.into(),
+            input::InputAction::CancelConnectProvider.into(),
             &mut ui_state,
             &mut context,
         );
 
         assert!(matches!(result, actions::AppControlFlow::Continue));
-        assert!(ui_state.modals.custom_provider_setup.is_none());
+        assert!(ui_state.modals.connect_provider.is_none());
         assert_eq!(
             ui_state.status,
-            "custom provider setup cancelled; settings unchanged"
+            "provider connection cancelled; settings unchanged"
         );
     }
 
     #[test]
-    fn reducer_cancel_custom_provider_replacement_preserves_status() {
+    fn reducer_cancel_connect_provider_replacement_returns_to_form() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(1);
         let mut app = test_app(&temp, sender);
         let mut ui_state = state::MissionControlState::default();
-        ui_state.start_custom_provider_setup();
+        ui_state.open_connect_provider(Vec::new(), None);
+        ui_state.start_connect_custom_configuration();
+        ui_state.open_connect_provider_replacement_confirmation(
+            "local-ai".to_string(),
+            "Old Local AI".to_string(),
+            "New Local AI".to_string(),
+            "http://localhost:9090/v1".to_string(),
+            None,
+        );
         let mut autocomplete_candidates = Vec::new();
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut context = action_context(&receiver, &mut autocomplete_candidates, &mut clipboard);
 
         let result = app.apply_input_action(
-            input::InputAction::CancelCustomProviderReplacement.into(),
+            input::InputAction::CancelConnectProviderReplacement.into(),
             &mut ui_state,
             &mut context,
         );
 
         assert!(matches!(result, actions::AppControlFlow::Continue));
-        assert!(ui_state.modals.custom_provider_setup.is_none());
+        let connect = ui_state.modals.connect_provider.as_ref().unwrap();
+        assert_eq!(connect.stage, state::ConnectProviderStage::ConfigureCustom);
+        assert!(connect.replacement.is_none());
         assert_eq!(
             ui_state.status,
-            "custom provider replacement cancelled; existing provider unchanged"
+            "custom provider replacement cancelled; edit the form or cancel"
         );
     }
 
@@ -3256,6 +3285,7 @@ pub(super) mod tests {
         let worker_cancel = Arc::clone(&cancel);
         app.active_run = true;
         app.worker = Some(WorkerState {
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             handle: thread::spawn(move || {
                 while !worker_cancel.load(Ordering::SeqCst) {
                     thread::yield_now();
@@ -3570,6 +3600,7 @@ pub(super) mod tests {
         app.active_run = true;
         send_completion(&sender, &outcome, None);
         app.worker = Some(WorkerState {
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             handle,
             cancel,
             login_manual: None,
@@ -3622,6 +3653,7 @@ pub(super) mod tests {
         app.active_run = true;
         send_completion(&sender, &outcome, None);
         app.worker = Some(WorkerState {
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             handle,
             cancel,
             login_manual: None,
@@ -3675,6 +3707,7 @@ pub(super) mod tests {
         let mut app = test_app(&temp, sender.clone());
         app.active_run = true;
         app.worker = Some(WorkerState {
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             handle: old_handle,
             cancel: Arc::new(AtomicBool::new(false)),
             login_manual: None,

@@ -4,6 +4,30 @@ use crate::output::ActivityStatus;
 fn test_area() -> ratatui::layout::Rect {
     ratatui::layout::Rect::new(0, 0, 100, 30)
 }
+
+fn reap_provider_worker(
+    app: &mut MissionControlApp,
+    ui_state: &mut state::MissionControlState,
+    receiver: &Receiver<TuiEvent>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        while let Ok(event) = receiver.try_recv() {
+            let mut result = DrainResult::default();
+            apply_control_event_to_state(ui_state, event, &mut result);
+            for (provider_id, provider_result) in result.custom_provider_finished {
+                if provider_result.is_ok() {
+                    app.refresh_runtime_after_custom_provider(&provider_id, ui_state);
+                }
+            }
+        }
+        if app.finish_worker_if_ready(ui_state) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "provider worker did not finish");
+        thread::yield_now();
+    }
+}
 fn herdr_statuses(lines: &std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> Vec<(String, String)> {
     lines
         .lock()
@@ -930,32 +954,38 @@ fn drain_tui_events_records_canceled_prompt_without_error_event() {
 }
 
 #[test]
-fn provider_ready_stays_false_when_login_finishes_for_non_active_provider() {
+fn provider_ready_stays_false_when_oauth_finishes_for_non_active_provider() {
     let (sender, receiver) = bounded::<TuiEvent>(1);
-    sender
-        .send(TuiEvent::LoginFinished {
-            provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            result: Ok("OpenAI Codex configured".to_string()),
-        })
-        .unwrap();
-
     let mut state = state::MissionControlState {
         provider: "openai".to_string(),
         provider_ready: false,
         ..Default::default()
     };
-    state.start_active_login(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_oauth(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+    let worker_id = 1;
+    state.active_worker_id = Some(worker_id);
+    sender
+        .send(TuiEvent::OAuthFinished {
+            worker_id,
+            provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            result: Ok("OpenAI Codex configured".to_string()),
+        })
+        .unwrap();
 
     let result = drain_tui_events(&receiver, &mut state);
 
     assert!(result.changed);
     assert!(!state.provider_ready);
-    assert!(state.modals.active_login.is_none());
+    assert_eq!(
+        state.modals.connect_provider.as_ref().unwrap().stage,
+        state::ConnectProviderStage::Success
+    );
     assert_eq!(state.status, "OpenAI Codex configured");
 }
 
 #[test]
-fn auth_error_preserves_fast_capability_and_login_restores_rainbow() {
+fn auth_error_preserves_fast_capability_and_oauth_restores_rainbow() {
     let (sender, receiver) = bounded::<TuiEvent>(2);
     let mut state = state::MissionControlState {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
@@ -981,8 +1011,13 @@ fn auth_error_preserves_fast_capability_and_login_restores_rainbow() {
     assert!(state.fast_mode_effective);
     assert!(!state.fast_mode_rainbow_active());
 
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_oauth(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+    let worker_id = 2;
+    state.active_worker_id = Some(worker_id);
     sender
-        .send(TuiEvent::LoginFinished {
+        .send(TuiEvent::OAuthFinished {
+            worker_id,
             provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
             result: Ok("OpenAI Codex configured".to_string()),
         })
@@ -997,7 +1032,7 @@ fn auth_error_preserves_fast_capability_and_login_restores_rainbow() {
 }
 
 #[test]
-fn login_picker_uses_provider_specific_status_labels() {
+fn connect_provider_picker_uses_provider_specific_status_labels() {
     let env = crate::test_support::env::env_lock();
     let _saved_key = env.save("ANTHROPIC_API_KEY");
     env.remove_var("ANTHROPIC_API_KEY");
@@ -1014,9 +1049,9 @@ fn login_picker_uses_provider_specific_status_labels() {
     crate::config::write_auth(&app.config.paths, &auth).unwrap();
     let mut ui_state = state::MissionControlState::default();
 
-    app.open_login_picker(&mut ui_state, test_area());
+    app.open_connect_provider(&mut ui_state);
     {
-        let picker = ui_state.modals.login_picker.as_ref().unwrap();
+        let picker = ui_state.modals.connect_provider.as_ref().unwrap();
         assert_eq!(
             picker
                 .entries
@@ -1044,8 +1079,8 @@ fn login_picker_uses_provider_specific_status_labels() {
     }
 
     crate::config::write_auth(&app.config.paths, &crate::config::Auth::default()).unwrap();
-    app.open_login_picker(&mut ui_state, test_area());
-    let picker = ui_state.modals.login_picker.as_ref().unwrap();
+    app.open_connect_provider(&mut ui_state);
+    let picker = ui_state.modals.connect_provider.as_ref().unwrap();
     assert_eq!(
         picker
             .entries
@@ -1057,13 +1092,13 @@ fn login_picker_uses_provider_specific_status_labels() {
 }
 
 #[test]
-fn anthropic_login_shows_setup_guidance_without_starting_worker() {
+fn anthropic_connect_provider_shows_setup_guidance_without_starting_worker() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut ui_state = state::MissionControlState::default();
 
-    app.start_login(crate::providers::ANTHROPIC_PROVIDER, &mut ui_state);
+    app.start_connect_provider(crate::providers::ANTHROPIC_PROVIDER, &mut ui_state);
 
     assert_eq!(
         ui_state.status,
@@ -1071,25 +1106,34 @@ fn anthropic_login_shows_setup_guidance_without_starting_worker() {
     );
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(ui_state.modals.active_login.is_none());
+    assert_eq!(
+        ui_state.modals.connect_provider.as_ref().unwrap().stage,
+        state::ConnectProviderStage::AnthropicGuidance
+    );
     assert!(receiver.try_recv().is_err());
 }
+
 #[test]
-fn unknown_login_provider_lists_anthropic_as_supported() {
+fn unknown_connect_provider_shows_supported_provider_error() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut ui_state = state::MissionControlState::default();
 
-    app.start_login("unknown-provider", &mut ui_state);
+    app.start_connect_provider("unknown-provider", &mut ui_state);
 
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        TuiEvent::Error(message)
-            if message.contains("supported providers: openai-codex, anthropic, custom-provider")
-    ));
+    assert_eq!(
+        ui_state.modals.connect_provider.as_ref().unwrap().stage,
+        state::ConnectProviderStage::Error
+    );
+    assert!(
+        ui_state
+            .status
+            .contains("supported providers: openai-codex, anthropic, custom-provider")
+    );
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -1532,6 +1576,7 @@ fn submit_active_prompt_queues_steering_without_provider_submission() {
         login_manual: None,
         outcome: Arc::new(WorkerOutcomeState::default()),
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: steering.clone(),
         accepts_steering: true,
     });
@@ -1585,6 +1630,7 @@ fn bash_mode_active_submit_preserves_input_without_queueing_steering() {
         login_manual: None,
         outcome: Arc::new(WorkerOutcomeState::default()),
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: steering.clone(),
         accepts_steering: false,
     });
@@ -1635,6 +1681,7 @@ fn cancel_active_worker_clears_pending_steering_for_finished_worker() {
         login_manual: None,
         outcome,
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: steering.clone(),
         accepts_steering: true,
     });
@@ -1680,6 +1727,7 @@ fn cancel_active_worker_returns_before_join_grace_while_worker_shuts_down() {
         login_manual: None,
         outcome,
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: steering.clone(),
         accepts_steering: true,
     });
@@ -1726,6 +1774,7 @@ fn cancel_running_prompt_sets_visible_status_before_worker_reconciliation() {
         login_manual: None,
         outcome,
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: crate::agent::steering::AgentSteering::default(),
         accepts_steering: true,
     });
@@ -1770,6 +1819,7 @@ fn submit_active_prompt_reports_full_steering_queue_and_restores_prompt() {
         login_manual: None,
         outcome: Arc::new(WorkerOutcomeState::default()),
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: steering.clone(),
         accepts_steering: true,
     });
@@ -2441,85 +2491,180 @@ fn submit_model_picker_rejects_fresh_codex_cache_when_active_provider_is_openai(
 }
 
 #[test]
-fn tui_custom_provider_login_setup_persists_metadata_without_worker() {
+fn tui_custom_provider_connect_persists_metadata_in_worker() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut ui_state = state::MissionControlState::default();
 
-    app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    let connect = ui_state.modals.connect_provider.as_mut().unwrap();
+    connect.label.set_value("Local AI");
+    connect.base_url.set_value("http://localhost:8080/v1");
+    connect.api_key_env_var.set_value("LOCAL_AI_KEY");
+    app.submit_connect_provider_setup_step(&mut ui_state);
 
-    assert!(ui_state.modals.custom_provider_setup.is_some());
-    assert!(ui_state.status.contains("custom provider setup"));
-    assert!(app.worker.is_none());
-    assert!(!app.active_run);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .label
-        .set_value("Local AI");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .base_url
-        .set_value("http://localhost:8080/v1");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .api_key_env_var
-        .set_value("LOCAL_AI_KEY");
-    app.submit_custom_provider_setup_step(&mut ui_state);
+    assert_eq!(
+        ui_state.modals.connect_provider.as_ref().unwrap().stage,
+        state::ConnectProviderStage::Saving
+    );
+    assert!(app.worker.is_some());
+    reap_provider_worker(&mut app, &mut ui_state, &receiver);
 
-    assert!(ui_state.modals.custom_provider_setup.is_none());
-    assert!(
-        ui_state
-            .status
-            .contains("Custom provider 'Local AI' (local-ai) configured")
+    assert_eq!(
+        ui_state.modals.connect_provider.as_ref().unwrap().stage,
+        state::ConnectProviderStage::Success
     );
     let settings = crate::config::read_settings(&app.config.paths).unwrap();
     let provider = settings.custom_providers.get("local-ai").unwrap();
     assert_eq!(provider.label, "Local AI");
     assert_eq!(provider.base_url, "http://localhost:8080/v1");
     assert_eq!(provider.api_key_env_var.as_deref(), Some("LOCAL_AI_KEY"));
+}
+
+#[test]
+fn tui_custom_provider_connect_reconciles_saturated_completion_once() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(1);
+    sender
+        .send(TuiEvent::Error("queue fill".to_string()))
+        .unwrap();
+    let mut app = test_app(&temp, sender);
+    let provider_id = "local-ai";
+    let model = "model-a";
+    app.config.provider = Some(provider_id.to_string());
+    app.config.model = Some(model.to_string());
+    app.config.auth = Some(crate::config::ProviderCredential::NoAuth);
+    app.state.config = Some(app.config.clone());
+    app.state.model = model.to_string();
+    app.state.auth_state = crate::config::AuthState::Ready {
+        provider: provider_id.to_string(),
+        credential: crate::config::ProviderCredential::NoAuth,
+    };
+    let mut ui_state = state::MissionControlState {
+        provider: provider_id.to_string(),
+        model: model.to_string(),
+        provider_ready: false,
+        ..Default::default()
+    };
+
+    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    let connect = ui_state.modals.connect_provider.as_mut().unwrap();
+    connect.label.set_value("Local AI");
+    connect.base_url.set_value("http://localhost:8080/v1");
+    app.submit_connect_provider_setup_step(&mut ui_state);
+    assert_eq!(
+        ui_state.modals.connect_provider.as_ref().unwrap().stage,
+        state::ConnectProviderStage::Saving
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app
+        .worker
+        .as_ref()
+        .is_some_and(|worker| worker.handle.is_finished())
+    {
+        assert!(Instant::now() < deadline, "provider worker did not finish");
+        thread::yield_now();
+    }
+    assert!(
+        app.worker
+            .as_ref()
+            .unwrap()
+            .outcome
+            .completion_delivery_failed()
+    );
+    assert!(app.finish_worker_if_ready(&mut ui_state));
+
+    let saved = crate::config::read_settings(&app.config.paths).unwrap();
+    let saved_provider = saved.custom_providers.get(provider_id).unwrap();
+    assert_eq!(saved_provider.label, "Local AI");
+    assert_eq!(saved_provider.base_url, "http://localhost:8080/v1");
+    assert_eq!(saved_provider.api_key_env_var, None);
+    let connect = ui_state.modals.connect_provider.as_ref().unwrap();
+    assert_eq!(connect.stage, state::ConnectProviderStage::Success);
+    assert!(!connect.runtime_refresh_pending);
+    assert!(ui_state.provider_ready);
+    assert_eq!(ui_state.provider, provider_id);
+    assert_eq!(
+        app.config.custom_providers.get(provider_id),
+        Some(saved_provider)
+    );
+    assert_eq!(
+        app.state
+            .config
+            .as_ref()
+            .unwrap()
+            .custom_providers
+            .get(provider_id),
+        Some(saved_provider)
+    );
+
+    let refreshed_config = app.config.clone();
+    let refreshed_state_config = app.state.config.clone();
+    app.refresh_runtime_after_custom_provider(provider_id, &mut ui_state);
+    assert_eq!(app.config, refreshed_config);
+    assert_eq!(app.state.config, refreshed_state_config);
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(TuiEvent::Error(message)) if message == "queue fill"
+    ));
     assert!(receiver.try_recv().is_err());
 }
 
 #[test]
-fn tui_custom_provider_login_blank_env_var_persists_no_auth_without_export_instruction() {
+fn tui_custom_provider_rejects_secret_like_env_value_without_persisting_it() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let mut ui_state = state::MissionControlState::default();
+    let fake_secret = "sk-rejected-persistence-secret";
+
+    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    let connect = ui_state.modals.connect_provider.as_mut().unwrap();
+    connect.label.set_value("Rejected Provider");
+    connect.base_url.set_value("http://localhost:8080/v1");
+    connect.api_key_env_var.set_value(fake_secret);
+    app.submit_connect_provider_setup_step(&mut ui_state);
+
+    let connect = ui_state.modals.connect_provider.as_ref().unwrap();
+    assert_eq!(connect.stage, state::ConnectProviderStage::ConfigureCustom);
+    assert!(
+        connect
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("looks like a secret value"))
+    );
+    assert!(!ui_state.status.contains(fake_secret));
+    assert!(app.worker.is_none());
+    assert!(!app.active_run);
+    assert!(
+        crate::config::read_settings(&app.config.paths)
+            .unwrap()
+            .custom_providers
+            .is_empty()
+    );
+    assert!(receiver.try_recv().is_err());
+}
+
+#[test]
+fn tui_custom_provider_connect_blank_env_var_persists_no_auth_without_key_instruction() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut ui_state = state::MissionControlState::default();
 
-    app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .label
-        .set_value("Local Llama");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .base_url
-        .set_value("http://localhost:11434/v1");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    app.submit_custom_provider_setup_step(&mut ui_state);
+    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    let connect = ui_state.modals.connect_provider.as_mut().unwrap();
+    connect.label.set_value("Local Llama");
+    connect.base_url.set_value("http://localhost:11434/v1");
+    app.submit_connect_provider_setup_step(&mut ui_state);
+    reap_provider_worker(&mut app, &mut ui_state, &receiver);
 
-    assert!(ui_state.modals.custom_provider_setup.is_none());
-    assert!(ui_state.status.contains("API key not required"));
+    assert_eq!(
+        ui_state.modals.connect_provider.as_ref().unwrap().stage,
+        state::ConnectProviderStage::Success
+    );
     assert!(!ui_state.status.contains("Set/export"));
     let settings = crate::config::read_settings(&app.config.paths).unwrap();
     let provider = settings.custom_providers.get("local-llama").unwrap();
@@ -2527,7 +2672,7 @@ fn tui_custom_provider_login_blank_env_var_persists_no_auth_without_export_instr
 }
 
 #[test]
-fn tui_duplicate_custom_provider_setup_requires_confirmation_and_cancel_preserves_record() {
+fn tui_duplicate_custom_provider_connect_cancel_preserves_record() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
@@ -2541,62 +2686,28 @@ fn tui_duplicate_custom_provider_setup_requires_confirmation_and_cancel_preserve
     )
     .unwrap();
 
-    app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .label
-        .set_value("Local AI");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .label
-        .set_value("New Local AI");
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .base_url
-        .set_value("http://localhost:9090/v1");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .api_key_env_var
-        .set_value("NEW_LOCAL_AI_KEY");
-    app.submit_custom_provider_setup_step(&mut ui_state);
+    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    let connect = ui_state.modals.connect_provider.as_mut().unwrap();
+    connect.label.set_value("Local AI");
+    connect.base_url.set_value("http://localhost:9090/v1");
+    connect.api_key_env_var.set_value("NEW_LOCAL_AI_KEY");
+    app.submit_connect_provider_setup_step(&mut ui_state);
 
-    let confirmation = ui_state
-        .modals
-        .custom_provider_replacement_confirmation
-        .as_ref()
-        .expect("duplicate custom provider should require replacement confirmation");
-    assert_eq!(confirmation.provider_id, "local-ai");
-    assert_eq!(confirmation.existing_label, "Old Local AI");
-    assert_eq!(confirmation.label, "New Local AI");
-    assert!(ui_state.modals.custom_provider_setup.is_some());
-    assert!(ui_state.status.contains("already exists"));
-    let settings = crate::config::read_settings(&app.config.paths).unwrap();
-    let provider = settings.custom_providers.get("local-ai").unwrap();
-    assert_eq!(provider.label, "Old Local AI");
-    assert_eq!(provider.base_url, "http://localhost:8080/v1");
+    let connect = ui_state.modals.connect_provider.as_ref().unwrap();
+    let replacement = connect.replacement.as_ref().unwrap();
+    assert_eq!(replacement.provider_id, "local-ai");
+    assert_eq!(replacement.existing_label, "Old Local AI");
+    assert_eq!(replacement.label, "Local AI");
     assert_eq!(
-        provider.api_key_env_var.as_deref(),
-        Some("OLD_LOCAL_AI_KEY")
+        connect.stage,
+        state::ConnectProviderStage::ReplacementConfirmation
     );
 
-    ui_state.close_custom_provider_replacement_confirmation();
-    ui_state.clear_custom_provider_setup();
-    ui_state.status =
-        "custom provider replacement cancelled; existing provider unchanged".to_string();
+    assert!(ui_state.back_connect_provider());
+    ui_state.status = "custom provider replacement cancelled; edit the form or cancel".to_string();
+    let connect = ui_state.modals.connect_provider.as_ref().unwrap();
+    assert_eq!(connect.stage, state::ConnectProviderStage::ConfigureCustom);
+    assert!(connect.replacement.is_none());
 
     let settings = crate::config::read_settings(&app.config.paths).unwrap();
     let provider = settings.custom_providers.get("local-ai").unwrap();
@@ -2606,19 +2717,12 @@ fn tui_duplicate_custom_provider_setup_requires_confirmation_and_cancel_preserve
         provider.api_key_env_var.as_deref(),
         Some("OLD_LOCAL_AI_KEY")
     );
-    assert!(
-        ui_state
-            .modals
-            .custom_provider_replacement_confirmation
-            .is_none()
-    );
-    assert!(ui_state.modals.custom_provider_setup.is_none());
 }
 
 #[test]
-fn tui_duplicate_custom_provider_setup_confirm_replaces_record() {
+fn tui_duplicate_custom_provider_connect_confirm_replaces_record() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut ui_state = state::MissionControlState::default();
     crate::login::configure_custom_provider(
@@ -2630,50 +2734,22 @@ fn tui_duplicate_custom_provider_setup_confirm_replaces_record() {
     )
     .unwrap();
 
-    app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .label
-        .set_value("Local AI");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .label
-        .set_value("New Local AI");
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .base_url
-        .set_value("http://localhost:9090/v1");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .api_key_env_var
-        .set_value("NEW_LOCAL_AI_KEY");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    app.confirm_custom_provider_replacement(&mut ui_state);
+    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    let connect = ui_state.modals.connect_provider.as_mut().unwrap();
+    connect.label.set_value("Local AI");
+    connect.base_url.set_value("http://localhost:9090/v1");
+    connect.api_key_env_var.set_value("NEW_LOCAL_AI_KEY");
+    app.submit_connect_provider_setup_step(&mut ui_state);
+    app.confirm_connect_provider_replacement(&mut ui_state);
+    reap_provider_worker(&mut app, &mut ui_state, &receiver);
 
-    assert!(
-        ui_state
-            .modals
-            .custom_provider_replacement_confirmation
-            .is_none()
+    assert_eq!(
+        ui_state.modals.connect_provider.as_ref().unwrap().stage,
+        state::ConnectProviderStage::Success
     );
-    assert!(ui_state.modals.custom_provider_setup.is_none());
     let settings = crate::config::read_settings(&app.config.paths).unwrap();
     let provider = settings.custom_providers.get("local-ai").unwrap();
-    assert_eq!(provider.label, "New Local AI");
+    assert_eq!(provider.label, "Local AI");
     assert_eq!(provider.base_url, "http://localhost:9090/v1");
     assert_eq!(
         provider.api_key_env_var.as_deref(),
@@ -2684,7 +2760,7 @@ fn tui_duplicate_custom_provider_setup_confirm_replaces_record() {
 #[test]
 fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let provider_id = "local-ai";
     let model = "model-a";
@@ -2730,7 +2806,7 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
     app.config.provider = Some(provider_id.to_string());
     app.config.model = Some(model.to_string());
     app.config.custom_providers =
-        std::collections::BTreeMap::from([(provider_id.to_string(), custom)]);
+        std::collections::BTreeMap::from([(provider_id.to_string(), custom.clone())]);
     app.config.auth = Some(crate::config::ProviderCredential::NoAuth);
     app.state.config = Some(app.config.clone());
     app.state.model = model.to_string();
@@ -2745,32 +2821,13 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
         ..Default::default()
     };
 
-    app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .label
-        .set_value("Local AI");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .base_url
-        .set_value("http://localhost:9090/v1");
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    ui_state
-        .modals
-        .custom_provider_setup
-        .as_mut()
-        .unwrap()
-        .api_key_env_var
-        .clear();
-    app.submit_custom_provider_setup_step(&mut ui_state);
-    app.confirm_custom_provider_replacement(&mut ui_state);
+    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    let connect = ui_state.modals.connect_provider.as_mut().unwrap();
+    connect.label.set_value("Local AI");
+    connect.base_url.set_value("http://localhost:9090/v1");
+    app.submit_connect_provider_setup_step(&mut ui_state);
+    app.confirm_connect_provider_replacement(&mut ui_state);
+    reap_provider_worker(&mut app, &mut ui_state, &receiver);
 
     let saved = crate::config::read_settings(&app.config.paths).unwrap();
     let saved_provider = saved.custom_providers.get(provider_id).unwrap();
@@ -3180,6 +3237,7 @@ fn worker_handle_is_joined_after_run_finished() {
         login_manual: None,
         outcome,
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
     });
@@ -3213,6 +3271,7 @@ fn panicked_tracked_workers_retire_through_shared_failure_fallback() {
             login_manual: None,
             outcome: Arc::clone(&outcome),
             outcome_reconciled: false,
+            shutdown_policy: WorkerShutdownPolicy::Cancel,
             steering: crate::agent::steering::AgentSteering::default(),
             accepts_steering: worker_kind != "compaction",
         });
@@ -3374,7 +3433,7 @@ fn logout_picker_escape_preserves_auth_runtime_state_and_workers() {
     );
 
     assert!(matches!(action, input::InputAction::None));
-    assert!(ui_state.modals.login_picker.is_none());
+    assert!(ui_state.modals.logout_picker.is_none());
     assert!(
         crate::config::read_auth(&app.config.paths)
             .unwrap()
@@ -3528,6 +3587,7 @@ fn finished_worker_is_joined_without_run_finished_event() {
         login_manual: None,
         outcome,
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
     });
@@ -3557,6 +3617,7 @@ fn cancel_finished_worker_joins_and_clears_state() {
         login_manual: None,
         outcome,
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
     });
@@ -3594,6 +3655,7 @@ fn cancel_running_worker_reconciles_on_subsequent_ready_check() {
         login_manual: None,
         outcome,
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
     });
@@ -3633,6 +3695,7 @@ fn cancel_blocked_worker_reports_blocking_call_limitation_without_joining() {
         login_manual: None,
         outcome,
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
     });
@@ -3682,6 +3745,7 @@ fn worker_outcome_reconciles_after_saturated_completion_channel() {
         login_manual: None,
         outcome,
         outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
         steering: crate::agent::steering::AgentSteering::new(),
         accepts_steering: false,
     });
@@ -3756,6 +3820,7 @@ fn submit_subagents_opens_modal_and_toggle_is_session_scoped() {
             model: None,
             reasoning: None,
             output_schema: None,
+            disabled_tools: std::collections::HashSet::new(),
             path: temp.path().join("review.md"),
             prompt: "Review code".to_string(),
         },
@@ -4447,4 +4512,98 @@ fn tui_fast_mode_catalog_refresh_keeps_enabled_and_effective_synchronized() {
     assert!(app.handle_model_catalog_drain(&mut ui_state, &fast_drain));
     assert!(ui_state.fast_mode_enabled);
     assert!(ui_state.fast_mode_effective);
+}
+
+#[test]
+fn oauth_fallback_is_cleared_only_after_worker_acceptance_and_on_cancel() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let worker_with_manual_sender = |manual_sender: mpsc::Sender<String>| WorkerState {
+        handle: thread::spawn(|| {}),
+        cancel: Arc::new(AtomicBool::new(false)),
+        login_manual: Some(manual_sender),
+        outcome: Arc::new(WorkerOutcomeState::default()),
+        outcome_reconciled: false,
+        shutdown_policy: WorkerShutdownPolicy::Cancel,
+        steering: crate::agent::steering::AgentSteering::new(),
+        accepts_steering: false,
+    };
+
+    let (manual_sender, manual_receiver) = mpsc::channel();
+    app.worker = Some(worker_with_manual_sender(manual_sender));
+    let mut accepted_state = state::MissionControlState::default();
+    accepted_state.open_connect_provider(Vec::new(), None);
+    accepted_state.start_connect_oauth(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+    assert!(
+        accepted_state.insert_modal_field_text("https://localhost/callback?code=accepted-fallback")
+    );
+    app.submit_connect_provider_fallback(&mut accepted_state);
+    assert_eq!(
+        manual_receiver
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap(),
+        "https://localhost/callback?code=accepted-fallback"
+    );
+    assert!(
+        accepted_state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .fallback_input
+            .is_empty()
+    );
+    let worker = app.worker.take().unwrap();
+    worker.handle.join().unwrap();
+
+    let (manual_sender, manual_receiver) = mpsc::channel();
+    drop(manual_receiver);
+    app.worker = Some(worker_with_manual_sender(manual_sender));
+    let mut rejected_state = state::MissionControlState::default();
+    rejected_state.open_connect_provider(Vec::new(), None);
+    rejected_state.start_connect_oauth(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+    assert!(rejected_state.insert_modal_field_text("rejected-fallback"));
+    app.submit_connect_provider_fallback(&mut rejected_state);
+    assert_eq!(
+        rejected_state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .fallback_input
+            .value(),
+        "rejected-fallback"
+    );
+    assert!(
+        rejected_state
+            .status
+            .contains("no longer accepting fallback input")
+    );
+    let worker = app.worker.take().unwrap();
+    worker.handle.join().unwrap();
+
+    let mut canceled_state = state::MissionControlState::default();
+    canceled_state.open_connect_provider(Vec::new(), None);
+    canceled_state.start_connect_oauth(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+    assert!(canceled_state.insert_modal_field_text("cancelled-fallback"));
+    app.cancel_connect_provider(&mut canceled_state);
+    assert!(canceled_state.modals.connect_provider.is_none());
+}
+
+#[test]
+fn oauth_instructions_debug_redacts_url_and_message_payload() {
+    let event = TuiEvent::OAuthInstructions {
+        worker_id: 42,
+        instructions: crate::login::LoginInstructions {
+            url: "https://auth.example/authorize?code=oauth-event-debug-secret".to_string(),
+            message: "authorization_code=oauth-event-debug-secret".to_string(),
+        },
+    };
+    let debug = format!("{event:?}");
+
+    assert!(debug.contains("OAuthInstructions"), "{debug}");
+    assert!(debug.contains("worker_id"), "{debug}");
+    assert!(!debug.contains("oauth-event-debug-secret"), "{debug}");
+    assert!(!debug.contains("authorization_code"), "{debug}");
 }

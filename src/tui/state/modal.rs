@@ -10,26 +10,11 @@ pub(crate) struct LoginProviderEntry {
     pub(crate) status: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AuthPickerMode {
-    Login,
-    Logout,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LoginPickerState {
+pub(crate) struct LogoutPickerState {
     pub(crate) entries: Vec<LoginProviderEntry>,
     pub(crate) selected: usize,
     pub(crate) notice: Option<String>,
-    pub(crate) mode: AuthPickerMode,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ActiveLoginState {
-    pub(crate) provider_id: String,
-    pub(crate) instructions: String,
-    pub(crate) url: String,
-    pub(crate) fallback_input: SingleLineField,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,24 +24,62 @@ pub(crate) struct LogoutConfirmationState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CustomProviderSetupStep {
+pub(crate) enum ConnectProviderStage {
+    ChooseProvider,
+    ConfigureCustom,
+    AnthropicGuidance,
+    OAuth,
+    ReplacementConfirmation,
+    Saving,
+    Success,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConnectProviderField {
     Label,
     BaseUrl,
     ApiKeyEnvVar,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CustomProviderSetupState {
-    pub(crate) step: CustomProviderSetupStep,
-    pub(crate) label: SingleLineField,
-    pub(crate) provider_id: Option<String>,
-    pub(crate) base_url: SingleLineField,
-    pub(crate) api_key_env_var: SingleLineField,
-    pub(crate) error: Option<String>,
+fn debug_safe_text(value: &str) -> String {
+    crate::output::redact_sensitive_text(value)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CustomProviderReplacementConfirmationState {
+fn debug_safe_url(value: &str) -> String {
+    let value = debug_safe_text(value);
+    let Some((base, _query)) = value.split_once('?') else {
+        return value;
+    };
+    format!("{base}?<redacted>")
+}
+
+fn debug_safe_env_var(value: &str) -> &str {
+    if value.is_empty() {
+        "<empty>"
+    } else if crate::config::looks_like_secret_value(value) {
+        "<redacted>"
+    } else {
+        value
+    }
+}
+
+fn debug_safe_entries(entries: &[LoginProviderEntry]) -> Vec<(String, String, String, String)> {
+    entries
+        .iter()
+        .map(|entry| {
+            (
+                debug_safe_text(&entry.id),
+                debug_safe_text(&entry.label),
+                debug_safe_text(&entry.status),
+                debug_safe_text(&entry.description),
+            )
+        })
+        .collect()
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ConnectProviderReplacementState {
     pub(crate) provider_id: String,
     pub(crate) existing_label: String,
     pub(crate) label: String,
@@ -64,7 +87,137 @@ pub(crate) struct CustomProviderReplacementConfirmationState {
     pub(crate) api_key_env_var: Option<String>,
 }
 
-impl LoginPickerState {
+impl std::fmt::Debug for ConnectProviderReplacementState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let api_key_env_var = self.api_key_env_var.as_deref().map(debug_safe_env_var);
+        formatter
+            .debug_struct("ConnectProviderReplacementState")
+            .field("provider_id", &debug_safe_text(&self.provider_id))
+            .field("existing_label", &debug_safe_text(&self.existing_label))
+            .field("label", &debug_safe_text(&self.label))
+            .field("base_url", &debug_safe_url(&self.base_url))
+            .field("api_key_env_var", &api_key_env_var)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ConnectProviderState {
+    pub(crate) stage: ConnectProviderStage,
+    pub(crate) entries: Vec<LoginProviderEntry>,
+    pub(crate) selected: usize,
+    pub(crate) selected_field: ConnectProviderField,
+    pub(crate) provider_id: Option<String>,
+    pub(crate) label: SingleLineField,
+    pub(crate) base_url: SingleLineField,
+    pub(crate) api_key_env_var: SingleLineField,
+    pub(crate) instructions: String,
+    pub(crate) url: String,
+    pub(crate) fallback_input: SingleLineField,
+    pub(crate) notice: Option<String>,
+    pub(crate) error: Option<String>,
+    pub(crate) success: Option<String>,
+    pub(crate) retry_stage: Option<ConnectProviderStage>,
+    pub(crate) replacement: Option<ConnectProviderReplacementState>,
+    pub(crate) runtime_refresh_pending: bool,
+}
+
+impl std::fmt::Debug for ConnectProviderState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let entries = debug_safe_entries(&self.entries);
+        let provider_id = self.provider_id.as_deref().map(debug_safe_text);
+        let label = debug_safe_text(self.label.value());
+        let base_url = debug_safe_url(self.base_url.value());
+        let api_key_env_var = debug_safe_env_var(self.api_key_env_var.value());
+        let notice = self.notice.as_deref().map(debug_safe_text);
+        let error = self.error.as_deref().map(debug_safe_text);
+        let success = self.success.as_deref().map(debug_safe_text);
+
+        formatter
+            .debug_struct("ConnectProviderState")
+            .field("stage", &self.stage)
+            .field("entries", &entries)
+            .field("selected", &self.selected)
+            .field("selected_field", &self.selected_field)
+            .field("provider_id", &provider_id)
+            .field("label", &label)
+            .field("base_url", &base_url)
+            .field("api_key_env_var", &api_key_env_var)
+            .field("instructions", &"<redacted>")
+            .field("url", &"<redacted>")
+            .field("fallback_input", &"<redacted>")
+            .field("notice", &notice)
+            .field("error", &error)
+            .field("success", &success)
+            .field("retry_stage", &self.retry_stage)
+            .field("replacement", &self.replacement)
+            .field("runtime_refresh_pending", &self.runtime_refresh_pending)
+            .finish()
+    }
+}
+
+impl ConnectProviderState {
+    fn new(entries: Vec<LoginProviderEntry>, notice: Option<String>) -> Self {
+        Self {
+            stage: ConnectProviderStage::ChooseProvider,
+            entries,
+            selected: 0,
+            selected_field: ConnectProviderField::Label,
+            provider_id: None,
+            label: SingleLineField::plain(),
+            base_url: SingleLineField::plain(),
+            api_key_env_var: SingleLineField::plain(),
+            instructions: String::new(),
+            url: String::new(),
+            fallback_input: SingleLineField::redacted(),
+            notice,
+            error: None,
+            success: None,
+            retry_stage: None,
+            replacement: None,
+            runtime_refresh_pending: false,
+        }
+    }
+
+    fn clamp(&mut self) {
+        if self.entries.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.entries.len() - 1);
+        }
+    }
+
+    fn selected_provider_id(&self) -> Option<String> {
+        self.entries
+            .get(self.selected)
+            .map(|entry| entry.id.clone())
+    }
+
+    fn current_field_mut(&mut self) -> Option<&mut SingleLineField> {
+        match self.selected_field {
+            ConnectProviderField::Label => Some(&mut self.label),
+            ConnectProviderField::BaseUrl => Some(&mut self.base_url),
+            ConnectProviderField::ApiKeyEnvVar => Some(&mut self.api_key_env_var),
+        }
+    }
+
+    fn next_field(&mut self) {
+        self.selected_field = match self.selected_field {
+            ConnectProviderField::Label => ConnectProviderField::BaseUrl,
+            ConnectProviderField::BaseUrl => ConnectProviderField::ApiKeyEnvVar,
+            ConnectProviderField::ApiKeyEnvVar => ConnectProviderField::Label,
+        };
+    }
+
+    fn previous_field(&mut self) {
+        self.selected_field = match self.selected_field {
+            ConnectProviderField::Label => ConnectProviderField::ApiKeyEnvVar,
+            ConnectProviderField::BaseUrl => ConnectProviderField::Label,
+            ConnectProviderField::ApiKeyEnvVar => ConnectProviderField::BaseUrl,
+        };
+    }
+}
+impl LogoutPickerState {
     pub(super) fn clamp(&mut self) {
         if self.entries.is_empty() {
             self.selected = 0;
@@ -450,12 +603,9 @@ pub(crate) struct RewindModalState {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ModalState {
     pub(crate) model_picker: Option<ModelPickerState>,
-    pub(crate) login_picker: Option<LoginPickerState>,
-    pub(crate) active_login: Option<ActiveLoginState>,
-    pub(crate) custom_provider_setup: Option<CustomProviderSetupState>,
+    pub(crate) connect_provider: Option<ConnectProviderState>,
+    pub(crate) logout_picker: Option<LogoutPickerState>,
     pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
-    pub(crate) custom_provider_replacement_confirmation:
-        Option<CustomProviderReplacementConfirmationState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
     pub(crate) usage_modal: Option<UsageModalState>,
     pub(crate) rewind_modal: Option<RewindModalState>,
@@ -1689,6 +1839,289 @@ impl MissionControlState {
             .saturating_sub(visible_rows.max(1) as usize)
     }
 
+    pub(crate) fn open_connect_provider(
+        &mut self,
+        entries: Vec<LoginProviderEntry>,
+        notice: Option<String>,
+    ) {
+        let mut connect = ConnectProviderState::new(entries, notice);
+        connect.clamp();
+        self.modals.connect_provider = Some(connect);
+        self.set_scroll_offset(&self.scroll_views.connect_provider, 0);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_connect_provider(&mut self) -> bool {
+        self.modals.connect_provider.take().is_some()
+    }
+
+    pub(crate) fn connect_provider_up(&mut self, visible_rows: usize) -> bool {
+        self.move_connect_provider_selection(-1, visible_rows)
+    }
+
+    pub(crate) fn connect_provider_down(&mut self, visible_rows: usize) -> bool {
+        self.move_connect_provider_selection(1, visible_rows)
+    }
+
+    fn move_connect_provider_selection(&mut self, amount: i32, visible_rows: usize) -> bool {
+        let (before_selected, selected) = {
+            let Some(connect) = &mut self.modals.connect_provider else {
+                return false;
+            };
+            if connect.stage != ConnectProviderStage::ChooseProvider {
+                return false;
+            }
+            let before_selected = connect.selected;
+            if amount.is_negative() {
+                connect.selected = connect
+                    .selected
+                    .saturating_sub(amount.unsigned_abs() as usize);
+            } else {
+                connect.selected = connect.selected.saturating_add(amount as usize);
+            }
+            connect.clamp();
+            (before_selected, connect.selected)
+        };
+        let before_offset = self.scroll_offset(&self.scroll_views.connect_provider);
+        self.clamp_connect_provider_scroll(visible_rows);
+        before_selected != selected
+            || before_offset != self.scroll_offset(&self.scroll_views.connect_provider)
+    }
+
+    fn clamp_connect_provider_scroll(&self, visible_rows: usize) {
+        let Some(connect) = &self.modals.connect_provider else {
+            return;
+        };
+        let visible_rows = visible_rows.max(1);
+        let max_offset = connect.entries.len().saturating_sub(visible_rows);
+        let mut offset = self
+            .scroll_offset(&self.scroll_views.connect_provider)
+            .min(max_offset);
+        if connect.selected < offset {
+            offset = connect.selected;
+        } else if connect.selected >= offset.saturating_add(visible_rows) {
+            offset = connect.selected + 1 - visible_rows;
+        }
+        self.set_scroll_offset(&self.scroll_views.connect_provider, offset.min(max_offset));
+    }
+
+    pub(crate) fn selected_connect_provider_id(&self) -> Option<String> {
+        self.modals
+            .connect_provider
+            .as_ref()
+            .and_then(ConnectProviderState::selected_provider_id)
+    }
+
+    pub(crate) fn start_connect_custom_configuration(&mut self) {
+        let Some(connect) = &mut self.modals.connect_provider else {
+            return;
+        };
+        connect.stage = ConnectProviderStage::ConfigureCustom;
+        connect.provider_id = None;
+        connect.selected_field = ConnectProviderField::Label;
+        connect.label.clear();
+        connect.base_url.clear();
+        connect.api_key_env_var.clear();
+        connect.instructions.clear();
+        connect.url.clear();
+        connect.fallback_input.clear();
+        connect.notice = None;
+        connect.error = None;
+        connect.success = None;
+        connect.retry_stage = None;
+        connect.replacement = None;
+        connect.runtime_refresh_pending = false;
+    }
+
+    pub(crate) fn start_connect_anthropic_guidance(&mut self) {
+        if let Some(connect) = &mut self.modals.connect_provider {
+            connect.stage = ConnectProviderStage::AnthropicGuidance;
+            connect.provider_id = Some(crate::providers::ANTHROPIC_PROVIDER.to_string());
+            connect.instructions = crate::login::anthropic_api_key_setup_guidance().to_string();
+            connect.error = None;
+            connect.success = None;
+            connect.retry_stage = Some(ConnectProviderStage::AnthropicGuidance);
+        }
+    }
+
+    pub(crate) fn start_connect_oauth(&mut self, provider_id: String) {
+        if let Some(connect) = &mut self.modals.connect_provider {
+            connect.stage = ConnectProviderStage::OAuth;
+            connect.provider_id = Some(provider_id);
+            connect.instructions = "Starting login…".to_string();
+            connect.url.clear();
+            connect.fallback_input.clear();
+            connect.error = None;
+            connect.success = None;
+            connect.retry_stage = Some(ConnectProviderStage::OAuth);
+            connect.runtime_refresh_pending = false;
+        }
+    }
+
+    pub(crate) fn connect_provider_next_field(&mut self) {
+        if let Some(connect) = &mut self.modals.connect_provider
+            && connect.stage == ConnectProviderStage::ConfigureCustom
+        {
+            connect.next_field();
+            connect.error = None;
+        }
+    }
+
+    pub(crate) fn connect_provider_previous_field(&mut self) {
+        if let Some(connect) = &mut self.modals.connect_provider
+            && connect.stage == ConnectProviderStage::ConfigureCustom
+        {
+            connect.previous_field();
+            connect.error = None;
+        }
+    }
+
+    pub(crate) fn set_connect_provider_instructions(
+        &mut self,
+        url: String,
+        instructions: String,
+    ) -> bool {
+        let Some(connect) = &mut self.modals.connect_provider else {
+            return false;
+        };
+        if connect.stage != ConnectProviderStage::OAuth {
+            return false;
+        }
+        connect.url = url;
+        connect.instructions = instructions;
+        connect.fallback_input.clear();
+        true
+    }
+
+    pub(crate) fn set_connect_provider_instructions_for(
+        &mut self,
+        worker_id: u64,
+        url: String,
+        instructions: String,
+    ) -> bool {
+        if self.active_worker_id != Some(worker_id) {
+            return false;
+        }
+        self.set_connect_provider_instructions(url, instructions)
+    }
+
+    fn active_modal_field_mut(&mut self) -> Option<&mut SingleLineField> {
+        let connect = self.modals.connect_provider.as_mut()?;
+        match connect.stage {
+            ConnectProviderStage::ConfigureCustom => connect.current_field_mut(),
+            ConnectProviderStage::OAuth => Some(&mut connect.fallback_input),
+            _ => None,
+        }
+    }
+
+    fn finish_modal_field_edit(&mut self) {
+        if let Some(connect) = &mut self.modals.connect_provider
+            && connect.stage == ConnectProviderStage::ConfigureCustom
+        {
+            connect.error = None;
+            if connect.selected_field == ConnectProviderField::Label {
+                connect.provider_id =
+                    crate::config::derive_custom_provider_id(connect.label.value()).ok();
+            }
+        }
+    }
+    pub(crate) fn open_connect_provider_replacement_confirmation(
+        &mut self,
+        provider_id: String,
+        existing_label: String,
+        label: String,
+        base_url: String,
+        api_key_env_var: Option<String>,
+    ) {
+        if let Some(connect) = &mut self.modals.connect_provider {
+            connect.stage = ConnectProviderStage::ReplacementConfirmation;
+            connect.provider_id = Some(provider_id.clone());
+            connect.replacement = Some(ConnectProviderReplacementState {
+                provider_id,
+                existing_label,
+                label,
+                base_url,
+                api_key_env_var,
+            });
+            connect.error = None;
+        }
+    }
+
+    pub(crate) fn set_connect_provider_saving(&mut self, provider_id: String) {
+        if let Some(connect) = &mut self.modals.connect_provider {
+            connect.stage = ConnectProviderStage::Saving;
+            connect.provider_id = Some(provider_id);
+            connect.replacement = None;
+            connect.error = None;
+            connect.success = None;
+            connect.retry_stage = Some(ConnectProviderStage::ConfigureCustom);
+            connect.runtime_refresh_pending = false;
+        }
+    }
+
+    pub(crate) fn set_connect_provider_success(
+        &mut self,
+        provider_id: &str,
+        message: String,
+        runtime_refresh_pending: bool,
+    ) -> bool {
+        let Some(connect) = &mut self.modals.connect_provider else {
+            return false;
+        };
+        if connect.provider_id.as_deref() != Some(provider_id)
+            || !matches!(
+                connect.stage,
+                ConnectProviderStage::OAuth | ConnectProviderStage::Saving
+            )
+        {
+            return false;
+        }
+        connect.stage = ConnectProviderStage::Success;
+        connect.success = Some(crate::output::redact_sensitive_text(&message));
+        connect.error = None;
+        connect.retry_stage = None;
+        connect.runtime_refresh_pending = runtime_refresh_pending;
+        connect.fallback_input.clear();
+        true
+    }
+
+    pub(crate) fn set_connect_provider_error(&mut self, error: impl Into<String>) -> bool {
+        let Some(connect) = &mut self.modals.connect_provider else {
+            return false;
+        };
+        if connect.stage == ConnectProviderStage::ChooseProvider {
+            connect.retry_stage = Some(ConnectProviderStage::ChooseProvider);
+        } else if connect.retry_stage.is_none() {
+            connect.retry_stage = Some(match connect.stage {
+                ConnectProviderStage::Saving => ConnectProviderStage::ConfigureCustom,
+                ConnectProviderStage::OAuth => ConnectProviderStage::OAuth,
+                ConnectProviderStage::AnthropicGuidance => ConnectProviderStage::AnthropicGuidance,
+                _ => ConnectProviderStage::ChooseProvider,
+            });
+        }
+        connect.stage = ConnectProviderStage::Error;
+        connect.error = Some(crate::output::redact_sensitive_text(&error.into()));
+        connect.success = None;
+        connect.fallback_input.clear();
+        connect.runtime_refresh_pending = false;
+        true
+    }
+
+    pub(crate) fn take_connect_provider_runtime_refresh(&mut self, provider_id: &str) -> bool {
+        let Some(connect) = &mut self.modals.connect_provider else {
+            return false;
+        };
+        if connect.stage == ConnectProviderStage::Success
+            && connect.provider_id.as_deref() == Some(provider_id)
+            && connect.runtime_refresh_pending
+        {
+            connect.runtime_refresh_pending = false;
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn open_logout_confirmation(&mut self, provider_id: String, label: String) {
         self.modals.logout_confirmation = Some(LogoutConfirmationState { provider_id, label });
         self.hide_autocomplete();
@@ -1698,78 +2131,31 @@ impl MissionControlState {
         self.modals.logout_confirmation.take().is_some()
     }
 
-    pub(crate) fn open_custom_provider_replacement_confirmation(
-        &mut self,
-        provider_id: String,
-        existing_label: String,
-        label: String,
-        base_url: String,
-        api_key_env_var: Option<String>,
-    ) {
-        self.modals.custom_provider_replacement_confirmation =
-            Some(CustomProviderReplacementConfirmationState {
-                provider_id,
-                existing_label,
-                label,
-                base_url,
-                api_key_env_var,
-            });
-        self.hide_autocomplete();
-    }
-
-    pub(crate) fn close_custom_provider_replacement_confirmation(&mut self) -> bool {
-        self.modals
-            .custom_provider_replacement_confirmation
-            .take()
-            .is_some()
-    }
-
-    pub(crate) fn start_custom_provider_setup(&mut self) {
-        self.modals.custom_provider_setup = Some(CustomProviderSetupState {
-            step: CustomProviderSetupStep::Label,
-            label: SingleLineField::plain(),
-            provider_id: None,
-            base_url: SingleLineField::plain(),
-            api_key_env_var: SingleLineField::plain(),
-            error: None,
-        });
-        self.hide_autocomplete();
-    }
-
-    pub(crate) fn clear_custom_provider_setup(&mut self) {
-        self.modals.custom_provider_setup = None;
-    }
-
-    fn active_modal_field_mut(&mut self) -> Option<&mut SingleLineField> {
-        if self.modals.custom_provider_setup.is_some() {
-            return self.custom_provider_setup_input_mut();
+    fn reject_secret_like_api_key_env_var(&mut self, text: &str) -> bool {
+        let Some(connect) = &mut self.modals.connect_provider else {
+            return false;
+        };
+        if connect.stage != ConnectProviderStage::ConfigureCustom
+            || connect.selected_field != ConnectProviderField::ApiKeyEnvVar
+        {
+            return false;
         }
-        self.modals
-            .active_login
-            .as_mut()
-            .map(|login| &mut login.fallback_input)
-    }
-
-    fn custom_provider_setup_input_mut(&mut self) -> Option<&mut SingleLineField> {
-        let setup = self.modals.custom_provider_setup.as_mut()?;
-        Some(match setup.step {
-            CustomProviderSetupStep::Label => &mut setup.label,
-            CustomProviderSetupStep::BaseUrl => &mut setup.base_url,
-            CustomProviderSetupStep::ApiKeyEnvVar => &mut setup.api_key_env_var,
-        })
-    }
-
-    fn finish_modal_field_edit(&mut self) {
-        if let Some(setup) = &mut self.modals.custom_provider_setup {
-            setup.error = None;
-            if setup.step == CustomProviderSetupStep::Label {
-                setup.provider_id =
-                    crate::config::derive_custom_provider_id(setup.label.value()).ok();
-            }
+        let mut candidate = connect.api_key_env_var.clone();
+        candidate.insert_str(text);
+        if crate::config::looks_like_secret_value(candidate.value()) {
+            connect.error = Some(
+                "API key environment variable name looks like a secret value; enter a variable name such as CUSTOM_PROVIDER_API_KEY".to_string(),
+            );
+            true
+        } else {
+            false
         }
     }
 
     pub(crate) fn insert_modal_field_char(&mut self, ch: char) {
+        if self.reject_secret_like_api_key_env_var(&ch.to_string()) {
+            return;
+        }
         if self
             .active_modal_field_mut()
             .is_some_and(|field| field.insert_char(ch))
@@ -1779,6 +2165,9 @@ impl MissionControlState {
     }
 
     pub(crate) fn insert_modal_field_text(&mut self, text: &str) -> bool {
+        if self.reject_secret_like_api_key_env_var(text) {
+            return false;
+        }
         let changed = self
             .active_modal_field_mut()
             .is_some_and(|field| field.insert_str(text));
@@ -1830,141 +2219,137 @@ impl MissionControlState {
         }
     }
 
-    pub(crate) fn custom_provider_setup_previous_step(&mut self) {
-        let Some(setup) = &mut self.modals.custom_provider_setup else {
-            return;
+    pub(crate) fn take_connect_provider_fallback_input(&mut self) -> Option<String> {
+        self.modals.connect_provider.as_mut()?.fallback_input.take()
+    }
+
+    pub(crate) fn connect_provider_stage(&self) -> Option<ConnectProviderStage> {
+        self.modals
+            .connect_provider
+            .as_ref()
+            .map(|connect| connect.stage)
+    }
+
+    pub(crate) fn set_connect_provider_form_error(&mut self, error: impl Into<String>) -> bool {
+        let Some(connect) = &mut self.modals.connect_provider else {
+            return false;
         };
-        setup.step = match setup.step {
-            CustomProviderSetupStep::Label => CustomProviderSetupStep::Label,
-            CustomProviderSetupStep::BaseUrl => CustomProviderSetupStep::Label,
-            CustomProviderSetupStep::ApiKeyEnvVar => CustomProviderSetupStep::BaseUrl,
+        if connect.stage != ConnectProviderStage::ConfigureCustom {
+            return false;
+        }
+        connect.error = Some(crate::output::redact_sensitive_text(&error.into()));
+        true
+    }
+
+    pub(crate) fn prepare_connect_provider_retry(&mut self) -> Option<ConnectProviderStage> {
+        let connect = self.modals.connect_provider.as_mut()?;
+        let stage = connect.retry_stage?;
+        connect.stage = stage;
+        connect.error = None;
+        connect.success = None;
+        connect.replacement = None;
+        connect.fallback_input.clear();
+        Some(stage)
+    }
+
+    pub(crate) fn back_connect_provider(&mut self) -> bool {
+        let Some(connect) = &mut self.modals.connect_provider else {
+            return false;
         };
-        setup.error = None;
-    }
-
-    pub(crate) fn set_custom_provider_setup_error(&mut self, error: impl Into<String>) {
-        if let Some(setup) = &mut self.modals.custom_provider_setup {
-            setup.error = Some(error.into());
+        let target = match connect.stage {
+            ConnectProviderStage::ChooseProvider => ConnectProviderStage::ChooseProvider,
+            ConnectProviderStage::ConfigureCustom => ConnectProviderStage::ChooseProvider,
+            ConnectProviderStage::AnthropicGuidance => ConnectProviderStage::ChooseProvider,
+            ConnectProviderStage::OAuth => ConnectProviderStage::ChooseProvider,
+            ConnectProviderStage::ReplacementConfirmation => ConnectProviderStage::ConfigureCustom,
+            ConnectProviderStage::Saving => ConnectProviderStage::ConfigureCustom,
+            ConnectProviderStage::Success => ConnectProviderStage::ChooseProvider,
+            ConnectProviderStage::Error => match connect.retry_stage {
+                Some(ConnectProviderStage::ConfigureCustom)
+                | Some(ConnectProviderStage::ReplacementConfirmation)
+                | Some(ConnectProviderStage::Saving) => ConnectProviderStage::ConfigureCustom,
+                _ => ConnectProviderStage::ChooseProvider,
+            },
+        };
+        connect.stage = target;
+        connect.error = None;
+        connect.success = None;
+        connect.replacement = None;
+        connect.fallback_input.clear();
+        if target == ConnectProviderStage::ChooseProvider {
+            connect.provider_id = None;
         }
+        true
     }
-
-    pub(crate) fn start_active_login(&mut self, provider_id: String) {
-        self.modals.active_login = Some(ActiveLoginState {
-            provider_id,
-            instructions: "Starting login…".to_string(),
-            url: String::new(),
-            fallback_input: SingleLineField::redacted(),
-        });
-        self.hide_autocomplete();
-    }
-
-    pub(crate) fn set_login_instructions(&mut self, url: String, instructions: String) {
-        if let Some(login) = &mut self.modals.active_login {
-            login.url = url;
-            login.instructions = instructions;
-            login.fallback_input.clear();
-        }
-    }
-
-    pub(crate) fn clear_active_login(&mut self) {
-        if let Some(login) = &mut self.modals.active_login {
-            login.fallback_input.clear();
-        }
-        self.modals.active_login = None;
-    }
-
-    pub(crate) fn take_login_fallback_input(&mut self) -> Option<String> {
-        self.modals.active_login.as_mut()?.fallback_input.take()
-    }
-    pub(crate) fn open_login_picker(
-        &mut self,
-        entries: Vec<LoginProviderEntry>,
-        notice: Option<String>,
-        visible_rows: usize,
-    ) {
-        self.open_auth_picker(entries, notice, visible_rows, AuthPickerMode::Login);
-    }
-
     pub(crate) fn open_logout_picker(
         &mut self,
         entries: Vec<LoginProviderEntry>,
         notice: Option<String>,
-        visible_rows: usize,
-    ) {
-        self.open_auth_picker(entries, notice, visible_rows, AuthPickerMode::Logout);
-    }
-
-    fn open_auth_picker(
-        &mut self,
-        entries: Vec<LoginProviderEntry>,
-        notice: Option<String>,
         _visible_rows: usize,
-        mode: AuthPickerMode,
     ) {
-        let mut picker = LoginPickerState {
+        let mut picker = LogoutPickerState {
             entries,
             selected: 0,
             notice,
-            mode,
         };
         picker.clamp();
-        self.modals.login_picker = Some(picker);
-        self.set_scroll_offset(&self.scroll_views.login_picker, 0);
+        self.modals.logout_picker = Some(picker);
+        self.set_scroll_offset(&self.scroll_views.logout_picker, 0);
         self.hide_autocomplete();
     }
 
-    pub(crate) fn close_login_picker(&mut self) -> bool {
-        self.modals.login_picker.take().is_some()
+    pub(crate) fn close_logout_picker(&mut self) -> bool {
+        self.modals.logout_picker.take().is_some()
     }
 
-    pub(crate) fn login_picker_up(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.modals.login_picker else {
+    pub(crate) fn logout_picker_up(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.modals.logout_picker else {
             return false;
         };
         let before_selected = picker.selected;
         picker.selected = picker.selected.saturating_sub(1);
         picker.clamp();
         let selected = picker.selected;
-        let before_offset = self.scroll_offset(&self.scroll_views.login_picker);
-        self.clamp_login_picker_scroll(visible_rows);
+        let before_offset = self.scroll_offset(&self.scroll_views.logout_picker);
+        self.clamp_logout_picker_scroll(visible_rows);
         before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.login_picker)
+            || before_offset != self.scroll_offset(&self.scroll_views.logout_picker)
     }
 
-    pub(crate) fn login_picker_down(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.modals.login_picker else {
+    pub(crate) fn logout_picker_down(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.modals.logout_picker else {
             return false;
         };
         let before_selected = picker.selected;
         picker.selected = picker.selected.saturating_add(1);
         picker.clamp();
         let selected = picker.selected;
-        let before_offset = self.scroll_offset(&self.scroll_views.login_picker);
-        self.clamp_login_picker_scroll(visible_rows);
+        let before_offset = self.scroll_offset(&self.scroll_views.logout_picker);
+        self.clamp_logout_picker_scroll(visible_rows);
         before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.login_picker)
+            || before_offset != self.scroll_offset(&self.scroll_views.logout_picker)
     }
 
-    fn clamp_login_picker_scroll(&self, visible_rows: usize) {
-        let Some(picker) = &self.modals.login_picker else {
+    fn clamp_logout_picker_scroll(&self, visible_rows: usize) {
+        let Some(picker) = &self.modals.logout_picker else {
             return;
         };
         let visible_rows = visible_rows.max(1);
         let max_offset = picker.entries.len().saturating_sub(visible_rows);
         let mut offset = self
-            .scroll_offset(&self.scroll_views.login_picker)
+            .scroll_offset(&self.scroll_views.logout_picker)
             .min(max_offset);
         if picker.selected < offset {
             offset = picker.selected;
         } else if picker.selected >= offset.saturating_add(visible_rows) {
             offset = picker.selected + 1 - visible_rows;
         }
-        self.set_scroll_offset(&self.scroll_views.login_picker, offset.min(max_offset));
+        self.set_scroll_offset(&self.scroll_views.logout_picker, offset.min(max_offset));
     }
 
-    pub(crate) fn selected_login_provider_id(&self) -> Option<String> {
+    pub(crate) fn selected_logout_provider_id(&self) -> Option<String> {
         self.modals
-            .login_picker
+            .logout_picker
             .as_ref()
             .and_then(|picker| picker.entries.get(picker.selected))
             .map(|entry| entry.id.clone())

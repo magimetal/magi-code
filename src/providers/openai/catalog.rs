@@ -1,7 +1,7 @@
 use crate::{
     agent::cancellation::AgentCancellation,
     http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text},
-    model_catalog::{ModelCatalogEntry, ModelCatalogServiceTier},
+    model_catalog::types::{ModelCatalogEntry, ModelCatalogServiceTier},
     providers::{
         HttpRequest,
         transport::{
@@ -303,7 +303,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             current[0].service_tiers,
-            Some(vec![crate::model_catalog::ModelCatalogServiceTier {
+            Some(vec![crate::model_catalog::types::ModelCatalogServiceTier {
                 id: "priority".to_string(),
                 name: "FAST".to_string(),
                 description: Some("low latency".to_string()),
@@ -332,7 +332,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             legacy[0].service_tiers,
-            Some(vec![crate::model_catalog::ModelCatalogServiceTier {
+            Some(vec![crate::model_catalog::types::ModelCatalogServiceTier {
                 id: "fast".to_string(),
                 name: "fast".to_string(),
                 description: None,

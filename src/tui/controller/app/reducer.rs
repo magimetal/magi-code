@@ -2,7 +2,7 @@ use super::super::*;
 use super::display_reducer;
 use super::{
     MissionControlApp, PendingSessionSwitch,
-    actions::{ActionContext, AppControlFlow, TuiAction},
+    actions::{ActionContext, AppControlFlow},
 };
 
 impl MissionControlApp {
@@ -90,7 +90,7 @@ impl MissionControlApp {
             Some(&action),
             ui_state,
         );
-        let flow = self.apply_input_action(action.into(), ui_state, context);
+        let flow = self.apply_input_action(action, ui_state, context);
         // Copy requests are consumed above; keep the display result focused on the
         // state change so callers only need to inspect one result.
         display_result.copy = None;
@@ -99,11 +99,10 @@ impl MissionControlApp {
 
     pub(super) fn apply_input_action(
         &mut self,
-        action: TuiAction,
+        action: input::InputAction,
         ui_state: &mut state::MissionControlState,
         context: &mut ActionContext<'_>,
     ) -> AppControlFlow {
-        let TuiAction::Input(action) = action;
         match action {
             input::InputAction::Submit(prompt) => {
                 self.submit(prompt, ui_state, context.receiver, context.last_area);
@@ -154,38 +153,77 @@ impl MissionControlApp {
             input::InputAction::ThinkingLevelSelectionChanged(level) => {
                 self.persist_thinking_level(level, ui_state);
             }
-            input::InputAction::SelectLoginProvider(provider_id) => {
-                self.start_login(&provider_id, ui_state);
+            input::InputAction::SelectConnectProvider(provider_id) => {
+                self.start_connect_provider(&provider_id, ui_state);
             }
             input::InputAction::SelectLogoutProvider(provider_id) => {
                 self.logout_provider(&provider_id, ui_state);
             }
-            input::InputAction::SubmitLoginFallback(input) => {
-                self.submit_login_fallback(input, ui_state);
+            input::InputAction::MoveConnectProviderUp(visible_rows) => {
+                ui_state.connect_provider_up(visible_rows);
             }
-            input::InputAction::SubmitCustomProviderSetupStep => {
-                self.submit_custom_provider_setup_step(ui_state);
+            input::InputAction::MoveConnectProviderDown(visible_rows) => {
+                ui_state.connect_provider_down(visible_rows);
             }
-            input::InputAction::CopyLoginUrl => {
-                if let Some(url) = ui_state
+            input::InputAction::FocusNextConnectProviderField => {
+                ui_state.connect_provider_next_field();
+            }
+            input::InputAction::FocusPreviousConnectProviderField => {
+                ui_state.connect_provider_previous_field();
+            }
+            input::InputAction::InsertConnectProviderChar(ch) => {
+                ui_state.insert_modal_field_char(ch);
+            }
+            input::InputAction::InsertConnectProviderText(text) => {
+                ui_state.insert_modal_field_text(&text.into_inner());
+            }
+            input::InputAction::BackspaceConnectProviderField => {
+                ui_state.backspace_modal_field();
+            }
+            input::InputAction::DeleteConnectProviderField => {
+                ui_state.delete_modal_field_forward();
+            }
+            input::InputAction::MoveConnectProviderFieldLeft => {
+                ui_state.move_modal_field_left();
+            }
+            input::InputAction::MoveConnectProviderFieldRight => {
+                ui_state.move_modal_field_right();
+            }
+            input::InputAction::MoveConnectProviderFieldHome => {
+                ui_state.move_modal_field_home();
+            }
+            input::InputAction::MoveConnectProviderFieldEnd => {
+                ui_state.move_modal_field_end();
+            }
+            input::InputAction::SubmitOAuthFallback => {
+                self.submit_connect_provider_fallback(ui_state);
+            }
+            input::InputAction::SubmitConnectProviderStep => {
+                self.submit_connect_provider_setup_step(ui_state);
+            }
+            input::InputAction::CopyOAuthUrl => {
+                let url = ui_state
                     .modals
-                    .active_login
+                    .connect_provider
                     .as_ref()
-                    .map(|login| login.url.clone())
-                {
-                    Self::apply_copy_request(&url, ui_state, context.clipboard, Instant::now());
+                    .map(|connect| connect.url.clone());
+                match url.as_deref() {
+                    Some(url) if !url.is_empty() => {
+                        Self::apply_copy_request(url, ui_state, context.clipboard, Instant::now());
+                    }
+                    _ => ui_state.status = "OAuth URL is not ready yet".to_string(),
                 }
             }
             input::InputAction::CopySelectedPrompt(text) => {
                 Self::apply_copy_request(&text, ui_state, context.clipboard, Instant::now());
             }
-            input::InputAction::OpenLoginUrl => {
-                ui_state.status = match ui_state
+            input::InputAction::OpenOAuthUrl => {
+                let url = ui_state
                     .modals
-                    .active_login
+                    .connect_provider
                     .as_ref()
-                    .map(|login| login.url.as_str())
-                {
+                    .map(|connect| connect.url.as_str());
+                ui_state.status = match url {
                     Some(url) if !url.is_empty() => match open_url_in_browser(url) {
                         Ok(()) => "opened OAuth URL in browser".to_string(),
                         Err(error) => {
@@ -195,19 +233,19 @@ impl MissionControlApp {
                     _ => "OAuth URL is not ready yet".to_string(),
                 };
             }
-            input::InputAction::CancelLogin => {
-                if ui_state.modals.custom_provider_setup.is_some() {
-                    ui_state.clear_custom_provider_setup();
-                    ui_state.status =
-                        "custom provider setup cancelled; settings unchanged".to_string();
-                } else if let Some(status) = self.cancel_active_worker(ui_state) {
-                    ui_state.status = status;
-                    ui_state.clear_active_login();
-                } else {
-                    ui_state.status =
-                        "OpenAI Codex login cancelled; credentials unchanged".to_string();
-                    ui_state.clear_active_login();
+            input::InputAction::CancelConnectProvider => {
+                self.cancel_connect_provider(ui_state);
+            }
+            input::InputAction::RetryConnectProvider => {
+                self.retry_connect_provider(ui_state);
+            }
+            input::InputAction::BackConnectProvider => {
+                if ui_state.back_connect_provider() {
+                    ui_state.status = "select provider".to_string();
                 }
+            }
+            input::InputAction::CloseConnectProvider => {
+                self.cancel_connect_provider(ui_state);
             }
             input::InputAction::ConfirmLogout(provider_id) => {
                 self.remove_logout_provider(&provider_id, ui_state);
@@ -215,14 +253,16 @@ impl MissionControlApp {
             input::InputAction::CancelLogout => {
                 ui_state.status = "logout cancelled; credentials unchanged".to_string();
             }
-            input::InputAction::ConfirmCustomProviderReplacement => {
-                self.confirm_custom_provider_replacement(ui_state);
+            input::InputAction::ConfirmConnectProviderReplacement => {
+                self.confirm_connect_provider_replacement(ui_state);
             }
-            input::InputAction::CancelCustomProviderReplacement => {
-                ui_state.clear_custom_provider_setup();
-                ui_state.status =
-                    "custom provider replacement cancelled; existing provider unchanged"
-                        .to_string();
+            input::InputAction::CancelConnectProviderReplacement => {
+                if ui_state.modals.connect_provider.is_some() {
+                    ui_state.back_connect_provider();
+                    ui_state.status =
+                        "custom provider replacement cancelled; edit the form or cancel"
+                            .to_string();
+                }
             }
             input::InputAction::ConfirmRewind => {
                 if let Some(plan) = ui_state.take_rewind_plan() {

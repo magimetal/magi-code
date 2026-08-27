@@ -35,6 +35,7 @@ pub(crate) struct DrainResult {
     pub(crate) startup_critical_loaded: Vec<(u64, Result<TuiStartupCritical, String>)>,
     pub(crate) usage_loaded: Vec<(u64, crate::tui::usage::UsageLoadResult)>,
     pub(crate) startup_decorative_loaded: Vec<(u64, Result<TuiStartupDecorative, String>)>,
+    pub(crate) custom_provider_finished: Vec<(String, Result<String, String>)>,
     pub(crate) session_preview_loaded: Vec<(u64, String, state::SessionPreviewState)>,
     pub(crate) session_switch_loaded: Vec<(u64, String, Result<SessionSwitchLoad, String>)>,
     pub(crate) session_title_updated: Vec<(String, String)>,
@@ -58,6 +59,7 @@ impl PartialEq for DrainResult {
                 .zip(&other.startup_critical_loaded)
                 .all(|(left, right)| left.0 == right.0 && left.1.is_ok() == right.1.is_ok())
             && self.startup_decorative_loaded == other.startup_decorative_loaded
+            && self.custom_provider_finished == other.custom_provider_finished
             && self.session_preview_loaded == other.session_preview_loaded
             && self.session_switch_loaded.len() == other.session_switch_loaded.len()
             && self
@@ -165,6 +167,23 @@ pub(crate) fn apply_activity_event_to_state(
     result.changed = true;
 }
 
+fn apply_worker_final_event_to_state(
+    state: &mut state::MissionControlState,
+    event: TuiEvent,
+    result: &mut DrainResult,
+) {
+    let Some(event) = WorkerFinalEvent::from_tui_event(event) else {
+        return;
+    };
+    if let WorkerFinalEventEffect::CustomProviderFinished {
+        provider_id,
+        result: outcome,
+    } = apply_worker_final_event(state, event)
+    {
+        result.custom_provider_finished.push((provider_id, outcome));
+    }
+}
+
 pub(crate) fn apply_control_event_to_state(
     state: &mut state::MissionControlState,
     event: TuiEvent,
@@ -172,14 +191,7 @@ pub(crate) fn apply_control_event_to_state(
 ) {
     match event {
         TuiEvent::Error(error) => {
-            state.finish_assistant_streaming();
-            if error.starts_with("provider not configured for '")
-                || error.starts_with("openai-codex credential refresh failed:")
-            {
-                state.provider_ready = false;
-            }
-            state.record_error_transcript(&error);
-            state.status = error;
+            apply_worker_final_event_to_state(state, TuiEvent::Error(error), result);
         }
         TuiEvent::WorkerCompletionDeliveryFailed { worker_id, error } => {
             if state.active_worker_id != Some(worker_id) {
@@ -232,48 +244,73 @@ pub(crate) fn apply_control_event_to_state(
             state.status = status.to_string();
             result.usage_loaded.push((request_id, usage_result));
         }
-        TuiEvent::LoginInstructions(instructions) => {
-            state.set_login_instructions(instructions.url, instructions.message);
-            state.status =
-                "OpenAI Codex login waiting for browser callback or pasted redirect".to_string();
+        TuiEvent::OAuthInstructions {
+            worker_id,
+            instructions,
+        } => {
+            if state.set_connect_provider_instructions_for(
+                worker_id,
+                instructions.url,
+                instructions.message,
+            ) {
+                state.status = "OpenAI Codex login waiting for browser callback or pasted redirect"
+                    .to_string();
+            }
         }
         TuiEvent::CompactionFinishedAuthoritative {
             result: outcome,
             activity,
-        } => apply_worker_final_event(
-            state,
-            WorkerFinalEvent::CompactionFinished {
-                result: outcome,
-                activity,
-            },
-        ),
-        TuiEvent::LoginFinished {
+        } => {
+            apply_worker_final_event_to_state(
+                state,
+                TuiEvent::CompactionFinishedAuthoritative {
+                    result: outcome,
+                    activity,
+                },
+                result,
+            );
+        }
+        TuiEvent::OAuthFinished {
+            worker_id,
             provider_id,
             result: outcome,
-        } => match outcome {
-            Ok(message) => {
-                state.clear_active_login();
-                if state.provider == provider_id {
-                    state.provider_ready = true;
-                }
-                state.status = message;
+        } => {
+            if state.active_worker_id != Some(worker_id) {
+                return;
             }
-            Err(error) => {
-                state.clear_active_login();
-                state.record_error_transcript(&error);
-                state.status = error;
+            apply_worker_final_event_to_state(
+                state,
+                TuiEvent::OAuthFinished {
+                    worker_id,
+                    provider_id,
+                    result: outcome,
+                },
+                result,
+            );
+        }
+        TuiEvent::CustomProviderFinished {
+            worker_id,
+            provider_id,
+            result: outcome,
+        } => {
+            if state.active_worker_id != Some(worker_id) {
+                return;
             }
-        },
+            apply_worker_final_event_to_state(
+                state,
+                TuiEvent::CustomProviderFinished {
+                    worker_id,
+                    provider_id,
+                    result: outcome,
+                },
+                result,
+            );
+        }
         TuiEvent::Done => {
-            state.finish_assistant_streaming();
-            state.status = "run complete".to_string();
+            apply_worker_final_event_to_state(state, TuiEvent::Done, result);
         }
         TuiEvent::RunCanceled { prompt } => {
-            state.finish_assistant_streaming();
-            let preview = crate::tui::transcript::sanitize_preview(&prompt);
-            state.mark_running_prompt_canceled();
-            state.record_canceled_transcript(&preview);
-            state.status = format!("canceled: {preview}");
+            apply_worker_final_event_to_state(state, TuiEvent::RunCanceled { prompt }, result);
         }
         TuiEvent::RunFinished {
             worker_id,
@@ -285,7 +322,7 @@ pub(crate) fn apply_control_event_to_state(
                 return;
             }
             if let Some(event) = final_event {
-                apply_control_event_to_state(state, *event, result);
+                apply_worker_final_event_to_state(state, *event, result);
             }
             state.finish_assistant_streaming();
             state.clear_running_prompt();

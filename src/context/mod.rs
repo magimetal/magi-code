@@ -19,8 +19,9 @@ pub use tokens::{
     usage_input_tokens,
 };
 pub(crate) use tokens::{
-    ContextTokenCount, project_provider_conversation_items_tokens,
-    project_provider_request_input_tokens, project_text_tokens,
+    ContextTokenCount, count_supported_provider_conversation_item_tokens,
+    project_provider_conversation_items_tokens, project_provider_request_input_tokens,
+    project_text_tokens, token_encoding_family_for_model,
 };
 
 #[cfg(test)]

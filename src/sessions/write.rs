@@ -1011,6 +1011,16 @@ mod tests {
                             .to_string()
                             .contains("new checkpoint remains authoritative")
                     );
+                    assert_eq!(
+                        fs::read(
+                            temp.path()
+                                .join("sessions/.history")
+                                .join(session.id())
+                                .join("1.jsonl")
+                        )
+                        .unwrap(),
+                        original
+                    );
                 }
             }
         }
@@ -1274,73 +1284,83 @@ mod tests {
     }
 
     #[test]
-    fn session_append_failure_rolls_back_partial_jsonl_tail() {
-        struct PartialFailWriter {
+    fn session_append_reports_each_durability_stage_and_preserves_bytes() {
+        #[derive(Clone, Copy)]
+        enum Failure {
+            Write,
+            Flush,
+            Sync,
+        }
+        struct Fake {
             bytes: Vec<u8>,
+            failure: Failure,
+            rollback_fail: bool,
         }
-
-        impl DurableSessionWriter for PartialFailWriter {
+        impl DurableSessionWriter for Fake {
             fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-                self.bytes.extend_from_slice(&bytes[..bytes.len() / 2]);
-                Err(std::io::Error::other("simulated partial write"))
+                if matches!(self.failure, Failure::Write) {
+                    self.bytes.extend_from_slice(&bytes[..bytes.len() / 2]);
+                    return Err(std::io::Error::other("injected write"));
+                }
+                self.bytes.extend_from_slice(bytes);
+                Ok(())
             }
-
             fn flush_durable(&mut self) -> std::io::Result<()> {
-                Ok(())
+                if matches!(self.failure, Failure::Flush) {
+                    Err(std::io::Error::other("injected flush"))
+                } else {
+                    Ok(())
+                }
             }
-
             fn sync_data_durable(&mut self) -> std::io::Result<()> {
-                Ok(())
+                if matches!(self.failure, Failure::Sync) {
+                    Err(std::io::Error::other("injected sync"))
+                } else {
+                    Ok(())
+                }
             }
-
             fn set_len_durable(&mut self, len: u64) -> std::io::Result<()> {
-                self.bytes.truncate(usize::try_from(len).unwrap());
+                if self.rollback_fail {
+                    return Err(std::io::Error::other("injected rollback"));
+                }
+                self.bytes.truncate(len as usize);
                 Ok(())
             }
         }
-
-        let original = b"{\"event_type\":\"existing\"}\n".to_vec();
-        let mut writer = PartialFailWriter {
-            bytes: original.clone(),
-        };
-        let error = append_event_line_durably(
-            &mut writer,
-            b"{\"event_type\":\"new\",\"payload\":{}}\n",
-            original.len() as u64,
-        )
-        .unwrap_err();
-
-        assert!(matches!(error, SessionAppendError::RolledBack(_)));
-        assert!(
-            error
-                .to_string()
-                .contains("failed to write session JSONL event")
-        );
-        assert_eq!(writer.bytes, original);
-    }
-
-    #[test]
-    fn session_append_reports_uncertain_state_when_rollback_fails() {
-        struct UnrecoverableWriter;
-        impl DurableSessionWriter for UnrecoverableWriter {
-            fn write_all_durable(&mut self, _: &[u8]) -> std::io::Result<()> {
-                Err(std::io::Error::other("write"))
-            }
-            fn flush_durable(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn sync_data_durable(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-            fn set_len_durable(&mut self, _: u64) -> std::io::Result<()> {
-                Err(std::io::Error::other("rollback"))
+        #[derive(Debug, Clone, Copy)]
+        enum ExpectedError {
+            RolledBack,
+            Uncertain,
+        }
+        let original = b"old\n".to_vec();
+        for (failure, stage, rollback_fail, expected) in [
+            (Failure::Write, "write", false, ExpectedError::RolledBack),
+            (Failure::Flush, "flush", false, ExpectedError::RolledBack),
+            (Failure::Sync, "sync", false, ExpectedError::RolledBack),
+            (Failure::Write, "write", true, ExpectedError::Uncertain),
+        ] {
+            let mut fake = Fake {
+                bytes: original.clone(),
+                failure,
+                rollback_fail,
+            };
+            let error =
+                append_event_line_durably(&mut fake, b"new\n", original.len() as u64).unwrap_err();
+            assert!(error.to_string().contains(&format!("failed to {stage}")));
+            match expected {
+                ExpectedError::RolledBack => {
+                    assert!(matches!(&error, SessionAppendError::RolledBack(_)));
+                    assert_eq!(fake.bytes, original);
+                }
+                ExpectedError::Uncertain => {
+                    assert!(matches!(&error, SessionAppendError::Uncertain(_)));
+                    assert!(error.to_string().contains("on-disk state uncertain"));
+                    assert_eq!(fake.bytes, b"old\nne".to_vec());
+                }
             }
         }
-        let mut writer = UnrecoverableWriter;
-        let error = append_event_line_durably(&mut writer, b"line\n", 0).unwrap_err();
-        assert!(matches!(error, SessionAppendError::Uncertain(_)));
-        assert!(error.to_string().contains("on-disk state uncertain"));
     }
+
     #[test]
     fn session_append_flushes_and_syncs_event_line() {
         #[derive(Default)]

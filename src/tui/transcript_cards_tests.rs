@@ -608,6 +608,48 @@ fn browser_cards_keep_only_successful_screenshot_path_and_bound_rows() {
 }
 
 #[test]
+fn transcript_has_exactly_one_padding_row_below_the_last_card() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "last card".to_string(),
+    });
+    let width = 24;
+
+    let lines = visual_lines(&state, width);
+    let bottom_padding = lines.last().expect("bottom padding row");
+    assert!(line_text(&bottom_padding.line).trim().is_empty());
+    assert!(!bottom_padding.copyable);
+    assert!(
+        bottom_padding
+            .line
+            .spans
+            .iter()
+            .all(|span| span.style.bg == Some(state.theme.surface_background()))
+    );
+
+    let card_bottom = lines
+        .get(lines.len().saturating_sub(2))
+        .expect("last card bottom row");
+    assert!(
+        card_bottom
+            .line
+            .spans
+            .iter()
+            .all(|span| span.style.bg == Some(state.theme.surface_panel()))
+    );
+
+    let visible = visible_scrollback_visual_lines(&state, width, 50, 0);
+    assert_eq!(visible.scroll_offset, 0);
+    assert_eq!(visible.lines.len(), lines.len());
+    assert!(
+        visible
+            .lines
+            .last()
+            .is_some_and(|line| !line.copyable && line_text(&line.line).trim().is_empty())
+    );
+}
+
+#[test]
 fn browser_card_cache_refreshes_running_to_success() {
     let mut state = browser_card_state(
         "browser-refresh",
@@ -2236,12 +2278,13 @@ fn user_prompt_card_has_one_padding_row_above_its_text() {
     });
 
     let width = 48;
-    let rendered = visual_lines(&state, width)
+    let lines = visual_lines(&state, width);
+    let rendered = lines
         .iter()
         .map(|line| line_text(&line.line))
         .collect::<Vec<_>>();
 
-    assert_eq!(rendered.len(), 3);
+    assert!(rendered.len() >= 3);
     assert!(rendered[0].trim().is_empty());
     assert!(rendered[1].contains("User: prompt"));
     assert!(rendered[2].trim().is_empty());
@@ -3628,7 +3671,7 @@ fn width_one_selection_maps_oversized_grapheme_and_highlights_replacement() {
 
     state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
     state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
-    let selected = state.visible_transcript_lines(width, 20);
+    let selected = state.visible_transcript_lines(width, 40);
     let replacement = selected
         .lines
         .iter()

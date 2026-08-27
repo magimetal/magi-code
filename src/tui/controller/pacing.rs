@@ -138,6 +138,8 @@ impl DrainResult {
             .extend(other.startup_critical_loaded);
         self.startup_decorative_loaded
             .extend(other.startup_decorative_loaded);
+        self.custom_provider_finished
+            .extend(other.custom_provider_finished);
         self.session_preview_loaded
             .extend(other.session_preview_loaded);
         self.session_switch_loaded

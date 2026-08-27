@@ -31,11 +31,11 @@ pub(crate) fn model_picker_visible_rows(
     picker_visible_rows(render::model_picker_list_area(terminal_area, has_notice))
 }
 
-pub(crate) fn auth_picker_visible_rows(
+pub(crate) fn logout_picker_visible_rows(
     terminal_area: ratatui::layout::Rect,
     has_notice: bool,
 ) -> usize {
-    picker_visible_rows(render::auth_picker_list_area(terminal_area, has_notice))
+    picker_visible_rows(render::logout_picker_list_area(terminal_area, has_notice))
 }
 
 pub(crate) fn codex_refresh_error_message(error: impl std::fmt::Display) -> String {

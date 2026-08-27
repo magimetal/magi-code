@@ -1,4 +1,7 @@
-use super::super::tokens::{TokenEncodingFamily, token_encoding_family_for_model};
+use super::super::tokens::{
+    TokenEncodingFamily, count_supported_provider_conversation_item_tokens,
+    token_encoding_family_for_model,
+};
 use super::*;
 
 #[test]
@@ -55,7 +58,38 @@ fn token_family_mapping_uses_o200k_precedence_before_cl100k() {
         token_encoding_family_for_model("GPT-5.5"),
         Some(TokenEncodingFamily::O200KBase)
     );
+    assert_eq!(
+        token_encoding_family_for_model("text-embedding-ada-002"),
+        Some(TokenEncodingFamily::Cl100KBase)
+    );
     assert_eq!(token_encoding_family_for_model("unknown-model"), None);
+}
+
+#[test]
+fn supported_tool_item_count_includes_metadata_and_item_framing() {
+    let item = ProviderConversationItem::ToolResult(ProviderToolResult {
+        call_id: "call_123".to_string(),
+        tool_name: "read".to_string(),
+        success: true,
+        output: "same output".to_string(),
+    });
+    let output_tokens = project_text_tokens(
+        crate::providers::OPENAI_CODEX_PROVIDER,
+        "gpt-4o",
+        "same output",
+    )
+    .tokens;
+    let item_tokens = count_supported_provider_conversation_item_tokens(
+        crate::providers::OPENAI_CODEX_PROVIDER,
+        "gpt-4o",
+        &item,
+    )
+    .expect("supported model has an embedded BPE");
+
+    assert!(item_tokens > output_tokens + 4);
+    assert!(
+        count_supported_provider_conversation_item_tokens("anthropic", "gpt-4o", &item,).is_none()
+    );
 }
 
 #[test]

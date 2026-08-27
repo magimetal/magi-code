@@ -342,6 +342,33 @@ fn render_tools_list_with_web_extract_available(
     tools.join("\n")
 }
 
+pub(super) fn filter_rendered_tools_for_disabled_names(
+    system_prompt: &str,
+    disabled_tools: &HashSet<String>,
+) -> String {
+    if disabled_tools.is_empty() {
+        return system_prompt.to_string();
+    }
+
+    let mut filtered = system_prompt.to_string();
+    for tool in MVP_TOOL_CAPABILITIES
+        .iter()
+        .copied()
+        .chain(std::iter::once(ToolCapability::WebExtract))
+    {
+        if !disabled_tools.contains(tool.canonical_name()) {
+            continue;
+        }
+        let web_extract_description = tool.description_with_web_extract_available(true);
+        filtered = filtered.replace(web_extract_description, "");
+        let description = tool.description_with_web_extract_available(false);
+        if description != web_extract_description {
+            filtered = filtered.replace(description, "");
+        }
+    }
+    filtered
+}
+
 fn render_skills_list(skills: &SkillDiscovery) -> String {
     if skills.skills.is_empty() {
         return "- none".to_string();
@@ -909,6 +936,63 @@ mod tests {
         assert!(!tools.contains("**Tool Name**: `bash`"), "{tools}");
         assert!(!tools.contains("**Tool Name**: `subagents`"), "{tools}");
         assert!(tools.contains("**Tool Name**: `read`"), "{tools}");
+    }
+
+    #[test]
+    fn filtered_rendered_tools_remove_all_disabled_descriptions_from_repeated_custom_lists() {
+        let defaults = PromptTemplateDefaults {
+            system: "SYSTEM",
+            tools: "CUSTOM TOOLS\n{{TOOLS_LIST}}\nREPEATED TOOLS\n{{TOOLS_LIST}}",
+            skills: "SKILLS",
+        };
+        let normal = build_system_prompt_from_templates(
+            None,
+            &defaults,
+            &[],
+            &SkillDiscovery::default(),
+            None,
+            &HashSet::new(),
+        )
+        .unwrap();
+        let web_extract_aware = build_system_prompt_from_templates_with_web_extract_available(
+            None,
+            &defaults,
+            &[],
+            &SkillDiscovery::default(),
+            None,
+            &HashSet::new(),
+            true,
+        )
+        .unwrap();
+        let prompt = format!("PREFIX\n{normal}\nSUFFIX\n{web_extract_aware}\nEND");
+        let disabled = HashSet::from([
+            "read".to_string(),
+            "bash".to_string(),
+            "browser".to_string(),
+            "web_extract".to_string(),
+        ]);
+
+        let filtered = filter_rendered_tools_for_disabled_names(&prompt, &disabled);
+
+        for tool in [
+            ToolCapability::Read,
+            ToolCapability::Bash,
+            ToolCapability::Browser,
+            ToolCapability::WebExtract,
+        ] {
+            for web_extract_available in [false, true] {
+                let description =
+                    tool.description_with_web_extract_available(web_extract_available);
+                assert_eq!(
+                    filtered.matches(description).count(),
+                    0,
+                    "disabled {tool:?} description remained in repeated custom lists"
+                );
+            }
+        }
+        assert!(filtered.contains("**Tool Name**: `write`"), "{filtered}");
+        assert!(filtered.contains("CUSTOM TOOLS"), "{filtered}");
+        assert!(!filtered.contains("<Tools>"), "{filtered}");
     }
 
     #[test]

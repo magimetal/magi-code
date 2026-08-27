@@ -692,49 +692,12 @@ fn apply_modal_command(
         }
         input::ModalCommand::CloseRewind => ui_state.close_rewind_modal(),
         input::ModalCommand::CloseLogoutConfirmation => ui_state.close_logout_confirmation(),
-        input::ModalCommand::CloseCustomProviderReplacement => {
-            ui_state.close_custom_provider_replacement_confirmation()
-        }
-        input::ModalCommand::CustomProviderPreviousStep => {
-            ui_state.custom_provider_setup_previous_step();
-            true
-        }
-        input::ModalCommand::ModalFieldInsertChar(ch) => {
-            ui_state.insert_modal_field_char(ch);
-            true
-        }
-        input::ModalCommand::ModalFieldInsertText(text) => ui_state.insert_modal_field_text(&text),
-        input::ModalCommand::ModalFieldBackspace => {
-            ui_state.backspace_modal_field();
-            true
-        }
-        input::ModalCommand::ModalFieldDelete => {
-            ui_state.delete_modal_field_forward();
-            true
-        }
-        input::ModalCommand::ModalFieldLeft => {
-            ui_state.move_modal_field_left();
-            true
-        }
-        input::ModalCommand::ModalFieldRight => {
-            ui_state.move_modal_field_right();
-            true
-        }
-        input::ModalCommand::ModalFieldHome => {
-            ui_state.move_modal_field_home();
-            true
-        }
-        input::ModalCommand::ModalFieldEnd => {
-            ui_state.move_modal_field_end();
-            true
-        }
-        input::ModalCommand::TakeLoginFallback => ui_state.take_login_fallback_input().is_some(),
-        input::ModalCommand::CloseLoginPicker => ui_state.close_login_picker(),
-        input::ModalCommand::LoginPickerMove { down, visible_rows } => {
+        input::ModalCommand::CloseLogoutPicker => ui_state.close_logout_picker(),
+        input::ModalCommand::LogoutPickerMove { down, visible_rows } => {
             if down {
-                ui_state.login_picker_down(visible_rows)
+                ui_state.logout_picker_down(visible_rows)
             } else {
-                ui_state.login_picker_up(visible_rows)
+                ui_state.logout_picker_up(visible_rows)
             }
         }
         input::ModalCommand::CloseModelPicker => ui_state.close_model_picker(),

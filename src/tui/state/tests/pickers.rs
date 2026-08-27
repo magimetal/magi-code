@@ -21,23 +21,23 @@ fn picker_clamp_resets_empty_lists() {
 }
 
 #[test]
-fn picker_clamp_bounds_selected_past_end_for_all_pickers() {
-    assert_all_picker_clamps(9, 0, 2, (2, 1));
-}
+fn picker_clamp_bounds_selection_to_available_rows() {
+    let mut session = SessionPickerState {
+        rows: vec![session_row("a"), session_row("b")],
+        selected: usize::MAX,
+        focus: SessionPickerFocus::List,
+    };
+    session.clamp();
+    assert_eq!(session.selected, 1);
 
-#[test]
-fn picker_clamp_moves_scroll_up_when_selected_is_above_visible_window_for_all_pickers() {
-    assert_all_picker_clamps(1, 2, 2, (1, 1));
-}
-
-#[test]
-fn picker_clamp_moves_scroll_up_when_selected_is_below_visible_window_for_all_pickers() {
-    assert_all_picker_clamps(2, 0, 2, (2, 1));
-}
-
-#[test]
-fn picker_clamp_treats_zero_visible_rows_as_one_for_all_pickers() {
-    assert_all_picker_clamps(1, 0, 0, (1, 1));
+    let mut skills = SkillsModalState {
+        rows: vec![skill_row("a"), skill_row("b")],
+        selected: usize::MAX,
+        settings_scope: crate::config::SettingsScope::Global,
+        scope_label: "Global".to_string(),
+    };
+    skills.clamp();
+    assert_eq!(skills.selected, 1);
 }
 
 #[test]

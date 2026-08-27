@@ -28,14 +28,60 @@ pub(crate) enum WorkerFinalEvent {
         result: Result<Option<crate::compaction::CompactionResult>, String>,
         activity: CompactionActivityFinal,
     },
-    LoginFinished {
+    OAuthFinished {
+        provider_id: String,
+        result: Result<String, String>,
+    },
+    CustomProviderFinished {
+        provider_id: String,
+        result: Result<String, String>,
+    },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WorkerShutdownPolicy {
+    Cancel,
+    WaitForCompletion,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WorkerFinalEventEffect {
+    None,
+    CustomProviderFinished {
         provider_id: String,
         result: Result<String, String>,
     },
 }
 
 impl WorkerFinalEvent {
-    fn into_tui_event(self) -> TuiEvent {
+    pub(super) fn from_tui_event(event: TuiEvent) -> Option<Self> {
+        Some(match event {
+            TuiEvent::Done => Self::Done,
+            TuiEvent::RunCanceled { prompt } => Self::RunCanceled { prompt },
+            TuiEvent::Error(error) => Self::Error(error),
+            TuiEvent::CompactionFinishedAuthoritative { result, activity } => {
+                Self::CompactionFinished { result, activity }
+            }
+            TuiEvent::OAuthFinished {
+                provider_id,
+                result,
+                ..
+            } => Self::OAuthFinished {
+                provider_id,
+                result,
+            },
+            TuiEvent::CustomProviderFinished {
+                provider_id,
+                result,
+                ..
+            } => Self::CustomProviderFinished {
+                provider_id,
+                result,
+            },
+            _ => return None,
+        })
+    }
+
+    fn into_tui_event(self, worker_id: u64) -> TuiEvent {
         match self {
             Self::Done => TuiEvent::Done,
             Self::RunCanceled { prompt } => TuiEvent::RunCanceled { prompt },
@@ -43,10 +89,19 @@ impl WorkerFinalEvent {
             Self::CompactionFinished { result, activity } => {
                 TuiEvent::CompactionFinishedAuthoritative { result, activity }
             }
-            Self::LoginFinished {
+            Self::OAuthFinished {
                 provider_id,
                 result,
-            } => TuiEvent::LoginFinished {
+            } => TuiEvent::OAuthFinished {
+                worker_id,
+                provider_id,
+                result,
+            },
+            Self::CustomProviderFinished {
+                provider_id,
+                result,
+            } => TuiEvent::CustomProviderFinished {
+                worker_id,
                 provider_id,
                 result,
             },
@@ -153,6 +208,7 @@ pub(super) struct WorkerState {
     pub(super) login_manual: Option<mpsc::Sender<String>>,
     pub(super) outcome: Arc<WorkerOutcomeState>,
     pub(super) outcome_reconciled: bool,
+    pub(super) shutdown_policy: WorkerShutdownPolicy,
     pub(super) steering: crate::agent::steering::AgentSteering,
     pub(super) accepts_steering: bool,
 }
@@ -164,7 +220,7 @@ pub(super) fn send_completion(
 ) {
     outcome.store_final_event(final_event.clone());
     let worker_id = outcome.worker_id();
-    let final_event = final_event.map(|event| Box::new(event.into_tui_event()));
+    let final_event = final_event.map(|event| Box::new(event.into_tui_event(worker_id)));
     match send_critical(
         sender,
         TuiEvent::RunFinished {
@@ -189,11 +245,12 @@ pub(super) fn send_completion(
 pub(super) fn apply_worker_final_event(
     state: &mut state::MissionControlState,
     event: WorkerFinalEvent,
-) {
+) -> WorkerFinalEventEffect {
     match event {
         WorkerFinalEvent::Done => {
             state.finish_assistant_streaming();
             state.status = "run complete".to_string();
+            WorkerFinalEventEffect::None
         }
         WorkerFinalEvent::RunCanceled { prompt } => {
             state.finish_assistant_streaming();
@@ -201,6 +258,7 @@ pub(super) fn apply_worker_final_event(
             state.mark_running_prompt_canceled();
             state.record_canceled_transcript(&preview);
             state.status = format!("canceled: {preview}");
+            WorkerFinalEventEffect::None
         }
         WorkerFinalEvent::Error(error) => {
             state.finish_assistant_streaming();
@@ -211,6 +269,7 @@ pub(super) fn apply_worker_final_event(
             }
             state.record_error_transcript(&error);
             state.status = error;
+            WorkerFinalEventEffect::None
         }
         WorkerFinalEvent::CompactionFinished { result, activity } => {
             state.apply_activity_event(crate::output::ActivityEvent::Started {
@@ -248,24 +307,52 @@ pub(super) fn apply_worker_final_event(
                     state.status = error;
                 }
             }
+            WorkerFinalEventEffect::None
         }
-        WorkerFinalEvent::LoginFinished {
+        WorkerFinalEvent::OAuthFinished {
             provider_id,
             result,
-        } => match result {
-            Ok(message) => {
-                state.clear_active_login();
-                if state.provider == provider_id {
-                    state.provider_ready = true;
+        } => {
+            match result {
+                Ok(message) => {
+                    if state.set_connect_provider_success(&provider_id, message.clone(), false) {
+                        if state.provider == provider_id {
+                            state.provider_ready = true;
+                        }
+                        state.status = message;
+                    }
                 }
-                state.status = message;
+                Err(error) => {
+                    let error = crate::output::redact_sensitive_text(&error);
+                    if state.set_connect_provider_error(error.clone()) {
+                        state.status = error;
+                    }
+                }
             }
-            Err(error) => {
-                state.clear_active_login();
-                state.record_error_transcript(&error);
-                state.status = error;
+            WorkerFinalEventEffect::None
+        }
+        WorkerFinalEvent::CustomProviderFinished {
+            provider_id,
+            result,
+        } => {
+            let result = result
+                .map(|message| crate::output::redact_sensitive_text(&message))
+                .map_err(|error| crate::output::redact_sensitive_text(&error));
+            match &result {
+                Ok(message) => {
+                    let _ = state.set_connect_provider_success(&provider_id, message.clone(), true);
+                    state.status = message.clone();
+                }
+                Err(error) => {
+                    let _ = state.set_connect_provider_error(error.clone());
+                    state.status = error.clone();
+                }
             }
-        },
+            WorkerFinalEventEffect::CustomProviderFinished {
+                provider_id,
+                result,
+            }
+        }
     }
 }
 

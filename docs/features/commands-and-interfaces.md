@@ -53,9 +53,9 @@ Interactive slash commands:
 | Command | Behavior |
 | --- | --- |
 | `/help` | Open the Mission Control help overlay; classic shell reports that it is TUI-only. |
-| `/login` | List login providers in classic shell; open a login provider modal in Mission Control. |
-| `/login openai-codex` | Start OpenAI Codex OAuth. |
-| `/login custom-provider` | Configure a custom OpenAI-compatible provider. |
+| `/login` | List providers in classic shell; open the staged **Connect Provider** modal in Mission Control. |
+| `/login openai-codex` | Start OpenAI Codex OAuth, or select OpenAI Codex in the Mission Control modal. |
+| `/login custom-provider` | Configure custom-provider metadata; the Mission Control form accepts a label, base URL, and optional API-key environment-variable name, never the key value. |
 | `/logout` | List logout-capable providers in classic shell; open a logout provider modal in Mission Control. |
 | `/logout openai-codex` | Remove local OpenAI Codex auth after confirmation/cancel handling. |
 | `/logout anthropic` | Remove only the provider-keyed local `anthropic` auth record after confirmation. It cannot unset or override `ANTHROPIC_API_KEY`, which has highest precedence. |
@@ -77,6 +77,15 @@ Interactive slash commands:
 | `/mcp` | Open the Mission Control MCP server enable/disable modal; classic shell reports that it is TUI-only. Changes persist to settings and take effect on the next magi-code launch, not after an in-process `/new`. |
 | `/system-prompt` | Open a read-only Mission Control modal showing the computed system prompt. |
 | `/quit` | Exit the shell or TUI. |
+
+### Mission Control provider connection
+
+`/login` uses one staged **Connect Provider** modal. Its first stage lists OpenAI Codex, Anthropic, and Custom Provider with current status; `Up`/`Down` selects a row and `Enter` starts setup.
+
+- **OpenAI Codex:** OAuth stays in the modal. `Ctrl-Y` copies the authorization URL; `Ctrl-O` opens it in the browser. Paste the final redirect URL or authorization code into the transient, redacted fallback field and press `Enter`. `Esc` cancels active OAuth.
+- **Anthropic:** The modal shows environment/API-key setup guidance instead of requesting or storing the key.
+- **Custom Provider:** Enter a label, base URL, and optional API-key environment-variable name. The form never accepts the key value. `Tab` and `Shift-Tab` move between fields. Reusing an existing provider id requires explicit replacement confirmation; `Enter` replaces it and `Esc` returns to the form.
+- **Outcomes:** Success closes with `Enter` or `Esc`. An error offers `Enter` to retry, `Backspace` or `Left` to go back, and `Esc` to close. Before Saving, cancel preserves existing credentials and settings; OAuth cancellation stops active OAuth. Saving is non-cancellable once durable custom-provider persistence begins: the modal stays open and reconciles completion.
 
 ### Fast mode behavior
 

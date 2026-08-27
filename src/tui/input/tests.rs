@@ -1325,99 +1325,126 @@ fn ctrl_c_clears_input_then_exits_when_empty() {
 }
 
 #[test]
-fn active_login_exposes_copy_and_open_shortcuts_without_staging_fallback() {
+fn connect_provider_exposes_oauth_copy_and_open_shortcuts_without_staging_fallback() {
     let mut state = MissionControlState::default();
-    state.start_active_login("openai-codex".to_string());
-    state.set_login_instructions("https://example.test/auth".to_string(), "open".to_string());
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_oauth("openai-codex".to_string());
+    state.set_connect_provider_instructions(
+        "https://example.test/auth".to_string(),
+        "open".to_string(),
+    );
 
     assert!(matches!(
         handle_key(
             modified_key(KeyCode::Char('y'), KeyModifiers::CONTROL),
             &mut state
         ),
-        InputAction::CopyLoginUrl
+        InputAction::CopyOAuthUrl
     ));
     assert!(matches!(
         handle_key(
             modified_key(KeyCode::Char('o'), KeyModifiers::CONTROL),
             &mut state
         ),
-        InputAction::OpenLoginUrl
+        InputAction::OpenOAuthUrl
     ));
     assert_eq!(
-        state.modals.active_login.as_ref().unwrap().fallback_input,
+        state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .fallback_input
+            .value(),
         ""
     );
 }
 
 #[test]
-fn active_login_plain_characters_still_stage_manual_fallback() {
+fn connect_provider_oauth_plain_characters_emit_manual_fallback_actions() {
     let mut state = MissionControlState::default();
-    state.start_active_login("openai-codex".to_string());
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_oauth("openai-codex".to_string());
 
-    assert!(matches!(
-        handle_key(key(KeyCode::Char('c')), &mut state),
-        InputAction::None
-    ));
     assert_eq!(
-        state.modals.active_login.as_ref().unwrap().fallback_input,
-        "c"
+        handle_key(key(KeyCode::Char('c')), &mut state),
+        InputAction::InsertConnectProviderChar('c')
+    );
+    assert_eq!(
+        state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .fallback_input
+            .value(),
+        ""
     );
 }
 
 #[test]
-fn shifted_printable_modal_text_entry_inserts_shifted_text() {
-    let mut custom = MissionControlState {
-        prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
-        ..Default::default()
-    };
-    custom.start_custom_provider_setup();
+fn shifted_printable_modal_text_entry_emits_shifted_actions() {
+    let mut custom = MissionControlState::default();
+    custom.open_connect_provider(Vec::new(), None);
+    custom.start_connect_custom_configuration();
     assert_eq!(
         handle_key(
             modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT),
             &mut custom,
         ),
-        InputAction::None
+        InputAction::InsertConnectProviderChar('A')
     );
     assert_eq!(
         handle_key(
             modified_key(KeyCode::Char('1'), KeyModifiers::SHIFT),
             &mut custom,
         ),
-        InputAction::None
+        InputAction::InsertConnectProviderChar('!')
     );
-    assert_eq!(
-        custom.modals.custom_provider_setup.as_ref().unwrap().label,
-        "A!"
+    assert!(
+        custom
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .label
+            .is_empty()
     );
-    assert_eq!(custom.prompt_plain_text(), "draft");
+    assert_eq!(custom.prompt_plain_text(), "");
 
-    let mut login = MissionControlState::default();
-    login.start_active_login("openai-codex".to_string());
+    let mut oauth = MissionControlState::default();
+    oauth.open_connect_provider(Vec::new(), None);
+    oauth.start_connect_oauth("openai-codex".to_string());
     assert_eq!(
         handle_key(
             modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT),
-            &mut login,
+            &mut oauth,
         ),
-        InputAction::None
+        InputAction::InsertConnectProviderChar('A')
     );
     assert_eq!(
         handle_key(
             modified_key(KeyCode::Char('1'), KeyModifiers::SHIFT),
-            &mut login,
+            &mut oauth,
         ),
-        InputAction::None
+        InputAction::InsertConnectProviderChar('!')
     );
-    assert_eq!(
-        login.modals.active_login.as_ref().unwrap().fallback_input,
-        "A!"
+    assert!(
+        oauth
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .fallback_input
+            .is_empty()
     );
 }
 
 #[test]
 fn shift_alt_and_shift_control_modal_text_keys_do_not_insert_text() {
     let mut custom = MissionControlState::default();
-    custom.start_custom_provider_setup();
+    custom.open_connect_provider(Vec::new(), None);
+    custom.start_connect_custom_configuration();
     assert_eq!(
         handle_key(
             modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT | KeyModifiers::ALT),
@@ -1429,23 +1456,30 @@ fn shift_alt_and_shift_control_modal_text_keys_do_not_insert_text() {
         handle_key(
             modified_key(
                 KeyCode::Char('a'),
-                KeyModifiers::SHIFT | KeyModifiers::CONTROL
+                KeyModifiers::SHIFT | KeyModifiers::CONTROL,
             ),
             &mut custom,
         ),
         InputAction::None
     );
     assert_eq!(
-        custom.modals.custom_provider_setup.as_ref().unwrap().label,
+        custom
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .label
+            .value(),
         ""
     );
 
-    let mut login = MissionControlState::default();
-    login.start_active_login("openai-codex".to_string());
+    let mut oauth = MissionControlState::default();
+    oauth.open_connect_provider(Vec::new(), None);
+    oauth.start_connect_oauth("openai-codex".to_string());
     assert_eq!(
         handle_key(
             modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT | KeyModifiers::ALT),
-            &mut login,
+            &mut oauth,
         ),
         InputAction::None
     );
@@ -1453,14 +1487,20 @@ fn shift_alt_and_shift_control_modal_text_keys_do_not_insert_text() {
         handle_key(
             modified_key(
                 KeyCode::Char('a'),
-                KeyModifiers::SHIFT | KeyModifiers::CONTROL
+                KeyModifiers::SHIFT | KeyModifiers::CONTROL,
             ),
-            &mut login,
+            &mut oauth,
         ),
         InputAction::None
     );
     assert_eq!(
-        login.modals.active_login.as_ref().unwrap().fallback_input,
+        oauth
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .fallback_input
+            .value(),
         ""
     );
 }
@@ -1485,28 +1525,28 @@ fn alt_up_down_keybindings_are_context_specific() {
             modified_key(KeyCode::Up, KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::ScrollTranscriptUp)
+        Some(KeyCommand::ScrollTranscriptUp)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Down, KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::ScrollTranscriptDown)
+        Some(KeyCommand::ScrollTranscriptDown)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Up, KeyModifiers::ALT),
             KeyContext::ActivityDetail
         ),
-        Some(TuiAction::ScrollDetailUp)
+        Some(KeyCommand::ScrollDetailUp)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Down, KeyModifiers::ALT),
             KeyContext::ActivityDetail
         ),
-        Some(TuiAction::ScrollDetailDown)
+        Some(KeyCommand::ScrollDetailDown)
     );
 }
 
@@ -1517,28 +1557,28 @@ fn ctrl_shift_left_right_keybindings_are_global_layout_shortcuts() {
             modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::FocusActivityLayout)
+        Some(KeyCommand::FocusActivityLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::FocusTranscriptLayout)
+        Some(KeyCommand::FocusTranscriptLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
             KeyContext::ActivityTree
         ),
-        Some(TuiAction::FocusActivityLayout)
+        Some(KeyCommand::FocusActivityLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
             KeyContext::ActivityTree
         ),
-        Some(TuiAction::FocusTranscriptLayout)
+        Some(KeyCommand::FocusTranscriptLayout)
     );
 }
 
@@ -1549,28 +1589,28 @@ fn alt_left_right_keybindings_remain_global_layout_aliases() {
             modified_key(KeyCode::Right, KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::FocusActivityLayout)
+        Some(KeyCommand::FocusActivityLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Left, KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::FocusTranscriptLayout)
+        Some(KeyCommand::FocusTranscriptLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Right, KeyModifiers::ALT),
             KeyContext::ActivityTree
         ),
-        Some(TuiAction::FocusActivityLayout)
+        Some(KeyCommand::FocusActivityLayout)
     );
     assert_eq!(
         action_for_key(
             modified_key(KeyCode::Left, KeyModifiers::ALT),
             KeyContext::ActivityTree
         ),
-        Some(TuiAction::FocusTranscriptLayout)
+        Some(KeyCommand::FocusTranscriptLayout)
     );
 }
 
@@ -1691,8 +1731,8 @@ fn active_modals_ignore_layout_shortcuts() {
         super::super::state::TuiLayoutMode::TranscriptFocused
     );
 
-    let mut login = MissionControlState::default();
-    login.open_login_picker(
+    let mut connect = MissionControlState::default();
+    connect.open_connect_provider(
         vec![super::super::state::LoginProviderEntry {
             id: "openai-codex".into(),
             label: "OpenAI Codex".into(),
@@ -1700,19 +1740,19 @@ fn active_modals_ignore_layout_shortcuts() {
             status: String::new(),
         }],
         None,
-        1,
     );
-    handle_key(modal_key, &mut login);
+    handle_key(modal_key, &mut connect);
     assert_eq!(
-        login.layout_mode,
+        connect.layout_mode,
         super::super::state::TuiLayoutMode::TranscriptFocused
     );
 
-    let mut active_login = MissionControlState::default();
-    active_login.start_active_login("openai-codex".into());
-    handle_key(modal_key, &mut active_login);
+    let mut oauth = MissionControlState::default();
+    oauth.open_connect_provider(Vec::new(), None);
+    oauth.start_connect_oauth("openai-codex".into());
+    handle_key(modal_key, &mut oauth);
     assert_eq!(
-        active_login.layout_mode,
+        oauth.layout_mode,
         super::super::state::TuiLayoutMode::TranscriptFocused
     );
 
@@ -2655,7 +2695,7 @@ fn logout_picker_escape_cancels_without_provider_selection() {
     let action = handle_key(key(KeyCode::Esc), &mut state);
 
     assert!(matches!(action, InputAction::None));
-    assert!(state.modals.login_picker.is_none());
+    assert!(state.modals.logout_picker.is_none());
 }
 
 #[test]
@@ -2677,13 +2717,13 @@ fn logout_picker_up_down_navigation_scrolls_and_selects_logout_provider() {
             InputAction::None
         ));
     }
-    let picker = state.modals.login_picker.as_ref().unwrap();
+    let picker = state.modals.logout_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 11);
     assert!(matches!(
         handle_key(key(KeyCode::Up), &mut state),
         InputAction::None
     ));
-    let picker = state.modals.login_picker.as_ref().unwrap();
+    let picker = state.modals.logout_picker.as_ref().unwrap();
     assert_eq!(picker.selected, 10);
 
     let action = handle_key(key(KeyCode::Enter), &mut state);
@@ -2691,42 +2731,7 @@ fn logout_picker_up_down_navigation_scrolls_and_selects_logout_provider() {
     assert!(
         matches!(action, InputAction::SelectLogoutProvider(provider) if provider == "provider-10")
     );
-    assert!(state.modals.login_picker.is_none());
-}
-
-#[test]
-fn login_picker_uses_actual_viewport_to_keep_selection_visible() {
-    let mut state = MissionControlState::default();
-    let entries = (0..6)
-        .map(|index| super::super::state::LoginProviderEntry {
-            id: format!("provider-{index}"),
-            label: format!("Provider {index}"),
-            description: "test provider".to_string(),
-            status: "available".to_string(),
-        })
-        .collect::<Vec<_>>();
-    state.open_login_picker(entries, None, 2);
-
-    for _ in 0..3 {
-        assert!(matches!(
-            handle_key_with_all_viewports(
-                key(KeyCode::Down),
-                &mut state,
-                KeyViewports {
-                    login_picker: Some(PickerViewport { visible_rows: 2 }),
-                    ..KeyViewports::default()
-                },
-                &[]
-            ),
-            InputAction::None
-        ));
-    }
-
-    let picker = state.modals.login_picker.as_ref().unwrap();
-    assert_eq!(picker.selected, 3);
-    let offset = state.scroll_offset(&state.scroll_views.login_picker);
-    assert!(picker.selected >= offset);
-    assert!(picker.selected < offset + 2);
+    assert!(state.modals.logout_picker.is_none());
 }
 
 #[test]
@@ -2748,7 +2753,7 @@ fn logout_picker_uses_actual_viewport_to_keep_selection_visible() {
                 key(KeyCode::Down),
                 &mut state,
                 KeyViewports {
-                    login_picker: Some(PickerViewport { visible_rows: 2 }),
+                    logout_picker: Some(PickerViewport { visible_rows: 2 }),
                     ..KeyViewports::default()
                 },
                 &[]
@@ -2757,8 +2762,9 @@ fn logout_picker_uses_actual_viewport_to_keep_selection_visible() {
         ));
     }
 
-    let picker = state.modals.login_picker.as_ref().unwrap();
-    let offset = state.scroll_offset(&state.scroll_views.login_picker);
+    let picker = state.modals.logout_picker.as_ref().unwrap();
+    assert_eq!(picker.selected, 3);
+    let offset = state.scroll_offset(&state.scroll_views.logout_picker);
     assert!(picker.selected >= offset);
     assert!(picker.selected < offset + 2);
 }
@@ -2828,7 +2834,7 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
             modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::CycleThinkingLevel)
+        Some(KeyCommand::CycleThinkingLevel)
     );
     assert_eq!(
         action_for_key(
@@ -2852,7 +2858,7 @@ fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_s
             modified_key(KeyCode::BackTab, KeyModifiers::SHIFT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::CyclePrimaryAgent)
+        Some(KeyCommand::CyclePrimaryAgent)
     );
 }
 
@@ -2863,7 +2869,7 @@ fn alt_m_opens_set_model_picker() {
             modified_key(KeyCode::Char('m'), KeyModifiers::ALT),
             KeyContext::Prompt
         ),
-        Some(TuiAction::OpenSetModel)
+        Some(KeyCommand::OpenSetModel)
     );
 }
 
@@ -3815,12 +3821,14 @@ fn logout_confirmation_keys_confirm_cancel_and_own_input() {
 }
 
 #[test]
-fn custom_provider_replacement_keys_confirm_cancel_and_own_input() {
+fn connect_provider_replacement_keys_confirm_cancel_and_own_input() {
     let mut state = MissionControlState {
         prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
         ..Default::default()
     };
-    state.open_custom_provider_replacement_confirmation(
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_custom_configuration();
+    state.open_connect_provider_replacement_confirmation(
         "custom-local".to_string(),
         "Old Local".to_string(),
         "New Local".to_string(),
@@ -3830,83 +3838,117 @@ fn custom_provider_replacement_keys_confirm_cancel_and_own_input() {
 
     assert_eq!(
         handle_key(key(KeyCode::Enter), &mut state),
-        InputAction::ConfirmCustomProviderReplacement
+        InputAction::ConfirmConnectProviderReplacement
     );
     assert!(
         state
             .modals
-            .custom_provider_replacement_confirmation
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .replacement
             .is_some()
     );
     assert_eq!(state.prompt_plain_text(), "draft");
 
     assert_eq!(
         handle_key(key(KeyCode::Esc), &mut state),
-        InputAction::CancelCustomProviderReplacement
+        InputAction::CancelConnectProviderReplacement
     );
-    assert!(
-        state
-            .modals
-            .custom_provider_replacement_confirmation
-            .is_none()
-    );
+    assert!(state.modals.connect_provider.is_some());
     assert_eq!(state.prompt_plain_text(), "draft");
 }
 
 #[test]
-fn custom_provider_setup_keys_edit_setup_only_and_submit_or_cancel() {
+fn connect_provider_custom_keys_emit_edit_and_submit_actions() {
     let mut state = MissionControlState {
         prompt_editor: crate::tui::state::PromptEditor::new("draft", 0),
         ..Default::default()
     };
-    state.start_custom_provider_setup();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_custom_configuration();
 
     assert_eq!(
         handle_key(key(KeyCode::Char('L')), &mut state),
-        InputAction::None
+        InputAction::InsertConnectProviderChar('L')
     );
-    assert_eq!(
-        state.modals.custom_provider_setup.as_ref().unwrap().label,
-        "L".to_string()
+    assert!(
+        state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .label
+            .is_empty()
     );
+    state.insert_modal_field_char('L');
     assert_eq!(state.prompt_plain_text(), "draft");
+
     assert_eq!(
         handle_key(key(KeyCode::Backspace), &mut state),
-        InputAction::None
+        InputAction::BackspaceConnectProviderField
     );
-    assert_eq!(
-        state.modals.custom_provider_setup.as_ref().unwrap().label,
-        ""
+    state.backspace_modal_field();
+    assert!(
+        state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .label
+            .is_empty()
     );
     assert_eq!(
         handle_key(key(KeyCode::Enter), &mut state),
-        InputAction::SubmitCustomProviderSetupStep
+        InputAction::SubmitConnectProviderStep
     );
     assert_eq!(
         handle_key(key(KeyCode::Esc), &mut state),
-        InputAction::CancelLogin
+        InputAction::CancelConnectProvider
     );
-    assert!(state.modals.custom_provider_setup.is_some());
+    assert!(state.modals.connect_provider.is_some());
     assert_eq!(state.prompt_plain_text(), "draft");
 }
 
 #[test]
-fn modal_fields_support_cursor_editing_and_unicode() {
+fn modal_fields_emit_cursor_editing_and_unicode_actions() {
     let mut state = MissionControlState::default();
-    state.start_custom_provider_setup();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_custom_configuration();
     for ch in "a界c".chars() {
-        handle_key(key(KeyCode::Char(ch)), &mut state);
+        assert_eq!(
+            handle_key(key(KeyCode::Char(ch)), &mut state),
+            InputAction::InsertConnectProviderChar(ch)
+        );
     }
-    handle_key(key(KeyCode::Left), &mut state);
-    handle_key(key(KeyCode::Char('🙂')), &mut state);
-    handle_key(key(KeyCode::Home), &mut state);
-    handle_key(key(KeyCode::Delete), &mut state);
-    handle_key(key(KeyCode::End), &mut state);
-    handle_key(key(KeyCode::Backspace), &mut state);
+    assert_eq!(
+        handle_key(key(KeyCode::Left), &mut state),
+        InputAction::MoveConnectProviderFieldLeft
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Char('🙂')), &mut state),
+        InputAction::InsertConnectProviderChar('🙂')
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Home), &mut state),
+        InputAction::MoveConnectProviderFieldHome
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Delete), &mut state),
+        InputAction::DeleteConnectProviderField
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::End), &mut state),
+        InputAction::MoveConnectProviderFieldEnd
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Backspace), &mut state),
+        InputAction::BackspaceConnectProviderField
+    );
 
-    let field = &state.modals.custom_provider_setup.as_ref().unwrap().label;
-    assert_eq!(field.value(), "界🙂");
-    assert_eq!(field.cursor(), 2);
+    let field = &state.modals.connect_provider.as_ref().unwrap().label;
+    assert!(field.is_empty());
+    assert_eq!(field.cursor(), 0);
 }
 
 #[test]
@@ -3916,46 +3958,73 @@ fn modal_paste_normalizes_lines_without_touching_prompt_or_status() {
         status: "waiting for OAuth input".to_string(),
         ..Default::default()
     };
-    state.start_active_login("openai-codex".to_string());
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_oauth("openai-codex".to_string());
 
-    assert_eq!(
-        handle_paste_with_viewport("first\r\nsecond\n界", &mut state, None, &[]),
-        InputAction::None
-    );
+    let action = handle_paste_with_viewport("first\r\nsecond\n界", &mut state, None, &[]);
+    let InputAction::InsertConnectProviderText(text) = action else {
+        panic!("expected typed modal paste action");
+    };
+    assert_eq!(format!("{text:?}"), "<redacted>");
+    state.insert_modal_field_text(&text.into_inner());
 
-    let login = state.modals.active_login.as_ref().unwrap();
-    assert_eq!(login.fallback_input.value(), "first second 界");
+    let oauth = state.modals.connect_provider.as_ref().unwrap();
+    assert_eq!(oauth.fallback_input.value(), "first second 界");
     assert_eq!(state.prompt_plain_text(), "draft");
     assert_eq!(state.status, "waiting for OAuth input");
 }
 
 #[test]
-fn tab_controls_custom_provider_steps_without_entering_field_text() {
+fn tab_controls_custom_provider_fields_without_entering_field_text() {
     let mut state = MissionControlState::default();
-    state.start_custom_provider_setup();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_custom_configuration();
     assert_eq!(
         handle_key(key(KeyCode::Tab), &mut state),
-        InputAction::SubmitCustomProviderSetupStep
+        InputAction::FocusNextConnectProviderField
     );
-    assert!(
+    assert_eq!(
         state
             .modals
-            .custom_provider_setup
+            .connect_provider
             .as_ref()
             .unwrap()
-            .label
-            .is_empty()
+            .selected_field,
+        crate::tui::state::ConnectProviderField::Label
+    );
+    state.connect_provider_next_field();
+    assert_eq!(
+        state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .selected_field,
+        crate::tui::state::ConnectProviderField::BaseUrl
     );
 
-    state.modals.custom_provider_setup.as_mut().unwrap().step =
-        crate::tui::state::CustomProviderSetupStep::BaseUrl;
     assert_eq!(
         handle_key(key(KeyCode::BackTab), &mut state),
-        InputAction::None
+        InputAction::FocusPreviousConnectProviderField
     );
     assert_eq!(
-        state.modals.custom_provider_setup.as_ref().unwrap().step,
-        crate::tui::state::CustomProviderSetupStep::Label
+        state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .selected_field,
+        crate::tui::state::ConnectProviderField::BaseUrl
+    );
+    state.connect_provider_previous_field();
+    assert_eq!(
+        state
+            .modals
+            .connect_provider
+            .as_ref()
+            .unwrap()
+            .selected_field,
+        crate::tui::state::ConnectProviderField::Label
     );
 }
 
@@ -4057,4 +4126,18 @@ fn alt_c_release_does_not_cancel_running_prompt() {
     );
 
     assert!(matches!(handle_key(key, &mut state), InputAction::None));
+}
+
+#[test]
+fn saving_connect_provider_ignores_escape_until_worker_finishes() {
+    let mut state = MissionControlState::default();
+    state.open_connect_provider(Vec::new(), None);
+    state.start_connect_custom_configuration();
+    state.set_connect_provider_saving("local-ai".to_string());
+
+    assert_eq!(handle_key(key(KeyCode::Esc), &mut state), InputAction::None);
+    assert_eq!(
+        state.modals.connect_provider.as_ref().unwrap().stage,
+        crate::tui::state::ConnectProviderStage::Saving
+    );
 }

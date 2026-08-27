@@ -22,6 +22,15 @@ During readiness, one normal prompt can be accepted. The accepted prompt is immu
 
 If an execution-critical startup item fails, Mission Control restores the terminal, exits nonzero, and never runs the queued prompt. The one-item startup queue is separate from active-run steering. For non-interactive use, pipes, or automation, use `--print`.
 
+### Provider connection
+
+`/login` opens one staged **Connect Provider** modal. Its first stage lists OpenAI Codex, Anthropic, and Custom Provider with current status; `Up`/`Down` selects a row and `Enter` starts setup.
+
+- **OpenAI Codex:** OAuth stays in the modal. `Ctrl-Y` copies the authorization URL; `Ctrl-O` opens it in the browser. Paste the final redirect URL or authorization code into the transient, redacted fallback field and press `Enter`. `Esc` cancels active OAuth.
+- **Anthropic:** The modal shows environment/API-key setup guidance instead of requesting or storing the key.
+- **Custom Provider:** Enter a label, base URL, and optional API-key environment-variable name. The form never accepts the key value. `Tab` and `Shift-Tab` move between fields. Reusing an existing provider id requires explicit replacement confirmation; `Enter` replaces it and `Esc` returns to the form.
+- **Outcomes:** Success closes with `Enter` or `Esc`. An error offers `Enter` to retry, `Backspace` or `Left` to go back, and `Esc` to close. Before Saving, cancel preserves existing credentials and settings; OAuth cancellation stops active OAuth. Saving is non-cancellable once durable custom-provider persistence begins: the modal stays open and reconciles completion.
+
 ### Prompt editing and paste
 
 Mission Control uses one `PromptEditor` backed by a canonical `tui-textarea-2` `TextArea`. The dependency is pinned as:
@@ -70,7 +79,8 @@ When tool-call hooks are enabled and `hooks.show_in_tui` is `true`, matching bef
 | `Left` / `Right` | Move the prompt cursor by character when Prompt is focused. |
 | `Up` / `Down` | Route by focused pane or active modal/autocomplete: in Prompt, move the cursor vertically; elsewhere, scroll or move the focused selection. |
 | `Mouse wheel over Prompt` | No-op; the prompt editor is navigated with cursor keys. |
-| `Ctrl-Z` / `Ctrl-Y` | Undo or redo a prompt edit when Prompt is focused. Higher-priority modal bindings retain precedence. |
+| `Ctrl-Z` / `Ctrl-Y` | Undo or redo a prompt edit when Prompt is focused; in Codex OAuth, `Ctrl-Y` copies the authorization URL. |
+| `Ctrl-O` | Open the Codex OAuth URL in the browser while the Connect Provider modal is in its OAuth stage. |
 | `Ctrl-Left` / `Ctrl-Right` | Move the prompt cursor by word. |
 | `Ctrl-Backspace` / `Ctrl-Delete` | Delete the previous or next prompt word. |
 | `Shift-Arrow` | Extend the prompt selection with the arrow direction. |
@@ -81,9 +91,9 @@ When tool-call hooks are enabled and `hooks.show_in_tui` is `true`, matching bef
 | `Alt-2` | Focus Selected Activity Detail. Plain `Up` / `Down` scroll activity detail. |
 | `Alt-A` | Hide or show the entire Activity column. Hiding moves Activity focus to Transcript; showing does not change the current focus. This display-only choice is not persisted. |
 | `Alt-P` | Focus Prompt and close help. Subsequent typing edits the prompt. |
-| `Esc` | Focus prompt, close help/modal, or cancel active modal action. |
-| `Tab` | Accept autocomplete suggestions when visible. In the `/sessions` modal, move focus between session list and preview. |
-| `Shift-Tab` | Cycle primary-agent selection normally. In the `/sessions` modal, move focus back to the session list when the terminal delivers `BackTab`; terminal-dependent. |
+| `Esc` | Focus prompt, close help/modal, or cancel active modal action. For provider connection, before Saving, cancel preserves existing credentials and settings; OAuth cancellation stops active OAuth. Saving is non-cancellable once durable custom-provider persistence begins: the modal stays open and reconciles completion. |
+| `Tab` | Accept autocomplete suggestions when visible. In the Connect Provider custom-provider form, move to the next field; in the `/sessions` modal, move focus between session list and preview. |
+| `Shift-Tab` | Cycle primary-agent selection normally; in the Connect Provider custom-provider form, move to the previous field; in the `/sessions` modal, move focus back to the session list when the terminal delivers `BackTab`; terminal-dependent. |
 | `Alt-T` | Cycle the active model's thinking level and persist it. Unsupported providers/models show a diagnostic and keep provider defaults. |
 | `Ctrl-T` | Compatibility alias: focus Activity Tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Switch to activity-focused columns, or restore transcript-focused columns. `Alt-Right` / `Alt-Left` remain secondary aliases where terminals deliver them. |
@@ -94,10 +104,6 @@ When tool-call hooks are enabled and `hooks.show_in_tui` is `true`, matching bef
 | Terminal paste | Route explicit `Crossterm Event::Paste` input, or the Windows text-burst fallback, through the prompt normalization and limit policy above. |
 
 During a running prompt, the prompt upper-left border shows `[Alt-C] to cancel` next to the activity/status label while cancellation is still actionable. Cancellation stops at the next safe runtime boundary; an already-started blocking provider request or tool may finish its current blocking call before Mission Control reports the run as settled and accepts the next prompt.
-
-
-During OpenAI Codex login, Mission Control shows wrapped OAuth instructions in a modal. `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, and pasted fallback input is treated as transient/redacted.
-
 
 The Activity tree and Selected Activity Detail panes show tool and subagent lifecycle state. Generic diff activity output remains available in Selected Activity Detail. Footer branch status, `#git-status` context injection, and Git-aware autocomplete remain available; Mission Control does not expose a separate Git list or diff pane.
 
