@@ -16,6 +16,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed daemon-managed Chromium processes remaining after browser tool close, cancellation, errors, or session shutdown by releasing only the named browser instance owned by magi-code on Unix.
+- Fixed cross-server MCP contention by releasing the shared manager lock before blocking tool requests while keeping same-server calls safely serialized.
+
 ### Documentation
 
 - Consolidated redundant tests under canonical owners, strengthened session metadata failure-outcome coverage, and documented the applied risk-based cleanup.
