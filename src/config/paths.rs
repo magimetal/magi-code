@@ -66,6 +66,29 @@ impl McPaths {
         Ok(paths)
     }
 
+    /// Resolves the storage root without migration or filesystem creation.
+    pub(crate) fn resolve_read_only() -> anyhow::Result<Self> {
+        let root = match env::var_os(MC_HOME_ENV) {
+            Some(value) => {
+                if value.is_empty() {
+                    anyhow::bail!("{MC_HOME_ENV} must be an absolute directory path, not empty");
+                }
+                let root = PathBuf::from(value);
+                if !root.is_absolute() {
+                    anyhow::bail!("{MC_HOME_ENV} must be an absolute directory path");
+                }
+                validate_read_only_mc_home(&root)?;
+                root
+            }
+            None => dirs::home_dir()
+                .map(|home| home.join(".magi-code"))
+                .ok_or_else(|| {
+                    anyhow::anyhow!("could not resolve home directory for ~/.magi-code")
+                })?,
+        };
+        Ok(Self::from_root(root))
+    }
+
     pub fn from_root(root: PathBuf) -> Self {
         Self {
             cache: root.join("cache"),
@@ -94,6 +117,15 @@ impl McPaths {
         crate::sessions::prepare_session_root(&self.sessions)?;
         fs::create_dir_all(&self.checkpoints)?;
         Ok(())
+    }
+}
+
+fn validate_read_only_mc_home(root: &Path) -> anyhow::Result<()> {
+    match fs::symlink_metadata(root) {
+        Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
+        Ok(_) => anyhow::bail!("{MC_HOME_ENV} must point to a directory"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => anyhow::bail!("{MC_HOME_ENV} could not be inspected"),
     }
 }
 
@@ -490,5 +522,37 @@ mod tests {
                 .join(format!(".magi-code.tmp-{}", std::process::id()))
                 .exists()
         );
+    }
+    #[test]
+    fn resolve_read_only_rejects_existing_mc_home_file_without_path_leak() {
+        let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let env_guard = crate::test_support::env::env_lock();
+        let temp = TempDir::new().unwrap();
+        let canary = temp.path().join("mc-home-private-canary");
+        fs::write(&canary, "not a directory").unwrap();
+        env_guard.set_var("MC_HOME", &canary);
+
+        let error = McPaths::resolve_read_only().unwrap_err().to_string();
+
+        assert_eq!(error, "MC_HOME must point to a directory");
+        assert!(!error.contains("mc-home-private-canary"));
+    }
+
+    #[test]
+    fn resolve_read_only_does_not_create_or_migrate_storage() {
+        let _mc_home = EnvVarSnapshot::capture("MC_HOME");
+        let env_guard = crate::test_support::env::env_lock();
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("new-root");
+        let legacy = temp.path().join(".mc");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("settings.json"), "legacy").unwrap();
+        env_guard.set_var("MC_HOME", &root);
+
+        let paths = McPaths::resolve_read_only().unwrap();
+
+        assert_eq!(paths.root, root);
+        assert!(!paths.root.exists());
+        assert!(legacy.exists());
     }
 }

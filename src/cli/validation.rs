@@ -1,4 +1,4 @@
-use super::{AppError, AppResult, CliArgs};
+use super::{AppError, AppResult, CliArgs, CliCommand, SessionsCommand};
 use std::io::{self, IsTerminal};
 
 fn usage_error(message: impl Into<String>) -> AppError {
@@ -61,6 +61,32 @@ pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
             "subcommands do not accept trailing PROMPT arguments",
         ));
     }
+    if let Some(CliCommand::Sessions {
+        command:
+            SessionsCommand::MeasureCompression {
+                model,
+                max_files,
+                max_bytes,
+            },
+    }) = args.command.as_ref()
+    {
+        if !crate::tool_output_measurement::is_valid_measurement_model(model) {
+            return Err(usage_error(
+                "measure-compression --model must name a supported openai-codex text model",
+            ));
+        }
+        if !crate::tool_output_measurement::MeasurementLimits::is_valid_file_count(*max_files) {
+            return Err(usage_error(
+                "measure-compression --max-files must be between 1 and 10000",
+            ));
+        }
+        if !crate::tool_output_measurement::MeasurementLimits::is_valid_byte_limit(*max_bytes) {
+            return Err(usage_error(
+                "measure-compression --max-bytes must be between 1048576 and 1073741824",
+            ));
+        }
+    }
+
     Ok(())
 }
 
