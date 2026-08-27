@@ -244,12 +244,8 @@ fn active_login_modal_wraps_long_oauth_url_and_shows_keyboard_actions() {
     assert!(rendered.contains("[Ctrl-O] open browser"));
     assert!(rendered.contains("Manual fallback input is transient and redacted."));
     assert!(rendered.contains("[Enter] submit fallback"));
-    let fallback_submit = find_text(terminal.backend().buffer(), "[Enter]>")
-        .expect("fallback placeholder [Enter] rendered");
-    assert_eq!(
-        terminal.backend().buffer()[fallback_submit].fg,
-        MissionControlTheme::default().text_dim()
-    );
+    assert!(rendered.contains("OAuth redirect or code • editing"));
+    assert!(rendered.contains("paste redirect URL or authorization code"));
     assert!(rendered.contains("originator=pi"));
     assert_eq!(rendered.matches("https://auth.openai.com").count(), 1);
 }
@@ -260,7 +256,7 @@ fn custom_provider_setup_modal_shows_steps_preview_and_optional_no_auth_copy() {
     state.start_custom_provider_setup();
     {
         let setup = state.modals.custom_provider_setup.as_mut().unwrap();
-        setup.label = "Local Llama".to_string();
+        setup.label.set_value("Local Llama");
         setup.provider_id = Some("local-llama".to_string());
         setup.step = CustomProviderSetupStep::ApiKeyEnvVar;
         setup.error = Some("API key environment variable name must match".to_string());
@@ -280,7 +276,7 @@ fn custom_provider_setup_modal_shows_steps_preview_and_optional_no_auth_copy() {
     assert!(rendered.contains("Set up custom provider"));
     assert!(rendered.contains("Step 3/3 API key environment variable"));
     assert!(rendered.contains("Provider ID: local-llama"));
-    assert!(rendered.contains("Optional. Leave blank"));
+    assert!(rendered.contains("Optional. Enter a variable name only"));
     assert!(rendered.contains("API key not required"));
     assert!(rendered.contains("Error: API key environment variable name must match"));
     assert!(!rendered.contains("| API_KEY"));

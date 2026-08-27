@@ -105,7 +105,7 @@ fn accepted_prompt_key_burst_text(
     state: &state::MissionControlState,
     text: String,
 ) -> Option<String> {
-    input::prompt_accepts_paste(state).then_some(text)
+    input::input_accepts_paste(state).then_some(text)
 }
 
 #[inline]
@@ -130,7 +130,10 @@ fn apply_prompt_key_burst_event(
             true
         }
         TerminalInputEvent::KeyBurstTooLarge => {
-            if input::prompt_accepts_paste(state) {
+            if input::modal_field_accepts_paste(state) {
+                state.status = "pasted modal input is too large".to_string();
+                true
+            } else if input::prompt_accepts_paste(state) {
                 state.status = state::PROMPT_TOO_LARGE_STATUS.to_string();
                 true
             } else {
@@ -1586,6 +1589,33 @@ pub(super) mod tests {
         assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Changed);
         assert!(state.prompt_plain_text().is_empty());
         assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Unchanged);
+    }
+
+    #[test]
+    fn accepted_modal_burst_uses_single_line_normalization() {
+        let mut state = state::MissionControlState {
+            prompt_editor: state::PromptEditor::new("draft", 0),
+            ..Default::default()
+        };
+        state.start_custom_provider_setup();
+        assert!(apply_prompt_key_burst_event(
+            TerminalInputEvent::KeyBurst("Local\r\nProvider".to_string()),
+            &mut state,
+            test_area(),
+            &[],
+        ));
+
+        assert_eq!(
+            state
+                .modals
+                .custom_provider_setup
+                .as_ref()
+                .unwrap()
+                .label
+                .value(),
+            "Local Provider"
+        );
+        assert_eq!(state.prompt_plain_text(), "draft");
     }
 
     #[test]
