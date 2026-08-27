@@ -15,6 +15,21 @@
 Do not read Cargo credentials, use `--allow-dirty`, run `cargo publish` during metadata preparation, or document `main` as a normal install target.
 
 
+## Release `v0.70.1`
+
+`v0.70.1` is a patch release dated `2026-08-27`. It improves runtime performance and durability across skill discovery, checkpoint persistence, session replay, context projection, repository mapping, and repeated setup paths; it also fixes browser-process cleanup and cross-server MCP contention.
+
+Before publication and tagging:
+
+1. Confirm `Cargo.toml` and `Cargo.lock` report `0.70.1`, the changelog section is dated `2026-08-27`, and the README exact install guidance matches.
+2. Confirm lazy skill reads remain bounded and no-follow, checkpoint records remain durable and recover torn tails, reused replay/projection/setup state preserves invalidation and diagnostics, repository-map caching preserves output, browser cleanup releases only magi-code's named instance, and MCP calls remain serialized per server without cross-server lock contention.
+3. Run `cargo fmt --check`, `cargo check --locked`, `cargo check --release --locked`, `cargo test --quiet --locked`, `cargo clippy --locked -- -D warnings`, `cargo run --locked --bin magi-code -- --help`, and `cargo run --locked --bin magi-code -- --version`; require `magi-code 0.70.1` and no `--update`.
+4. Package and inspect the exact `magi-code 0.70.1` archive, classify secret-scan results, install from its extracted source with Cargo's default release mode into isolated root/target directories, verify help/exact version/no `--update`, safely clean the temporary directories, and run `cargo publish --dry-run --locked`.
+5. Publish exact `magi-code 0.70.1` once; verify crates.io and isolated exact-version installation before creating immutable `v0.70.1` and a reviewed GitHub Release.
+
+Preserve Apache License 2.0 plus Commons Clause source-available/non-OSI wording and `license-file = "LICENSE"`.
+
+
 ## Release `v0.70.0`
 
 `v0.70.0` is a minor release dated `2026-08-27`. It adds per-subagent tool restrictions and read-only session compression measurement, replaces Mission Control provider login with a staged connection flow, and includes internal ownership splits, deterministic test fixes, transcript spacing, and a corrected strict `web_extract` schema.

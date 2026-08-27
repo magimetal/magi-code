@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.70.1] - 2026-08-27
+
 ### Changed
 
 - Changed skill discovery to retain metadata-only descriptors and defer complete `SKILL.md` loading to bounded, no-follow `read skill://<name>` requests.
