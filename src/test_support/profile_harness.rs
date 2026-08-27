@@ -2109,6 +2109,90 @@ fn seed_startup_fixture() -> anyhow::Result<(TempDir, McPaths, PathBuf)> {
     Ok((temp, paths, repo_root))
 }
 
+struct SkillDiscoveryFixture {
+    _temp: TempDir,
+    roots: SkillRoots,
+    expected_skills: usize,
+    aggregate_body_bytes: u64,
+    first_read_skill: String,
+}
+
+fn seed_skill_discovery_fixture() -> anyhow::Result<SkillDiscoveryFixture> {
+    let temp = TempDir::new()?;
+    let root = temp.path().join("skills");
+    let mut aggregate_body_bytes = 0u64;
+
+    let mut write_skill = |relative_dir: &str, frontmatter: &str, body: Vec<u8>| {
+        let directory = root.join(relative_dir);
+        fs::create_dir_all(&directory)?;
+        let mut content = frontmatter.as_bytes().to_vec();
+        content.extend_from_slice(&body);
+        aggregate_body_bytes = aggregate_body_bytes.saturating_add(body.len() as u64);
+        fs::write(directory.join("SKILL.md"), content)?;
+        anyhow::Ok(())
+    };
+
+    write_skill(
+        "small",
+        "---\ndescription: Small synthetic skill\n---\n",
+        b"# Small\n".to_vec(),
+    )?;
+    for index in 0..24 {
+        write_skill(
+            &format!("empty-group/empty-{index:02}"),
+            "---\ndescription: Empty-body fixture\n---\n",
+            Vec::new(),
+        )?;
+    }
+    for index in 0..24 {
+        write_skill(
+            &format!("representative-group/representative-{index:02}"),
+            "---\ndescription: Representative-body fixture\n---\n",
+            vec![b'r'; 8 * 1024],
+        )?;
+    }
+    for index in 0..4 {
+        let frontmatter = "---\ndescription: Near-limit fixture\n---\n";
+        let body_len = crate::skills::DISCOVERY_SKILL_MAX_BYTES as usize - frontmatter.len();
+        write_skill(
+            &format!("near-group/near-{index}"),
+            frontmatter,
+            vec![b'n'; body_len],
+        )?;
+    }
+    write_skill(
+        "disabled",
+        "---\ndescription: Disabled mixed fixture\n---\n",
+        b"disabled body".to_vec(),
+    )?;
+    write_skill("mixed-a/collision", "", b"first collision".to_vec())?;
+    write_skill("mixed-b/collision", "", b"second collision".to_vec())?;
+    write_skill("malformed", "---\nbad-line\n", b"malformed body".to_vec())?;
+    write_skill(
+        "oversized",
+        "",
+        vec![b'x'; crate::skills::DISCOVERY_SKILL_MAX_BYTES as usize + 1],
+    )?;
+
+    Ok(SkillDiscoveryFixture {
+        roots: SkillRoots {
+            mc_skills: root,
+            repo_skills: temp.path().join("missing-repo"),
+            legacy_agents_skills: temp.path().join("missing-legacy"),
+            additional_paths: Vec::new(),
+        },
+        _temp: temp,
+        expected_skills: 55,
+        aggregate_body_bytes,
+        first_read_skill: "near-0".to_string(),
+    })
+}
+
+fn discover_skills_once(roots: &SkillRoots) -> u64 {
+    let discovery = black_box(discover_skills(black_box(roots)));
+    black_box((discovery.skills.len() + discovery.diagnostics.len()) as u64)
+}
+
 fn startup_discovery_once(paths: &McPaths, repo_root: &Path) -> anyhow::Result<u64> {
     let settings = read_settings(paths)?;
     let instructions = discover_agents_with_additional_markdown(
@@ -3291,6 +3375,46 @@ fn profile_cpu_startup_discovery() {
         "target/profiling/issue-48/startup-discovery",
         || startup_discovery_once(&paths, &repo_root).expect("startup discovery"),
     );
+    assert!(result.metric_value > 0);
+    result.print();
+}
+
+#[test]
+#[ignore = "CPU profiling harness; run explicitly with --ignored --nocapture"]
+fn profile_cpu_discover_skills() {
+    let fixture = seed_skill_discovery_fixture().expect("seed skill discovery fixture");
+    let discovery = discover_skills(&fixture.roots);
+    assert_eq!(discovery.skills.len(), fixture.expected_skills);
+    assert_eq!(discovery.diagnostics.len(), 3);
+
+    let runtime = ToolRuntime::new(fixture._temp.path())
+        .expect("tool runtime")
+        .with_skills(&discovery);
+    let first_read_started = Instant::now();
+    let first_read = runtime.dispatch(
+        "read",
+        json!({"path": format!("skill://{}", fixture.first_read_skill)}),
+    );
+    let first_read_elapsed = first_read_started.elapsed();
+    assert!(first_read.success, "{}", first_read.content);
+    println!(
+        "profile_cpu_first_skill_read skill={} elapsed_us={} bytes={}",
+        fixture.first_read_skill,
+        first_read_elapsed.as_micros(),
+        first_read.metadata["bytes"]
+    );
+
+    let mut result = run_profile(
+        "discover_skills",
+        "discovered_items",
+        "target/profiling/issue-381/discover-skills",
+        || discover_skills_once(&fixture.roots),
+    );
+    result.counters.extend([
+        ("fixture_skills", fixture.expected_skills as u64),
+        ("fixture_body_bytes", fixture.aggregate_body_bytes),
+        ("fixture_diagnostics", 3),
+    ]);
     assert!(result.metric_value > 0);
     result.print();
 }
