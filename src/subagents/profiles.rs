@@ -29,6 +29,8 @@ pub struct SubagentProfile {
     pub reasoning: Option<crate::thinking::ThinkingLevel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<SubagentOutputSchemaRef>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub disabled_tools: HashSet<String>,
     pub path: PathBuf,
     pub prompt: String,
 }
@@ -156,12 +158,13 @@ pub fn load_subagent_profile(path: &Path) -> anyhow::Result<SubagentProfile> {
         .ok_or_else(|| anyhow::anyhow!("profile filename stem must be valid UTF-8"))?;
     let id = validate_subagent_identity_id(id)?;
     let text = crate::prompt_file::read_prompt_file(path, MAX_SUBAGENT_PROFILE_BYTES, true)?.text;
-    let (frontmatter, body) = parse_profile_markdown(&text)?;
+    let (frontmatter, body, disabled_tool_names) = parse_profile_markdown(&text)?;
     let _ = required_string(&frontmatter, "name")?;
     let description = required_string(&frontmatter, "description")?;
     let model = optional_model_override(&frontmatter)?;
     let reasoning = optional_reasoning(&frontmatter)?;
     let output_schema = optional_output_schema(&frontmatter)?;
+    let disabled_tools = canonicalize_disabled_tools(disabled_tool_names)?;
     let prompt = body.trim().to_string();
     if prompt.is_empty() {
         anyhow::bail!("profile body must not be empty");
@@ -173,6 +176,7 @@ pub fn load_subagent_profile(path: &Path) -> anyhow::Result<SubagentProfile> {
         model,
         reasoning,
         output_schema,
+        disabled_tools,
         path: path.to_path_buf(),
         prompt,
     })
@@ -308,7 +312,14 @@ fn render_subagents_template(
     }
 }
 
-fn parse_profile_markdown(text: &str) -> anyhow::Result<(BTreeMap<String, String>, String)> {
+struct ParsedProfileFrontmatter {
+    fields: BTreeMap<String, String>,
+    disabled_tools: Option<Vec<String>>,
+}
+
+fn parse_profile_markdown(
+    text: &str,
+) -> anyhow::Result<(BTreeMap<String, String>, String, Vec<String>)> {
     if !text.starts_with("---\n") {
         anyhow::bail!("missing YAML frontmatter with required 'name' and 'description'");
     }
@@ -318,26 +329,165 @@ fn parse_profile_markdown(text: &str) -> anyhow::Result<(BTreeMap<String, String
     };
     let frontmatter_text = &rest[..end];
     let body = rest[end + 5..].to_string();
-    let mut frontmatter = BTreeMap::new();
-    for line in frontmatter_text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-    {
-        if line.starts_with(char::is_whitespace) {
+    let mut parsed = ParsedProfileFrontmatter {
+        fields: BTreeMap::new(),
+        disabled_tools: None,
+    };
+    let mut lines = frontmatter_text.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.trim().is_empty() || line.starts_with(char::is_whitespace) {
             continue;
         }
         let Some((key, value)) = line.split_once(':') else {
             anyhow::bail!("malformed frontmatter line: {line}");
         };
         let key = key.trim();
-        if matches!(
+        if key == "disabled_tools" {
+            if parsed.disabled_tools.is_some() {
+                anyhow::bail!("duplicate frontmatter field 'disabled_tools'");
+            }
+            let value = value.trim();
+            let values = if value.is_empty() {
+                let mut values = Vec::new();
+                while let Some(next) = lines.peek() {
+                    if next.trim().is_empty() {
+                        lines.next();
+                        continue;
+                    }
+                    if next.trim_start().starts_with('#') {
+                        reject_unsupported_disabled_tool_syntax(next)?;
+                    }
+                    if !next.starts_with(char::is_whitespace) {
+                        break;
+                    }
+                    let next = lines.next().expect("peeked frontmatter line");
+                    values.push(parse_disabled_tool_list_item(next)?);
+                }
+                if values.is_empty() {
+                    anyhow::bail!(
+                        "frontmatter field 'disabled_tools' must be a YAML sequence using supported block-list or inline-list syntax"
+                    );
+                }
+                values
+            } else {
+                let values = parse_inline_disabled_tool_list(value)?;
+                reject_inline_disabled_tool_continuation(&mut lines)?;
+                values
+            };
+            parsed.disabled_tools = Some(values);
+        } else if matches!(
             key,
             "name" | "description" | "model" | "reasoning" | "output_schema"
         ) {
-            frontmatter.insert(key.to_string(), value.trim().trim_matches('"').to_string());
+            parsed
+                .fields
+                .insert(key.to_string(), value.trim().trim_matches('"').to_string());
         }
     }
-    Ok((frontmatter, body))
+    Ok((
+        parsed.fields,
+        body,
+        parsed.disabled_tools.unwrap_or_default(),
+    ))
+}
+
+fn reject_inline_disabled_tool_continuation(
+    lines: &mut std::iter::Peekable<std::str::Lines<'_>>,
+) -> anyhow::Result<()> {
+    while let Some(next) = lines.peek() {
+        if next.trim().is_empty() {
+            lines.next();
+            continue;
+        }
+        if next.starts_with(char::is_whitespace) {
+            anyhow::bail!(
+                "frontmatter field 'disabled_tools' uses inline-list syntax and cannot have an indented continuation; use 'disabled_tools:' followed by '  - <tool>' lines for a block list"
+            );
+        }
+        break;
+    }
+    Ok(())
+}
+
+fn reject_unsupported_disabled_tool_syntax(value: &str) -> anyhow::Result<()> {
+    if value.contains('\\') {
+        anyhow::bail!(
+            "frontmatter field 'disabled_tools' does not support escape syntax; use simple tool names without backslashes"
+        );
+    }
+    if value.contains('#') {
+        anyhow::bail!(
+            "frontmatter field 'disabled_tools' does not support comments; remove '#' and use a plain block or inline list"
+        );
+    }
+    Ok(())
+}
+
+fn parse_inline_disabled_tool_list(value: &str) -> anyhow::Result<Vec<String>> {
+    reject_unsupported_disabled_tool_syntax(value)?;
+    let Some(inner) = value
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+    else {
+        anyhow::bail!(
+            "frontmatter field 'disabled_tools' must be a YAML sequence using supported block-list or inline-list syntax"
+        );
+    };
+    if inner.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    inner.split(',').map(parse_disabled_tool_scalar).collect()
+}
+
+fn parse_disabled_tool_list_item(line: &str) -> anyhow::Result<String> {
+    reject_unsupported_disabled_tool_syntax(line)?;
+    let item = line.trim_start().strip_prefix('-').ok_or_else(|| {
+        anyhow::anyhow!("malformed 'disabled_tools' list item; expected '- <tool>'")
+    })?;
+    parse_disabled_tool_scalar(item.trim())
+}
+
+fn parse_disabled_tool_scalar(value: &str) -> anyhow::Result<String> {
+    let value = value.trim();
+    reject_unsupported_disabled_tool_syntax(value)?;
+    if value.is_empty() {
+        anyhow::bail!("frontmatter field 'disabled_tools' contains an empty tool name");
+    }
+    let first = value.chars().next();
+    if first == Some('"') || first == Some('\'') {
+        let quote = first.expect("non-empty scalar");
+        if value.len() < 2 || !value.ends_with(quote) {
+            anyhow::bail!("malformed quoted 'disabled_tools' tool name");
+        }
+        let inner = &value[quote.len_utf8()..value.len() - quote.len_utf8()];
+        if inner.is_empty() {
+            anyhow::bail!("frontmatter field 'disabled_tools' contains an empty tool name");
+        }
+        if inner.chars().any(|ch| ch == '"' || ch == '\'') {
+            anyhow::bail!(
+                "malformed quoted 'disabled_tools' tool name; quoted values must contain one simple name"
+            );
+        }
+        return Ok(inner.to_string());
+    }
+    if value.chars().any(|ch| ch == '"' || ch == '\'') {
+        anyhow::bail!("malformed quoted 'disabled_tools' tool name; quote the entire simple name");
+    }
+    Ok(value.to_string())
+}
+
+fn canonicalize_disabled_tools(names: Vec<String>) -> anyhow::Result<HashSet<String>> {
+    names
+        .into_iter()
+        .map(|name| {
+            let name = name.trim();
+            if name.is_empty() {
+                anyhow::bail!("frontmatter field 'disabled_tools' contains an empty tool name");
+            }
+            crate::tools::ToolRuntime::canonical_disabled_key(name)
+                .map_err(|error| anyhow::anyhow!("invalid disabled_tools entry '{name}': {error}"))
+        })
+        .collect()
 }
 
 fn optional_model_override(
@@ -478,6 +628,129 @@ mod tests {
         let profile = &discovery.profiles["frontend-dev"];
         assert_eq!(profile.description, "UI work");
         assert_eq!(profile.prompt, "Prompt body");
+    }
+
+    #[test]
+    fn disabled_tools_frontmatter_parses_sequences_and_canonicalizes_aliases() {
+        let temp = TempDir::new().unwrap();
+        write_profile(
+            temp.path(),
+            "block.md",
+            "---\nname: Block\ndescription: Block tools\ndisabled_tools:\n  - shell\n  - ffgrep\n  - 'mcp__server__tool'\n---\nPrompt body\n",
+        );
+        write_profile(
+            temp.path(),
+            "inline-single.md",
+            "---\nname: Inline Single\ndescription: Inline tools\ndisabled_tools: ['browser', 'web_search']\n---\nPrompt body\n",
+        );
+        write_profile(
+            temp.path(),
+            "inline-double.md",
+            "---\nname: Inline Double\ndescription: Inline tools\ndisabled_tools: [\"browser\", \"web_search\"]\n---\nPrompt body\n",
+        );
+
+        let discovery = discover_subagent_profiles(temp.path());
+
+        assert!(
+            discovery.diagnostics.is_empty(),
+            "{:?}",
+            discovery.diagnostics
+        );
+        assert_eq!(
+            discovery.profiles["block"].disabled_tools,
+            HashSet::from([
+                "bash".to_string(),
+                "grep".to_string(),
+                "mcp__server__tool".to_string(),
+            ])
+        );
+        for id in ["inline-single", "inline-double"] {
+            assert_eq!(
+                discovery.profiles[id].disabled_tools,
+                HashSet::from(["browser".to_string(), "web_search".to_string()])
+            );
+        }
+    }
+
+    #[test]
+    fn disabled_tools_frontmatter_rejects_non_sequences_and_unknown_tools() {
+        let temp = TempDir::new().unwrap();
+        write_profile(
+            temp.path(),
+            "scalar.md",
+            "---\nname: Scalar\ndescription: Bad\ndisabled_tools: bash\n---\nPrompt body\n",
+        );
+        write_profile(
+            temp.path(),
+            "malformed.md",
+            "---\nname: Malformed\ndescription: Bad\ndisabled_tools:\n  read\n---\nPrompt body\n",
+        );
+        write_profile(
+            temp.path(),
+            "unknown.md",
+            "---\nname: Unknown\ndescription: Bad\ndisabled_tools: [not_a_tool]\n---\nPrompt body\n",
+        );
+        write_profile(
+            temp.path(),
+            "comment.md",
+            "---\nname: Comment\ndescription: Bad\ndisabled_tools: [read] # comments are unsupported\n---\nPrompt body\n",
+        );
+        write_profile(
+            temp.path(),
+            "escape.md",
+            r#"---
+name: Escape
+description: Bad
+disabled_tools: ["ba\sh"]
+---
+Prompt body
+"#,
+        );
+
+        let discovery = discover_subagent_profiles(temp.path());
+        let messages = discovery
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(discovery.profiles.is_empty(), "{:?}", discovery.profiles);
+        assert!(messages.contains("must be a YAML sequence"), "{messages}");
+        assert!(
+            messages.contains("malformed 'disabled_tools' list item"),
+            "{messages}"
+        );
+        assert!(
+            messages.contains("invalid disabled_tools entry 'not_a_tool'"),
+            "{messages}"
+        );
+        assert!(messages.contains("does not support comments"), "{messages}");
+        assert!(
+            messages.contains("does not support escape syntax"),
+            "{messages}"
+        );
+    }
+    #[test]
+    fn inline_disabled_tools_continuation_is_rejected() {
+        let temp = TempDir::new().unwrap();
+        write_profile(
+            temp.path(),
+            "malformed-inline.md",
+            "---\nname: Malformed Inline\ndescription: Bad\ndisabled_tools: [read]\n  - bash\n---\nPrompt body\n",
+        );
+
+        let discovery = discover_subagent_profiles(temp.path());
+
+        assert!(discovery.profiles.is_empty(), "{:?}", discovery.profiles);
+        assert_eq!(discovery.diagnostics.len(), 1);
+        let message = &discovery.diagnostics[0].message;
+        assert!(
+            message.contains("inline-list syntax")
+                && message.contains("indented continuation")
+                && message.contains("disabled_tools:"),
+            "{message}"
+        );
     }
 
     #[test]

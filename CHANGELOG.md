@@ -30,6 +30,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added one reusable Mission Control single-line field for custom-provider and OAuth fallback forms, with cursor editing, horizontal scrolling, normalized paste, focus styling, and redacted transient OAuth rendering.
 
+### Added
+
+- Added optional per-profile subagent `disabled_tools` restrictions enforced in child prompts, provider schemas, and dispatch, with additive isolated inheritance for nested children.
+
 ## [0.69.3] - 2026-08-26
 
 ### Changed
