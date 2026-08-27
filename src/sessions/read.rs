@@ -1,5 +1,6 @@
 use super::event::SessionEvent;
 use super::manager::Session;
+use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
     fs,
@@ -90,6 +91,13 @@ pub struct TolerantSessionEvents {
     pub(crate) cutoff_bytes: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SessionReadStats {
+    pub lines_read: usize,
+    pub bytes_read: usize,
+    pub content_digest: [u8; 32],
+}
+
 const MAX_TOLERANT_READ_DIAGNOSTICS: usize = 64;
 
 fn push_tolerant_read_diagnostic(
@@ -173,31 +181,100 @@ impl Session {
         max_lines: usize,
         max_bytes: usize,
     ) -> anyhow::Result<TolerantSessionEvents> {
+        Ok(self
+            .read_events_tolerant_bounded_with_stats(max_lines, max_bytes)?
+            .0)
+    }
+
+    pub(crate) fn read_events_tolerant_bounded_with_stats(
+        &self,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> anyhow::Result<(TolerantSessionEvents, SessionReadStats)> {
         let mut events = Vec::new();
-        let (diagnostics, cutoff_bytes) =
-            self.visit_events_tolerant_bounded(max_lines, max_bytes, |event| events.push(event))?;
-        Ok(TolerantSessionEvents {
-            events,
-            diagnostics,
-            cutoff_bytes: cutoff_bytes as u64,
-        })
+        let (diagnostics, cutoff_bytes, stats) =
+            self.visit_events_tolerant_bounded_with_stats(max_lines, max_bytes, |event| {
+                events.push(event)
+            })?;
+        Ok((
+            TolerantSessionEvents {
+                events,
+                diagnostics,
+                cutoff_bytes: cutoff_bytes as u64,
+            },
+            stats,
+        ))
+    }
+
+    pub(crate) fn content_fingerprint_bounded(
+        &self,
+        max_bytes: usize,
+    ) -> anyhow::Result<([u8; 32], usize)> {
+        validate_session_id(self.id.clone())?;
+        if !self.path.exists() {
+            return Ok((Sha256::digest([]).into(), 0));
+        }
+        let file = open_session_file(self)?;
+        let mut reader = file.take(
+            u64::try_from(max_bytes)
+                .unwrap_or(u64::MAX)
+                .saturating_add(1),
+        );
+        let mut digest = Sha256::new();
+        let mut total_bytes = 0usize;
+        let mut buffer = [0u8; 8192];
+        loop {
+            let read = reader.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            total_bytes = total_bytes.saturating_add(read);
+            if total_bytes > max_bytes {
+                return Err(budget_error(format!(
+                    "session JSONL tolerant read limit exceeded: {max_bytes} bytes"
+                )));
+            }
+            digest.update(&buffer[..read]);
+        }
+        Ok((digest.finalize().into(), total_bytes))
     }
 
     pub(crate) fn visit_events_tolerant_bounded(
         &self,
         max_lines: usize,
         max_bytes: usize,
-        mut visit: impl FnMut(SessionEvent),
+        visit: impl FnMut(SessionEvent),
     ) -> anyhow::Result<(Vec<SessionReadDiagnostic>, usize)> {
+        let (diagnostics, bytes, _) =
+            self.visit_events_tolerant_bounded_with_stats(max_lines, max_bytes, visit)?;
+        Ok((diagnostics, bytes))
+    }
+
+    fn visit_events_tolerant_bounded_with_stats(
+        &self,
+        max_lines: usize,
+        max_bytes: usize,
+        mut visit: impl FnMut(SessionEvent),
+    ) -> anyhow::Result<(Vec<SessionReadDiagnostic>, usize, SessionReadStats)> {
         validate_session_id(self.id.clone())?;
         if !self.path.exists() {
-            return Ok((Vec::new(), 0));
+            return Ok((
+                Vec::new(),
+                0,
+                SessionReadStats {
+                    lines_read: 0,
+                    bytes_read: 0,
+                    content_digest: Sha256::digest([]).into(),
+                },
+            ));
         }
         let file = open_session_file(self)?;
         let mut reader = BufReader::new(file);
         let mut diagnostics = Vec::new();
         let mut omitted_diagnostics = 0usize;
         let mut total_bytes = 0usize;
+        let mut lines_read = 0usize;
+        let mut digest = Sha256::new();
         let mut line = Vec::new();
         for line_number in 1..=max_lines {
             line.clear();
@@ -226,6 +303,8 @@ impl Session {
                 )));
             }
             total_bytes = total_bytes.saturating_add(read);
+            lines_read = lines_read.saturating_add(1);
+            digest.update(&line);
             if line.last() == Some(&b'\n') {
                 line.pop();
                 if line.last() == Some(&b'\r') {
@@ -252,9 +331,15 @@ impl Session {
                 "session JSONL tolerant read limit exceeded: more than {max_lines} lines or {max_bytes} bytes"
             )));
         }
+        let diagnostics = finalize_tolerant_read_diagnostics(diagnostics, omitted_diagnostics);
         Ok((
-            finalize_tolerant_read_diagnostics(diagnostics, omitted_diagnostics),
+            diagnostics,
             total_bytes,
+            SessionReadStats {
+                lines_read,
+                bytes_read: total_bytes,
+                content_digest: digest.finalize().into(),
+            },
         ))
     }
 

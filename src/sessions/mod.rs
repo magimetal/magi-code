@@ -30,7 +30,7 @@ pub(crate) use metadata::{
     report_session_diagnostic, session_title_metadata,
 };
 pub(crate) use prune::parse_prune_sessions_days;
-pub(crate) use read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES};
+pub(crate) use read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES, SessionReadStats};
 pub(crate) use scope::resolve_session_scope_path;
 pub(crate) use store::prepare_session_root;
 #[cfg(test)]

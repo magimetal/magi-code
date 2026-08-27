@@ -1,17 +1,21 @@
 mod cache;
 mod replay;
+mod replay_cache;
 mod tokens;
 
 pub use cache::{ContextCache, ContextCacheEntry, FileFingerprint, conversation_cache_material};
 #[cfg(test)]
 pub(crate) use replay::{
-    ConversationReplay, REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT,
+    ConversationReplay, REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT, build_conversation_replay,
     build_conversation_replay_with_limits, compact_historical_tool_output,
 };
 pub(crate) use replay::{
     ConversationReplayLimits, REPLAY_JSONL_MAX_BYTES, REPLAY_JSONL_MAX_LINES,
-    build_conversation_replay, build_conversation_replay_from_events,
+    build_conversation_replay_from_events,
 };
+pub(crate) use replay_cache::ConversationReplayCache;
+#[cfg(test)]
+pub(crate) use replay_cache::ReplayCacheMetrics;
 #[cfg(test)]
 pub(crate) use tokens::estimate_provider_request_input_tokens;
 pub use tokens::{

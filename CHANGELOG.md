@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Reused validated session replay between automatic compaction projection and parent or child execution, halving scans and replay builds in the growing-session benchmark while preserving mutation invalidation and replay diagnostics.
+
 ### Fixed
 
 - Fixed daemon-managed Chromium processes remaining after browser tool close, cancellation, errors, or session shutdown by releasing only the named browser instance owned by magi-code on Unix.

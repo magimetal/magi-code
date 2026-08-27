@@ -7,7 +7,7 @@ use crate::{
     providers::{ChatMessage, ProviderConversationItem, ProviderToolResult},
     sessions::{
         BoundedReadError, Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
-        latest_valid_compaction_checkpoint,
+        SessionReadStats, latest_valid_compaction_checkpoint,
     },
 };
 use serde_json::{Value, json};
@@ -25,6 +25,14 @@ pub(crate) struct ConversationReplay {
     pub legacy_lossy_events: Vec<String>,
     pub session_read_diagnostics: Vec<SessionReadDiagnostic>,
     pub replay_diagnostics: Vec<String>,
+}
+
+pub(super) struct ConversationReplayLoad {
+    pub replay: ConversationReplay,
+    pub read: SessionReadStats,
+    pub events_parsed: usize,
+    pub events_before_cutoff: usize,
+    pub events_after_cutoff: usize,
 }
 
 pub(crate) const REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT: usize = 24_000;
@@ -85,22 +93,39 @@ pub(crate) fn build_conversation_replay_with_limits(
     limits: ConversationReplayLimits,
 ) -> anyhow::Result<ConversationReplay> {
     let Some(session) = session else {
-        return Ok(ConversationReplay {
-            items: Vec::new(),
-            legacy_lossy_events: Vec::new(),
-            session_read_diagnostics: Vec::new(),
-            replay_diagnostics: Vec::new(),
-        });
+        return Ok(empty_conversation_replay());
     };
-    let tolerant = session
-        .read_events_tolerant_bounded(limits.max_lines, limits.max_bytes)
-        .map_err(|error| {
-            if error.downcast_ref::<BoundedReadError>().is_some() {
-                anyhow::anyhow!("session replay exceeded bounded history budget; durable session history was preserved; start /new and inspect or back up session data")
-            } else {
-                error
-            }
-        })?;
+    Ok(build_conversation_replay_with_limits_and_stats(session, limits)?.replay)
+}
+
+fn empty_conversation_replay() -> ConversationReplay {
+    ConversationReplay {
+        items: Vec::new(),
+        legacy_lossy_events: Vec::new(),
+        session_read_diagnostics: Vec::new(),
+        replay_diagnostics: Vec::new(),
+    }
+}
+
+pub(super) fn build_conversation_replay_with_read_stats(
+    session: &Session,
+) -> anyhow::Result<ConversationReplayLoad> {
+    build_conversation_replay_with_limits_and_stats(session, ConversationReplayLimits::default())
+}
+
+fn build_conversation_replay_with_limits_and_stats(
+    session: &Session,
+    limits: ConversationReplayLimits,
+) -> anyhow::Result<ConversationReplayLoad> {
+    let (tolerant, read_stats) = session
+        .read_events_tolerant_bounded_with_stats(limits.max_lines, limits.max_bytes)
+        .map_err(map_replay_read_error)?;
+    let events_parsed = tolerant.events.len();
+    let start_index = latest_valid_compaction_checkpoint(session.id(), &tolerant.events)
+        .0
+        .map(|checkpoint| checkpoint.cutoff_event_count)
+        .unwrap_or(0)
+        .min(events_parsed);
     let sessions_root = session.path().parent().map(Path::to_path_buf);
     let mut replay = build_conversation_replay_from_events_with_sessions_root(
         session.id(),
@@ -108,7 +133,23 @@ pub(crate) fn build_conversation_replay_with_limits(
         sessions_root.as_deref(),
     );
     replay.session_read_diagnostics = tolerant.diagnostics;
-    Ok(replay)
+    Ok(ConversationReplayLoad {
+        replay,
+        read: read_stats,
+        events_parsed,
+        events_before_cutoff: start_index,
+        events_after_cutoff: events_parsed.saturating_sub(start_index),
+    })
+}
+
+pub(super) fn map_replay_read_error(error: anyhow::Error) -> anyhow::Error {
+    if error.downcast_ref::<BoundedReadError>().is_some() {
+        anyhow::anyhow!(
+            "session replay exceeded bounded history budget; durable session history was preserved; start /new and inspect or back up session data"
+        )
+    } else {
+        error
+    }
 }
 
 pub(crate) fn build_conversation_replay_from_events(
