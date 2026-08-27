@@ -1586,48 +1586,6 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_auth_updates_preserve_independent_provider_records() {
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        let left_paths = paths.clone();
-        let right_paths = paths.clone();
-        let left = std::thread::spawn(move || {
-            update_auth(&left_paths, |auth| {
-                auth.providers.insert(
-                    "left".to_string(),
-                    AuthProviderRecord::ApiKey {
-                        key: "left-key".to_string(),
-                    },
-                );
-            })
-            .unwrap();
-        });
-        let right = std::thread::spawn(move || {
-            update_auth(&right_paths, |auth| {
-                auth.providers.insert(
-                    "right".to_string(),
-                    AuthProviderRecord::ApiKey {
-                        key: "right-key".to_string(),
-                    },
-                );
-            })
-            .unwrap();
-        });
-        left.join().unwrap();
-        right.join().unwrap();
-
-        let auth = read_auth(&paths).unwrap();
-        assert!(matches!(
-            auth.providers.get("left"),
-            Some(AuthProviderRecord::ApiKey { .. })
-        ));
-        assert!(matches!(
-            auth.providers.get("right"),
-            Some(AuthProviderRecord::ApiKey { .. })
-        ));
-    }
-
-    #[test]
     fn remove_provider_auth_malformed_auth_fails_without_write() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));

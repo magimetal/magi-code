@@ -699,3 +699,42 @@ fn one_mib_selection_crossing_anchor_backward_is_bounded_and_exact() {
     assert!(textarea.search_pattern().is_none());
     assert!(textarea.atomic_ranges().is_empty());
 }
+
+proptest::proptest! {
+    #[test]
+    fn curated_unicode_edits_preserve_text_and_valid_cursor(
+        parts in proptest::collection::vec(
+            proptest::sample::select(vec!["a", "é", "界", "e\u{301}", "🙂", "\n"]),
+            0..32
+        ),
+        movement_count in 0..32usize
+    ) {
+        let text = parts.concat();
+        let mut editor = PromptEditor::new(&text, 0);
+        for step in 0..movement_count {
+            match step % 4 {
+                0 => {
+                    editor.move_right(1, 80);
+                }
+                1 => {
+                    editor.move_down(1, 80);
+                }
+                2 => {
+                    editor.move_left(1, 80);
+                }
+                _ => {
+                    editor.move_up(1, 80);
+                }
+            }
+        }
+        let pre_edit_cursor = editor.cursor();
+        assert!(text.is_char_boundary(pre_edit_cursor));
+        let expected = format!("{}X{}", &text[..pre_edit_cursor], &text[pre_edit_cursor..]);
+        editor.insert_char('X', 1, 80);
+        assert_eq!(editor.text(), expected);
+        assert!(editor.text().is_char_boundary(editor.cursor()));
+        editor.backspace(1, 80);
+        assert_eq!(editor.text(), text);
+        assert!(text.is_char_boundary(editor.cursor()));
+    }
+}

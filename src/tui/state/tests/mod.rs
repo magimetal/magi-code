@@ -33,29 +33,6 @@ fn skill_row(name: &str) -> SkillToggleRow {
     }
 }
 
-fn assert_all_picker_clamps(
-    selected: usize,
-    _scroll: usize,
-    _visible_rows: usize,
-    expected: (usize, usize),
-) {
-    let mut session = SessionPickerState {
-        rows: vec![session_row("a"), session_row("b"), session_row("c")],
-        selected,
-        focus: SessionPickerFocus::List,
-    };
-    session.clamp();
-    assert_eq!(session.selected, expected.0.min(2));
-
-    let mut skills = SkillsModalState {
-        rows: vec![skill_row("a"), skill_row("b"), skill_row("c")],
-        selected,
-        settings_scope: crate::config::SettingsScope::Global,
-        scope_label: "Global".to_string(),
-    };
-    skills.clamp();
-    assert_eq!(skills.selected, expected.0.min(2));
-}
 fn test_tool_call(
     id: &str,
     name: &str,

@@ -21,15 +21,40 @@ jobs:
       - name: Check release profile
         run: cargo check --release --locked
       - name: Test root library
-        run: cargo test --locked --quiet --lib
+        continue-on-error: true
+        id: test-lib
+        run: sh scripts/test-health.sh lib cargo test --locked --quiet --lib
       - name: Test root binary
-        run: cargo test --locked --quiet --bin magi-code
+        continue-on-error: true
+        id: test-bin
+        run: sh scripts/test-health.sh bin cargo test --locked --quiet --bin magi-code
       - name: Test foundation integration contract
-        run: cargo test --locked --quiet --test foundation
+        continue-on-error: true
+        id: test-foundation
+        run: sh scripts/test-health.sh foundation cargo test --locked --quiet --test foundation
       - name: Test CLI smoke integration contract
-        run: cargo test --locked --quiet --test cli_smoke
+        continue-on-error: true
+        id: test-cli-smoke
+        run: sh scripts/test-health.sh cli_smoke cargo test --locked --quiet --test cli_smoke
       - name: Test root doctests
-        run: cargo test --locked --quiet --doc
+        continue-on-error: true
+        id: test-doc
+        run: sh scripts/test-health.sh doc cargo test --locked --quiet --doc
+      - name: Upload test health report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-health-${{ github.run_attempt }}
+          path: test-health.tsv
+          if-no-files-found: error
+      - name: Gate root test partitions
+        if: always()
+        run: |
+          test "${{ steps.test-lib.outcome }}" = success
+          test "${{ steps.test-bin.outcome }}" = success
+          test "${{ steps.test-foundation.outcome }}" = success
+          test "${{ steps.test-cli-smoke.outcome }}" = success
+          test "${{ steps.test-doc.outcome }}" = success
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Check evals crate
         run: |

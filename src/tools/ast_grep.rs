@@ -89,6 +89,7 @@ struct AstGrepBatchContext<'a> {
     cancellation: &'a AgentCancellation,
     started: Instant,
     limit: usize,
+    timeout: Duration,
 }
 
 fn run_ast_grep_batch(
@@ -97,7 +98,7 @@ fn run_ast_grep_batch(
     state: &mut AstGrepRunState,
 ) -> anyhow::Result<bool> {
     context.cancellation.check()?;
-    let remaining = AST_GREP_TIMEOUT.saturating_sub(context.started.elapsed());
+    let remaining = context.timeout.saturating_sub(context.started.elapsed());
     if remaining.is_zero() {
         state.exit_code = -1;
         state.timed_out = true;
@@ -185,6 +186,16 @@ impl ToolRuntime {
         bin: &Path,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
+        self.ast_grep_with_bin_timeout(args, bin, cancellation, AST_GREP_TIMEOUT)
+    }
+
+    fn ast_grep_with_bin_timeout(
+        &self,
+        args: AstGrepArgs,
+        bin: &Path,
+        cancellation: &AgentCancellation,
+        timeout: Duration,
+    ) -> anyhow::Result<ToolResult> {
         let limit = args.limit.unwrap_or(AST_GREP_DEFAULT_LIMIT);
         let path_arg = args.path.clone().unwrap_or_else(|| ".".to_string());
         let resolved = self.resolve_existing_path(
@@ -200,6 +211,7 @@ impl ToolRuntime {
             cancellation,
             started: Instant::now(),
             limit,
+            timeout,
         };
         let mut state = AstGrepRunState {
             exit_code: 1,
@@ -220,7 +232,7 @@ impl ToolRuntime {
                 },
                 Some(cancellation),
                 |path| {
-                    if context.started.elapsed() >= AST_GREP_TIMEOUT {
+                    if context.started.elapsed() >= context.timeout {
                         state.exit_code = -1;
                         state.timed_out = true;
                         continue_search = false;
@@ -245,7 +257,7 @@ impl ToolRuntime {
             if continue_search && !batch.is_empty() {
                 run_ast_grep_batch(&context, &batch, &mut state)?;
             } else if batch.is_empty()
-                && context.started.elapsed() >= AST_GREP_TIMEOUT
+                && context.started.elapsed() >= context.timeout
                 && !state.timed_out
             {
                 state.exit_code = -1;
@@ -687,7 +699,7 @@ mod tests {
         make_executable(&fake);
 
         let result = runtime
-            .ast_grep_with_bin(
+            .ast_grep_with_bin_timeout(
                 AstGrepArgs {
                     pattern: "match".to_string(),
                     language: None,
@@ -697,11 +709,10 @@ mod tests {
                 },
                 &fake,
                 &AgentCancellation::default(),
+                Duration::from_millis(100),
             )
             .unwrap();
 
-        // Override timeout for test speed by checking we get timed_out metadata
-        // Note: this test will take ~30s due to AST_GREP_TIMEOUT
         assert!(!result.success);
         assert_eq!(result.metadata[meta::TIMED_OUT], true);
     }

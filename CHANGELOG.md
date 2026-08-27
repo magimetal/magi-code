@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Changed
+
+- Added status and duration telemetry to existing root test partitions.
+
+### Fixed
+
+- Made session append, SSE partition, filesystem-cache, title-thread, AST-grep timeout, CLI hook cleanup, and Unicode editor tests deterministic.
+
+### Documentation
+
+- Added the maintainer risk-based testing strategy and documented CI artifact interpretation.
 
 ### Changed
 

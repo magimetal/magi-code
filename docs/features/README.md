@@ -18,6 +18,7 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | [fffind and content-search benchmarks](fff-benchmarks.md) | Maintainer credential-free FFF path/content benchmark harnesses, latest results, shipped `ffgrep` backend status, and interpretation rules. |
 | [Eval harness and skill benches](eval-harness-and-skill-benches.md) | Maintainer prompt-fixture dump, tool-choice evals, native skill benches, candidate gate, SkillOpt bridge, and skill-specific scoring contracts. |
 | [Duplicate detection](duplicate-detection.md) | Maintainer `cargo-dupes` and `jscpd` config, commands, thresholds, metrics, and duplicate cleanup policy. |
+| [Risk-based testing](risk-based-testing.md) | Maintainer risk tiers, test inventory rubric, deterministic timing, and CI health reporting. |
 | [Commands and interfaces](commands-and-interfaces.md) | Startup flags, print mode, classic shell commands, Mission Control command surfaces. |
 | [Mission Control TUI](mission-control-tui.md) | TUI launch constraints, transcript/activity behavior, modals, autocomplete, controls. |
 | [Sessions, context, and cache](sessions-context-cache.md) | JSONL sessions, structured replay, context budget failure, local cache keys/catalogs. |

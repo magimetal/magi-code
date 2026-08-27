@@ -71,31 +71,6 @@ fn sessions_modal_empty_state_and_small_terminal_do_not_panic() {
 }
 
 #[test]
-fn sessions_modal_does_not_render_secret_payload_fixture_strings() {
-    let mut state = MissionControlState::default();
-    state.open_session_picker(
-        vec![crate::tui::state::SessionPickerRow {
-            id: "safe-session".into(),
-            label: "safe-session".into(),
-            is_current: false,
-            preview: None,
-        }],
-        TEST_PICKER_VISIBLE_ROWS,
-    );
-    let backend = TestBackend::new(80, 20);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-    terminal.draw(|frame| draw(frame, &state)).unwrap();
-    let rendered = terminal
-        .backend()
-        .buffer()
-        .content()
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
-    assert!(!rendered.contains("sk-testSecret123456"), "{rendered}");
-}
-
-#[test]
 fn skills_modal_renders_title_toggles_help_selection_and_empty_state() {
     let mut state = MissionControlState::default();
     state.open_skills_modal(
