@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum TuiAction {
+pub(crate) enum KeyCommand {
     SubmitPrompt,
     InsertPromptNewline,
     Exit,
@@ -73,7 +73,7 @@ impl KeyPattern {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct KeyBinding {
-    pub(crate) action: TuiAction,
+    pub(crate) action: KeyCommand,
     pub(crate) context: KeyContext,
     pub(crate) key: KeyPattern,
     pub(crate) label: &'static str,
@@ -82,91 +82,91 @@ pub(crate) struct KeyBinding {
 
 const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
     KeyBinding {
-        action: TuiAction::ToggleHelp,
+        action: KeyCommand::ToggleHelp,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::F(1), KeyModifiers::NONE),
         label: "F1",
         description: "toggle help",
     },
     KeyBinding {
-        action: TuiAction::ToggleActivityColumn,
+        action: KeyCommand::ToggleActivityColumn,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('a'), KeyModifiers::ALT),
         label: "Alt-A",
         description: "toggle Activity column",
     },
     KeyBinding {
-        action: TuiAction::Exit,
+        action: KeyCommand::Exit,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
         label: "Ctrl-D",
         description: "exit",
     },
     KeyBinding {
-        action: TuiAction::ClearInputOrExit,
+        action: KeyCommand::ClearInputOrExit,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
         label: "Ctrl-C",
         description: "copy selected text; otherwise clear prompt, or exit when empty",
     },
     KeyBinding {
-        action: TuiAction::FocusActivityTree,
+        action: KeyCommand::FocusActivityTree,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('1'), KeyModifiers::ALT),
         label: "Alt-1",
         description: "focus activity tree pane",
     },
     KeyBinding {
-        action: TuiAction::FocusActivityDetail,
+        action: KeyCommand::FocusActivityDetail,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('2'), KeyModifiers::ALT),
         label: "Alt-2",
         description: "focus selected activity detail pane",
     },
     KeyBinding {
-        action: TuiAction::FocusActivityTree,
+        action: KeyCommand::FocusActivityTree,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
         label: "Ctrl-T",
         description: "focus activity tree pane",
     },
     KeyBinding {
-        action: TuiAction::FocusPrompt,
+        action: KeyCommand::FocusPrompt,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('p'), KeyModifiers::ALT),
         label: "Alt-P",
         description: "focus prompt and close help",
     },
     KeyBinding {
-        action: TuiAction::FocusPrompt,
+        action: KeyCommand::FocusPrompt,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Esc, KeyModifiers::NONE),
         label: "Esc",
         description: "focus prompt and close help",
     },
     KeyBinding {
-        action: TuiAction::CyclePrimaryAgent,
+        action: KeyCommand::CyclePrimaryAgent,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::BackTab, KeyModifiers::SHIFT),
         label: "Shift-Tab",
         description: "cycle primary agent selection",
     },
     KeyBinding {
-        action: TuiAction::CycleThinkingLevel,
+        action: KeyCommand::CycleThinkingLevel,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('t'), KeyModifiers::ALT),
         label: "Alt-T",
         description: "cycle thinking level",
     },
     KeyBinding {
-        action: TuiAction::OpenSetModel,
+        action: KeyCommand::OpenSetModel,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('m'), KeyModifiers::ALT),
         label: "Alt-M",
         description: "open model picker",
     },
     KeyBinding {
-        action: TuiAction::FocusActivityLayout,
+        action: KeyCommand::FocusActivityLayout,
         context: KeyContext::Global,
         key: KeyPattern::new(
             KeyCode::Right,
@@ -176,7 +176,7 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "activity-focused layout",
     },
     KeyBinding {
-        action: TuiAction::FocusTranscriptLayout,
+        action: KeyCommand::FocusTranscriptLayout,
         context: KeyContext::Global,
         key: KeyPattern::new(
             KeyCode::Left,
@@ -186,287 +186,287 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "transcript-focused layout",
     },
     KeyBinding {
-        action: TuiAction::FocusActivityLayout,
+        action: KeyCommand::FocusActivityLayout,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Right, KeyModifiers::ALT),
         label: "Alt-Right",
         description: "activity-focused layout alias",
     },
     KeyBinding {
-        action: TuiAction::FocusTranscriptLayout,
+        action: KeyCommand::FocusTranscriptLayout,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Left, KeyModifiers::ALT),
         label: "Alt-Left",
         description: "transcript-focused layout alias",
     },
     KeyBinding {
-        action: TuiAction::SubmitPrompt,
+        action: KeyCommand::SubmitPrompt,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Enter, KeyModifiers::NONE),
         label: "Enter",
         description: "submit prompt",
     },
     KeyBinding {
-        action: TuiAction::InsertPromptNewline,
+        action: KeyCommand::InsertPromptNewline,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Enter, KeyModifiers::SHIFT),
         label: "Shift-Enter",
         description: "insert newline",
     },
     KeyBinding {
-        action: TuiAction::MovePromptCursorLeft,
+        action: KeyCommand::MovePromptCursorLeft,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Left, KeyModifiers::NONE),
         label: "Left",
         description: "move prompt cursor left",
     },
     KeyBinding {
-        action: TuiAction::MovePromptCursorRight,
+        action: KeyCommand::MovePromptCursorRight,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Right, KeyModifiers::NONE),
         label: "Right",
         description: "move prompt cursor right",
     },
     KeyBinding {
-        action: TuiAction::MovePromptCursorUp,
+        action: KeyCommand::MovePromptCursorUp,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Up, KeyModifiers::NONE),
         label: "Up",
         description: "move prompt cursor up",
     },
     KeyBinding {
-        action: TuiAction::MovePromptCursorDown,
+        action: KeyCommand::MovePromptCursorDown,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Down, KeyModifiers::NONE),
         label: "Down",
         description: "move prompt cursor down",
     },
     KeyBinding {
-        action: TuiAction::UndoPrompt,
+        action: KeyCommand::UndoPrompt,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Char('z'), KeyModifiers::CONTROL),
         label: "Ctrl-Z",
         description: "undo prompt edit",
     },
     KeyBinding {
-        action: TuiAction::RedoPrompt,
+        action: KeyCommand::RedoPrompt,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Char('y'), KeyModifiers::CONTROL),
         label: "Ctrl-Y",
         description: "redo prompt edit",
     },
     KeyBinding {
-        action: TuiAction::MovePromptWordLeft,
+        action: KeyCommand::MovePromptWordLeft,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Left, KeyModifiers::CONTROL),
         label: "Ctrl-Left",
         description: "move prompt cursor left by word",
     },
     KeyBinding {
-        action: TuiAction::MovePromptWordRight,
+        action: KeyCommand::MovePromptWordRight,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Right, KeyModifiers::CONTROL),
         label: "Ctrl-Right",
         description: "move prompt cursor right by word",
     },
     KeyBinding {
-        action: TuiAction::DeletePromptWord,
+        action: KeyCommand::DeletePromptWord,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Backspace, KeyModifiers::CONTROL),
         label: "Ctrl-Backspace",
         description: "delete previous prompt word",
     },
     KeyBinding {
-        action: TuiAction::DeletePromptNextWord,
+        action: KeyCommand::DeletePromptNextWord,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Delete, KeyModifiers::CONTROL),
         label: "Ctrl-Delete",
         description: "delete next prompt word",
     },
     KeyBinding {
-        action: TuiAction::ExtendPromptSelectionLeft,
+        action: KeyCommand::ExtendPromptSelectionLeft,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Left, KeyModifiers::SHIFT),
         label: "Shift-Left",
         description: "extend prompt selection left",
     },
     KeyBinding {
-        action: TuiAction::ExtendPromptSelectionRight,
+        action: KeyCommand::ExtendPromptSelectionRight,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Right, KeyModifiers::SHIFT),
         label: "Shift-Right",
         description: "extend prompt selection right",
     },
     KeyBinding {
-        action: TuiAction::ExtendPromptSelectionUp,
+        action: KeyCommand::ExtendPromptSelectionUp,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Up, KeyModifiers::SHIFT),
         label: "Shift-Up",
         description: "extend prompt selection up",
     },
     KeyBinding {
-        action: TuiAction::ExtendPromptSelectionDown,
+        action: KeyCommand::ExtendPromptSelectionDown,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Down, KeyModifiers::SHIFT),
         label: "Shift-Down",
         description: "extend prompt selection down",
     },
     KeyBinding {
-        action: TuiAction::SelectAllPrompt,
+        action: KeyCommand::SelectAllPrompt,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Char('a'), KeyModifiers::CONTROL),
         label: "Ctrl-A",
         description: "select all prompt text",
     },
     KeyBinding {
-        action: TuiAction::ScrollTranscriptUp,
+        action: KeyCommand::ScrollTranscriptUp,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Up, KeyModifiers::ALT),
         label: "Alt-Up",
         description: "scroll transcript up",
     },
     KeyBinding {
-        action: TuiAction::ScrollTranscriptDown,
+        action: KeyCommand::ScrollTranscriptDown,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Down, KeyModifiers::ALT),
         label: "Alt-Down",
         description: "scroll transcript down",
     },
     KeyBinding {
-        action: TuiAction::ScrollTranscriptUp,
+        action: KeyCommand::ScrollTranscriptUp,
         context: KeyContext::Transcript,
         key: KeyPattern::new(KeyCode::Up, KeyModifiers::NONE),
         label: "Up",
         description: "scroll transcript up",
     },
     KeyBinding {
-        action: TuiAction::ScrollTranscriptDown,
+        action: KeyCommand::ScrollTranscriptDown,
         context: KeyContext::Transcript,
         key: KeyPattern::new(KeyCode::Down, KeyModifiers::NONE),
         label: "Down",
         description: "scroll transcript down",
     },
     KeyBinding {
-        action: TuiAction::MoveSelectionDown,
+        action: KeyCommand::MoveSelectionDown,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Char('j'), KeyModifiers::ALT),
         label: "Alt-J",
         description: "move activity selection down",
     },
     KeyBinding {
-        action: TuiAction::MoveSelectionUp,
+        action: KeyCommand::MoveSelectionUp,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Char('k'), KeyModifiers::ALT),
         label: "Alt-K",
         description: "move activity selection up",
     },
     KeyBinding {
-        action: TuiAction::MoveSelectionUp,
+        action: KeyCommand::MoveSelectionUp,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Up, KeyModifiers::NONE),
         label: "Up",
         description: "move activity selection up",
     },
     KeyBinding {
-        action: TuiAction::MoveSelectionDown,
+        action: KeyCommand::MoveSelectionDown,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Down, KeyModifiers::NONE),
         label: "Down",
         description: "move activity selection down",
     },
     KeyBinding {
-        action: TuiAction::CollapseSelected,
+        action: KeyCommand::CollapseSelected,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Left, KeyModifiers::NONE),
         label: "Left",
         description: "collapse selected activity",
     },
     KeyBinding {
-        action: TuiAction::ExpandSelected,
+        action: KeyCommand::ExpandSelected,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Right, KeyModifiers::NONE),
         label: "Right",
         description: "expand selected activity",
     },
     KeyBinding {
-        action: TuiAction::CollapseSelected,
+        action: KeyCommand::CollapseSelected,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Char('h'), KeyModifiers::ALT),
         label: "Alt-H",
         description: "collapse selected activity",
     },
     KeyBinding {
-        action: TuiAction::ExpandSelected,
+        action: KeyCommand::ExpandSelected,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Char('l'), KeyModifiers::ALT),
         label: "Alt-L",
         description: "expand selected activity",
     },
     KeyBinding {
-        action: TuiAction::ExpandAll,
+        action: KeyCommand::ExpandAll,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Char('e'), KeyModifiers::ALT),
         label: "Alt-E",
         description: "expand all activities",
     },
     KeyBinding {
-        action: TuiAction::CollapseAll,
+        action: KeyCommand::CollapseAll,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Char('c'), KeyModifiers::ALT),
         label: "Alt-C",
         description: "collapse all activities",
     },
     KeyBinding {
-        action: TuiAction::SelectFailed,
+        action: KeyCommand::SelectFailed,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Char('f'), KeyModifiers::ALT),
         label: "Alt-F",
         description: "select first failed activity",
     },
     KeyBinding {
-        action: TuiAction::SelectRunning,
+        action: KeyCommand::SelectRunning,
         context: KeyContext::ActivityTree,
         key: KeyPattern::new(KeyCode::Char('r'), KeyModifiers::ALT),
         label: "Alt-R",
         description: "select first running activity",
     },
     KeyBinding {
-        action: TuiAction::ScrollDetailUp,
+        action: KeyCommand::ScrollDetailUp,
         context: KeyContext::ActivityDetail,
         key: KeyPattern::new(KeyCode::Up, KeyModifiers::NONE),
         label: "Up",
         description: "scroll selected activity detail up",
     },
     KeyBinding {
-        action: TuiAction::ScrollDetailDown,
+        action: KeyCommand::ScrollDetailDown,
         context: KeyContext::ActivityDetail,
         key: KeyPattern::new(KeyCode::Down, KeyModifiers::NONE),
         label: "Down",
         description: "scroll selected activity detail down",
     },
     KeyBinding {
-        action: TuiAction::ScrollDetailUp,
+        action: KeyCommand::ScrollDetailUp,
         context: KeyContext::ActivityDetail,
         key: KeyPattern::new(KeyCode::PageUp, KeyModifiers::NONE),
         label: "PageUp",
         description: "scroll selected activity detail up",
     },
     KeyBinding {
-        action: TuiAction::ScrollDetailDown,
+        action: KeyCommand::ScrollDetailDown,
         context: KeyContext::ActivityDetail,
         key: KeyPattern::new(KeyCode::PageDown, KeyModifiers::NONE),
         label: "PageDown",
         description: "scroll selected activity detail down",
     },
     KeyBinding {
-        action: TuiAction::ScrollDetailUp,
+        action: KeyCommand::ScrollDetailUp,
         context: KeyContext::ActivityDetail,
         key: KeyPattern::new(KeyCode::Up, KeyModifiers::ALT),
         label: "Alt-Up",
         description: "scroll selected activity detail up",
     },
     KeyBinding {
-        action: TuiAction::ScrollDetailDown,
+        action: KeyCommand::ScrollDetailDown,
         context: KeyContext::ActivityDetail,
         key: KeyPattern::new(KeyCode::Down, KeyModifiers::ALT),
         label: "Alt-Down",
@@ -532,7 +532,7 @@ fn build_help_text() -> String {
     lines.join("\n")
 }
 
-pub(super) fn action_for_key(key: KeyEvent, active_context: KeyContext) -> Option<TuiAction> {
+pub(super) fn action_for_key(key: KeyEvent, active_context: KeyContext) -> Option<KeyCommand> {
     DEFAULT_KEYBINDINGS
         .iter()
         .find(|binding| {
@@ -579,7 +579,7 @@ mod tests {
         assert_eq!(
             default_keybindings()
                 .iter()
-                .filter(|binding| binding.action == TuiAction::ToggleActivityColumn)
+                .filter(|binding| binding.action == KeyCommand::ToggleActivityColumn)
                 .count(),
             1
         );
@@ -592,7 +592,7 @@ mod tests {
         ] {
             assert_eq!(
                 action_for_key(key, context),
-                Some(TuiAction::ToggleActivityColumn)
+                Some(KeyCommand::ToggleActivityColumn)
             );
         }
     }
@@ -604,7 +604,7 @@ mod tests {
                 KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT),
                 KeyContext::ActivityTree
             ),
-            Some(TuiAction::FocusPrompt)
+            Some(KeyCommand::FocusPrompt)
         );
         assert_eq!(
             action_for_key(
@@ -618,7 +618,7 @@ mod tests {
                 KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
                 KeyContext::ActivityTree
             ),
-            Some(TuiAction::FocusPrompt)
+            Some(KeyCommand::FocusPrompt)
         );
     }
 
@@ -629,14 +629,14 @@ mod tests {
                 KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT),
                 KeyContext::Prompt
             ),
-            Some(TuiAction::FocusActivityTree)
+            Some(KeyCommand::FocusActivityTree)
         );
         assert_eq!(
             action_for_key(
                 KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT),
                 KeyContext::Prompt
             ),
-            Some(TuiAction::FocusActivityDetail)
+            Some(KeyCommand::FocusActivityDetail)
         );
         assert_eq!(
             action_for_key(
