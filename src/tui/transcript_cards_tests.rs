@@ -277,7 +277,7 @@ fn browser_cards_route_only_canonical_name_and_cover_action_contexts() {
         ("wait @e12", "Browser • Wait", "@e12"),
         ("screenshot", "Browser • Screenshot", "viewport"),
         ("screenshot --full", "Browser • Screenshot", "full-page"),
-        ("close", "Browser • Close", "page"),
+        ("close", "Browser • Close", "browser"),
     ];
     for (index, (command, title, context)) in cases.into_iter().enumerate() {
         let state = browser_card_state(

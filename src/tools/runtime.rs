@@ -54,6 +54,7 @@ pub struct ToolRuntime {
         Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
     pub(super) browser_state: Arc<Mutex<browser::BrowserRuntimeState>>,
     pub(super) browser_operation_lock: Arc<Mutex<()>>,
+    pub(super) browser_lifecycle: Arc<browser::BrowserLifecycle>,
     pub(super) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
     lsp_manager: Option<Arc<LspManager>>,
     disabled_tools: Arc<Mutex<HashSet<String>>>,
@@ -161,6 +162,9 @@ impl ToolRuntime {
         };
         let cwd = cwd.into();
         let cwd_canonical = cwd.canonicalize()?;
+        let browser_state = Arc::new(Mutex::new(browser::BrowserRuntimeState::new()));
+        let browser_lifecycle =
+            Arc::new(browser::BrowserLifecycle::new(Arc::clone(&browser_state)));
         Ok(Self {
             cwd: cwd_canonical.clone(),
             cwd_canonical: cwd_canonical.clone(),
@@ -200,8 +204,9 @@ impl ToolRuntime {
             workspace_walker: Arc::new(workspace::WorkspaceWalker),
             skills: Arc::new(BTreeMap::new()),
             subagents: None,
-            browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
+            browser_state,
             browser_operation_lock: Arc::new(Mutex::new(())),
+            browser_lifecycle,
             mcp: None,
             disabled_tools,
             lsp_manager: None,
@@ -438,6 +443,7 @@ impl ToolRuntime {
             subagents: None,
             browser_state: Arc::clone(&self.browser_state),
             browser_operation_lock: Arc::clone(&self.browser_operation_lock),
+            browser_lifecycle: Arc::clone(&self.browser_lifecycle),
             mcp: self.mcp.clone(),
             disabled_tools: Arc::clone(&self.disabled_tools),
             lsp_manager,
