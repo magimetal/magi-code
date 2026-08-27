@@ -3741,6 +3741,7 @@ fn submit_subagents_opens_modal_and_toggle_is_session_scoped() {
             model: None,
             reasoning: None,
             output_schema: None,
+            disabled_tools: std::collections::HashSet::new(),
             path: temp.path().join("review.md"),
             prompt: "Review code".to_string(),
         },

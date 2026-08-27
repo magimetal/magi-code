@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added optional per-profile subagent `disabled_tools` restrictions enforced in child prompts, provider schemas, and dispatch, with additive isolated inheritance for nested children.
+
 ## [0.69.3] - 2026-08-26
 
 ### Changed

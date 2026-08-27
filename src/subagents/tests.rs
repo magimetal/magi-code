@@ -31,7 +31,7 @@ use crate::{
 };
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     sync::{Arc, Mutex},
@@ -1024,6 +1024,7 @@ fn profile(id: &str, prompt: &str) -> profiles::SubagentProfile {
         path: PathBuf::from(format!("{id}.md")),
         prompt: prompt.to_string(),
         output_schema: None,
+        disabled_tools: HashSet::new(),
     }
 }
 
@@ -3073,6 +3074,88 @@ fn selected_identity_appends_profile_prompt_to_child_system_only() {
     );
 }
 
+#[test]
+fn selected_identity_applies_disabled_tools_to_child_prompt_schema_and_runtime() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(CountingProvider::new("never"));
+    let mut cfg = config(provider.clone(), temp.path());
+    let mut selected = profile("frontend-dev", "PROFILE BODY");
+    selected.disabled_tools = HashSet::from(["shell".to_string(), "read".to_string()]);
+    cfg.profiles.insert("frontend-dev".to_string(), selected);
+
+    run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "inspect ui".into(),
+                agent: None,
+                identity: Some("frontend-dev".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let requests = provider.requests.lock().unwrap();
+    let request = &requests[0];
+    let system = &request.messages()[0].content;
+    assert!(!system.contains("**Tool Name**: `bash`"), "{system}");
+    assert!(!system.contains("**Tool Name**: `read`"), "{system}");
+    let definitions = request.tool_definitions_json();
+    let names = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|definition| definition.get("name")?.as_str())
+        .collect::<Vec<_>>();
+    assert!(!names.contains(&"bash"), "{names:?}");
+    assert!(!names.contains(&"read"), "{names:?}");
+    assert!(names.contains(&"write"), "{names:?}");
+}
+
+#[test]
+fn selected_profile_disabling_subagents_hides_schema_and_identity_prompt() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(CountingProvider::new("never"));
+    let mut cfg = config(provider.clone(), temp.path());
+    let mut selected = profile("frontend-dev", "PROFILE BODY");
+    selected.disabled_tools = HashSet::from(["subagents".to_string()]);
+    cfg.profiles.insert("frontend-dev".to_string(), selected);
+    cfg.subagent_profiles_prompt =
+        Some("<Subagents>\n- `frontend-dev` — frontend work\n</Subagents>".to_string());
+
+    run_subagents(
+        SubagentsArgs {
+            concurrency: Some(1),
+            tasks: vec![SubagentTask {
+                intent: "inspect ui".into(),
+                agent: None,
+                identity: Some("frontend-dev".into()),
+                context: None,
+                cwd: None,
+            }],
+        },
+        cfg,
+    )
+    .unwrap();
+
+    let requests = provider.requests.lock().unwrap();
+    let request = &requests[0];
+    let system = &request.messages()[0].content;
+    assert!(system.contains("PROFILE BODY"), "{system}");
+    assert!(!system.contains("<Subagents>"), "{system}");
+    assert!(!request.subagents_tool_enabled());
+    let definitions = request.tool_definitions_json();
+    let names = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|definition| definition.get("name")?.as_str())
+        .collect::<Vec<_>>();
+    assert!(!names.contains(&"subagents"), "{names:?}");
+}
 #[test]
 fn selected_identity_model_and_reasoning_override_route_child_provider_request() {
     let temp = tempfile::TempDir::new().unwrap();
