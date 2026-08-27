@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Added status and duration telemetry to existing root test partitions.
+- Renamed Mission Control keybinding commands and removed the redundant controller action wrapper.
 
 ### Fixed
 

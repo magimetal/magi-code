@@ -8,7 +8,7 @@ pub(in crate::tui) mod selection;
 pub(in crate::tui) mod submit_command;
 
 use self::keybindings::{
-    KeyContext, TuiAction, action_for_key, help_text as keybindings_help_text,
+    KeyCommand, KeyContext, action_for_key, help_text as keybindings_help_text,
 };
 use super::state::{AutocompleteCandidate, MissionControlState, TuiFocusPane};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
@@ -476,7 +476,7 @@ fn handle_key_inner_at(
         && shifted_enter_modifiers(key.modifiers)
     {
         let result = apply_action(
-            TuiAction::InsertPromptNewline,
+            KeyCommand::InsertPromptNewline,
             state,
             viewport,
             transcript_viewport,
@@ -498,10 +498,10 @@ fn handle_key_inner_at(
         );
         if !matches!(
             action,
-            TuiAction::ScrollTranscriptUp
-                | TuiAction::ScrollTranscriptDown
-                | TuiAction::FocusTranscriptLayout
-                | TuiAction::FocusActivityLayout
+            KeyCommand::ScrollTranscriptUp
+                | KeyCommand::ScrollTranscriptDown
+                | KeyCommand::FocusTranscriptLayout
+                | KeyCommand::FocusActivityLayout
         ) {
             refresh_autocomplete_after_key(state, autocomplete_candidates);
         }
@@ -679,7 +679,7 @@ pub(crate) fn take_prompt_action(state: &mut MissionControlState) -> InputAction
 }
 
 fn apply_action(
-    action: TuiAction,
+    action: KeyCommand,
     state: &mut MissionControlState,
     prompt_viewport: PromptViewport,
     transcript_viewport: TranscriptViewport,
@@ -688,28 +688,28 @@ fn apply_action(
 ) -> InputAction {
     let has_activity = state.visible_node_count() != 0;
     match action {
-        TuiAction::SubmitPrompt => return take_prompt_action(state),
-        TuiAction::InsertPromptNewline => {
+        KeyCommand::SubmitPrompt => return take_prompt_action(state),
+        KeyCommand::InsertPromptNewline => {
             state.insert_prompt_char(
                 '\n',
                 prompt_viewport.visible_rows,
                 prompt_viewport.wrap_width,
             );
         }
-        TuiAction::Exit => return InputAction::Exit,
-        TuiAction::ClearInputOrExit => {
+        KeyCommand::Exit => return InputAction::Exit,
+        KeyCommand::ClearInputOrExit => {
             if state.prompt_is_empty() {
                 return InputAction::Exit;
             }
             state.clear_prompt_input();
         }
-        TuiAction::FocusPrompt => {
+        KeyCommand::FocusPrompt => {
             state.focus_prompt();
             state.show_help = false;
         }
-        TuiAction::FocusActivityTree => state.focus_activity_tree(),
-        TuiAction::FocusActivityDetail => state.focus_activity_detail(),
-        TuiAction::CyclePrimaryAgent => {
+        KeyCommand::FocusActivityTree => state.focus_activity_tree(),
+        KeyCommand::FocusActivityDetail => state.focus_activity_detail(),
+        KeyCommand::CyclePrimaryAgent => {
             let before = state.selected_primary_agent_id().map(ToString::to_string);
             state.cycle_primary_agent();
             let after = state.selected_primary_agent_id().map(ToString::to_string);
@@ -717,24 +717,24 @@ fn apply_action(
                 return InputAction::PrimaryAgentSelectionChanged(after);
             }
         }
-        TuiAction::CycleThinkingLevel => {
+        KeyCommand::CycleThinkingLevel => {
             if let Some(next) = state.next_thinking_level() {
                 state.refresh_thinking_levels(next, state.thinking_levels.clone());
                 return InputAction::ThinkingLevelSelectionChanged(next);
             }
             state.status = "thinking level is not configurable for this model".to_string();
         }
-        TuiAction::ToggleHelp => {
+        KeyCommand::ToggleHelp => {
             state.show_help = !state.show_help;
             if state.show_help {
                 state.set_scroll_offset(&state.scroll_views.help, 0);
             }
         }
-        TuiAction::ToggleActivityColumn => state.toggle_activity_column(),
-        TuiAction::OpenSetModel => return InputAction::OpenSetModel,
-        TuiAction::FocusTranscriptLayout => state.focus_transcript_layout(),
-        TuiAction::FocusActivityLayout => state.focus_activity_layout(),
-        TuiAction::MoveSelectionUp if has_activity => {
+        KeyCommand::ToggleActivityColumn => state.toggle_activity_column(),
+        KeyCommand::OpenSetModel => return InputAction::OpenSetModel,
+        KeyCommand::FocusTranscriptLayout => state.focus_transcript_layout(),
+        KeyCommand::FocusActivityLayout => state.focus_activity_layout(),
+        KeyCommand::MoveSelectionUp if has_activity => {
             let previous = state.selected;
             state.selected = state.selected.saturating_sub(1);
             state.activity_follow_tail = false;
@@ -743,7 +743,7 @@ fn apply_action(
             }
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
-        TuiAction::MoveSelectionDown if has_activity => {
+        KeyCommand::MoveSelectionDown if has_activity => {
             let previous = state.selected;
             let max = state.visible_node_count().saturating_sub(1);
             state.selected = (state.selected + 1).min(max);
@@ -753,7 +753,7 @@ fn apply_action(
             }
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
-        TuiAction::CollapseSelected if has_activity => {
+        KeyCommand::CollapseSelected if has_activity => {
             let previous_selection = state.selected_activity_id();
             if let Some(id) = state.visible_node_id_at(state.selected)
                 && state.has_activity_children(&id)
@@ -764,7 +764,7 @@ fn apply_action(
             state.normalize_selection_after_visible_change(previous_selection);
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
-        TuiAction::ExpandSelected if has_activity => {
+        KeyCommand::ExpandSelected if has_activity => {
             let previous_selection = state.selected_activity_id();
             if let Some(id) = state.visible_node_id_at(state.selected)
                 && state.has_activity_children(&id)
@@ -775,7 +775,7 @@ fn apply_action(
             state.normalize_selection_after_visible_change(previous_selection);
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
-        TuiAction::ExpandAll if has_activity => {
+        KeyCommand::ExpandAll if has_activity => {
             let previous_selection = state.selected_activity_id();
             for id in state.visible_activity_ids() {
                 state.expanded.insert(id);
@@ -784,100 +784,100 @@ fn apply_action(
             state.normalize_selection_after_visible_change(previous_selection);
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
-        TuiAction::CollapseAll if has_activity => {
+        KeyCommand::CollapseAll if has_activity => {
             let previous_selection = state.selected_activity_id();
             state.expanded.clear();
             state.invalidate_activity_render_cache();
             state.normalize_selection_after_visible_change(previous_selection);
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
-        TuiAction::SelectFailed if has_activity => {
+        KeyCommand::SelectFailed if has_activity => {
             select_status(state, crate::output::ActivityStatus::Failed);
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
-        TuiAction::SelectRunning if has_activity => {
+        KeyCommand::SelectRunning if has_activity => {
             select_status(state, crate::output::ActivityStatus::Running);
             state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
-        TuiAction::ScrollDetailUp => {
+        KeyCommand::ScrollDetailUp => {
             state.scroll_detail_up_by(1, detail_viewport.visible_rows, detail_viewport.wrap_width);
         }
-        TuiAction::ScrollDetailDown => {
+        KeyCommand::ScrollDetailDown => {
             state.scroll_detail_down_by(
                 1,
                 detail_viewport.visible_rows,
                 detail_viewport.wrap_width,
             );
         }
-        TuiAction::ScrollTranscriptUp => {
+        KeyCommand::ScrollTranscriptUp => {
             state.scroll_transcript_up_by(
                 1,
                 transcript_viewport.visible_rows,
                 transcript_viewport.wrap_width,
             );
         }
-        TuiAction::ScrollTranscriptDown => {
+        KeyCommand::ScrollTranscriptDown => {
             state.scroll_transcript_down_by(
                 1,
                 transcript_viewport.visible_rows,
                 transcript_viewport.wrap_width,
             );
         }
-        TuiAction::MovePromptCursorLeft => {
+        KeyCommand::MovePromptCursorLeft => {
             state.move_prompt_cursor_left(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
         }
-        TuiAction::MovePromptCursorRight => {
+        KeyCommand::MovePromptCursorRight => {
             state.move_prompt_cursor_right(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
         }
-        TuiAction::MovePromptCursorUp => {
+        KeyCommand::MovePromptCursorUp => {
             state.move_prompt_cursor_up(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
         }
-        TuiAction::MovePromptCursorDown => {
+        KeyCommand::MovePromptCursorDown => {
             state.move_prompt_cursor_down(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
         }
-        TuiAction::UndoPrompt => {
+        KeyCommand::UndoPrompt => {
             state.undo_prompt_edit();
         }
-        TuiAction::RedoPrompt => {
+        KeyCommand::RedoPrompt => {
             state.redo_prompt_edit();
         }
-        TuiAction::MovePromptWordLeft => {
+        KeyCommand::MovePromptWordLeft => {
             state.move_prompt_word_left(prompt_viewport.visible_rows, prompt_viewport.wrap_width);
         }
-        TuiAction::MovePromptWordRight => {
+        KeyCommand::MovePromptWordRight => {
             state.move_prompt_word_right(prompt_viewport.visible_rows, prompt_viewport.wrap_width);
         }
-        TuiAction::DeletePromptWord => {
+        KeyCommand::DeletePromptWord => {
             state.delete_prompt_word();
         }
-        TuiAction::DeletePromptNextWord => {
+        KeyCommand::DeletePromptNextWord => {
             state.delete_prompt_next_word();
         }
-        TuiAction::ExtendPromptSelectionLeft => {
+        KeyCommand::ExtendPromptSelectionLeft => {
             state.extend_prompt_selection_left(
                 prompt_viewport.visible_rows,
                 prompt_viewport.wrap_width,
             );
         }
-        TuiAction::ExtendPromptSelectionRight => {
+        KeyCommand::ExtendPromptSelectionRight => {
             state.extend_prompt_selection_right(
                 prompt_viewport.visible_rows,
                 prompt_viewport.wrap_width,
             );
         }
-        TuiAction::ExtendPromptSelectionUp => {
+        KeyCommand::ExtendPromptSelectionUp => {
             state.extend_prompt_selection_up(
                 prompt_viewport.visible_rows,
                 prompt_viewport.wrap_width,
             );
         }
-        TuiAction::ExtendPromptSelectionDown => {
+        KeyCommand::ExtendPromptSelectionDown => {
             state.extend_prompt_selection_down(
                 prompt_viewport.visible_rows,
                 prompt_viewport.wrap_width,
             );
         }
-        TuiAction::SelectAllPrompt => state.select_all_prompt(),
+        KeyCommand::SelectAllPrompt => state.select_all_prompt(),
         _ => {}
     }
     InputAction::None

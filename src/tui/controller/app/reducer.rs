@@ -1,7 +1,7 @@
 use super::super::*;
 use super::{
     MissionControlApp, PendingSessionSwitch,
-    actions::{ActionContext, AppControlFlow, TuiAction},
+    actions::{ActionContext, AppControlFlow},
 };
 
 impl MissionControlApp {
@@ -49,11 +49,10 @@ impl MissionControlApp {
 
     pub(super) fn apply_input_action(
         &mut self,
-        action: TuiAction,
+        action: input::InputAction,
         ui_state: &mut state::MissionControlState,
         context: &mut ActionContext<'_>,
     ) -> AppControlFlow {
-        let TuiAction::Input(action) = action;
         match action {
             input::InputAction::Submit(prompt) => {
                 self.submit(prompt, ui_state, context.receiver, context.last_area);

@@ -2193,7 +2193,7 @@ mod tests {
             &mut autocomplete_candidates,
             &mut clipboard,
         );
-        app.apply_input_action(action.into(), &mut ui_state, &mut context);
+        app.apply_input_action(action, &mut ui_state, &mut context);
 
         assert_eq!(
             app.pending_startup_prompt
