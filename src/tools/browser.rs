@@ -15,6 +15,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use uuid::Uuid;
@@ -24,10 +25,19 @@ use std::os::unix::io::FromRawFd;
 
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(unix)]
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::net::UnixStream,
+};
 
 const PAGE_NAME: &str = "main";
 const DEFAULT_BROWSER_MODE: BrowserModeArg = BrowserModeArg::Headless;
 const DEV_BROWSER_MISSING: &str = "dev-browser is not installed. Install manually with: npm install -g dev-browser && dev-browser install";
+#[cfg(unix)]
+const BROWSER_CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(unix)]
+const BROWSER_CLEANUP_RESPONSE_MAX_BYTES: u64 = 16 * 1024;
 
 // dev-browser helper env is deny-by-default. Keep browser/display essentials only:
 // PATH, HOME, USER, TMPDIR, LANG, LC_*, DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR, XAUTHORITY.
@@ -63,6 +73,8 @@ pub(crate) struct BrowserRuntimeState {
     name: String,
     page_open: bool,
     used_browser: bool,
+    #[cfg(unix)]
+    cleanup_endpoint: Option<PathBuf>,
 }
 
 impl BrowserRuntimeState {
@@ -73,8 +85,116 @@ impl BrowserRuntimeState {
             name: format!("magi-code-browser-{short}"),
             page_open: false,
             used_browser: false,
+            #[cfg(unix)]
+            cleanup_endpoint: None,
         }
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct BrowserLifecycle {
+    #[cfg(unix)]
+    state: Arc<Mutex<BrowserRuntimeState>>,
+}
+
+impl BrowserLifecycle {
+    pub(crate) fn new(state: Arc<Mutex<BrowserRuntimeState>>) -> Self {
+        #[cfg(not(unix))]
+        let _ = state;
+        Self {
+            #[cfg(unix)]
+            state,
+        }
+    }
+}
+
+impl Drop for BrowserLifecycle {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            let cleanup = self
+                .state
+                .lock()
+                .map(|state| {
+                    state
+                        .used_browser
+                        .then(|| (state.name.clone(), state.cleanup_endpoint.clone()))
+                })
+                .unwrap_or_else(|poisoned| {
+                    let state = poisoned.into_inner();
+                    state
+                        .used_browser
+                        .then(|| (state.name.clone(), state.cleanup_endpoint.clone()))
+                });
+            let Some((name, Some(endpoint))) = cleanup else {
+                return;
+            };
+            if let Err(error) = stop_named_browser_at(&endpoint, &name) {
+                eprintln!("magi-code warning: browser cleanup failed: {error}");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn browser_cleanup_endpoint() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+        .map(|home| home.join(".dev-browser").join("daemon.sock"))
+}
+
+// dev-browser exposes only a global CLI stop in currently supported releases. Its daemon
+// protocol has a scoped browser-stop request, which lets magi-code release only the random
+// instance it owns without disrupting other sessions that share the daemon.
+#[cfg(unix)]
+fn stop_named_browser_at(endpoint: &Path, browser_name: &str) -> anyhow::Result<()> {
+    let mut stream = match UnixStream::connect(endpoint) {
+        Ok(stream) => stream,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    stream.set_read_timeout(Some(BROWSER_CLEANUP_TIMEOUT))?;
+    stream.set_write_timeout(Some(BROWSER_CLEANUP_TIMEOUT))?;
+    let request_id = format!("magi-code-cleanup-{}", Uuid::new_v4());
+    serde_json::to_writer(
+        &mut stream,
+        &json!({
+            "id": request_id,
+            "type": "browser-stop",
+            "browser": browser_name,
+        }),
+    )?;
+    stream.write_all(b"\n")?;
+
+    let mut reader = BufReader::new(stream).take(BROWSER_CLEANUP_RESPONSE_MAX_BYTES);
+    let mut line = String::new();
+    while reader.read_line(&mut line)? != 0 {
+        let response: serde_json::Value = serde_json::from_str(line.trim_end())?;
+        line.clear();
+        if response.get("id").and_then(serde_json::Value::as_str) != Some(&request_id) {
+            continue;
+        }
+        match response.get("type").and_then(serde_json::Value::as_str) {
+            Some("complete") if response.get("success") == Some(&json!(true)) => return Ok(()),
+            Some("error") => {
+                let message = response
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("dev-browser rejected browser cleanup");
+                anyhow::bail!(message.to_string());
+            }
+            _ => {}
+        }
+    }
+    anyhow::bail!("dev-browser cleanup response was incomplete")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,7 +267,7 @@ pub(crate) fn browser_command_summary(command: &str) -> Option<BrowserCommandSum
         } else {
             "viewport".to_string()
         }),
-        "close" => Some("page".to_string()),
+        "close" => Some("browser".to_string()),
         _ => None,
     };
     Some(BrowserCommandSummary {
@@ -219,14 +339,37 @@ impl ToolRuntime {
         args: BrowserArgs,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
-        self.browser_with_bin(args, Path::new("dev-browser"), cancellation)
+        self.browser_with_bin_and_cleanup(
+            args,
+            Path::new("dev-browser"),
+            cancellation,
+            #[cfg(unix)]
+            browser_cleanup_endpoint(),
+        )
     }
 
+    #[cfg(test)]
     fn browser_with_bin(
         &self,
         args: BrowserArgs,
         dev_browser_bin: &Path,
         cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
+        self.browser_with_bin_and_cleanup(
+            args,
+            dev_browser_bin,
+            cancellation,
+            #[cfg(unix)]
+            None,
+        )
+    }
+
+    fn browser_with_bin_and_cleanup(
+        &self,
+        args: BrowserArgs,
+        dev_browser_bin: &Path,
+        cancellation: &AgentCancellation,
+        #[cfg(unix)] cleanup_endpoint: Option<PathBuf>,
     ) -> anyhow::Result<ToolResult> {
         let args = args.validate()?;
         let transport = BrowserTransport::from_args(&args);
@@ -245,6 +388,15 @@ impl ToolRuntime {
             .browser_operation_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[cfg(unix)]
+        if cleanup_endpoint.is_some() {
+            let mut state = self
+                .browser_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.used_browser = true;
+            state.cleanup_endpoint.clone_from(&cleanup_endpoint);
+        }
         let mut result = self.run_dev_browser(
             dev_browser_bin,
             &browser_name,
@@ -254,6 +406,26 @@ impl ToolRuntime {
             cancellation,
         );
         let temp_cleanup_warning = temp.cleanup();
+        #[cfg(unix)]
+        if result.is_err()
+            && let Some(endpoint) = cleanup_endpoint.as_deref()
+        {
+            match stop_named_browser_at(endpoint, &browser_name) {
+                Ok(()) => {
+                    let mut state = self
+                        .browser_state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    state.used_browser = false;
+                    state.page_open = false;
+                }
+                Err(error) => {
+                    eprintln!(
+                        "magi-code warning: browser cleanup after tool error failed: {error}"
+                    );
+                }
+            }
+        }
         if let Ok(tool_result) = &mut result {
             let execution_succeeded = tool_result.success;
             merge_cleanup_warning(tool_result, temp_cleanup_warning);
@@ -264,6 +436,27 @@ impl ToolRuntime {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.used_browser = true;
                 state.page_open = built.action != "close";
+                #[cfg(unix)]
+                if cleanup_endpoint.is_some() {
+                    state.cleanup_endpoint.clone_from(&cleanup_endpoint);
+                }
+            }
+            #[cfg(unix)]
+            if execution_succeeded
+                && built.action == "close"
+                && let Some(endpoint) = cleanup_endpoint.as_deref()
+            {
+                let cleanup_warning = stop_named_browser_at(endpoint, &browser_name)
+                    .err()
+                    .map(|error| format!("browser instance cleanup failed: {error}"));
+                if cleanup_warning.is_none() {
+                    let mut state = self
+                        .browser_state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    state.used_browser = false;
+                }
+                merge_cleanup_warning(tool_result, cleanup_warning);
             }
         }
         result
@@ -858,7 +1051,7 @@ fn build_command(
             format!(
                 "const pages = await browser.listPages();\nconst main = pages.find((entry) => entry.name === {page});\nif (main) {{\n  await browser.closePage({page});\n}}\nconsole.log({message});",
                 page = json_string(PAGE_NAME),
-                message = json_string("Closed browser page")
+                message = json_string("Closed browser")
             )
         }
         _ => anyhow::bail!("Unsupported browser command: {action}"),
@@ -1735,13 +1928,101 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn spawn_browser_cleanup_server(socket: &Path) -> thread::JoinHandle<serde_json::Value> {
+        let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+        thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Write};
+
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request_line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut request_line)
+                .unwrap();
+            let request: serde_json::Value = serde_json::from_str(&request_line).unwrap();
+            let id = request["id"].as_str().unwrap();
+            writeln!(
+                stream,
+                "{}",
+                json!({"id": id, "type": "result", "data": {}})
+            )
+            .unwrap();
+            writeln!(
+                stream,
+                "{}",
+                json!({"id": id, "type": "complete", "success": true})
+            )
+            .unwrap();
+            request
+        })
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn runtime_cancellation_returns_prompt_canceled() {
+    fn browser_lifecycle_stops_only_its_named_browser_on_final_drop() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let socket = temp.path().join("daemon.sock");
+        let server = spawn_browser_cleanup_server(&socket);
+        let state = Arc::new(Mutex::new(BrowserRuntimeState::new()));
+        let browser_name = {
+            let mut state = state.lock().unwrap();
+            state.used_browser = true;
+            state.cleanup_endpoint = Some(socket);
+            state.name.clone()
+        };
+        let lifecycle = Arc::new(BrowserLifecycle::new(state));
+        let final_owner = Arc::clone(&lifecycle);
+
+        drop(lifecycle);
+        drop(final_owner);
+
+        let request = server.join().unwrap();
+        assert_eq!(request["type"], "browser-stop");
+        assert_eq!(request["browser"], browser_name);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn close_releases_named_browser_instance() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let fake = temp.path().join("dev-browser");
+        fs::write(&fake, "#!/bin/sh\necho closed\n").unwrap();
+        make_executable(&fake);
+        let socket = temp.path().join("daemon.sock");
+        let server = spawn_browser_cleanup_server(&socket);
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let browser_name = runtime.browser_state.lock().unwrap().name.clone();
+
+        let result = runtime
+            .browser_with_bin_and_cleanup(
+                BrowserArgs {
+                    command: "close".to_string(),
+                    mode: None,
+                    connect_url: None,
+                    ignore_https_errors: None,
+                },
+                &fake,
+                &AgentCancellation::default(),
+                Some(socket),
+            )
+            .unwrap();
+
+        assert!(result.success, "{}", result.content);
+        assert!(!runtime.browser_state.lock().unwrap().used_browser);
+        let request = server.join().unwrap();
+        assert_eq!(request["browser"], browser_name);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_cancellation_returns_prompt_canceled_and_releases_browser() {
         let temp = tempfile::TempDir::new().unwrap();
         let fake = temp.path().join("dev-browser");
         fs::write(&fake, "#!/bin/sh\nsleep 2\n").unwrap();
         make_executable(&fake);
+        let socket = temp.path().join("daemon.sock");
+        let server = spawn_browser_cleanup_server(&socket);
         let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let browser_name = runtime.browser_state.lock().unwrap().name.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancellation = AgentCancellation::new(Arc::clone(&cancel));
         std::thread::spawn(move || {
@@ -1749,7 +2030,7 @@ mod tests {
             cancel.store(true, Ordering::SeqCst);
         });
 
-        let result = runtime.browser_with_bin(
+        let result = runtime.browser_with_bin_and_cleanup(
             BrowserArgs {
                 command: "snapshot".to_string(),
                 mode: None,
@@ -1758,9 +2039,13 @@ mod tests {
             },
             &fake,
             &cancellation,
+            Some(socket),
         );
 
         assert!(result.unwrap_err().to_string().contains("prompt canceled"));
+        assert!(!runtime.browser_state.lock().unwrap().used_browser);
+        let request = server.join().unwrap();
+        assert_eq!(request["browser"], browser_name);
     }
 
     #[cfg(unix)]
@@ -1799,7 +2084,7 @@ fn command_summary_is_safe_and_complete() {
         ("get text @e12", "get", Some("text @e12")),
         ("wait 999999999999", "wait", Some("60000ms")),
         ("screenshot --full", "screenshot", Some("full-page")),
-        ("close", "close", Some("page")),
+        ("close", "close", Some("browser")),
     ];
     for (command, action, context) in cases {
         let summary = browser_command_summary(command).unwrap_or_else(|| panic!("{command}"));
