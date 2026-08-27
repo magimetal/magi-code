@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Cached `repo_map` tree-sitter queries by language and reused parsers within each invocation, reducing the measured 1,000-file release benchmark from about 2.7 seconds to about 30 milliseconds while preserving output and metadata.
+
 ### Fixed
 
 - Fixed daemon-managed Chromium processes remaining after browser tool close, cancellation, errors, or session shutdown by releasing only the named browser instance owned by magi-code on Unix.
