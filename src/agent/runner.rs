@@ -785,6 +785,7 @@ fn run_provider_once_streaming_inner(
                     scope,
                     active_config: provider_config,
                     context_budget,
+                    settings: settings.clone(),
                 })
             }
         }),

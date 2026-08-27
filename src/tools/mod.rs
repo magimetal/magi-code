@@ -40,7 +40,6 @@ pub(crate) use browser::browser_command_summary;
 pub use capability::ToolCapability;
 #[cfg(test)]
 pub(crate) use capability::mvp_tool_definitions_json;
-#[cfg(test)]
 pub(crate) use capability::mvp_tool_definitions_json_with_subagents;
 pub(crate) use capability::{MVP_TOOL_CAPABILITIES, tool_definitions_json_with_dynamic};
 pub(crate) use hash_edit::{

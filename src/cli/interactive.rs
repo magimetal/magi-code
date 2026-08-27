@@ -1,17 +1,22 @@
 use crate::{
     appearance::RuntimeAppearance,
     commands::CommandRegistry,
-    config::EffectiveConfig,
+    config::{EffectiveConfig, Settings},
     output::{OutputMode, output_mode},
     sessions::{Session, SessionManager},
     shell::{ShellState, run_repl, run_tty_repl},
 };
 use anyhow::Result;
-use std::io::{self, IsTerminal, Write};
+use std::{
+    collections::HashSet,
+    io::{self, IsTerminal, Write},
+    sync::{Arc, Mutex},
+};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_interactive(
     config: EffectiveConfig,
+    settings: Settings,
     instructions: Vec<crate::instructions::InstructionFile>,
     skills: crate::skills::SkillDiscovery,
     commands: CommandRegistry,
@@ -43,14 +48,18 @@ pub(super) fn run_interactive(
     .with_config(config.clone())
     .with_herdr_reporter(herdr_reporter);
 
-    let mut prompt_context = InteractivePromptContext {
-        fallback_config: &config,
-        instructions: &instructions,
-        skills: &skills,
+    let profile_discovery =
+        crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
+    let mut prompt_context = InteractivePromptContext::new(
+        &config,
+        &instructions,
+        &skills,
+        settings,
+        profile_discovery,
+        state.runtime_config_revision(),
         mode,
         appearance,
-        rich_header_rendered: false,
-    };
+    );
     if use_line_editor {
         let mut writer = stdout;
         run_tty_repl(
@@ -76,18 +85,82 @@ struct InteractivePromptContext<'a> {
     fallback_config: &'a EffectiveConfig,
     instructions: &'a [crate::instructions::InstructionFile],
     skills: &'a crate::skills::SkillDiscovery,
+    settings: Settings,
+    disabled_tools: Arc<Mutex<HashSet<String>>>,
+    disabled_subagent_profiles: Arc<Mutex<HashSet<String>>>,
+    subagent_profile_discovery: crate::subagents::profiles::SubagentProfileDiscovery,
+    observed_runtime_config_revision: u64,
     mode: OutputMode,
     appearance: Option<&'a RuntimeAppearance>,
     rich_header_rendered: bool,
 }
 
-impl InteractivePromptContext<'_> {
+impl<'a> InteractivePromptContext<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        fallback_config: &'a EffectiveConfig,
+        instructions: &'a [crate::instructions::InstructionFile],
+        skills: &'a crate::skills::SkillDiscovery,
+        settings: Settings,
+        subagent_profile_discovery: crate::subagents::profiles::SubagentProfileDiscovery,
+        observed_runtime_config_revision: u64,
+        mode: OutputMode,
+        appearance: Option<&'a RuntimeAppearance>,
+    ) -> Self {
+        let disabled_tools = Arc::new(Mutex::new(
+            crate::config::disabled_tool_names_from_settings(&settings)
+                .into_iter()
+                .collect(),
+        ));
+        let disabled_subagent_profiles = Arc::new(Mutex::new(
+            crate::config::disabled_subagent_profile_names_from_settings(&settings)
+                .into_iter()
+                .collect(),
+        ));
+        Self {
+            fallback_config,
+            instructions,
+            skills,
+            settings,
+            disabled_tools,
+            disabled_subagent_profiles,
+            subagent_profile_discovery,
+            observed_runtime_config_revision,
+            mode,
+            appearance,
+            rich_header_rendered: false,
+        }
+    }
+
+    fn refresh_after_runtime_command(&mut self, state: &ShellState) -> Result<()> {
+        let revision = state.runtime_config_revision();
+        if revision == self.observed_runtime_config_revision {
+            return Ok(());
+        }
+        let config = state.config.as_ref().unwrap_or(self.fallback_config);
+        self.settings = crate::config::read_settings(&config.paths)?;
+        self.disabled_tools = Arc::new(Mutex::new(
+            crate::config::disabled_tool_names_from_settings(&self.settings)
+                .into_iter()
+                .collect(),
+        ));
+        self.disabled_subagent_profiles = Arc::new(Mutex::new(
+            crate::config::disabled_subagent_profile_names_from_settings(&self.settings)
+                .into_iter()
+                .collect(),
+        ));
+        self.subagent_profile_discovery =
+            crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
+        self.observed_runtime_config_revision = revision;
+        Ok(())
+    }
     fn run<W: Write>(
         &mut self,
         state: &mut ShellState,
         prompt: &str,
         writer: &mut W,
     ) -> Result<String> {
+        self.refresh_after_runtime_command(state)?;
         let mut config = state
             .config
             .clone()
@@ -105,7 +178,7 @@ impl InteractivePromptContext<'_> {
                 &config,
                 self.skills,
                 crate::agent::runner::ProviderRunOptions {
-                    settings: None,
+                    settings: Some(self.settings.clone()),
                     prompt,
                     session: state.current_session.as_ref(),
                     cwd: &state.cwd,
@@ -116,9 +189,9 @@ impl InteractivePromptContext<'_> {
                     herdr_reporter: state.herdr_reporter.clone(),
 
                     invocation_mode: crate::output::InvocationMode::Shell,
-                    disabled_tools: None,
-                    disabled_subagent_profiles: None,
-                    subagent_profile_discovery: None,
+                    disabled_tools: Some(Arc::clone(&self.disabled_tools)),
+                    disabled_subagent_profiles: Some(Arc::clone(&self.disabled_subagent_profiles)),
+                    subagent_profile_discovery: Some(self.subagent_profile_discovery.clone()),
                     mcp: None,
                 },
             )
@@ -144,7 +217,7 @@ impl InteractivePromptContext<'_> {
                 self.instructions,
                 self.skills,
                 crate::agent::runner::ProviderRunOptions {
-                    settings: None,
+                    settings: Some(self.settings.clone()),
                     prompt,
                     session: state.current_session.as_ref(),
                     cwd: &state.cwd,
@@ -154,9 +227,9 @@ impl InteractivePromptContext<'_> {
                     session_title_notifier: title_notifier,
                     herdr_reporter: state.herdr_reporter.clone(),
                     invocation_mode: crate::output::InvocationMode::Shell,
-                    disabled_tools: None,
-                    disabled_subagent_profiles: None,
-                    subagent_profile_discovery: None,
+                    disabled_tools: Some(Arc::clone(&self.disabled_tools)),
+                    disabled_subagent_profiles: Some(Arc::clone(&self.disabled_subagent_profiles)),
+                    subagent_profile_discovery: Some(self.subagent_profile_discovery.clone()),
                     mcp: None,
                 },
             )
@@ -219,14 +292,16 @@ mod tests {
         )
         .with_config(config.clone())
         .with_herdr_reporter(Some(owner.reporter()));
-        let mut context = InteractivePromptContext {
-            fallback_config: &config,
-            instructions: &[],
-            skills: &skills,
-            mode: OutputMode::Plain,
-            appearance: None,
-            rich_header_rendered: false,
-        };
+        let mut context = InteractivePromptContext::new(
+            &config,
+            &[],
+            &skills,
+            Settings::default(),
+            Default::default(),
+            state.runtime_config_revision(),
+            OutputMode::Plain,
+            None,
+        );
         let mut output = Vec::new();
 
         let message = context.run(&mut state, "hello", &mut output).unwrap();
@@ -287,14 +362,16 @@ mod tests {
             },
         )
         .with_config(config.clone());
-        let mut context = InteractivePromptContext {
-            fallback_config: &config,
-            instructions: &[],
-            skills: &skills,
-            mode: OutputMode::Plain,
-            appearance: None,
-            rich_header_rendered: false,
-        };
+        let mut context = InteractivePromptContext::new(
+            &config,
+            &[],
+            &skills,
+            Settings::default(),
+            Default::default(),
+            state.runtime_config_revision(),
+            OutputMode::Plain,
+            None,
+        );
         let mut output = Vec::new();
 
         let message = context.run(&mut state, "!printf hi", &mut output).unwrap();
@@ -304,5 +381,54 @@ mod tests {
         assert!(rendered.contains("hi"), "{rendered}");
         let events = session.read_events().unwrap();
         assert!(events.is_empty(), "events: {events:?}");
+    }
+
+    #[test]
+    fn interactive_settings_refresh_only_after_runtime_command_boundary() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let config = EffectiveConfig {
+            provider: Some(OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("model".to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: None,
+            paths: paths.clone(),
+        };
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let mut state = ShellState::new(
+            manager,
+            None,
+            temp.path().to_path_buf(),
+            "model".to_string(),
+            AuthState::Missing {
+                provider: OPENAI_CODEX_PROVIDER.to_string(),
+            },
+        )
+        .with_config(config.clone());
+        let skills = crate::skills::SkillDiscovery::default();
+        let mut context = InteractivePromptContext::new(
+            &config,
+            &[],
+            &skills,
+            Settings::default(),
+            Default::default(),
+            state.runtime_config_revision(),
+            OutputMode::Plain,
+            None,
+        );
+        let mut changed = Settings::default();
+        changed.tools.disabled.push("bash".to_string());
+        crate::config::write_settings(&paths, &changed).unwrap();
+
+        context.refresh_after_runtime_command(&state).unwrap();
+        assert!(context.disabled_tools.lock().unwrap().is_empty());
+
+        state.bump_runtime_config_revision();
+        context.refresh_after_runtime_command(&state).unwrap();
+        assert!(context.disabled_tools.lock().unwrap().contains("bash"));
     }
 }

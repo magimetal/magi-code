@@ -12,11 +12,11 @@ use std::{
 pub(super) const SETTINGS_SCHEMA_RELATIVE_REF: &str = "./state/settings.schema.json";
 const SETTINGS_SCHEMA_FILE_NAME: &str = "settings.schema.json";
 
-pub(super) fn ensure_settings_schema_files(
+pub(super) fn ensure_settings_schema_files<T>(
     paths: &McPaths,
     schema: &[u8],
-    is_valid_settings: impl Fn(&serde_json::Value) -> bool,
-) -> anyhow::Result<()> {
+    parse_valid_settings: impl Fn(&serde_json::Value) -> anyhow::Result<T>,
+) -> anyhow::Result<Option<(serde_json::Value, T)>> {
     write_file_if_changed(&paths.state.join(SETTINGS_SCHEMA_FILE_NAME), schema)?;
 
     let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
@@ -25,12 +25,13 @@ pub(super) fn ensure_settings_schema_files(
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let mut raw = serde_json::json!({});
+                let parsed = parse_valid_settings(&raw)?;
                 insert_default_schema_ref_if_absent(&mut raw);
                 atomic_write(
                     &paths.settings_file,
                     serde_json::to_string_pretty(&raw)?.as_bytes(),
                 )?;
-                return Ok(());
+                return Ok(Some((raw, parsed)));
             }
             Err(error) => {
                 return Err(error)
@@ -40,25 +41,36 @@ pub(super) fn ensure_settings_schema_files(
 
         let mut raw: serde_json::Value = match serde_json::from_str(&original) {
             Ok(value) => value,
-            Err(_) => return Ok(()),
+            Err(_) => return Ok(None),
         };
-        if !raw.is_object() || !is_valid_settings(&raw) {
-            return Ok(());
+        if !raw.is_object() {
+            return Ok(None);
         }
+        let parsed = match parse_valid_settings(&raw) {
+            Ok(parsed) => parsed,
+            Err(_) => return Ok(None),
+        };
         if insert_default_schema_ref_if_absent(&mut raw) {
             atomic_write(
                 &paths.settings_file,
                 serde_json::to_string_pretty(&raw)?.as_bytes(),
             )?;
         }
-        Ok(())
+        Ok(Some((raw, parsed)))
     })
 }
 
 pub(super) fn read_merged_settings_json(
     paths: &McPaths,
 ) -> anyhow::Result<(serde_json::Value, bool)> {
-    let mut raw = read_settings_json_or_empty(&paths.settings_file)?;
+    let raw = read_settings_json_or_empty(&paths.settings_file)?;
+    merge_local_settings_json(paths, raw)
+}
+
+pub(super) fn merge_local_settings_json(
+    paths: &McPaths,
+    mut raw: serde_json::Value,
+) -> anyhow::Result<(serde_json::Value, bool)> {
     let global_fast_mode = raw
         .get("openai_codex")
         .and_then(serde_json::Value::as_object)

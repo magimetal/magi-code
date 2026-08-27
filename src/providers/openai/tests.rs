@@ -69,11 +69,13 @@ fn chat_body_uses_curated_provider_tool_result_output() {
 
 #[test]
 fn chat_completion_tools_cache_matches_uncached_transform_and_preserves_order() {
+    for include_subagents in [true, false] {
+        let cached = chat_completion_tools_json(include_subagents);
+        let rebuilt = build_chat_completion_tools_json(include_subagents);
+        assert_eq!(cached, rebuilt);
+        assert_eq!(chat_completion_tools_json(include_subagents), cached);
+    }
     let cached = chat_completion_tools_json(true);
-    let rebuilt = build_chat_completion_tools_json(true);
-
-    assert_eq!(cached, rebuilt);
-    assert_eq!(chat_completion_tools_json(true), cached);
     let chat_names = cached
         .as_array()
         .unwrap()

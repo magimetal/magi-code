@@ -3181,6 +3181,8 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
     let parent_provider = Arc::new(CountingProvider::new("never"));
     let override_provider = Arc::new(CountingProvider::new("never"));
     let resolver_provider = override_provider.clone();
+    let resolver_calls = Arc::new(AtomicUsize::new(0));
+    let resolver_calls_for_closure = Arc::clone(&resolver_calls);
     let expected_cwd = temp.path().canonicalize().unwrap();
     let resolver_config =
         crate::config::load_effective_provider_selection(&paths, "local-ai", "gpt-test").unwrap();
@@ -3188,6 +3190,7 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
     cfg.provider_override = Some(SubagentProviderOverride::new(
         paths,
         Arc::new(move |selection, cwd| {
+            resolver_calls_for_closure.fetch_add(1, Ordering::SeqCst);
             assert_eq!(cwd.canonicalize().unwrap(), expected_cwd);
             assert_eq!(selection.provider, "local-ai");
             assert_eq!(selection.model, "gpt-test");
@@ -3199,6 +3202,7 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
                 ),
                 active_config: resolver_config.clone(),
                 context_budget: crate::context::ContextBudget::default(),
+                settings: settings.clone(),
             })
         }),
     ));
@@ -3212,23 +3216,31 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
 
     let output = run_subagents(
         SubagentsArgs {
-            concurrency: Some(1),
-            tasks: vec![SubagentTask {
-                intent: "inspect ui".into(),
-                agent: None,
-                identity: Some("frontend-dev".into()),
-                context: None,
-                cwd: None,
-            }],
+            concurrency: Some(2),
+            tasks: (0..2)
+                .map(|_| SubagentTask {
+                    intent: "inspect ui".into(),
+                    agent: None,
+                    identity: Some("frontend-dev".into()),
+                    context: None,
+                    cwd: None,
+                })
+                .collect(),
         },
         cfg,
     )
     .unwrap();
 
-    assert_eq!(output.results[0].status, SubagentStatus::Completed);
+    assert_eq!(resolver_calls.load(Ordering::SeqCst), 1);
+    assert!(
+        output
+            .results
+            .iter()
+            .all(|result| result.status == SubagentStatus::Completed)
+    );
     assert!(parent_provider.requests.lock().unwrap().is_empty());
     let requests = override_provider.requests.lock().unwrap();
-    assert_eq!(requests.len(), 1);
+    assert_eq!(requests.len(), 2);
     let request = &requests[0];
     assert_eq!(request.model, "gpt-test");
     assert_eq!(request.thinking_level, crate::thinking::ThinkingLevel::High);

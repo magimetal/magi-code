@@ -13,6 +13,7 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | [Provider authentication](provider-authentication.md) | Anthropic Messages API-key auth, custom OpenAI-compatible providers, and OpenAI Codex OAuth login/logout. |
 | [Prompt-cache audit scripts](prompt-cache-audit-scripts.md) | Maintainer static audit and opt-in live cold/warm checker for provider prompt-cache readiness. |
 | [CPU hotspot profiling](cpu-hotspot-profiling.md) | Maintainer credential-free CPU profiling workflow, baseline tables, hotspot reports, and before/after comparison method. |
+| [Repeated setup benchmarks](repeated-setup-benchmarks.md) | Maintainer benchmark for startup settings, classic prompts, subagent overrides, context-cache hits, and provider tool bodies. |
 | [Memory usage profiling](memory-usage-profiling.md) | Maintainer credential-free peak RSS profiling workflow reusing CPU harness scenarios, artifact layout, and comparison method. |
 | [Memory benchmark history](memory-benchmark-history.md) | Maintainer peak RSS run history, update rules, missing-field handling, and regression trigger guidance. |
 | [fffind and content-search benchmarks](fff-benchmarks.md) | Maintainer credential-free FFF path/content benchmark harnesses, latest results, shipped `ffgrep` backend status, and interpretation rules. |
