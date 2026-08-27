@@ -82,6 +82,7 @@ pub struct Session {
     pub(in crate::sessions) id: String,
     pub(in crate::sessions) path: PathBuf,
     pub(in crate::sessions) metadata_cache: Arc<Mutex<Option<SessionMetadataRecord>>>,
+    replay_generation: Arc<std::sync::atomic::AtomicU64>,
     active_lease: Arc<Mutex<Option<Arc<ActiveLeaseSlot>>>>,
 }
 
@@ -89,6 +90,9 @@ type ActiveLeaseSlot = Mutex<Option<Arc<CrossProcessFileLock>>>;
 
 static ACTIVE_SESSION_LEASES: OnceLock<Mutex<HashMap<PathBuf, Weak<ActiveLeaseSlot>>>> =
     OnceLock::new();
+static SESSION_REPLAY_GENERATIONS: OnceLock<
+    Mutex<HashMap<PathBuf, Weak<std::sync::atomic::AtomicU64>>>,
+> = OnceLock::new();
 impl fmt::Debug for Session {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -105,6 +109,7 @@ impl Clone for Session {
             id: self.id.clone(),
             path: self.path.clone(),
             metadata_cache: Arc::clone(&self.metadata_cache),
+            replay_generation: Arc::clone(&self.replay_generation),
             active_lease: Arc::clone(&self.active_lease),
         }
     }
@@ -120,10 +125,12 @@ impl Eq for Session {}
 
 impl Session {
     pub(in crate::sessions) fn new(id: String, path: PathBuf) -> Self {
+        let replay_generation = replay_generation_for_path(&path);
         Self {
             id,
             path,
             metadata_cache: Arc::new(Mutex::new(None)),
+            replay_generation,
             active_lease: Arc::new(Mutex::new(None)),
         }
     }
@@ -166,6 +173,22 @@ impl Session {
     }
 }
 
+fn replay_generation_for_path(path: &Path) -> Arc<std::sync::atomic::AtomicU64> {
+    let key = normalize_active_lease_path(path);
+    let registry = SESSION_REPLAY_GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()));
+    let Ok(mut generations) = registry.lock() else {
+        // A poisoned optimization registry must not make durable sessions unavailable.
+        return Arc::new(std::sync::atomic::AtomicU64::new(0));
+    };
+    if let Some(generation) = generations.get(&key).and_then(Weak::upgrade) {
+        return generation;
+    }
+    generations.retain(|_, generation| generation.strong_count() > 0);
+    let generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    generations.insert(key, Arc::downgrade(&generation));
+    generation
+}
+
 fn active_lease_slot(path: &Path) -> anyhow::Result<Arc<ActiveLeaseSlot>> {
     let key = normalize_active_lease_path(path);
     let registry = ACTIVE_SESSION_LEASES.get_or_init(|| Mutex::new(HashMap::new()));
@@ -204,6 +227,16 @@ impl Session {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(crate) fn replay_generation(&self) -> u64 {
+        self.replay_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(in crate::sessions) fn mark_replay_changed(&self) {
+        self.replay_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
 
     #[cfg(test)]

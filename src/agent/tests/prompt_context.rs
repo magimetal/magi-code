@@ -32,6 +32,58 @@ fn agent_prompt_cache_key_session_requests_reuse_bounded_hash() {
 }
 
 #[test]
+fn parent_projection_replay_is_reused_by_execution() {
+    projection_replay_is_reused_by_execution(crate::output::InvocationMode::Print);
+}
+
+#[test]
+fn child_projection_replay_is_reused_by_execution() {
+    projection_replay_is_reused_by_execution(crate::output::InvocationMode::Subagent);
+}
+
+fn projection_replay_is_reused_by_execution(invocation_mode: crate::output::InvocationMode) {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    for (kind, payload) in [
+        (SessionEventKind::UserInput, json!({"text": "earlier"})),
+        (SessionEventKind::AssistantOutput, json!({"text": "answer"})),
+        (SessionEventKind::TurnStatus, json!({"status": "completed"})),
+    ] {
+        session
+            .append(&SessionEvent::new_kind(
+                kind,
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            ))
+            .unwrap();
+    }
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    agent
+        .project_prompt_input_tokens("next", &session, None)
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                session: Some(&session),
+                invocation_mode,
+                ..run_request("next", temp.path())
+            },
+        )
+        .unwrap();
+
+    let metrics = agent.replay_cache_metrics();
+    assert_eq!(metrics.full_scans, 1);
+    assert_eq!(metrics.replay_builds, 1);
+    assert_eq!(metrics.cache_hits, 1);
+}
+
+#[test]
 fn subagent_prompt_cache_key_uses_identity_material_not_session_id() {
     let temp = tempfile::TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));

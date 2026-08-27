@@ -411,6 +411,7 @@ fn rotate_session_history_with_injected_failure(
         remove_validated_rotation_temp(&temporary);
         return Err(error.into());
     }
+    session.mark_replay_changed();
     super::metadata::invalidate_session_metadata_cache(session)
         .map_err(CompactionRotationError::post_commit)?;
     if injected_failure == Some(CompactionRotationStage::PostCommit) {
@@ -775,6 +776,9 @@ impl Session {
         };
         let pre_append_len = pre_append_metadata.len();
         append_event_line_durably(&mut file, &line, pre_append_len)?;
+        // Mark immediately after the source of truth changes, including the path where a later
+        // metadata update fails. Replay reuse must never hide a durable append.
+        self.mark_replay_changed();
         if is_new_session_file {
             sync_session_parent_dir(parent)
                 .map_err(|error| SessionAppendError::Uncertain(error.to_string()))?;

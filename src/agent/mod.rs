@@ -41,13 +41,15 @@ use self::{
     turn_state::AgentTurnState,
     util::{AssistantChunkBatch, normalize_agent_identifier, safe_error_message},
 };
+#[cfg(test)]
+use crate::context::build_conversation_replay;
 use crate::{
     agent::cancellation::{AgentCancellation, is_run_canceled},
     config::TextVerbosity,
     context::{
-        ContextBudget, ContextCache, ContextCacheEntry, ContextTokenCount,
-        build_conversation_replay, conversation_cache_material,
-        project_provider_conversation_items_tokens, project_provider_request_input_tokens,
+        ContextBudget, ContextCache, ContextCacheEntry, ContextTokenCount, ConversationReplayCache,
+        conversation_cache_material, project_provider_conversation_items_tokens,
+        project_provider_request_input_tokens,
     },
     herdr::{HerdrReporter, HerdrTurnReporter},
     hex::lower_hex,
@@ -70,7 +72,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -189,7 +191,7 @@ pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) continuation_auto_compaction_policy: Option<(usize, String)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct AgentSession {
     provider_id: String,
     model: String,
@@ -200,7 +202,43 @@ pub struct AgentSession {
     thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     send_default_reasoning_summary: bool,
     context_cache_dir: Option<PathBuf>,
+    replay_cache: Arc<Mutex<ConversationReplayCache>>,
 }
+
+impl Clone for AgentSession {
+    fn clone(&self) -> Self {
+        Self {
+            provider_id: self.provider_id.clone(),
+            model: self.model.clone(),
+            system_prompt: self.system_prompt.clone(),
+            context_budget: self.context_budget.clone(),
+            thinking_level: self.thinking_level,
+            text_verbosity: self.text_verbosity,
+            thinking_levels: self.thinking_levels.clone(),
+            send_default_reasoning_summary: self.send_default_reasoning_summary,
+            context_cache_dir: self.context_cache_dir.clone(),
+            // Cloned agents can run concurrently for unrelated child sessions. Keep each cache
+            // bounded and independent rather than serializing or thrashing across children.
+            replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
+        }
+    }
+}
+
+impl PartialEq for AgentSession {
+    fn eq(&self, other: &Self) -> bool {
+        self.provider_id == other.provider_id
+            && self.model == other.model
+            && self.system_prompt == other.system_prompt
+            && self.context_budget == other.context_budget
+            && self.thinking_level == other.thinking_level
+            && self.text_verbosity == other.text_verbosity
+            && self.thinking_levels == other.thinking_levels
+            && self.send_default_reasoning_summary == other.send_default_reasoning_summary
+            && self.context_cache_dir == other.context_cache_dir
+    }
+}
+
+impl Eq for AgentSession {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentSessionConfig {
@@ -855,6 +893,7 @@ impl AgentSession {
             thinking_levels: config.thinking_levels,
             send_default_reasoning_summary: config.send_default_reasoning_summary,
             context_cache_dir: config.context_cache_dir,
+            replay_cache: Arc::new(Mutex::new(ConversationReplayCache::default())),
         }
     }
 
@@ -2259,7 +2298,11 @@ impl AgentSession {
         prompt: &str,
         session: Option<&Session>,
     ) -> anyhow::Result<InitialConversation> {
-        let replay = build_conversation_replay(session)?;
+        let replay = self
+            .replay_cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("session replay cache was poisoned"))?
+            .replay(session)?;
         let _legacy_lossy_events = replay.legacy_lossy_events;
         let mut conversation = Vec::with_capacity(replay.items.len() + 2);
         conversation.push(ProviderConversationItem::Message(ChatMessage::system(
@@ -2273,6 +2316,14 @@ impl AgentSession {
             conversation,
             session_read_diagnostics: replay.session_read_diagnostics,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replay_cache_metrics(&self) -> crate::context::ReplayCacheMetrics {
+        self.replay_cache
+            .lock()
+            .map(|cache| cache.metrics())
+            .unwrap_or_default()
     }
 
     fn request_from_conversation(
