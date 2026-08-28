@@ -179,6 +179,146 @@ impl DrainResult {
 mod tests {
     use super::*;
 
+    #[test]
+    fn drain_result_merge_preserves_every_field() {
+        let mut result = DrainResult {
+            run_finished_worker_ids: vec![1],
+            ..Default::default()
+        };
+        let other = DrainResult {
+            changed: true,
+            run_finished: true,
+            run_finished_worker_ids: vec![2],
+            model_catalog_finished: true,
+            model_catalog_loaded: vec![(3, Err("catalog".to_string()), 4)],
+            fast_mode_persisted: vec![(5, true, Err("fast mode".to_string()))],
+            theme_catalog_loaded: vec![(6, Err("theme catalog".to_string()))],
+            theme_persisted: vec![(7, "theme-id".to_string(), 8, Err("theme save".to_string()))],
+            startup_critical_loaded: vec![(9, Err("startup critical".to_string()))],
+            usage_loaded: vec![(
+                10,
+                crate::tui::usage::UsageLoadResult::Error("usage".to_string()),
+            )],
+            startup_decorative_loaded: vec![(11, Err("startup decorative".to_string()))],
+            custom_provider_finished: vec![(
+                "provider".to_string(),
+                Err("custom provider".to_string()),
+            )],
+            session_preview_loaded: vec![(
+                12,
+                "session".to_string(),
+                state::SessionPreviewState::Empty,
+            )],
+            session_switch_loaded: vec![(
+                13,
+                "session".to_string(),
+                Err("session switch".to_string()),
+            )],
+            session_title_updated: vec![("session".to_string(), "title".to_string())],
+            footer_git_branch_loaded: vec![(14, Some("main".to_string()))],
+            ..Default::default()
+        };
+
+        result.merge(other);
+
+        assert!(result.changed);
+        assert!(result.run_finished);
+        assert_eq!(result.run_finished_worker_ids, vec![1, 2]);
+        assert!(result.model_catalog_finished);
+        assert_eq!(result.model_catalog_loaded.len(), 1);
+        assert_eq!(result.model_catalog_loaded[0].0, 3);
+        assert_eq!(result.model_catalog_loaded[0].2, 4);
+        assert_eq!(result.fast_mode_persisted.len(), 1);
+        assert_eq!(result.theme_catalog_loaded.len(), 1);
+        assert!(matches!(
+            &result.theme_catalog_loaded[0].1,
+            Err(error) if error == "theme catalog"
+        ));
+        assert_eq!(result.theme_persisted.len(), 1);
+        assert_eq!(result.theme_persisted[0].0, 7);
+        assert_eq!(result.theme_persisted[0].1, "theme-id");
+        assert_eq!(result.theme_persisted[0].2, 8);
+        assert_eq!(result.startup_critical_loaded.len(), 1);
+        assert_eq!(result.usage_loaded.len(), 1);
+        assert_eq!(
+            result.usage_loaded[0].1,
+            crate::tui::usage::UsageLoadResult::Error("usage".to_string())
+        );
+        assert_eq!(result.startup_decorative_loaded.len(), 1);
+        assert_eq!(result.custom_provider_finished.len(), 1);
+        assert_eq!(result.session_preview_loaded.len(), 1);
+        assert_eq!(result.session_switch_loaded.len(), 1);
+        assert_eq!(
+            result.session_title_updated,
+            vec![("session".to_string(), "title".to_string())]
+        );
+        assert_eq!(
+            result.footer_git_branch_loaded,
+            vec![(14, Some("main".to_string()))]
+        );
+    }
+
+    #[test]
+    fn drain_result_equality_includes_theme_fields() {
+        let mut left = DrainResult::default();
+        left.theme_catalog_loaded.push((1, Err("left".to_string())));
+        let mut right = DrainResult::default();
+        right
+            .theme_catalog_loaded
+            .push((1, Err("right".to_string())));
+
+        assert_ne!(left, right);
+
+        let mut left = DrainResult::default();
+        left.theme_persisted
+            .push((1, "theme".to_string(), 2, Ok(())));
+        let mut right = DrainResult::default();
+        right
+            .theme_persisted
+            .push((1, "other".to_string(), 2, Ok(())));
+
+        assert_ne!(left, right);
+    }
+
+    #[test]
+    fn tail_drain_merge_keeps_theme_completion_after_first_event() {
+        let (sender, receiver) = bounded::<TuiEvent>(2);
+        sender
+            .send(TuiEvent::Output(OutputEvent::AssistantDelta {
+                text: "unrelated".to_string(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::ThemeCatalogLoaded {
+                request_id: 7,
+                result: Err("theme catalog failed".to_string()),
+            })
+            .unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let mut result = DrainResult::default();
+        apply_tui_event_to_state(&mut state, receiver.try_recv().unwrap(), &mut result);
+        let started = Instant::now();
+        let tail = drain_tui_events_budgeted_from(
+            &receiver,
+            &mut state,
+            UI_DRAIN_BUDGET,
+            1,
+            started,
+            || started,
+        );
+
+        result.merge(tail.result);
+
+        assert_eq!(tail.processed, 2);
+        assert_eq!(result.theme_catalog_loaded.len(), 1);
+        assert_eq!(result.theme_catalog_loaded[0].0, 7);
+        assert!(matches!(
+            &result.theme_catalog_loaded[0].1,
+            Err(error) if error == "theme catalog failed"
+        ));
+    }
+
     fn mouse(
         kind: crossterm::event::MouseEventKind,
         column: u16,

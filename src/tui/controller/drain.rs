@@ -59,6 +59,17 @@ pub(crate) struct DrainResult {
     pub(crate) footer_git_branch_loaded: Vec<(u64, Option<String>)>,
 }
 
+fn theme_catalog_result_eq(
+    left: &Result<crate::appearance::ThemeCatalog, String>,
+    right: &Result<crate::appearance::ThemeCatalog, String>,
+) -> bool {
+    match (left, right) {
+        (Ok(left), Ok(right)) => theme_catalog_eq(left, right),
+        (Err(left), Err(right)) => left == right,
+        _ => false,
+    }
+}
+
 impl PartialEq for DrainResult {
     fn eq(&self, other: &Self) -> bool {
         let DrainResult {
@@ -115,7 +126,7 @@ impl PartialEq for DrainResult {
                 .iter()
                 .zip(other_theme_catalog_loaded)
                 .all(|(left, right)| {
-                    left.0 == right.0 && result_eq(&left.1, &right.1, theme_catalog_eq)
+                    left.0 == right.0 && theme_catalog_result_eq(&left.1, &right.1)
                 })
             && theme_persisted == other_theme_persisted
             && startup_critical_loaded.len() == other_startup_critical_loaded.len()

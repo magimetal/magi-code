@@ -431,8 +431,9 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::checkpoints::{
-        FileSnapshotEvent, SnapshotCaptureStatus, SnapshotContext, SnapshotExclusionReason,
-        SnapshotLedgerRecord, SnapshotTool, capture::capture_file_snapshot_with_hook,
+        SnapshotContext, SnapshotExclusionReason, SnapshotTool,
+        capture::capture_file_snapshot_with_hook,
+        capture::{FileSnapshotEvent, SnapshotCaptureStatus, SnapshotLedgerRecord},
     };
     use std::{sync::mpsc, thread, time::Duration};
     use tempfile::TempDir;

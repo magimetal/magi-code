@@ -1,38 +1,47 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../../AGENTS_CUSTOM.MD`-->
-# src/tui/controller KNOWLEDGE BASE
+# src/tui/controller agent guide
 
-## OVERVIEW
-Mission Control controller: event drain, action dispatch, redraw pacing, input bridge, worker lifecycle, and side-effectful UI commands.
+## Overview
 
-## STRUCTURE
+The controller owns Mission Control's event drain, action dispatch, redraw pacing, input bridge, worker lifecycle, and side-effectful UI commands.
+
+## Structure
+
 ```text
 src/tui/controller/
-├── mod.rs, app_support.rs  # boundary, picker sizing, browser/activity helpers
+├── mod.rs, app_support.rs  # controller boundary and shared UI helpers
 ├── drain.rs                # event application and `DrainResult`
-├── pacing.rs               # redraw intent, blink/timer, scroll coalescing
+├── pacing.rs               # redraw intent, blink/timer, and scroll coalescing
 └── app/                    # `MissionControlApp` split implementations
-    ├── mod.rs              # loop and app state
-    ├── auth.rs, catalog.rs # login/provider and model selection
-    ├── compaction.rs       # compaction worker
-    ├── modals.rs           # picker actions
-    ├── submit.rs           # prompt/slash/steering and worker spawn
-    └── workers.rs          # cancel/join/reconcile/timeout
+    ├── mod.rs               # loop, app state, and module wiring
+    ├── actions.rs           # action context and control flow
+    ├── display_reducer.rs   # display-only command application
+    ├── reducer.rs           # input actions and session-switch effects
+    ├── startup.rs           # readiness and initial-prompt fence
+    ├── submit.rs            # prompt, slash, steering, and worker start
+    ├── workers.rs           # cancel/join/reconcile/timeout
+    ├── fast_mode_persistence.rs # global fast-mode save worker and failures
+    └── auth.rs, catalog.rs, compaction.rs, modals.rs, theme.rs # workflows
 ```
 
-## WHERE TO LOOK
+## Where to look
+
 | Need | Path | Signal |
-|------|------|-------|
-| Main loop | `app/mod.rs::run()` | Event select, drain, draw, input, timer. |
-| Event state effects | `drain.rs` | Output/activity/control → reducers and redraw intent. |
-| Submit | `app/submit.rs` | Prompt, slash command, steering, worker start. |
-| Worker lifecycle | `app/workers.rs` | Cancellation, join polling, final reconciliation, detach timeout. |
-| Auth/catalog | `app/auth.rs`, `app/catalog.rs` | UI workflows that call runtime boundaries. |
+| --- | --- | --- |
+| Main loop | `app/mod.rs::run()` | Event select, bounded drain, draw, input, and timer. |
+| Event effects | `drain.rs` | Output/activity/control → state reducers and redraw intent. |
+| Input actions | `app/actions.rs`, `app/reducer.rs` | Typed context, app control flow, state effects, and session validation. |
+| Startup | `app/startup.rs` | Critical/decorative readiness, paint fence, and bounded joins. |
+| Run lifecycle | `app/submit.rs`, `app/workers.rs` | Prompt submission, cancellation, completion, and final reconciliation. |
+| Durable UI handoffs | `app/fast_mode_persistence.rs`, `app/modals.rs`, `app/auth.rs`, `app/theme.rs` | Worker-backed settings/auth/theme effects and bounded status. |
 
-## CONVENTIONS
-- Input handlers produce explicit controller actions; reducers apply display effects. Do not use direct global state mutation as the boundary.
-- Worker threads are tracked and polled with `is_finished()`; cancellation uses the shared atomic flag and joins never block the main loop.
-- `DrainResult` is the event-application contract. Keep redraw/pacing decisions bounded and preserve critical event reconciliation.
+## Local conventions
 
-## ANTI-PATTERNS
-- Do not block on worker joins, bypass `DrainResult`, spawn provider work outside `WorkerState`, or make input fire provider work directly.
-- Do not let paste-burst or scroll coalescing alter modal routing or cross pane boundaries.
+- Input handlers emit actions; reducers apply display effects and explicitly call owning runtime/config/session APIs for durable work.
+- Worker threads are tracked and polled with `is_finished()`; cancellation uses the shared atomic flag and the main loop never blocks on joins.
+- Keep `DrainResult` as the event-application contract. Preserve critical-event reconciliation and bounded redraw/pacing decisions.
+- Fast-mode persistence keeps request identity, pending state, cleanup, and failure handling in its dedicated runtime; do not update durable state optimistically.
+
+## Boundaries
+
+- Do not spawn provider work outside the worker path, block on joins, bypass `DrainResult`, or let input helpers perform durable work directly.
+- Do not let stale session results, modal scope changes, or paste/scroll coalescing cross their request, pane, or reducer boundaries.

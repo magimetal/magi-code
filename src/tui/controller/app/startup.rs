@@ -1,5 +1,5 @@
 use super::super::*;
-use super::{MissionControlApp, RetainedFastModePersistenceFailure, actions};
+use super::{MissionControlApp, actions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingStartupPrompt {
@@ -325,11 +325,8 @@ impl MissionControlApp {
     }
 
     pub(crate) fn cleanup_after_run(&mut self) -> anyhow::Result<()> {
-        // Request every cancellation before waiting on any worker so a slow
-        // critical worker cannot delay cancellation of the provider worker.
         self.startup_cancel.store(true, Ordering::SeqCst);
-        self.fast_mode_persistence_shutdown
-            .store(true, Ordering::SeqCst);
+        self.fast_mode_persistence.request_shutdown();
         if let Some(worker) = self.worker.as_ref()
             && worker.shutdown_policy == WorkerShutdownPolicy::Cancel
         {
@@ -348,54 +345,10 @@ impl MissionControlApp {
         let critical_worker = self.startup_critical_worker.take();
         let decorative_worker = self.startup_decorative_worker.take();
         let provider_worker = self.worker.take();
-        let fast_mode_workers = std::mem::take(&mut self.fast_mode_persistence_workers);
-        let pending_fast_mode = self.pending_fast_mode;
-        let retained_failure_request_id = self
-            .retained_fast_mode_persistence_failure
-            .as_ref()
-            .map(|failure| failure.request_id);
-
         let mut errors = theme_worker_errors;
         errors.extend(rewind_worker_errors);
         errors.extend(model_selection_worker_errors);
-        if let Some(failure) = self.retained_fast_mode_persistence_failure.as_ref() {
-            errors.push(failure.cleanup_message());
-        }
-
-        for worker in fast_mode_workers {
-            let pending =
-                pending_fast_mode.filter(|pending| pending.request_id == worker.request_id);
-            match worker.handle.join() {
-                Ok(worker_result) => {
-                    if let Some(pending) = pending
-                        && let Some(failure) =
-                            RetainedFastModePersistenceFailure::from_worker_result(
-                                worker.request_id,
-                                pending.enabled,
-                                &worker_result,
-                            )
-                    {
-                        if retained_failure_request_id != Some(failure.request_id) {
-                            errors.push(failure.cleanup_message());
-                        }
-                        self.retained_fast_mode_persistence_failure = Some(failure);
-                    }
-                }
-                Err(_) => {
-                    if let Some(pending) = pending {
-                        let failure = RetainedFastModePersistenceFailure::worker_join_panic(
-                            worker.request_id,
-                            pending.enabled,
-                        );
-                        if retained_failure_request_id != Some(failure.request_id) {
-                            errors.push(failure.cleanup_message());
-                        }
-                        self.retained_fast_mode_persistence_failure = Some(failure);
-                    }
-                }
-            }
-        }
-        self.pending_fast_mode = None;
+        errors.extend(self.fast_mode_persistence.cleanup());
 
         if let Some(worker) = critical_worker
             && let Some(error) = join_critical_or_provider_worker(worker, "critical startup worker")
@@ -413,7 +366,6 @@ impl MissionControlApp {
             errors.push(error);
         }
         self.active_run = false;
-
         if errors.is_empty() {
             Ok(())
         } else {

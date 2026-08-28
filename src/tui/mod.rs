@@ -1,4 +1,5 @@
 mod activity;
+mod autocomplete;
 mod events;
 mod input;
 mod layout;
@@ -6,6 +7,7 @@ mod perf;
 mod prompt_editor;
 pub(crate) mod render;
 mod screens;
+mod selection;
 mod sessions;
 mod single_line_field;
 pub(crate) mod state;
@@ -14,16 +16,11 @@ mod theme;
 mod toast;
 mod transcript;
 mod transcript_cards;
+pub(crate) mod transcript_projection;
 pub(crate) mod usage;
 mod viewports;
 mod worker;
 
-#[cfg(test)]
-use self::input::submit_command::{
-    is_new_session_command, is_quit_command, slash_command_token, unsupported_slash_command,
-};
-#[cfg(test)]
-use self::sessions::commands::execute_switch_session_command;
 use self::{
     events::delivery::send_tui_event,
     input::{
@@ -49,8 +46,6 @@ use self::{
         apply_worker_final_event, send_completion,
     },
 };
-#[cfg(test)]
-use crate::commands::BuiltInCommand;
 use crate::{
     agent::runner::{
         ProviderRunOptions, append_primary_agent_to_main_prompt, run_bash_mode_once,
@@ -546,5 +541,5 @@ mod controller;
 use controller::*;
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "tests/mod.rs"]
 mod tests;

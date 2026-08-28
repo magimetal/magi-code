@@ -311,8 +311,7 @@ impl Session {
                     line.pop();
                 }
             }
-            let text = String::from_utf8_lossy(&line);
-            match serde_json::from_str::<SessionEvent>(&text) {
+            match serde_json::from_slice::<SessionEvent>(&line) {
                 Ok(event) => visit(event),
                 Err(_) => push_tolerant_read_diagnostic(
                     &mut diagnostics,
@@ -358,7 +357,7 @@ impl Session {
         }
         let file = open_session_file(self)?;
         let lines = BufReader::new(file)
-            .lines()
+            .split(b'\n')
             .enumerate()
             .map(|(index, line)| (index + 1, line));
         self.collect_recent_events_tolerant_lines(lines, max_events, max_bytes)
@@ -399,11 +398,14 @@ impl Session {
             .iter()
             .position(|byte| *byte == b'\n')
             .map_or(tail.len(), |index| index + 1);
-        let tail = String::from_utf8_lossy(&tail[first_complete_line..]);
+        let tail = &tail[first_complete_line..];
         let lines = tail
-            .lines()
+            .split_inclusive(|byte| *byte == b'\n')
             .enumerate()
-            .map(|(index, line)| (index + 1, Ok(line.to_string())));
+            .map(|(index, line)| {
+                let line = line.strip_suffix(b"\n").unwrap_or(line);
+                (index + 1, Ok(line.to_vec()))
+            });
         let mut result =
             self.collect_recent_events_tolerant_lines(lines, max_events, max_retained_bytes)?;
         result.diagnostics.insert(
@@ -420,7 +422,7 @@ impl Session {
 
     fn collect_recent_events_tolerant_lines(
         &self,
-        lines: impl IntoIterator<Item = (usize, Result<String, std::io::Error>)>,
+        lines: impl IntoIterator<Item = (usize, Result<Vec<u8>, std::io::Error>)>,
         max_events: usize,
         max_bytes: usize,
     ) -> anyhow::Result<TolerantSessionEvents> {
@@ -433,7 +435,7 @@ impl Session {
             match line {
                 Ok(line) => {
                     let line_bytes = line.len() + 1;
-                    match serde_json::from_str::<SessionEvent>(&line) {
+                    match serde_json::from_slice::<SessionEvent>(&line) {
                         Ok(event) => {
                             retained_bytes = retained_bytes.saturating_add(line_bytes);
                             retained.push_back((event, line_bytes));
@@ -550,6 +552,16 @@ mod tests {
         ]
     }
 
+    fn invalid_utf8_event_line(event: &SessionEvent, marker: &[u8]) -> Vec<u8> {
+        let mut line = serde_json::to_vec(event).unwrap();
+        let marker_start = line
+            .windows(marker.len())
+            .position(|window| window == marker)
+            .expect("test marker must be present in serialized event");
+        line[marker_start] = 0xff;
+        line
+    }
+
     proptest! {
         #[test]
         fn validate_session_id_accepts_only_non_empty_safe_ascii_ids(id in valid_session_id_strategy()) {
@@ -662,6 +674,128 @@ mod tests {
         assert_eq!(tolerant.diagnostics[0].line, 2);
         assert!(tolerant.diagnostics[0].message.contains("line 2"));
         assert!(!tolerant.diagnostics[0].message.contains("secret-token"));
+    }
+
+    #[test]
+    fn tolerant_bounded_read_rejects_invalid_utf8_without_replacement_history() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let before = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"before"}),
+        );
+        let invalid = SessionEvent::new(
+            "assistant_output",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"invalid-secret"}),
+        );
+        let after = SessionEvent::new(
+            "assistant_output",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"after"}),
+        );
+        let mut content = Vec::new();
+        content.extend(serde_json::to_vec(&before).unwrap());
+        content.push(b'\n');
+        content.extend(invalid_utf8_event_line(&invalid, b"invalid-secret"));
+        content.push(b'\n');
+        content.extend(serde_json::to_vec(&after).unwrap());
+        content.push(b'\n');
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(session.path(), &content).unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
+
+        let tolerant = session
+            .read_events_tolerant_bounded(10, content.len())
+            .unwrap();
+
+        assert_eq!(tolerant.events.len(), 2);
+        assert_eq!(tolerant.events[0].payload["text"], "before");
+        assert_eq!(tolerant.events[1].payload["text"], "after");
+        assert_eq!(tolerant.diagnostics.len(), 1);
+        assert_eq!(tolerant.diagnostics[0].line, 2);
+        assert!(!tolerant.diagnostics[0].message.contains("invalid-secret"));
+        assert!(!tolerant.diagnostics[0].message.contains('\u{fffd}'));
+    }
+
+    #[test]
+    fn tolerant_recent_paths_reject_invalid_utf8_without_replacement_history() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let prefix = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"prefix"}),
+        );
+        let invalid = SessionEvent::new(
+            "assistant_output",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"invalid-secret"}),
+        );
+        let after = SessionEvent::new(
+            "assistant_output",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"after"}),
+        );
+        let prefix_line = serde_json::to_vec(&prefix).unwrap();
+        let invalid_line = invalid_utf8_event_line(&invalid, b"invalid-secret");
+        let after_line = serde_json::to_vec(&after).unwrap();
+        let mut content = Vec::new();
+        content.extend(&prefix_line);
+        content.push(b'\n');
+        content.extend(&invalid_line);
+        content.push(b'\n');
+        content.extend(&after_line);
+        content.push(b'\n');
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(session.path(), &content).unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
+
+        let recent = session
+            .read_recent_events_tolerant(10, content.len())
+            .unwrap();
+        assert_eq!(recent.events.len(), 2);
+        assert_eq!(recent.events[0].payload["text"], "prefix");
+        assert_eq!(recent.events[1].payload["text"], "after");
+        assert!(
+            recent
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.line == 2)
+        );
+
+        let max_read_bytes = invalid_line.len() + after_line.len() + 4;
+        let tail = session
+            .read_recent_events_tolerant_tail(10, content.len(), max_read_bytes)
+            .unwrap();
+        assert_eq!(tail.events.len(), 1);
+        assert_eq!(tail.events[0].payload["text"], "after");
+        assert!(
+            tail.diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.line == 1)
+        );
+        assert!(
+            !tail
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("invalid-secret"))
+        );
+        assert!(
+            !tail
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains('\u{fffd}'))
+        );
     }
 
     #[test]

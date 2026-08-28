@@ -5,8 +5,10 @@ use std::{
 };
 
 pub(super) const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+#[cfg(test)]
 pub(super) const SMALL_FILE_READ_BYTES: u64 = 128 * 1024;
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadKind {
     Empty,
@@ -21,7 +23,7 @@ pub(super) enum ReadOutcome {
         bytes: Vec<u8>,
         bytes_scanned: u64,
         truncated: bool,
-        #[cfg_attr(not(test), allow(dead_code))]
+        #[cfg(test)]
         kind: ReadKind,
     },
     Skipped,
@@ -49,6 +51,7 @@ pub(super) fn read_file_bytes(path: &Path) -> io::Result<ReadOutcome> {
             bytes: Vec::new(),
             bytes_scanned: 0,
             truncated: false,
+            #[cfg(test)]
             kind: ReadKind::Empty,
         });
     }
@@ -68,6 +71,7 @@ pub(super) fn read_file_bytes(path: &Path) -> io::Result<ReadOutcome> {
 
     if size <= MAX_FILE_BYTES {
         let (bytes, grew) = read_bounded(&mut file, MAX_FILE_BYTES, size, true)?;
+        #[cfg(test)]
         let kind = if bytes.len() as u64 <= SMALL_FILE_READ_BYTES {
             ReadKind::Small
         } else {
@@ -77,6 +81,7 @@ pub(super) fn read_file_bytes(path: &Path) -> io::Result<ReadOutcome> {
             bytes_scanned: bytes.len() as u64,
             bytes,
             truncated: grew,
+            #[cfg(test)]
             kind,
         });
     }
@@ -86,6 +91,7 @@ pub(super) fn read_file_bytes(path: &Path) -> io::Result<ReadOutcome> {
         bytes_scanned: bytes.len() as u64,
         bytes,
         truncated: true,
+        #[cfg(test)]
         kind: ReadKind::Prefix,
     })
 }

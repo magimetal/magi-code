@@ -13,8 +13,9 @@ use crate::{
 use chrono::Utc;
 use std::{sync::Arc, thread};
 
-#[allow(unused_imports)]
-pub(crate) use cache::{catalog_cache_path, write_catalog_cache};
+#[cfg(test)]
+pub(crate) use cache::catalog_cache_path;
+pub(crate) use cache::write_catalog_cache;
 use cache::{
     metadata_entries_for_provider, read_catalog_cache, read_catalog_cache_for_configured_provider,
     read_custom_provider_catalog_cache, write_custom_provider_catalog_cache,
@@ -25,16 +26,23 @@ use models_dev::{
     enrich_with_models_dev, enrich_with_models_dev_namespace, merge_custom_provider_extra_models,
     models_dev_source,
 };
-#[allow(unused_imports)]
+#[cfg(test)]
+pub(crate) use refresh::CatalogRefreshFailureCategory;
 pub(crate) use refresh::{
-    CatalogRefreshError, CatalogRefreshFailureCategory, CatalogRefreshOutcome,
-    automatic_refresh_allowed, automatic_refresh_failed, automatic_refresh_suppressed,
-    refresh_catalog_for_provider,
+    CatalogRefreshOutcome, automatic_refresh_allowed, automatic_refresh_failed,
+    automatic_refresh_suppressed, refresh_catalog_for_provider,
 };
-#[allow(unused_imports)]
+#[cfg_attr(
+    not(test),
+    expect(
+        unused_imports,
+        reason = "Retained as part of the model catalog type API."
+    )
+)]
+pub use types::ModelCatalogServiceTier;
 pub use types::{
-    CachePreference, CatalogForUi, CatalogLoadResult, CatalogSource, ModelCatalogEntry,
-    ModelCatalogServiceTier, ModelId, ModelIdError,
+    CachePreference, CatalogForUi, CatalogLoadResult, CatalogSource, ModelCatalogEntry, ModelId,
+    ModelIdError,
 };
 
 const MAX_CUSTOM_PROVIDER_CATALOG_WORKERS: usize = 4;

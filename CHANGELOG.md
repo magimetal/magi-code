@@ -10,10 +10,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Moved blocking Mission Control rewind, model-selection, and compaction preparation off the UI thread, with reliable completion reconciliation.
 - Improved grep, find, read, and MCP SSE scaling and allocation behavior while preserving deterministic output.
+- Refactored internals by splitting agent-runner preparation and auto-compaction, moving settings into focused modules behind the unchanged config façade/schema, moving TUI selection/autocomplete/transcript projection to neutral owners, encapsulating fast-mode persistence, and splitting broad test suites; behavior, public APIs, CLI, and settings schema remain unchanged.
+- Improved Mission Control rendering by projecting only the visible Activity Tree viewport and reusing revision- and width-keyed transcript visual/wrapping caches; controlled release TestBackend draws showed lower p50 latency, not a physical-FPS measurement.
+- Cleaned up private dead-code allowances and test-only build paths, and moved the direct `grep-matcher` declaration to dev-dependencies.
 
 ### Fixed
 
 - Rewind now uses capability-relative no-follow filesystem operations and race-safe, hash-validated restore/delete; created files are deleted directly, with checkpoint recovery evidence retained.
+- Fixed session replay integrity for foreign sessions and invalid UTF-8, including bounded diagnostics and correct raw cutoff handling.
+- Added early launch validation for empty `--print` prompts and invalid prompt-dump providers, with clear usage errors and no state mutation.
+- Fixed Mission Control critical tail event handling so queued events are preserved during draining.
 
 ## [0.70.1] - 2026-08-27
 

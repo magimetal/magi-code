@@ -122,13 +122,13 @@ fn is_sensitive_header_name(name: &str) -> bool {
 }
 
 pub trait HttpTransport {
-    #[allow(dead_code)]
+    #[cfg(test)]
     fn stream_json(
         &self,
         request: HttpRequest,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()>;
-
+    #[cfg(test)]
     fn stream_json_cancellable(
         &self,
         request: HttpRequest,
@@ -166,6 +166,7 @@ pub trait HttpTransport {
 pub struct ReqwestHttpTransport;
 
 impl HttpTransport for ReqwestHttpTransport {
+    #[cfg(test)]
     fn stream_json(
         &self,
         request: HttpRequest,
@@ -173,7 +174,7 @@ impl HttpTransport for ReqwestHttpTransport {
     ) -> anyhow::Result<()> {
         self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
     }
-
+    #[cfg(test)]
     fn stream_json_cancellable(
         &self,
         request: HttpRequest,

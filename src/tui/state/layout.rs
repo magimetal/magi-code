@@ -165,17 +165,10 @@ impl MissionControlState {
         {
             return rows;
         }
-        let rows = {
-            let lines = super::super::transcript_cards::cached_visual_lines_ref(self, wrap_width);
-            lines
-                .iter()
-                .map(|line| super::super::transcript_cards::visual_line_rows(line, wrap_width))
-                .sum()
-        };
-        self.transcript_cache
-            .borrow_mut()
-            .visual_rows
-            .insert(wrap_width, rows);
+        let rows = super::super::transcript_cards::cached_visual_rows(self, wrap_width);
+        let mut cache = self.transcript_cache.borrow_mut();
+        cache.touch_visual_width(wrap_width);
+        cache.visual_rows.insert(wrap_width, rows);
         rows
     }
 
@@ -486,10 +479,10 @@ impl MissionControlState {
         if visible_start >= visible_end {
             return None;
         }
-        let start = summary_rows.saturating_add(super::super::render::usize_to_u16_saturating(
+        let start = summary_rows.saturating_add(super::super::transcript::usize_to_u16_saturating(
             visible_start - offset,
         ));
-        let end = summary_rows.saturating_add(super::super::render::usize_to_u16_saturating(
+        let end = summary_rows.saturating_add(super::super::transcript::usize_to_u16_saturating(
             visible_end - offset,
         ));
         Some(start..end)

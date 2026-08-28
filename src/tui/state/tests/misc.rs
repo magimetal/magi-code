@@ -771,10 +771,7 @@ fn autocomplete_fuzzy_matches_file_tokens_anywhere_in_prompt() {
     let autocomplete = state.autocomplete.as_ref().unwrap();
     assert_eq!(autocomplete.token_start, "please inspect ".len());
     assert_eq!(autocomplete.token_end, state.prompt_plain_text().len());
-    assert_eq!(
-        autocomplete.candidates[0].name,
-        "src/tui/input/autocomplete.rs"
-    );
+    assert_eq!(autocomplete.candidates[0].name, "src/tui/autocomplete.rs");
     assert_eq!(autocomplete.candidates[0].kind, AutocompleteKind::FileTag);
 }
 

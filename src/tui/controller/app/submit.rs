@@ -2,127 +2,7 @@ use super::super::*;
 use super::MissionControlApp;
 use crate::agent::{cancellation::is_run_canceled, steering::SteeringRejected};
 
-fn send_fast_mode_persisted(
-    sender: &Sender<TuiEvent>,
-    shutdown: &AtomicBool,
-    request_id: u64,
-    enabled: bool,
-    persistence_result: &Result<(), String>,
-) -> super::FastModePersistenceDelivery {
-    let mut event = Some(TuiEvent::FastModePersisted {
-        request_id,
-        enabled,
-        result: persistence_result.clone(),
-    });
-    loop {
-        if shutdown.load(Ordering::SeqCst) {
-            return super::FastModePersistenceDelivery::Shutdown;
-        }
-        let Some(next) = event.take() else {
-            return super::FastModePersistenceDelivery::Delivered;
-        };
-        match sender.send_timeout(next, CRITICAL_EVENT_TIMEOUT) {
-            Ok(()) => return super::FastModePersistenceDelivery::Delivered,
-            Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => {
-                return super::FastModePersistenceDelivery::ReceiverDisconnected;
-            }
-            Err(crossbeam_channel::SendTimeoutError::Timeout(next)) => event = Some(next),
-        }
-    }
-}
-
 impl MissionControlApp {
-    fn handle_fast_mode_command(
-        &mut self,
-        command: crate::commands::FastModeCommand,
-        ui_state: &mut state::MissionControlState,
-    ) {
-        self.reap_fast_mode_persistence_workers(ui_state);
-        let target = match command {
-            crate::commands::FastModeCommand::Status => {
-                ui_state.status = if self.retained_fast_mode_persistence_failure.is_some() {
-                    super::FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS.to_string()
-                } else {
-                    crate::commands::runtime::fast_mode_status(
-                        ui_state.fast_mode_enabled,
-                        &ui_state.provider,
-                        &ui_state.model,
-                        ui_state.fast_mode_effective,
-                    )
-                };
-                return;
-            }
-            crate::commands::FastModeCommand::Toggle => !self.settings.openai_codex.fast_mode,
-            crate::commands::FastModeCommand::On => true,
-            crate::commands::FastModeCommand::Off => false,
-        };
-        if self.pending_fast_mode.is_some() {
-            ui_state.status = "fast mode persistence already in progress".to_string();
-            return;
-        }
-        if self.retained_fast_mode_persistence_failure.is_some() {
-            ui_state.status = super::FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS.to_string();
-            return;
-        }
-
-        self.next_fast_mode_request_id = self.next_fast_mode_request_id.saturating_add(1);
-        let request_id = self.next_fast_mode_request_id;
-        self.pending_fast_mode = Some(super::PendingFastModePersistence {
-            request_id,
-            enabled: target,
-        });
-        ui_state.status = "saving fast mode setting…".to_string();
-
-        let paths = self.config.paths.clone();
-        let sender = self.events.clone();
-        let shutdown = Arc::clone(&self.fast_mode_persistence_shutdown);
-        #[cfg(test)]
-        let test_injection = self.fast_mode_persistence_test_injection.take();
-        let handle = thread::Builder::new()
-            .name("magi-fast-mode-persistence".to_string())
-            .spawn(move || {
-                let persistence_result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-                    #[cfg(test)]
-                    if let Some(injection) = test_injection {
-                        return match injection {
-                            super::FastModePersistenceTestInjection::PersistenceError(error) => {
-                                Err(error)
-                            }
-                            super::FastModePersistenceTestInjection::Panic => {
-                                panic!("injected fast mode persistence panic")
-                            }
-                        };
-                    }
-                    crate::config::set_fast_mode(&paths, target)
-                        .map(|_| ())
-                        .map_err(|error| error.to_string())
-                }))
-                .unwrap_or_else(|_| Err("fast mode persistence worker panicked".to_string()));
-                let delivery = send_fast_mode_persisted(
-                    &sender,
-                    &shutdown,
-                    request_id,
-                    target,
-                    &persistence_result,
-                );
-                super::FastModePersistenceWorkerResult {
-                    persistence_result,
-                    delivery,
-                }
-            });
-        match handle {
-            Ok(handle) => self
-                .fast_mode_persistence_workers
-                .push(super::FastModePersistenceWorker { request_id, handle }),
-            Err(error) => {
-                self.pending_fast_mode = None;
-                ui_state.status = format!(
-                    "failed to save fast mode: could not start persistence worker: {error}"
-                );
-            }
-        }
-    }
-
     fn restore_prompt_input(ui_state: &mut state::MissionControlState, prompt: String) {
         ui_state.restore_rejected_prompt(prompt);
     }
@@ -190,7 +70,7 @@ impl MissionControlApp {
         }
 
         let command = tui_submit_command(&prompt, &self.commands);
-        if self.pending_fast_mode.is_some()
+        if self.fast_mode_persistence.is_pending()
             && !matches!(
                 &command,
                 TuiSubmitCommand::Fast(crate::commands::FastModeCommand::Status)

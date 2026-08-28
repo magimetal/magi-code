@@ -32,7 +32,6 @@ static NEXT_REPORT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum HerdrAgentState {
     Idle,
     Working,
@@ -41,7 +40,6 @@ pub(crate) enum HerdrAgentState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum HerdrSessionStartSource {
     Startup,
     Resume,
@@ -53,7 +51,6 @@ pub(crate) enum HerdrSessionStartSource {
 ///
 /// This type is intentionally not cloneable. Reporting code receives [`HerdrReporter`] handles,
 /// while only this owner can release the lifecycle authority.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct HerdrOwner {
     shared: Arc<HerdrShared>,
 }
@@ -181,7 +178,6 @@ impl HerdrOwner {
 
     /// Fence every reporting handle, clear metadata owned by the metadata source, then release
     /// the lifecycle source. Consuming the owner makes release exclusive by construction.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn release(self) {
         let mut io = self
             .shared
@@ -220,7 +216,6 @@ impl HerdrOwner {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl HerdrReporter {
     fn with_open_request<F>(&self, build: F)
     where
@@ -307,6 +302,7 @@ impl HerdrReporter {
 
     /// Report the independent native session identity. Only the session ID is accepted and sent;
     /// filesystem session paths are intentionally not part of this integration.
+    #[cfg(test)]
     pub(crate) fn report_agent_session(&self, session_id: &str) {
         self.report_agent_session_with_optional_source(session_id, None);
     }
@@ -376,6 +372,7 @@ impl HerdrReporter {
     }
 
     /// Patch only the owned summary token. `None` is an explicit JSON null clear.
+    #[cfg(test)]
     pub(crate) fn report_summary(&self, summary: Option<&str>) {
         let Some(summary) = metadata_field(summary) else {
             return;
@@ -395,7 +392,7 @@ impl HerdrReporter {
     }
 
     /// Clear every metadata field owned by the metadata source.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn clear_metadata(&self) {
         self.with_open_request(|seq| {
             report_metadata_line(&self.shared.pane_id, MetadataUpdate::clear_all(), seq).ok()
@@ -415,7 +412,6 @@ pub(crate) struct HerdrTurnReporter {
     outcome: Option<HerdrTurnOutcome>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl HerdrTurnReporter {
     pub(crate) fn start(reporter: Option<HerdrReporter>) -> Self {
         if let Some(reporter) = &reporter {
@@ -485,14 +481,17 @@ impl HerdrTurnReporter {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn done(&mut self) {
         self.finish(HerdrTurnOutcome::Done);
     }
 
+    #[cfg(test)]
     pub(crate) fn cancelled(&mut self) {
         self.finish(HerdrTurnOutcome::Cancelled);
     }
 
+    #[cfg(test)]
     pub(crate) fn blocked(&mut self) {
         self.finish(HerdrTurnOutcome::Blocked);
     }
@@ -529,7 +528,6 @@ struct PaneReportAgentParams<'a> {
     agent_session_id: Option<&'a str>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Serialize)]
 struct PaneReportAgentSessionParams<'a> {
     pane_id: &'a str,
@@ -541,7 +539,6 @@ struct PaneReportAgentSessionParams<'a> {
     session_start_source: Option<HerdrSessionStartSource>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Serialize)]
 struct PaneReportMetadataParams<'a> {
     pane_id: &'a str,
@@ -562,7 +559,6 @@ struct PaneReportMetadataParams<'a> {
     seq: u64,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Serialize)]
 struct PaneReleaseAgentParams<'a> {
     pane_id: &'a str,
@@ -571,7 +567,6 @@ struct PaneReleaseAgentParams<'a> {
     seq: u64,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 enum MetadataField {
     Keep,
@@ -579,15 +574,14 @@ enum MetadataField {
     Clear,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PresentationUpdate {
+    #[cfg(test)]
     Keep,
     Replace,
     Clear,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 struct MetadataUpdate {
     title: MetadataField,
     summary: MetadataField,
@@ -637,7 +631,6 @@ fn report_agent_line(
     )
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn report_agent_session_line(
     pane_id: &str,
     session_id: &str,
@@ -657,7 +650,6 @@ fn report_agent_session_line(
     )
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn report_metadata_line(
     pane_id: &str,
     update: MetadataUpdate,
@@ -671,6 +663,7 @@ fn report_metadata_line(
 
     let (display_agent, state_labels, clear_display_agent, clear_state_labels) =
         match update.presentation {
+            #[cfg(test)]
             PresentationUpdate::Keep => (None, BTreeMap::new(), false, false),
             PresentationUpdate::Replace => {
                 let mut state_labels = BTreeMap::new();
@@ -713,7 +706,6 @@ fn report_metadata_line(
     )
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn release_agent_line(pane_id: &str, seq: u64) -> serde_json::Result<String> {
     json_rpc_line(
         "pane.release_agent",
@@ -755,7 +747,6 @@ fn allocate_report_seq_range_at(previous: u64, epoch_ms: u64, count: u64) -> Opt
     Some((first, last))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn metadata_field(value: Option<&str>) -> Option<MetadataField> {
     match value {
         None => Some(MetadataField::Clear),
@@ -775,7 +766,6 @@ fn sanitize_message(message: &str) -> Option<String> {
     sanitize_visible_text(message, MAX_LOCAL_TEXT_CHARS)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn sanitize_metadata_text(value: &str) -> Option<String> {
     sanitize_visible_text(value, MAX_LOCAL_TEXT_CHARS)
 }
