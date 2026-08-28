@@ -46,7 +46,7 @@ pub trait Provider: Send + Sync {
     fn requested_service_tier(&self) -> Option<&str> {
         None
     }
-    #[allow(dead_code)]
+    #[cfg(test)]
     fn stream(
         &self,
         request: ProviderRequest,

@@ -13,12 +13,18 @@ pub(crate) use projection::{
     TranscriptCardStatus, cached_card_ptr_for_test, project_entry_count_for_test,
     reset_project_entry_count_for_test,
 };
-#[cfg(test)]
-pub(crate) use visual_lines::visual_lines;
 pub(crate) use visual_lines::{
-    TranscriptHitTarget, TranscriptVisualLine, VisibleTranscriptLines, cached_visual_lines_ref,
+    TranscriptHitTarget, TranscriptVisualLine, VisibleTranscriptLines, cached_visual_rows,
     rendered_line_text, visible_scrollback_lines, visible_scrollback_visual_lines,
     visible_tail_lines, visual_line_rows,
+};
+#[cfg(test)]
+pub(crate) use visual_lines::{cached_visual_lines_ref, visual_lines};
+#[cfg(test)]
+pub(crate) use visual_lines::{
+    reset_visual_cache_counters_for_test, visual_block_rebuild_count_for_test,
+    visual_block_width_count_for_test, visual_row_measurement_count_for_test,
+    visual_width_cache_presence_for_test,
 };
 
 #[cfg(test)]
@@ -69,5 +75,4 @@ pub(crate) const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: u16 = 2;
 pub(super) const PREVIEW_LINE_MAX_DISPLAY_WIDTH: usize = 240;
 
 #[cfg(test)]
-#[path = "../transcript_cards_tests.rs"]
 mod tests;

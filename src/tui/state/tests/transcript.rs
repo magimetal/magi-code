@@ -663,7 +663,7 @@ fn cached_transcript_lines_match_uncached_projection() {
     });
 
     let cached = state.cached_transcript_lines(80);
-    let uncached = crate::tui::render::transcript::uncached_transcript_lines(&state, 80);
+    let uncached = crate::tui::transcript_projection::uncached_transcript_lines(&state, 80);
     assert_eq!(
         cached_render_line_text(&cached),
         cached_render_line_text(&uncached)
@@ -2180,7 +2180,7 @@ fn transcript_rollover_invalidates_scrollbar_row_estimate() {
     for index in 0..500 {
         state.push_transcript(format!("info: line {index}"));
     }
-    let _ = state.visible_transcript_lines(80, 6);
+    let _ = crate::tui::transcript_projection::visible_transcript_lines(&state, 80, 6);
     assert!(
         state
             .transcript_cache

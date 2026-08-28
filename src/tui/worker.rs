@@ -17,7 +17,17 @@ pub(crate) struct CompactionActivityFinal {
     pub(crate) preview: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CompactionRuntimeRefresh {
+    pub(crate) config: crate::config::EffectiveConfig,
+    pub(crate) session_id: String,
+    pub(crate) provider: String,
+    pub(crate) model: String,
+}
+
 #[derive(Debug, Clone)]
+// Completion events are boxed at the TUI channel boundary; keep this internal payload inline.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum WorkerFinalEvent {
     Done,
     RunCanceled {
@@ -25,8 +35,9 @@ pub(crate) enum WorkerFinalEvent {
     },
     Error(String),
     CompactionFinished {
-        result: Box<Result<Option<crate::compaction::CompactionResult>, String>>,
+        result: Result<Option<crate::compaction::CompactionResult>, String>,
         activity: CompactionActivityFinal,
+        runtime_config: Option<Box<CompactionRuntimeRefresh>>,
     },
     OAuthFinished {
         provider_id: String,
@@ -46,6 +57,7 @@ pub(super) enum WorkerShutdownPolicy {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum WorkerFinalEventEffect {
     None,
+    CompactionRuntimeRefresh(Box<CompactionRuntimeRefresh>),
     CustomProviderFinished {
         provider_id: String,
         result: Result<String, String>,
@@ -58,12 +70,15 @@ impl WorkerFinalEvent {
             TuiEvent::Done => Self::Done,
             TuiEvent::RunCanceled { prompt } => Self::RunCanceled { prompt },
             TuiEvent::Error(error) => Self::Error(error),
-            TuiEvent::CompactionFinishedAuthoritative { result, activity } => {
-                Self::CompactionFinished {
-                    result: Box::new(result),
-                    activity,
-                }
-            }
+            TuiEvent::CompactionFinishedAuthoritative {
+                result,
+                activity,
+                runtime_config,
+            } => Self::CompactionFinished {
+                result,
+                activity,
+                runtime_config,
+            },
             TuiEvent::OAuthFinished {
                 provider_id,
                 result,
@@ -89,12 +104,15 @@ impl WorkerFinalEvent {
             Self::Done => TuiEvent::Done,
             Self::RunCanceled { prompt } => TuiEvent::RunCanceled { prompt },
             Self::Error(error) => TuiEvent::Error(error),
-            Self::CompactionFinished { result, activity } => {
-                TuiEvent::CompactionFinishedAuthoritative {
-                    result: *result,
-                    activity,
-                }
-            }
+            Self::CompactionFinished {
+                result,
+                activity,
+                runtime_config,
+            } => TuiEvent::CompactionFinishedAuthoritative {
+                result,
+                activity,
+                runtime_config,
+            },
             Self::OAuthFinished {
                 provider_id,
                 result,
@@ -277,7 +295,11 @@ pub(super) fn apply_worker_final_event(
             state.status = error;
             WorkerFinalEventEffect::None
         }
-        WorkerFinalEvent::CompactionFinished { result, activity } => {
+        WorkerFinalEvent::CompactionFinished {
+            result,
+            activity,
+            runtime_config,
+        } => {
             state.apply_activity_event(crate::output::ActivityEvent::Started {
                 id: activity.id.clone(),
                 parent_id: None,
@@ -298,7 +320,7 @@ pub(super) fn apply_worker_final_event(
                 status: activity.status,
                 metadata: Some(activity.metadata),
             });
-            match *result {
+            match result {
                 Ok(Some(result)) => {
                     let fast_observation =
                         result
@@ -343,7 +365,9 @@ pub(super) fn apply_worker_final_event(
                     state.status = error;
                 }
             }
-            WorkerFinalEventEffect::None
+            runtime_config
+                .map(WorkerFinalEventEffect::CompactionRuntimeRefresh)
+                .unwrap_or(WorkerFinalEventEffect::None)
         }
         WorkerFinalEvent::OAuthFinished {
             provider_id,
@@ -442,20 +466,21 @@ mod tests {
         apply_worker_final_event(
             &mut state,
             WorkerFinalEvent::CompactionFinished {
-                result: Box::new(Ok(Some(crate::compaction::CompactionResult {
+                result: Ok(Some(crate::compaction::CompactionResult {
                     session_id: "session-1".to_string(),
                     summary: "worker summary".to_string(),
                     provider: "local".to_string(),
                     model: "compact-model".to_string(),
                     requested_service_tier: None,
                     fast_outcome: crate::fast::FastOutcome::NotRequested,
-                }))),
+                })),
                 activity: CompactionActivityFinal {
                     id: crate::output::ActivityId::new("compaction:test"),
                     status: crate::output::ActivityStatus::Success,
                     metadata: crate::output::ActivityMetadata::new("compaction"),
                     preview: Some("worker summary".to_string()),
                 },
+                runtime_config: None,
             },
         );
 
@@ -512,20 +537,21 @@ mod tests {
             &sender,
             &outcome,
             Some(WorkerFinalEvent::CompactionFinished {
-                result: Box::new(Ok(Some(crate::compaction::CompactionResult {
+                result: Ok(Some(crate::compaction::CompactionResult {
                     session_id: "session-1".to_string(),
                     summary: "authoritative summary".to_string(),
                     provider: "local".to_string(),
                     model: "compact-model".to_string(),
                     requested_service_tier: None,
                     fast_outcome: crate::fast::FastOutcome::NotRequested,
-                }))),
+                })),
                 activity: CompactionActivityFinal {
                     id: crate::output::ActivityId::new("compaction:success"),
                     status: crate::output::ActivityStatus::Success,
                     metadata: crate::output::ActivityMetadata::new("compaction"),
                     preview: Some("authoritative summary".to_string()),
                 },
+                runtime_config: None,
             }),
         );
         let TuiEvent::RunFinished {
@@ -539,12 +565,15 @@ mod tests {
         apply_worker_final_event(
             &mut state,
             match *event {
-                TuiEvent::CompactionFinishedAuthoritative { result, activity } => {
-                    WorkerFinalEvent::CompactionFinished {
-                        result: Box::new(result),
-                        activity,
-                    }
-                }
+                TuiEvent::CompactionFinishedAuthoritative {
+                    result,
+                    activity,
+                    runtime_config,
+                } => WorkerFinalEvent::CompactionFinished {
+                    result,
+                    activity,
+                    runtime_config,
+                },
                 _ => panic!("unexpected completion event"),
             },
         );
@@ -585,13 +614,14 @@ mod tests {
                 &sender,
                 &outcome,
                 Some(WorkerFinalEvent::CompactionFinished {
-                    result: Box::new(Err(error.to_string())),
+                    result: Err(error.to_string()),
                     activity: CompactionActivityFinal {
                         id: id.clone(),
                         status,
                         metadata: crate::output::ActivityMetadata::new("compaction"),
                         preview: preview.map(str::to_string),
                     },
+                    runtime_config: None,
                 }),
             );
             let mut state = state::MissionControlState::default();
@@ -641,13 +671,14 @@ mod tests {
                 &sender,
                 &outcome,
                 Some(WorkerFinalEvent::CompactionFinished {
-                    result: Box::new(result),
+                    result,
                     activity: CompactionActivityFinal {
                         id: id.clone(),
                         status,
                         metadata,
                         preview,
                     },
+                    runtime_config: None,
                 }),
             );
 

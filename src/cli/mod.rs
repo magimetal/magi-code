@@ -24,8 +24,8 @@ mod validation;
 
 use output::CliOutputSink;
 use validation::{
-    validate_dump_prompt_launch, validate_initial_prompt_launch, validate_session_launch,
-    validate_subcommand_launch, validate_tui_launch,
+    validate_dump_prompt_launch, validate_initial_prompt_launch, validate_print_prompt_launch,
+    validate_session_launch, validate_subcommand_launch, validate_tui_launch,
 };
 pub(crate) type AppResult<T> = std::result::Result<T, AppError>;
 
@@ -300,11 +300,9 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         return runtime(run_subcommand(command));
     }
 
-    let cwd = env::current_dir().map_err(AppError::runtime)?;
     if args.dump_prompt {
-        validate_dump_prompt_launch(&args)?;
-        let provider = args.provider.as_deref().expect("validated dump provider");
-        let target = provider.parse().map_err(AppError::runtime)?;
+        let target = validate_dump_prompt_launch(&args)?;
+        let cwd = env::current_dir().map_err(AppError::runtime)?;
         let paths = runtime(McPaths::resolve())?;
         let stdout = io::stdout();
         let mut writer = stdout.lock();
@@ -317,6 +315,8 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     }
     validate_tui_launch(&args)?;
     validate_session_launch(&args)?;
+    validate_print_prompt_launch(&args)?;
+    let cwd = env::current_dir().map_err(AppError::runtime)?;
     if args.api_key.is_some() {
         eprintln!(
             "warning: --api-key is deprecated because command-line arguments can be exposed by process listings; prefer provider-specific environment variables or /login"

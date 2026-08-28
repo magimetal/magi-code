@@ -1,16 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
-#[allow(dead_code)]
-pub(crate) const PARSE_ERROR: i64 = -32700;
-#[allow(dead_code)]
-pub(crate) const INVALID_REQUEST: i64 = -32600;
-#[allow(dead_code)]
 pub(crate) const METHOD_NOT_FOUND: i64 = -32601;
-#[allow(dead_code)]
-pub(crate) const INVALID_PARAMS: i64 = -32602;
-#[allow(dead_code)]
-pub(crate) const INTERNAL_ERROR: i64 = -32603;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]

@@ -527,13 +527,32 @@ pub(crate) fn update_session_metadata_after_append_batch(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn latest_valid_compaction_checkpoint(
     session_id: &str,
     events: &[SessionEvent],
 ) -> (Option<CompactionCheckpoint>, Vec<String>) {
+    latest_valid_compaction_checkpoint_with_policy(session_id, events, false)
+}
+
+pub(crate) fn latest_valid_compaction_checkpoint_for_replay(
+    session_id: &str,
+    events: &[SessionEvent],
+) -> (Option<CompactionCheckpoint>, Vec<String>) {
+    latest_valid_compaction_checkpoint_with_policy(session_id, events, true)
+}
+
+fn latest_valid_compaction_checkpoint_with_policy(
+    session_id: &str,
+    events: &[SessionEvent],
+    skip_foreign_session_events: bool,
+) -> (Option<CompactionCheckpoint>, Vec<String>) {
     let mut diagnostics = Vec::new();
     for (event_index, event) in events.iter().enumerate().rev() {
         if event.kind() != Some(SessionEventKind::Compaction) {
+            continue;
+        }
+        if skip_foreign_session_events && event.session_id != session_id {
             continue;
         }
         match validate_compaction_checkpoint(session_id, event, event_index, events.len()) {

@@ -596,6 +596,7 @@ pub(crate) struct RewindModalState {
     pub(crate) content: String,
     pub(crate) plan: Option<crate::checkpoints::RestorePlan>,
     pub(crate) plans: Vec<crate::checkpoints::RestorePlan>,
+    pub(crate) plan_previews: Vec<String>,
     pub(crate) selected: usize,
     pub(crate) dry_run: bool,
 }
@@ -1718,6 +1719,7 @@ impl MissionControlState {
             content,
             plan,
             plans: Vec::new(),
+            plan_previews: Vec::new(),
             selected: 0,
             dry_run,
         });
@@ -1725,15 +1727,29 @@ impl MissionControlState {
         self.hide_autocomplete();
     }
 
+    #[cfg(test)]
     pub(crate) fn open_rewind_picker(&mut self, plans: Vec<crate::checkpoints::RestorePlan>) {
-        let content = plans
-            .first()
+        let previews = plans
+            .iter()
             .map(crate::shell::format_rewind_plan_for_tui)
+            .collect();
+        self.open_rewind_picker_with_previews(plans, previews);
+    }
+
+    pub(crate) fn open_rewind_picker_with_previews(
+        &mut self,
+        plans: Vec<crate::checkpoints::RestorePlan>,
+        plan_previews: Vec<String>,
+    ) {
+        let content = plan_previews
+            .first()
+            .cloned()
             .unwrap_or_else(|| "no rewindable file changes".to_string());
         self.modals.rewind_modal = Some(RewindModalState {
             content,
             plan: None,
             plans,
+            plan_previews,
             selected: 0,
             dry_run: false,
         });
@@ -1751,9 +1767,10 @@ impl MissionControlState {
             }
             let before = modal.selected;
             modal.selected = modal.selected.saturating_sub(1);
-            if before != modal.selected {
-                modal.content =
-                    crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
+            if before != modal.selected
+                && let Some(preview) = modal.plan_previews.get(modal.selected)
+            {
+                modal.content = preview.clone();
             }
             before != modal.selected
         };
@@ -1773,9 +1790,10 @@ impl MissionControlState {
             }
             let before = modal.selected;
             modal.selected = modal.selected.saturating_add(1).min(modal.plans.len() - 1);
-            if before != modal.selected {
-                modal.content =
-                    crate::shell::format_rewind_plan_for_tui(&modal.plans[modal.selected]);
+            if before != modal.selected
+                && let Some(preview) = modal.plan_previews.get(modal.selected)
+            {
+                modal.content = preview.clone();
             }
             before != modal.selected
         };

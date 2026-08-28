@@ -63,9 +63,12 @@ impl SseParser {
     }
 }
 
+const SSE_BUFFER_COMPACTION_THRESHOLD: usize = 8 * 1024;
+
 #[derive(Debug, Default)]
 pub(crate) struct SseDecoder {
     buffer: Vec<u8>,
+    cursor: usize,
     parser: SseParser,
     total: usize,
 }
@@ -78,45 +81,73 @@ impl SseDecoder {
     ) -> McpResult<Vec<SseEvent>> {
         self.buffer.extend_from_slice(chunk);
         let mut events = Vec::new();
-        while let Some(newline) = self.buffer.iter().position(|byte| *byte == b'\n') {
-            let line_bytes: Vec<u8> = self.buffer.drain(..=newline).collect();
-            let line_bytes = &line_bytes[..line_bytes.len() - 1];
-            self.total = self.total.saturating_add(line_bytes.len() + 1);
+        while let Some(relative_newline) = self.buffer[self.cursor..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+        {
+            let line_start = self.cursor;
+            let newline = line_start + relative_newline;
+            self.cursor = newline + 1;
+            self.total = self
+                .total
+                .saturating_add(newline.saturating_sub(line_start) + 1);
             if self.total > max_bytes {
                 return Err(McpError::Transport(format!(
                     "MCP SSE event exceeded {max_bytes} bytes"
                 )));
             }
-            let line = std::str::from_utf8(line_bytes).map_err(McpError::transport)?;
+            let line = std::str::from_utf8(&self.buffer[line_start..newline])
+                .map_err(McpError::transport)?;
             if let Some(event) = self.parser.push_line(line) {
                 self.total = 0;
                 events.push(event);
             }
         }
-        if self.buffer.len().saturating_add(self.total) > max_bytes {
+        self.compact_buffer();
+        if self.pending_len().saturating_add(self.total) > max_bytes {
             return Err(McpError::Transport(format!(
                 "MCP SSE event exceeded {max_bytes} bytes"
             )));
         }
         Ok(events)
     }
+
     pub(crate) fn finish(&mut self, max_bytes: usize) -> McpResult<Option<SseEvent>> {
-        if self.buffer.is_empty() {
+        if self.pending_len() == 0 {
             return Ok(self.parser.dispatch());
         }
-        if self.buffer.len().saturating_add(self.total) > max_bytes {
+        if self.pending_len().saturating_add(self.total) > max_bytes {
             return Err(McpError::Transport(format!(
                 "MCP SSE event exceeded {max_bytes} bytes"
             )));
         }
-        let line = std::str::from_utf8(&self.buffer)
-            .map_err(McpError::transport)?
-            .to_string();
-        self.buffer.clear();
-        Ok(self
+        let line = std::str::from_utf8(&self.buffer[self.cursor..]).map_err(McpError::transport)?;
+        let event = self
             .parser
-            .push_line(&line)
-            .or_else(|| self.parser.dispatch()))
+            .push_line(line)
+            .or_else(|| self.parser.dispatch());
+        self.buffer.clear();
+        self.cursor = 0;
+        Ok(event)
+    }
+
+    fn pending_len(&self) -> usize {
+        self.buffer.len().saturating_sub(self.cursor)
+    }
+
+    fn compact_buffer(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        if self.cursor == self.buffer.len() {
+            self.buffer.clear();
+            self.cursor = 0;
+        } else if self.cursor >= SSE_BUFFER_COMPACTION_THRESHOLD
+            && self.cursor >= self.buffer.len() / 2
+        {
+            self.buffer.drain(..self.cursor);
+            self.cursor = 0;
+        }
     }
 }
 
@@ -285,6 +316,25 @@ mod tests {
             .unwrap();
         let error = decoder.finish(4).unwrap_err().to_string();
         assert!(error.contains("exceeded"), "{error}");
+    }
+
+    #[test]
+    fn decoder_handles_many_short_lines_without_per_line_buffer_drain() {
+        const LINE_COUNT: usize = 32_768;
+        let mut input = Vec::with_capacity(LINE_COUNT * b"data: x\n".len() + 1);
+        for _ in 0..LINE_COUNT {
+            input.extend_from_slice(b"data: x\n");
+        }
+        input.push(b'\n');
+
+        let mut decoder = SseDecoder::default();
+        let events = decoder
+            .push_chunk(&input, DEFAULT_MAX_SSE_EVENT_BYTES)
+            .unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data.split('\n').count(), LINE_COUNT);
+        assert_eq!(events[0].data.len(), LINE_COUNT * 2 - 1);
     }
 
     const PARTITION_FIXTURE: &[u8] =

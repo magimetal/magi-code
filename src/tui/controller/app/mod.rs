@@ -34,6 +34,64 @@ struct ThemeWorkerResult {
     delivery: Result<(), String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingModelSelection {
+    request_id: u64,
+    session_id: Option<String>,
+    generation: u64,
+    provider: String,
+    model: String,
+}
+
+#[derive(Debug)]
+struct ModelSelectionWorkerOutcome {
+    result: Option<Result<TuiModelSelectionResult, String>>,
+}
+
+#[derive(Debug)]
+struct ModelSelectionWorker {
+    request_id: u64,
+    cancel: Arc<AtomicBool>,
+    handle: JoinHandle<ModelSelectionWorkerOutcome>,
+    reconciled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RewindRequestKind {
+    Changes,
+    Plan,
+    Execute,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingRewind {
+    request_id: u64,
+    session_id: String,
+    generation: u64,
+    kind: RewindRequestKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RewindWorkerDelivery {
+    Delivered,
+    Canceled,
+    Failed,
+}
+
+#[derive(Debug)]
+struct RewindWorker {
+    request_id: u64,
+    kind: RewindRequestKind,
+    cancel: Arc<AtomicBool>,
+    handle: JoinHandle<RewindWorkerOutcome>,
+}
+
+#[derive(Debug)]
+struct RewindWorkerOutcome {
+    result: Option<Result<TuiRewindWorkerResult, String>>,
+    delivery: RewindWorkerDelivery,
+}
+
 #[derive(Debug, Default)]
 struct DrainLoopBudgetState {
     draw_before_next_drain: bool,
@@ -286,6 +344,12 @@ impl MissionControlApp {
         context: PostDrainContext<'_>,
     ) -> Result<PostDrainProcessing> {
         let mut redraw_requested = false;
+        if self.reap_rewind_workers(ui_state) {
+            redraw_requested = true;
+        }
+        if self.handle_rewind_drain(ui_state, &drain_outcome.result) {
+            redraw_requested = true;
+        }
         if self.reap_theme_workers(ui_state) {
             redraw_requested = true;
         }
@@ -294,6 +358,17 @@ impl MissionControlApp {
         }
         if self.handle_fast_mode_persistence_drain(ui_state, &drain_outcome.result) {
             redraw_requested = true;
+        }
+        if self.reap_model_selection_workers(ui_state) {
+            redraw_requested = true;
+        }
+        if self.handle_model_selection_drain(ui_state, &drain_outcome.result) {
+            redraw_requested = true;
+        }
+        for refresh in std::mem::take(&mut drain_outcome.result.compaction_runtime_refresh) {
+            if self.apply_compaction_runtime_refresh(ui_state, refresh) {
+                redraw_requested = true;
+            }
         }
         if self.handle_model_catalog_drain(ui_state, &drain_outcome.result) {
             redraw_requested = true;
@@ -459,98 +534,6 @@ impl MissionControlApp {
         })
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PendingFastModePersistence {
-    request_id: u64,
-    enabled: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FastModePersistenceDelivery {
-    Delivered,
-    ReceiverDisconnected,
-    Shutdown,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum RetainedFastModePersistenceFailureKind {
-    Persistence(String),
-    EventDeliveryDisconnected,
-    WorkerJoinPanic,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RetainedFastModePersistenceFailure {
-    request_id: u64,
-    enabled: bool,
-    kind: RetainedFastModePersistenceFailureKind,
-}
-
-impl RetainedFastModePersistenceFailure {
-    fn from_worker_result(
-        request_id: u64,
-        enabled: bool,
-        worker_result: &FastModePersistenceWorkerResult,
-    ) -> Option<Self> {
-        match (&worker_result.persistence_result, worker_result.delivery) {
-            (Err(error), _) => Some(Self {
-                request_id,
-                enabled,
-                kind: RetainedFastModePersistenceFailureKind::Persistence(error.clone()),
-            }),
-            (Ok(()), FastModePersistenceDelivery::Delivered)
-            | (Ok(()), FastModePersistenceDelivery::Shutdown) => None,
-            (Ok(()), FastModePersistenceDelivery::ReceiverDisconnected) => Some(Self {
-                request_id,
-                enabled,
-                kind: RetainedFastModePersistenceFailureKind::EventDeliveryDisconnected,
-            }),
-        }
-    }
-
-    fn worker_join_panic(request_id: u64, enabled: bool) -> Self {
-        Self {
-            request_id,
-            enabled,
-            kind: RetainedFastModePersistenceFailureKind::WorkerJoinPanic,
-        }
-    }
-
-    fn cleanup_message(&self) -> String {
-        match &self.kind {
-            RetainedFastModePersistenceFailureKind::Persistence(error) => format!(
-                "fast mode persistence request {} failed: {error}",
-                self.request_id
-            ),
-            RetainedFastModePersistenceFailureKind::EventDeliveryDisconnected => format!(
-                "fast mode persistence request {} failed: TUI event channel closed",
-                self.request_id
-            ),
-            RetainedFastModePersistenceFailureKind::WorkerJoinPanic => {
-                format!("fast mode persistence worker {} panicked", self.request_id)
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-#[derive(Debug)]
-enum FastModePersistenceTestInjection {
-    PersistenceError(String),
-    Panic,
-}
-const FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS: &str =
-    "fast mode persistence failed; restart Mission Control before retrying.";
-
-struct FastModePersistenceWorker {
-    request_id: u64,
-    handle: JoinHandle<FastModePersistenceWorkerResult>,
-}
-
-struct FastModePersistenceWorkerResult {
-    persistence_result: Result<(), String>,
-    delivery: FastModePersistenceDelivery,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingSessionPreview {
@@ -594,6 +577,9 @@ pub(crate) struct MissionControlApp {
     pub(crate) next_usage_request_id: u64,
     model_catalog_cache: Option<crate::model_catalog::CatalogForUi>,
     pending_model_catalog_consumer: Option<PendingModelCatalogConsumer>,
+    next_model_selection_request_id: u64,
+    pending_model_selection: Option<PendingModelSelection>,
+    model_selection_workers: Vec<ModelSelectionWorker>,
     pub(crate) steering: crate::agent::steering::AgentSteering,
     pub(crate) disabled_tools: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) disabled_subagent_profiles:
@@ -616,14 +602,10 @@ pub(crate) struct MissionControlApp {
     session_generation: u64,
     next_session_preview_request_id: u64,
     active_session_preview: Option<PendingSessionPreview>,
-    queued_session_preview: Option<String>,
     next_session_switch_request_id: u64,
+    queued_session_preview: Option<String>,
     pending_session_switch: Option<PendingSessionSwitch>,
-    next_fast_mode_request_id: u64,
-    pending_fast_mode: Option<PendingFastModePersistence>,
-    fast_mode_persistence_shutdown: Arc<AtomicBool>,
-    fast_mode_persistence_workers: Vec<FastModePersistenceWorker>,
-    retained_fast_mode_persistence_failure: Option<RetainedFastModePersistenceFailure>,
+    fast_mode_persistence: fast_mode_persistence::FastModePersistenceRuntime,
     theme_catalog: Option<crate::appearance::ThemeCatalog>,
     theme_catalog_request_id: u64,
     theme_picker_runtime: Option<ThemePickerRuntime>,
@@ -632,10 +614,11 @@ pub(crate) struct MissionControlApp {
     next_theme_request_id: u64,
     theme_revision: u64,
     startup_prompt_launch_in_progress: bool,
+    next_rewind_request_id: u64,
+    pending_rewind: Option<PendingRewind>,
+    rewind_workers: Vec<RewindWorker>,
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
-    #[cfg(test)]
-    fast_mode_persistence_test_injection: Option<FastModePersistenceTestInjection>,
     #[cfg(any(test, debug_assertions))]
     tui_perf_enabled: bool,
 }
@@ -644,6 +627,8 @@ mod actions;
 mod auth;
 mod catalog;
 mod compaction;
+mod fast_mode_persistence;
+use fast_mode_persistence::FastModePersistenceRuntime;
 mod display_reducer;
 #[cfg(test)]
 pub(super) fn apply_display_command_for_test(
@@ -656,6 +641,7 @@ pub(super) fn apply_display_command_for_test(
 }
 mod modals;
 mod reducer;
+mod rewind;
 mod startup;
 mod submit;
 mod theme;
@@ -663,6 +649,10 @@ mod workers;
 use startup::{PendingStartupPrompt, draw_initial_frame, initial_prompt_text_and_cursor};
 
 impl MissionControlApp {
+    fn apply_ui_error(ui_state: &mut state::MissionControlState, error: impl std::fmt::Display) {
+        let message = error.to_string();
+        let _ = apply_worker_final_event(ui_state, WorkerFinalEvent::Error(message));
+    }
     pub(crate) fn new(config: TuiSessionConfig, events: Sender<TuiEvent>) -> Self {
         let config = config;
         let appearance = config.appearance;
@@ -712,6 +702,9 @@ impl MissionControlApp {
             next_usage_request_id: 0,
             model_catalog_cache: None,
             pending_model_catalog_consumer: None,
+            next_model_selection_request_id: 0,
+            pending_model_selection: None,
+            model_selection_workers: Vec::new(),
             steering: crate::agent::steering::AgentSteering::new(),
             disabled_tools: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashSet::new(),
@@ -738,13 +731,12 @@ impl MissionControlApp {
             next_session_preview_request_id: 0,
             active_session_preview: None,
             queued_session_preview: None,
+            next_rewind_request_id: 0,
+            pending_rewind: None,
+            rewind_workers: Vec::new(),
             next_session_switch_request_id: 0,
             pending_session_switch: None,
-            next_fast_mode_request_id: 0,
-            pending_fast_mode: None,
-            retained_fast_mode_persistence_failure: None,
-            fast_mode_persistence_shutdown: Arc::new(AtomicBool::new(false)),
-            fast_mode_persistence_workers: Vec::new(),
+            fast_mode_persistence: FastModePersistenceRuntime::new(),
             theme_catalog: None,
             theme_catalog_request_id: 0,
             theme_picker_runtime: None,
@@ -753,15 +745,12 @@ impl MissionControlApp {
             next_theme_request_id: 0,
             theme_revision: 0,
             startup_prompt_launch_in_progress: false,
-            #[cfg(test)]
-            fast_mode_persistence_test_injection: None,
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
             #[cfg(any(test, debug_assertions))]
             tui_perf_enabled: crate::tui::perf::TuiPerfCounters::from_env().enabled(),
         }
     }
-
     fn request_footer_git_branch_refresh(&mut self) {
         if self.pending_footer_git_branch_request_id.is_some() {
             return;
@@ -1441,110 +1430,6 @@ impl MissionControlApp {
             changed = true;
         }
         self.last_steering_pending_count = pending;
-        changed
-    }
-    fn reap_fast_mode_persistence_workers(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-    ) -> bool {
-        let mut changed = false;
-        let mut active_workers = Vec::with_capacity(self.fast_mode_persistence_workers.len());
-        for worker in std::mem::take(&mut self.fast_mode_persistence_workers) {
-            if !worker.handle.is_finished() {
-                active_workers.push(worker);
-                continue;
-            }
-
-            let pending = self
-                .pending_fast_mode
-                .filter(|pending| pending.request_id == worker.request_id);
-            match worker.handle.join() {
-                Ok(worker_result) => {
-                    if let Some(pending) = pending {
-                        if let Some(failure) =
-                            RetainedFastModePersistenceFailure::from_worker_result(
-                                worker.request_id,
-                                pending.enabled,
-                                &worker_result,
-                            )
-                        {
-                            self.retained_fast_mode_persistence_failure = Some(failure);
-                        }
-                        match worker_result.delivery {
-                            FastModePersistenceDelivery::Delivered => {}
-                            FastModePersistenceDelivery::ReceiverDisconnected
-                            | FastModePersistenceDelivery::Shutdown => {
-                                self.pending_fast_mode = None;
-                                ui_state.status =
-                                    "failed to save fast mode: TUI event channel closed"
-                                        .to_string();
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-                Err(_) => {
-                    if let Some(pending) = pending {
-                        self.retained_fast_mode_persistence_failure =
-                            Some(RetainedFastModePersistenceFailure::worker_join_panic(
-                                worker.request_id,
-                                pending.enabled,
-                            ));
-                        self.pending_fast_mode = None;
-                        ui_state.status =
-                            "failed to save fast mode: fast mode persistence worker panicked"
-                                .to_string();
-                        changed = true;
-                    }
-                }
-            }
-        }
-        self.fast_mode_persistence_workers = active_workers;
-        changed
-    }
-
-    pub(crate) fn handle_fast_mode_persistence_drain(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        drain_result: &DrainResult,
-    ) -> bool {
-        let mut changed = false;
-        for (request_id, enabled, result) in &drain_result.fast_mode_persisted {
-            let pending_matches = self.pending_fast_mode.as_ref().is_some_and(|pending| {
-                pending.request_id == *request_id && pending.enabled == *enabled
-            });
-            let pending_is_other_request = self.pending_fast_mode.as_ref().is_some_and(|pending| {
-                pending.request_id != *request_id || pending.enabled != *enabled
-            });
-            let retained_failure_matches = self
-                .retained_fast_mode_persistence_failure
-                .as_ref()
-                .is_some_and(|failure| {
-                    failure.request_id == *request_id && failure.enabled == *enabled
-                });
-            if retained_failure_matches && !pending_is_other_request {
-                self.retained_fast_mode_persistence_failure = None;
-            }
-            if !pending_matches {
-                continue;
-            }
-            self.pending_fast_mode = None;
-            match result {
-                Ok(()) => {
-                    self.settings.fast.enabled = *enabled;
-                    ui_state.set_fast_mode_enabled(*enabled);
-                    if !*enabled {
-                        ui_state.clear_fast_observations();
-                    }
-                    self.refresh_fast_mode_state(ui_state);
-                    ui_state.status = self.fast_mode_status(ui_state);
-                }
-                Err(error) => {
-                    ui_state.status = format!("failed to save fast mode: {error}");
-                }
-            }
-            changed = true;
-        }
         changed
     }
 
@@ -2938,6 +2823,33 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn footer_branch_refresh_does_not_queue_duplicate_pending_request() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+
+        app.request_footer_git_branch_refresh();
+        let request_id = app.next_footer_git_branch_request_id;
+        assert_eq!(request_id, 1);
+        assert_eq!(app.pending_footer_git_branch_request_id, Some(request_id));
+
+        app.request_footer_git_branch_refresh();
+
+        assert_eq!(app.next_footer_git_branch_request_id, request_id);
+        assert_eq!(app.pending_footer_git_branch_request_id, Some(request_id));
+
+        let event = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        let mut ui_state = state::MissionControlState::default();
+        let mut drain_result = DrainResult::default();
+        apply_control_event_to_state(&mut ui_state, event, &mut drain_result);
+        assert_eq!(drain_result.footer_git_branch_loaded.len(), 1);
+        assert_eq!(drain_result.footer_git_branch_loaded[0].0, request_id);
+        assert!(!app.handle_footer_git_branch_drain(&mut ui_state, &drain_result));
+        assert!(app.pending_footer_git_branch_request_id.is_none());
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
     fn app_loop_draws_between_budgeted_chunks_under_full_receiver() {
         let (sender, receiver) = bounded::<TuiEvent>(4);
         for _ in 0..4 {
@@ -3385,203 +3297,6 @@ pub(super) mod tests {
         );
     }
     #[test]
-    fn cleanup_after_run_reports_fast_mode_persistence_error() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.fast_mode_persistence_test_injection =
-            Some(FastModePersistenceTestInjection::PersistenceError(
-                "injected persistence failure".to_string(),
-            ));
-        let mut ui_state = state::MissionControlState::default();
-
-        assert!(!app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area()
-        ));
-        drop(receiver);
-
-        let error = app.cleanup_after_run().unwrap_err().to_string();
-        assert!(error.contains("injected persistence failure"), "{error}");
-        assert!(!app.settings.fast.enabled);
-        assert!(app.pending_fast_mode.is_none());
-    }
-
-    #[test]
-    fn cleanup_after_run_reports_caught_fast_mode_persistence_panic() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.fast_mode_persistence_test_injection = Some(FastModePersistenceTestInjection::Panic);
-        let mut ui_state = state::MissionControlState::default();
-
-        assert!(!app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area()
-        ));
-        drop(receiver);
-
-        let error = app.cleanup_after_run().unwrap_err().to_string();
-        assert!(
-            error.contains("fast mode persistence worker panicked"),
-            "{error}"
-        );
-        assert!(!app.settings.fast.enabled);
-        assert!(app.pending_fast_mode.is_none());
-    }
-
-    #[test]
-    fn true_fast_mode_worker_join_panic_blocks_retry_and_cleanup_reports_first_failure() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut ui_state = state::MissionControlState::default();
-
-        let request_id = 1;
-        app.pending_fast_mode = Some(PendingFastModePersistence {
-            request_id,
-            enabled: true,
-        });
-        let handle = thread::spawn(|| -> FastModePersistenceWorkerResult {
-            panic!("true fast mode persistence worker panic");
-        });
-        while !handle.is_finished() {
-            thread::yield_now();
-        }
-        app.fast_mode_persistence_workers
-            .push(FastModePersistenceWorker { request_id, handle });
-
-        assert!(app.reap_fast_mode_persistence_workers(&mut ui_state));
-        assert!(app.fast_mode_persistence_workers.is_empty());
-        assert!(app.pending_fast_mode.is_none());
-        assert!(matches!(
-            app.retained_fast_mode_persistence_failure
-                .as_ref()
-                .map(|failure| &failure.kind),
-            Some(RetainedFastModePersistenceFailureKind::WorkerJoinPanic)
-        ));
-
-        app.fast_mode_persistence_test_injection =
-            Some(FastModePersistenceTestInjection::PersistenceError(
-                "second persistence failure".to_string(),
-            ));
-        assert!(!app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area()
-        ));
-        assert_eq!(ui_state.status, FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS);
-        assert!(app.fast_mode_persistence_workers.is_empty());
-        assert!(matches!(
-            app.fast_mode_persistence_test_injection.as_ref(),
-            Some(FastModePersistenceTestInjection::PersistenceError(error))
-                if error == "second persistence failure"
-        ));
-
-        app.submit(
-            "/fast invalid".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(ui_state.status, crate::commands::FAST_MODE_USAGE);
-        app.submit("/help".to_string(), &mut ui_state, &receiver, test_area());
-        assert!(ui_state.show_help);
-        assert!(!app.submit("/quit".to_string(), &mut ui_state, &receiver, test_area()));
-
-        app.submit(
-            "/fast status".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(ui_state.status, FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS);
-
-        let error = app.cleanup_after_run().unwrap_err().to_string();
-        assert!(
-            error.contains("fast mode persistence worker 1 panicked"),
-            "{error}"
-        );
-        assert!(!error.contains("second persistence failure"), "{error}");
-    }
-
-    fn wait_for_fast_mode_persistence_delivery(
-        app: &MissionControlApp,
-        receiver: &Receiver<TuiEvent>,
-    ) {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while Instant::now() < deadline {
-            let event_delivered = receiver.len() == 1;
-            let worker_finished = app
-                .fast_mode_persistence_workers
-                .iter()
-                .all(|worker| worker.handle.is_finished());
-            if event_delivered && worker_finished {
-                return;
-            }
-            thread::yield_now();
-        }
-        panic!(
-            "fast mode persistence did not deliver and finish: events={}, workers={}",
-            receiver.len(),
-            app.fast_mode_persistence_workers.len()
-        );
-    }
-
-    #[test]
-    fn normal_reaping_retains_fast_mode_failure_until_cleanup() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.fast_mode_persistence_test_injection =
-            Some(FastModePersistenceTestInjection::PersistenceError(
-                "injected persistence failure".to_string(),
-            ));
-        let mut ui_state = state::MissionControlState::default();
-
-        assert!(!app.submit("/fast".to_string(), &mut ui_state, &receiver, test_area()));
-        wait_for_fast_mode_persistence_delivery(&app, &receiver);
-        assert_eq!(receiver.len(), 1);
-
-        assert!(!app.reap_fast_mode_persistence_workers(&mut ui_state));
-        assert!(app.fast_mode_persistence_workers.is_empty());
-        assert!(app.retained_fast_mode_persistence_failure.is_some());
-
-        let error = app.cleanup_after_run().unwrap_err().to_string();
-        assert!(error.contains("injected persistence failure"), "{error}");
-    }
-
-    #[test]
-    fn handled_fast_mode_failure_is_not_re_reported_by_cleanup() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.fast_mode_persistence_test_injection =
-            Some(FastModePersistenceTestInjection::PersistenceError(
-                "injected persistence failure".to_string(),
-            ));
-        let mut ui_state = state::MissionControlState::default();
-
-        assert!(!app.submit("/fast".to_string(), &mut ui_state, &receiver, test_area()));
-        wait_for_fast_mode_persistence_delivery(&app, &receiver);
-        assert!(!app.reap_fast_mode_persistence_workers(&mut ui_state));
-
-        let event = receiver.try_recv().unwrap();
-        let mut drain_result = DrainResult::default();
-        apply_control_event_to_state(&mut ui_state, event, &mut drain_result);
-        assert!(app.handle_fast_mode_persistence_drain(&mut ui_state, &drain_result));
-        assert!(app.retained_fast_mode_persistence_failure.is_none());
-        assert!(app.pending_fast_mode.is_none());
-
-        assert!(app.cleanup_after_run().is_ok());
-    }
-
-    #[test]
     fn rejected_idle_command_restores_exact_prompt_snapshot() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(4);
@@ -3600,10 +3315,11 @@ pub(super) mod tests {
         assert!(!app.submit(prompt, &mut ui_state, &receiver, test_area()));
         assert_eq!(ui_state.prompt_plain_text(), "/compact");
         assert_eq!(ui_state.prompt_cursor(), 3);
-        assert!(matches!(
-            receiver.try_recv(),
-            Ok(TuiEvent::Error(message)) if message == "cannot compact while a prompt is running"
-        ));
+        assert_eq!(
+            ui_state.transcript.back().map(String::as_str),
+            Some("error: cannot compact while a prompt is running")
+        );
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]

@@ -2,122 +2,7 @@ use super::super::*;
 use super::MissionControlApp;
 use crate::agent::{cancellation::is_run_canceled, steering::SteeringRejected};
 
-fn send_fast_mode_persisted(
-    sender: &Sender<TuiEvent>,
-    shutdown: &AtomicBool,
-    request_id: u64,
-    enabled: bool,
-    persistence_result: &Result<(), String>,
-) -> super::FastModePersistenceDelivery {
-    let mut event = Some(TuiEvent::FastModePersisted {
-        request_id,
-        enabled,
-        result: persistence_result.clone(),
-    });
-    loop {
-        if shutdown.load(Ordering::SeqCst) {
-            return super::FastModePersistenceDelivery::Shutdown;
-        }
-        let Some(next) = event.take() else {
-            return super::FastModePersistenceDelivery::Delivered;
-        };
-        match sender.send_timeout(next, CRITICAL_EVENT_TIMEOUT) {
-            Ok(()) => return super::FastModePersistenceDelivery::Delivered,
-            Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => {
-                return super::FastModePersistenceDelivery::ReceiverDisconnected;
-            }
-            Err(crossbeam_channel::SendTimeoutError::Timeout(next)) => event = Some(next),
-        }
-    }
-}
-
 impl MissionControlApp {
-    fn handle_fast_mode_command(
-        &mut self,
-        command: crate::commands::FastModeCommand,
-        ui_state: &mut state::MissionControlState,
-    ) {
-        self.reap_fast_mode_persistence_workers(ui_state);
-        let target = match command {
-            crate::commands::FastModeCommand::Status => {
-                ui_state.status = if self.retained_fast_mode_persistence_failure.is_some() {
-                    super::FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS.to_string()
-                } else {
-                    self.fast_mode_status(ui_state)
-                };
-                return;
-            }
-            crate::commands::FastModeCommand::Toggle => !self.settings.fast.enabled,
-            crate::commands::FastModeCommand::On => true,
-            crate::commands::FastModeCommand::Off => false,
-        };
-        if self.pending_fast_mode.is_some() {
-            ui_state.status = "fast mode persistence already in progress".to_string();
-            return;
-        }
-        if self.retained_fast_mode_persistence_failure.is_some() {
-            ui_state.status = super::FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS.to_string();
-            return;
-        }
-
-        self.next_fast_mode_request_id = self.next_fast_mode_request_id.saturating_add(1);
-        let request_id = self.next_fast_mode_request_id;
-        self.pending_fast_mode = Some(super::PendingFastModePersistence {
-            request_id,
-            enabled: target,
-        });
-        ui_state.status = "saving fast mode setting…".to_string();
-
-        let paths = self.config.paths.clone();
-        let sender = self.events.clone();
-        let shutdown = Arc::clone(&self.fast_mode_persistence_shutdown);
-        #[cfg(test)]
-        let test_injection = self.fast_mode_persistence_test_injection.take();
-        let handle = thread::Builder::new()
-            .name("magi-fast-mode-persistence".to_string())
-            .spawn(move || {
-                let persistence_result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-                    #[cfg(test)]
-                    if let Some(injection) = test_injection {
-                        return match injection {
-                            super::FastModePersistenceTestInjection::PersistenceError(error) => {
-                                Err(error)
-                            }
-                            super::FastModePersistenceTestInjection::Panic => {
-                                panic!("injected fast mode persistence panic")
-                            }
-                        };
-                    }
-                    crate::config::set_fast_mode(&paths, target)
-                        .map(|_| ())
-                        .map_err(|error| error.to_string())
-                }))
-                .unwrap_or_else(|_| Err("fast mode persistence worker panicked".to_string()));
-                let delivery = send_fast_mode_persisted(
-                    &sender,
-                    &shutdown,
-                    request_id,
-                    target,
-                    &persistence_result,
-                );
-                super::FastModePersistenceWorkerResult {
-                    persistence_result,
-                    delivery,
-                }
-            });
-        match handle {
-            Ok(handle) => self
-                .fast_mode_persistence_workers
-                .push(super::FastModePersistenceWorker { request_id, handle }),
-            Err(error) => {
-                self.pending_fast_mode = None;
-                ui_state.status = format!(
-                    "failed to save fast mode: could not start persistence worker: {error}"
-                );
-            }
-        }
-    }
-
     fn restore_prompt_input(ui_state: &mut state::MissionControlState, prompt: String) {
         ui_state.restore_rejected_prompt(prompt);
     }
@@ -185,7 +70,7 @@ impl MissionControlApp {
         }
 
         let command = tui_submit_command(&prompt, &self.commands);
-        if self.pending_fast_mode.is_some()
+        if self.fast_mode_persistence.is_pending()
             && !matches!(
                 &command,
                 TuiSubmitCommand::Fast(crate::commands::FastModeCommand::Status)
@@ -278,7 +163,7 @@ impl MissionControlApp {
             let active_run_error = command.active_run_error();
             Self::restore_prompt_input(ui_state, prompt);
             if let Some(message) = active_run_error {
-                let _ = send_critical(&self.events, TuiEvent::Error(message.to_string()));
+                Self::apply_ui_error(ui_state, message);
             }
             return false;
         }
@@ -465,7 +350,7 @@ impl MissionControlApp {
                         ui_state.status = status;
                     }
                     Err(error) => {
-                        let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                        Self::apply_ui_error(ui_state, error);
                     }
                 }
                 return false;
@@ -481,66 +366,11 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::Changes => {
-                let store = crate::checkpoints::CheckpointStore::from_paths(&self.config.paths);
-                if let Some(session_id) = self.state.active_session_id() {
-                    let text = crate::shell::format_changes_for_tui(&store.changes(session_id));
-                    ui_state.open_rewind_modal(text, None, true);
-                    ui_state.status = "showing rewindable changes".to_string();
-                } else {
-                    ui_state.status = "/changes requires an active persisted session".to_string();
-                }
+                self.start_rewind_changes(ui_state);
                 return false;
             }
             TuiSubmitCommand::Rewind(arg) => {
-                let store = crate::checkpoints::CheckpointStore::from_paths(&self.config.paths);
-                let Some(session_id) = self.state.active_session_id() else {
-                    ui_state.status = "/rewind requires an active persisted session".to_string();
-                    return false;
-                };
-                match crate::checkpoints::parse_rewind_target(arg) {
-                    Ok(crate::checkpoints::ParsedRewindTarget::NeedsSelection) => {
-                        let changes = store.changes(session_id);
-                        let plans = changes
-                            .turns
-                            .iter()
-                            .filter(|turn| turn.changes.iter().any(|change| change.rewindable))
-                            .map(|turn| {
-                                store.plan_rewind(session_id, &self.state.cwd, turn.user_turn)
-                            })
-                            .collect::<Vec<_>>();
-                        if plans.is_empty() {
-                            ui_state.open_rewind_modal(
-                                crate::shell::format_changes_for_tui(&changes),
-                                None,
-                                true,
-                            );
-                            ui_state.status = "no rewindable file changes".to_string();
-                        } else {
-                            ui_state.open_rewind_picker(plans);
-                            ui_state.status =
-                                "select rewind target; press Enter to apply".to_string();
-                        }
-                    }
-                    Ok(crate::checkpoints::ParsedRewindTarget::Target {
-                        target_turn,
-                        dry_run,
-                    }) => {
-                        let plan = store.plan_rewind(session_id, &self.state.cwd, target_turn);
-                        ui_state.open_rewind_modal(
-                            crate::shell::format_rewind_plan_for_tui(&plan),
-                            (!dry_run).then_some(plan),
-                            dry_run,
-                        );
-                        ui_state.status = if dry_run {
-                            "showing rewind dry-run".to_string()
-                        } else {
-                            "previewing rewind; press Enter to apply".to_string()
-                        };
-                    }
-                    Err(error) => {
-                        ui_state.status = format!("usage: /rewind [--dry-run] --to <turn>; {error}")
-                    }
-                }
+                self.start_rewind_command(arg, ui_state);
                 return false;
             }
             TuiSubmitCommand::Compact(arg) => {
@@ -553,9 +383,9 @@ impl MissionControlApp {
                     self.state.current_session.as_ref(),
                     &self.state.cwd,
                     SessionEventKind::Diagnostic,
-                    serde_json::json!({"level":"error", "message": message}),
+                    serde_json::json!({"level":"error", "message": message.clone()}),
                 );
-                let _ = send_critical(&self.events, TuiEvent::Error(message));
+                Self::apply_ui_error(ui_state, message);
                 return false;
             }
             TuiSubmitCommand::Quit => return false,
@@ -596,7 +426,7 @@ impl MissionControlApp {
                         let message = format!("Steering queue full ({capacity} max)");
                         Self::restore_prompt_input(ui_state, prompt);
                         ui_state.status = message.clone();
-                        let _ = send_critical(&self.events, TuiEvent::Error(message));
+                        Self::apply_ui_error(ui_state, message);
                         return false;
                     }
                     Err(SteeringRejected::Empty) => {

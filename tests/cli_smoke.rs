@@ -71,6 +71,143 @@ fn removed_experimental_tui_flag_fails_without_creating_mc_home_state() {
 }
 
 #[test]
+fn print_without_prompt_exits_with_usage_before_state_setup() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .arg("--print")
+        .output()
+        .expect("run print without prompt");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).expect("stderr utf8"),
+        "Error: print mode requires a prompt\n"
+    );
+    assert!(
+        !mc_home.exists(),
+        "print validation must precede MC_HOME access"
+    );
+}
+
+#[test]
+fn print_with_whitespace_prompt_exits_with_usage_before_state_setup() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["--print", " \t\n"])
+        .output()
+        .expect("run print with whitespace prompt");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).expect("stderr utf8"),
+        "Error: print mode requires a prompt\n"
+    );
+    assert!(
+        !mc_home.exists(),
+        "print validation must precede MC_HOME access"
+    );
+}
+
+#[test]
+fn print_mode_conflicts_take_precedence_over_missing_prompt() {
+    let cases = [
+        (
+            vec!["--print", "mcp", "list"],
+            "subcommands cannot be combined with --print; use one mode per invocation",
+        ),
+        (
+            vec!["--print", "--dump-prompt", "--provider", "anthropic"],
+            "--dump-prompt cannot be combined with --print; use one mode per invocation",
+        ),
+        (
+            vec!["--print", "--tui"],
+            "--tui cannot be combined with --print; use one mode per invocation",
+        ),
+    ];
+
+    for (args, expected) in cases {
+        let temp = tempfile::TempDir::new().expect("tempdir");
+        let mc_home = temp.path().join("mc-home");
+        let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+            .env_clear()
+            .env("MC_HOME", &mc_home)
+            .args(args)
+            .output()
+            .expect("run conflicting print mode");
+
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(output.stderr).expect("stderr utf8"),
+            format!("Error: {expected}\n")
+        );
+        assert!(!mc_home.exists(), "validation must precede MC_HOME access");
+    }
+}
+
+#[test]
+fn dump_prompt_invalid_provider_exits_with_usage_before_state_setup() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["--dump-prompt", "--provider", "invalid"])
+        .output()
+        .expect("run dump prompt with invalid provider");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).expect("stderr utf8"),
+        "Error: unsupported --provider target 'invalid' for --dump-prompt; expected one of: anthropic, openai, openai-compatible, openai-codex\n"
+    );
+    assert!(
+        !mc_home.exists(),
+        "dump prompt validation must precede MC_HOME access"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn dump_prompt_invalid_provider_precedes_deleted_working_directory() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let cwd = temp.path().join("cwd");
+    let mc_home = temp.path().join("mc-home");
+    fs::create_dir(&cwd).expect("create cwd");
+
+    let output = Command::new("/bin/sh")
+        .current_dir(&cwd)
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args([
+            "-c",
+            "rmdir \"$1\" && exec \"$2\" --dump-prompt --provider invalid",
+            "magi-code-test",
+            cwd.to_str().expect("cwd utf8"),
+            env!("CARGO_BIN_EXE_magi-code"),
+        ])
+        .output()
+        .expect("run dump prompt from deleted cwd");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).expect("stderr utf8"),
+        "Error: unsupported --provider target 'invalid' for --dump-prompt; expected one of: anthropic, openai, openai-compatible, openai-codex\n"
+    );
+    assert!(!mc_home.exists(), "validation must precede MC_HOME access");
+}
+
+#[test]
 fn version_flag_prints_package_version() {
     let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
         .arg("--version")

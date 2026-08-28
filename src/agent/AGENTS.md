@@ -1,31 +1,30 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/agent KNOWLEDGE BASE
+# src/agent agent guide
 
-## OVERVIEW
-Turn engine for prompt construction, structured replay, provider streaming, tool continuation, cancellation, hooks, and session persistence.
+## Overview
 
-## WHERE TO LOOK
-| Task | Location | Notes |
-|------|----------|-------|
-| Session boundary | `mod.rs` | `AgentSession`, run requests, output sink, replay, context budget. |
-| Construction | `runner.rs` | Settings/auth, provider, hooks/tools/subagents, AGENTS context. |
-| Stream mapping | `provider_stream.rs` | Assistant/reasoning deltas, tool-call assembly, usage. |
-| Tool lifecycle | `tool_lifecycle.rs` | Start/finish events, hooks, provider-visible result. |
-| Continuation | `tool_continuation.rs`, `turn_state.rs` | Call/result order, duplicate suppression, iteration boundaries. |
-| Prompt inputs | `prompt.rs`, `prompt_injections.rs` | Templates, dynamic guides, skills, hash-tag context. |
-| Persistence | `session_persistence.rs` | Required/best-effort records and replay diagnostics. |
-| Cancellation | `cancellation.rs` | Boundary checks shared by stream/tool/continuation work. |
+The agent subsystem owns prompt construction, structured replay, provider streaming, tool continuation, cancellation, hooks, and session persistence.
 
-## CONVENTIONS
-- Build sessions through `runner.rs` when runtime settings, auth, hooks, tools, subagents, or guide context are needed.
-- Persist user input before provider execution and each tool call before its result. Preserve provider item order: system/replay/user, assistant/function call, function result, continuation.
-- Send `OutputEvent::AssistantDelta` to the sink before mutating output, turn, or chunk-batch state; a rejected sink send must not advance internal/session state.
-- Flush assistant completion before tool execution. Keep display metadata, hook internals, and TUI state out of provider conversation items.
-- Replay cancelled/failed partial assistant text with terminal `turn_status`; do not discard it as an uncommitted EOF fragment.
-- Check cancellation before stream, between tools, before continuation, and before completion. Keep required user/steering persistence errors visible.
+## Where to look
 
-## ANTI-PATTERNS
+| Need | Path | Signal |
+| --- | --- | --- |
+| Session boundary | `mod.rs` | `AgentSession`, run requests, output sink, replay, and context budget. |
+| Run setup and dispatch | `runner.rs` | Provider selection, options, session setup, and the high-level run seam. |
+| Preparation | `runner/preparation.rs` | Credential refresh, settings/tools/hooks, prompt agents, provider construction, and title setup. |
+| Automatic compaction | `runner/auto_compaction.rs` | Preflight and continuation compaction around provider requests. |
+| Stream mapping | `provider_stream.rs` | Assistant/reasoning deltas, tool-call assembly, and usage. |
+| Tool lifecycle | `tool_lifecycle.rs` | Start/finish events, hooks, and provider-visible results. |
+| Continuation | `tool_continuation.rs`, `turn_state.rs` | Call/result order, duplicate suppression, and iteration boundaries. |
+| Persistence and cancellation | `session_persistence.rs`, `cancellation.rs` | Required records, replay diagnostics, and boundary checks. |
+
+## Local conventions
+
+- `runner.rs` coordinates the run; keep setup in `preparation.rs` and the request/compaction loop in `auto_compaction.rs` without duplicating provider loops.
+- Persist user input before provider execution and each tool call before its result. Preserve provider item order through continuation.
+- Send `OutputEvent::AssistantDelta` to the sink before mutating output, turn, or chunk-batch state. A rejected send must not advance state.
+- Flush assistant completion before tools, preserve cancelled/failed partial assistant text, and check cancellation before stream, between tools, before continuation, and before completion.
+
+## Boundaries
+
 - Do not instantiate providers or start parallel stream loops outside the runner/session path.
-- Do not append tool results directly to provider requests outside sanctioned lifecycle/continuation helpers.
-- Do not turn malformed session events into provider context or persist hidden reasoning, previews, hook output, or UI-only state.
-- Do not reorder delta flush, tool call, and tool result events; replay and UI depend on the sequence.
+- Do not put display metadata, hook internals, hidden reasoning, previews, or UI state into provider conversation items.

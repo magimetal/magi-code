@@ -108,7 +108,7 @@ fn file_autocomplete_candidates() -> Vec<AutocompleteCandidate> {
     vec![
         AutocompleteCandidate::slash_command("new", "start a new session"),
         AutocompleteCandidate::file_tag("README.md"),
-        AutocompleteCandidate::file_tag("src/tui/input/autocomplete.rs"),
+        AutocompleteCandidate::file_tag("src/tui/autocomplete.rs"),
         AutocompleteCandidate::file_tag("src/main.rs"),
     ]
 }

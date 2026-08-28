@@ -1,4 +1,5 @@
 use super::{AppError, AppResult, CliArgs, CliCommand, SessionsCommand};
+use crate::providers::PromptDumpProviderTarget;
 use std::io::{self, IsTerminal};
 
 fn usage_error(message: impl Into<String>) -> AppError {
@@ -104,15 +105,7 @@ pub(super) fn validate_session_launch(args: &CliArgs) -> AppResult<()> {
     Ok(())
 }
 
-pub(super) fn validate_dump_prompt_launch(args: &CliArgs) -> AppResult<()> {
-    if !args.dump_prompt {
-        return Ok(());
-    }
-    if args.provider.is_none() {
-        return Err(usage_error(
-            "--dump-prompt requires --provider with one of: anthropic, openai, openai-compatible, openai-codex",
-        ));
-    }
+pub(super) fn validate_dump_prompt_launch(args: &CliArgs) -> AppResult<PromptDumpProviderTarget> {
     if args.print {
         return Err(usage_error(
             "--dump-prompt cannot be combined with --print; use one mode per invocation",
@@ -158,7 +151,14 @@ pub(super) fn validate_dump_prompt_launch(args: &CliArgs) -> AppResult<()> {
             "--dump-prompt does not accept trailing PROMPT arguments",
         ));
     }
-    Ok(())
+    let provider = args.provider.as_deref().ok_or_else(|| {
+        usage_error(
+            "--dump-prompt requires --provider with one of: anthropic, openai, openai-compatible, openai-codex",
+        )
+    })?;
+    provider
+        .parse::<PromptDumpProviderTarget>()
+        .map_err(AppError::usage)
 }
 
 pub(super) fn validate_initial_prompt_launch(args: &CliArgs) -> AppResult<()> {
@@ -171,6 +171,13 @@ pub(super) fn validate_initial_prompt_launch(args: &CliArgs) -> AppResult<()> {
         .is_some_and(|prompt| prompt.trim().is_empty())
     {
         return Err(usage_error("--prompt requires non-whitespace text"));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_print_prompt_launch(args: &CliArgs) -> AppResult<()> {
+    if args.print && args.prompt.join(" ").trim().is_empty() {
+        return Err(usage_error("print mode requires a prompt"));
     }
     Ok(())
 }

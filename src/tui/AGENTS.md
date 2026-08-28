@@ -1,41 +1,47 @@
-<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `../../AGENTS_CUSTOM.MD`-->
-# src/tui KNOWLEDGE BASE
+# src/tui agent guide
 
-## OVERVIEW
-Mission Control Ratatui display shell: worker bridge, event delivery, input actions, display-only reducers, transcript cards, and pure rendering.
+## Overview
 
-## STRUCTURE
+Mission Control is the Ratatui display shell: a worker bridge, bounded event delivery, semantic input, display-only state, transcript projections, and pure rendering.
+
+## Structure
+
 ```text
 src/tui/
-├── mod.rs, terminal.rs       # entry, channels, raw/alternate terminal guard
-├── worker.rs                 # blocking worker outcome/final-event reconciliation
-├── transcript.rs             # sanitizing/wrapping transcript helpers
-├── controller/               # actions, event drain, pacing, worker lifecycle
-├── events/                   # delivery/backpressure helpers
-├── input/                    # terminal events → controller actions
+├── mod.rs, terminal.rs       # entrypoints, channels, terminal guard, panic restore
+├── worker.rs                 # blocking worker outcomes and final-event reconciliation
+├── autocomplete.rs           # shared completion candidates and state
+├── selection.rs              # shared prompt/transcript selection positions
+├── transcript.rs             # text sanitizing, wrapping, and cell mapping helpers
+├── transcript_projection.rs  # selection-aware visible transcript window
+├── controller/               # action dispatch, event drain, pacing, worker lifecycle
+├── events/                   # bounded delivery and backpressure policy
+├── input/                    # terminal events and completion sources → actions
+├── state/                    # display reducers and modal state
 ├── render/                   # Ratatui projection and modals
-├── sessions/                 # picker/history previews
-├── state/                    # display reducers/modal state
-└── transcript_cards/         # card projection, copy mapping, visual lines
+├── sessions/                 # picker/history display projection
+└── transcript_cards/         # card model, visual lines, and copy mapping
 ```
 
-## WHERE TO LOOK
+## Where to look
+
 | Need | Path | Signal |
-|------|------|--------|
-| Lifecycle/channel | `mod.rs`, `terminal.rs`, `worker.rs` | Worker completion, cleanup, event setup. |
-| Main loop | `controller/` | Drain, action dispatch, redraw pacing, worker ownership. |
-| Input | `input/` | Keys/mouse/paste/autocomplete become explicit actions. |
-| State/render | `state/`, `render/` | Reducers and deterministic projection. |
-| Transcript | `transcript.rs`, `transcript_cards/` | Sanitization, wrapping, activity links. |
+| --- | --- | --- |
+| Runtime/display boundary | `mod.rs`, `terminal.rs`, `worker.rs` | Session setup, event types, terminal cleanup, and worker reconciliation. |
+| Main loop | `controller/` | Drain budget, action dispatch, redraw pacing, and worker ownership. |
+| Input and selection | `input/`, `autocomplete.rs`, `selection.rs` | Keys/mouse/paste become actions; shared completion and selection models. |
+| State and rendering | `state/`, `render/` | Reducers consume normalized events; render is a pure projection. |
+| Transcript display | `transcript_projection.rs`, `transcript_cards/`, `transcript.rs` | Windowed cards, selection overlay, wrapping, sanitization, and copy mapping. |
 
-## CONVENTIONS
-- TUI owns focus, scroll, modals, panes, prompt cursor, toasts, caches, and other presentation state only. Runtime owns execution, auth, replay, and tool truth.
-- Workers use blocking threads. Channel capacity is 1024; critical events use bounded sends with saturation reporting, while preview deltas are best effort and may drop.
-- The UI drains at most 128 events or 2ms per pass. Final/critical events must reconstruct readable state; preview loss is not execution loss.
-- Input/controller use action and reducer boundaries; render consumes state without mutation or side effects. Sanitize text before display.
-- Ratatui `TestBackend` verifies state/layout projection, not terminal compatibility or write/flush behavior. TachyonFX is removed; no active effects architecture exists.
+## Local conventions
 
-## ANTI-PATTERNS
-- Do not put provider request shaping, auth, session replay, tool dispatch, or worker execution in TUI projection modules.
-- Do not let preview floods block worker completion, mutate state directly from input helpers, or persist focus/layout/render state.
-- Do not render unsanitized escape/control sequences, secrets, or raw provider/tool diagnostics.
+- TUI owns focus, scroll, modal, cursor, selection, toast, cache, and layout state only. Runtime owns execution, auth, replay, and tool truth.
+- Workers remain blocking threads. The event channel is bounded at 1024; critical/final events report saturation and preview traffic may drop. Drain at most 128 events or 2ms per pass.
+- Input/controller use action and reducer boundaries. `transcript_projection.rs` coordinates selection-aware display; card modules provide card/line primitives.
+- Render functions consume state without mutation or side effects. Sanitize and redact before display, copy, snapshots, or modal details.
+
+## Boundaries
+
+- Do not put provider shaping, auth, session replay, tool dispatch, or worker execution in TUI projection modules.
+- Do not persist focus, layout, selection, scroll, modal, cursor, or render-cache state.
+- TestBackend proves projection/layout behavior only; do not use it as physical-terminal evidence.

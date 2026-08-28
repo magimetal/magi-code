@@ -146,72 +146,146 @@ fn run_windowed(
     context: usize,
     cancellation: &AgentCancellation,
 ) -> anyhow::Result<GrepScan> {
-    let mut scan = GrepScan::default();
-    let window_size = GREP_STREAM_WINDOW.min(limit.max(1));
-    for window in files.chunks(window_size) {
-        cancellation.check()?;
-        let mut results =
-            scan_parallel_window(window, cwd, matcher.clone(), limit, context, cancellation)?;
-        results.sort_by_key(|(index, _)| *index);
-        for (_, result) in results {
-            append_file_scan(&mut scan, result, limit);
-            if scan.matches.len() >= limit {
-                return Ok(scan);
-            }
-        }
-    }
-    Ok(scan)
+    run_windowed_with_workers(
+        files,
+        cwd,
+        matcher,
+        limit,
+        context,
+        cancellation,
+        parallel_window_size(files.len(), limit),
+    )
 }
 
-fn scan_parallel_window(
+fn run_windowed_with_workers(
     files: &[PathBuf],
     cwd: &Path,
     matcher: Arc<grep_regex::RegexMatcher>,
     limit: usize,
     context: usize,
     cancellation: &AgentCancellation,
-) -> anyhow::Result<Vec<(usize, FileScan)>> {
+    workers: usize,
+) -> anyhow::Result<GrepScan> {
+    run_windowed_with_workers_using(
+        files,
+        cwd,
+        matcher,
+        limit,
+        context,
+        cancellation,
+        workers,
+        scan_file,
+    )
+}
+
+type FileScanner = fn(
+    &Path,
+    &Path,
+    &grep_regex::RegexMatcher,
+    usize,
+    usize,
+    &AgentCancellation,
+) -> anyhow::Result<FileScan>;
+
+#[allow(clippy::too_many_arguments)]
+fn run_windowed_with_workers_using(
+    files: &[PathBuf],
+    cwd: &Path,
+    matcher: Arc<grep_regex::RegexMatcher>,
+    limit: usize,
+    context: usize,
+    cancellation: &AgentCancellation,
+    workers: usize,
+    scanner: FileScanner,
+) -> anyhow::Result<GrepScan> {
     if files.is_empty() {
-        return Ok(Vec::new());
+        return Ok(GrepScan::default());
     }
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(files.len())
-        .max(1);
-    let chunk_size = files.len().div_ceil(workers);
-    let (tx, rx) = channel::bounded(files.len().clamp(1, GREP_STREAM_WINDOW));
+    let workers = workers.max(1).min(files.len()).min(limit.max(1));
 
     std::thread::scope(|scope| {
-        for (chunk_index, chunk) in files.chunks(chunk_size).enumerate() {
-            let tx = tx.clone();
+        let (work_tx, work_rx) = channel::bounded::<(usize, usize)>(workers);
+        let (result_tx, result_rx) = channel::bounded::<(usize, anyhow::Result<FileScan>)>(workers);
+        for _ in 0..workers {
+            let work_rx = work_rx.clone();
+            let result_tx = result_tx.clone();
             let matcher = matcher.clone();
             scope.spawn(move || {
-                for (offset, file) in chunk.iter().enumerate() {
-                    let index = chunk_index * chunk_size + offset;
-                    let result = scan_file(file, cwd, &matcher, limit, context, cancellation);
-                    if tx.send((index, result)).is_err() {
+                while let Ok((index, file_limit)) = work_rx.recv() {
+                    let result = scanner(
+                        files[index].as_path(),
+                        cwd,
+                        &matcher,
+                        file_limit,
+                        context,
+                        cancellation,
+                    );
+                    if result_tx.send((index, result)).is_err() {
                         break;
                     }
                 }
             });
         }
-        drop(tx);
-        let mut results = Vec::new();
-        let mut first_error = None;
-        for (index, result) in rx {
-            match result {
-                Ok(file_scan) => results.push((index, file_scan)),
-                Err(error) => {
-                    first_error.get_or_insert(error);
+        drop(work_rx);
+        drop(result_tx);
+
+        let mut scan = GrepScan::default();
+        for (window_index, window) in files.chunks(workers).enumerate() {
+            cancellation.check()?;
+            let window_start = window_index * workers;
+            for offset in 0..window.len() {
+                work_tx
+                    .send((window_start + offset, limit))
+                    .map_err(|_| anyhow::anyhow!("grep worker channel closed"))?;
+            }
+
+            let mut results = Vec::with_capacity(window.len());
+            for _ in 0..window.len() {
+                results.push(
+                    result_rx
+                        .recv()
+                        .map_err(|_| anyhow::anyhow!("grep worker channel closed"))?,
+                );
+            }
+
+            // Workers are speculative. Handle results in file order so an
+            // unreachable later error cannot override an earlier result.
+            sort_window_results(&mut results);
+            for (index, result) in results {
+                let mut result = result?;
+                let remaining = limit.saturating_sub(scan.matches.len());
+                if remaining > 0 && result.matches.len() >= remaining {
+                    // The scan was speculative; rescan the boundary file with the
+                    // exact budget so context cannot displace its matching line.
+                    result = scanner(
+                        files[index].as_path(),
+                        cwd,
+                        &matcher,
+                        remaining,
+                        context,
+                        cancellation,
+                    )?;
+                }
+                append_file_scan(&mut scan, result, limit);
+                if scan.matches.len() >= limit {
+                    return Ok(scan);
                 }
             }
         }
-        if let Some(error) = first_error {
-            Err(error)
-        } else {
-            Ok(results)
-        }
+        Ok(scan)
     })
+}
+
+fn sort_window_results(results: &mut [(usize, anyhow::Result<FileScan>)]) {
+    results.sort_by_key(|(index, _)| *index);
+}
+
+fn parallel_window_size(file_count: usize, limit: usize) -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(file_count.max(1))
+        .min(limit.max(1))
+        .clamp(1, GREP_STREAM_WINDOW)
 }
 
 fn append_file_scan(scan: &mut GrepScan, mut file: FileScan, limit: usize) {
@@ -396,6 +470,28 @@ mod tests {
         .unwrap()
     }
 
+    fn injected_scan(
+        file: &Path,
+        _cwd: &Path,
+        _matcher: &grep_regex::RegexMatcher,
+        _limit: usize,
+        _context: usize,
+        _cancellation: &AgentCancellation,
+    ) -> anyhow::Result<FileScan> {
+        match file.file_name().and_then(|name| name.to_str()) {
+            Some("later-error") | Some("first-error") => {
+                Err(anyhow::anyhow!("injected scanner error"))
+            }
+            Some("match") => Ok(FileScan {
+                matches: vec!["match".to_owned()],
+                matched_flags: vec![true],
+                files_scanned: 1,
+                ..FileScan::default()
+            }),
+            _ => Ok(FileScan::default()),
+        }
+    }
+
     #[test]
     fn selector_chooses_required_strategies() {
         assert_eq!(select_strategy(None), Strategy::Windowed);
@@ -405,14 +501,59 @@ mod tests {
     }
 
     #[test]
+    fn parallel_windows_are_bounded_by_available_workers_and_limit() {
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(GREP_STREAM_WINDOW);
+        assert_eq!(parallel_window_size(0, 0), 1);
+        assert_eq!(parallel_window_size(GREP_STREAM_WINDOW * 2, 3), 3);
+        assert_eq!(
+            parallel_window_size(GREP_STREAM_WINDOW * 2, usize::MAX),
+            workers.max(1)
+        );
+    }
+
+    #[test]
+    fn later_speculative_error_is_ignored_after_ordered_limit() {
+        let files = vec![PathBuf::from("match"), PathBuf::from("later-error")];
+        let scan = run_windowed_with_workers_using(
+            &files,
+            Path::new("."),
+            Arc::new(build_matcher("needle").unwrap()),
+            1,
+            0,
+            &AgentCancellation::default(),
+            2,
+            injected_scan,
+        )
+        .unwrap();
+        assert_eq!(scan.matches, vec!["match"]);
+    }
+
+    #[test]
+    fn first_ordered_error_is_surfaced_by_window_orchestration() {
+        let files = vec![PathBuf::from("first-error"), PathBuf::from("match")];
+        let error = run_windowed_with_workers_using(
+            &files,
+            Path::new("."),
+            Arc::new(build_matcher("needle").unwrap()),
+            1,
+            0,
+            &AgentCancellation::default(),
+            2,
+            injected_scan,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "injected scanner error");
+    }
+
+    #[test]
     fn sequential_limit_one_stops_early_in_order() {
         let temp = tempfile::TempDir::new().unwrap();
-        fs::write(temp.path().join("001.txt"), "needle\n").unwrap();
-        fs::write(temp.path().join("002.txt"), "needle\n").unwrap();
-        fs::write(temp.path().join("003.txt"), "needle\n").unwrap();
-
+        for index in 1..=3 {
+            fs::write(temp.path().join(format!("{index:03}.txt")), "needle\n").unwrap();
+        }
         let scan = run_temp(&temp, Some(1));
-
         assert_eq!(scan.matches, vec!["001.txt:1:needle"]);
         assert_eq!(scan.matched_lines, 1);
         assert_eq!(scan.files_scanned, 1);
@@ -423,14 +564,55 @@ mod tests {
     }
 
     #[test]
+    fn windowed_and_sequential_match_on_malformed_context_with_equal_budget() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut files = Vec::new();
+        for index in 0..63 {
+            let path = temp.path().join(format!("{index:03}.txt"));
+            fs::write(&path, "needle\n").unwrap();
+            files.push(path);
+        }
+        let boundary = temp.path().join("063.txt");
+        fs::write(&boundary, b"before one\nbefore two\n\xff\nneedle\n").unwrap();
+        files.push(boundary);
+        let matcher = build_matcher("needle").unwrap();
+        let sequential = run_sequential(
+            &files,
+            temp.path(),
+            &matcher,
+            65,
+            1,
+            &AgentCancellation::default(),
+        )
+        .unwrap();
+        let windowed = run_windowed_with_workers(
+            &files,
+            temp.path(),
+            Arc::new(matcher),
+            65,
+            1,
+            &AgentCancellation::default(),
+            2,
+        )
+        .unwrap();
+        assert_eq!(windowed.matches, sequential.matches);
+        assert_eq!(windowed.matched_lines, sequential.matched_lines);
+        assert_eq!(windowed.files_scanned, sequential.files_scanned);
+        assert_eq!(windowed.bytes_scanned, sequential.bytes_scanned);
+        assert_eq!(windowed.truncated, sequential.truncated);
+        assert_eq!(windowed.timed_out, sequential.timed_out);
+        assert_eq!(windowed.limit_reason, sequential.limit_reason);
+        assert_eq!(windowed.match_limit_reached, sequential.match_limit_reached);
+        assert_eq!(windowed.byte_limit_reached, sequential.byte_limit_reached);
+    }
+
+    #[test]
     fn windowed_limit_sixty_five_preserves_order_across_boundary() {
         let temp = tempfile::TempDir::new().unwrap();
         for index in 0..520 {
             fs::write(temp.path().join(format!("{index:03}.txt")), "needle\n").unwrap();
         }
-
         let scan = run_temp(&temp, Some(65));
-
         assert_eq!(scan.matches.len(), 65);
         assert_eq!(scan.matches.first().unwrap(), "000.txt:1:needle");
         assert_eq!(scan.matches.last().unwrap(), "064.txt:1:needle");
@@ -438,26 +620,36 @@ mod tests {
     }
 
     #[test]
-    fn windowed_aggregates_results_in_order_for_default_limit() {
+    fn windowed_boundary_rescan_keeps_match_ahead_of_context() {
         let temp = tempfile::TempDir::new().unwrap();
-        for index in 0..16 {
+        for index in 0..64 {
             fs::write(temp.path().join(format!("{index:03}.txt")), "needle\n").unwrap();
         }
-
-        let scan = run_temp(&temp, None);
-
-        assert_eq!(scan.matches.len(), 16);
-        let expected = (0..16)
-            .map(|index| format!("{index:03}.txt:1:needle"))
+        fs::write(temp.path().join("064.txt"), "before\nneedle\n").unwrap();
+        let mut files = (0..65)
+            .map(|index| temp.path().join(format!("{index:03}.txt")))
             .collect::<Vec<_>>();
-        assert_eq!(scan.matches, expected);
+        files.sort();
+        let scan = run_windowed_with_workers(
+            &files,
+            temp.path(),
+            Arc::new(build_matcher("needle").unwrap()),
+            65,
+            1,
+            &AgentCancellation::default(),
+            2,
+        )
+        .unwrap();
+        assert_eq!(scan.matches.len(), 65);
+        assert_eq!(scan.matches.last().unwrap(), "064.txt:2:needle");
+        assert_eq!(scan.matched_lines, 65);
+        assert!(scan.truncated);
     }
 
     #[test]
     fn context_lines_do_not_inflate_matched_line_count() {
         let temp = tempfile::TempDir::new().unwrap();
         fs::write(temp.path().join("a.txt"), "before\nneedle\nafter\n").unwrap();
-
         let scan = run(GrepRequest {
             cwd: temp.path(),
             walker: &WorkspaceWalker,
@@ -468,9 +660,21 @@ mod tests {
             cancellation: &AgentCancellation::default(),
         })
         .unwrap();
-
         assert_eq!(scan.matched_lines, 1);
         assert_eq!(scan.matches.len(), 3);
+    }
+
+    #[test]
+    fn windowed_aggregates_results_in_order_for_default_limit() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for index in 0..16 {
+            fs::write(temp.path().join(format!("{index:03}.txt")), "needle\n").unwrap();
+        }
+        let scan = run_temp(&temp, None);
+        let expected = (0..16)
+            .map(|index| format!("{index:03}.txt:1:needle"))
+            .collect::<Vec<_>>();
+        assert_eq!(scan.matches, expected);
     }
 
     #[test]

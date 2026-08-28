@@ -60,6 +60,7 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         TuiEvent::Error(_)
         | TuiEvent::WorkerCompletionDeliveryFailed { .. }
         | TuiEvent::ModelCatalog { .. }
+        | TuiEvent::ModelSelectionFinished { .. }
         | TuiEvent::ThemeCatalogLoaded { .. }
         | TuiEvent::ThemePersisted { .. }
         | TuiEvent::FastModePersisted { .. }
@@ -73,6 +74,7 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         | TuiEvent::SessionTitleUpdated { .. }
         | TuiEvent::SessionPreviewLoaded { .. }
         | TuiEvent::SessionSwitchLoaded { .. }
+        | TuiEvent::RewindFinished { .. }
         | TuiEvent::FooterGitBranchLoaded { .. }
         | TuiEvent::StartupCriticalLoaded { .. }
         | TuiEvent::StartupDecorativeLoaded { .. }

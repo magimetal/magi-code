@@ -699,6 +699,9 @@ impl MissionControlApp {
             .unwrap_or(SettingsScope::Global);
         match crate::config::set_model_disabled_for_scope(&self.config.paths, scope, id, !enabled) {
             Ok(_) => {
+                if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
+                    self.settings = settings;
+                }
                 ui_state.status = if enabled {
                     format!(
                         "model enabled in {} settings: {id}",
@@ -774,11 +777,8 @@ impl MissionControlApp {
                             }
                         }
                         Some(super::PendingModelCatalogConsumer::SetModelPicker) => {
-                            let disabled = crate::config::read_settings(&self.config.paths)
-                                .map(|settings| {
-                                    crate::config::disabled_model_ids_from_settings(&settings)
-                                })
-                                .unwrap_or_default();
+                            let disabled =
+                                crate::config::disabled_model_ids_from_settings(&self.settings);
                             ui_state.open_model_picker(
                                 catalog.entries.clone(),
                                 disabled,
