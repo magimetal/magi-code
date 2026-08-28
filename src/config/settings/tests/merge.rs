@@ -129,28 +129,28 @@ fn read_settings_local_fast_mode_uses_global_value_but_other_codex_fields_overri
     let (paths, local_settings) = paths_with_local_settings(&temp);
     fs::write(
         &paths.settings_file,
-        r#"{"openai_codex":{"fast_mode":false,"text_verbosity":"low","future_global":true}}"#,
+        r#"{"fast":{"enabled":false},"openai_codex":{"text_verbosity":"low","future_global":true}}"#,
     )
     .unwrap();
     fs::write(
         &local_settings,
-        r#"{"openai_codex":{"fast_mode":true,"text_verbosity":"high","future_project":true}}"#,
+        r#"{"fast":{"enabled":true},"openai_codex":{"text_verbosity":"high","future_project":true}}"#,
     )
     .unwrap();
 
     let settings = read_settings(&paths).unwrap();
-    assert!(!settings.openai_codex.fast_mode);
+    assert!(!settings.fast.enabled);
     assert_eq!(settings.openai_codex.text_verbosity, TextVerbosity::High);
 
     fs::write(
         &paths.settings_file,
-        r#"{"openai_codex":{"fast_mode":true,"text_verbosity":"low"}}"#,
+        r#"{"fast":{"enabled":true},"openai_codex":{"text_verbosity":"low"}}"#,
     )
     .unwrap();
-    fs::write(&local_settings, r#"{"openai_codex":{"fast_mode":false}}"#).unwrap();
+    fs::write(&local_settings, r#"{"fast":{"enabled":false}}"#).unwrap();
 
     let settings = read_settings(&paths).unwrap();
-    assert!(settings.openai_codex.fast_mode);
+    assert!(settings.fast.enabled);
     assert_eq!(settings.openai_codex.text_verbosity, TextVerbosity::Low);
 }
 

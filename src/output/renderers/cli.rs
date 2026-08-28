@@ -12,7 +12,7 @@ use crate::{
 use super::{ascii_mark, rich::RichSection, unicode_mark};
 use crate::appearance::RuntimeAppearance;
 use crate::output::{
-    ActivityStatus, OutputEvent, OutputMode, OutputRenderer, PlainOutputRenderer,
+    ActivityEvent, ActivityStatus, OutputEvent, OutputMode, OutputRenderer, PlainOutputRenderer,
     RichTranscriptRenderer, ToolDisplaySummary, ToolStatus, redact_sensitive_text,
     tool_display_label,
 };
@@ -67,6 +67,24 @@ impl<'a, W: Write> CliRenderer<'a, W> {
             }
         }
     }
+    #[cfg(test)]
+    pub(crate) fn snapshot_fast_observations(
+        &self,
+    ) -> Vec<(String, String, crate::fast::FastObservation)> {
+        match self {
+            Self::Plain(renderer) => renderer.snapshot_fast_observations(),
+            Self::Rich(renderer) => renderer.snapshot_fast_observations(),
+        }
+    }
+
+    pub(crate) fn drain_fast_observations(
+        &mut self,
+    ) -> Vec<(String, String, crate::fast::FastObservation)> {
+        match self {
+            Self::Plain(renderer) => renderer.drain_fast_observations(),
+            Self::Rich(renderer) => renderer.drain_fast_observations(),
+        }
+    }
 }
 
 impl<W: Write> OutputRenderer for CliRenderer<'_, W> {
@@ -74,6 +92,12 @@ impl<W: Write> OutputRenderer for CliRenderer<'_, W> {
         match self {
             Self::Plain(renderer) => renderer.render(event),
             Self::Rich(renderer) => renderer.render(event),
+        }
+    }
+    fn render_activity_event(&mut self, event: &ActivityEvent) -> anyhow::Result<()> {
+        match self {
+            Self::Plain(renderer) => renderer.render_activity_event(event),
+            Self::Rich(renderer) => renderer.render_activity_event(event),
         }
     }
 

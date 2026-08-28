@@ -35,7 +35,7 @@ pub(crate) enum FastModeCommand {
     Status,
 }
 
-pub(crate) const FAST_MODE_USAGE: &str = "usage: /fast [on|off|status]";
+pub(crate) const FAST_MODE_USAGE: &str = "usage: /fast [on|off|status] (bare /fast toggles)";
 
 pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeCommand, &'static str> {
     match arg.map(str::trim).filter(|arg| !arg.is_empty()) {

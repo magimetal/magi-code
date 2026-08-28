@@ -13,6 +13,7 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
                 crate::config::CustomProviderConfig {
                     label: "Local AI".to_string(),
                     base_url: "http://localhost:11434/v1".to_string(),
+                    fast_mode: None,
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: false,
@@ -346,6 +347,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
         crate::config::CustomProviderConfig {
             label: "Local AI".to_string(),
             base_url: "http://localhost:11434/v1".to_string(),
+            fast_mode: None,
             api_key_env_var: None,
             models_dev_provider: None,
             reasoning_protocol: crate::config::CustomReasoningProtocol::default(),

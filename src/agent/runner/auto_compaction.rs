@@ -8,6 +8,7 @@ use crate::{
     output::{OutputEvent, UserPromptOrigin},
 };
 use anyhow::Result;
+use std::sync::{Arc, atomic::AtomicU64};
 
 use super::preparation::PreparedRun;
 
@@ -39,6 +40,7 @@ pub(super) fn run(
     let mut combined = AgentRunOutput::default();
     let mut auto_compaction_count = 0_usize;
     let mut preflight_compaction_used = false;
+    let request_sequence = Arc::new(AtomicU64::new(0));
     let mut projected_candidate: Option<(String, String)> = None;
 
     if auto_eligible {
@@ -81,7 +83,13 @@ pub(super) fn run(
                         custom_instructions: None,
                     });
                 match compaction {
-                    Ok(Some(_)) => {}
+                    Ok(Some(result)) => {
+                        super::emit_compaction_fast_observation(
+                            &mut options.output_sink,
+                            &result,
+                            &request_sequence,
+                        )?;
+                    }
                     Ok(None) => {
                         let message = bounded_auto_compaction_diagnostic(
                             "automatic preflight compaction produced no usable summary; old primary remains authoritative; no provider request was sent",
@@ -183,6 +191,7 @@ pub(super) fn run(
                     request,
                     Some(steering.clone()),
                     true,
+                    Arc::clone(&request_sequence),
                 ),
             Some(steering) => parent_agent_for_provider
                 .run_print_with_tools_streaming_output_cancellable_untracked(
@@ -190,6 +199,7 @@ pub(super) fn run(
                     request,
                     Some(steering.clone()),
                     false,
+                    Arc::clone(&request_sequence),
                 ),
             None => parent_agent_for_provider
                 .run_print_with_tools_streaming_output_cancellable_untracked(
@@ -197,6 +207,7 @@ pub(super) fn run(
                     request,
                     None,
                     false,
+                    Arc::clone(&request_sequence),
                 ),
         };
         let mut continuation_context_overflow = None;
@@ -271,6 +282,9 @@ pub(super) fn run(
         }
         combined.text.push_str(&output.text);
         combined.usage = output.usage;
+        if !matches!(output.fast_outcome, crate::fast::FastOutcome::NotRequested) {
+            combined.fast_outcome = output.fast_outcome.clone();
+        }
         combined.total_tokens = match (combined.total_tokens, output.total_tokens) {
             (Some(total), Some(next)) => Some(total.saturating_add(next)),
             (None, next) => next,
@@ -398,7 +412,11 @@ pub(super) fn run(
                 return Err(anyhow::anyhow!(message));
             }
         };
-        drop(result);
+        super::emit_compaction_fast_observation(
+            &mut options.output_sink,
+            &result,
+            &request_sequence,
+        )?;
         auto_compaction_count = auto_compaction_count.saturating_add(1);
 
         let observed_steering = steering.as_ref().and_then(AgentSteering::observe_collapsed);

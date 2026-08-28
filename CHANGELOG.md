@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Unified Fast mode under global `fast.enabled` settings and added validated explicit custom-provider Fast capability metadata. See [ADR-0061](docs/adr/0061-unified-fast-preference-and-custom-provider-capability.md).
 - Moved blocking Mission Control rewind, model-selection, and compaction preparation off the UI thread, with reliable completion reconciliation.
 - Improved grep, find, read, and MCP SSE scaling and allocation behavior while preserving deterministic output.
 - Refactored internals by splitting agent-runner preparation and auto-compaction, moving settings into focused modules behind the unchanged config façade/schema, moving TUI selection/autocomplete/transcript projection to neutral owners, encapsulating fast-mode persistence, and splitting broad test suites; behavior, public APIs, CLI, and settings schema remain unchanged.

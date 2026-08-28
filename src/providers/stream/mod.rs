@@ -55,8 +55,38 @@ pub enum ProviderEvent {
     ResponseItem(Value),
     Usage(Usage),
     UsagePartial(Usage),
+    /// Local-only metadata observation; never persist or replay this event.
+    ServiceTier(String),
     Done,
     ResponseIdentity(crate::providers::error::ResponseAttemptIdentity),
+}
+pub(crate) fn is_semantic_progress_event(event: &ProviderEvent) -> bool {
+    match event {
+        ProviderEvent::TextDelta(_)
+        | ProviderEvent::ReasoningSummaryDelta(_)
+        | ProviderEvent::ReasoningSummaryComplete(_)
+        | ProviderEvent::ReasoningSummaryCompleteIdentified(_)
+        | ProviderEvent::ToolCall(_)
+        | ProviderEvent::Usage(_)
+        | ProviderEvent::UsagePartial(_)
+        | ProviderEvent::Done => true,
+        ProviderEvent::ResponseItem(item) => {
+            matches!(
+                item.get("type").and_then(Value::as_str),
+                Some(
+                    "function_call"
+                        | "function_call_output"
+                        | "reasoning"
+                        | "thinking"
+                        | "redacted_thinking"
+                )
+            ) || item
+                .get("tool_calls")
+                .and_then(Value::as_array)
+                .is_some_and(|tool_calls| !tool_calls.is_empty())
+        }
+        ProviderEvent::ServiceTier(_) | ProviderEvent::ResponseIdentity(_) => false,
+    }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct StreamParseOutcome {
@@ -85,8 +115,8 @@ pub(crate) struct StreamParser {
     gemma_inline_tool_calls_enabled: bool,
     gemma_inline_tool_call_counter: u64,
     response_model: Option<String>,
+    returned_service_tier: Option<String>,
 }
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct PendingToolCall {
     call_id: Option<String>,
@@ -148,7 +178,8 @@ impl StreamParser {
                         return Err(error);
                     }
                 };
-                semantic_progress |= parsed.semantic_progress || !parsed.events.is_empty();
+                semantic_progress |= parsed.semantic_progress
+                    || parsed.events.iter().any(is_semantic_progress_event);
                 unsafe_recovery_progress |= parsed.unsafe_recovery_progress;
                 events.extend(parsed.events);
             }
@@ -230,6 +261,17 @@ impl StreamParser {
                         .map(crate::providers::error::bounded_response_identity_string)
                 })
         });
+        // Metadata is local-only and deduplicated per response.
+        let returned_tier = value
+            .get("service_tier")
+            .or_else(|| value.pointer("/response/service_tier"))
+            .and_then(crate::fast::parse_returned_service_tier);
+        if let Some(tier) = returned_tier
+            && self.returned_service_tier.as_deref() != Some(tier.as_str())
+        {
+            self.returned_service_tier = Some(tier.clone());
+            events.push(ProviderEvent::ServiceTier(tier));
+        }
         if is_whole_response_failure(&value, item_type) {
             let message = match whole_response_failure_detail(&value) {
                 Some(detail) => format!(
@@ -319,7 +361,7 @@ impl StreamParser {
             semantic_progress = true;
             events.extend(self.done_event(false)?);
         }
-        semantic_progress |= !events.is_empty();
+        semantic_progress |= events.iter().any(is_semantic_progress_event);
         Ok(StreamParseOutcome {
             events,
             semantic_progress,
@@ -810,6 +852,20 @@ mod tests {
         assert!(outcome.events.is_empty());
         assert!(outcome.semantic_progress);
         assert!(outcome.unsafe_recovery_progress);
+    }
+
+    #[test]
+    fn service_tier_only_event_is_not_semantic_progress() {
+        let mut parser = StreamParser::default().with_gemma_inline_tool_calls_enabled();
+        let outcome = parser
+            .push_chunk_outcome("data: {\"service_tier\":\"priority\"}\n\n")
+            .unwrap();
+
+        assert_eq!(
+            outcome.events,
+            vec![ProviderEvent::ServiceTier("priority".into())]
+        );
+        assert!(!outcome.semantic_progress);
     }
 
     #[test]

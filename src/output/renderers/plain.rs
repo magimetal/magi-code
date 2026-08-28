@@ -6,10 +6,13 @@ use super::{
     ASSISTANT_FLUSH_BYTE_THRESHOLD, THINKING_FLUSH_BYTE_THRESHOLD, format_pending_tool_block,
     pending_tool_display_summary,
 };
-use crate::output::{OutputEvent, StreamingRedactor, redact_sensitive_text};
+use crate::output::{
+    ActivityEvent, OutputEvent, StreamingRedactor, redact_sensitive_text, sanitize_display_text,
+};
 
 pub(crate) trait OutputRenderer {
     fn render(&mut self, event: &OutputEvent) -> anyhow::Result<()>;
+    fn render_activity_event(&mut self, event: &ActivityEvent) -> anyhow::Result<()>;
     fn finish(&mut self) -> anyhow::Result<()>;
 }
 
@@ -23,6 +26,7 @@ pub(crate) struct PlainOutputRenderer<'a, W: Write> {
     active_thinking_unflushed_bytes: usize,
     assistant_redactor: StreamingRedactor,
     assistant_unflushed_bytes: usize,
+    fast_observation_state: super::FastObservationRenderState,
 }
 
 impl<'a, W: Write> PlainOutputRenderer<'a, W> {
@@ -37,6 +41,7 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
             active_thinking_unflushed_bytes: 0,
             assistant_redactor: StreamingRedactor::default(),
             assistant_unflushed_bytes: 0,
+            fast_observation_state: super::FastObservationRenderState::default(),
         }
     }
 
@@ -199,6 +204,42 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
         self.at_line_start = true;
         Ok(())
     }
+    fn render_fast_observation(
+        &mut self,
+        provider_id: &str,
+        model: &str,
+        requested_service_tier: &str,
+        outcome: &crate::fast::FastOutcome,
+        request_sequence: u64,
+        run_order: Option<u64>,
+    ) -> anyhow::Result<()> {
+        let Some(warning) = self.fast_observation_state.warning_for(
+            provider_id,
+            model,
+            requested_service_tier,
+            outcome,
+            request_sequence,
+            run_order,
+        ) else {
+            return Ok(());
+        };
+        let warning = sanitize_display_text(&warning);
+        self.render_tool_block(&format!(
+            "--- FAST WARNING ---\n{warning}\n--- END FAST WARNING ---\n"
+        ))
+    }
+    #[cfg(test)]
+    pub(crate) fn snapshot_fast_observations(
+        &self,
+    ) -> Vec<(String, String, crate::fast::FastObservation)> {
+        self.fast_observation_state.snapshot_observations()
+    }
+
+    pub(crate) fn drain_fast_observations(
+        &mut self,
+    ) -> Vec<(String, String, crate::fast::FastObservation)> {
+        self.fast_observation_state.drain_observations()
+    }
 }
 
 fn compaction_status(current_tokens: usize, max_tokens: usize) -> String {
@@ -214,6 +255,22 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::ProviderContextInjection { .. } => Ok(()),
+            OutputEvent::FastObservation {
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                request_sequence,
+                run_order,
+            } => self.render_fast_observation(
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                *request_sequence,
+                *run_order,
+            ),
+
             OutputEvent::AutomaticUserPrompt { text } => {
                 self.render_tool_block(&format!("you [automatic]: {}", redact_sensitive_text(text)))
             }
@@ -270,6 +327,27 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
         }
     }
 
+    fn render_activity_event(&mut self, event: &ActivityEvent) -> anyhow::Result<()> {
+        match event {
+            ActivityEvent::FastObservation {
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                request_sequence,
+                run_order,
+            } => self.render_fast_observation(
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                *request_sequence,
+                *run_order,
+            ),
+            _ => Ok(()),
+        }
+    }
+
     fn finish(&mut self) -> anyhow::Result<()> {
         self.flush_thinking()?;
         self.flush_assistant()?;
@@ -285,12 +363,65 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
 mod tests {
     use super::*;
     use crate::{output::tool_display_summary, providers::ToolCall, tools::ToolResult};
+
+    #[test]
+    fn plain_renderer_warns_once_for_fast_observations_from_both_event_channels() {
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render_activity_event(&ActivityEvent::FastObservation {
+                provider_id: "provider".to_string(),
+                model: "model".to_string(),
+                requested_service_tier: "priority".to_string(),
+                outcome: crate::fast::FastOutcome::Different("default".to_string()),
+                request_sequence: 1,
+                run_order: Some(2),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::FastObservation {
+                provider_id: "provider".to_string(),
+                model: "model".to_string(),
+                requested_service_tier: "priority".to_string(),
+                outcome: crate::fast::FastOutcome::Unconfirmed,
+                request_sequence: u64::MAX,
+                run_order: Some(1),
+            })
+            .unwrap();
+        renderer
+            .render_activity_event(&ActivityEvent::FastObservation {
+                provider_id: "provider".to_string(),
+                model: "model".to_string(),
+                requested_service_tier: "priority".to_string(),
+                outcome: crate::fast::FastOutcome::Different("default".to_string()),
+                request_sequence: 1,
+                run_order: Some(2),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::FastObservation {
+                provider_id: "provider".to_string(),
+                model: "model".to_string(),
+                requested_service_tier: "priority".to_string(),
+                outcome: crate::fast::FastOutcome::Confirmed,
+                request_sequence: 2,
+                run_order: Some(2),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(text.matches("--- FAST WARNING ---").count(), 1, "{text}");
+        assert!(text.contains("reported tier \"default\""), "{text}");
+    }
     use serde_json::{Value, json};
 
     fn call(name: &str, arguments: Value) -> ToolCall {
         ToolCall {
             id: "call_1".to_string(),
             name: name.to_string(),
+
             arguments,
         }
     }

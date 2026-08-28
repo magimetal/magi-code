@@ -44,6 +44,53 @@ fn subagent_activity_sink_emits_context_usage_for_task() {
 }
 
 #[test]
+fn subagent_activity_sink_forwards_fast_observation() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let sender: ActivitySender = Arc::new(move |event| {
+        captured.lock().unwrap().push(event);
+    });
+    let mut sink = SubagentActivitySink {
+        parent_id: ActivityId::new("task-g1"),
+        activity_sender: Some(sender),
+        assistant_id: ActivityId::new("task-g1/assistant"),
+        assistant_started: false,
+        reasoning_summary_group_count: 0,
+        reasoning_summary_group_lines: Vec::new(),
+        progress_reporter: None,
+        cancellation: AgentCancellation::default(),
+        changed_files: BTreeSet::new(),
+    };
+
+    sink.output_event(OutputEvent::FastObservation {
+        provider_id: "provider".to_string(),
+        model: "model".to_string(),
+        requested_service_tier: "priority".to_string(),
+        outcome: crate::fast::FastOutcome::Different("default".to_string()),
+        request_sequence: 3,
+        run_order: None,
+    })
+    .unwrap();
+
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        &events[0],
+        ActivityEvent::FastObservation {
+            provider_id,
+            model,
+            requested_service_tier,
+            outcome: crate::fast::FastOutcome::Different(returned),
+            request_sequence: 3,
+            run_order: None,
+        } if provider_id == "provider"
+            && model == "model"
+            && requested_service_tier == "priority"
+            && returned == "default"
+    ));
+}
+
+#[test]
 fn subagent_activity_sink_delivers_only_terminal_canceled_after_cancel() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let captured = events.clone();

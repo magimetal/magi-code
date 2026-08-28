@@ -23,7 +23,7 @@ pub use agent::{
 };
 #[allow(unused_imports)]
 pub use core::{
-    AnthropicCacheTtl, DEFAULT_SESSION_RETENTION_DAYS, OpenAiCodexSettings,
+    AnthropicCacheTtl, DEFAULT_SESSION_RETENTION_DAYS, FastSettings, OpenAiCodexSettings,
     OpenAiResponsesSettings, SessionSettings, Settings, SettingsListKind, SettingsScope,
     TextVerbosity,
 };

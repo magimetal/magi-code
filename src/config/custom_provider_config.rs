@@ -28,6 +28,12 @@ pub struct CustomProviderConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub models_dev_provider: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_fast_mode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fast_mode: Option<CustomProviderFastMode>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub use_responses_endpoint: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -62,6 +68,11 @@ pub(super) fn validate_custom_provider_settings(settings: &Settings) -> anyhow::
         if let Some(env_var) = &custom.api_key_env_var {
             validate_env_var_name(env_var).map_err(|error| {
                 anyhow::anyhow!("custom provider '{id}' has invalid api_key_env_var: {error}")
+            })?;
+        }
+        if let Some(fast_mode) = &custom.fast_mode {
+            validate_custom_provider_fast_mode(fast_mode).map_err(|error| {
+                anyhow::anyhow!("custom provider '{id}' has invalid fast_mode: {error}")
             })?;
         }
         if let Some(models_dev_provider) = &custom.models_dev_provider {
@@ -274,11 +285,119 @@ pub fn make_custom_provider_config(
         base_url: normalize_custom_provider_base_url(base_url)?,
         api_key_env_var: validate_optional_env_var_name(api_key_env_var)?,
         models_dev_provider: None,
+        fast_mode: None,
         use_responses_endpoint: false,
         supports_text_verbosity: false,
         reasoning_protocol: CustomReasoningProtocol::default(),
         extra_models: Vec::new(),
     })
+}
+
+fn validate_custom_provider_fast_mode(fast_mode: &CustomProviderFastMode) -> anyhow::Result<()> {
+    validate_fast_service_tier(&fast_mode.service_tier)?;
+    validate_fast_models(&fast_mode.models)?;
+    Ok(())
+}
+
+fn validate_fast_service_tier(service_tier: &str) -> anyhow::Result<String> {
+    let service_tier = service_tier.trim();
+    if service_tier.is_empty()
+        || service_tier.len() > 64
+        || !service_tier.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' || byte == b'.'
+        })
+    {
+        anyhow::bail!(
+            "fast_mode.service_tier must be a non-empty ASCII identifier of at most 64 characters"
+        );
+    }
+    if looks_like_secret_value(service_tier) {
+        anyhow::bail!("fast_mode.service_tier must not look like a secret value");
+    }
+    Ok(service_tier.to_string())
+}
+
+fn validate_fast_models(models: &[String]) -> anyhow::Result<()> {
+    if models.is_empty() || models.len() > 64 {
+        anyhow::bail!("fast_mode.models must contain 1 to 64 model ids");
+    }
+    if models.iter().any(|model| model == "*") && models.len() != 1 {
+        anyhow::bail!("fast_mode.models wildcard must be the sole member");
+    }
+    let mut seen = BTreeSet::new();
+    for model in models {
+        if model.is_empty()
+            || model.chars().count() > 200
+            || model
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control())
+        {
+            anyhow::bail!(
+                "fast_mode.models entries must be non-empty model ids of at most 200 characters without whitespace or control characters"
+            );
+        }
+        if model != "*" && looks_like_secret_value(model) {
+            anyhow::bail!("fast_mode.models entries must not look like secret values");
+        }
+        if !seen.insert(model.as_str()) {
+            anyhow::bail!("fast_mode.models must not contain duplicate model ids");
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomProviderFastMode {
+    pub service_tier: String,
+    pub models: Vec<String>,
+}
+
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+struct CustomProviderFastModeSchema {
+    #[schemars(regex(pattern = r"^\s*[A-Za-z0-9_.-]{1,64}\s*$"))]
+    service_tier: String,
+    #[schemars(
+        length(min = 1, max = 64),
+        inner(regex(pattern = r"^\S{1,200}$")),
+        transform = add_fast_models_schema_constraints
+    )]
+    models: Vec<String>,
+}
+
+fn add_fast_models_schema_constraints(schema: &mut schemars::Schema) {
+    let object = schema.ensure_object();
+    object.insert("uniqueItems".to_string(), serde_json::json!(true));
+    object.insert(
+        "oneOf".to_string(),
+        serde_json::json!([
+            {
+                "contains": {"pattern": r"^\*$"},
+                "maxItems": 1
+            },
+            {
+                "not": {"contains": {"pattern": r"^\*$"}}
+            }
+        ]),
+    );
+}
+
+impl JsonSchema for CustomProviderFastMode {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "CustomProviderFastMode".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        CustomProviderFastModeSchema::json_schema(generator)
+    }
+}
+
+impl CustomProviderFastMode {
+    pub fn supports_model(&self, model: &str) -> bool {
+        self.models
+            .iter()
+            .any(|candidate| candidate == "*" || candidate == model)
+    }
 }
 
 fn is_gpt_like(value: &CustomReasoningProtocol) -> bool {
@@ -301,6 +420,19 @@ where
         } else {
             Some(trimmed.to_string())
         }
+    }))
+}
+
+fn deserialize_optional_fast_mode<'de, D>(
+    deserializer: D,
+) -> Result<Option<CustomProviderFastMode>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<CustomProviderFastMode>::deserialize(deserializer)?;
+    Ok(value.map(|mut fast| {
+        fast.service_tier = fast.service_tier.trim().to_string();
+        fast
     }))
 }
 
@@ -330,4 +462,82 @@ where
         .into_iter()
         .map(|value| value.trim().to_string())
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings_with_fast_models(models: Vec<String>) -> Settings {
+        Settings {
+            custom_providers: [(
+                "provider".to_string(),
+                CustomProviderConfig {
+                    label: "Provider".to_string(),
+                    base_url: "https://example.test".to_string(),
+                    api_key_env_var: None,
+                    models_dev_provider: None,
+                    fast_mode: Some(CustomProviderFastMode {
+                        service_tier: "priority".to_string(),
+                        models,
+                    }),
+                    use_responses_endpoint: false,
+                    supports_text_verbosity: false,
+                    reasoning_protocol: CustomReasoningProtocol::default(),
+                    extra_models: Vec::new(),
+                },
+            )]
+            .into(),
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn fast_mode_trims_service_tier_but_preserves_exact_model_ids() {
+        let config: CustomProviderConfig = serde_json::from_value(serde_json::json!({
+            "label": "Provider", "base_url": "https://example.test",
+            "fast_mode": {"service_tier": " priority ", "models": [" model-a "]}
+        }))
+        .unwrap();
+        let fast_mode = config.fast_mode.as_ref().unwrap();
+        assert_eq!(fast_mode.service_tier, "priority");
+        assert_eq!(fast_mode.models, vec![" model-a ".to_string()]);
+        assert!(!fast_mode.supports_model("model-a"));
+        assert!(fast_mode.supports_model(" model-a "));
+        assert!(
+            validate_custom_provider_settings(&settings_with_fast_models(fast_mode.models.clone()))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn fast_mode_runtime_validation_uses_unicode_character_limits_and_rejects_whitespace() {
+        for models in [
+            vec![" model".to_string()],
+            vec!["model ".to_string()],
+            vec!["model id".to_string()],
+            vec!["model\u{2003}id".to_string()],
+            vec!["model\u{0000}id".to_string()],
+        ] {
+            assert!(validate_custom_provider_settings(&settings_with_fast_models(models)).is_err());
+        }
+        assert!(
+            validate_custom_provider_settings(&settings_with_fast_models(vec!["😀".repeat(200),]))
+                .is_ok()
+        );
+        assert!(
+            validate_custom_provider_settings(&settings_with_fast_models(vec!["😀".repeat(201),]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn fast_mode_rejects_duplicate_models_and_non_sole_wildcard() {
+        for models in [
+            vec!["model".to_string(), "model".to_string()],
+            vec!["*".to_string(), "model".to_string()],
+        ] {
+            assert!(validate_custom_provider_settings(&settings_with_fast_models(models)).is_err());
+        }
+    }
 }

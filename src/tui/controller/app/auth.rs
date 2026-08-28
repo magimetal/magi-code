@@ -467,6 +467,7 @@ impl MissionControlApp {
                     self.config.thinking_level,
                     ui_state.thinking_levels.clone(),
                 );
+                self.refresh_fast_mode_state(ui_state);
             }
             Err(error) => {
                 ui_state.status =

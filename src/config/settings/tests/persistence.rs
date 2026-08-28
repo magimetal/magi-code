@@ -106,32 +106,52 @@ fn fast_mode_helpers_use_global_scope_and_preserve_unknown_fields() {
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"future_setting":{"keep":true},"openai_codex":{"future_field":{"keep":true},"fast_mode":false}}"#,
+        r#"{"future_setting":{"keep":true},"fast":{"future_field":{"keep":true},"enabled":false},"openai_codex":{"future_field":{"keep":true}}}"#,
     )
     .unwrap();
-    fs::write(
-        &paths.project_settings_file,
-        r#"{"openai_codex":{"fast_mode":true}}"#,
-    )
-    .unwrap();
+    fs::write(&paths.project_settings_file, r#"{"fast":{"enabled":true}}"#).unwrap();
 
     assert!(!fast_mode_enabled(&paths).unwrap());
-    assert!(!read_settings(&paths).unwrap().openai_codex.fast_mode);
+    assert!(!read_settings(&paths).unwrap().fast.enabled);
     assert!(set_fast_mode(&paths, true).unwrap());
     assert!(fast_mode_enabled(&paths).unwrap());
 
     let global: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
     assert_eq!(global["future_setting"]["keep"], true);
+    assert_eq!(global["fast"]["future_field"]["keep"], true);
+    assert_eq!(global["fast"]["enabled"], true);
+    assert!(global["openai_codex"].get("fast_mode").is_none());
     assert_eq!(global["openai_codex"]["future_field"]["keep"], true);
-    assert_eq!(global["openai_codex"]["fast_mode"], true);
 
     fs::write(
         &paths.project_settings_file,
-        r#"{"openai_codex":{"fast_mode":false}}"#,
+        r#"{"fast":{"enabled":false}}"#,
     )
     .unwrap();
-    assert!(read_settings(&paths).unwrap().openai_codex.fast_mode);
+    assert!(read_settings(&paths).unwrap().fast.enabled);
+}
+
+#[test]
+fn project_scope_mutation_removes_global_only_fast_and_preserves_project_settings() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let mut paths = McPaths::from_root(temp.path().join("mc"));
+    paths.project_settings_file = temp.path().join("project/.magi-code/settings.json");
+    fs::create_dir_all(&paths.root).unwrap();
+    fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
+    fs::write(
+        &paths.project_settings_file,
+        r#"{"future_setting":{"keep":true},"fast":{"enabled":true}}"#,
+    )
+    .unwrap();
+
+    set_tool_disabled(&paths, SettingsScope::Project, "bash", true).unwrap();
+
+    let project: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&paths.project_settings_file).unwrap()).unwrap();
+    assert!(project.get("fast").is_none());
+    assert_eq!(project["future_setting"]["keep"], true);
+    assert_eq!(project["tools"]["disabled"], json!(["bash"]));
 }
 
 #[test]
@@ -141,23 +161,23 @@ fn fast_mode_false_update_does_not_restore_stale_known_value() {
     fs::create_dir_all(&paths.root).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"openai_codex":{"fast_mode":true,"future":{"keep":true}}}"#,
+        r#"{"fast":{"enabled":true,"future":{"keep":true}}}"#,
     )
     .unwrap();
 
     assert!(fast_mode_enabled(&paths).unwrap());
     assert!(!set_fast_mode(&paths, false).unwrap());
     let persisted = read_settings_value(&paths);
-    assert!(persisted["openai_codex"].get("fast_mode").is_none());
-    assert_eq!(persisted["openai_codex"]["future"]["keep"], true);
-    assert!(!read_settings(&paths).unwrap().openai_codex.fast_mode);
+    assert!(persisted["fast"].get("enabled").is_none());
+    assert_eq!(persisted["fast"]["future"]["keep"], true);
+    assert!(!read_settings(&paths).unwrap().fast.enabled);
 
     assert!(set_fast_mode(&paths, true).unwrap());
     assert!(!toggle_fast_mode(&paths).unwrap());
     let reloaded = read_settings(&paths).unwrap();
-    assert!(!reloaded.openai_codex.fast_mode);
+    assert!(!reloaded.fast.enabled);
     let persisted = read_settings_value(&paths);
-    assert_eq!(persisted["openai_codex"]["future"]["keep"], true);
+    assert_eq!(persisted["fast"]["future"]["keep"], true);
 }
 
 #[test]
@@ -249,12 +269,12 @@ fn startup_loaded_global_settings_still_apply_project_merge_rules() {
     fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
     fs::write(
         &paths.settings_file,
-        r#"{"openai_codex":{"fast_mode":true},"tools":{"disabled":["bash"]}}"#,
+        r#"{"fast":{"enabled":true},"tools":{"disabled":["bash"]}}"#,
     )
     .unwrap();
     fs::write(
         &paths.project_settings_file,
-        r#"{"selected_model":{"provider":"anthropic","model":"claude-test"},"openai_codex":{"fast_mode":false}}"#,
+        r#"{"selected_model":{"provider":"anthropic","model":"claude-test"},"fast":{"enabled":false}}"#,
     )
     .unwrap();
 
@@ -263,7 +283,7 @@ fn startup_loaded_global_settings_still_apply_project_merge_rules() {
 
     assert_eq!(config.provider.as_deref(), Some("anthropic"));
     assert_eq!(config.model.as_deref(), Some("claude-test"));
-    assert!(settings.openai_codex.fast_mode);
+    assert!(settings.fast.enabled);
     assert_eq!(settings.tools.disabled, vec!["bash"]);
 }
 
@@ -412,6 +432,7 @@ fn write_settings_rejects_invalid_custom_provider_settings() {
             CustomProviderConfig {
                 label: "Local".to_string(),
                 base_url: "https://user:password@example.test/v1".to_string(),
+                fast_mode: None,
                 api_key_env_var: None,
                 models_dev_provider: None,
                 use_responses_endpoint: false,
@@ -444,6 +465,7 @@ fn upsert_custom_provider_rejects_invalid_config_without_write() {
         CustomProviderConfig {
             label: "Local".to_string(),
             base_url: "https://user:password@example.test/v1".to_string(),
+            fast_mode: None,
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: false,

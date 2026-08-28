@@ -469,6 +469,7 @@ pub(crate) fn execute_switch_session_command(
     let events = tolerant.events;
     preserve_critical_tui_events(receiver, sender)?;
     shell_state.current_session = Some(session);
+    shell_state.clear_fast_observations();
     ui_state.reset_for_new_session();
     let injected_content_settings = shell_state
         .config

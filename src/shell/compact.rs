@@ -35,7 +35,35 @@ pub(super) fn handle_compact_builtin(
         custom_instructions: arg.map(str::to_string),
     })?;
     match result {
-        Some(result) => Ok(crate::compaction::compaction_success_message(&result)),
+        Some(result) => {
+            let mut message = crate::compaction::compaction_success_message(&result);
+            if let Some(requested_service_tier) = result.requested_service_tier.as_deref() {
+                let prompt_order = state.next_prompt_order();
+                let observation = crate::fast::FastObservation {
+                    requested_service_tier: requested_service_tier.to_string(),
+                    outcome: result.fast_outcome.clone(),
+                    request_sequence: 1,
+                    run_order: None,
+                };
+                state.accept_fast_observation(
+                    &result.provider,
+                    &result.model,
+                    requested_service_tier,
+                    &result.fast_outcome,
+                    prompt_order,
+                    observation.request_sequence,
+                );
+                if let Some(warning) = crate::fast::fast_observation_warning(
+                    &result.provider,
+                    &result.model,
+                    &observation,
+                ) {
+                    message.push('\n');
+                    message.push_str(&warning);
+                }
+            }
+            Ok(message)
+        }
         None => Ok("compaction produced empty summary; no checkpoint was written".to_string()),
     }
 }

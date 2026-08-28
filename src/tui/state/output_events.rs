@@ -74,6 +74,23 @@ impl MissionControlState {
                 self.finish_hard_stream_boundary();
                 self.push_transcript(format!("compact: complete ({current_tokens}/{max_tokens})"));
             }
+            OutputEvent::FastObservation {
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                request_sequence,
+                run_order,
+            } => {
+                self.accept_fast_observation(
+                    provider_id,
+                    model,
+                    requested_service_tier,
+                    outcome,
+                    *request_sequence,
+                    *run_order,
+                );
+            }
             OutputEvent::BashCommand { command } => {
                 self.finish_hard_stream_boundary();
                 let command = transcript::sanitize_preview(command);
@@ -235,6 +252,15 @@ impl MissionControlState {
             self.retain_valid_active_tool_transcripts();
             self.invalidate_transcript_append_cache(drained);
         }
+    }
+
+    pub(crate) fn record_fast_warning_transcript(&mut self, message: &str) {
+        let message = transcript::sanitize_preview(&crate::output::sanitize_display_text(message));
+        if message.trim().is_empty() {
+            return;
+        }
+        self.finish_hard_stream_boundary();
+        self.push_transcript(format!("warning: {message}"));
     }
 
     pub(crate) fn record_canceled_transcript(&mut self, prompt_preview: &str) {

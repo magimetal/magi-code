@@ -64,6 +64,19 @@ impl TextVerbosity {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct FastSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schemars(!skip_serializing_if, default)]
+    pub enabled: bool,
+}
+
+impl FastSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct OpenAiResponsesSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_verbosity: Option<TextVerbosity>,
@@ -79,9 +92,6 @@ impl OpenAiResponsesSettings {
 pub struct OpenAiCodexSettings {
     #[serde(default)]
     pub text_verbosity: TextVerbosity,
-    #[serde(default, skip_serializing_if = "is_false")]
-    #[schemars(!skip_serializing_if, default)]
-    pub fast_mode: bool,
 }
 
 impl OpenAiCodexSettings {
@@ -163,6 +173,8 @@ fn is_default_appearance_theme(theme: &String) -> bool {
 pub struct Settings {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
     pub selected_model: SelectedModelSettings,
+    #[serde(default, skip_serializing_if = "FastSettings::is_default")]
+    pub fast: FastSettings,
     #[serde(default, skip_serializing_if = "OpenAiCodexSettings::is_default")]
     pub openai_codex: OpenAiCodexSettings,
     #[serde(default, skip_serializing_if = "OpenAiResponsesSettings::is_default")]
@@ -213,6 +225,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            fast: FastSettings::default(),
+
             openai_responses: OpenAiResponsesSettings::default(),
             selected_model: SelectedModelSettings::default(),
             openai_codex: OpenAiCodexSettings::default(),

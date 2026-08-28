@@ -26,6 +26,8 @@ pub(crate) struct CompactionRuntimeRefresh {
 }
 
 #[derive(Debug, Clone)]
+// Completion events are boxed at the TUI channel boundary; keep this internal payload inline.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum WorkerFinalEvent {
     Done,
     RunCanceled {
@@ -320,8 +322,38 @@ pub(super) fn apply_worker_final_event(
             });
             match result {
                 Ok(Some(result)) => {
+                    let fast_observation =
+                        result
+                            .requested_service_tier
+                            .as_deref()
+                            .map(|requested_service_tier| crate::fast::FastObservation {
+                                requested_service_tier: requested_service_tier.to_string(),
+                                outcome: result.fast_outcome.clone(),
+                                request_sequence: 1,
+                                run_order: None,
+                            });
+                    if let Some(observation) = fast_observation.as_ref() {
+                        state.apply_output_event(&crate::output::OutputEvent::FastObservation {
+                            provider_id: result.provider.clone(),
+                            model: result.model.clone(),
+                            requested_service_tier: observation.requested_service_tier.clone(),
+                            outcome: observation.outcome.clone(),
+                            request_sequence: observation.request_sequence,
+                            run_order: Some(super::NEXT_TUI_RUN_ID.fetch_add(1, Ordering::Relaxed)),
+                        });
+                    }
                     state.record_compaction_complete_transcript(Some(&result.summary));
-                    state.status = crate::compaction::compaction_success_message(&result);
+                    state.status = fast_observation
+                        .as_ref()
+                        .and_then(|observation| {
+                            crate::fast::fast_observation_warning(
+                                &result.provider,
+                                &result.model,
+                                observation,
+                            )
+                        })
+                        .map(|warning| crate::output::sanitize_display_text(&warning))
+                        .unwrap_or_else(|| crate::compaction::compaction_success_message(&result));
                 }
                 Ok(None) => {
                     state.record_compaction_complete_transcript(None);
@@ -439,6 +471,8 @@ mod tests {
                     summary: "worker summary".to_string(),
                     provider: "local".to_string(),
                     model: "compact-model".to_string(),
+                    requested_service_tier: None,
+                    fast_outcome: crate::fast::FastOutcome::NotRequested,
                 })),
                 activity: CompactionActivityFinal {
                     id: crate::output::ActivityId::new("compaction:test"),
@@ -457,6 +491,44 @@ mod tests {
                 .contains("compaction complete: session session-1")
         );
     }
+
+    #[test]
+    fn fast_warning_transcript_survives_done_completion() {
+        let mut state = state::MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::FastObservation {
+            provider_id: "provider".to_string(),
+            model: "model".to_string(),
+            requested_service_tier: "priority".to_string(),
+            outcome: crate::fast::FastOutcome::Different("default".to_string()),
+            request_sequence: 1,
+            run_order: Some(1),
+        });
+        let warning = state.status.clone();
+        assert!(
+            state
+                .transcript
+                .iter()
+                .any(|line| line.starts_with("warning: "))
+        );
+
+        apply_worker_final_event(&mut state, WorkerFinalEvent::Done);
+
+        assert_eq!(state.status, "run complete");
+        assert!(
+            state
+                .transcript
+                .iter()
+                .any(|line| line == &format!("warning: {warning}"))
+        );
+        assert_eq!(
+            state
+                .transcript
+                .iter()
+                .filter(|line| line.starts_with("warning: "))
+                .count(),
+            1
+        );
+    }
     #[test]
     fn compaction_finished_success_reconciles_one_authoritative_activity() {
         let (sender, receiver) = bounded::<TuiEvent>(1);
@@ -470,6 +542,8 @@ mod tests {
                     summary: "authoritative summary".to_string(),
                     provider: "local".to_string(),
                     model: "compact-model".to_string(),
+                    requested_service_tier: None,
+                    fast_outcome: crate::fast::FastOutcome::NotRequested,
                 })),
                 activity: CompactionActivityFinal {
                     id: crate::output::ActivityId::new("compaction:success"),

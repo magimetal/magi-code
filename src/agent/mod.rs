@@ -72,7 +72,10 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -156,6 +159,7 @@ pub trait AgentOutputSink {
             | OutputEvent::CompactionTriggered { .. }
             | OutputEvent::CompactionStarted
             | OutputEvent::CompactionCompleted { .. }
+            | OutputEvent::FastObservation { .. }
             | OutputEvent::BashCommand { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
@@ -314,6 +318,7 @@ pub struct AgentRunOutput {
     pub text: String,
     pub usage: Option<Usage>,
     pub total_tokens: Option<u64>,
+    pub(crate) fast_outcome: crate::fast::FastOutcome,
     pub tool_results: Vec<ToolResult>,
     pub(crate) persistence_degraded: bool,
     pub(crate) recovered_incomplete_stream: bool,
@@ -485,10 +490,18 @@ struct PrintTurnState<'run> {
     turn_state: AgentTurnState,
     output: AgentRunOutput,
     request_projection_cache: RequestTokenProjectionCache,
-    request_sequence: u64,
+    request_sequence: Arc<AtomicU64>,
     hook_context: HookContextMetadata,
     herdr_reporter: Option<HerdrReporter>,
     title_guard: TitleGenerationGuard,
+}
+
+fn next_request_sequence(owner: &AtomicU64) -> u64 {
+    owner
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            Some(current.saturating_add(1))
+        })
+        .expect("request sequence update always succeeds")
 }
 
 fn should_expand_prompt_context(invocation_mode: InvocationMode) -> bool {
@@ -1111,10 +1124,17 @@ impl AgentSession {
     ) -> anyhow::Result<AgentRunOutput> {
         let invocation_mode = request.invocation_mode;
         let reporter = request.herdr_reporter.clone();
+        let request_sequence = Arc::new(AtomicU64::new(0));
         run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
             let mut request = request;
             request.herdr_reporter = herdr_reporter;
-            self.run_print_with_tools_streaming_output_inner(provider, request, None, false)
+            self.run_print_with_tools_streaming_output_inner(
+                provider,
+                request,
+                None,
+                false,
+                request_sequence,
+            )
         })
     }
 
@@ -1129,6 +1149,7 @@ impl AgentSession {
     ) -> anyhow::Result<AgentRunOutput> {
         let invocation_mode = request.invocation_mode;
         let reporter = request.herdr_reporter.clone();
+        let request_sequence = Arc::new(AtomicU64::new(0));
         run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
             let mut request = request;
             request.herdr_reporter = herdr_reporter;
@@ -1137,6 +1158,7 @@ impl AgentSession {
                 request,
                 Some(steering),
                 false,
+                request_sequence,
             )
         })
     }
@@ -1152,6 +1174,7 @@ impl AgentSession {
     ) -> anyhow::Result<AgentRunOutput> {
         let invocation_mode = request.invocation_mode;
         let reporter = request.herdr_reporter.clone();
+        let request_sequence = Arc::new(AtomicU64::new(0));
         run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {
             let mut request = request;
             request.herdr_reporter = herdr_reporter;
@@ -1160,6 +1183,7 @@ impl AgentSession {
                 request,
                 Some(steering),
                 true,
+                request_sequence,
             )
         })
     }
@@ -1170,12 +1194,14 @@ impl AgentSession {
         request: AgentRunRequest<'_, '_>,
         steering: Option<AgentSteering>,
         defer_final_steering: bool,
+        request_sequence: Arc<AtomicU64>,
     ) -> anyhow::Result<AgentRunOutput> {
         self.run_print_with_tools_streaming_output_inner(
             provider,
             request,
             steering,
             defer_final_steering,
+            request_sequence,
         )
     }
 
@@ -1189,6 +1215,7 @@ impl AgentSession {
         cwd: &Path,
         output_sink: Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<AgentRunOutput> {
+        let request_sequence = Arc::new(AtomicU64::new(0));
         self.run_print_with_tools_streaming_output_inner(
             provider,
             AgentRunRequest {
@@ -1212,6 +1239,7 @@ impl AgentSession {
             },
             None,
             false,
+            request_sequence,
         )
     }
 
@@ -1221,6 +1249,7 @@ impl AgentSession {
         mut run: AgentRunRequest<'_, '_>,
         steering: Option<AgentSteering>,
         defer_final_steering: bool,
+        request_sequence: Arc<AtomicU64>,
     ) -> anyhow::Result<AgentRunOutput> {
         let cancellation = run.cancellation.clone();
         cancellation.check()?;
@@ -1245,7 +1274,7 @@ impl AgentSession {
             .initial_conversation
             .session_read_diagnostics
             .clone();
-        let mut state = self.start_print_turn_state(prepared, &run, title_guard);
+        let mut state = self.start_print_turn_state(prepared, &run, title_guard, request_sequence);
         let mut ttsr_retry_count = 0_u8;
         let mut auto_continue_used = false;
         let mut staged_dangling_tool_recovery = false;
@@ -1758,6 +1787,7 @@ impl AgentSession {
         prepared: PreparedInitialRun<'run>,
         run: &AgentRunRequest<'run, '_>,
         title_guard: TitleGenerationGuard,
+        request_sequence: Arc<AtomicU64>,
     ) -> PrintTurnState<'run> {
         PrintTurnState {
             base_conversation: prepared.base_conversation,
@@ -1772,7 +1802,7 @@ impl AgentSession {
             turn_state: AgentTurnState::default(),
             output: AgentRunOutput::default(),
             request_projection_cache: prepared.request_projection_cache,
-            request_sequence: 0,
+            request_sequence,
             hook_context: self.build_hook_context(run),
             herdr_reporter: filtered_herdr_reporter(
                 run.invocation_mode,
@@ -1801,8 +1831,7 @@ impl AgentSession {
                 .project_turn_items(state.turn_state.request_items_slice()),
             ContextBudgetPhase::Continuation,
         )?;
-        let current_request_sequence = state.request_sequence;
-        state.request_sequence = state.request_sequence.saturating_add(1);
+        let current_request_sequence = next_request_sequence(&state.request_sequence);
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::ContextUsage {
                 current_tokens: context_projection.tokens,

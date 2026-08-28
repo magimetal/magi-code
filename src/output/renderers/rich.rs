@@ -5,8 +5,8 @@ use super::{
 };
 use crate::appearance::{self, ColorDepth, ResolvedTheme, RuntimeAppearance};
 use crate::output::{
-    OutputEvent, OutputRenderer, RichStyle, StreamingRedactor, ToolDisplaySummary, ToolStatus,
-    redact_sensitive_text,
+    ActivityEvent, OutputEvent, OutputRenderer, RichStyle, StreamingRedactor, ToolDisplaySummary,
+    ToolStatus, redact_sensitive_text, sanitize_display_text,
 };
 use std::{io::Write, path::Path};
 
@@ -34,6 +34,7 @@ pub(crate) struct RichTranscriptRenderer<'a, W: Write> {
     active_thinking_unflushed_bytes: usize,
     assistant_redactor: StreamingRedactor,
     assistant_unflushed_bytes: usize,
+    fast_observation_state: super::FastObservationRenderState,
 }
 
 impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
@@ -54,6 +55,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             active_thinking_unflushed_bytes: 0,
             assistant_redactor: StreamingRedactor::default(),
             assistant_unflushed_bytes: 0,
+            fast_observation_state: super::FastObservationRenderState::default(),
         }
     }
     fn paint_body(&self, text: &str, section: RichSection) -> String {
@@ -229,6 +231,18 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             text.to_string()
         }
     }
+    #[cfg(test)]
+    pub(crate) fn snapshot_fast_observations(
+        &self,
+    ) -> Vec<(String, String, crate::fast::FastObservation)> {
+        self.fast_observation_state.snapshot_observations()
+    }
+
+    pub(crate) fn drain_fast_observations(
+        &mut self,
+    ) -> Vec<(String, String, crate::fast::FastObservation)> {
+        self.fast_observation_state.drain_observations()
+    }
 
     fn status_mark(&self, summary: &ToolDisplaySummary) -> &'static str {
         if self.style.unicode {
@@ -374,6 +388,32 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         Ok(())
     }
 
+    fn render_fast_observation(
+        &mut self,
+        provider_id: &str,
+        model: &str,
+        requested_service_tier: &str,
+        outcome: &crate::fast::FastOutcome,
+        request_sequence: u64,
+        run_order: Option<u64>,
+    ) -> anyhow::Result<()> {
+        let Some(warning) = self.fast_observation_state.warning_for(
+            provider_id,
+            model,
+            requested_service_tier,
+            outcome,
+            request_sequence,
+            run_order,
+        ) else {
+            return Ok(());
+        };
+        let warning = sanitize_display_text(&warning);
+        self.begin_section(RichSection::Tool, "Fast warning")?;
+        self.render_indented_block(&warning)?;
+        self.writer.flush()?;
+        Ok(())
+    }
+
     pub(crate) fn new_with_appearance(
         writer: &'a mut W,
         style: RichStyle,
@@ -430,6 +470,22 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             OutputEvent::AssistantComplete { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::ProviderContextInjection { .. } => Ok(()),
+            OutputEvent::FastObservation {
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                request_sequence,
+                run_order,
+            } => self.render_fast_observation(
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                *request_sequence,
+                *run_order,
+            ),
+
             OutputEvent::SubdirInstructionInjection { path, .. } => {
                 self.flush_assistant()?;
                 self.begin_section(RichSection::Tool, "Instructions")?;
@@ -478,6 +534,26 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             OutputEvent::ToolResult { summary, .. } => self.render_tool(summary),
         }
     }
+    fn render_activity_event(&mut self, event: &ActivityEvent) -> anyhow::Result<()> {
+        match event {
+            ActivityEvent::FastObservation {
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                request_sequence,
+                run_order,
+            } => self.render_fast_observation(
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                *request_sequence,
+                *run_order,
+            ),
+            _ => Ok(()),
+        }
+    }
 
     fn finish(&mut self) -> anyhow::Result<()> {
         self.flush_thinking()?;
@@ -523,6 +599,32 @@ mod tests {
             self.flushes += 1;
             Ok(())
         }
+    }
+
+    #[test]
+    fn rich_renderer_warns_once_for_a_fast_activity_observation() {
+        let mut output = Vec::new();
+        let mut renderer = RichTranscriptRenderer::new(&mut output, RichStyle { unicode: false });
+        let event = ActivityEvent::FastObservation {
+            provider_id: "provider".to_string(),
+            model: "model".to_string(),
+            requested_service_tier: "priority".to_string(),
+            outcome: crate::fast::FastOutcome::Unconfirmed,
+            request_sequence: 1,
+            run_order: Some(1),
+        };
+
+        renderer.render_activity_event(&event).unwrap();
+        renderer.render_activity_event(&event).unwrap();
+        renderer.finish().unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(text.matches("Fast warning").count(), 1, "{text}");
+        assert_eq!(
+            text.matches("did not report its processing tier").count(),
+            1,
+            "{text}"
+        );
     }
 
     #[test]

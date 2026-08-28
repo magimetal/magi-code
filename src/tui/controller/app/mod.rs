@@ -852,6 +852,7 @@ impl MissionControlApp {
                         continue;
                     }
                     self.state.current_session = Some(loaded.session.clone());
+                    self.state.clear_fast_observations();
                     self.session_generation = self.session_generation.saturating_add(1);
                     ui_state.reset_for_new_session();
                     apply_session_hydration_snapshot(ui_state, loaded.snapshot.clone());
@@ -965,7 +966,7 @@ impl MissionControlApp {
                 &self.appearance,
                 0,
             ),
-            fast_mode_enabled: self.settings.openai_codex.fast_mode,
+            fast_mode_enabled: self.settings.fast.enabled,
             fast_mode_capable: false,
             fast_mode_effective: false,
             thinking_level: self.config.thinking_level,
@@ -1432,14 +1433,59 @@ impl MissionControlApp {
         changed
     }
 
-    pub(crate) fn refresh_fast_mode_state(
+    fn current_fast_request_state(
         &self,
-        ui_state: &mut state::MissionControlState,
-        service_tier: Option<&str>,
-    ) {
-        let capable =
-            ui_state.provider == crate::providers::OPENAI_CODEX_PROVIDER && service_tier.is_some();
-        ui_state.refresh_fast_mode_state(self.settings.openai_codex.fast_mode, capable);
+        ui_state: &state::MissionControlState,
+    ) -> crate::fast::FastRequestState {
+        crate::fast::resolve_fast_capability(
+            &self.settings,
+            &ui_state.provider,
+            &ui_state.model,
+            &self.config.paths,
+            self.config.custom_providers.get(&ui_state.provider),
+            crate::fast::FastWorkload::Primary,
+        )
+    }
+
+    pub(crate) fn fast_mode_status(&self, ui_state: &state::MissionControlState) -> String {
+        let capability = self.current_fast_request_state(ui_state);
+        let display_state = ui_state.fast_display_state(self.settings.fast.enabled, &capability);
+        let observation = ui_state
+            .selected_fast_observation()
+            .map(state::StoredFastObservation::to_fast_observation);
+        match display_state {
+            state::FastDisplayState::Off => crate::commands::runtime::fast_mode_status(
+                false,
+                &ui_state.provider,
+                &ui_state.model,
+                false,
+            ),
+            state::FastDisplayState::Unavailable => crate::commands::runtime::fast_mode_status(
+                true,
+                &ui_state.provider,
+                &ui_state.model,
+                false,
+            ),
+            state::FastDisplayState::WillRequest => crate::commands::runtime::fast_mode_status(
+                true,
+                &ui_state.provider,
+                &ui_state.model,
+                true,
+            ),
+            state::FastDisplayState::Confirmed
+            | state::FastDisplayState::Different(_)
+            | state::FastDisplayState::Unconfirmed => crate::fast::fast_status_message(
+                self.settings.fast.enabled,
+                &ui_state.provider,
+                &ui_state.model,
+                &capability,
+                observation.as_ref(),
+            ),
+        }
+    }
+    pub(crate) fn refresh_fast_mode_state(&self, ui_state: &mut state::MissionControlState) {
+        let capability = self.current_fast_request_state(ui_state);
+        ui_state.refresh_fast_mode_state(self.settings.fast.enabled, &capability);
     }
 }
 

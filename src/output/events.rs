@@ -66,6 +66,17 @@ impl UserPromptOrigin {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum OutputEvent {
+    /// Local-only Fast telemetry. It is never persisted or added to provider replay.
+    /// `request_sequence` is child-local metadata. Consumers assign their own
+    /// arrival sequence and combine it with the optional parent run namespace.
+    FastObservation {
+        provider_id: String,
+        model: String,
+        requested_service_tier: String,
+        outcome: crate::fast::FastOutcome,
+        request_sequence: u64,
+        run_order: Option<u64>,
+    },
     SessionHeader {
         session_id: Option<String>,
         model: String,
@@ -286,6 +297,16 @@ pub(crate) enum ActivityEvent {
         id: ActivityId,
         status: ActivityStatus,
         metadata: Option<ActivityMetadata>,
+    },
+    /// Local-only Fast telemetry forwarded from a child agent. It is never
+    /// included in subagent results, provider tool output, or session replay.
+    FastObservation {
+        provider_id: String,
+        model: String,
+        requested_service_tier: String,
+        outcome: crate::fast::FastOutcome,
+        request_sequence: u64,
+        run_order: Option<u64>,
     },
 }
 

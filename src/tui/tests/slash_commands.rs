@@ -205,17 +205,17 @@ fn compaction_settings_snapshot_keeps_tui_fast_mode_after_disk_change() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
-    app.settings.openai_codex.fast_mode = true;
+    app.settings.fast.enabled = true;
     std::fs::create_dir_all(&app.config.paths.root).unwrap();
     std::fs::write(
         &app.config.paths.settings_file,
-        r#"{"openai_codex":{"fast_mode":false}}"#,
+        r#"{"fast":{"enabled":false}}"#,
     )
     .unwrap();
 
     let settings = app.compaction_settings_snapshot();
 
-    assert!(settings.openai_codex.fast_mode);
+    assert!(settings.fast.enabled);
 }
 
 #[test]

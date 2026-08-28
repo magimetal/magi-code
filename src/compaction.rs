@@ -36,6 +36,8 @@ pub(crate) struct CompactionResult {
     pub(crate) summary: String,
     pub(crate) provider: String,
     pub(crate) model: String,
+    pub(crate) requested_service_tier: Option<String>,
+    pub(crate) fast_outcome: crate::fast::FastOutcome,
 }
 
 pub(crate) fn compaction_success_message(result: &CompactionResult) -> String {
@@ -54,11 +56,12 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
         .map_err(|message| anyhow::anyhow!(crate::output::redact_sensitive_text(&message)))?;
     let provider_config = compaction_effective_config(&job.active_config, &compaction_config)?;
     let selection = ProviderSelection::from_config(&provider_config)?;
-    let provider = crate::agent::runner::provider_from_selection_with_settings(
+    let provider = crate::agent::runner::provider_from_selection_with_settings_for_workload(
         &provider_config,
         &selection,
         &job.cwd,
         &job.settings,
+        crate::fast::FastWorkload::Compaction,
     )?;
     let budget = compaction_context_budget(
         &job.settings,
@@ -184,13 +187,17 @@ fn compact_session_with_provider_and_timeout(
     }
     ensure_compaction_request_fits(&request, run.provider_id, run.context_budget)?;
     run.cancellation.check()?;
-
     let mut raw_summary = String::new();
+    let requested_service_tier = run.provider.requested_service_tier().map(str::to_string);
+    let mut returned_service_tier = None;
+
     run.provider
         .stream_cancellable(request, run.cancellation, &mut |event| {
             run.cancellation.check()?;
-            if let ProviderEvent::TextDelta(delta) = event {
-                raw_summary.push_str(&delta);
+            match event {
+                ProviderEvent::TextDelta(delta) => raw_summary.push_str(&delta),
+                ProviderEvent::ServiceTier(tier) => returned_service_tier = Some(tier.clone()),
+                _ => {}
             }
             run.cancellation.check()?;
             Ok(())
@@ -209,11 +216,17 @@ fn compact_session_with_provider_and_timeout(
         cutoff_byte_offset,
         session_snapshot,
     )?;
+    let fast_outcome = crate::fast::fast_outcome(
+        requested_service_tier.as_deref(),
+        returned_service_tier.as_deref(),
+    );
     Ok(Some(CompactionResult {
         session_id: run.session.id().to_string(),
         summary,
         provider: run.provider_id.to_string(),
         model: run.model.to_string(),
+        requested_service_tier,
+        fast_outcome,
     }))
 }
 

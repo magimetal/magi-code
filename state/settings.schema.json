@@ -35,6 +35,9 @@
         "$ref": "#/$defs/CustomProviderConfig"
       }
     },
+    "fast": {
+      "$ref": "#/$defs/FastSettings"
+    },
     "file_autocomplete_respects_gitignore": {
       "type": "boolean"
     },
@@ -271,6 +274,16 @@
             "type": "string"
           }
         },
+        "fast_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CustomProviderFastMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "label": {
           "type": "string"
         },
@@ -295,12 +308,59 @@
         "base_url"
       ]
     },
+    "CustomProviderFastMode": {
+      "type": "object",
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\S{1,200}$"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "oneOf": [
+            {
+              "contains": {
+                "pattern": "^\\*$"
+              },
+              "maxItems": 1
+            },
+            {
+              "not": {
+                "contains": {
+                  "pattern": "^\\*$"
+                }
+              }
+            }
+          ],
+          "uniqueItems": true
+        },
+        "service_tier": {
+          "type": "string",
+          "pattern": "^\\s*[A-Za-z0-9_.-]{1,64}\\s*$"
+        }
+      },
+      "required": [
+        "service_tier",
+        "models"
+      ]
+    },
     "CustomReasoningProtocol": {
       "type": "string",
       "enum": [
         "gpt-like",
         "anthropic-like"
       ]
+    },
+    "FastSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        }
+      }
     },
     "FindToolSettings": {
       "type": "object",
@@ -778,10 +838,6 @@
     "OpenAiCodexSettings": {
       "type": "object",
       "properties": {
-        "fast_mode": {
-          "type": "boolean",
-          "default": false
-        },
         "text_verbosity": {
           "$ref": "#/$defs/TextVerbosity",
           "default": "low"

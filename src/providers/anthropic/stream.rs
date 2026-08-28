@@ -5,7 +5,7 @@ use crate::providers::{
         ProviderStreamTracePendingTool, ProviderStreamTraceUsage,
     },
     sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
-    stream::StreamParseOutcome,
+    stream::{StreamParseOutcome, is_semantic_progress_event},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -65,7 +65,8 @@ impl AnthropicStreamParser {
             buffer.drain(..boundary + boundary_len);
             if let Some(parsed) = parsed {
                 let parsed = parsed?;
-                semantic_progress |= parsed.semantic_progress || !parsed.events.is_empty();
+                semantic_progress |= parsed.semantic_progress
+                    || parsed.events.iter().any(is_semantic_progress_event);
                 unsafe_recovery_progress |= parsed.unsafe_recovery_progress;
                 events.extend(parsed.events);
             }

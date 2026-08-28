@@ -8,8 +8,8 @@ use super::{
         ModelsSettings, SessionTitleSettings, SkillsSettings, SubagentsSettings, TuiSettings,
     },
     core::{
-        AnthropicCacheTtl, AppearanceSettings, OpenAiCodexSettings, OpenAiResponsesSettings,
-        SessionSettings, Settings,
+        AnthropicCacheTtl, AppearanceSettings, FastSettings, OpenAiCodexSettings,
+        OpenAiResponsesSettings, SessionSettings, Settings,
     },
     helpers::{default_file_autocomplete_respects_gitignore, has_path, is_true},
     providers::{ProviderStreamSettings, SelectedModelSettings, TtsrSettings},
@@ -27,6 +27,8 @@ use crate::thinking::ThinkingLevel;
 )]
 #[derive(JsonSchema)]
 struct SettingsSchema {
+    #[serde(default, skip_serializing_if = "FastSettings::is_default")]
+    pub fast: FastSettings,
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
     pub selected_model: SelectedModelSettings,
     #[serde(default, skip_serializing_if = "OpenAiCodexSettings::is_default")]
@@ -92,6 +94,8 @@ impl JsonSchema for Settings {
 
 #[derive(Debug, Default, Deserialize)]
 struct SettingsWire {
+    #[serde(default)]
+    fast: FastSettings,
     #[serde(default)]
     selected_model: SelectedModelSettings,
     #[serde(default)]
@@ -179,6 +183,8 @@ impl SettingsDocument {
         }
         let appearance = wire.appearance;
         let settings = Settings {
+            fast: wire.fast,
+
             selected_model: wire.selected_model,
             openai_codex: wire.openai_codex,
             openai_responses: wire.openai_responses,

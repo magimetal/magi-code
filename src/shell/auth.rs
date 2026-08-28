@@ -507,6 +507,7 @@ mod custom_provider_regression_tests {
         let custom = CustomProviderConfig {
             label: "Old label".to_string(),
             base_url: "http://old.example/v1".to_string(),
+            fast_mode: None,
             api_key_env_var: None,
             models_dev_provider: Some("old-models".to_string()),
             use_responses_endpoint: true,

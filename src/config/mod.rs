@@ -20,10 +20,10 @@ pub(crate) use auth::{
 };
 pub(crate) use custom_provider_config::normalized_extra_models;
 pub use custom_provider_config::{
-    CustomProviderConfig, CustomProviderRegistration, CustomReasoningProtocol,
-    derive_custom_provider_id, looks_like_secret_value, make_custom_provider_config,
-    normalize_custom_provider_base_url, validate_custom_provider_id, validate_env_var_name,
-    validate_optional_env_var_name,
+    CustomProviderConfig, CustomProviderFastMode, CustomProviderRegistration,
+    CustomReasoningProtocol, derive_custom_provider_id, looks_like_secret_value,
+    make_custom_provider_config, normalize_custom_provider_base_url, validate_custom_provider_id,
+    validate_env_var_name, validate_optional_env_var_name,
 };
 pub use hooks::{
     HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings, InjectedContentSettings,
@@ -39,14 +39,15 @@ pub(crate) use settings::set_selected_model;
 pub use settings::{
     AnthropicCacheTtl, AutoCompactionSettings, BashToolSettings, CompactionSettings,
     DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS, DiagnosticsToolSettings,
-    FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings, InstructionsSettings,
-    IntegrationsSettings, LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig,
-    McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig, OpenAiCodexSettings,
-    ProviderStreamSettings, ReadToolSettings, ReferencesToolSettings, RepoMapToolSettings,
-    SelectedModelSettings, SessionSettings, SessionTitleSettings, Settings, SettingsListKind,
-    SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings, TextVerbosity,
-    ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings, TuiSettings,
-    ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings, WriteToolSettings,
+    FastSettings, FindToolSettings, GrepToolSettings, HashEditToolSettings, HerdrSettings,
+    InstructionsSettings, IntegrationsSettings, LspServerConfig, LspServersSettings, LspSettings,
+    McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
+    OpenAiCodexSettings, ProviderStreamSettings, ReadToolSettings, ReferencesToolSettings,
+    RepoMapToolSettings, SelectedModelSettings, SessionSettings, SessionTitleSettings, Settings,
+    SettingsListKind, SettingsScope, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
+    TextVerbosity, ToolOutputCompressionSettings, ToolSettings, TtsrRuleSetting, TtsrSettings,
+    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WebExtractToolSettings,
+    WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, set_appearance_theme};
 pub(crate) use settings::{
@@ -2177,6 +2178,7 @@ mod tests {
                 CustomProviderConfig {
                     label: "Local AI".to_string(),
                     base_url: "http://localhost:8080/v1".to_string(),
+                    fast_mode: None,
                     api_key_env_var: Some("LOCAL_AI_REQUIRED_KEY".to_string()),
                     models_dev_provider: None,
                     use_responses_endpoint: false,

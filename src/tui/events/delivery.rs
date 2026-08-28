@@ -25,6 +25,7 @@ pub(super) fn output_event_delivery(event: &OutputEvent) -> EventDelivery {
         | OutputEvent::CompactionCompleted { .. }
         | OutputEvent::BashCommand { .. }
         | OutputEvent::ContextUsage { .. }
+        | OutputEvent::FastObservation { .. }
         | OutputEvent::ThinkingSummaryComplete { .. }
         | OutputEvent::ThinkingSummaryCompleteIdentified { .. }
         | OutputEvent::AssistantComplete { .. }
@@ -47,7 +48,8 @@ pub(super) fn activity_event_delivery(event: &ActivityEvent) -> EventDelivery {
         | ActivityEvent::ToolStartedDetail { .. }
         | ActivityEvent::ToolResultDetail { .. }
         | ActivityEvent::FinalPreview { .. }
-        | ActivityEvent::Finished { .. } => EventDelivery::Critical,
+        | ActivityEvent::Finished { .. }
+        | ActivityEvent::FastObservation { .. } => EventDelivery::Critical,
     }
 }
 

@@ -191,7 +191,7 @@ impl MissionControlApp {
                         provider,
                         model,
                         notice,
-                        service_tier,
+                        service_tier: _service_tier,
                         config,
                         thinking_levels,
                     } = result.clone();
@@ -209,7 +209,7 @@ impl MissionControlApp {
                     ui_state.model = model.clone();
                     ui_state.refresh_thinking_levels(config.thinking_level, thinking_levels);
                     ui_state.reset_context_for_model_switch();
-                    self.refresh_fast_mode_state(ui_state, service_tier.as_deref());
+                    self.refresh_fast_mode_state(ui_state);
                     ui_state.close_model_picker();
                     ui_state.status = format!("model switched to {provider}/{model}");
                     if let Some(notice) = notice {

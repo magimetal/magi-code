@@ -1,6 +1,91 @@
 use super::*;
 
 #[test]
+fn activity_fast_observations_reject_stale_events_and_warn_once() {
+    fn event(
+        run_order: Option<u64>,
+        request_sequence: u64,
+        outcome: crate::fast::FastOutcome,
+    ) -> ActivityEvent {
+        ActivityEvent::FastObservation {
+            provider_id: "provider".to_string(),
+            model: "model".to_string(),
+            requested_service_tier: "priority".to_string(),
+            outcome,
+            request_sequence,
+            run_order,
+        }
+    }
+
+    let mut state = MissionControlState::default();
+    state.apply_activity_event(event(
+        Some(2),
+        1,
+        crate::fast::FastOutcome::Different("default".to_string()),
+    ));
+    let warning = state.status.clone();
+    state.apply_activity_event(event(
+        Some(1),
+        u64::MAX,
+        crate::fast::FastOutcome::Unconfirmed,
+    ));
+    state.apply_activity_event(event(
+        Some(2),
+        1,
+        crate::fast::FastOutcome::Different("default".to_string()),
+    ));
+    state.apply_activity_event(event(Some(2), 2, crate::fast::FastOutcome::Confirmed));
+
+    assert_eq!(state.status, warning);
+    let stored = state.fast_observation("provider", "model").unwrap();
+    assert_eq!(stored.run_order, Some(2));
+    assert_eq!(stored.request_sequence, 2);
+    assert_eq!(stored.outcome, crate::fast::FastOutcome::Confirmed);
+}
+
+#[test]
+fn fast_warning_dedupe_includes_tier_and_outcome_transitions() {
+    fn event(
+        requested_service_tier: &str,
+        run_order: u64,
+        outcome: crate::fast::FastOutcome,
+    ) -> ActivityEvent {
+        ActivityEvent::FastObservation {
+            provider_id: "provider".to_string(),
+            model: "model".to_string(),
+            requested_service_tier: requested_service_tier.to_string(),
+            outcome,
+            request_sequence: run_order,
+            run_order: Some(run_order),
+        }
+    }
+
+    let mut state = MissionControlState::default();
+    state.apply_activity_event(event(
+        "priority",
+        1,
+        crate::fast::FastOutcome::Different("default".to_string()),
+    ));
+    state.apply_activity_event(event("priority", 2, crate::fast::FastOutcome::Unconfirmed));
+    state.apply_activity_event(event(
+        "standard",
+        3,
+        crate::fast::FastOutcome::Different("default".to_string()),
+    ));
+    state.apply_activity_event(event(
+        "priority",
+        4,
+        crate::fast::FastOutcome::Different("default".to_string()),
+    ));
+
+    let warning_count = state
+        .transcript
+        .iter()
+        .filter(|line| line.starts_with("warning: "))
+        .count();
+    assert_eq!(warning_count, 3);
+}
+#[test]
 fn lifecycle_expansion_and_duplicate_start_are_stable() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("tool-1");
@@ -917,18 +1002,175 @@ fn empty_tool_activity_detail_has_explicit_empty_output() {
 }
 
 #[test]
+fn fast_display_state_resolves_all_states() {
+    let standard = crate::fast::FastRequestState::Standard;
+    let fast = crate::fast::FastRequestState::Fast {
+        service_tier: "priority".to_string(),
+    };
+    let confirmed = crate::fast::FastObservation {
+        run_order: Some(1),
+        request_sequence: 1,
+        requested_service_tier: "priority".to_string(),
+        outcome: crate::fast::FastOutcome::Confirmed,
+    };
+    let different = crate::fast::FastObservation {
+        run_order: Some(2),
+        request_sequence: 2,
+        requested_service_tier: "priority".to_string(),
+        outcome: crate::fast::FastOutcome::Different("default".to_string()),
+    };
+    let unconfirmed = crate::fast::FastObservation {
+        run_order: Some(3),
+        request_sequence: 3,
+        requested_service_tier: "priority".to_string(),
+        outcome: crate::fast::FastOutcome::Unconfirmed,
+    };
+
+    assert_eq!(
+        FastDisplayState::resolve(false, &fast, None),
+        FastDisplayState::Off
+    );
+    assert_eq!(
+        FastDisplayState::resolve(true, &standard, None),
+        FastDisplayState::Unavailable
+    );
+    assert_eq!(
+        FastDisplayState::resolve(true, &fast, None),
+        FastDisplayState::WillRequest
+    );
+    assert_eq!(
+        FastDisplayState::resolve(true, &fast, Some(&confirmed)),
+        FastDisplayState::Confirmed
+    );
+    assert_eq!(
+        FastDisplayState::resolve(true, &fast, Some(&different)),
+        FastDisplayState::Different("default".to_string())
+    );
+    assert_eq!(
+        FastDisplayState::resolve(true, &fast, Some(&unconfirmed)),
+        FastDisplayState::Unconfirmed
+    );
+}
+
+#[test]
+fn fast_display_state_ignores_observation_from_previous_capability_tier() {
+    let observation = crate::fast::FastObservation {
+        run_order: Some(1),
+        request_sequence: 1,
+        requested_service_tier: "priority".to_string(),
+        outcome: crate::fast::FastOutcome::Confirmed,
+    };
+    let current_capability = crate::fast::FastRequestState::Fast {
+        service_tier: "standard".to_string(),
+    };
+
+    assert_eq!(
+        FastDisplayState::resolve(true, &current_capability, Some(&observation)),
+        FastDisplayState::WillRequest
+    );
+}
+
+#[test]
+fn selected_fast_observation_follows_provider_and_model_key() {
+    let mut state = MissionControlState {
+        provider: "provider-a".to_string(),
+        model: "model-a".to_string(),
+        ..Default::default()
+    };
+    let confirmed = crate::fast::FastOutcome::Confirmed;
+    let different = crate::fast::FastOutcome::Different("default".to_string());
+    let unconfirmed = crate::fast::FastOutcome::Unconfirmed;
+    let capability = crate::fast::FastRequestState::Fast {
+        service_tier: "priority".to_string(),
+    };
+
+    assert!(state.accept_fast_observation(
+        "provider-a",
+        "model-a",
+        "priority",
+        &confirmed,
+        1,
+        Some(1),
+    ));
+    assert!(state.accept_fast_observation(
+        "provider-a",
+        "model-b",
+        "priority",
+        &different,
+        1,
+        Some(1),
+    ));
+    assert!(state.accept_fast_observation(
+        "provider-b",
+        "model-b",
+        "priority",
+        &unconfirmed,
+        1,
+        Some(1),
+    ));
+
+    assert_eq!(state.selected_fast_observation_outcome(), Some(&confirmed));
+    assert_eq!(
+        state.fast_display_state(true, &capability),
+        FastDisplayState::Confirmed
+    );
+
+    state.model = "model-b".to_string();
+    assert_eq!(state.selected_fast_observation_outcome(), Some(&different));
+    assert_eq!(
+        state.fast_display_state(true, &capability),
+        FastDisplayState::Different("default".to_string())
+    );
+
+    state.provider = "provider-b".to_string();
+    assert_eq!(
+        state.selected_fast_observation_outcome(),
+        Some(&unconfirmed)
+    );
+    assert_eq!(
+        state.fast_display_state(true, &capability),
+        FastDisplayState::Unconfirmed
+    );
+
+    state.provider = "provider-c".to_string();
+    assert!(state.selected_fast_observation_outcome().is_none());
+}
+
+#[test]
+fn clearing_fast_observations_removes_selected_state_and_warning_keys() {
+    let mut state = MissionControlState {
+        provider: "provider".to_string(),
+        model: "model".to_string(),
+        ..Default::default()
+    };
+    let outcome = crate::fast::FastOutcome::Different("default".to_string());
+    assert!(state.accept_fast_observation("provider", "model", "priority", &outcome, 1, Some(1),));
+    assert!(state.selected_fast_observation().is_some());
+    assert!(!state.fast_warning_keys.is_empty());
+
+    state.clear_fast_observations();
+
+    assert!(state.selected_fast_observation().is_none());
+    assert!(state.fast_warning_keys.is_empty());
+}
+
+#[test]
 fn refresh_fast_mode_state_stores_controller_effectiveness() {
     let mut state = MissionControlState::default();
+    let standard = crate::fast::FastRequestState::Standard;
+    let fast = crate::fast::FastRequestState::Fast {
+        service_tier: "priority".to_string(),
+    };
 
-    state.refresh_fast_mode_state(true, false);
+    state.refresh_fast_mode_state(true, &standard);
     assert!(state.fast_mode_enabled);
     assert!(!state.fast_mode_effective);
 
-    state.refresh_fast_mode_state(true, true);
+    state.refresh_fast_mode_state(true, &fast);
     assert!(state.fast_mode_enabled);
     assert!(state.fast_mode_effective);
 
-    state.refresh_fast_mode_state(false, true);
+    state.refresh_fast_mode_state(false, &fast);
     assert!(!state.fast_mode_enabled);
     assert!(!state.fast_mode_effective);
 }
@@ -943,8 +1185,10 @@ fn fast_mode_rainbow_gate_wraps_phase_and_preserves_it_when_ineligible() {
         fast_mode_rainbow_phase: 6,
         ..Default::default()
     };
-    state.refresh_fast_mode_state(true, true);
-
+    let fast = crate::fast::FastRequestState::Fast {
+        service_tier: "priority".to_string(),
+    };
+    state.refresh_fast_mode_state(true, &fast);
     assert!(state.fast_mode_rainbow_active());
     assert!(state.advance_fast_mode_rainbow_phase());
     assert_eq!(state.fast_mode_rainbow_phase, 0);
@@ -961,4 +1205,263 @@ fn fast_mode_rainbow_gate_wraps_phase_and_preserves_it_when_ineligible() {
     state.provider.clear();
     state.model.clear();
     assert!(!state.fast_mode_rainbow_active());
+}
+
+fn fast_observation_event(
+    provider: &str,
+    model: &str,
+    run_order: Option<u64>,
+    request_sequence: u64,
+    requested_service_tier: &str,
+    outcome: crate::fast::FastOutcome,
+) -> OutputEvent {
+    OutputEvent::FastObservation {
+        provider_id: provider.to_string(),
+        model: model.to_string(),
+        requested_service_tier: requested_service_tier.to_string(),
+        outcome,
+        request_sequence,
+        run_order,
+    }
+}
+
+#[test]
+fn fast_observation_rejects_an_older_run() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        Some(2),
+        1,
+        "priority",
+        crate::fast::FastOutcome::Different("default".to_string()),
+    ));
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        Some(1),
+        u64::MAX,
+        "priority",
+        crate::fast::FastOutcome::Unconfirmed,
+    ));
+
+    let stored = state.fast_observation("provider", "model").unwrap();
+    assert_eq!(stored.run_order, Some(2));
+    assert_eq!(stored.request_sequence, 1);
+    assert_eq!(stored.accept_sequence, 1);
+    assert_eq!(
+        stored.outcome,
+        crate::fast::FastOutcome::Different("default".to_string())
+    );
+}
+
+#[test]
+fn fast_observation_orders_events_by_parent_arrival_within_a_run() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        Some(4),
+        1,
+        "priority",
+        crate::fast::FastOutcome::Different("first".to_string()),
+    ));
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        Some(4),
+        1,
+        "priority",
+        crate::fast::FastOutcome::Unconfirmed,
+    ));
+    let stored = state.fast_observation("provider", "model").unwrap();
+    assert_eq!(stored.request_sequence, 1);
+    assert_eq!(stored.accept_sequence, 2);
+    assert_eq!(stored.outcome, crate::fast::FastOutcome::Unconfirmed);
+
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        Some(4),
+        1,
+        "priority",
+        crate::fast::FastOutcome::Confirmed,
+    ));
+    let stored = state.fast_observation("provider", "model").unwrap();
+    assert_eq!(stored.accept_sequence, 3);
+    assert_eq!(stored.outcome, crate::fast::FastOutcome::Confirmed);
+}
+
+#[test]
+fn fast_observation_order_handles_unknown_runs_conservatively() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        None,
+        1,
+        "priority",
+        crate::fast::FastOutcome::Different("unknown-first".to_string()),
+    ));
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        None,
+        1,
+        "priority",
+        crate::fast::FastOutcome::Different("unknown-later".to_string()),
+    ));
+    assert_eq!(
+        state.fast_observation("provider", "model").unwrap().outcome,
+        crate::fast::FastOutcome::Different("unknown-later".to_string())
+    );
+
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        Some(1),
+        1,
+        "priority",
+        crate::fast::FastOutcome::Confirmed,
+    ));
+    let stored = state.fast_observation("provider", "model").unwrap();
+    assert_eq!(stored.run_order, Some(1));
+    assert_eq!(stored.accept_sequence, 3);
+
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        None,
+        u64::MAX,
+        "priority",
+        crate::fast::FastOutcome::Unconfirmed,
+    ));
+    let stored = state.fast_observation("provider", "model").unwrap();
+    assert_eq!(stored.run_order, Some(1));
+    assert_eq!(stored.accept_sequence, 3);
+    assert_eq!(stored.outcome, crate::fast::FastOutcome::Confirmed);
+}
+
+#[test]
+fn fast_observations_are_isolated_per_model() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model-a",
+        Some(5),
+        1,
+        "priority",
+        crate::fast::FastOutcome::Confirmed,
+    ));
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model-b",
+        Some(1),
+        1,
+        "priority",
+        crate::fast::FastOutcome::Unconfirmed,
+    ));
+
+    assert_eq!(
+        state
+            .fast_observation("provider", "model-a")
+            .unwrap()
+            .run_order,
+        Some(5)
+    );
+    assert_eq!(
+        state
+            .fast_observation("provider", "model-b")
+            .unwrap()
+            .run_order,
+        Some(1)
+    );
+}
+
+#[test]
+fn reset_for_new_session_clears_fast_observations() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        Some(1),
+        1,
+        "priority",
+        crate::fast::FastOutcome::Confirmed,
+    ));
+
+    state.reset_for_new_session();
+
+    assert!(state.fast_observation("provider", "model").is_none());
+    assert_eq!(state.fast_observation_accept_sequence, 0);
+
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        Some(2),
+        1,
+        "priority",
+        crate::fast::FastOutcome::Confirmed,
+    ));
+    assert_eq!(
+        state
+            .fast_observation("provider", "model")
+            .unwrap()
+            .accept_sequence,
+        1
+    );
+}
+
+#[test]
+fn different_and_unconfirmed_fast_observations_set_a_warning_status() {
+    for outcome in [
+        crate::fast::FastOutcome::Different("default".to_string()),
+        crate::fast::FastOutcome::Unconfirmed,
+    ] {
+        let mut state = MissionControlState::default();
+        let capability = crate::fast::FastRequestState::Fast {
+            service_tier: "priority".to_string(),
+        };
+        let observation = crate::fast::FastObservation {
+            requested_service_tier: "priority".to_string(),
+            outcome: outcome.clone(),
+            request_sequence: 1,
+            run_order: Some(1),
+        };
+        let expected = crate::fast::fast_status_message(
+            true,
+            "provider",
+            "model",
+            &capability,
+            Some(&observation),
+        );
+        state.apply_output_event(&fast_observation_event(
+            "provider",
+            "model",
+            Some(1),
+            1,
+            "priority",
+            outcome,
+        ));
+        assert_eq!(state.status, expected);
+    }
+}
+
+#[test]
+fn confirmed_fast_observation_does_not_change_status() {
+    let mut state = MissionControlState {
+        status: "existing status".to_string(),
+        ..Default::default()
+    };
+
+    state.apply_output_event(&fast_observation_event(
+        "provider",
+        "model",
+        Some(1),
+        1,
+        "priority",
+        crate::fast::FastOutcome::Confirmed,
+    ));
+
+    assert_eq!(state.status, "existing status");
 }

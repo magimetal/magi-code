@@ -1,11 +1,13 @@
 use super::{
     ProviderRunOptions, append_primary_agent_to_main_prompt, auto_compaction_eligible,
-    auto_compaction_policy, provider_from_selection_with_settings, supported_custom_provider,
+    auto_compaction_policy, provider_from_selection_with_settings_for_workload,
+    supported_custom_provider,
 };
 use crate::{
     agent::{AgentSession, AgentSessionConfig, cancellation::AgentCancellation},
     config::{AutoCompactionSettings, EffectiveConfig, Settings},
     context::ContextBudget,
+    fast::FastWorkload,
     instructions::InstructionFile,
     output::OutputEvent,
     providers::{OPENAI_CODEX_PROVIDER, Provider, ProviderSelection},
@@ -224,8 +226,13 @@ pub(super) fn prepare<'config>(
             cwd: options.cwd.to_path_buf(),
         })?;
     }
-    let provider =
-        provider_from_selection_with_settings(config, &selection, options.cwd, &settings)?;
+    let provider = provider_from_selection_with_settings_for_workload(
+        config,
+        &selection,
+        options.cwd,
+        &settings,
+        FastWorkload::Primary,
+    )?;
     let title_job = match settings.session_titles.eligible_config() {
         Ok(Some(title_config)) => {
             options
@@ -292,11 +299,12 @@ pub(super) fn prepare<'config>(
                     &selection.model,
                 )?;
                 let provider_selection = ProviderSelection::from_config(&provider_config)?;
-                let provider = provider_from_selection_with_settings(
+                let provider = provider_from_selection_with_settings_for_workload(
                     &provider_config,
                     &provider_selection,
                     cwd,
                     &settings,
+                    FastWorkload::Subagent,
                 )?;
                 let scope = crate::thinking::capability_scope_for_provider(
                     &provider_config.custom_providers,

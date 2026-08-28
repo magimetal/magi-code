@@ -334,6 +334,7 @@ fn selected_identity_model_and_reasoning_override_route_child_provider_request()
         crate::config::CustomProviderConfig {
             label: "Local AI".to_string(),
             base_url: "http://localhost:8080/v1".to_string(),
+            fast_mode: None,
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: false,

@@ -198,10 +198,178 @@ fn web_extract_ax_path_rejects_blank_and_accepts_relative_paths() {
 }
 
 #[test]
+fn fast_settings_parse_default_invalid_and_schema() {
+    let absent: Settings = serde_json::from_str("{}").unwrap();
+    assert!(!absent.fast.enabled);
+    assert_eq!(absent.openai_codex.text_verbosity, TextVerbosity::Low);
+    assert!(serde_json::to_value(&absent).unwrap().get("fast").is_none());
+
+    let enabled: Settings = serde_json::from_str(
+        r#"{"fast":{"enabled":true},"openai_codex":{"text_verbosity":"medium"}}"#,
+    )
+    .unwrap();
+    assert!(enabled.fast.enabled);
+    assert_eq!(enabled.openai_codex.text_verbosity, TextVerbosity::Medium);
+    assert_eq!(
+        serde_json::to_value(&enabled).unwrap()["fast"]["enabled"],
+        true
+    );
+    assert_eq!(
+        serde_json::to_value(&enabled).unwrap()["openai_codex"]["text_verbosity"],
+        "medium"
+    );
+
+    let error = serde_json::from_str::<Settings>(r#"{"fast":{"enabled":"yes"}}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("boolean"), "{error}");
+
+    let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+    assert!(schema.pointer("/properties/fast").is_some());
+    let enabled_schema = schema
+        .pointer("/$defs/FastSettings/properties/enabled")
+        .expect("schema missing fast.enabled");
+    assert_eq!(enabled_schema["type"], "boolean");
+    assert_eq!(enabled_schema["default"], false);
+}
+
+#[test]
+fn custom_provider_fast_mode_schema_matches_runtime_constraints() {
+    let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+    let fast_mode = schema
+        .pointer("/$defs/CustomProviderFastMode")
+        .expect("schema missing CustomProviderFastMode");
+    let service_tier = &fast_mode["properties"]["service_tier"];
+    let models = &fast_mode["properties"]["models"];
+
+    assert!(service_tier.get("minLength").is_none());
+    assert!(service_tier.get("maxLength").is_none());
+    assert_eq!(service_tier["pattern"], r"^\s*[A-Za-z0-9_.-]{1,64}\s*$");
+    assert_eq!(models["minItems"], 1);
+    assert_eq!(models["maxItems"], 64);
+    assert_eq!(models["uniqueItems"], true);
+    assert!(models["items"].get("minLength").is_none());
+    assert!(models["items"].get("maxLength").is_none());
+    assert_eq!(models["items"]["pattern"], r"^\S{1,200}$");
+    assert_eq!(models["oneOf"][0]["contains"]["pattern"], r"^\*$");
+    assert_eq!(models["oneOf"][1]["not"]["contains"]["pattern"], r"^\*$");
+
+    let is_schema_valid = |service_tier: serde_json::Value, models: serde_json::Value| {
+        let instance = json!({
+            "service_tier": service_tier,
+            "models": models,
+        });
+        jsonschema::validator_for(fast_mode)
+            .unwrap()
+            .iter_errors(&instance)
+            .next()
+            .is_none()
+    };
+    let is_runtime_valid = |models: Vec<String>| {
+        let instance = json!({
+            "custom_providers": {
+                "provider": {
+                    "label": "Provider",
+                    "base_url": "https://example.test",
+                    "fast_mode": {
+                        "service_tier": "priority",
+                        "models": models,
+                    },
+                },
+            },
+        });
+        parse_validated_settings(&instance.to_string()).is_ok()
+    };
+
+    assert!(is_schema_valid(json!("priority"), json!(["gpt-5.5"])));
+    assert!(is_runtime_valid(vec!["gpt-5.5".to_string()]));
+    assert!(is_schema_valid(json!(" priority "), json!(["model-a"])));
+    assert!(is_runtime_valid(vec!["model-a".to_string()]));
+    assert!(is_schema_valid(json!(" priority "), json!(["*"])));
+    assert!(is_runtime_valid(vec!["*".to_string()]));
+
+    let emoji_200 = "😀".repeat(200);
+    assert!(is_schema_valid(
+        json!("priority"),
+        json!([emoji_200.clone()])
+    ));
+    assert!(is_runtime_valid(vec![emoji_200]));
+    let emoji_201 = "😀".repeat(201);
+    assert!(!is_schema_valid(
+        json!("priority"),
+        json!([emoji_201.clone()])
+    ));
+    assert!(!is_runtime_valid(vec![emoji_201]));
+
+    for model in [
+        " model".to_string(),
+        "model ".to_string(),
+        "model id".to_string(),
+    ] {
+        assert!(
+            !is_schema_valid(json!("priority"), json!([model.clone()])),
+            "schema accepted model with whitespace"
+        );
+        assert!(!is_runtime_valid(vec![model]));
+    }
+    assert!(!is_runtime_valid(vec!["model\u{2003}id".to_string()]));
+    assert!(!is_runtime_valid(vec!["model\u{0000}id".to_string()]));
+    assert!(!is_schema_valid(
+        json!("priority"),
+        json!(["model", "model"])
+    ));
+    assert!(!is_runtime_valid(vec![
+        "model".to_string(),
+        "model".to_string()
+    ]));
+
+    for (label, service_tier, models) in [
+        ("empty models", json!("priority"), json!([])),
+        ("empty model id", json!("priority"), json!([""])),
+        ("blank model id", json!("priority"), json!(["   "])),
+        (
+            "mixed wildcard models",
+            json!("priority"),
+            json!(["*", "gpt-5.5"]),
+        ),
+        (
+            "mixed wildcard models with whitespace",
+            json!("priority"),
+            json!([" * ", "gpt-5.5"]),
+        ),
+        (
+            "model id internal whitespace",
+            json!("priority"),
+            json!(["gpt 5.5"]),
+        ),
+        (
+            "service tier internal whitespace",
+            json!("fast tier"),
+            json!(["gpt-5.5"]),
+        ),
+        ("blank service tier", json!("   "), json!(["gpt-5.5"])),
+        (
+            "oversized service tier core",
+            json!(format!(" {} ", "t".repeat(65))),
+            json!(["gpt-5.5"]),
+        ),
+        (
+            "oversized model core",
+            json!("priority"),
+            json!(["m".repeat(201)]),
+        ),
+    ] {
+        assert!(
+            !is_schema_valid(service_tier, models),
+            "schema accepted {label}"
+        );
+    }
+}
+
+#[test]
 fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
     let absent: Settings = serde_json::from_str("{}").unwrap();
     assert_eq!(absent.openai_codex.text_verbosity, TextVerbosity::Low);
-    assert!(!absent.openai_codex.fast_mode);
     assert!(
         serde_json::to_value(&absent)
             .unwrap()
@@ -210,17 +378,11 @@ fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
     );
 
     let medium: Settings =
-        serde_json::from_str(r#"{"openai_codex":{"text_verbosity":"medium","fast_mode":true}}"#)
-            .unwrap();
+        serde_json::from_str(r#"{"openai_codex":{"text_verbosity":"medium"}}"#).unwrap();
     assert_eq!(medium.openai_codex.text_verbosity, TextVerbosity::Medium);
-    assert!(medium.openai_codex.fast_mode);
     assert_eq!(
         serde_json::to_value(&medium).unwrap()["openai_codex"]["text_verbosity"],
         "medium"
-    );
-    assert_eq!(
-        serde_json::to_value(&medium).unwrap()["openai_codex"]["fast_mode"],
-        true
     );
 
     let error =
@@ -231,14 +393,7 @@ fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
 
     let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
     let schema_text = schema.to_string();
-    for value in [
-        "openai_codex",
-        "text_verbosity",
-        "fast_mode",
-        "low",
-        "medium",
-        "high",
-    ] {
+    for value in ["openai_codex", "text_verbosity", "low", "medium", "high"] {
         assert!(
             schema_text.contains(value),
             "schema missing {value}: {schema_text}"
@@ -247,17 +402,17 @@ fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
 }
 
 #[test]
-fn checked_in_settings_schema_contains_fast_mode_boolean_default() {
+fn checked_in_settings_schema_contains_fast_enabled_boolean_default() {
     let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("state")
         .join("settings.schema.json");
     let schema: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(schema_path).unwrap()).unwrap();
-    let fast_mode = schema
-        .pointer("/$defs/OpenAiCodexSettings/properties/fast_mode")
-        .expect("checked-in schema missing OpenAI Codex fast_mode");
-    assert_eq!(fast_mode["type"], "boolean");
-    assert_eq!(fast_mode["default"], false);
+    let enabled = schema
+        .pointer("/$defs/FastSettings/properties/enabled")
+        .expect("checked-in schema missing fast.enabled");
+    assert_eq!(enabled["type"], "boolean");
+    assert_eq!(enabled["default"], false);
 }
 
 #[test]

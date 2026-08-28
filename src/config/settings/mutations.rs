@@ -98,15 +98,15 @@ pub(crate) fn selected_primary_agent(paths: &McPaths) -> anyhow::Result<Option<S
 
 pub(crate) fn fast_mode_enabled(paths: &McPaths) -> anyhow::Result<bool> {
     Ok(read_settings_for_scope(paths, SettingsScope::Global)?
-        .openai_codex
-        .fast_mode)
+        .fast
+        .enabled)
 }
 
 pub(crate) fn set_fast_mode(paths: &McPaths, enabled: bool) -> anyhow::Result<bool> {
     update_settings_for_scope_preserving_unknown_top_level_fields(
         paths,
         SettingsScope::Global,
-        |settings| settings.openai_codex.fast_mode = enabled,
+        |settings| settings.fast.enabled = enabled,
     )?;
     Ok(enabled)
 }
@@ -117,8 +117,8 @@ pub(crate) fn toggle_fast_mode(paths: &McPaths) -> anyhow::Result<bool> {
         paths,
         SettingsScope::Global,
         |settings| {
-            enabled = !settings.openai_codex.fast_mode;
-            settings.openai_codex.fast_mode = enabled;
+            enabled = !settings.fast.enabled;
+            settings.fast.enabled = enabled;
         },
     )?;
     Ok(enabled)

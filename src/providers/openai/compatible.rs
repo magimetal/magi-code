@@ -36,6 +36,7 @@ pub struct OpenAiCompatibleProvider<T> {
     reasoning_protocol: CustomReasoningProtocol,
     max_output_tokens: Option<u64>,
     supports_text_verbosity: bool,
+    service_tier: Option<String>,
 }
 
 impl<T: fmt::Debug> fmt::Debug for OpenAiCompatibleProvider<T> {
@@ -75,12 +76,17 @@ impl<T> OpenAiCompatibleProvider<T> {
             reasoning_protocol: CustomReasoningProtocol::GptLike,
             max_output_tokens: None,
             supports_text_verbosity: false,
+            service_tier: None,
             transport,
         }
     }
 
     pub fn with_text_verbosity_support(mut self, supported: bool) -> Self {
         self.supports_text_verbosity = supported;
+        self
+    }
+    pub(crate) fn with_service_tier(mut self, service_tier: Option<String>) -> Self {
+        self.service_tier = service_tier.filter(|tier| !tier.trim().is_empty());
         self
     }
     pub fn with_reasoning_protocol(
@@ -94,7 +100,7 @@ impl<T> OpenAiCompatibleProvider<T> {
     }
 
     pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
-        let (url, body) = if self.use_responses_endpoint {
+        let (url, mut body) = if self.use_responses_endpoint {
             (
                 self.responses_url.clone(),
                 openai_compatible_responses_body_with_support(
@@ -116,6 +122,9 @@ impl<T> OpenAiCompatibleProvider<T> {
                 ),
             )
         };
+        if let Some(service_tier) = self.service_tier.as_deref() {
+            body["service_tier"] = serde_json::json!(service_tier);
+        }
         HttpRequest {
             method: "POST".to_string(),
             url,
@@ -151,6 +160,10 @@ impl<T> OpenAiCompatibleProvider<T> {
 }
 
 impl<T: HttpTransport + Send + Sync> Provider for OpenAiCompatibleProvider<T> {
+    fn requested_service_tier(&self) -> Option<&str> {
+        self.service_tier.as_deref()
+    }
+
     fn stream_cancellable(
         &self,
         request: ProviderRequest,

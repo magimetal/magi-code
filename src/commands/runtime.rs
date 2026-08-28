@@ -61,12 +61,14 @@ pub(crate) fn fast_mode_status(
     effective: bool,
 ) -> String {
     if !enabled {
-        return "Fast mode is off.".to_string();
+        return "Fast mode off. Magi-code will not request Fast processing.".to_string();
     }
     if effective {
-        format!("Fast mode is on: {provider}/{model} uses Fast.")
+        format!(
+            "Fast mode on. {provider}/{model} will request Fast processing.\nEligible requests may have higher provider pricing."
+        )
     } else {
-        format!("Fast mode is on, but {provider}/{model} uses Standard.")
+        format!("Fast remains on, but {provider}/{model} has no configured Fast support.")
     }
 }
 

@@ -165,16 +165,13 @@ fn prompt_metadata_title_with_theme(
             spans.push(hotkey_span_with_theme(theme, "[Alt-M]"));
             spans.push(Span::styled(" ", muted));
         }
-        if state.fast_mode_rainbow_active() {
+        let rainbow_active = state.fast_mode_rainbow_active();
+        if rainbow_active {
             spans.extend(fast_mode_rainbow_spans(
                 &model_metadata,
                 state.fast_mode_rainbow_phase,
                 muted,
                 theme,
-            ));
-            spans.push(Span::styled(
-                format!(" ({})", state.thinking_label()),
-                muted,
             ));
         } else {
             let model_style = if state.fast_mode_effective {
@@ -183,11 +180,28 @@ fn prompt_metadata_title_with_theme(
                 muted
             };
             spans.push(Span::styled(model_metadata, model_style));
-            spans.push(Span::styled(
-                format!(" ({})", state.thinking_label()),
-                muted,
-            ));
         }
+        spans.push(Span::styled(
+            format!(" ({})", state.thinking_label()),
+            muted,
+        ));
+        let fast_display_state =
+            state.fast_display_state(state.fast_mode_enabled, &state.fast_mode_request_state);
+        spans.push(Span::styled(PADDED_INLINE_SEPARATOR, muted));
+        let fast_state_is_inactive = matches!(
+            &fast_display_state,
+            crate::tui::state::FastDisplayState::Off
+                | crate::tui::state::FastDisplayState::Unavailable
+        );
+        let fast_style = if rainbow_active || fast_state_is_inactive {
+            muted
+        } else {
+            theme.fast_mode_label(state.color_enabled)
+        };
+        spans.push(Span::styled(
+            format!("Fast: {}", fast_display_state.label()),
+            fast_style,
+        ));
         spans.push(Span::styled(" ", muted));
         spans.push(hotkey_span_with_theme(theme, "[Alt-T]"));
     }
@@ -396,6 +410,9 @@ mod tests {
             provider_ready: true,
             color_enabled: true,
             fast_mode_enabled: true,
+            fast_mode_request_state: crate::fast::FastRequestState::Fast {
+                service_tier: "priority".to_string(),
+            },
             fast_mode_effective: true,
             fast_mode_rainbow_phase: phase,
             ..Default::default()
@@ -451,7 +468,7 @@ mod tests {
         assert!(!contains_text(&buffer, "Bash Mode"));
     }
     #[test]
-    fn prompt_metadata_provider_only_output_remains_unchanged() {
+    fn prompt_metadata_provider_only_output_shows_fast_state() {
         let state = MissionControlState {
             provider: "openai-codex".to_string(),
             model: "gpt-5.5".to_string(),
@@ -461,7 +478,7 @@ mod tests {
 
         assert_eq!(
             metadata_text(&state),
-            " [Alt-M] openai-codex/gpt-5.5 (default) [Alt-T] "
+            " [Alt-M] openai-codex/gpt-5.5 (default) • Fast: Off [Alt-T] "
         );
     }
 
@@ -492,7 +509,7 @@ mod tests {
 
         let text = metadata_text(&state);
         assert!(!text.contains("[Alt-M]"));
-        assert!(text.contains("openai-codex/gpt-5.5 (default) [Alt-T]"));
+        assert!(text.contains("openai-codex/gpt-5.5 (default) • Fast: WillRequest [Alt-T]"));
         assert!(state.fast_mode_rainbow_active());
     }
 
@@ -588,7 +605,7 @@ mod tests {
         );
         assert_eq!(
             metadata_text(&state),
-            " Ctx   3%/100k • [Alt-M] e\u{301}/👩‍💻 (default) [Alt-T] "
+            " Ctx   3%/100k • [Alt-M] e\u{301}/👩‍💻 (default) • Fast: WillRequest [Alt-T] "
         );
         let muted = MissionControlTheme::default().muted(state.is_prompt_focused());
         assert_eq!(
@@ -667,7 +684,7 @@ mod tests {
         assert!(label.style.add_modifier.contains(Modifier::UNDERLINED));
         assert_eq!(
             metadata_text(&state),
-            " [Alt-M] openai-codex/gpt-5.5 (default) [Alt-T] "
+            " [Alt-M] openai-codex/gpt-5.5 (default) • Fast: WillRequest [Alt-T] "
         );
     }
 }

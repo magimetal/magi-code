@@ -683,6 +683,7 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
     let custom = crate::config::CustomProviderConfig {
         label: "Old Local AI".to_string(),
         base_url: "http://localhost:8080/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: None,
         models_dev_provider: Some("local-models".to_string()),
         use_responses_endpoint: true,

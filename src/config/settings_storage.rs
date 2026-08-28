@@ -60,9 +60,7 @@ pub(super) fn ensure_settings_schema_files<T>(
     })
 }
 
-pub(super) fn read_merged_settings_json(
-    paths: &McPaths,
-) -> anyhow::Result<(serde_json::Value, bool)> {
+pub(super) fn read_merged_settings_json(paths: &McPaths) -> anyhow::Result<serde_json::Value> {
     let raw = read_settings_json_or_empty(&paths.settings_file)?;
     merge_local_settings_json(paths, raw)
 }
@@ -70,27 +68,37 @@ pub(super) fn read_merged_settings_json(
 pub(super) fn merge_local_settings_json(
     paths: &McPaths,
     mut raw: serde_json::Value,
-) -> anyhow::Result<(serde_json::Value, bool)> {
-    let global_fast_mode = raw
-        .get("openai_codex")
-        .and_then(serde_json::Value::as_object)
-        .and_then(|openai_codex| openai_codex.get("fast_mode"))
-        .map(|value| serde_json::from_value::<bool>(value.clone()))
-        .transpose()?
-        .unwrap_or(false);
-    let local_path = paths
+) -> anyhow::Result<serde_json::Value> {
+    let global_fast = raw.get("fast").cloned();
+    if let Some(local_path) = paths
         .local_settings_file
         .as_ref()
         .filter(|path| path.exists())
-        .unwrap_or(&paths.project_settings_file);
-    if local_path.exists() {
+        .or_else(|| {
+            paths
+                .project_settings_file
+                .exists()
+                .then_some(&paths.project_settings_file)
+        })
+    {
         let mut local = read_settings_json_or_empty(local_path)?;
         if let Some(local_object) = local.as_object_mut() {
             local_object.remove("appearance");
+            local_object.remove("fast");
         }
         deep_merge_json(&mut raw, &local);
     }
-    Ok((raw, global_fast_mode))
+    if let Some(object) = raw.as_object_mut() {
+        match global_fast {
+            Some(global_fast) => {
+                object.insert("fast".to_string(), global_fast);
+            }
+            None => {
+                object.remove("fast");
+            }
+        }
+    }
+    Ok(raw)
 }
 
 pub(super) fn update_settings_json(

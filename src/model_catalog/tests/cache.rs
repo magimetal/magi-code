@@ -124,6 +124,7 @@ fn custom_provider_cache_rejects_legacy_none_fingerprint_for_provider_id_fallbac
     let custom = CustomProviderConfig {
         label: "OpenAI Compatible".to_string(),
         base_url: "https://api.openai.com/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
         models_dev_provider: None,
         use_responses_endpoint: false,
@@ -155,6 +156,7 @@ fn custom_provider_cache_rejects_old_openai_base_namespace_when_provider_id_diff
     let custom = CustomProviderConfig {
         label: "OpenAI Compatible".to_string(),
         base_url: "https://api.openai.com/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
         models_dev_provider: None,
         use_responses_endpoint: false,

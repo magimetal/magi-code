@@ -239,6 +239,21 @@ impl AgentOutputSink for SubagentActivitySink {
                 source,
                 request_sequence,
             }),
+            OutputEvent::FastObservation {
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                request_sequence,
+                run_order,
+            } => self.activity_event(ActivityEvent::FastObservation {
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                request_sequence,
+                run_order,
+            }),
             OutputEvent::ThinkingSummaryDelta { .. } => Ok(()),
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }

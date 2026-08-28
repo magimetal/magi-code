@@ -6,6 +6,7 @@ use crate::{
     agent::steering::AgentSteering,
     config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
     context::ContextBudget,
+    fast::FastWorkload,
     output::{HookContextMetadata, InvocationMode, OutputEvent, ToolDispatchContext},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
     providers::{
@@ -19,7 +20,7 @@ use serde_json::json;
 use std::{
     collections::HashSet,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::AtomicU64},
 };
 mod auto_compaction;
 mod preparation;
@@ -50,6 +51,27 @@ fn reborrow_output_sink<'a>(
         Some(sink) => Some(&mut **sink),
         None => None,
     }
+}
+
+fn emit_compaction_fast_observation(
+    output_sink: &mut Option<&mut dyn crate::agent::AgentOutputSink>,
+    result: &crate::compaction::CompactionResult,
+    request_sequence: &AtomicU64,
+) -> anyhow::Result<()> {
+    let Some(requested_service_tier) = result.requested_service_tier.as_deref() else {
+        return Ok(());
+    };
+    let Some(sink) = output_sink.as_deref_mut() else {
+        return Ok(());
+    };
+    sink.output_event(OutputEvent::FastObservation {
+        provider_id: result.provider.clone(),
+        model: result.model.clone(),
+        requested_service_tier: requested_service_tier.to_string(),
+        outcome: result.fast_outcome.clone(),
+        request_sequence: super::next_request_sequence(request_sequence),
+        run_order: None,
+    })
 }
 
 pub(crate) const AUTO_COMPACTION_DIAGNOSTIC_MAX_CHARS: usize = 512;
@@ -210,6 +232,7 @@ fn custom_provider_from_config<T>(
     api_key: Option<String>,
     custom: &CustomProviderConfig,
     transport: T,
+    fast: crate::fast::FastRequestState,
 ) -> OpenAiCompatibleProvider<T> {
     OpenAiCompatibleProvider::custom(
         provider_id.to_string(),
@@ -224,21 +247,40 @@ fn custom_provider_from_config<T>(
         custom.reasoning_protocol,
         crate::model_catalog::cached_model_max_output_tokens(paths, provider_id, model),
     )
+    .with_service_tier(fast.service_tier().map(str::to_string))
 }
 
+#[cfg(test)]
 pub(crate) fn provider_from_selection_with_settings(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+    cwd: &Path,
+    settings: &Settings,
+) -> Result<Arc<dyn Provider>> {
+    provider_from_selection_with_settings_for_workload(
+        config,
+        selection,
+        cwd,
+        settings,
+        FastWorkload::Primary,
+    )
+}
+pub(crate) fn provider_from_selection_with_settings_for_workload(
     config: &EffectiveConfig,
     selection: &ProviderSelection,
     _cwd: &Path,
     settings: &Settings,
+    workload: FastWorkload,
 ) -> Result<Arc<dyn Provider>> {
     let selected_custom_provider = supported_custom_provider(config, selection)?;
-    let codex_service_tier =
-        if selection.provider == OPENAI_CODEX_PROVIDER && settings.openai_codex.fast_mode {
-            crate::model_catalog::cached_codex_fast_service_tier(&config.paths, &selection.model)
-        } else {
-            None
-        };
+    let fast = crate::fast::resolve_fast_capability(
+        settings,
+        &selection.provider,
+        &selection.model,
+        &config.paths,
+        selected_custom_provider,
+        workload,
+    );
     let auth = config.require_auth()?;
     match (selection.provider.as_str(), auth) {
         (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => {
@@ -250,7 +292,7 @@ pub(crate) fn provider_from_selection_with_settings(
                     account_id,
                     ReqwestHttpTransport,
                 )
-                .with_service_tier(codex_service_tier)
+                .with_service_tier(fast.service_tier().map(str::to_string))
                 .with_auth_refresh(move |cancellation| {
                     cancellation.check()?;
                     let ProviderCredential::OAuth { access, account_id } =
@@ -316,6 +358,7 @@ pub(crate) fn provider_from_selection_with_settings(
                 Some(key),
                 custom,
                 ReqwestHttpTransport,
+                fast.clone(),
             )))
         }
         (provider_id, ProviderCredential::NoAuth) => {
@@ -329,6 +372,7 @@ pub(crate) fn provider_from_selection_with_settings(
                 None,
                 custom,
                 ReqwestHttpTransport,
+                fast,
             )))
         }
         (provider_id, ProviderCredential::OAuth { .. }) => anyhow::bail!(
@@ -648,6 +692,7 @@ mod primary_agent_tests {
         let chat = CustomProviderConfig {
             label: "Chat Provider".to_string(),
             base_url: "https://chat.example/v1".to_string(),
+            fast_mode: None,
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: false,
@@ -658,6 +703,7 @@ mod primary_agent_tests {
         let responses = CustomProviderConfig {
             label: "Responses Provider".to_string(),
             base_url: "https://responses.example/v1".to_string(),
+            fast_mode: None,
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: true,
@@ -677,6 +723,7 @@ mod primary_agent_tests {
             None,
             &chat,
             NoopTransport,
+            crate::fast::FastRequestState::Standard,
         )
         .build_http_request(&request);
         let responses_http = custom_provider_from_config(
@@ -686,6 +733,7 @@ mod primary_agent_tests {
             None,
             &responses,
             NoopTransport,
+            crate::fast::FastRequestState::Standard,
         )
         .build_http_request(&request);
 
@@ -704,6 +752,7 @@ mod primary_agent_tests {
         let custom = CustomProviderConfig {
             label: "Anthropic-like".to_string(),
             base_url: "https://provider.example/v1".to_string(),
+            fast_mode: None,
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: false,
@@ -747,6 +796,7 @@ mod primary_agent_tests {
                 None,
                 &custom,
                 NoopTransport,
+                crate::fast::FastRequestState::Standard,
             )
             .build_http_request(&request)
             .body;
@@ -887,14 +937,14 @@ mod primary_agent_tests {
         };
 
         let mut settings = Settings::default();
-        settings.openai_codex.fast_mode = true;
+        settings.fast.enabled = true;
         let provider =
             provider_from_selection_with_settings(&config, &selection, temp.path(), &settings)
                 .unwrap();
         assert_eq!(provider.service_tier_for_test(), Some("priority"));
 
         crate::config::set_fast_mode(&paths, true).unwrap();
-        settings.openai_codex.fast_mode = false;
+        settings.fast.enabled = false;
         let provider =
             provider_from_selection_with_settings(&config, &selection, temp.path(), &settings)
                 .unwrap();
@@ -907,7 +957,7 @@ mod primary_agent_tests {
             provider: OPENAI_CODEX_PROVIDER.to_string(),
             model: "gpt-5.3".to_string(),
         };
-        settings.openai_codex.fast_mode = true;
+        settings.fast.enabled = true;
         let provider = provider_from_selection_with_settings(
             &config,
             &unsupported_selection,

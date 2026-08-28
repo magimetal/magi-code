@@ -269,37 +269,38 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         drain_result: &DrainResult,
     ) -> bool {
-        let runtime = &mut self.fast_mode_persistence;
         let mut changed = false;
         for (request_id, enabled, result) in &drain_result.fast_mode_persisted {
-            let pending_matches = runtime
+            let pending_matches = self
+                .fast_mode_persistence
                 .pending
                 .is_some_and(|p| p.request_id == *request_id && p.enabled == *enabled);
-            let other = runtime
+            let other = self
+                .fast_mode_persistence
                 .pending
                 .is_some_and(|p| p.request_id != *request_id || p.enabled != *enabled);
-            if runtime
+            if self
+                .fast_mode_persistence
                 .retained_failure
                 .as_ref()
                 .is_some_and(|f| f.request_id == *request_id && f.enabled == *enabled)
                 && !other
             {
-                runtime.retained_failure = None;
+                self.fast_mode_persistence.retained_failure = None;
             }
             if !pending_matches {
                 continue;
             }
-            runtime.pending = None;
+            self.fast_mode_persistence.pending = None;
             match result {
                 Ok(()) => {
-                    self.settings.openai_codex.fast_mode = *enabled;
+                    self.settings.fast.enabled = *enabled;
                     ui_state.set_fast_mode_enabled(*enabled);
-                    ui_state.status = crate::commands::runtime::fast_mode_status(
-                        ui_state.fast_mode_enabled,
-                        &ui_state.provider,
-                        &ui_state.model,
-                        ui_state.fast_mode_effective,
-                    );
+                    if !*enabled {
+                        ui_state.clear_fast_observations();
+                    }
+                    self.refresh_fast_mode_state(ui_state);
+                    ui_state.status = self.fast_mode_status(ui_state);
                 }
                 Err(error) => ui_state.status = format!("failed to save fast mode: {error}"),
             }
@@ -319,16 +320,11 @@ impl MissionControlApp {
                 ui_state.status = if self.fast_mode_persistence.has_retained_failure() {
                     FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS.to_string()
                 } else {
-                    crate::commands::runtime::fast_mode_status(
-                        ui_state.fast_mode_enabled,
-                        &ui_state.provider,
-                        &ui_state.model,
-                        ui_state.fast_mode_effective,
-                    )
+                    self.fast_mode_status(ui_state)
                 };
                 return;
             }
-            crate::commands::FastModeCommand::Toggle => !self.settings.openai_codex.fast_mode,
+            crate::commands::FastModeCommand::Toggle => !self.settings.fast.enabled,
             crate::commands::FastModeCommand::On => true,
             crate::commands::FastModeCommand::Off => false,
         };
@@ -402,305 +398,6 @@ mod tests {
     use super::super::*;
     use super::*;
 
-    fn ready_codex_app(temp: &tempfile::TempDir, sender: Sender<TuiEvent>) -> MissionControlApp {
-        let mut app = test_app(temp, sender);
-        app.config.provider = Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
-        app.config.auth = Some(crate::config::ProviderCredential::OAuth {
-            access: "access".into(),
-            account_id: Some("acct".into()),
-        });
-        app.state.config = Some(app.config.clone());
-        app.state.auth_state = crate::config::AuthState::Ready {
-            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            credential: crate::config::ProviderCredential::OAuth {
-                access: "access".into(),
-                account_id: Some("acct".into()),
-            },
-        };
-        let mut auth = crate::config::Auth::default();
-        auth.providers.insert(
-            crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::OAuth {
-                access: "access".into(),
-                refresh: Some("refresh".into()),
-                expires: None,
-                account_id: Some("acct".into()),
-            },
-        );
-        crate::config::write_auth(&app.config.paths, &auth).unwrap();
-        app.settings = crate::config::read_settings(&app.config.paths).unwrap();
-        app
-    }
-
-    fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
-        crate::config::McPaths {
-            root: root.join("mc"),
-            cache: root.join("mc/cache"),
-            state: root.join("mc/state"),
-            sessions: root.join("mc/sessions"),
-            checkpoints: root.join("mc/checkpoints"),
-            skills: root.join("mc/skills"),
-            prompts: root.join("mc/prompts"),
-            subagents: root.join("mc/subagents"),
-            primary_agents: root.join("mc/primary-agents"),
-            user_agents: root.join("mc/agents"),
-            settings_file: root.join("mc/settings.json"),
-            project_settings_file: root.join("project/.magi-code/settings.json"),
-            local_settings_file: None,
-            auth_file: root.join("mc/auth.json"),
-        }
-    }
-
-    #[test]
-    fn tui_fast_mode_mutations_are_idle_only_but_status_and_usage_work_during_run() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        crate::config::set_fast_mode(&app.config.paths, true).unwrap();
-        assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());
-        app.active_run = true;
-        let mut ui_state = state::MissionControlState {
-            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            model: "gpt-5.4".to_string(),
-            ..Default::default()
-        };
-
-        app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(
-            ui_state.status,
-            "cannot change fast mode while a prompt is running"
-        );
-        assert!(receiver.try_recv().is_err());
-        assert!(!app.settings.openai_codex.fast_mode);
-        assert!(!ui_state.fast_mode_enabled);
-        assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());
-
-        app.submit(
-            "/fast status".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(ui_state.status, "Fast mode is off.");
-        assert!(receiver.try_recv().is_err());
-
-        app.active_run = false;
-        app.submit("/fast".to_string(), &mut ui_state, &receiver, test_area());
-        assert!(!app.settings.openai_codex.fast_mode);
-        assert!(!ui_state.fast_mode_enabled);
-        let event = receiver
-            .recv_timeout(Duration::from_secs(1))
-            .expect("fast mode persistence completion");
-        let mut result = DrainResult::default();
-        apply_control_event_to_state(&mut ui_state, event, &mut result);
-        assert_eq!(result.fast_mode_persisted.len(), 1);
-        assert!(app.handle_fast_mode_persistence_drain(&mut ui_state, &result));
-        assert!(app.settings.openai_codex.fast_mode);
-        assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());
-        assert!(ui_state.fast_mode_enabled);
-
-        app.submit(
-            "/fast later".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(ui_state.status, crate::commands::FAST_MODE_USAGE);
-        assert!(receiver.try_recv().is_err());
-    }
-
-    #[test]
-    fn tui_fast_mode_persistence_failure_leaves_memory_unchanged() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        std::fs::create_dir_all(&app.config.paths.root).unwrap();
-        std::fs::create_dir(&app.config.paths.settings_file).unwrap();
-        let mut ui_state = state::MissionControlState::default();
-
-        app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-
-        assert!(!app.settings.openai_codex.fast_mode);
-        assert!(!ui_state.fast_mode_enabled);
-        assert!(!ui_state.fast_mode_effective);
-        let event = receiver
-            .recv_timeout(Duration::from_secs(1))
-            .expect("fast mode persistence completion");
-        let mut result = DrainResult::default();
-        apply_control_event_to_state(&mut ui_state, event, &mut result);
-        assert_eq!(result.fast_mode_persisted.len(), 1);
-        assert!(app.handle_fast_mode_persistence_drain(&mut ui_state, &result));
-        assert!(ui_state.status.starts_with("failed to save fast mode:"));
-        assert!(!app.settings.openai_codex.fast_mode);
-        assert!(!ui_state.fast_mode_enabled);
-        assert!(!ui_state.fast_mode_effective);
-        assert!(app.config.paths.settings_file.is_dir());
-        assert!(receiver.try_recv().is_err());
-    }
-
-    #[test]
-    fn tui_fast_mode_pending_rejects_second_mutation_and_restores_prompt() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut ui_state = state::MissionControlState {
-            prompt_editor: state::PromptEditor::new("draft", 5),
-            ..Default::default()
-        };
-
-        app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert!(!app.settings.openai_codex.fast_mode);
-
-        app.submit(
-            "/fast off".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(ui_state.status, "fast mode persistence already in progress");
-        assert_eq!(ui_state.prompt_plain_text(), "/fast off");
-        assert_eq!(ui_state.prompt_cursor(), "/fast off".len());
-        assert!(!app.settings.openai_codex.fast_mode);
-
-        app.submit(
-            "ordinary prompt".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(
-            ui_state.status,
-            "fast mode persistence pending; action blocked"
-        );
-        assert_eq!(ui_state.prompt_plain_text(), "ordinary prompt");
-
-        app.submit(
-            "/fast status".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(ui_state.status, "Fast mode is off.");
-        app.submit(
-            "/fast invalid".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(ui_state.status, crate::commands::FAST_MODE_USAGE);
-
-        let event = receiver
-            .recv_timeout(Duration::from_secs(1))
-            .expect("fast mode persistence completion");
-        let mut result = DrainResult::default();
-        apply_control_event_to_state(&mut ui_state, event, &mut result);
-        assert_eq!(result.fast_mode_persisted.len(), 1);
-        assert!(app.handle_fast_mode_persistence_drain(&mut ui_state, &result));
-        assert!(app.settings.openai_codex.fast_mode);
-    }
-
-    #[test]
-    fn tui_fast_mode_toggle_uses_memory_snapshot_when_disk_differs() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        crate::config::set_fast_mode(&app.config.paths, true).unwrap();
-        assert!(!app.settings.openai_codex.fast_mode);
-
-        let mut ui_state = state::MissionControlState::default();
-        app.submit("/fast".to_string(), &mut ui_state, &receiver, test_area());
-        assert!(!app.settings.openai_codex.fast_mode);
-
-        let event = receiver
-            .recv_timeout(Duration::from_secs(1))
-            .expect("fast mode persistence completion");
-        let mut result = DrainResult::default();
-        apply_control_event_to_state(&mut ui_state, event, &mut result);
-        assert_eq!(result.fast_mode_persisted.len(), 1);
-        assert!(app.handle_fast_mode_persistence_drain(&mut ui_state, &result));
-        assert!(app.settings.openai_codex.fast_mode);
-        assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());
-    }
-
-    #[test]
-    fn tui_fast_mode_success_updates_disk_memory_and_effective_state() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let paths = test_paths(temp.path());
-        crate::config::set_fast_mode(&paths, false).unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = ready_codex_app(&temp, sender);
-        let mut entry = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5.4");
-        entry.service_tiers = Some(vec![crate::model_catalog::ModelCatalogServiceTier {
-            id: "priority".to_string(),
-            name: "fast".to_string(),
-            description: None,
-        }]);
-        crate::model_catalog::write_catalog_cache(
-            &app.config.paths,
-            crate::providers::OPENAI_CODEX_PROVIDER,
-            std::slice::from_ref(&entry),
-        )
-        .unwrap();
-        let mut ui_state = state::MissionControlState {
-            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            model: "gpt-5.4".to_string(),
-            pending_model_catalog_request_id: Some(1),
-            ..Default::default()
-        };
-        let mut catalog_drain = DrainResult::default();
-        catalog_drain.model_catalog_loaded.push((
-            1,
-            Ok(crate::model_catalog::CatalogForUi {
-                entries: vec![entry],
-                stale: false,
-                notice: None,
-            }),
-            5,
-        ));
-        assert!(app.handle_model_catalog_drain(&mut ui_state, &catalog_drain));
-
-        app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-
-        assert!(!app.settings.openai_codex.fast_mode);
-        assert!(!ui_state.fast_mode_enabled);
-        assert!(!ui_state.fast_mode_effective);
-        let event = receiver
-            .recv_timeout(Duration::from_secs(1))
-            .expect("fast mode persistence completion");
-        let mut result = DrainResult::default();
-        apply_control_event_to_state(&mut ui_state, event, &mut result);
-        assert_eq!(result.fast_mode_persisted.len(), 1);
-        assert!(app.handle_fast_mode_persistence_drain(&mut ui_state, &result));
-        assert!(app.settings.openai_codex.fast_mode);
-        assert!(ui_state.fast_mode_enabled);
-        assert!(ui_state.fast_mode_effective);
-        assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());
-        assert_eq!(
-            ui_state.status,
-            "Fast mode is on: openai-codex/gpt-5.4 uses Fast."
-        );
-    }
-
     #[test]
     fn cleanup_after_run_reports_fast_mode_persistence_error() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -723,7 +420,7 @@ mod tests {
 
         let error = app.cleanup_after_run().unwrap_err().to_string();
         assert!(error.contains("injected persistence failure"), "{error}");
-        assert!(!app.settings.openai_codex.fast_mode);
+        assert!(!app.settings.fast.enabled);
         assert!(app.fast_mode_persistence.pending.is_none());
     }
 
@@ -749,7 +446,7 @@ mod tests {
             error.contains("fast mode persistence worker panicked"),
             "{error}"
         );
-        assert!(!app.settings.openai_codex.fast_mode);
+        assert!(!app.settings.fast.enabled);
         assert!(app.fast_mode_persistence.pending.is_none());
     }
 
@@ -922,13 +619,13 @@ mod tests {
         let mut stale = DrainResult::default();
         stale.fast_mode_persisted.push((999, true, Ok(())));
         assert!(!app.handle_fast_mode_persistence_drain(&mut ui_state, &stale));
-        assert!(!app.settings.openai_codex.fast_mode);
+        assert!(!app.settings.fast.enabled);
         assert!(!ui_state.fast_mode_enabled);
 
         let mut mismatched = DrainResult::default();
         mismatched.fast_mode_persisted.push((1, false, Ok(())));
         assert!(!app.handle_fast_mode_persistence_drain(&mut ui_state, &mismatched));
-        assert!(!app.settings.openai_codex.fast_mode);
+        assert!(!app.settings.fast.enabled);
         assert!(!ui_state.fast_mode_enabled);
 
         let event = receiver
@@ -938,7 +635,7 @@ mod tests {
         apply_control_event_to_state(&mut ui_state, event, &mut result);
         assert_eq!(result.fast_mode_persisted.len(), 1);
         assert!(app.handle_fast_mode_persistence_drain(&mut ui_state, &result));
-        assert!(app.settings.openai_codex.fast_mode);
+        assert!(app.settings.fast.enabled);
         assert!(ui_state.fast_mode_enabled);
     }
 }

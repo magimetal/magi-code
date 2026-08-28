@@ -180,6 +180,10 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
     fn service_tier_for_test(&self) -> Option<&str> {
         self.service_tier.as_deref()
     }
+    fn requested_service_tier(&self) -> Option<&str> {
+        self.service_tier.as_deref()
+    }
+
     fn stream_cancellable(
         &self,
         request: ProviderRequest,

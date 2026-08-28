@@ -72,10 +72,8 @@ pub(crate) fn load_startup_config_with_settings(
             (document, session_settings)
         }
         Some((global_raw, _, _)) => {
-            let (raw, global_fast_mode) = merge_local_settings_json(&paths, global_raw)?;
-            let (mut document, session_settings) =
-                parse_settings_document_with_session_settings(raw)?;
-            document.settings.openai_codex.fast_mode = global_fast_mode;
+            let raw = merge_local_settings_json(&paths, global_raw)?;
+            let (document, session_settings) = parse_settings_document_with_session_settings(raw)?;
             (document, session_settings)
         }
         None => read_settings_document_with_session_settings(&paths)?,
@@ -108,9 +106,8 @@ pub(crate) fn read_settings_document(paths: &McPaths) -> anyhow::Result<Settings
 pub(super) fn read_settings_document_with_session_settings(
     paths: &McPaths,
 ) -> anyhow::Result<(SettingsDocument, SessionSettings)> {
-    let (raw, global_fast_mode) = read_merged_settings_json(paths)?;
-    let (mut document, session_settings) = parse_settings_document_with_session_settings(raw)?;
-    document.settings.openai_codex.fast_mode = global_fast_mode;
+    let raw = read_merged_settings_json(paths)?;
+    let (document, session_settings) = parse_settings_document_with_session_settings(raw)?;
     Ok((document, session_settings))
 }
 
@@ -175,6 +172,8 @@ pub(super) fn update_raw_from_settings(
     settings: &Settings,
     scope: SettingsScope,
 ) -> anyhow::Result<()> {
+    let fast =
+        group_value_preserving_unknowns_except(raw, "fast", &settings.fast, KNOWN_FAST_KEYS)?;
     let openai_codex = group_value_preserving_unknowns_except(
         raw,
         "openai_codex",
@@ -200,6 +199,7 @@ pub(super) fn update_raw_from_settings(
     let provider_stream = serde_json::to_value(&settings.provider_stream)?;
     let ttsr = serde_json::to_value(&settings.ttsr)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
+    let preserve_fast = raw_group_has_unknown_fields(raw, "fast", KNOWN_FAST_KEYS);
     let preserve_openai_codex =
         raw_group_has_unknown_fields(raw, "openai_codex", KNOWN_OPENAI_CODEX_KEYS);
     let preserve_tools = raw_group_has_unknown_fields(raw, "tools", KNOWN_TOOL_KEYS);
@@ -219,6 +219,15 @@ pub(super) fn update_raw_from_settings(
         object.remove("selected_model");
     } else {
         object.insert("selected_model".to_string(), selected_model);
+    }
+    if scope == SettingsScope::Global {
+        if settings.fast.is_default() && !preserve_fast {
+            object.remove("fast");
+        } else {
+            object.insert("fast".to_string(), fast);
+        }
+    } else {
+        object.remove("fast");
     }
     if settings.openai_codex.is_default() && !preserve_openai_codex {
         object.remove("openai_codex");
@@ -358,6 +367,7 @@ pub(super) fn preserve_explicit_empty_disabled_list(
     })
 }
 
+pub(super) const KNOWN_FAST_KEYS: &[&str] = &["enabled"];
 pub(super) const KNOWN_OPENAI_CODEX_KEYS: &[&str] = &["text_verbosity", "fast_mode"];
 pub(super) const KNOWN_TOOL_KEYS: &[&str] = &[
     "read",

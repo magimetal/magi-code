@@ -708,6 +708,7 @@ mod tests {
             crate::config::CustomProviderConfig {
                 label: "Local AI".to_string(),
                 base_url: "http://localhost:8080/v1".to_string(),
+                fast_mode: None,
                 api_key_env_var: None,
                 models_dev_provider: None,
                 use_responses_endpoint: false,

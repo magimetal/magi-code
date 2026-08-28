@@ -59,6 +59,7 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
                     CustomProviderConfig {
                         label: "Provider A".to_string(),
                         base_url: provider_a_url,
+                        fast_mode: None,
                         api_key_env_var: None,
                         models_dev_provider: Some("provider-a-meta".to_string()),
                         use_responses_endpoint: false,
@@ -72,6 +73,7 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
                     CustomProviderConfig {
                         label: "Provider B".to_string(),
                         base_url: provider_b_url,
+                        fast_mode: None,
                         api_key_env_var: None,
                         models_dev_provider: Some("provider-b-meta".to_string()),
                         use_responses_endpoint: false,
@@ -159,6 +161,7 @@ fn aggregated_catalog_loads_custom_providers_in_parallel() {
                     CustomProviderConfig {
                         label: "Provider A".to_string(),
                         base_url: provider_a_url,
+                        fast_mode: None,
                         api_key_env_var: None,
                         models_dev_provider: Some("provider-a-meta".to_string()),
                         use_responses_endpoint: false,
@@ -172,6 +175,7 @@ fn aggregated_catalog_loads_custom_providers_in_parallel() {
                     CustomProviderConfig {
                         label: "Provider B".to_string(),
                         base_url: provider_b_url,
+                        fast_mode: None,
                         api_key_env_var: None,
                         models_dev_provider: Some("provider-b-meta".to_string()),
                         use_responses_endpoint: false,
@@ -244,6 +248,7 @@ fn aggregated_catalog_bounds_custom_provider_worker_concurrency() {
             CustomProviderConfig {
                 label: format!("Provider {index}"),
                 base_url: url,
+                fast_mode: None,
                 api_key_env_var: None,
                 models_dev_provider: None,
                 use_responses_endpoint: false,
@@ -311,6 +316,7 @@ fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
                     CustomProviderConfig {
                         label: "Provider A".to_string(),
                         base_url: provider_a_url,
+                        fast_mode: None,
                         api_key_env_var: None,
                         models_dev_provider: None,
                         use_responses_endpoint: false,
@@ -324,6 +330,7 @@ fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
                     CustomProviderConfig {
                         label: "Provider B".to_string(),
                         base_url: provider_b_url,
+                        fast_mode: None,
                         api_key_env_var: None,
                         models_dev_provider: None,
                         use_responses_endpoint: false,
