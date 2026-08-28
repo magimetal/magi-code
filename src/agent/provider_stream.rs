@@ -173,6 +173,8 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     let mut response_identities = Vec::new();
     let mut reasoning_preview = String::new();
     let mut provider_input_tokens = None;
+    let mut returned_service_tier = None;
+
     let mut projection_tracker = ContextProjectionTracker::new(
         collector.provider_id,
         collector.model,
@@ -406,6 +408,10 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                     )?;
                     response_identities.push(identity);
                 }
+                ProviderEvent::ServiceTier(tier) => {
+                    returned_service_tier = Some(tier);
+                }
+
                 ProviderEvent::Done => {
                     if let Some(event) = projection_tracker.force_event_if_changed()
                         && let Some(sink) = collector.output_sink.as_deref_mut()
@@ -464,6 +470,25 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             ttsr_match: None,
         });
     }
+    let fast_outcome = crate::fast::fast_outcome(
+        provider.requested_service_tier(),
+        returned_service_tier.as_deref(),
+    );
+    // Emit only after the stream and cancellation checks succeeded. The sink is
+    // accepted before the run output is updated, matching assistant-delta ordering.
+    if let Some(requested_service_tier) = provider.requested_service_tier()
+        && let Some(sink) = collector.output_sink.as_deref_mut()
+    {
+        sink.output_event(OutputEvent::FastObservation {
+            provider_id: collector.provider_id.to_string(),
+            model: collector.model.to_string(),
+            requested_service_tier: requested_service_tier.to_string(),
+            outcome: fast_outcome.clone(),
+            request_sequence: collector.request_sequence,
+            run_order: None,
+        })?;
+    }
+    collector.output.fast_outcome = fast_outcome;
     emit_response_identity_diagnostic(
         &response_identities,
         collector.session_persistence,

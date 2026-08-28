@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Unified Fast mode under global `fast.enabled` settings and added validated explicit custom-provider Fast capability metadata. See [ADR-0061](docs/adr/0061-unified-fast-preference-and-custom-provider-capability.md).
+
 ## [0.70.1] - 2026-08-27
 
 ### Changed

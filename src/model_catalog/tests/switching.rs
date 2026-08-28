@@ -412,6 +412,7 @@ fn custom_model_switch_uses_target_fresh_cache_without_live_discovery() {
                     CustomProviderConfig {
                         label: "Local AI".to_string(),
                         base_url: "http://127.0.0.1:1/v1".to_string(),
+                        fast_mode: None,
                         api_key_env_var: None,
                         models_dev_provider: None,
                         use_responses_endpoint: false,
@@ -425,6 +426,7 @@ fn custom_model_switch_uses_target_fresh_cache_without_live_discovery() {
                     CustomProviderConfig {
                         label: "Other AI".to_string(),
                         base_url: "http://127.0.0.1:2/v1".to_string(),
+                        fast_mode: None,
                         api_key_env_var: None,
                         models_dev_provider: None,
                         use_responses_endpoint: false,
@@ -489,6 +491,7 @@ fn custom_provider_missing_env_is_not_selectable_from_stale_cache() {
                 CustomProviderConfig {
                     label: "Local AI".to_string(),
                     base_url: "http://localhost:8080/v1".to_string(),
+                    fast_mode: None,
                     api_key_env_var: Some(env_var.to_string()),
                     models_dev_provider: None,
                     use_responses_endpoint: false,

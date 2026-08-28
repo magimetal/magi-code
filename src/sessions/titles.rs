@@ -97,11 +97,12 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
         job.config.model.as_str(),
     )?;
     let selection = ProviderSelection::from_config(&config)?;
-    let provider = crate::agent::runner::provider_from_selection_with_settings(
+    let provider = crate::agent::runner::provider_from_selection_with_settings_for_workload(
         &config,
         &selection,
         &job.cwd,
         &job.settings,
+        crate::fast::FastWorkload::SessionTitle,
     )?;
     job.cancellation.check()?;
     let Some(title) = generate_title_cancellable_with_verbosity(

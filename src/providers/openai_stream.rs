@@ -277,6 +277,7 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         "openai-compatible"
     };
     let mut request_id = None;
+    let mut attempt_events = AttemptEventBuffer::default();
     let stream_result = transport.stream_json_cancellable_with_response_metadata(
         http_request,
         cancellation,
@@ -300,7 +301,7 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
                 .into());
             }
             for event in outcome.events {
-                on_event(event)?;
+                attempt_events.forward(event, on_event)?;
                 cancellation.check()?;
             }
             cancellation.check()?;
@@ -310,6 +311,7 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     if let Err(error) = stream_result {
         let error =
             incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
+        attempt_events.discard();
         if is_responses {
             emit_response_identity(
                 on_event,
@@ -337,6 +339,7 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         Err(error) => {
             let error =
                 incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
+            attempt_events.discard();
             if is_responses {
                 emit_response_identity(
                     on_event,
@@ -360,15 +363,36 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
             });
         }
     };
-    made_semantic_progress |= !finish_events.is_empty();
+    made_semantic_progress |= finish_events
+        .iter()
+        .any(crate::providers::stream::is_semantic_progress_event);
     for event in finish_events {
-        on_event(event).map_err(|error| StreamAttemptError {
+        attempt_events
+            .forward(event, on_event)
+            .map_err(|error| StreamAttemptError {
+                error,
+                made_semantic_progress,
+                unsafe_recovery_progress,
+                attempts_used: 1,
+            })?;
+    }
+    if let Err(error) = cancellation.check() {
+        attempt_events.discard();
+        return Err(StreamAttemptError {
+            error,
+            made_semantic_progress,
+            unsafe_recovery_progress,
+            attempts_used: 1,
+        });
+    }
+    attempt_events
+        .emit_success(on_event, cancellation)
+        .map_err(|error| StreamAttemptError {
             error,
             made_semantic_progress,
             unsafe_recovery_progress,
             attempts_used: 1,
         })?;
-    }
     if is_responses {
         emit_response_identity(
             on_event,
@@ -385,6 +409,54 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         )?;
     }
     Ok(())
+}
+
+#[derive(Default)]
+struct AttemptEventBuffer {
+    service_tier: Option<String>,
+    pending_done_count: usize,
+}
+
+impl AttemptEventBuffer {
+    fn forward(
+        &mut self,
+        event: ProviderEvent,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        match event {
+            ProviderEvent::ServiceTier(tier) => {
+                self.service_tier = Some(tier);
+                Ok(())
+            }
+            ProviderEvent::Done => {
+                self.pending_done_count = self.pending_done_count.saturating_add(1);
+                Ok(())
+            }
+            event => on_event(event),
+        }
+    }
+
+    fn emit_success(
+        &mut self,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<()> {
+        if let Some(tier) = self.service_tier.take() {
+            on_event(ProviderEvent::ServiceTier(tier))?;
+            cancellation.check()?;
+        }
+        let pending_done_count = std::mem::take(&mut self.pending_done_count);
+        for _ in 0..pending_done_count {
+            on_event(ProviderEvent::Done)?;
+            cancellation.check()?;
+        }
+        Ok(())
+    }
+
+    fn discard(&mut self) {
+        self.service_tier = None;
+        self.pending_done_count = 0;
+    }
 }
 
 fn response_identity(
@@ -699,7 +771,9 @@ mod tests {
 
     enum ScriptStep {
         RateLimit,
+        TierThenRateLimit(&'static str),
         Done,
+        TierAndDone(&'static str),
     }
 
     struct ScriptedTransport {
@@ -740,7 +814,17 @@ mod tests {
             *self.attempts.lock().unwrap() += 1;
             match self.steps.lock().unwrap().pop_front().unwrap() {
                 ScriptStep::RateLimit => Err(rate_limit_error()),
+                ScriptStep::TierThenRateLimit(tier) => {
+                    let chunk = format!("data: {{\"service_tier\":\"{tier}\"}}\n\n");
+                    on_chunk(&chunk)?;
+                    Err(rate_limit_error())
+                }
                 ScriptStep::Done => on_chunk("data: [DONE]\n\n"),
+                ScriptStep::TierAndDone(tier) => {
+                    let chunk =
+                        format!("data: {{\"service_tier\":\"{tier}\"}}\n\ndata: [DONE]\n\n");
+                    on_chunk(&chunk)
+                }
             }
         }
         fn stream_json_cancellable_with_semantic_deadline(
@@ -1083,6 +1167,80 @@ mod tests {
             ]
         );
         assert_eq!(events, vec![ProviderEvent::Done]);
+    }
+
+    #[test]
+    fn retry_discards_service_tier_from_failed_attempt() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::TierThenRateLimit("priority"),
+            ScriptStep::Done,
+        ]);
+        let mut events = Vec::new();
+
+        stream_with_transport_attempt_result_with_parser_and_sleep::<
+            ScriptedTransport,
+            crate::providers::stream::StreamParser,
+            _,
+        >(
+            &transport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            crate::providers::stream::StreamParser::default(),
+            0,
+            &mut |event| {
+                events.push(event);
+                Ok(())
+            },
+            &mut |_, _| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(events, vec![ProviderEvent::Done]);
+        let returned_tier = events.iter().find_map(|event| match event {
+            ProviderEvent::ServiceTier(tier) => Some(tier.as_str()),
+            _ => None,
+        });
+        assert_eq!(
+            crate::fast::fast_outcome(Some("priority"), returned_tier),
+            crate::fast::FastOutcome::Unconfirmed
+        );
+    }
+
+    #[test]
+    fn retry_emits_only_the_successful_attempt_service_tier() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::TierThenRateLimit("priority"),
+            ScriptStep::TierAndDone("default"),
+        ]);
+        let mut events = Vec::new();
+
+        stream_with_transport_attempt_result_with_parser_and_sleep::<
+            ScriptedTransport,
+            crate::providers::stream::StreamParser,
+            _,
+        >(
+            &transport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            crate::providers::stream::StreamParser::default(),
+            0,
+            &mut |event| {
+                events.push(event);
+                Ok(())
+            },
+            &mut |_, _| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::ServiceTier("default".to_string()),
+                ProviderEvent::Done,
+            ]
+        );
     }
 
     #[test]

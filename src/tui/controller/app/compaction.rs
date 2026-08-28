@@ -110,7 +110,7 @@ impl MissionControlApp {
                     &sender,
                     &worker_outcome,
                     Some(WorkerFinalEvent::CompactionFinished {
-                        result: Err(error),
+                        result: Box::new(Err(error)),
                         activity: CompactionActivityFinal {
                             id: activity_id,
                             status: ActivityStatus::Canceled,
@@ -190,7 +190,7 @@ impl MissionControlApp {
                 &sender,
                 &worker_outcome,
                 Some(WorkerFinalEvent::CompactionFinished {
-                    result,
+                    result: Box::new(result),
                     activity: CompactionActivityFinal {
                         id: activity_id,
                         status,

@@ -79,6 +79,19 @@ impl TextVerbosity {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct FastSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schemars(!skip_serializing_if, default)]
+    pub enabled: bool,
+}
+
+impl FastSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct OpenAiResponsesSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_verbosity: Option<TextVerbosity>,
@@ -94,9 +107,6 @@ impl OpenAiResponsesSettings {
 pub struct OpenAiCodexSettings {
     #[serde(default)]
     pub text_verbosity: TextVerbosity,
-    #[serde(default, skip_serializing_if = "is_false")]
-    #[schemars(!skip_serializing_if, default)]
-    pub fast_mode: bool,
 }
 
 impl OpenAiCodexSettings {
@@ -178,6 +188,8 @@ fn is_default_appearance_theme(theme: &String) -> bool {
 pub struct Settings {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
     pub selected_model: SelectedModelSettings,
+    #[serde(default, skip_serializing_if = "FastSettings::is_default")]
+    pub fast: FastSettings,
     #[serde(default, skip_serializing_if = "OpenAiCodexSettings::is_default")]
     pub openai_codex: OpenAiCodexSettings,
     #[serde(default, skip_serializing_if = "OpenAiResponsesSettings::is_default")]
@@ -228,6 +240,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            fast: FastSettings::default(),
             openai_responses: OpenAiResponsesSettings::default(),
             selected_model: SelectedModelSettings::default(),
             openai_codex: OpenAiCodexSettings::default(),
@@ -266,6 +279,8 @@ pub(crate) struct SettingsDocument {
 #[allow(dead_code)]
 #[derive(JsonSchema)]
 struct SettingsSchema {
+    #[serde(default, skip_serializing_if = "FastSettings::is_default")]
+    pub fast: FastSettings,
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
     pub selected_model: SelectedModelSettings,
     #[serde(default, skip_serializing_if = "OpenAiCodexSettings::is_default")]
@@ -1355,6 +1370,8 @@ impl IntegrationsSettings {
 #[derive(Debug, Default, Deserialize)]
 struct SettingsWire {
     #[serde(default)]
+    fast: FastSettings,
+    #[serde(default)]
     selected_model: SelectedModelSettings,
     #[serde(default)]
     openai_codex: OpenAiCodexSettings,
@@ -1435,6 +1452,7 @@ impl SettingsDocument {
         }
         let appearance = wire.appearance;
         let settings = Settings {
+            fast: wire.fast,
             selected_model: wire.selected_model,
             openai_codex: wire.openai_codex,
             openai_responses: wire.openai_responses,
@@ -1743,6 +1761,7 @@ pub(crate) fn upsert_custom_provider(
         if let Some(existing) = settings.custom_providers.get(&id) {
             config.models_dev_provider = existing.models_dev_provider.clone();
             config.use_responses_endpoint = existing.use_responses_endpoint;
+            config.fast_mode = existing.fast_mode.clone();
             config.reasoning_protocol = existing.reasoning_protocol;
             config.extra_models = existing.extra_models.clone();
         }
@@ -1862,12 +1881,9 @@ pub(crate) fn load_startup_config_with_settings(
             (document, session_settings)
         }
         Some((global_raw, _, _)) => {
-            let (raw, global_fast_mode) =
-                super::settings_storage::merge_local_settings_json(&paths, global_raw)?;
-            let (mut document, session_settings) =
-                parse_settings_document_with_session_settings(raw)?;
-            document.settings.openai_codex.fast_mode = global_fast_mode;
-            (document, session_settings)
+            let raw = super::settings_storage::merge_local_settings_json(&paths, global_raw)?;
+            let document = parse_settings_document_with_session_settings(raw)?;
+            (document.0, document.1)
         }
         None => read_settings_document_with_session_settings(&paths)?,
     };
@@ -1883,15 +1899,15 @@ pub(crate) fn load_startup_config_with_settings(
 
 pub(crate) fn fast_mode_enabled(paths: &McPaths) -> anyhow::Result<bool> {
     Ok(read_settings_for_scope(paths, SettingsScope::Global)?
-        .openai_codex
-        .fast_mode)
+        .fast
+        .enabled)
 }
 
 pub(crate) fn set_fast_mode(paths: &McPaths, enabled: bool) -> anyhow::Result<bool> {
     update_settings_for_scope_preserving_unknown_top_level_fields(
         paths,
         SettingsScope::Global,
-        |settings| settings.openai_codex.fast_mode = enabled,
+        |settings| settings.fast.enabled = enabled,
     )?;
     Ok(enabled)
 }
@@ -1902,8 +1918,8 @@ pub(crate) fn toggle_fast_mode(paths: &McPaths) -> anyhow::Result<bool> {
         paths,
         SettingsScope::Global,
         |settings| {
-            enabled = !settings.openai_codex.fast_mode;
-            settings.openai_codex.fast_mode = enabled;
+            enabled = !settings.fast.enabled;
+            settings.fast.enabled = enabled;
         },
     )?;
     Ok(enabled)
@@ -2143,12 +2159,15 @@ fn update_raw_from_settings(
     settings: &Settings,
     scope: SettingsScope,
 ) -> anyhow::Result<()> {
+    let fast =
+        group_value_preserving_unknowns_except(raw, "fast", &settings.fast, KNOWN_FAST_KEYS)?;
     let openai_codex = group_value_preserving_unknowns_except(
         raw,
         "openai_codex",
         &settings.openai_codex,
         KNOWN_OPENAI_CODEX_KEYS,
     )?;
+    let preserve_fast = raw_group_has_unknown_fields(raw, "fast", KNOWN_FAST_KEYS);
     let selected_model = serde_json::to_value(&settings.selected_model)?;
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let mcp_servers = serde_json::to_value(&settings.mcp_servers)?;
@@ -2187,6 +2206,15 @@ fn update_raw_from_settings(
         object.remove("selected_model");
     } else {
         object.insert("selected_model".to_string(), selected_model);
+    }
+    if scope == SettingsScope::Global {
+        if settings.fast.is_default() && !preserve_fast {
+            object.remove("fast");
+        } else {
+            object.insert("fast".to_string(), fast);
+        }
+    } else {
+        object.remove("fast");
     }
     if settings.openai_codex.is_default() && !preserve_openai_codex {
         object.remove("openai_codex");
@@ -2318,9 +2346,8 @@ pub(crate) fn read_settings_document(paths: &McPaths) -> anyhow::Result<Settings
 fn read_settings_document_with_session_settings(
     paths: &McPaths,
 ) -> anyhow::Result<(SettingsDocument, SessionSettings)> {
-    let (raw, global_fast_mode) = read_merged_settings_json(paths)?;
-    let (mut document, session_settings) = parse_settings_document_with_session_settings(raw)?;
-    document.settings.openai_codex.fast_mode = global_fast_mode;
+    let raw = read_merged_settings_json(paths)?;
+    let (document, session_settings) = parse_settings_document_with_session_settings(raw)?;
     Ok((document, session_settings))
 }
 
@@ -2373,14 +2400,13 @@ fn preserve_explicit_empty_disabled_list(
     })
 }
 
-const KNOWN_OPENAI_CODEX_KEYS: &[&str] = &["text_verbosity", "fast_mode"];
+const KNOWN_FAST_KEYS: &[&str] = &["enabled"];
+const KNOWN_OPENAI_CODEX_KEYS: &[&str] = &["text_verbosity"];
 const KNOWN_TOOL_KEYS: &[&str] = &[
     "read",
     "view_image",
     "hash_edit",
     "write",
-    "grep",
-    "ffgrep",
     "find",
     "fffind",
     "list_files",
@@ -2801,67 +2827,185 @@ mod tests {
     }
 
     #[test]
-    fn openai_codex_text_verbosity_settings_parse_default_invalid_and_schema() {
+    fn fast_settings_parse_default_invalid_and_schema() {
         let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!absent.fast.enabled);
         assert_eq!(absent.openai_codex.text_verbosity, TextVerbosity::Low);
-        assert!(!absent.openai_codex.fast_mode);
-        assert!(
-            serde_json::to_value(&absent)
-                .unwrap()
-                .get("openai_codex")
-                .is_none()
-        );
+        assert!(serde_json::to_value(&absent).unwrap().get("fast").is_none());
 
-        let medium: Settings = serde_json::from_str(
-            r#"{"openai_codex":{"text_verbosity":"medium","fast_mode":true}}"#,
+        let enabled: Settings = serde_json::from_str(
+            r#"{"fast":{"enabled":true},"openai_codex":{"text_verbosity":"medium"}}"#,
         )
         .unwrap();
-        assert_eq!(medium.openai_codex.text_verbosity, TextVerbosity::Medium);
-        assert!(medium.openai_codex.fast_mode);
+        assert!(enabled.fast.enabled);
+        assert_eq!(enabled.openai_codex.text_verbosity, TextVerbosity::Medium);
         assert_eq!(
-            serde_json::to_value(&medium).unwrap()["openai_codex"]["text_verbosity"],
-            "medium"
-        );
-        assert_eq!(
-            serde_json::to_value(&medium).unwrap()["openai_codex"]["fast_mode"],
+            serde_json::to_value(&enabled).unwrap()["fast"]["enabled"],
             true
         );
+        assert_eq!(
+            serde_json::to_value(&enabled).unwrap()["openai_codex"]["text_verbosity"],
+            "medium"
+        );
 
-        let error =
-            serde_json::from_str::<Settings>(r#"{"openai_codex":{"text_verbosity":"verbose"}}"#)
-                .unwrap_err()
-                .to_string();
-        assert!(error.contains("expected one of"), "{error}");
+        let error = serde_json::from_str::<Settings>(r#"{"fast":{"enabled":"yes"}}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("boolean"), "{error}");
 
         let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
-        let schema_text = schema.to_string();
-        for value in [
-            "openai_codex",
-            "text_verbosity",
-            "fast_mode",
-            "low",
-            "medium",
-            "high",
-        ] {
-            assert!(
-                schema_text.contains(value),
-                "schema missing {value}: {schema_text}"
-            );
-        }
+        assert!(schema.pointer("/properties/fast").is_some());
+        let enabled_schema = schema
+            .pointer("/$defs/FastSettings/properties/enabled")
+            .expect("schema missing fast.enabled");
+        assert_eq!(enabled_schema["type"], "boolean");
+        assert_eq!(enabled_schema["default"], false);
     }
 
     #[test]
-    fn checked_in_settings_schema_contains_fast_mode_boolean_default() {
+    fn custom_provider_fast_mode_schema_matches_runtime_constraints() {
+        let schema = serde_json::to_value(schemars::schema_for!(Settings)).unwrap();
+        let fast_mode = schema
+            .pointer("/$defs/CustomProviderFastMode")
+            .expect("schema missing CustomProviderFastMode");
+        let service_tier = &fast_mode["properties"]["service_tier"];
+        let models = &fast_mode["properties"]["models"];
+
+        assert!(service_tier.get("minLength").is_none());
+        assert!(service_tier.get("maxLength").is_none());
+        assert_eq!(service_tier["pattern"], r"^\s*[A-Za-z0-9_.-]{1,64}\s*$");
+        assert_eq!(models["minItems"], 1);
+        assert_eq!(models["maxItems"], 64);
+        assert_eq!(models["uniqueItems"], true);
+        assert!(models["items"].get("minLength").is_none());
+        assert!(models["items"].get("maxLength").is_none());
+        assert_eq!(models["items"]["pattern"], r"^\S{1,200}$");
+        assert_eq!(models["oneOf"][0]["contains"]["pattern"], r"^\*$");
+        assert_eq!(models["oneOf"][1]["not"]["contains"]["pattern"], r"^\*$");
+
+        let is_schema_valid = |service_tier: serde_json::Value, models: serde_json::Value| {
+            let instance = json!({
+                "service_tier": service_tier,
+                "models": models,
+            });
+            jsonschema::validator_for(fast_mode)
+                .unwrap()
+                .iter_errors(&instance)
+                .next()
+                .is_none()
+        };
+        let is_runtime_valid = |models: Vec<String>| {
+            let instance = json!({
+                "custom_providers": {
+                    "provider": {
+                        "label": "Provider",
+                        "base_url": "https://example.test",
+                        "fast_mode": {
+                            "service_tier": "priority",
+                            "models": models,
+                        },
+                    },
+                },
+            });
+            parse_validated_settings(&instance.to_string()).is_ok()
+        };
+
+        assert!(is_schema_valid(json!("priority"), json!(["gpt-5.5"])));
+        assert!(is_runtime_valid(vec!["gpt-5.5".to_string()]));
+        assert!(is_schema_valid(json!(" priority "), json!(["model-a"])));
+        assert!(is_runtime_valid(vec!["model-a".to_string()]));
+        assert!(is_schema_valid(json!(" priority "), json!(["*"])));
+        assert!(is_runtime_valid(vec!["*".to_string()]));
+
+        let emoji_200 = "😀".repeat(200);
+        assert!(is_schema_valid(
+            json!("priority"),
+            json!([emoji_200.clone()])
+        ));
+        assert!(is_runtime_valid(vec![emoji_200]));
+        let emoji_201 = "😀".repeat(201);
+        assert!(!is_schema_valid(
+            json!("priority"),
+            json!([emoji_201.clone()])
+        ));
+        assert!(!is_runtime_valid(vec![emoji_201]));
+
+        for model in [
+            " model".to_string(),
+            "model ".to_string(),
+            "model id".to_string(),
+        ] {
+            assert!(
+                !is_schema_valid(json!("priority"), json!([model.clone()])),
+                "schema accepted model with whitespace"
+            );
+            assert!(!is_runtime_valid(vec![model]));
+        }
+        assert!(!is_runtime_valid(vec!["model\u{2003}id".to_string()]));
+        assert!(!is_runtime_valid(vec!["model\u{0000}id".to_string()]));
+        assert!(!is_schema_valid(
+            json!("priority"),
+            json!(["model", "model"])
+        ));
+        assert!(!is_runtime_valid(vec![
+            "model".to_string(),
+            "model".to_string()
+        ]));
+
+        for (label, service_tier, models) in [
+            ("empty models", json!("priority"), json!([])),
+            ("empty model id", json!("priority"), json!([""])),
+            ("blank model id", json!("priority"), json!(["   "])),
+            (
+                "mixed wildcard models",
+                json!("priority"),
+                json!(["*", "gpt-5.5"]),
+            ),
+            (
+                "mixed wildcard models with whitespace",
+                json!("priority"),
+                json!([" * ", "gpt-5.5"]),
+            ),
+            (
+                "model id internal whitespace",
+                json!("priority"),
+                json!(["gpt 5.5"]),
+            ),
+            (
+                "service tier internal whitespace",
+                json!("fast tier"),
+                json!(["gpt-5.5"]),
+            ),
+            ("blank service tier", json!("   "), json!(["gpt-5.5"])),
+            (
+                "oversized service tier core",
+                json!(format!(" {} ", "t".repeat(65))),
+                json!(["gpt-5.5"]),
+            ),
+            (
+                "oversized model core",
+                json!("priority"),
+                json!(["m".repeat(201)]),
+            ),
+        ] {
+            assert!(
+                !is_schema_valid(service_tier, models),
+                "schema accepted {label}"
+            );
+        }
+    }
+    #[test]
+    fn checked_in_settings_schema_contains_fast_enabled_boolean_default() {
         let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("state")
             .join("settings.schema.json");
         let schema: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(schema_path).unwrap()).unwrap();
-        let fast_mode = schema
-            .pointer("/$defs/OpenAiCodexSettings/properties/fast_mode")
-            .expect("checked-in schema missing OpenAI Codex fast_mode");
-        assert_eq!(fast_mode["type"], "boolean");
-        assert_eq!(fast_mode["default"], false);
+        let enabled = schema
+            .pointer("/$defs/FastSettings/properties/enabled")
+            .expect("checked-in schema missing fast.enabled");
+        assert_eq!(enabled["type"], "boolean");
+        assert_eq!(enabled["default"], false);
     }
 
     #[test]
@@ -2873,32 +3017,30 @@ mod tests {
         fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"future_setting":{"keep":true},"openai_codex":{"future_field":{"keep":true},"fast_mode":false}}"#,
+            r#"{"future_setting":{"keep":true},"fast":{"future_field":{"keep":true},"enabled":false},"openai_codex":{"future_field":{"keep":true}}}"#,
         )
         .unwrap();
-        fs::write(
-            &paths.project_settings_file,
-            r#"{"openai_codex":{"fast_mode":true}}"#,
-        )
-        .unwrap();
+        fs::write(&paths.project_settings_file, r#"{"fast":{"enabled":true}}"#).unwrap();
 
         assert!(!fast_mode_enabled(&paths).unwrap());
-        assert!(!read_settings(&paths).unwrap().openai_codex.fast_mode);
+        assert!(!read_settings(&paths).unwrap().fast.enabled);
         assert!(set_fast_mode(&paths, true).unwrap());
         assert!(fast_mode_enabled(&paths).unwrap());
 
         let global: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(global["future_setting"]["keep"], true);
+        assert_eq!(global["fast"]["future_field"]["keep"], true);
+        assert_eq!(global["fast"]["enabled"], true);
+        assert!(global["openai_codex"].get("fast_mode").is_none());
         assert_eq!(global["openai_codex"]["future_field"]["keep"], true);
-        assert_eq!(global["openai_codex"]["fast_mode"], true);
 
         fs::write(
             &paths.project_settings_file,
-            r#"{"openai_codex":{"fast_mode":false}}"#,
+            r#"{"fast":{"enabled":false}}"#,
         )
         .unwrap();
-        assert!(read_settings(&paths).unwrap().openai_codex.fast_mode);
+        assert!(read_settings(&paths).unwrap().fast.enabled);
     }
 
     #[test]
@@ -2908,23 +3050,23 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"openai_codex":{"fast_mode":true,"future":{"keep":true}}}"#,
+            r#"{"fast":{"enabled":true,"future":{"keep":true}}}"#,
         )
         .unwrap();
 
         assert!(fast_mode_enabled(&paths).unwrap());
         assert!(!set_fast_mode(&paths, false).unwrap());
         let persisted = read_settings_value(&paths);
-        assert!(persisted["openai_codex"].get("fast_mode").is_none());
-        assert_eq!(persisted["openai_codex"]["future"]["keep"], true);
-        assert!(!read_settings(&paths).unwrap().openai_codex.fast_mode);
+        assert!(persisted["fast"].get("enabled").is_none());
+        assert_eq!(persisted["fast"]["future"]["keep"], true);
+        assert!(!read_settings(&paths).unwrap().fast.enabled);
 
         assert!(set_fast_mode(&paths, true).unwrap());
         assert!(!toggle_fast_mode(&paths).unwrap());
         let reloaded = read_settings(&paths).unwrap();
-        assert!(!reloaded.openai_codex.fast_mode);
+        assert!(!reloaded.fast.enabled);
         let persisted = read_settings_value(&paths);
-        assert_eq!(persisted["openai_codex"]["future"]["keep"], true);
+        assert_eq!(persisted["fast"]["future"]["keep"], true);
     }
 
     #[test]
@@ -3101,12 +3243,12 @@ mod tests {
         fs::create_dir_all(paths.project_settings_file.parent().unwrap()).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"openai_codex":{"fast_mode":true},"tools":{"disabled":["bash"]}}"#,
+            r#"{"fast":{"enabled":true},"tools":{"disabled":["bash"]}}"#,
         )
         .unwrap();
         fs::write(
             &paths.project_settings_file,
-            r#"{"selected_model":{"provider":"anthropic","model":"claude-test"},"openai_codex":{"fast_mode":false}}"#,
+            r#"{"selected_model":{"provider":"anthropic","model":"claude-test"},"fast":{"enabled":false}}"#,
         )
         .unwrap();
 
@@ -3116,7 +3258,7 @@ mod tests {
 
         assert_eq!(config.provider.as_deref(), Some("anthropic"));
         assert_eq!(config.model.as_deref(), Some("claude-test"));
-        assert!(settings.openai_codex.fast_mode);
+        assert!(settings.fast.enabled);
         assert_eq!(settings.tools.disabled, vec!["bash"]);
     }
 
@@ -3265,6 +3407,7 @@ mod tests {
                 CustomProviderConfig {
                     label: "Local".to_string(),
                     base_url: "https://user:password@example.test/v1".to_string(),
+                    fast_mode: None,
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: false,
@@ -3297,6 +3440,7 @@ mod tests {
             CustomProviderConfig {
                 label: "Local".to_string(),
                 base_url: "https://user:password@example.test/v1".to_string(),
+                fast_mode: None,
                 api_key_env_var: None,
                 models_dev_provider: None,
                 use_responses_endpoint: false,
@@ -3793,33 +3937,33 @@ mod tests {
     }
 
     #[test]
-    fn read_settings_local_fast_mode_uses_global_value_but_other_codex_fields_override() {
+    fn read_settings_local_fast_uses_global_value_but_other_codex_fields_override() {
         let temp = tempfile::TempDir::new().unwrap();
         let (paths, local_settings) = paths_with_local_settings(&temp);
         fs::write(
             &paths.settings_file,
-            r#"{"openai_codex":{"fast_mode":false,"text_verbosity":"low","future_global":true}}"#,
+            r#"{"fast":{"enabled":false},"openai_codex":{"text_verbosity":"low","future_global":true}}"#,
         )
         .unwrap();
         fs::write(
             &local_settings,
-            r#"{"openai_codex":{"fast_mode":true,"text_verbosity":"high","future_project":true}}"#,
+            r#"{"fast":{"enabled":true},"openai_codex":{"text_verbosity":"high","future_project":true}}"#,
         )
         .unwrap();
 
         let settings = read_settings(&paths).unwrap();
-        assert!(!settings.openai_codex.fast_mode);
+        assert!(!settings.fast.enabled);
         assert_eq!(settings.openai_codex.text_verbosity, TextVerbosity::High);
 
         fs::write(
             &paths.settings_file,
-            r#"{"openai_codex":{"fast_mode":true,"text_verbosity":"low"}}"#,
+            r#"{"fast":{"enabled":true},"openai_codex":{"text_verbosity":"low"}}"#,
         )
         .unwrap();
-        fs::write(&local_settings, r#"{"openai_codex":{"fast_mode":false}}"#).unwrap();
+        fs::write(&local_settings, r#"{"fast":{"enabled":false}}"#).unwrap();
 
         let settings = read_settings(&paths).unwrap();
-        assert!(settings.openai_codex.fast_mode);
+        assert!(settings.fast.enabled);
         assert_eq!(settings.openai_codex.text_verbosity, TextVerbosity::Low);
     }
 

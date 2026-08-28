@@ -692,6 +692,64 @@ fn provider_does_not_retry_retryable_stream_failure_after_text_delta() {
 }
 
 #[test]
+fn provider_retries_retryable_stream_failure_after_service_tier_only_frame() {
+    let transport = ScriptedTransport::new(vec![
+        ScriptStep::ChunksThenError(
+            vec!["data: {\"service_tier\":\"priority\"}\n\n"],
+            retryable_503_error(),
+        ),
+        ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+    ]);
+    let attempts = transport.attempts_handle();
+    let provider = provider_with_scripted_transport(transport);
+    let mut events = Vec::new();
+
+    provider
+        .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+            events.push(event);
+            Ok(())
+        })
+        .unwrap();
+
+    assert_eq!(*attempts.lock().unwrap(), 2);
+    assert_eq!(events, vec![ProviderEvent::Done]);
+}
+
+#[test]
+fn provider_no_progress_timeout_ignores_repeated_service_tier_metadata() {
+    let transport = SlowChunkTransport::new(
+        vec![
+            "data: {\"service_tier\":\"tier-1\"}\n\n",
+            "data: {\"service_tier\":\"tier-2\"}\n\n",
+            "data: {\"service_tier\":\"tier-3\"}\n\n",
+            "data: {\"service_tier\":\"tier-4\"}\n\n",
+            "data: {\"service_tier\":\"tier-5\"}\n\n",
+            "data: {\"service_tier\":\"tier-6\"}\n\n",
+        ],
+        Duration::from_millis(12),
+    );
+    let attempts = transport.attempts_handle();
+    let provider = provider_with_scripted_transport(transport);
+    let mut events = Vec::new();
+
+    let error = provider
+        .stream(
+            ProviderRequest::new("codex-test", vec![])
+                .with_semantic_progress_timeout(Duration::from_millis(50)),
+            &mut |event| {
+                events.push(event);
+                Ok(())
+            },
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(*attempts.lock().unwrap(), 3);
+    assert!(error.contains("no semantic progress"), "{error}");
+    assert!(events.is_empty());
+}
+
+#[test]
 fn provider_no_progress_timeout_ignores_sse_comments_and_empty_events() {
     let transport =
         SlowChunkTransport::new(vec![": keepalive\n\n", "\n\n"], Duration::from_millis(12));

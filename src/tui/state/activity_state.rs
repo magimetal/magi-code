@@ -288,6 +288,26 @@ fn activity_id_has_path_ancestor(id: &ActivityId, ancestor: &ActivityId) -> bool
 
 impl MissionControlState {
     pub(crate) fn apply_activity_event(&mut self, event: ActivityEvent) {
+        if let ActivityEvent::FastObservation {
+            provider_id,
+            model,
+            requested_service_tier,
+            outcome,
+            request_sequence,
+            run_order,
+        } = &event
+        {
+            self.accept_fast_observation(
+                provider_id,
+                model,
+                requested_service_tier,
+                outcome,
+                *request_sequence,
+                *run_order,
+            );
+            return;
+        }
+
         let previous_visible_len = self.visible_node_count();
         let previous_selected = self.selected_activity_id();
         let was_following_activity_tail = previous_visible_len == 0
@@ -305,6 +325,9 @@ impl MissionControlState {
             | ActivityEvent::ToolResultDetail { id, .. }
             | ActivityEvent::FinalPreview { id, .. }
             | ActivityEvent::Finished { id, .. } => id.clone(),
+            ActivityEvent::FastObservation { .. } => {
+                unreachable!("Fast activity was handled above")
+            }
         };
 
         match event {
@@ -542,6 +565,9 @@ impl MissionControlState {
                 }
                 let metadata = self.nodes.get(&id).map(|node| node.metadata.clone());
                 self.update_subagent_transcript_finished(&id, status, metadata.as_ref());
+            }
+            ActivityEvent::FastObservation { .. } => {
+                unreachable!("Fast activity was handled above")
             }
         }
 

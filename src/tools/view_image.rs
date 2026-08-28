@@ -1117,6 +1117,7 @@ mod tests {
                 CustomProviderConfig {
                     label: "Local Vision".to_string(),
                     base_url: "http://localhost:11434/v1".to_string(),
+                    fast_mode: None,
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: false,
@@ -1130,6 +1131,7 @@ mod tests {
                 CustomProviderConfig {
                     label: "Local Responses".to_string(),
                     base_url: "http://localhost:11434/v1".to_string(),
+                    fast_mode: None,
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: true,

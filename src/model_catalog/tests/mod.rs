@@ -92,6 +92,7 @@ pub(super) fn custom_provider_config_with_models_dev_provider(
     CustomProviderConfig {
         label: "Local AI".to_string(),
         base_url: "http://127.0.0.1:1/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: None,
         models_dev_provider: models_dev_provider.map(str::to_string),
         use_responses_endpoint: false,

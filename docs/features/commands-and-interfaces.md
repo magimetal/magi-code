@@ -89,7 +89,7 @@ Interactive slash commands:
 
 ### Fast mode behavior
 
-`/fast` is available in classic shell and Mission Control. It writes non-secret `openai_codex.fast_mode` in global settings; `status` never writes. In Mission Control, mutations are idle-only. `/fast status` and invalid usage remain available during an active run. Persistence runs off the UI loop and the in-memory value changes only after disk success. While a write is pending, a second Fast mutation and a new prompt or compaction launch are blocked and their input is restored; status, help, and quit remain usable. Accepted persistence is settled during cleanup; cleanup waits for accepted Fast persistence workers without a fixed total bound if filesystem work after lock acquisition stalls.
+`/fast` is available in classic shell and Mission Control. It writes non-secret `fast.enabled` in global settings; `status` never writes. In Mission Control, mutations are idle-only. `/fast status` and invalid usage remain available during an active run. Persistence runs off the UI loop and the in-memory value changes only after disk success. While a write is pending, a second Fast mutation and a new prompt or compaction launch are blocked and their input is restored; status, help, and quit remain usable. Accepted persistence is settled during cleanup; cleanup waits for accepted Fast persistence workers without a fixed total bound if filesystem work after lock acquisition stalls.
 
 A run keeps the settings snapshot captured at start. In Mission Control, the startup snapshot is authoritative; after a successful `/fast` write, later work uses the updated snapshot. See [Configuration](configuration.md) and [Mission Control TUI](mission-control-tui.md) for scope and display behavior.
 

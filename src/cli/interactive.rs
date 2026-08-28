@@ -160,6 +160,8 @@ impl<'a> InteractivePromptContext<'a> {
         prompt: &str,
         writer: &mut W,
     ) -> Result<String> {
+        let prompt_order = state.next_prompt_order();
+
         self.refresh_after_runtime_command(state)?;
         let mut config = state
             .config
@@ -235,8 +237,20 @@ impl<'a> InteractivePromptContext<'a> {
             )
         };
         sink.finish_line()?;
+        let observations = sink.drain_fast_observations();
+        drop(sink);
         if matches!(self.mode, OutputMode::Rich(_)) {
             self.rich_header_rendered = true;
+        }
+        for (provider, model, observation) in observations {
+            state.accept_fast_observation(
+                &provider,
+                &model,
+                &observation.requested_service_tier,
+                &observation.outcome,
+                prompt_order,
+                observation.request_sequence,
+            );
         }
         match result {
             Ok(_) => Ok(String::new()),

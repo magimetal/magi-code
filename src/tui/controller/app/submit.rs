@@ -43,16 +43,11 @@ impl MissionControlApp {
                 ui_state.status = if self.retained_fast_mode_persistence_failure.is_some() {
                     super::FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS.to_string()
                 } else {
-                    crate::commands::runtime::fast_mode_status(
-                        ui_state.fast_mode_enabled,
-                        &ui_state.provider,
-                        &ui_state.model,
-                        ui_state.fast_mode_effective,
-                    )
+                    self.fast_mode_status(ui_state)
                 };
                 return;
             }
-            crate::commands::FastModeCommand::Toggle => !self.settings.openai_codex.fast_mode,
+            crate::commands::FastModeCommand::Toggle => !self.settings.fast.enabled,
             crate::commands::FastModeCommand::On => true,
             crate::commands::FastModeCommand::Off => false,
         };

@@ -20,7 +20,7 @@ impl MissionControlApp {
             &self.state.auth_state,
             model_id,
         ) {
-            Ok((selection, service_tier)) => {
+            Ok((selection, _)) => {
                 let provider = selection.provider;
                 let model = selection.model;
                 let notice = selection.notice;
@@ -56,7 +56,7 @@ impl MissionControlApp {
                     ui_state.thinking_levels.clone(),
                 );
                 ui_state.reset_context_for_model_switch();
-                self.refresh_fast_mode_state(ui_state, service_tier.as_deref());
+                self.refresh_fast_mode_state(ui_state);
                 ui_state.status = format!("model switched to {provider}/{model}");
                 if let Some(notice) = notice {
                     ui_state.status.push_str(&format!(" ({notice})"));

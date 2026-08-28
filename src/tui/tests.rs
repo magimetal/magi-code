@@ -488,6 +488,7 @@ fn cached_thinking_levels_for_model_uses_cache_before_name_fallback() {
                 crate::config::CustomProviderConfig {
                     label: "Local AI".to_string(),
                     base_url: "http://localhost:11434/v1".to_string(),
+                    fast_mode: None,
                     api_key_env_var: None,
                     models_dev_provider: None,
                     use_responses_endpoint: false,
@@ -1499,17 +1500,17 @@ fn compaction_settings_snapshot_keeps_tui_fast_mode_after_disk_change() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
-    app.settings.openai_codex.fast_mode = true;
+    app.settings.fast.enabled = true;
     std::fs::create_dir_all(&app.config.paths.root).unwrap();
     std::fs::write(
         &app.config.paths.settings_file,
-        r#"{"openai_codex":{"fast_mode":false}}"#,
+        r#"{"fast":{"enabled":false}}"#,
     )
     .unwrap();
 
     let settings = app.compaction_settings_snapshot();
 
-    assert!(settings.openai_codex.fast_mode);
+    assert!(settings.fast.enabled);
 }
 
 #[test]
@@ -2767,6 +2768,7 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
     let custom = crate::config::CustomProviderConfig {
         label: "Old Local AI".to_string(),
         base_url: "http://localhost:8080/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: None,
         models_dev_provider: Some("local-models".to_string()),
         use_responses_endpoint: true,
@@ -3007,6 +3009,7 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
         crate::config::CustomProviderConfig {
             label: "Local AI".to_string(),
             base_url: "http://localhost:11434/v1".to_string(),
+            fast_mode: None,
             api_key_env_var: None,
             models_dev_provider: None,
             reasoning_protocol: crate::config::CustomReasoningProtocol::default(),
@@ -4151,7 +4154,7 @@ fn tui_fast_mode_mutations_are_idle_only_but_status_and_usage_work_during_run() 
         receiver.try_recv(),
         Ok(TuiEvent::Error(message)) if message == "cannot change fast mode while a prompt is running"
     ));
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
     assert!(!ui_state.fast_mode_enabled);
     assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());
 
@@ -4161,15 +4164,18 @@ fn tui_fast_mode_mutations_are_idle_only_but_status_and_usage_work_during_run() 
         &receiver,
         test_area(),
     );
-    assert_eq!(ui_state.status, "Fast mode is off.");
+    assert_eq!(
+        ui_state.status,
+        "Fast mode off. Magi-code will not request Fast processing."
+    );
     assert!(receiver.try_recv().is_err());
 
     app.active_run = false;
     app.submit("/fast".to_string(), &mut ui_state, &receiver, test_area());
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
     assert!(!ui_state.fast_mode_enabled);
     apply_fast_mode_completion(&mut app, &mut ui_state, &receiver);
-    assert!(app.settings.openai_codex.fast_mode);
+    assert!(app.settings.fast.enabled);
     assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());
     assert!(ui_state.fast_mode_enabled);
 
@@ -4199,12 +4205,12 @@ fn tui_fast_mode_persistence_failure_leaves_memory_unchanged() {
         test_area(),
     );
 
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
     assert!(!ui_state.fast_mode_enabled);
     assert!(!ui_state.fast_mode_effective);
     apply_fast_mode_completion(&mut app, &mut ui_state, &receiver);
     assert!(ui_state.status.starts_with("failed to save fast mode:"));
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
     assert!(!ui_state.fast_mode_enabled);
     assert!(!ui_state.fast_mode_effective);
     assert!(app.config.paths.settings_file.is_dir());
@@ -4246,7 +4252,7 @@ fn tui_fast_mode_pending_rejects_second_mutation_and_restores_prompt() {
         &receiver,
         test_area(),
     );
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
 
     app.submit(
         "/fast off".to_string(),
@@ -4257,7 +4263,7 @@ fn tui_fast_mode_pending_rejects_second_mutation_and_restores_prompt() {
     assert_eq!(ui_state.status, "fast mode persistence already in progress");
     assert_eq!(ui_state.prompt_plain_text(), "/fast off");
     assert_eq!(ui_state.prompt_cursor(), "/fast off".len());
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
 
     app.submit(
         "ordinary prompt".to_string(),
@@ -4277,7 +4283,10 @@ fn tui_fast_mode_pending_rejects_second_mutation_and_restores_prompt() {
         &receiver,
         test_area(),
     );
-    assert_eq!(ui_state.status, "Fast mode is off.");
+    assert_eq!(
+        ui_state.status,
+        "Fast mode off. Magi-code will not request Fast processing."
+    );
     app.submit(
         "/fast invalid".to_string(),
         &mut ui_state,
@@ -4287,7 +4296,7 @@ fn tui_fast_mode_pending_rejects_second_mutation_and_restores_prompt() {
     assert_eq!(ui_state.status, crate::commands::FAST_MODE_USAGE);
 
     apply_fast_mode_completion(&mut app, &mut ui_state, &receiver);
-    assert!(app.settings.openai_codex.fast_mode);
+    assert!(app.settings.fast.enabled);
 }
 
 #[test]
@@ -4296,14 +4305,14 @@ fn tui_fast_mode_toggle_uses_memory_snapshot_when_disk_differs() {
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     crate::config::set_fast_mode(&app.config.paths, true).unwrap();
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
 
     let mut ui_state = state::MissionControlState::default();
     app.submit("/fast".to_string(), &mut ui_state, &receiver, test_area());
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
 
     apply_fast_mode_completion(&mut app, &mut ui_state, &receiver);
-    assert!(app.settings.openai_codex.fast_mode);
+    assert!(app.settings.fast.enabled);
     assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());
 }
 
@@ -4323,17 +4332,17 @@ fn tui_fast_mode_stale_or_mismatched_completion_is_ignored() {
     let mut stale = DrainResult::default();
     stale.fast_mode_persisted.push((999, true, Ok(())));
     assert!(!app.handle_fast_mode_persistence_drain(&mut ui_state, &stale));
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
     assert!(!ui_state.fast_mode_enabled);
 
     let mut mismatched = DrainResult::default();
     mismatched.fast_mode_persisted.push((1, false, Ok(())));
     assert!(!app.handle_fast_mode_persistence_drain(&mut ui_state, &mismatched));
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
     assert!(!ui_state.fast_mode_enabled);
 
     apply_fast_mode_completion(&mut app, &mut ui_state, &receiver);
-    assert!(app.settings.openai_codex.fast_mode);
+    assert!(app.settings.fast.enabled);
     assert!(ui_state.fast_mode_enabled);
 }
 
@@ -4344,14 +4353,14 @@ fn tui_fast_mode_startup_uses_global_snapshot_for_enabled_and_effective() {
     crate::config::set_fast_mode(&paths, true).unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let app = ready_codex_app(&temp, sender);
-    assert!(app.settings.openai_codex.fast_mode);
+    assert!(app.settings.fast.enabled);
 
     let mut ui_state = state::MissionControlState {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
         model: "gpt-5.4".to_string(),
         ..Default::default()
     };
-    app.refresh_fast_mode_state(&mut ui_state, Some("fast"));
+    app.refresh_fast_mode_state(&mut ui_state);
 
     assert!(ui_state.fast_mode_enabled);
     assert!(ui_state.fast_mode_effective);
@@ -4401,17 +4410,101 @@ fn tui_fast_mode_success_updates_disk_memory_and_effective_state() {
         test_area(),
     );
 
-    assert!(!app.settings.openai_codex.fast_mode);
+    assert!(!app.settings.fast.enabled);
     assert!(!ui_state.fast_mode_enabled);
     assert!(!ui_state.fast_mode_effective);
     apply_fast_mode_completion(&mut app, &mut ui_state, &receiver);
-    assert!(app.settings.openai_codex.fast_mode);
+    assert!(app.settings.fast.enabled);
     assert!(ui_state.fast_mode_enabled);
     assert!(ui_state.fast_mode_effective);
     assert!(crate::config::fast_mode_enabled(&app.config.paths).unwrap());
     assert_eq!(
         ui_state.status,
-        "Fast mode is on: openai-codex/gpt-5.4 uses Fast."
+        "Fast mode on. openai-codex/gpt-5.4 will request Fast processing.\nEligible requests may have higher provider pricing."
+    );
+}
+
+#[test]
+fn tui_fast_mode_off_completion_clears_observations() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = test_paths(temp.path());
+    crate::config::set_fast_mode(&paths, true).unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = ready_codex_app(&temp, sender);
+    let mut ui_state = state::MissionControlState {
+        provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        model: "gpt-5.4".to_string(),
+        ..Default::default()
+    };
+    ui_state.apply_output_event(&OutputEvent::FastObservation {
+        provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        model: "gpt-5.4".to_string(),
+        requested_service_tier: "priority".to_string(),
+        outcome: crate::fast::FastOutcome::Confirmed,
+        request_sequence: 1,
+        run_order: Some(1),
+    });
+    assert!(ui_state.selected_fast_observation().is_some());
+
+    app.submit(
+        "/fast off".to_string(),
+        &mut ui_state,
+        &receiver,
+        test_area(),
+    );
+    apply_fast_mode_completion(&mut app, &mut ui_state, &receiver);
+
+    assert!(!app.settings.fast.enabled);
+    assert!(ui_state.selected_fast_observation().is_none());
+    assert_eq!(
+        ui_state.status,
+        "Fast mode off. Magi-code will not request Fast processing."
+    );
+}
+
+#[test]
+fn tui_fast_mode_completion_reprojects_current_model_after_switch() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = test_paths(temp.path());
+    crate::config::set_fast_mode(&paths, false).unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let mut app = ready_codex_app(&temp, sender);
+    let mut supported = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5.4");
+    supported.service_tiers = Some(vec![crate::model_catalog::ModelCatalogServiceTier {
+        id: "priority".to_string(),
+        name: "fast".to_string(),
+        description: None,
+    }]);
+    let mut unsupported = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5.5");
+    unsupported.service_tiers = Some(Vec::new());
+    crate::model_catalog::write_catalog_cache(
+        &app.config.paths,
+        crate::providers::OPENAI_CODEX_PROVIDER,
+        &[supported, unsupported],
+    )
+    .unwrap();
+    let mut ui_state = state::MissionControlState {
+        provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        model: "gpt-5.4".to_string(),
+        ..Default::default()
+    };
+
+    app.submit(
+        "/fast on".to_string(),
+        &mut ui_state,
+        &receiver,
+        test_area(),
+    );
+    ui_state.model = "gpt-5.5".to_string();
+    apply_fast_mode_completion(&mut app, &mut ui_state, &receiver);
+
+    assert!(app.settings.fast.enabled);
+    assert_eq!(ui_state.model, "gpt-5.5");
+    assert!(ui_state.fast_mode_enabled);
+    assert!(!ui_state.fast_mode_effective);
+    assert_eq!(
+        ui_state.status,
+        "Fast remains on, but openai-codex/gpt-5.5 has no configured Fast support."
     );
 }
 
@@ -4435,7 +4528,7 @@ fn tui_fast_mode_model_switch_uses_provider_cache_without_aggregate() {
         model: "gpt-5.4".to_string(),
         ..Default::default()
     };
-    app.refresh_fast_mode_state(&mut ui_state, Some("fast"));
+    app.refresh_fast_mode_state(&mut ui_state);
     assert!(ui_state.fast_mode_enabled);
     assert!(ui_state.fast_mode_effective);
 
@@ -4445,7 +4538,7 @@ fn tui_fast_mode_model_switch_uses_provider_cache_without_aggregate() {
     assert_eq!(ui_state.model, "gpt-5.5");
     assert!(ui_state.fast_mode_enabled);
     assert!(!ui_state.fast_mode_effective);
-    assert!(app.settings.openai_codex.fast_mode);
+    assert!(app.settings.fast.enabled);
 }
 
 #[test]
@@ -4461,7 +4554,7 @@ fn tui_fast_mode_catalog_refresh_keeps_enabled_and_effective_synchronized() {
         pending_model_catalog_request_id: Some(1),
         ..Default::default()
     };
-    app.refresh_fast_mode_state(&mut ui_state, Some("fast"));
+    app.refresh_fast_mode_state(&mut ui_state);
     assert!(ui_state.fast_mode_enabled);
     assert!(ui_state.fast_mode_effective);
 

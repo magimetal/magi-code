@@ -748,13 +748,7 @@ impl MissionControlApp {
                         );
                         ui_state.refresh_thinking_levels(self.config.thinking_level, levels);
                     }
-                    let service_tier =
-                        crate::model_catalog::resolve_codex_fast_service_tier_from_catalog_entries(
-                            &ui_state.provider,
-                            &ui_state.model,
-                            &catalog.entries,
-                        );
-                    self.refresh_fast_mode_state(ui_state, service_tier.as_deref());
+                    self.refresh_fast_mode_state(ui_state);
                     self.model_catalog_cache = Some(catalog.clone());
                     match self.pending_model_catalog_consumer.take() {
                         Some(super::PendingModelCatalogConsumer::ModelsModal)

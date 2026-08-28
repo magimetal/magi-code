@@ -592,7 +592,7 @@ impl MissionControlApp {
         if loaded.fast_mode_provider == ui_state.provider
             && loaded.fast_mode_model == ui_state.model
         {
-            self.refresh_fast_mode_state(ui_state, loaded.fast_mode_service_tier.as_deref());
+            self.refresh_fast_mode_state(ui_state);
         }
         if let Some(warning) = loaded.warning {
             self.startup_warning = Some(bounded_startup_diagnostic(warning));
@@ -1285,7 +1285,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, _receiver) = bounded::<TuiEvent>(4);
         let mut app = test_app(&temp, sender);
-        app.settings.openai_codex.fast_mode = true;
+        app.settings.fast.enabled = true;
 
         let mut ui_state = state::MissionControlState {
             provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),

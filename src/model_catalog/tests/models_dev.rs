@@ -321,6 +321,7 @@ fn custom_provider_openai_enriches_from_fixture_and_preserves_provider_id() {
     let custom = CustomProviderConfig {
         label: "OpenAI Compatible".to_string(),
         base_url: "https://api.openai.com/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
         models_dev_provider: Some("openai".to_string()),
         use_responses_endpoint: false,
@@ -406,6 +407,7 @@ fn custom_provider_missing_models_dev_provider_falls_back_to_provider_id() {
     let custom = CustomProviderConfig {
         label: "Hosted Provider".to_string(),
         base_url: "https://provider.example/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: Some("HOSTED_PROVIDER_API_KEY".to_string()),
         models_dev_provider: None,
         use_responses_endpoint: false,
@@ -448,6 +450,7 @@ fn custom_provider_invalid_base_url_falls_back_to_provider_id_namespace() {
     let custom = CustomProviderConfig {
         label: "Invalid Provider".to_string(),
         base_url: "not a url".to_string(),
+        fast_mode: None,
         api_key_env_var: None,
         models_dev_provider: None,
         use_responses_endpoint: false,
@@ -494,6 +497,7 @@ fn custom_provider_openai_base_does_not_override_provider_id_fallback() {
     let custom = CustomProviderConfig {
         label: "OpenAI Compatible".to_string(),
         base_url: "https://api.openai.com/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
         models_dev_provider: None,
         use_responses_endpoint: false,
@@ -538,6 +542,7 @@ fn custom_provider_id_openai_falls_back_to_openai_namespace() {
     let custom = CustomProviderConfig {
         label: "OpenAI Compatible".to_string(),
         base_url: "https://api.openai.com/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
         models_dev_provider: None,
         use_responses_endpoint: false,
@@ -591,6 +596,7 @@ fn custom_provider_explicit_models_dev_provider_overrides_provider_id_fallback()
     let custom = CustomProviderConfig {
         label: "Hosted Provider".to_string(),
         base_url: "https://api.openai.com/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: Some("HOSTED_PROVIDER_API_KEY".to_string()),
         models_dev_provider: Some("openrouter".to_string()),
         use_responses_endpoint: false,
@@ -625,6 +631,7 @@ fn custom_provider_catalog_includes_extra_models_and_dedupes_live_models() {
     let custom = CustomProviderConfig {
         label: "Z.ai".to_string(),
         base_url,
+        fast_mode: None,
         api_key_env_var: None,
         models_dev_provider: None,
         use_responses_endpoint: false,
@@ -672,6 +679,7 @@ fn custom_provider_catalog_skips_unknown_models_dev_namespace() {
     let custom = CustomProviderConfig {
         label: "Missing Provider".to_string(),
         base_url: "https://provider.example/v1".to_string(),
+        fast_mode: None,
         api_key_env_var: None,
         models_dev_provider: None,
         use_responses_endpoint: false,

@@ -193,6 +193,21 @@ pub(super) fn namespace_activity_event(
             status,
             metadata,
         },
+        ActivityEvent::FastObservation {
+            provider_id,
+            model,
+            requested_service_tier,
+            outcome,
+            request_sequence,
+            ..
+        } => ActivityEvent::FastObservation {
+            provider_id,
+            model,
+            requested_service_tier,
+            outcome,
+            request_sequence,
+            run_order: parse_activity_namespace_run_order(activity_namespace),
+        },
     }
 }
 
@@ -202,6 +217,14 @@ fn namespace_activity_id(id: ActivityId, activity_namespace: &str) -> ActivityId
     } else {
         ActivityId::new(format!("{}{}", activity_namespace, id.as_str()))
     }
+}
+
+fn parse_activity_namespace_run_order(activity_namespace: &str) -> Option<u64> {
+    let number = activity_namespace.strip_prefix("run-")?.strip_suffix('/')?;
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    number.parse().ok()
 }
 
 fn namespace_output_event(event: OutputEvent, activity_namespace: &str) -> OutputEvent {
@@ -231,6 +254,22 @@ fn namespace_output_event(event: OutputEvent, activity_namespace: &str) -> Outpu
                 summary,
             }
         }
+        OutputEvent::FastObservation {
+            provider_id,
+            model,
+            requested_service_tier,
+            outcome,
+            request_sequence,
+            ..
+        } => OutputEvent::FastObservation {
+            provider_id,
+            model,
+            requested_service_tier,
+            outcome,
+            request_sequence,
+            run_order: parse_activity_namespace_run_order(activity_namespace),
+        },
+
         OutputEvent::ProviderContextInjection { metadata } => {
             OutputEvent::ProviderContextInjection { metadata }
         }
@@ -660,5 +699,74 @@ mod tests {
             }),
             "expected node for assistant/1"
         );
+    }
+    #[test]
+    fn namespaces_fast_observations_with_run_order_and_preserves_sequence() {
+        let namespaced = namespace_output_event(fast_observation_for_test(), "run-42/");
+        assert!(matches!(
+            namespaced,
+            OutputEvent::FastObservation {
+                run_order: Some(42),
+                request_sequence: 7,
+                ..
+            }
+        ));
+
+        for namespace in [
+            "",
+            "run-/",
+            "run-42",
+            "run-not-a-number/",
+            "run-42//",
+            "prefix-run-42/",
+        ] {
+            let event = namespace_output_event(fast_observation_for_test(), namespace);
+            assert!(
+                matches!(
+                    event,
+                    OutputEvent::FastObservation {
+                        run_order: None,
+                        request_sequence: 7,
+                        ..
+                    }
+                ),
+                "namespace: {namespace:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn namespaces_activity_fast_observations_with_run_order() {
+        let namespaced = namespace_activity_event(
+            ActivityEvent::FastObservation {
+                provider_id: "provider".to_string(),
+                model: "model".to_string(),
+                requested_service_tier: "priority".to_string(),
+                outcome: crate::fast::FastOutcome::Unconfirmed,
+                request_sequence: 7,
+                run_order: None,
+            },
+            "run-42/",
+        );
+
+        assert!(matches!(
+            namespaced,
+            ActivityEvent::FastObservation {
+                run_order: Some(42),
+                request_sequence: 7,
+                ..
+            }
+        ));
+    }
+
+    fn fast_observation_for_test() -> OutputEvent {
+        OutputEvent::FastObservation {
+            provider_id: "provider".to_string(),
+            model: "model".to_string(),
+            requested_service_tier: "priority".to_string(),
+            outcome: crate::fast::FastOutcome::Confirmed,
+            request_sequence: 7,
+            run_order: None,
+        }
     }
 }

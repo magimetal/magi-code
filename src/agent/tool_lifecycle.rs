@@ -961,7 +961,10 @@ mod tests {
     use std::{
         fs,
         path::Path,
-        sync::{Arc, Mutex},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
     };
 
     fn call(name: &str) -> ToolCall {
@@ -972,6 +975,46 @@ mod tests {
         }
     }
 
+    struct SenderProbeSink {
+        sender_requested: Arc<AtomicBool>,
+    }
+
+    impl AgentOutputSink for SenderProbeSink {
+        fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn output_event(&mut self, _event: OutputEvent) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn activity_event(&mut self, _event: ActivityEvent) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn activity_sender(&self) -> Option<ActivitySender> {
+            self.sender_requested.store(true, Ordering::SeqCst);
+            Some(Arc::new(|_| {}))
+        }
+
+        fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn emit_tool_started_requests_sender_for_child_tool_dispatch() {
+        let sender_requested = Arc::new(AtomicBool::new(false));
+        let mut probe = SenderProbeSink {
+            sender_requested: Arc::clone(&sender_requested),
+        };
+        let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut probe);
+
+        let started = emit_tool_started(&mut output_sink, 0, 0, &call("subagents")).unwrap();
+
+        assert!(sender_requested.load(Ordering::SeqCst));
+        assert!(started.activity_sender.is_some());
+    }
     #[test]
     fn herdr_tool_labels_are_static_canonical_or_generic() {
         assert_eq!(herdr_tool_name("shell"), tool_name::BASH);

@@ -29,6 +29,7 @@ use crate::{
 use rustyline::{Config, DefaultEditor, error::ReadlineError};
 use serde_json::json;
 use std::{
+    collections::HashMap,
     io::{BufRead, Write},
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -98,6 +99,12 @@ impl HerdrSessionTracker {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShellFastObservation {
+    pub(crate) observation: crate::fast::FastObservation,
+    pub(crate) prompt_order: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct ShellState {
     pub session_manager: SessionManager,
@@ -108,6 +115,9 @@ pub struct ShellState {
     pub config: Option<EffectiveConfig>,
     pub(crate) herdr_reporter: Option<HerdrReporter>,
     herdr_session_tracker: Option<HerdrSessionTracker>,
+    // Display-only session state; Fast observations are never serialized.
+    fast_observations: HashMap<(String, String), ShellFastObservation>,
+    next_prompt_order: u64,
     runtime_config_revision: u64,
 }
 impl ShellState {
@@ -127,6 +137,8 @@ impl ShellState {
             config: None,
             herdr_reporter: None,
             herdr_session_tracker: None,
+            fast_observations: HashMap::new(),
+            next_prompt_order: 0,
             runtime_config_revision: 0,
         }
     }
@@ -147,6 +159,57 @@ impl ShellState {
 
     pub fn active_session_id(&self) -> Option<&str> {
         self.current_session.as_ref().map(|session| session.id())
+    }
+
+    pub(crate) fn next_prompt_order(&mut self) -> u64 {
+        self.next_prompt_order = self.next_prompt_order.saturating_add(1);
+        self.next_prompt_order
+    }
+
+    pub(crate) fn fast_observation(
+        &self,
+        provider_id: &str,
+        model: &str,
+    ) -> Option<&ShellFastObservation> {
+        let key = crate::fast::canonical_fast_observation_key(provider_id, model);
+        self.fast_observations.get(&key)
+    }
+
+    pub(crate) fn accept_fast_observation(
+        &mut self,
+        provider_id: &str,
+        model: &str,
+        requested_service_tier: &str,
+        outcome: &crate::fast::FastOutcome,
+        prompt_order: u64,
+        request_sequence: u64,
+    ) -> bool {
+        let key = crate::fast::canonical_fast_observation_key(provider_id, model);
+        // CLI prompts run sequentially; child request sequences remain metadata.
+        if self
+            .fast_observations
+            .get(&key)
+            .is_some_and(|current| prompt_order <= current.prompt_order)
+        {
+            return false;
+        }
+        self.fast_observations.insert(
+            key,
+            ShellFastObservation {
+                observation: crate::fast::FastObservation {
+                    requested_service_tier: requested_service_tier.to_string(),
+                    outcome: outcome.clone(),
+                    request_sequence,
+                    run_order: None,
+                },
+                prompt_order,
+            },
+        );
+        true
+    }
+
+    pub(crate) fn clear_fast_observations(&mut self) {
+        self.fast_observations.clear();
     }
     pub(crate) fn session_title_notifier(&self) -> Option<SessionTitleNotifier> {
         self.herdr_session_tracker
@@ -393,6 +456,7 @@ pub fn handle_builtin(
             let session = state.session_manager.create()?.activate()?;
             let session_id = session.id().to_string();
             state.current_session = Some(session);
+            state.clear_fast_observations();
             if let Some(tracker) = state.herdr_session_tracker.as_ref() {
                 tracker.commit_new_session(&session_id);
             }
@@ -487,26 +551,53 @@ pub fn handle_builtin(
 }
 fn handle_fast_mode_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow::Result<String> {
     let command = parse_fast_mode_command(arg).map_err(anyhow::Error::msg)?;
+    let enabled = {
+        let config = state
+            .config
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("/fast requires loaded runtime config"))?;
+        match command {
+            FastModeCommand::Toggle => crate::config::toggle_fast_mode(&config.paths)?,
+            FastModeCommand::On => crate::config::set_fast_mode(&config.paths, true)?,
+            FastModeCommand::Off => crate::config::set_fast_mode(&config.paths, false)?,
+            FastModeCommand::Status => crate::config::fast_mode_enabled(&config.paths)?,
+        }
+    };
+    // Keep the last observation while enabling Fast or while a persistence
+    // operation fails. Clear it only after a successful change that disables it.
+    if !matches!(command, FastModeCommand::Status) && !enabled {
+        state.clear_fast_observations();
+    }
+    let settings = {
+        let config = state
+            .config
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("/fast requires loaded runtime config"))?;
+        crate::config::read_settings(&config.paths)?
+    };
     let config = state
         .config
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("/fast requires loaded runtime config"))?;
-    let enabled = match command {
-        FastModeCommand::Toggle => crate::config::toggle_fast_mode(&config.paths)?,
-        FastModeCommand::On => crate::config::set_fast_mode(&config.paths, true)?,
-        FastModeCommand::Off => crate::config::set_fast_mode(&config.paths, false)?,
-        FastModeCommand::Status => crate::config::fast_mode_enabled(&config.paths)?,
-    };
     let provider = config.provider_id();
-    let effective = enabled
-        && provider == crate::providers::OPENAI_CODEX_PROVIDER
-        && crate::model_catalog::cached_codex_fast_service_tier(&config.paths, &state.model)
-            .is_some();
-    Ok(crate::commands::runtime::fast_mode_status(
+    let model = &state.model;
+    let capability = crate::fast::resolve_fast_capability(
+        &settings,
+        provider,
+        model,
+        &config.paths,
+        config.custom_providers.get(provider),
+        crate::fast::FastWorkload::Primary,
+    );
+    let observation = state
+        .fast_observation(provider, model)
+        .map(|stored| stored.observation.clone());
+    Ok(crate::fast::fast_status_message(
         enabled,
         provider,
-        &state.model,
-        effective,
+        model,
+        &capability,
+        observation.as_ref(),
     ))
 }
 
@@ -1950,6 +2041,195 @@ mod tests {
     }
 
     #[test]
+    fn shell_fast_observation_orders_by_prompt_and_rejects_stale_prompts() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        assert_eq!(state.next_prompt_order(), 1);
+        let prompt_order = state.next_prompt_order();
+
+        assert!(state.accept_fast_observation(
+            "provider",
+            "model",
+            "priority",
+            &crate::fast::FastOutcome::Different("default".to_string()),
+            prompt_order,
+            2,
+        ));
+        assert!(!state.accept_fast_observation(
+            "provider",
+            "model",
+            "stale",
+            &crate::fast::FastOutcome::Unconfirmed,
+            prompt_order - 1,
+            u64::MAX,
+        ));
+        assert!(!state.accept_fast_observation(
+            "provider",
+            "model",
+            "same prompt",
+            &crate::fast::FastOutcome::Confirmed,
+            prompt_order,
+            u64::MAX,
+        ));
+
+        let next_prompt_order = state.next_prompt_order();
+        assert!(state.accept_fast_observation(
+            "provider",
+            "model",
+            "priority",
+            &crate::fast::FastOutcome::Confirmed,
+            next_prompt_order,
+            1,
+        ));
+
+        let observation = state.fast_observation("provider", "model").unwrap();
+        assert_eq!(observation.observation.requested_service_tier, "priority");
+        assert_eq!(
+            observation.observation.outcome,
+            crate::fast::FastOutcome::Confirmed
+        );
+        assert_eq!(observation.prompt_order, next_prompt_order);
+        assert_eq!(observation.observation.request_sequence, 1);
+    }
+
+    #[test]
+    fn fast_status_uses_selected_model_and_clears_observations_on_reset() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let mut first = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5.4");
+        first.service_tiers = Some(vec![crate::model_catalog::ModelCatalogServiceTier {
+            id: "priority".to_string(),
+            name: "fast".to_string(),
+            description: None,
+        }]);
+        let mut second = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-other");
+        second.service_tiers = first.service_tiers.clone();
+        crate::model_catalog::write_catalog_cache(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[first, second],
+        )
+        .unwrap();
+
+        let mut config = missing_codex_config(paths.clone());
+        config.model = Some("gpt-5.4".to_string());
+        let mut state = test_state(&temp).with_config(config);
+        state.model = "gpt-5.4".to_string();
+
+        handle_builtin(BuiltInCommand::Fast, Some("on"), &mut state).unwrap();
+        assert!(state.accept_fast_observation(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-5.4",
+            "priority",
+            &crate::fast::FastOutcome::Confirmed,
+            1,
+            0,
+        ));
+        assert!(
+            handle_builtin(BuiltInCommand::Fast, Some("status"), &mut state)
+                .unwrap()
+                .contains("Fast was confirmed for openai-codex/gpt-5.4")
+        );
+
+        state.model = "gpt-other".to_string();
+        assert!(
+            handle_builtin(BuiltInCommand::Fast, Some("status"), &mut state)
+                .unwrap()
+                .contains("will request Fast processing")
+        );
+        assert!(state.accept_fast_observation(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-other",
+            "priority",
+            &crate::fast::FastOutcome::Different("standard".to_string()),
+            2,
+            0,
+        ));
+        assert!(
+            handle_builtin(BuiltInCommand::Fast, Some("status"), &mut state)
+                .unwrap()
+                .contains("reported tier \"standard\"")
+        );
+        assert!(
+            state
+                .fast_observation(crate::providers::OPENAI_CODEX_PROVIDER, "gpt-other")
+                .is_some()
+        );
+
+        handle_builtin(BuiltInCommand::Fast, Some("on"), &mut state).unwrap();
+
+        assert!(
+            state
+                .fast_observation(crate::providers::OPENAI_CODEX_PROVIDER, "gpt-other")
+                .is_some()
+        );
+        assert!(state.accept_fast_observation(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-other",
+            "priority",
+            &crate::fast::FastOutcome::Confirmed,
+            3,
+            0,
+        ));
+        handle_builtin(BuiltInCommand::Fast, Some("off"), &mut state).unwrap();
+
+        assert!(
+            state
+                .fast_observation(crate::providers::OPENAI_CODEX_PROVIDER, "gpt-other")
+                .is_none()
+        );
+
+        state.accept_fast_observation(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-other",
+            "priority",
+            &crate::fast::FastOutcome::Confirmed,
+            4,
+            0,
+        );
+        handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
+        assert!(state.fast_observations.is_empty());
+    }
+
+    #[test]
+    fn failed_fast_persistence_preserves_observation() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        std::fs::create_dir_all(&paths.root).unwrap();
+        std::fs::create_dir(&paths.settings_file).unwrap();
+        let mut config = missing_codex_config(paths.clone());
+        config.model = Some("gpt-5.4".to_string());
+        let mut state = test_state(&temp).with_config(config);
+        state.model = "gpt-5.4".to_string();
+        assert!(state.accept_fast_observation(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-5.4",
+            "priority",
+            &crate::fast::FastOutcome::Confirmed,
+            1,
+            0,
+        ));
+
+        let error = handle_builtin(BuiltInCommand::Fast, Some("on"), &mut state).unwrap_err();
+
+        assert!(!error.to_string().is_empty());
+        assert!(
+            state
+                .fast_observation(crate::providers::OPENAI_CODEX_PROVIDER, "gpt-5.4")
+                .is_some()
+        );
+
+        let error = handle_builtin(BuiltInCommand::Fast, Some("off"), &mut state).unwrap_err();
+
+        assert!(!error.to_string().is_empty());
+        assert!(
+            state
+                .fast_observation(crate::providers::OPENAI_CODEX_PROVIDER, "gpt-5.4")
+                .is_some()
+        );
+    }
+
+    #[test]
     fn fast_mode_shell_builtin_supports_toggle_on_off_status_and_invalid_usage() {
         let temp = TempDir::new().unwrap();
         let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
@@ -1973,23 +2253,23 @@ mod tests {
 
         assert_eq!(
             handle_builtin(BuiltInCommand::Fast, Some("status"), &mut state).unwrap(),
-            "Fast mode is off."
+            "Fast mode off. Magi-code will not request Fast processing."
         );
         assert_eq!(
             handle_builtin(BuiltInCommand::Fast, Some("on"), &mut state).unwrap(),
-            "Fast mode is on: openai-codex/gpt-5.4 uses Fast."
+            "Fast mode on. openai-codex/gpt-5.4 will request Fast processing.\nEligible requests may have higher provider pricing."
         );
         assert_eq!(
             handle_builtin(BuiltInCommand::Fast, Some("status"), &mut state).unwrap(),
-            "Fast mode is on: openai-codex/gpt-5.4 uses Fast."
+            "Fast mode on. openai-codex/gpt-5.4 will request Fast processing.\nEligible requests may have higher provider pricing."
         );
         assert_eq!(
             handle_builtin(BuiltInCommand::Fast, None, &mut state).unwrap(),
-            "Fast mode is off."
+            "Fast mode off. Magi-code will not request Fast processing."
         );
         assert_eq!(
             handle_builtin(BuiltInCommand::Fast, Some("off"), &mut state).unwrap(),
-            "Fast mode is off."
+            "Fast mode off. Magi-code will not request Fast processing."
         );
 
         let error = handle_builtin(BuiltInCommand::Fast, Some("later"), &mut state)
@@ -2020,7 +2300,7 @@ mod tests {
 
         assert_eq!(
             handle_builtin(BuiltInCommand::Fast, Some("on"), &mut state).unwrap(),
-            "Fast mode is on, but anthropic/gpt-5.4 uses Standard."
+            "Fast remains on, but anthropic/gpt-5.4 has no configured Fast support."
         );
     }
 

@@ -50,7 +50,11 @@ fn render_prompt_shows_compact_provider_model_and_reasoning_on_bottom_right_bord
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let metadata = find_text(buffer, "[Alt-M] openai-codex/gpt-5.5 (High) [Alt-T]").unwrap();
+    let metadata = find_text(
+        buffer,
+        "[Alt-M] openai-codex/gpt-5.5 (High) • Fast: Off [Alt-T]",
+    )
+    .unwrap();
     let alt_t = find_text(buffer, "[Alt-T]").unwrap();
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
