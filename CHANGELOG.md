@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed session replay integrity for foreign sessions and invalid UTF-8, including bounded diagnostics and correct raw cutoff handling.
+- Added early launch validation for empty `--print` prompts and invalid prompt-dump providers, with clear usage errors and no state mutation.
+- Fixed Mission Control critical tail event handling so queued events are preserved during draining.
+
 ## [0.70.1] - 2026-08-27
 
 ### Changed

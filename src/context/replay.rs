@@ -7,7 +7,7 @@ use crate::{
     providers::{ChatMessage, ProviderConversationItem, ProviderToolResult},
     sessions::{
         BoundedReadError, Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
-        SessionReadStats, latest_valid_compaction_checkpoint,
+        SessionReadStats, latest_valid_compaction_checkpoint_for_replay,
     },
 };
 use serde_json::{Value, json};
@@ -44,6 +44,8 @@ const FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT: usize = 4_000;
 const FAILED_TURN_RECOVERY_TOOL_OUTPUT_CHAR_LIMIT: usize = 3_000;
 const CHILD_SESSION_RECOVERY_MAX_LINES: usize = 200;
 const CHILD_SESSION_RECOVERY_MAX_BYTES: usize = 128 * 1024;
+
+const MAX_SESSION_ID_MISMATCH_DIAGNOSTICS: usize = 64;
 
 fn sanitize_provider_response_item(mut item: Value) -> Value {
     fn remove_encrypted_content(value: &mut Value) {
@@ -120,16 +122,19 @@ fn build_conversation_replay_with_limits_and_stats(
     let (tolerant, read_stats) = session
         .read_events_tolerant_bounded_with_stats(limits.max_lines, limits.max_bytes)
         .map_err(map_replay_read_error)?;
+    // Keep this metric tied to the parsed durable source; replay filtering is separate.
     let events_parsed = tolerant.events.len();
-    let start_index = latest_valid_compaction_checkpoint(session.id(), &tolerant.events)
+    let replay_diagnostics = session_id_mismatch_diagnostics(session.id(), &tolerant.events);
+    let start_index = latest_valid_compaction_checkpoint_for_replay(session.id(), &tolerant.events)
         .0
         .map(|checkpoint| checkpoint.cutoff_event_count)
         .unwrap_or(0)
         .min(events_parsed);
     let sessions_root = session.path().parent().map(Path::to_path_buf);
-    let mut replay = build_conversation_replay_from_events_with_sessions_root(
+    let mut replay = build_conversation_replay_from_events_with_diagnostics(
         session.id(),
         &tolerant.events,
+        replay_diagnostics,
         sessions_root.as_deref(),
     );
     replay.session_read_diagnostics = tolerant.diagnostics;
@@ -164,12 +169,56 @@ fn build_conversation_replay_from_events_with_sessions_root(
     events: &[SessionEvent],
     sessions_root: Option<&Path>,
 ) -> ConversationReplay {
+    let replay_diagnostics = session_id_mismatch_diagnostics(session_id, events);
+    build_conversation_replay_from_events_with_diagnostics(
+        session_id,
+        events,
+        replay_diagnostics,
+        sessions_root,
+    )
+}
+
+fn session_id_mismatch_diagnostics(session_id: &str, events: &[SessionEvent]) -> Vec<String> {
+    let mut diagnostics = Vec::new();
+    let mut omitted_diagnostics = 0usize;
+    for (event_index, event) in events.iter().enumerate() {
+        if event.session_id == session_id {
+            continue;
+        }
+        if diagnostics.len() < MAX_SESSION_ID_MISMATCH_DIAGNOSTICS {
+            diagnostics.push(format!(
+                "skipped session replay event at event_index={event_index}: session_id_mismatch"
+            ));
+        } else {
+            omitted_diagnostics = omitted_diagnostics.saturating_add(1);
+        }
+    }
+    if omitted_diagnostics != 0 {
+        if diagnostics.len() == MAX_SESSION_ID_MISMATCH_DIAGNOSTICS {
+            diagnostics.pop();
+            omitted_diagnostics = omitted_diagnostics.saturating_add(1);
+        }
+        diagnostics.push(format!(
+            "omitted {omitted_diagnostics} additional session_id_mismatch diagnostics after cap of {MAX_SESSION_ID_MISMATCH_DIAGNOSTICS}"
+        ));
+    }
+    diagnostics
+}
+
+fn build_conversation_replay_from_events_with_diagnostics(
+    session_id: &str,
+    events: &[SessionEvent],
+    mut replay_diagnostics: Vec<String>,
+    sessions_root: Option<&Path>,
+) -> ConversationReplay {
     let mut builder = ConversationReplayBuilder {
         sessions_root: sessions_root.map(Path::to_path_buf),
         ..ConversationReplayBuilder::default()
     };
-    let (checkpoint, mut replay_diagnostics) =
-        latest_valid_compaction_checkpoint(session_id, events);
+    // Compaction cutoffs use raw event positions, so filter foreign events only afterward.
+    let (checkpoint, checkpoint_diagnostics) =
+        latest_valid_compaction_checkpoint_for_replay(session_id, events);
+    replay_diagnostics.extend(checkpoint_diagnostics);
     let start_index = checkpoint
         .as_ref()
         .map(|checkpoint| checkpoint.cutoff_event_count)
@@ -178,7 +227,9 @@ fn build_conversation_replay_from_events_with_sessions_root(
         builder.push_compaction_summary(&checkpoint.summary);
     }
     for event in events.iter().skip(start_index) {
-        builder.push_event(event);
+        if event.session_id == session_id {
+            builder.push_event(event);
+        }
     }
     builder.finish();
     replay_diagnostics.extend(builder.replay_diagnostics);
@@ -1102,9 +1153,12 @@ fn child_session_file_recovery_snapshot(result: &Value, sessions_root: &Path) ->
     let mut authoritative_output = None;
     let mut abort_recoveries = Vec::new();
     for line in lines {
-        let Ok(event) = serde_json::from_str::<SessionEvent>(&line) else {
+        let Ok(event) = serde_json::from_slice::<SessionEvent>(&line) else {
             continue;
         };
+        if event.session_id != id {
+            continue;
+        }
         match event.kind() {
             Some(SessionEventKind::AssistantChunk) => {
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str)
@@ -1142,7 +1196,7 @@ fn child_session_tail_lines(
     path: &Path,
     max_lines: usize,
     max_bytes: usize,
-) -> Option<Vec<String>> {
+) -> Option<Vec<Vec<u8>>> {
     if max_lines == 0 || max_bytes == 0 {
         return Some(Vec::new());
     }
@@ -1153,18 +1207,20 @@ fn child_session_tail_lines(
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut bytes = Vec::with_capacity(usize::try_from(file_len - start).ok()?);
     file.take(max_bytes_u64).read_to_end(&mut bytes).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
     let lines = if start > 0 {
-        text.split_once('\n').map_or("", |(_, rest)| rest)
+        bytes
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(&[][..], |index| &bytes[index + 1..])
     } else {
-        text.as_ref()
+        bytes.as_slice()
     };
     Some(
         lines
-            .lines()
+            .split_inclusive(|byte| *byte == b'\n')
+            .map(|line| line.strip_suffix(b"\n").unwrap_or(line).to_vec())
             .rev()
             .take(max_lines)
-            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .into_iter()
             .rev()
@@ -1325,6 +1381,12 @@ mod tests {
             session_path: Some(PathBuf::from("/tmp/replay-test")),
             payload,
         }
+    }
+
+    fn event_for_session(session_id: &str, kind: SessionEventKind, payload: Value) -> SessionEvent {
+        let mut event = event(kind, payload);
+        event.session_id = session_id.to_string();
+        event
     }
 
     #[test]
@@ -1825,5 +1887,272 @@ mod tests {
             ProviderConversationItem::Message(message)
                 if message.role == crate::providers::MessageRole::Assistant && message.content == "world"
         ));
+    }
+
+    #[test]
+    fn replay_applies_compaction_cutoff_before_skipping_foreign_events() {
+        let events = vec![
+            event(SessionEventKind::UserInput, json!({"text":"old-objective"})),
+            event_for_session(
+                "foreign",
+                SessionEventKind::UserInput,
+                json!({"text":"foreign-user-secret"}),
+            ),
+            event(
+                SessionEventKind::UserInput,
+                json!({"text":"retained-after-raw-cutoff"}),
+            ),
+            event(
+                SessionEventKind::Compaction,
+                json!({
+                    "schema_version": 1,
+                    "summary": "old history summary",
+                    "provider": "provider",
+                    "model": "model",
+                    "cutoff_event_count": 2
+                }),
+            ),
+            event(
+                SessionEventKind::AssistantOutput,
+                json!({"text":"recent-answer"}),
+            ),
+        ];
+
+        let (checkpoint, checkpoint_diagnostics) =
+            crate::sessions::latest_valid_compaction_checkpoint("session", &events);
+        assert!(checkpoint_diagnostics.is_empty());
+        assert_eq!(checkpoint.as_ref().map(|value| value.event_index), Some(3));
+        assert_eq!(
+            checkpoint.as_ref().map(|value| value.cutoff_event_count),
+            Some(2)
+        );
+
+        let replay = build_conversation_replay_from_events("session", &events);
+
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::Message(message)
+                if message.content.contains("old history summary")
+        )));
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::Message(message)
+                if message.content == "retained-after-raw-cutoff"
+        )));
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::Message(message)
+                if message.content == "recent-answer"
+        )));
+        let replay_debug = format!("{replay:?}");
+        assert!(!replay_debug.contains("old-objective"));
+        assert!(!replay_debug.contains("foreign-user-secret"));
+        assert_eq!(
+            replay
+                .replay_diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.contains("session_id_mismatch"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn replay_does_not_select_foreign_compaction_checkpoint() {
+        let events = vec![
+            event(SessionEventKind::UserInput, json!({"text":"before"})),
+            event(
+                SessionEventKind::Compaction,
+                json!({
+                    "schema_version": 1,
+                    "summary": "own summary",
+                    "provider": "provider",
+                    "model": "model",
+                    "cutoff_event_count": 0
+                }),
+            ),
+            event_for_session(
+                "foreign",
+                SessionEventKind::Compaction,
+                json!({
+                    "schema_version": 1,
+                    "summary": "foreign summary",
+                    "provider": "provider",
+                    "model": "model",
+                    "cutoff_event_count": 2
+                }),
+            ),
+            event(SessionEventKind::UserInput, json!({"text":"after"})),
+        ];
+
+        let (checkpoint, checkpoint_diagnostics) =
+            crate::sessions::latest_valid_compaction_checkpoint("session", &events);
+        assert_eq!(
+            checkpoint.as_ref().map(|value| value.summary.as_str()),
+            Some("own summary")
+        );
+        assert_eq!(checkpoint.as_ref().map(|value| value.event_index), Some(1));
+        assert_eq!(checkpoint_diagnostics.len(), 1);
+        assert!(checkpoint_diagnostics[0].contains("session_id_mismatch"));
+
+        let replay = build_conversation_replay_from_events("session", &events);
+        let replay_debug = format!("{replay:?}");
+        assert!(replay_debug.contains("own summary"));
+        assert!(!replay_debug.contains("foreign summary"));
+    }
+
+    #[test]
+    fn foreign_session_diagnostics_report_all_omitted_entries() {
+        let events = (0..MAX_SESSION_ID_MISMATCH_DIAGNOSTICS + 10)
+            .map(|index| {
+                event_for_session(
+                    "foreign",
+                    SessionEventKind::UserInput,
+                    json!({"text":format!("foreign-payload-{index}")}),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        let replay = build_conversation_replay_from_events("session", &events);
+
+        assert!(replay.items.is_empty());
+        assert_eq!(
+            replay.replay_diagnostics.len(),
+            MAX_SESSION_ID_MISMATCH_DIAGNOSTICS
+        );
+        let summary = replay.replay_diagnostics.last().unwrap();
+        let expected = format!(
+            "omitted 11 additional session_id_mismatch diagnostics after cap of {MAX_SESSION_ID_MISMATCH_DIAGNOSTICS}"
+        );
+        assert_eq!(summary, &expected);
+        assert_eq!(
+            replay
+                .replay_diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.starts_with("skipped session replay event"))
+                .count(),
+            MAX_SESSION_ID_MISMATCH_DIAGNOSTICS - 1
+        );
+        assert!(
+            replay
+                .replay_diagnostics
+                .iter()
+                .all(|diagnostic| !diagnostic.contains("foreign-payload"))
+        );
+    }
+
+    #[test]
+    fn foreign_compaction_diagnostics_are_bounded_and_raw_cutoff_is_preserved() {
+        let foreign_checkpoint_count = MAX_SESSION_ID_MISMATCH_DIAGNOSTICS + 10;
+        let mut events = vec![
+            event(
+                SessionEventKind::UserInput,
+                json!({"text":"raw-before-own-checkpoint"}),
+            ),
+            event(
+                SessionEventKind::UserInput,
+                json!({"text":"raw-after-own-cutoff"}),
+            ),
+            event(
+                SessionEventKind::Compaction,
+                json!({
+                    "schema_version": 1,
+                    "summary": "own stress summary",
+                    "provider": "provider",
+                    "model": "model",
+                    "cutoff_event_count": 1
+                }),
+            ),
+        ];
+        events.extend((0..foreign_checkpoint_count).map(|index| {
+            event_for_session(
+                "foreign",
+                SessionEventKind::Compaction,
+                json!({
+                    "schema_version": 1,
+                    "summary": format!("foreign stress summary {index}"),
+                    "provider": "provider",
+                    "model": "model",
+                    "cutoff_event_count": 0
+                }),
+            )
+        }));
+        events.push(event(
+            SessionEventKind::UserInput,
+            json!({"text":"retained-after-own-cutoff"}),
+        ));
+
+        let replay = build_conversation_replay_from_events("session", &events);
+        let replay_debug = format!("{replay:?}");
+
+        assert!(replay_debug.contains("own stress summary"));
+        assert!(replay_debug.contains("raw-after-own-cutoff"));
+        assert!(replay_debug.contains("retained-after-own-cutoff"));
+        assert!(!replay_debug.contains("raw-before-own-checkpoint"));
+        assert!(!replay_debug.contains("foreign stress summary"));
+        assert_eq!(
+            replay.replay_diagnostics.len(),
+            MAX_SESSION_ID_MISMATCH_DIAGNOSTICS
+        );
+        assert_eq!(
+            replay
+                .replay_diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.starts_with("skipped session replay event"))
+                .count(),
+            MAX_SESSION_ID_MISMATCH_DIAGNOSTICS - 1
+        );
+        let expected_omitted = format!(
+            "omitted 11 additional session_id_mismatch diagnostics after cap of {MAX_SESSION_ID_MISMATCH_DIAGNOSTICS}"
+        );
+        assert_eq!(replay.replay_diagnostics.last(), Some(&expected_omitted));
+        assert!(
+            replay.replay_diagnostics.iter().all(
+                |diagnostic| !diagnostic.starts_with("ignored malformed compaction checkpoint")
+            )
+        );
+    }
+
+    #[test]
+    fn replay_load_metrics_count_raw_parsed_events() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let own = SessionEvent::new_kind(
+            SessionEventKind::UserInput,
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"own"}),
+        );
+        let foreign = event_for_session(
+            "foreign",
+            SessionEventKind::UserInput,
+            json!({"text":"foreign"}),
+        );
+        fs::write(
+            session.path(),
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&own).unwrap(),
+                serde_json::to_string(&foreign).unwrap()
+            ),
+        )
+        .unwrap();
+        crate::sessions::secure_test_session_root(session.path().parent().unwrap());
+
+        let load = build_conversation_replay_with_read_stats(&session).unwrap();
+
+        assert_eq!(load.events_parsed, 2);
+        assert_eq!(load.events_before_cutoff, 0);
+        assert_eq!(load.events_after_cutoff, 2);
+        assert_eq!(
+            load.replay
+                .replay_diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.contains("session_id_mismatch"))
+                .count(),
+            1
+        );
     }
 }
