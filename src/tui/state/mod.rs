@@ -530,7 +530,7 @@ impl MissionControlState {
 
     fn invalidate_transcript_visual_projection_cache(&self) {
         self.bump_transcript_visual_generation();
-        self.transcript_cache.borrow_mut().clear_visual_projection();
+        self.transcript_cache.borrow_mut().clear_visual_aggregates();
     }
 
     fn invalidate_transcript_entry_cache(&self, entry_index: usize) {

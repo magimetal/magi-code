@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Improved Mission Control rendering by projecting only the visible Activity Tree viewport and reusing revision- and width-keyed transcript visual/wrapping caches; controlled release TestBackend draws showed lower p50 latency, not a physical-FPS measurement.
+
 ## [0.70.1] - 2026-08-27
 
 ### Changed

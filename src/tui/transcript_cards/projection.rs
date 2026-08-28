@@ -144,6 +144,7 @@ pub(crate) struct ProjectedTranscriptCard {
     pub(crate) card: Arc<TranscriptCard>,
     pub(crate) first_entry_index: usize,
     pub(crate) end_entry_index: usize,
+    pub(crate) content_marker: u64,
 }
 
 fn project_card_span(
@@ -151,6 +152,7 @@ fn project_card_span(
     first: usize,
     end: usize,
 ) -> ProjectedTranscriptCard {
+    let mut content_marker = transcript_card_content_marker(state, first, &state.transcript[first]);
     let mut card = cached_project_entry(state, first, &state.transcript[first]);
     if card.role == TranscriptCardRole::Reasoning && end > first + 1 {
         Arc::make_mut(&mut card).body = (first..end)
@@ -163,11 +165,16 @@ fn project_card_span(
             })
             .collect::<Vec<_>>()
             .join("\n\n");
+        for index in first + 1..end {
+            content_marker = hash_combine(content_marker, state.transcript_entry_revision(index));
+        }
     }
+    content_marker = hash_combine(content_marker, end.saturating_sub(first) as u64);
     ProjectedTranscriptCard {
         card,
         first_entry_index: first,
         end_entry_index: end,
+        content_marker,
     }
 }
 
@@ -306,6 +313,13 @@ pub(super) fn transcript_card_content_marker(
     {
         hash = hash_combine(hash, stable_hash(link.activity_id.as_str().as_bytes()));
         hash = hash_combine(hash, stable_hash(link.tool_name.as_bytes()));
+        if matches!(link.tool_name.as_str(), "bash" | "shell") {
+            // A shell result is rendered as a full bash-mode response only when its
+            // preceding transcript row is a bash command. Include that derived bit so
+            // front-pruning (which changes the local predecessor) cannot reuse a stale card.
+            let bash_mode_response = is_bash_mode_response_card(state, entry_index, Some(link));
+            hash = hash_combine(hash, if bash_mode_response { 1 } else { 0 });
+        }
     }
     hash
 }
