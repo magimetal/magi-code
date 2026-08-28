@@ -25,9 +25,12 @@ pub use write::{
 };
 
 pub(crate) use event::SessionEventKind;
+#[cfg(test)]
+pub(crate) use metadata::latest_valid_compaction_checkpoint;
 pub(crate) use metadata::{
-    SessionDiagnosticOperation, SessionTitleMetadata, latest_valid_compaction_checkpoint,
-    report_session_diagnostic, session_title_metadata,
+    SessionDiagnosticOperation, SessionTitleMetadata,
+    latest_valid_compaction_checkpoint_for_replay, report_session_diagnostic,
+    session_title_metadata,
 };
 pub(crate) use prune::parse_prune_sessions_days;
 pub(crate) use read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES, SessionReadStats};

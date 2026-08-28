@@ -43,6 +43,19 @@ pub(crate) struct DrainResult {
     pub(crate) footer_git_branch_loaded: Vec<(u64, Option<String>)>,
 }
 
+fn theme_catalog_result_eq(
+    left: &Result<crate::appearance::ThemeCatalog, String>,
+    right: &Result<crate::appearance::ThemeCatalog, String>,
+) -> bool {
+    match (left, right) {
+        (Ok(left), Ok(right)) => {
+            left.entries() == right.entries() && left.diagnostics() == right.diagnostics()
+        }
+        (Err(left), Err(right)) => left == right,
+        _ => false,
+    }
+}
+
 impl PartialEq for DrainResult {
     fn eq(&self, other: &Self) -> bool {
         self.changed == other.changed
@@ -50,8 +63,17 @@ impl PartialEq for DrainResult {
             && self.run_finished_worker_ids == other.run_finished_worker_ids
             && self.model_catalog_finished == other.model_catalog_finished
             && self.model_catalog_loaded.len() == other.model_catalog_loaded.len()
-            && self.usage_loaded == other.usage_loaded
             && self.fast_mode_persisted == other.fast_mode_persisted
+            && self.theme_catalog_loaded.len() == other.theme_catalog_loaded.len()
+            && self
+                .theme_catalog_loaded
+                .iter()
+                .zip(&other.theme_catalog_loaded)
+                .all(|(left, right)| {
+                    left.0 == right.0 && theme_catalog_result_eq(&left.1, &right.1)
+                })
+            && self.theme_persisted == other.theme_persisted
+            && self.usage_loaded == other.usage_loaded
             && self.startup_critical_loaded.len() == other.startup_critical_loaded.len()
             && self
                 .startup_critical_loaded
@@ -69,8 +91,8 @@ impl PartialEq for DrainResult {
                 .all(|(left, right)| {
                     left.0 == right.0 && left.1 == right.1 && left.2.is_ok() == right.2.is_ok()
                 })
-            && self.footer_git_branch_loaded == other.footer_git_branch_loaded
             && self.session_title_updated == other.session_title_updated
+            && self.footer_git_branch_loaded == other.footer_git_branch_loaded
     }
 }
 
